@@ -154,8 +154,8 @@ type
 procedure GetTisOperations(out Operations: TTpmTransportOperations);
 { tpm_tis_core_init up to tpm_chip_bootstrap: Tis's routines and
   ItpmWorkaround (the itpm option or an INTC0102 device) set; Scratch a
-  transport over Tis for tpm2_probe. 0, or an error (the interrupt
-  enable's global bit cleared; the caller logs "init failed"). }
+  transport over Tis for tpm2_probe. 0, or an error (the
+  caller logs "init failed", then calls RemoveTpmTis, as out_err). }
 function SetUpTpmTis(var Tis: TTpmTis; var Scratch: TTpmTransport): LongInt;
 { tpm_tis_remove: the global interrupt enable cleared. }
 procedure RemoveTpmTis(var Tis: TTpmTis);
@@ -609,9 +609,10 @@ begin
 end;
 
 { The failures of tpm_tis_core_init's first part: tpm_tis_remove. }
+{ tpm_tis_core_init's out_err: the caller logs "init failed" and then
+  removes (RemoveTpmTis), as Linux does in that order. }
 function Failed(var Tis: TTpmTis; Status: LongInt): LongInt;
 begin
-  RemoveTpmTis(Tis);
   Result := Status;
 end;
 

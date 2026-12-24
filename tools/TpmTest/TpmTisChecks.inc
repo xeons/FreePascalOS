@@ -38,6 +38,8 @@ begin
   Start := Now;
   CheckNumber(SetUpTpmTis(Tis, Transport), TpmErrorNoDevice, 'no access valid: ENODEV');
   Check(Now - Start >= 750, 'waited timeout A for it');
+  { The caller logs "init failed", then removes (out_err). }
+  RemoveTpmTis(Tis);
   CheckNumber(InterruptEnable and TisGlobalInterruptEnable, 0, 'tpm_tis_remove cleared the global enable');
 
   { A TPM 1.2. }
