@@ -44,7 +44,8 @@ uses
   Drivers.SerialRing,
   Drivers.SerialHardware,
   Drivers.SerialPortState,
-  Drivers.SerialPortRequests;
+  Drivers.SerialPortRequests,
+  Drivers.SerialPortOpens;
 
 function SerialPortInformation(Device: PDeviceObject): LongWord;
 var

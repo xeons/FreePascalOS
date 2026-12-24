@@ -1791,11 +1791,11 @@ gem-descriptor-test: $(GEM_DESCRIPTOR_TEST)
 # (Sys.SerialSettingsText).
 SERIAL_PORT_TEST := build/tools/SerialPortTest
 
-$(SERIAL_PORT_TEST): tools/SerialPortTest/SerialPortTest.pas kernel/drivers/serial/Drivers.SerialRing.pas \
+$(SERIAL_PORT_TEST): tools/SerialPortTest/SerialPortTest.pas kernel/devices/Drivers.SerialRing.pas \
 		kernel/drivers/serial/Drivers.UartFormats.pas shared/SerialLineSettings.pas shared/Abi.SystemCalls.pas \
 		shared/Abi.SerialPorts.inc userland/lib/system/Sys.SerialSettingsText.pas
 	@mkdir -p build/tools/serial-port-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/serial -Fushared -Fishared -Fuuserland/lib/system -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/serial -Fukernel/devices -Fushared -Fishared -Fuuserland/lib/system -FEbuild/tools \
 		-FUbuild/tools/serial-port-units $<
 
 serial-port-test: $(SERIAL_PORT_TEST)

@@ -34,14 +34,23 @@ unit Relay.Admin;
 
 interface
 
+uses
+  Abi.SystemCalls;
+
 procedure CreateRelayAdminDevice;
+
+type
+  TGpioSimulatorPull = function(var Line: TAbiRelayGpioSimulator): LongInt;
+
+{ The GPIO simulator's line pulls for the tests (ControlRelayGpioSimulator),
+  set by its driver (Drivers.GpioSimulator) when it registers. }
+procedure SetGpioSimulatorPull(Pull: TGpioSimulatorPull);
 
 implementation
 
 uses
   Runtime.Memory,
   Runtime.Text,
-  Abi.SystemCalls,
   Kernel.Events,
   Io.Manager,
   Relay.Types,
@@ -50,9 +59,16 @@ uses
   Relay.BusRing,
   Relay.UsbStreams,
   Relay.Index,
-  Drivers.GpioSimulator,
   Io.EventLatency,
   Relay.Trace;
+
+var
+  GpioSimulatorPull: TGpioSimulatorPull;
+
+procedure SetGpioSimulatorPull(Pull: TGpioSimulatorPull);
+begin
+  GpioSimulatorPull := Pull;
+end;
 
 type
   PAbiDriverIndexList = ^TAbiDriverIndexList;
@@ -203,7 +219,9 @@ begin
       begin
         if Request.Length < SizeOf(TAbiRelayGpioSimulator) then
           Exit(ErrorInvalidArgument);
-        Exit(PullGpioSimulatorLine(PAbiRelayGpioSimulator(Request.Buffer)^));
+        if not Assigned(GpioSimulatorPull) then
+          Exit(ErrorUnsupported);
+        Exit(GpioSimulatorPull(PAbiRelayGpioSimulator(Request.Buffer)^));
       end;
     ControlRelayLatencyClear:
       begin

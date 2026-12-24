@@ -199,6 +199,12 @@ Bluetooth.Sdp: QueryHidDescriptor
 Bluetooth.UserEvents: PostBluetoothEvent
 Bluetooth.ProfileDrivers: RegisterHidProfile
 
+[subject serial ports]
+# The serial class's rings, opens and wait, shared by the kernel's ports
+# and the user-mode serial class.
+Drivers.SerialRing
+Drivers.SerialPortOpens
+
 [subject sound]
 Io.AudioOutput
 Io.AudioInput
@@ -287,6 +293,7 @@ Io.HardwareReports: RegisterUsbReports RegisterUsb4Reports RegisterCodecReports 
 Relay.Index
 Relay.UsbDevices
 Relay.HidCollections
+Relay.Admin: SetGpioSimulatorPull
 
 [library usb-core]
 # The USB host stack the USB function drivers outside kernel/drivers/usb

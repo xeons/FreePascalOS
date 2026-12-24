@@ -18,7 +18,7 @@
 {
   /dev/serialN of a serial port a user-mode driver publishes
   (Relay.SerialClass): the serial port ABI as the kernel's own ports
-  have it (Abi.SerialPorts.inc, Drivers.SerialPortRequests and
+  have it (Abi.SerialPorts.inc, Drivers.SerialPortOpens and
   Drivers.SerialPortControl), on the port's rings.
 
   Every request runs in the caller's thread and waits there, alertably.
@@ -61,7 +61,7 @@ uses
   Kernel.Clock,
   SerialLineSettings,
   Drivers.SerialRing,
-  Drivers.SerialPortRequests;
+  Drivers.SerialPortOpens;
 
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }
