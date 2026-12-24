@@ -77,8 +77,10 @@ type
   end;
 
 { The scratch page and tables (once, for every address space); False if
-  memory is short. }
-function InitializePpgttScratch: Boolean;
+  memory is short. ReadOnly (vm->has_read_only, every graphics version
+  but 11 and 12) maps the scratch page read-only, so a stray GPU write
+  cannot leave data in the page every address space shares. }
+function InitializePpgttScratch(ReadOnly: Boolean): Boolean;
 { A new address space with one reference for Platform's entries; nil if
   memory is short. }
 function CreatePpgtt(const Platform: TIntelCachePlatform): PIntelPpgtt;
@@ -111,10 +113,12 @@ var
   { Scratch[0] the page; Scratch[N] a table of level N - 1 whose entries
     all point at Scratch[N - 1]. }
   Scratch: array[0..Levels - 1] of TPhysicalAddress;
+  { gen8_init_scratch's pte_flags (PTE_READ_ONLY when has_read_only). }
+  ScratchReadOnly: Boolean;
 
 function ScratchPageEntry: QWord;
 begin
-  Result := EncodePpgttEntryWithBits(Scratch[0], PpatUncached, False);
+  Result := EncodePpgttEntryWithBits(Scratch[0], PpatUncached, ScratchReadOnly);
 end;
 
 function TableOf(Physical: TPhysicalAddress): PQWord;
@@ -152,20 +156,23 @@ begin
     FlushCacheRange(@TableOf(Table)[First], QWord(Last - First + 1) * SizeOf(QWord));
 end;
 
-function InitializePpgttScratch: Boolean;
+function InitializePpgttScratch(ReadOnly: Boolean): Boolean;
 var
   Level: LongInt;
 begin
-  Result := Scratch[0] <> 0;
+  Result := Scratch[Levels - 1] <> 0;
   if Result then
     Exit;
-  Scratch[0] := AllocateZeroedPhysicalPage(PageUsageGeneral);
+  ScratchReadOnly := ReadOnly;
+  if Scratch[0] = 0 then
+    Scratch[0] := AllocateZeroedPhysicalPage(PageUsageGeneral);
   if Scratch[0] = 0 then
     Exit;
   FlushCacheRange(TableOf(Scratch[0]), GttPageSize);
   for Level := 1 to Levels - 1 do
   begin
-    Scratch[Level] := NewTable(Level - 1);
+    if Scratch[Level] = 0 then
+      Scratch[Level] := NewTable(Level - 1);
     if Scratch[Level] = 0 then
       Exit;
   end;
@@ -175,7 +182,7 @@ end;
 function CreatePpgtt(const Platform: TIntelCachePlatform): PIntelPpgtt;
 begin
   Result := nil;
-  if not InitializePpgttScratch then
+  if not InitializePpgttScratch(IntelPpgttHasReadOnly(Platform)) then
     Exit;
   Result := AllocateZeroedKernelMemory(SizeOf(TIntelPpgtt));
   if Result = nil then
