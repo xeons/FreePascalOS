@@ -417,7 +417,9 @@ memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
   switch (function 3 for 1.8 V, 4 for 3.3 V), as
   `intel_start_signal_voltage_switch`; the result is ignored. Not done:
   LTR, drive strength selection, presets, CQHCI, HS200/HS400.
-- **The host** (`Drivers.Sdhci.Host`): reset, 3.3 V bus power (the card
+- **The host** (`Drivers.Sdhci.Host`: registers, status, reset and buffers;
+  `Drivers.Sdhci.CardPower`: power, clock, bus width, switches;
+  `Drivers.Sdhci.Commands`: commands and data): reset, 3.3 V bus power (the card
   is powered off a moment first, so a card left at 1.8 V by whoever ran
   before comes back to 3.3 V signalling; host control 2's UHS mode,
   driver type, tuning bits and 1.8 V enable are cleared), the card clock from the base clock (the 10-bit divider of

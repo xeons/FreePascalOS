@@ -52,6 +52,8 @@ implementation
 
 uses
   Drivers.Sdhci.Registers,
+  Drivers.Sdhci.CardPower,
+  Drivers.Sdhci.Commands,
   Drivers.Sdhci.Uhs,
   Drivers.Sdhci.IntelDsm;
 

@@ -46,6 +46,10 @@
   invalidated after it wrote it) - or, without ADMA2 (QuirkNoDma, a
   controller without the capability, or the kernel option "sdhcipio"),
   by the CPU through the buffer data port, a block at a time.
+
+  This unit has the registers, the status and setting up; the card's
+  power, clock and bus are Drivers.Sdhci.CardPower's, the commands
+  Drivers.Sdhci.Commands'.
 }
 unit Drivers.Sdhci.Host;
 
@@ -167,43 +171,11 @@ type
   the slot does not reset or has no usable clock. Host^.Registers,
   Quirks and Dma are filled in by the caller. }
 function InitializeHost(Host: PSdhciHost): Boolean;
-{ Its driver stops (docs/architecture/stop-and-start.md): the card's
-  power and clock off, no interrupt signalled, the controller reset.
-  FreeHostBuffers then (its interrupt disconnected) gives its DMA
-  buffers back. }
-procedure ShutDownHost(Host: PSdhciHost);
+{ After ShutDownHost (Drivers.Sdhci.CardPower) and its interrupt
+  disconnected: gives its DMA buffers back. }
 procedure FreeHostBuffers(Host: PSdhciHost);
-{ Turns bus power on at 3.3 V (3.0 V if that is all it has), signals at
-  3.3 V, clocks the card for identification and enables the status bits
-  (and their interrupt, if UsesInterrupts). }
-function PowerUpCard(Host: PSdhciHost): Boolean;
-procedure PowerDownCard(Host: PSdhciHost);
-{ Programs the card clock at Hertz or the fastest rate below it; 0
-  stops it (sdhci_set_clock with clock 0). }
-function SetCardClock(Host: PSdhciHost; Hertz: LongWord): Boolean;
-{ 1, 4 or 8 data lines (sdhci_set_bus_width; 8 only from version
-  3.00). }
-procedure SetBusWidth(Host: PSdhciHost; Lines: Integer);
-{ Pulses the card's reset line (QuirkIntelHardwareReset). }
-procedure ResetCardByLine(Host: PSdhciHost);
-{ PowerVoltage33 or PowerVoltage30: the bus power the slot gives. }
-function CardVoltageBits(Host: PSdhciHost): Byte;
-procedure SetHighSpeedTiming(Host: PSdhciHost; HighSpeed: Boolean);
-
-{ Runs a command without data. ResponseKind is CommandResponse* with
-  CommandCrcCheck / CommandIndexCheck as the response type needs. The
-  response is in Host^.Response. }
-function RunCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseKind: Word): Boolean;
-{ Runs a command that moves BlockCount blocks of BlockSize bytes between
-  the card and Buffer (at most SdhciBounceBytes); multiple blocks end
-  with an automatic CMD12. }
-function RunDataCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; IsRead: Boolean;
-  BlockCount, BlockSize: LongWord; Buffer: PByte): Boolean;
-
-function CardIsInserted(Host: PSdhciHost): Boolean;
-function CardIsWriteProtected(Host: PSdhciHost): Boolean;
-
-{ The registers and helpers Drivers.Sdhci.Uhs works with. }
+{ The registers and helpers Drivers.Sdhci.CardPower, Drivers.Sdhci.Commands
+  and Drivers.Sdhci.Uhs work with. }
 function SdhciRead16(Host: PSdhciHost; Offset: LongWord): Word;
 function SdhciRead32(Host: PSdhciHost; Offset: LongWord): LongWord;
 function SdhciRead8(Host: PSdhciHost; Offset: LongWord): Byte;
@@ -211,12 +183,9 @@ procedure SdhciWrite8(Host: PSdhciHost; Offset: LongWord; Value: Byte);
 procedure SdhciWrite16(Host: PSdhciHost; Offset: LongWord; Value: Word);
 procedure SdhciWrite32(Host: PSdhciHost; Offset: LongWord; Value: LongWord);
 function SdhciResetLines(Host: PSdhciHost; Lines: Byte): Boolean;
-{ Sends a command with TransferMode set (block size and count already
-  written) and waits for its "command complete". }
-function SdhciIssueCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseKind: Word;
-  TransferMode: Word; UsesData: Boolean): Boolean;
-function SdhciWaitForLinesFree(Host: PSdhciHost; Lines: LongWord): Boolean;
 procedure SdhciClearStatus(Host: PSdhciHost);
+{ A busy wait of Microseconds. }
+procedure SdhciStallMicroseconds(Microseconds: QWord);
 function SdhciWaitForStatus(Host: PSdhciHost; Mask: LongWord; TimeoutMilliseconds: QWord): LongWord;
 
 { The interrupt handler (connect it with Host as the context, then set
@@ -237,10 +206,7 @@ uses
   Drivers.VideoCoreMailbox;
 
 const
-  CommandTimeoutMilliseconds = 1000;
-  DataTimeoutMilliseconds = 5000;
   ResetTimeoutMilliseconds = 100;
-  ClockStableTimeoutMilliseconds = 20;
   { A little more than two SD clock cycles at 400 kHz. }
   WriteDelayMicroseconds = 6;
 
@@ -485,15 +451,6 @@ begin
   Result := True;
 end;
 
-procedure ShutDownHost(Host: PSdhciHost);
-begin
-  Write32(Host, SdhciInterruptSignalEnable, 0);
-  Write32(Host, SdhciInterruptStatusEnable, 0);
-  PowerDownCard(Host);
-  ResetLines(Host, ResetAll);
-  Write32(Host, SdhciInterruptStatus, $FFFFFFFF);
-end;
-
 procedure FreeHostBuffers(Host: PSdhciHost);
 begin
   FreeDmaBuffer(Host^.Bounce);
@@ -501,404 +458,7 @@ begin
   Host^.UsesAdma := False;
 end;
 
-function CardVoltageBits(Host: PSdhciHost): Byte;
-begin
-  if ((Host^.Capabilities and CapabilityVoltage33) <> 0) or
-     ((Host^.Quirks.Flags and QuirkVoltage33Only) <> 0) or
-     ((Host^.Capabilities and CapabilityVoltage30) = 0) then
-    Result := PowerVoltage33
-  else
-    Result := PowerVoltage30;
-end;
-
-procedure PowerDownCard(Host: PSdhciHost);
-begin
-  Write16(Host, SdhciClockControl, Read16(Host, SdhciClockControl) and not ClockCardEnable);
-  Write8(Host, SdhciPowerControl, 0);
-  if (Host^.Quirks.Flags and QuirkPowerOffDelay) <> 0 then
-    SleepMilliseconds(15);
-end;
-
-{ sdhci_intel_set_power's tail: SDHCI_INTEL_PWR_TIMEOUT_CNT tries of
-  SDHCI_INTEL_PWR_TIMEOUT_UDELAY. }
-procedure RetryBusPower(Host: PSdhciHost);
-var
-  Try_: Integer;
-  Power: Byte;
-begin
-  for Try_ := 1 to 20 do
-  begin
-    Power := Read8(Host, SdhciPowerControl);
-    if (Power and PowerBusOn) <> 0 then
-      Exit;
-    StallMicroseconds(100);
-    Write8(Host, SdhciPowerControl, Power or PowerBusOn);
-  end;
-end;
-
-procedure ResetCardByLine(Host: PSdhciHost);
-var
-  Power: Byte;
-begin
-  if (Host^.Quirks.Flags and QuirkIntelHardwareReset) = 0 then
-    Exit;
-  Power := Read8(Host, SdhciPowerControl);
-  Write8(Host, SdhciPowerControl, Power or PowerIntelHardwareReset);
-  { At least 1 us for an eMMC; 9 as Linux gives. }
-  StallMicroseconds(9);
-  Write8(Host, SdhciPowerControl, Power and not PowerIntelHardwareReset);
-  { At least 200 us; Linux sleeps 300 to 1000. }
-  SleepMilliseconds(1);
-end;
-
-function PowerUpCard(Host: PSdhciHost): Boolean;
-var
-  Voltage: Byte;
-begin
-  { A card left signalling at 1.8 V by whoever ran before only comes
-    back to 3.3 V through losing power: off for a moment first. }
-  PowerDownCard(Host);
-  if Host^.Version >= SpecificationVersion300 then
-    Write16(Host, SdhciHostControl2, Read16(Host, SdhciHostControl2) and
-      not (HostControl2SignalVoltage18 or HostControl2PresetValueEnable or HostControl2UhsMask or
-      HostControl2DriverTypeMask or HostControl2ExecuteTuning or HostControl2TunedClock));
-  Host^.Signalling180 := False;
-  SleepMilliseconds(10);
-  Voltage := CardVoltageBits(Host);
-  Write8(Host, SdhciPowerControl, Voltage);
-  Write8(Host, SdhciPowerControl, Voltage or PowerBusOn);
-  if (Host^.Quirks.Flags and QuirkIntelPowerRetry) <> 0 then
-    RetryBusPower(Host);
-  Write8(Host, SdhciHostControl1, 0);
-  Write8(Host, SdhciTimeoutControl, TimeoutLongest);
-  Write32(Host, SdhciInterruptStatus, InterruptsUsed);
-  Write32(Host, SdhciInterruptStatusEnable, InterruptsUsed);
-  if Host^.UsesInterrupts then
-    Write32(Host, SdhciInterruptSignalEnable, InterruptsUsed)
-  else
-    Write32(Host, SdhciInterruptSignalEnable, 0);
-  Result := SetCardClock(Host, IdentificationClockHertz);
-  { The card wants 74 clock cycles (and its power ramp) before CMD0. }
-  SleepMilliseconds(10);
-end;
-
-{ The clock control bits for the fastest card clock at or below Hertz;
-  Actual says what it is. }
-function ClockDivider(Host: PSdhciHost; Hertz: LongWord; out Actual: LongWord): Word;
-var
-  Divisor: LongWord;
-  Field: LongWord;
-begin
-  if Host^.BaseClockHertz <= Hertz then
-  begin
-    Actual := Host^.BaseClockHertz;
-    Exit(0);
-  end;
-  if Host^.Version >= SpecificationVersion300 then
-  begin
-    { 10-bit divided clock: base / (2 N). }
-    Field := (Host^.BaseClockHertz + 2 * Hertz - 1) div (2 * Hertz);
-    if Field > $3FF then
-      Field := $3FF;
-    Actual := Host^.BaseClockHertz div (2 * Field);
-    Result := Word(((Field and $FF) shl 8) or (((Field shr 8) and 3) shl 6));
-  end
-  else
-  begin
-    { A power of two from 2 to 256, written halved. }
-    Divisor := 2;
-    while (Divisor < 256) and (Host^.BaseClockHertz div Divisor > Hertz) do
-      Divisor := Divisor * 2;
-    Actual := Host^.BaseClockHertz div Divisor;
-    Result := Word((Divisor div 2) shl 8);
-  end;
-end;
-
-function SetCardClock(Host: PSdhciHost; Hertz: LongWord): Boolean;
-var
-  Divider: Word;
-  Actual: LongWord;
-  Deadline: QWord;
-begin
-  if Hertz = 0 then
-  begin
-    Write16(Host, SdhciClockControl, 0);
-    Host^.ClockHertz := 0;
-    Exit(True);
-  end;
-  Divider := ClockDivider(Host, Hertz, Actual);
-  { The card clock first, alone: no glitch on the clock line. }
-  if (Host^.Quirks.Flags and QuirkIntelClockStop) <> 0 then
-    Write16(Host, SdhciClockControl, Read16(Host, SdhciClockControl) and not ClockCardEnable);
-  Write16(Host, SdhciClockControl, 0);
-  Write16(Host, SdhciClockControl, Divider or ClockInternalEnable);
-  Deadline := ClockTickCount + MillisecondsToTicks(ClockStableTimeoutMilliseconds) + 1;
-  while (Read16(Host, SdhciClockControl) and ClockInternalStable) = 0 do
-  begin
-    if ClockTickCount > Deadline then
-      Exit(False);
-    CpuRelax;
-  end;
-  Write16(Host, SdhciClockControl, Divider or ClockInternalEnable or ClockCardEnable);
-  Host^.ClockHertz := Actual;
-  Result := True;
-end;
-
-procedure SetBusWidth(Host: PSdhciHost; Lines: Integer);
-var
-  Control: Byte;
-begin
-  Control := Read8(Host, SdhciHostControl1) and not (HostControlFourBitBus or HostControlEightBitBus);
-  if (Lines = 8) and (Host^.Version >= SpecificationVersion300) then
-    Control := Control or HostControlEightBitBus
-  else if Lines >= 4 then
-    Control := Control or HostControlFourBitBus;
-  Write8(Host, SdhciHostControl1, Control);
-end;
-
-procedure SetHighSpeedTiming(Host: PSdhciHost; HighSpeed: Boolean);
-var
-  Control2: Word;
-begin
-  if not HighSpeed then
-    Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) and not HostControlHighSpeed)
-  else if (Host^.Quirks.Flags and QuirkNoHighSpeedBit) = 0 then
-    Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) or HostControlHighSpeed);
-  if ((Host^.Quirks.Flags and QuirkHighSpeedAsSdr25) <> 0) and (Host^.Version >= SpecificationVersion300) then
-  begin
-    Control2 := Read16(Host, SdhciHostControl2) and not HostControl2UhsMask;
-    if HighSpeed then
-      Control2 := Control2 or HostControl2UhsSdr25;
-    Write16(Host, SdhciHostControl2, Control2);
-  end;
-end;
-
-function CardIsInserted(Host: PSdhciHost): Boolean;
-begin
-  if (Host^.Quirks.Flags and QuirkBrokenCardDetect) <> 0 then
-    Exit(True);
-  Result := (Read32(Host, SdhciPresentState) and PresentCardInserted) <> 0;
-end;
-
-function CardIsWriteProtected(Host: PSdhciHost): Boolean;
-begin
-  { Without card detect there is no write protect switch either (microSD
-    slots have none). }
-  if (Host^.Quirks.Flags and QuirkBrokenCardDetect) <> 0 then
-    Exit(False);
-  Result := (Read32(Host, SdhciPresentState) and PresentWriteEnabled) = 0;
-end;
-
-{ --- Commands ------------------------------------------------------------------ }
-
-function WaitForLinesFree(Host: PSdhciHost; Lines: LongWord): Boolean;
-var
-  Deadline: QWord;
-begin
-  Deadline := ClockTickCount + MillisecondsToTicks(CommandTimeoutMilliseconds) + 1;
-  while (Read32(Host, SdhciPresentState) and Lines) <> 0 do
-  begin
-    if ClockTickCount > Deadline then
-      Exit(False);
-    CpuRelax;
-  end;
-  Result := True;
-end;
-
-procedure ReadResponse(Host: PSdhciHost);
-var
-  Index: Integer;
-begin
-  for Index := 0 to 3 do
-    Host^.Response[Index] := Read32(Host, SdhciResponse + LongWord(Index) * 4);
-end;
-
-{ After a failed command: the lines it used are reset. }
-procedure RecoverFromError(Host: PSdhciHost; Status: LongWord; UsedData: Boolean);
-begin
-  Host^.LastError := Status;
-  if Status = 0 then
-    Host^.LastError := ErrorCommandTimeout or ErrorDataTimeout;
-  ResetLines(Host, ResetCommandLine);
-  if UsedData or ((Status and ErrorsOfData) <> 0) then
-    ResetLines(Host, ResetDataLine);
-  ClearStatus(Host);
-end;
-
-{ Sends the command (the argument, then transfer mode and command in
-  one write) and waits for it to complete. }
-function IssueCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseKind: Word;
-  TransferMode: Word; UsesData: Boolean): Boolean;
-var
-  Lines: LongWord;
-  Command: LongWord;
-  Status: LongWord;
-begin
-  Result := False;
-  Lines := PresentCommandInhibit;
-  if UsesData or ((ResponseKind and 3) = CommandResponse48Busy) then
-    Lines := Lines or PresentDataInhibit;
-  if not WaitForLinesFree(Host, Lines) then
-  begin
-    RecoverFromError(Host, 0, UsesData);
-    Exit;
-  end;
-  ClearStatus(Host);
-  Command := (LongWord(Index) shl CommandIndexShift) or ResponseKind;
-  if UsesData then
-    Command := Command or CommandDataPresent;
-  Write32(Host, SdhciArgument, Argument);
-  Write32(Host, SdhciTransferMode, TransferMode or (Command shl 16));
-  Status := WaitForStatus(Host, InterruptCommandComplete, CommandTimeoutMilliseconds);
-  if (Status and InterruptCommandComplete) = 0 then
-  begin
-    RecoverFromError(Host, Status, UsesData);
-    Exit;
-  end;
-  ReadResponse(Host);
-  Result := True;
-end;
-
-function RunCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseKind: Word): Boolean;
-var
-  Status: LongWord;
-begin
-  Result := IssueCommand(Host, Index, Argument, ResponseKind, 0, False);
-  if not Result or ((ResponseKind and 3) <> CommandResponse48Busy) then
-    Exit;
-  { The busy signal ends with "transfer complete". }
-  Status := WaitForStatus(Host, InterruptTransferComplete, DataTimeoutMilliseconds);
-  Result := (Status and InterruptTransferComplete) <> 0;
-  if not Result then
-    RecoverFromError(Host, Status, True);
-end;
-
-{ ADMA2 descriptors for ByteCount bytes of the bounce buffer. }
-procedure BuildAdmaTable(Host: PSdhciHost; ByteCount: LongWord);
-var
-  Descriptors: PLongWord;
-  Offset: LongWord;
-  Piece: LongWord;
-  Attributes: LongWord;
-  Index: LongWord;
-begin
-  Descriptors := PLongWord(Host^.AdmaTable.Address);
-  Offset := 0;
-  Index := 0;
-  while Offset < ByteCount do
-  begin
-    Piece := ByteCount - Offset;
-    if Piece > AdmaPieceBytes then
-      Piece := AdmaPieceBytes;
-    Attributes := AdmaValid or AdmaTransfer;
-    if Offset + Piece >= ByteCount then
-      Attributes := Attributes or AdmaEnd;
-    Descriptors[Index * 2] := Attributes or (Piece shl 16);
-    Descriptors[Index * 2 + 1] := LongWord(Host^.Bounce.DeviceAddress + Offset);
-    Offset := Offset + Piece;
-    Inc(Index);
-  end;
-  FullMemoryBarrier;
-end;
-
-{ Moves the data of the command just issued through the buffer data
-  port, a block at a time. }
-function TransferByProcessor(Host: PSdhciHost; IsRead: Boolean; BlockCount, BlockSize: LongWord;
-  Buffer: PByte): Boolean;
-var
-  Block: LongWord;
-  Word32: LongWord;
-  Status: LongWord;
-  ReadyBit: LongWord;
-  Words: PLongWord;
-begin
-  Result := False;
-  if IsRead then
-    ReadyBit := InterruptBufferReadReady
-  else
-    ReadyBit := InterruptBufferWriteReady;
-  for Block := 1 to BlockCount do
-  begin
-    Status := WaitForStatus(Host, ReadyBit, DataTimeoutMilliseconds);
-    if (Status and ReadyBit) = 0 then
-    begin
-      Host^.LastError := Status;
-      Exit;
-    end;
-    Words := PLongWord(Buffer + (Block - 1) * BlockSize);
-    for Word32 := 1 to BlockSize div 4 do
-      if IsRead then
-        Words[Word32 - 1] := Read32(Host, SdhciBufferData)
-      else
-        Write32(Host, SdhciBufferData, Words[Word32 - 1]);
-  end;
-  Result := True;
-end;
-
-function RunDataCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; IsRead: Boolean;
-  BlockCount, BlockSize: LongWord; Buffer: PByte): Boolean;
-var
-  ByteCount: LongWord;
-  TransferMode: Word;
-  Status: LongWord;
-  Control: Byte;
-begin
-  Result := False;
-  ByteCount := BlockCount * BlockSize;
-  if (BlockCount = 0) or (ByteCount > SdhciBounceBytes) or (BlockCount > $FFFF) then
-    Exit;
-  TransferMode := TransferBlockCountEnable;
-  if IsRead then
-    TransferMode := TransferMode or TransferRead;
-  if BlockCount > 1 then
-    TransferMode := TransferMode or TransferMultipleBlocks or TransferAutoCommand12;
-
-  Control := Read8(Host, SdhciHostControl1) and not HostControlDmaMask;
-  if Host^.UsesAdma then
-  begin
-    if IsRead then
-      PrepareDmaFromDevice(Host^.Dma, Host^.Bounce.Address, ByteCount)
-    else
-    begin
-      CopyMemory(Host^.Bounce.Address, Buffer, ByteCount);
-      PrepareDmaToDevice(Host^.Dma, Host^.Bounce.Address, ByteCount);
-    end;
-    BuildAdmaTable(Host, ByteCount);
-    Write32(Host, SdhciAdmaAddress, LongWord(Host^.AdmaTable.DeviceAddress));
-    Write32(Host, SdhciAdmaAddressHigh, LongWord(Host^.AdmaTable.DeviceAddress shr 32));
-    Control := Control or HostControlAdma32;
-    TransferMode := TransferMode or TransferDmaEnable;
-  end;
-  Write8(Host, SdhciHostControl1, Control);
-  Write32(Host, SdhciBlockSize, (BlockSize and $FFF) or BlockSizeBoundary512K or (BlockCount shl 16));
-
-  if not IssueCommand(Host, Index, Argument, CommandResponse48 or CommandCrcCheck or CommandIndexCheck,
-    TransferMode, True) then
-    Exit;
-  if not Host^.UsesAdma and not TransferByProcessor(Host, IsRead, BlockCount, BlockSize, Buffer) then
-  begin
-    RecoverFromError(Host, Host^.LastError, True);
-    if BlockCount > 1 then
-      RunCommand(Host, MmcStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
-    Exit;
-  end;
-  Status := WaitForStatus(Host, InterruptTransferComplete, DataTimeoutMilliseconds);
-  if ((Status and InterruptTransferComplete) = 0) or ((Status and ErrorsAll) <> 0) then
-  begin
-    RecoverFromError(Host, Status, True);
-    if BlockCount > 1 then
-      RunCommand(Host, MmcStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
-    Exit;
-  end;
-  if Host^.UsesAdma and IsRead then
-  begin
-    FinishDmaFromDevice(Host^.Dma, Host^.Bounce.Address, ByteCount);
-    CopyMemory(Buffer, Host^.Bounce.Address, ByteCount);
-  end;
-  Result := True;
-end;
-
-{ --- For Drivers.Sdhci.Uhs ------------------------------------------------------ }
+{ --- For Drivers.Sdhci.CardPower, Commands and Uhs ------------------------------- }
 
 function SdhciRead8(Host: PSdhciHost; Offset: LongWord): Byte;
 begin
@@ -935,15 +495,9 @@ begin
   Result := ResetLines(Host, Lines);
 end;
 
-function SdhciIssueCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseKind: Word;
-  TransferMode: Word; UsesData: Boolean): Boolean;
+procedure SdhciStallMicroseconds(Microseconds: QWord);
 begin
-  Result := IssueCommand(Host, Index, Argument, ResponseKind, TransferMode, UsesData);
-end;
-
-function SdhciWaitForLinesFree(Host: PSdhciHost; Lines: LongWord): Boolean;
-begin
-  Result := WaitForLinesFree(Host, Lines);
+  StallMicroseconds(Microseconds);
 end;
 
 procedure SdhciClearStatus(Host: PSdhciHost);
