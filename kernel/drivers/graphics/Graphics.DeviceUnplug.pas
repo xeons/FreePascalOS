@@ -68,6 +68,7 @@ uses
   Runtime.Memory,
   Memory.Layout,
   Memory.PhysicalPages,
+  Memory.KernelHeap,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
   Kernel.Mutex,
@@ -175,10 +176,12 @@ begin
   end;
 end;
 
-{ What FinishKmsSetup made: the blobs it published and the object ids. }
+{ What FinishKmsSetup and the standard properties made: the blobs it
+  published, the object ids, the properties. }
 procedure DiscardKmsSetup(Device: PGraphicsDevice);
 var
   Index: LongInt;
+  Role: TKmsPropertyRole;
 begin
   if (Device^.Features and GraphicsFeatureModeset) = 0 then
     Exit;
@@ -196,7 +199,14 @@ begin
       Device^.Kms.Connectors[Index].EdidBlob := nil;
     end;
   ReleaseMutex(Device^.Lock);
+  { The ids go, then the properties (each its own record). }
   DiscardKmsObjects(Device);
+  for Role := Low(TKmsPropertyRole) to High(TKmsPropertyRole) do
+    if Device^.Kms.Properties[Role] <> nil then
+    begin
+      FreeKernelMemory(Device^.Kms.Properties[Role]);
+      Device^.Kms.Properties[Role] := nil;
+    end;
 end;
 
 procedure RedirectAperture(Device: PGraphicsDevice);
