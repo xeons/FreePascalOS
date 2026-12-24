@@ -25,8 +25,9 @@
   and reads the lid and the adapters; a display output with _BCL and
   _BCM becomes the "acpi-video" backlight (Io.Backlight: a graphics
   driver's own control wins over it); then the Framework embedded
-  controller is looked for (Drivers.FrameworkEc, on Framework machines
-  only). Then it waits: a Notify on the lid or an adapter (noted by the
+  controller is looked for (the controller a driver registered,
+  Power.PlatformProviders: Drivers.FrameworkPlatform, on Framework
+  machines only). Then it waits: a Notify on the lid or an adapter (noted by the
   handler while AML runs) has it read them again; every 5 seconds the
   controller's memory map is read again (and, without an ACPI lid, its
   lid switch is the lid). Machines without these (QEMU's) have nothing
@@ -48,7 +49,8 @@
   a lid still closed (the controller's chatter) sends the machine back
   to sleep.
 
-  At start the AMD PMC (Drivers.AmdPmc) and the LPS0 device
+  At start the low-power idle device (AMD's PMC, Drivers.AmdPmc,
+  registered with Power.PlatformProviders) and the LPS0 device
   (Io.LowPowerStandby) are looked for too, so the boot log says what
   suspend to idle will have.
 
@@ -99,20 +101,15 @@ uses
   Io.Backlight,
   Io.AcpiVideoKeys,
   Io.InputEvents,
-  Drivers.ChromeEcCommands,
-  Drivers.FrameworkEc,
-  Drivers.ChromeEcCellDrivers,
   Io.IdleWake,
+  Power.PlatformProviders,
   Io.LowPowerStandby,
   Io.PowerManagement,
   Io.KeyboardBacklight,
   Io.AmbientLight,
-  Drivers.AmdPmc,
-  Drivers.FrameworkUsbPorts,
   Power.AcpiSupplies,
   Processes.SuspendToIdle,
   AmbientBrightness,
-  Usb4.Domains,
   Processes.Thread,
   Processes.Suspend,
   BacklightLevels,
@@ -427,13 +424,14 @@ end;
 { Without an ACPI lid, the controller's lid switch. }
 procedure TakeControllerLid;
 var
-  Ec: TFrameworkEcState;
+  Controller: TPlatformControllerOperations;
+  Open: Boolean;
 begin
-  if (Devices.Lid <> nil) or not FrameworkEcIsPresent then
+  Controller := PlatformController;
+  if (Devices.Lid <> nil) or not Assigned(Controller.ReadLid) then
     Exit;
-  GetFrameworkEcState(Ec);
-  if Ec.LidKnown then
-    TakeLidState(Ec.LidOpen);
+  if Controller.ReadLid(Open) then
+    TakeLidState(Open);
 end;
 
 { --- The thread -------------------------------------------------------------------------------------- }
@@ -519,7 +517,7 @@ begin
   else
     DebugWrite('no');
   DebugWrite(', embedded controller ');
-  if FrameworkEcIsPresent then
+  if Assigned(PlatformController.IsPresent) and PlatformController.IsPresent() then
     DebugWriteLine('Framework')
   else
     DebugWriteLine('none');
@@ -663,40 +661,36 @@ begin
   NoteBoundDevicesChanged;
 end;
 
+{ The low-power idle device's driver (AMD's PMC) stops and starts. }
 function StopPmc(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
 begin
-  StopAmdPmc;
+  if Assigned(LowPowerIdleDevice.Stop) then
+    LowPowerIdleDevice.Stop();
   Result := True;
 end;
 
 function PmcStarted(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
 begin
-  { At boot this thread looks for it (StartAmdPmc in RunPlatform). }
-  if Node^.StopCount > 0 then
-    StartAmdPmc;
+  { At boot this thread looks for it (the device's Start in RunPlatform). }
+  if Assigned(LowPowerIdleDevice.Started) then
+    LowPowerIdleDevice.Started(Node);
   Result := True;
 end;
 
-var
-  { The Framework controller's ACPI node (cros-ec-lpc's), for its cells. }
-  ChromeEcNode: PDeviceNode;
-
-{ cros-ec-lpc stops (its cells stopped before): nothing touches the
-  controller until it starts again. }
+{ cros-ec-lpc stops (its cells stopped before) and starts: the
+  controller's driver (Power.PlatformProviders) lets go of it and takes
+  it back with its cells. }
 function StopChromeEc(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
 begin
-  ReleaseFrameworkEc;
+  if Assigned(PlatformController.Stop) then
+    PlatformController.Stop();
   Result := True;
 end;
 
-{ At boot this thread looks for the controller (StartFrameworkEc in
-  RunPlatform) and makes its cells; after a stop the cells come back
-  here. }
 function ChromeEcStarted(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
 begin
-  ChromeEcNode := Node;
-  if (Node^.StopCount > 0) and RetakeFrameworkEc then
-    CreateChromeEcCells(Node);
+  if Assigned(PlatformController.Started) then
+    PlatformController.Started(Node);
   Result := True;
 end;
 
@@ -735,10 +729,10 @@ begin
   RegisterNotifyHandler(@NoteNotify);
   ReadLid;
   ReadAdapters;
-  if StartFrameworkEc(Devices.HasChromeEc) then
-    CreateChromeEcCells(ChromeEcNode);
-  StartFrameworkUsbPorts;
-  StartAmdPmc;
+  if Assigned(PlatformController.Start) then
+    PlatformController.Start(Devices.HasChromeEc);
+  if Assigned(LowPowerIdleDevice.Start) then
+    LowPowerIdleDevice.Start();
   TakeControllerLid;
   WriteSummary;
   ResetAmbientBrightness(Ambient);
@@ -767,8 +761,8 @@ begin
     if UptimeMilliseconds < NextSlowPoll then
       Continue;
     NextSlowPoll := UptimeMilliseconds + PollMilliseconds;
-    PollFrameworkEc;
-    PollFrameworkUsbPorts;
+    if Assigned(PlatformController.Poll) then
+      PlatformController.Poll();
     RefreshKeyboardBacklight;
     TakeControllerLid;
   end;
@@ -785,71 +779,6 @@ end;
 
 { --- The system calls' side ----------------------------------------------------------------------------- }
 
-procedure AddControllerState(var State: TAbiPlatformState);
-var
-  Ec: TFrameworkEcState;
-  Index: Integer;
-  Sensor: Integer;
-begin
-  GetFrameworkEcState(Ec);
-  if not Ec.Present then
-    Exit;
-  State.Flags := State.Flags or PlatformHasController;
-  CopyText(@State.ControllerName[0], 'Framework (ChromeOS EC)', AbiPlatformNameCapacity);
-  if Ec.Version.CurrentImage = 1 then
-    CopyText(@State.ControllerVersion[0], @Ec.Version.ReadOnlyVersion[0], AbiPlatformNameCapacity)
-  else
-    CopyText(@State.ControllerVersion[0], @Ec.Version.ReadWriteVersion[0], AbiPlatformNameCapacity);
-  if Ec.HasChargeLimit then
-  begin
-    State.Flags := State.Flags or PlatformHasChargeLimit;
-    State.ChargeLimitPercent := Ec.ChargeLimitPercent;
-  end;
-  if Ec.Battery.Present and not Ec.Battery.Invalid then
-  begin
-    State.Flags := State.Flags or PlatformHasControllerBattery;
-    State.BatteryCycleCount := Ec.Battery.CycleCount;
-    State.BatteryDesignCapacity := Ec.Battery.DesignCapacity;
-    State.BatteryFullCapacity := Ec.Battery.LastFullCapacity;
-    State.BatteryRemainingCapacity := Ec.Battery.RemainingCapacity;
-    State.BatteryVoltage := Ec.Battery.Voltage;
-    State.BatteryCurrent := LongInt(Ec.Battery.Rate);
-    if Ec.Battery.Discharging then
-      State.BatteryCurrent := -State.BatteryCurrent;
-    if Ec.Battery.Charging then
-      State.BatteryState := State.BatteryState or BatteryCharging;
-    if Ec.Battery.Discharging then
-      State.BatteryState := State.BatteryState or BatteryDischarging;
-    if Ec.Battery.Critical then
-      State.BatteryState := State.BatteryState or BatteryCritical;
-  end;
-  if (State.AdapterState = PlatformStateUnknown) and Ec.Battery.Present then
-  begin
-    State.Flags := State.Flags or PlatformHasAdapter;
-    if Ec.Battery.AcPresent then
-      State.AdapterState := AdapterOnline
-    else
-      State.AdapterState := AdapterOffline;
-  end;
-  State.FanCount := Ec.Sensors.FanCount;
-  for Index := 0 to Ec.Sensors.FanCount - 1 do
-    if Index < AbiPlatformFanCapacity then
-    begin
-      State.FanRpm[Index] := Ec.Sensors.FanRpm[Index];
-      State.FanDuty[Index] := Ec.FanDuty;
-    end;
-  if Ec.FanDuty <> EcFanAutomatic then
-    State.Flags := State.Flags or PlatformFanManual;
-  Sensor := 0;
-  for Index := 0 to Ec.Sensors.TemperatureCount - 1 do
-    if Ec.Sensors.Present[Index] and (Sensor < AbiPlatformSensorCapacity) then
-    begin
-      CopyText(@State.Sensors[Sensor].Name[0], @Ec.SensorNames[Index][0], AbiPlatformNameCapacity);
-      State.Sensors[Sensor].TemperatureMilliCelsius := Ec.Sensors.MilliCelsius[Index];
-      Inc(Sensor);
-    end;
-  State.SensorCount := Sensor;
-end;
 
 { The keyboard backlight, the ambient light, the USB-C ports and the
   last suspend to idle. }
@@ -857,6 +786,7 @@ procedure AddLaptopExtras(var State: TAbiPlatformState);
 var
   Age: QWord;
   Sleep: TIdleSleepReport;
+  Controller: TPlatformControllerOperations;
 begin
   State.KeyboardBacklightCount := GetKeyboardBacklight(State.KeyboardBacklightPercent,
     @State.KeyboardBacklightName[0], AbiPlatformLongNameCapacity);
@@ -873,7 +803,9 @@ begin
   end;
   if AutoBrightness then
     State.Flags := State.Flags or PlatformAutoBrightness;
-  if GetUsbCPorts(State.UsbCPortCount, State.UsbCPorts, State.ChargerInputMilliwatts) then
+  Controller := PlatformController;
+  if Assigned(Controller.GetUsbCPorts) and
+     Controller.GetUsbCPorts(State.UsbCPortCount, State.UsbCPorts, State.ChargerInputMilliwatts) then
     State.Flags := State.Flags or PlatformHasUsbCPorts;
   if CanSuspend and (PreferredSuspendWay = SuspendWayIdle) then
     State.Flags := State.Flags or PlatformSuspendsToIdle;
@@ -919,7 +851,8 @@ begin
     if BacklightIsBlanked then
       State.Flags := State.Flags or PlatformBacklightBlanked;
   end;
-  AddControllerState(State);
+  if Assigned(PlatformController.AddState) then
+    PlatformController.AddState(State);
   AddLaptopExtras(State);
 end;
 
@@ -946,18 +879,25 @@ begin
 end;
 
 function SetPlatformControl(Control: LongWord; Value: QWord): LongInt;
+var
+  Controller: TPlatformControllerOperations;
+  Usb4: TUsb4ControlOperations;
 begin
+  Controller := PlatformController;
+  Usb4 := Usb4Controls;
   case Control of
     PlatformControlChargeLimit:
       if Value > 100 then
         Result := ErrorInvalidArgument
+      else if not Assigned(Controller.SetChargeLimit) then
+        Result := ErrorUnsupported
       else
-        Result := SetFrameworkChargeLimit(LongWord(Value));
+        Result := Controller.SetChargeLimit(LongWord(Value));
     PlatformControlFanDuty:
-      if (Value and $FF) = PlatformFanAutomatic then
-        Result := SetFrameworkFanDuty(EcFanAutomatic)
+      if not Assigned(Controller.SetFanDuty) then
+        Result := ErrorUnsupported
       else
-        Result := SetFrameworkFanDuty(LongWord(Value and $FF));
+        Result := Controller.SetFanDuty(LongWord(Value and $FF));
     PlatformControlLidAction:
       Result := SetLidAction(Value);
     PlatformControlKeyboardBacklight:
@@ -968,9 +908,15 @@ begin
     PlatformControlAutoBrightness:
       Result := SetAutoBrightness(Value);
     PlatformControlUsb4Policy:
-      Result := SetUsb4TunnelPolicy(Value);
+      if not Assigned(Usb4.SetTunnelPolicy) then
+        Result := ErrorUnsupported
+      else
+        Result := Usb4.SetTunnelPolicy(Value);
     PlatformControlUsb4Approve:
-      Result := ApproveUsb4Device(Value);
+      if not Assigned(Usb4.ApproveDevice) then
+        Result := ErrorUnsupported
+      else
+        Result := Usb4.ApproveDevice(Value);
   else
     Result := ErrorInvalidArgument;
   end;

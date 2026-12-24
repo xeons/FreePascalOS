@@ -70,11 +70,17 @@ function AmdPmcIsPresent: Boolean;
 procedure EnterAmdPmcIdle;
 procedure LeaveAmdPmcIdle(SleptMilliseconds: QWord);
 procedure GetAmdPmcReport(out Report: TAmdPmcReport);
+{ Io.BuiltinDrivers: the PMC as the low-power idle device
+  (Power.PlatformProviders), which the platform thread starts and
+  suspend to idle tells. }
+procedure RegisterAmdPmcIdle;
 
 implementation
 
 uses
   Io.AcpiCoreDrivers,
+  Io.DeviceNodes,
+  Power.PlatformProviders,
   Runtime.Memory,
   Kernel.Clock,
   Kernel.Arch.Cpu,
@@ -424,6 +430,37 @@ end;
 procedure GetAmdPmcReport(out Report: TAmdPmcReport);
 begin
   Report := Drivers.AmdPmc.Report;
+end;
+
+{ The amd-pmc driver started: after a stop the PMC is found again (at
+  boot the platform thread looks for it). }
+procedure PmcDriverStarted(Node: PDeviceNode);
+begin
+  if Node^.StopCount > 0 then
+    StartAmdPmc;
+end;
+
+procedure GetIdleReport(out Report: TLowPowerIdleReport);
+var
+  Pmc: TAmdPmcReport;
+begin
+  GetAmdPmcReport(Pmc);
+  Report.Known := Pmc.Known;
+  Report.ReachedS0i3 := Pmc.ReachedS0i3;
+  Report.S0i3Microseconds := Pmc.S0i3Microseconds;
+end;
+
+procedure RegisterAmdPmcIdle;
+var
+  Operations: TLowPowerIdleOperations;
+begin
+  Operations.Start := @StartAmdPmc;
+  Operations.Stop := @StopAmdPmc;
+  Operations.Started := @PmcDriverStarted;
+  Operations.Enter := @EnterAmdPmcIdle;
+  Operations.Leave := @LeaveAmdPmcIdle;
+  Operations.GetReport := @GetIdleReport;
+  RegisterLowPowerIdleDevice(Operations);
 end;
 
 end.

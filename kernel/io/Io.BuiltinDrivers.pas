@@ -150,6 +150,9 @@ uses
   Drivers.SimulatedRadio,
   Usb4.ConnectionManager,
   Drivers.NetworkCards,
+  Drivers.FrameworkPlatform,
+  Drivers.AmdPmc,
+  Usb4.Domains,
   Io.DriverStartup;
 
 { Start routines whose results the start-up never looked at. }
@@ -247,6 +250,12 @@ procedure RegisterBuiltinDrivers;
 begin
   { The ethernet library's debug shell command. }
   RegisterNetworkCardCommands;
+  { The platform thread's providers (Power.PlatformProviders): the
+    Framework laptops' embedded controller, AMD's PMC as the low-power
+    idle device, the USB4 controls. }
+  RegisterFrameworkPlatform;
+  RegisterAmdPmcIdle;
+  RegisterUsb4PlatformControls;
   { With the platform's devices (a device tree's). The mailbox's
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;
