@@ -143,6 +143,16 @@ begin
   until UptimeMilliseconds >= Deadline;
 end;
 
+function Listed(const Names: TStringArray; const Name: string): Boolean;
+var
+  Known: string;
+begin
+  for Known in Names do
+    if SameText(Known, Name) then
+      Exit(True);
+  Result := False;
+end;
+
 function BrowseServices(const ServiceTypes: array of string; const Server: string; TimeoutMilliseconds: LongInt;
   out Status: LongInt): TDiscoveredServices;
 var
@@ -186,7 +196,7 @@ begin
     begin
       if not Service.HasSrv or not Service.HasTxt then
         Missing := Concat(Missing, [Service.Instance]);
-      if Service.HasSrv and (Length(Service.Addresses) = 0) then
+      if Service.HasSrv and (Length(Service.Addresses) = 0) and not Listed(Hosts, Service.Host) then
         Hosts := Concat(Hosts, [Service.Host]);
     end;
     if (Length(Missing) = 0) and (Length(Hosts) = 0) then
