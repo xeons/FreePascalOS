@@ -70,6 +70,7 @@ uses
   Drivers.UcsiAcpi,
   Drivers.AcpiWmi,
   Drivers.AsusWmi,
+  Drivers.WmiBinaryMof,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -142,6 +143,7 @@ begin
   RegisterUcsiAcpiDriver;
   RegisterAcpiWmiDriver;
   RegisterAsusWmiDriver;
+  RegisterWmiBinaryMofDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;
