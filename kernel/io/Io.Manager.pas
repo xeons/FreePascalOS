@@ -207,6 +207,10 @@ type
     Mode: LongWord;
     { Block devices: their size. }
     SizeInBytes: QWord;
+    { A character device read and written at an offset (pread, pwrite
+      and seeking, as a block device; a read-only memory's contents,
+      Linux's nvmem file): its requests carry the position. }
+    Seekable: Boolean;
     { Only one open at a time (the input devices, which the console
       holds open). }
     IsExclusive: Boolean;

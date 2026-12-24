@@ -525,6 +525,8 @@ begin
   begin
     PClassDeviceExtension(Result^.Extension)^.Relay := Relay;
     PClassDeviceExtension(Result^.Extension)^.Incarnation := Relay^.Incarnation;
+    { A read-only memory is read at offsets (Linux's nvmem file). }
+    Result^.Seekable := Relay^.ClassKind = DriverClassNvmem;
   end;
 end;
 

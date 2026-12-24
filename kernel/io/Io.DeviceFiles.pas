@@ -60,7 +60,10 @@ function ControlDevice(OpenFile: PDeviceFile; Code: QWord; Argument: QWord): Int
 { A control request with a record of Length bytes in kernel memory, which
   the driver reads and changes in place (the request's buffer). }
 function ControlDeviceWithData(OpenFile: PDeviceFile; Code: QWord; Data: Pointer; Length: QWord): Int64;
-{ pread and pwrite of a block device: at Offset, its position left
+{ A block device, or a character device marked Seekable: read and
+  written at a position. }
+function DeviceIsSeekable(Device: PDeviceObject): Boolean;
+{ pread and pwrite of a seekable device: at Offset, its position left
   alone. ErrorIllegalSeek for other devices. }
 function ReadDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 function WriteDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
@@ -203,20 +206,25 @@ end;
 function Transfer(OpenFile: PDeviceFile; Operation: TIoFunction; Buffer: Pointer; Length: QWord): Int64;
 begin
   Result := TransferAt(OpenFile, Operation, Buffer, Length, OpenFile^.Position);
-  if (Result > 0) and (OpenFile^.Device^.Kind = DeviceKindBlock) then
+  if (Result > 0) and DeviceIsSeekable(OpenFile^.Device) then
     OpenFile^.Position := OpenFile^.Position + QWord(Result);
+end;
+
+function DeviceIsSeekable(Device: PDeviceObject): Boolean;
+begin
+  Result := (Device^.Kind = DeviceKindBlock) or Device^.Seekable;
 end;
 
 function ReadDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 begin
-  if OpenFile^.IsDirectory or (OpenFile^.Device^.Kind <> DeviceKindBlock) then
+  if OpenFile^.IsDirectory or not DeviceIsSeekable(OpenFile^.Device) then
     Exit(-Int64(ErrorIllegalSeek));
   Result := TransferAt(OpenFile, IoFunctionRead, Buffer, Length, Offset);
 end;
 
 function WriteDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 begin
-  if OpenFile^.IsDirectory or (OpenFile^.Device^.Kind <> DeviceKindBlock) then
+  if OpenFile^.IsDirectory or not DeviceIsSeekable(OpenFile^.Device) then
     Exit(-Int64(ErrorIllegalSeek));
   Result := TransferAt(OpenFile, IoFunctionWrite, Buffer, Length, Offset);
 end;
@@ -309,7 +317,7 @@ function SeekDevice(OpenFile: PDeviceFile; Offset: Int64; Origin: QWord): Int64;
 var
   Base: Int64;
 begin
-  if OpenFile^.IsDirectory or (OpenFile^.Device^.Kind <> DeviceKindBlock) then
+  if OpenFile^.IsDirectory or not DeviceIsSeekable(OpenFile^.Device) then
     Exit(-Int64(ErrorUnsupported));
   case Origin of
     SeekFromStart: Base := 0;

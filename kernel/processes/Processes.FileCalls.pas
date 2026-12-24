@@ -514,7 +514,7 @@ begin
       Break;
     end;
     Total := Total + QWord(Count);
-  until (OpenFile^.IsDirectory) or (OpenFile^.Device^.Kind <> DeviceKindBlock) or
+  until (OpenFile^.IsDirectory) or not DeviceIsSeekable(OpenFile^.Device) or
     (QWord(Count) < Piece) or (Total = ByteCount);
   Result := Int64(Total);
 end;
@@ -693,7 +693,7 @@ var
   Base: Int64;
 begin
   if (Kind = HandleKindDevice) and not PDeviceFile(ObjectBody)^.IsDirectory and
-     (DeviceOfHandle(ObjectBody)^.Kind = DeviceKindBlock) then
+     DeviceIsSeekable(DeviceOfHandle(ObjectBody)) then
     Exit(SeekDevice(PDeviceFile(ObjectBody), Offset, Origin));
   if Kind <> HandleKindFile then
     Exit(Failure(ErrorIllegalSeek));
