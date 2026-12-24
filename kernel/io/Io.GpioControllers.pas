@@ -118,6 +118,16 @@ function FindGpioController(Device: PPlatformDevice; Source: PChar): PGpioContro
   The line is the current ledger owner's. Passive level. }
 function ConnectGpioInterrupt(Device: PPlatformDevice; GpioIndex: Integer; Handler: TGpioInterruptHandler;
   Context: Pointer; out Line: TGpioLine): Boolean;
+{ Linux's gpiod_get_index on an ACPI device then gpiod_to_irq, as
+  gpio-keys uses a GPIO: the ResourceIndex-th GPIO resource counting
+  GpioInt and GpioIo alike (the ACPI GPIO index), its first pin's
+  interrupt connected on both edges (IRQF_TRIGGER_RISING |
+  IRQF_TRIGGER_FALLING) with DebounceHundredths of a millisecond of
+  debounce asked of the controller (0: the resource's). The line reads
+  its raw level (ActiveLow false). False as ConnectGpioInterrupt.
+  Passive level. }
+function ConnectGpioResourceEdges(Device: PPlatformDevice; ResourceIndex: Integer; DebounceHundredths: Word;
+  Handler: TGpioInterruptHandler; Context: Pointer; out Line: TGpioLine): Boolean;
 { Gives a connected line back (Line.Controller nil after; nothing for
   a line not connected). Passive level. }
 procedure DisconnectGpioInterrupt(var Line: TGpioLine);
@@ -358,10 +368,9 @@ begin
       DeviceLinkInterrupt, InUse);
 end;
 
-function ConnectGpioInterrupt(Device: PPlatformDevice; GpioIndex: Integer; Handler: TGpioInterruptHandler;
-  Context: Pointer; out Line: TGpioLine): Boolean;
+function ConnectConnection(Device: PPlatformDevice; Connection: PAcpiGpioConnection;
+  Handler: TGpioInterruptHandler; Context: Pointer; out Line: TGpioLine): Boolean;
 var
-  Connection: PAcpiGpioConnection;
   Controller: PGpioController;
   Slot: Integer;
   Name: array[0..DeviceLedgerTextLength - 1] of Char;
@@ -369,7 +378,6 @@ begin
   ZeroMemory(@Line, SizeOf(Line));
   Result := False;
   EnsureLock;
-  Connection := GpioInterruptResource(Device, GpioIndex);
   if Connection = nil then
     Exit;
   AcquireMutex(LinesLock);
@@ -396,6 +404,32 @@ begin
   Line.ActiveLow := Connection^.Polarity = GpioActiveLow;
   Line.LevelTriggered := Connection^.LevelTriggered;
   Result := True;
+end;
+
+function ConnectGpioInterrupt(Device: PPlatformDevice; GpioIndex: Integer; Handler: TGpioInterruptHandler;
+  Context: Pointer; out Line: TGpioLine): Boolean;
+begin
+  Result := ConnectConnection(Device, GpioInterruptResource(Device, GpioIndex), Handler, Context, Line);
+end;
+
+function ConnectGpioResourceEdges(Device: PPlatformDevice; ResourceIndex: Integer; DebounceHundredths: Word;
+  Handler: TGpioInterruptHandler; Context: Pointer; out Line: TGpioLine): Boolean;
+var
+  Edges: TAcpiGpioConnection;
+begin
+  ZeroMemory(@Line, SizeOf(Line));
+  if (ResourceIndex < 0) or (ResourceIndex >= Device^.Resources.GpioCount) then
+    Exit(False);
+  Edges := Device^.Resources.Gpios[ResourceIndex];
+  Edges.IsInterrupt := True;
+  Edges.LevelTriggered := False;
+  Edges.Polarity := GpioActiveBoth;
+  if DebounceHundredths <> 0 then
+    Edges.DebounceTimeout := DebounceHundredths;
+  Result := ConnectConnection(Device, @Edges, Handler, Context, Line);
+  { The raw level: gpio-keys requests the line by number, without the
+    ACPI resource's polarity. }
+  Line.ActiveLow := False;
 end;
 
 function GpioLinesOfConsumer(Consumer: PPlatformDevice; Controller: PGpioController): Integer;

@@ -1667,9 +1667,13 @@ ACPI_POWER_TEST := build/tools/AcpiPowerTest
 ACPI_POWER_TABLE := build/tools/acpi-power-test.aml
 
 $(ACPI_POWER_TEST): tools/AcpiPowerTest/AcpiPowerTest.pas tools/AcpiPowerTest/AcpiPowerDeviceTests.pas \
-		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas shared/BacklightLevels.pas $(AML_TEST_SOURCES)
+		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas tools/AcpiPowerTest/AcpiPlatformDriverTests.pas \
+		kernel/firmware/Firmware.AcpiLpat.pas kernel/io/Io.SparseKeymaps.pas \
+		kernel/drivers/platform/Drivers.AsusWmiKeys.pas kernel/drivers/platform/Drivers.AcerWmiKeys.pas \
+		shared/BacklightLevels.pas $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/acpi-power-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units \
+		-Fukernel/io -Fukernel/drivers/platform $<
 
 $(ACPI_POWER_TABLE): tools/AcpiPowerTest/make-table.py
 	@mkdir -p build/tools

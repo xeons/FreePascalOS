@@ -51,6 +51,12 @@ function SetAcpiFanPercent(Node: PAmlNode; Percent: LongWord): Boolean;
 function IsAcpi4Fan(Node: PAmlNode): Boolean;
 { Its speed now in percent; False if it cannot say. }
 function ReadAcpiCoolingSpeed(Node: PAmlNode; out Percent: LongWord): Boolean;
+{ acpi_device_update_power as a fan that is not ACPI 4.0 meets it
+  (acpi_device_init_power then the state kept): with _PR0, the state its
+  resources' _STA give, and _PS0 run when they are all on (D0); without,
+  _PSC read when there is one, else D0 assumed (nothing run). False when
+  a _STA or _PSC cannot be evaluated. Interpreter's lock held. }
+function UpdateAcpiFanPower(Node: PAmlNode): Boolean;
 
 implementation
 
@@ -234,6 +240,54 @@ begin
     Exit;
   if ChildInteger(Resource, '_STA', 0) <> 0 then
     Percent := FullSpeed;
+  Result := True;
+end;
+
+function UpdateAcpiFanPower(Node: PAmlNode): Boolean;
+var
+  List, Status: TAmlValue;
+  Index: LongWord;
+  Resource: PAmlNode;
+  State: QWord;
+  AllOn: Boolean;
+begin
+  Result := False;
+  if Node = nil then
+    Exit;
+  if EvaluateChild(Node, '_PR0', List) then
+  begin
+    AllOn := True;
+    Result := True;
+    Index := 0;
+    while (List.Kind = AmlPackage) and (Index < List.Package^.Count) do
+    begin
+      Resource := ResolveNode(List.Package^.Elements[Index]);
+      Inc(Index);
+      if (Resource = nil) or (Resource^.Kind <> NodePowerResource) then
+        Continue;
+      if not EvaluateChild(Resource, '_STA', Status) then
+      begin
+        Result := False;
+        Break;
+      end;
+      if not ValueToInteger(Status, True, State) then
+        Result := False
+      else if (State and 1) = 0 then
+        AllOn := False;
+      ReleaseValue(Status);
+    end;
+    ReleaseValue(List);
+    if Result and AllOn and HasMethod(Node, '_PS0') then
+      Result := Run(Node, '_PS0', nil, 0);
+    Exit;
+  end;
+  if HasMethod(Node, '_PSC') then
+  begin
+    Result := EvaluateChild(Node, '_PSC', Status);
+    if Result then
+      ReleaseValue(Status);
+    Exit;
+  end;
   Result := True;
 end;
 

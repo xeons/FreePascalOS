@@ -29,12 +29,20 @@
   ppcc.N.*, Linux's power_limit_N_*; read again on Notify 83h). Its zone
   is an INT340x zone (Drivers.Int340xZones) named by the companion: from
   _TMP if that answers, else (TjMax in IA32_TEMPERATURE_TARGET, not 0)
-  the hottest core: TjMax minus IA32_THERM_STATUS bits 22:16 of each
-  processor, valid only with bit 31 (intel_tcc_get_temp; Goldmont's mask
-  7Fh, as the others here). Left out: Braswell's IOSF DTS sensors, the
-  RAPL and other MMIO features (none of these IDs has them in Linux's
-  table but Ice Lake, Skylake and Tiger Lake: RAPL, FIVR, WT_REQ) and
-  the tcc_offset_degree_celsius setting.
+  the hottest core: TjMax minus IA32_THERM_STATUS's digital readout of
+  each processor, valid only with bit 31 (intel_tcc_get_temp; the
+  readout and TCC offset masks by processor model as intel_tcc.c's
+  table: 7Fh and 7Fh on Goldmont and Goldmont Plus, these laptops).
+  tcc_offset_degree_celsius (IA32_TEMPERATURE_TARGET bits 24 up, by the
+  mask) is the node's property; suspend keeps it ("failed to save
+  offset" when it cannot be read), resume reads PPCC again and writes
+  the offset back unless the register is locked (bit 31)
+  (proc_thermal_suspend, proc_thermal_resume). Failing to install the
+  Notify handler fails the start. Left out: Braswell's IOSF DTS sensors
+  (Linux's only for 22DCh), the RAPL and other MMIO features (none of
+  these IDs has them in Linux's table but Ice Lake, Skylake and Tiger
+  Lake: RAPL, FIVR, WT_REQ), and writing the offset from user space
+  (no writable device properties here).
 }
 unit Drivers.ProcessorThermal;
 
@@ -63,6 +71,7 @@ uses
   Io.DeviceManager,
   Io.AcpiNamespace,
   Io.AcpiDeviceNotify,
+  Io.PowerManagement,
   Power.ThermalZones,
   Drivers.Int340xZones,
   Debug.Output;
@@ -76,7 +85,6 @@ const
   TemperatureTarget = $1A2;
   ThermalStatus = $19C;
   ReadingValid = LongWord(1) shl 31;
-  DigitalReadoutMask = $7F;
 
 type
   PProcessorThermal = ^TProcessorThermal;
@@ -86,6 +94,7 @@ type
     Zone: PInt340xZone;
     Limits: TProcessorPowerLimits;
     Notified: Boolean;
+    SavedOffset: LongInt;
   end;
 
   TCoreReading = record
@@ -156,6 +165,83 @@ begin
   Result := (Cpuid.Eax and 1) <> 0;
 end;
 
+var
+  TccOffsetMask: LongWord = $7F;
+  ReadoutMask: LongWord = $FF;
+  MasksKnown: Boolean;
+
+{ intel_tcc_init's table for the models these IDs come with (family 6),
+  the default 7Fh and FFh for the rest. }
+procedure ChooseTccMasks;
+var
+  Cpuid: TCpuidResult;
+  Family, Model: LongWord;
+begin
+  if MasksKnown then
+    Exit;
+  MasksKnown := True;
+  ExecuteCpuid(1, 0, Cpuid);
+  Family := (Cpuid.Eax shr 8) and $F;
+  Model := (Cpuid.Eax shr 4) and $F;
+  if (Family = 6) or (Family = 15) then
+    Model := Model or (((Cpuid.Eax shr 16) and $F) shl 4);
+  if Family <> 6 then
+    Exit;
+  case Model of
+    { Haswell (temp_nehalem): no offset. }
+    $3C, $45, $46:
+      begin
+        TccOffsetMask := 0;
+        ReadoutMask := $7F;
+      end;
+    { temp_broadwell. }
+    $3D, $47, $4E, $5E, $8E, $9E, $A5, $A6, $66, $7D, $7E, $4C, $9C:
+      begin
+        TccOffsetMask := $3F;
+        ReadoutMask := $7F;
+      end;
+    { temp_goldmont: Apollo Lake, Gemini Lake. }
+    $5C, $7A:
+      begin
+        TccOffsetMask := $7F;
+        ReadoutMask := $7F;
+      end;
+    { temp_tigerlake. }
+    $8C, $8D:
+      begin
+        TccOffsetMask := $3F;
+        ReadoutMask := $FF;
+      end;
+  end;
+end;
+
+{ intel_tcc_get_offset: -1 without one. }
+function ReadTccOffset: LongInt;
+begin
+  ChooseTccMasks;
+  if not HasDigitalSensor then
+    Exit(-1);
+  Result := LongInt((ReadModelSpecificRegister(TemperatureTarget) shr 24) and TccOffsetMask);
+end;
+
+{ intel_tcc_set_offset. }
+function WriteTccOffset(Offset: LongInt): Boolean;
+var
+  Value: QWord;
+begin
+  ChooseTccMasks;
+  Result := False;
+  if (TccOffsetMask = 0) or (Offset < 0) or (LongWord(Offset) > TccOffsetMask) then
+    Exit;
+  Value := ReadModelSpecificRegister(TemperatureTarget);
+  { Locked. }
+  if (Value and (QWord(1) shl 31)) <> 0 then
+    Exit;
+  Value := (Value and not (QWord(TccOffsetMask) shl 24)) or (QWord(Offset) shl 24);
+  WriteModelSpecificRegister(TemperatureTarget, Value);
+  Result := True;
+end;
+
 { On each processor in turn (Power.EveryProcessor). }
 procedure ReadCore(Context: Pointer);
 var
@@ -172,7 +258,7 @@ begin
     Reading^.Failed := True;
     Exit;
   end;
-  Temperature := Reading^.TjMax - LongInt((Status shr 16) and DigitalReadoutMask);
+  Temperature := Reading^.TjMax - LongInt((Status shr 16) and ReadoutMask);
   if not Reading^.Valid or (Temperature > Reading^.Hottest) then
     Reading^.Hottest := Temperature;
   Reading^.Valid := True;
@@ -183,6 +269,7 @@ var
   Reading: TCoreReading;
 begin
   MilliCelsius := NoTripPoint;
+  ChooseTccMasks;
   Reading.TjMax := ReadTjMax;
   Reading.Hottest := 0;
   Reading.Valid := False;
@@ -212,6 +299,32 @@ begin
   {$endif}
 end;
 
+procedure SuspendProcessorThermal(Context: Pointer);
+var
+  Thermal: PProcessorThermal;
+begin
+  Thermal := PProcessorThermal(Context);
+  Thermal^.SavedOffset := -1;
+  {$ifdef CPUX86_64}
+  Thermal^.SavedOffset := ReadTccOffset;
+  {$endif}
+  if Thermal^.SavedOffset < 0 then
+    DebugWriteLine('[proc_thermal] failed to save offset (-19)');
+end;
+
+procedure ResumeProcessorThermal(Context: Pointer);
+var
+  Thermal: PProcessorThermal;
+begin
+  Thermal := PProcessorThermal(Context);
+  if ReadPowerLimits(Thermal) then
+    PublishPowerLimits(Thermal);
+  {$ifdef CPUX86_64}
+  if Thermal^.SavedOffset >= 0 then
+    WriteTccOffset(Thermal^.SavedOffset);
+  {$endif}
+end;
+
 procedure NoteProcessorThermal(Context: Pointer; Value: LongWord);
 var
   Thermal: PProcessorThermal;
@@ -228,6 +341,9 @@ function StartProcessorThermal(Node: PDeviceNode): TDeviceStartStatus;
 var
   Thermal: PProcessorThermal;
   Reader: TInt340xReader;
+  {$ifdef CPUX86_64}
+  Offset: LongInt;
+  {$endif}
 begin
   Result := DeviceStartFailed;
   if Node^.FirmwareCompanion = nil then
@@ -254,7 +370,21 @@ begin
     Exit;
   end;
   Thermal^.Notified := InstallAcpiDeviceNotify(Thermal^.Companion, @NoteProcessorThermal, Thermal);
+  if not Thermal^.Notified then
+  begin
+    RemoveInt340xZone(Thermal^.Zone);
+    FreeKernelMemory(Thermal);
+    Exit;
+  end;
   PublishPowerLimits(Thermal);
+  {$ifdef CPUX86_64}
+  Offset := ReadTccOffset;
+  if Offset >= 0 then
+    SetNodeIntegerProperty(Node, 'tcc_offset_degree_celsius', Offset);
+  {$endif}
+  Thermal^.SavedOffset := -1;
+  RegisterPowerHandler('proc_thermal', PowerStageDevices, @SuspendProcessorThermal, @ResumeProcessorThermal,
+    Thermal);
   Node^.DriverContext := Thermal;
   DebugBeginMessage;
   DebugWriteTag('proc_thermal');
@@ -280,6 +410,7 @@ begin
   Thermal := PProcessorThermal(Node^.DriverContext);
   if Thermal = nil then
     Exit;
+  UnregisterPowerHandlersWith(Thermal);
   if Thermal^.Notified then
     RemoveAcpiDeviceNotify(Thermal^.Companion);
   Thermal^.Notified := False;

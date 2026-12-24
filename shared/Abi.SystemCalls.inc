@@ -4460,6 +4460,8 @@ const
   InputSwitchAdapter = 1;
   { Value 1: a convertible folded into a tablet (Linux's SW_TABLET_MODE). }
   InputSwitchTabletMode = 2;
+  { Value 1: docked (Linux's SW_DOCK). }
+  InputSwitchDock = 3;
 
   KeyCodeExtended = $100;
   { A keyboard's media and system keys (USB HID consumer and system

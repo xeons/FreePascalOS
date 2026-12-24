@@ -23,10 +23,12 @@
   answers is a sensor; otherwise PTYP says: 03h sensor, 0Bh charger,
   0Ch battery, anything else is not this driver's. A sensor is an
   INT340x thermal zone (Drivers.Int340xZones) with Notify 90h (read it)
-  and 81h (trip points changed, read them again); 80h is ignored. A
-  charger or battery with a PPSS package is a cooling device of PPSS's
-  count minus one states, set with SPPC and read with PPPC; in percent
-  here (Power.Cooling): the lowest state at or above it.
+  and 81h (trip points changed: read them again, then the zone); 80h is
+  ignored; failing to install the handler fails the sensor. A charger
+  or battery with a PPSS package is a cooling device of PPSS's count
+  minus one states, set with SPPC and read with PPPC; in percent here
+  (Power.Cooling): the lowest state at or above it. Stopping takes the
+  zone or the cooling device away.
 }
 unit Drivers.Int3403;
 
@@ -71,6 +73,7 @@ type
     Zone: PInt340xZone;
     MaximumState: LongWord;
     Notified: Boolean;
+    CoolingNumber: Integer;
   end;
 
 procedure NoteParticipant(Context: Pointer; Value: LongWord);
@@ -83,7 +86,11 @@ begin
   case Value of
     PerformanceChanged: ;
     ThermalEvent: UpdateInt340xZone(Participant^.Zone);
-    TripPointsChanged: UpdateInt340xTrips(Participant^.Zone);
+    TripPointsChanged:
+      begin
+        UpdateInt340xTrips(Participant^.Zone);
+        UpdateInt340xZone(Participant^.Zone);
+      end;
   end;
 end;
 
@@ -128,8 +135,9 @@ begin
     Participant^.MaximumState := Count - 1;
   Move(Participant^.Node^.Name, Name[0], 4);
   Name[4] := #0;
-  RegisterCoolingDevice(@Name[0], CoolingAcpiDevice, @SetPerformanceState, Participant);
-  Result := True;
+  Participant^.CoolingNumber := RegisterCoolingDevice(@Name[0], CoolingAcpiDevice, @SetPerformanceState,
+    Participant);
+  Result := Participant^.CoolingNumber >= 0;
 end;
 
 function ProbeParticipant(Device: PPlatformDevice): Boolean;
@@ -143,12 +151,16 @@ begin
   if Device^.Node = nil then
     Exit;
   LockAmlInterpreter;
+  { acpi_evaluate_integer_exclusive: an integer is wanted (a buffer
+    ACPICA's repair of the predefined name makes one of). }
   HasTemperature := EvaluatePath(PAmlNode(Device^.Node), '_TMP', nil, 0, Value);
   if HasTemperature then
   begin
+    HasTemperature := ValueToInteger(Value, True, Kind);
     ReleaseValue(Value);
-    Kind := TypeSensor;
-  end
+  end;
+  if HasTemperature then
+    Kind := TypeSensor
   else
     Kind := EvaluateInteger(PAmlNode(Device^.Node), 'PTYP', High(QWord));
   UnlockAmlInterpreter;
@@ -160,6 +172,7 @@ begin
   Participant^.Device := Device;
   Participant^.Node := PAmlNode(Device^.Node);
   Participant^.Kind := Kind;
+  Participant^.CoolingNumber := -1;
   if Kind = TypeSensor then
   begin
     Participant^.Zone := AddInt340xZone(Participant^.Node, Device^.DeviceNode, nil, nil);
@@ -169,6 +182,12 @@ begin
       Exit;
     end;
     Participant^.Notified := InstallAcpiDeviceNotify(Participant^.Node, @NoteParticipant, Participant);
+    if not Participant^.Notified then
+    begin
+      RemoveInt340xZone(Participant^.Zone);
+      FreeKernelMemory(Participant);
+      Exit;
+    end;
   end
   else if not AddCooling(Participant) then
   begin
@@ -216,17 +235,17 @@ begin
     RemoveAcpiDeviceNotify(Participant^.Node);
   Participant^.Notified := False;
   RemoveInt340xZone(Participant^.Zone);
+  Participant^.Zone := nil;
+  if Participant^.CoolingNumber >= 0 then
+    UnregisterCoolingDevice(Participant^.CoolingNumber);
+  Participant^.CoolingNumber := -1;
 end;
 
 procedure RemoveParticipant(Device: PPlatformDevice; Node: PDeviceNode);
 begin
-  { A cooling device stays registered (Power.Cooling keeps its devices,
-    their context with them): the record is kept for a charger or a
-    battery, freed for a sensor. }
   if (Node = nil) or (Node^.DriverContext = nil) then
     Exit;
-  if PParticipant(Node^.DriverContext)^.Kind = TypeSensor then
-    FreeKernelMemory(Node^.DriverContext);
+  FreeKernelMemory(Node^.DriverContext);
   Node^.DriverContext := nil;
 end;
 

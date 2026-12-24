@@ -29,8 +29,9 @@
 
   The policy itself stays where it is: the class describes what the
   policy has (the zone's temperature, its trip points in Linux's order:
-  critical, passive, then active 0 to 9, each with its type and
-  hysteresis; the governor "step_wise"), so the critical shutdown never
+  an INT340x zone's auxiliary ones first (passive, written through
+  trip_point_N_temp: PATx), critical, hot, passive, then active 0 to 9,
+  each with its type and hysteresis; the governor "step_wise"), so the critical shutdown never
   depends on a driver that can be restarting. A zone whose driver stops
   is detached by the policy and its class device held, then claimed
   back when the driver registers the zone again.
@@ -50,6 +51,8 @@ procedure PublishThermalZone(Context: Pointer; Node: PDeviceNode; Kind: LongWord
 procedure WithdrawThermalZone(Context: Pointer);
 { Power.Cooling: device Number registered (Kind: Cooling*). }
 procedure PublishCoolingDevice(Number: Integer; Kind: LongWord; Node: PDeviceNode);
+{ Power.Cooling: device Number unregistered (its class device goes). }
+procedure WithdrawCoolingDevice(Number: Integer);
 { Linux's trip point types. }
 function TripTypeName(Index, ActiveCount: LongInt; HasCritical, HasPassive: Boolean): PChar;
 
@@ -68,6 +71,9 @@ uses
 const
   MaximumZoneDevices = 12;
   HysteresisMilliCelsius = 3000;
+  { Linux's THERMAL_TEMP_INVALID. }
+  ThermalTempInvalid = -274000;
+  TripPrefix: PChar = 'trip_point_';
 
 type
   TZoneDevice = record
@@ -101,7 +107,8 @@ begin
     Result := nil;
 end;
 
-procedure AddTrip(var List: TClassAttributeList; Number: LongInt; Kind: PChar; MilliCelsius: LongInt);
+procedure AddTrip(var List: TClassAttributeList; Number: LongInt; Kind: PChar; MilliCelsius: LongInt;
+  Hysteresis: LongInt; Writable: Boolean);
 var
   Name: array[0..ClassAttributeNameLength - 1] of Char;
   Prefix: array[0..ClassAttributeNameLength - 1] of Char;
@@ -111,13 +118,21 @@ begin
   AppendDecimalText(@Prefix[0], SizeOf(Prefix), LongWord(Number));
   CopyText(@Name[0], @Prefix[0], SizeOf(Name));
   AppendText(@Name[0], SizeOf(Name), '_temp');
-  AddIntegerAttribute(List, @Name[0], MilliCelsius);
+  { THERMAL_TEMP_INVALID for a trip point not set yet. }
+  if MilliCelsius = NoTripPoint then
+    MilliCelsius := ThermalTempInvalid;
+  if Writable then
+    AddIntegerAttribute(List, @Name[0], MilliCelsius, ClassAttributeWritable)
+  else
+    AddIntegerAttribute(List, @Name[0], MilliCelsius);
   CopyText(@Name[0], @Prefix[0], SizeOf(Name));
   AppendText(@Name[0], SizeOf(Name), '_type');
   AddTextAttribute(List, @Name[0], Kind);
   CopyText(@Name[0], @Prefix[0], SizeOf(Name));
   AppendText(@Name[0], SizeOf(Name), '_hyst');
-  if TextIsEqual(Kind, 'critical') then
+  if Hysteresis >= 0 then
+    AddIntegerAttribute(List, @Name[0], Hysteresis)
+  else if TextIsEqual(Kind, 'critical') then
     AddIntegerAttribute(List, @Name[0], 0)
   else
     AddIntegerAttribute(List, @Name[0], HysteresisMilliCelsius);
@@ -128,6 +143,7 @@ var
   Zone: TThermalZone;
   Index: Integer;
   Number: LongInt;
+  Hysteresis: LongInt;
 begin
   Index := FindThermalZone(Device^.ClassData);
   if (Index < 0) or not GetThermalZone(Index, Zone) then
@@ -143,24 +159,73 @@ begin
   AddTextAttribute(List, 'available_policies', 'step_wise');
   AddTextAttribute(List, 'path', @Zone.Name[0]);
   Number := 0;
+  Hysteresis := -1;
+  if Zone.HasHysteresis then
+    Hysteresis := Zone.HysteresisMilliCelsius;
+  for Index := 0 to Zone.AuxiliaryCount - 1 do
+  begin
+    AddTrip(List, Number, 'passive', Zone.AuxiliaryMilliCelsius[Index], Hysteresis,
+      Assigned(Zone.WriteAuxiliary));
+    Inc(Number);
+  end;
   if Zone.CriticalMilliCelsius <> NoTripPoint then
   begin
-    AddTrip(List, Number, 'critical', Zone.CriticalMilliCelsius);
+    AddTrip(List, Number, 'critical', Zone.CriticalMilliCelsius, Hysteresis, False);
+    Inc(Number);
+  end;
+  if Zone.HasHot then
+  begin
+    AddTrip(List, Number, 'hot', Zone.HotMilliCelsius, Hysteresis, False);
     Inc(Number);
   end;
   if Zone.PassiveMilliCelsius <> NoTripPoint then
   begin
-    AddTrip(List, Number, 'passive', Zone.PassiveMilliCelsius);
+    AddTrip(List, Number, 'passive', Zone.PassiveMilliCelsius, Hysteresis, False);
     Inc(Number);
   end;
   for Index := 0 to Zone.ActiveCount - 1 do
   begin
-    AddTrip(List, Number, 'active', Zone.ActiveMilliCelsius[Index]);
+    AddTrip(List, Number, 'active', Zone.ActiveMilliCelsius[Index], Hysteresis, False);
     Inc(Number);
   end;
   { What the policy does about it now (ours, not Linux's). }
   AddIntegerAttribute(List, 'limit_percent', Zone.LimitPercent);
   AddIntegerAttribute(List, 'polling_delay', Zone.PollMilliseconds);
+end;
+
+{ trip_point_N_temp of an auxiliary trip point (the first ones). }
+function StoreZone(Device: PClassDevice; constref Attribute: TAbiClassAttribute): LongInt;
+var
+  Index: Integer;
+  Trip: Integer;
+  Position: Integer;
+  Name: array[0..ClassAttributeNameLength] of Char;
+begin
+  CopyMemory(@Name[0], @Attribute.Name[0], ClassAttributeNameLength);
+  Name[ClassAttributeNameLength] := #0;
+  Position := 0;
+  while (Position < 11) and (Name[Position] = TripPrefix[Position]) do
+    Inc(Position);
+  if Position < 11 then
+    Exit(ErrorNotFound);
+  Trip := 0;
+  if not (Name[Position] in ['0'..'9']) then
+    Exit(ErrorNotFound);
+  while Name[Position] in ['0'..'9'] do
+  begin
+    Trip := Trip * 10 + Ord(Name[Position]) - Ord('0');
+    if Trip > 1000 then
+      Exit(ErrorNotFound);
+    Inc(Position);
+  end;
+  if not TextIsEqual(@Name[Position], '_temp') then
+    Exit(ErrorNotPermitted);
+  Index := FindThermalZone(Device^.ClassData);
+  if Index < 0 then
+    Exit(ErrorNotFound);
+  if (Attribute.Value < Low(LongInt) + 1) or (Attribute.Value > High(LongInt)) then
+    Exit(ErrorInvalidArgument);
+  Result := SetThermalZoneAuxiliaryTrip(Index, Trip, LongInt(Attribute.Value));
 end;
 
 function ZoneTypeOf(Kind: LongWord): PChar;
@@ -179,6 +244,7 @@ var
   Claimed: Boolean;
 begin
   ZoneRoutines.Describe := @DescribeZone;
+  ZoneRoutines.Store := @StoreZone;
   Free := -1;
   for Index := MaximumZoneDevices - 1 downto 0 do
     if ZoneDevices[Index].Context = Context then
@@ -260,6 +326,14 @@ begin
     KindText := 'pwm-fan';
   CoolingDevices[Number] := RegisterClassDevice(Node, DeviceClassCoolingDevice, @Name[0], KindText,
     @CoolingRoutines, Pointer(PtrUInt(Number)), Claimed);
+end;
+
+procedure WithdrawCoolingDevice(Number: Integer);
+begin
+  if (Number < 0) or (Number >= MaximumCoolingDevices) or (CoolingDevices[Number] = nil) then
+    Exit;
+  UnregisterClassDevice(CoolingDevices[Number]);
+  CoolingDevices[Number] := nil;
 end;
 
 end.

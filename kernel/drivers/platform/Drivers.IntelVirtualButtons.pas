@@ -30,9 +30,13 @@
   lock) or intel_vbtn_switchmap (tablet and laptop mode; the dock
   codes ignored); a press is released at once when the odd code has no
   entry or an ignored one. A switch event on a device without switches
-  registers them, as Linux does. Left out: the wake-up mode around
-  suspend (button wake events not reported) and VGBS again after
-  resume: this system has no suspend hook for platform drivers yet.
+  registers them, as Linux does. VGBS's bit 80h is the dock switch
+  (SW_DOCK). From system suspend to resume the device is in wake-up
+  mode (intel_vbtn_pm_prepare, device_may_wakeup): an event wakes the
+  machine from suspend to idle (pm_wakeup_hard_event; the embedded
+  controller's GPE, which carries these Notifies, stays enabled there:
+  acpi_ec_mark_gpe_for_wake) and a key event is not reported; resume
+  reads VGBS again when there are switches (intel_vbtn_pm_resume).
 }
 unit Drivers.IntelVirtualButtons;
 
@@ -59,12 +63,15 @@ uses
   Io.AcpiDeviceNotify,
   Io.SparseKeymaps,
   Io.PlatformKeys,
+  Io.PowerManagement,
+  Io.IdleWake,
   Debug.Output;
 
 const
   TabletModeFlag = $40;
   TabletModeFlagAlternative = $10;
   TabletModeFlags = TabletModeFlag or TabletModeFlagAlternative;
+  DockModeFlag = $80;
 
   ButtonMap: array[0..10] of TSparseKey = (
     (Kind: SparseKeyKey; Code: $C0; LinuxCode: LinuxKeyPower; SwitchValue: 0),
@@ -100,6 +107,8 @@ type
     DualAccelerometer: Boolean;
     HasButtons: Boolean;
     HasSwitches: Boolean;
+    { Between system suspend and resume. }
+    WakeupMode: Boolean;
     Buttons: TPlatformKeys;
     Switches: TPlatformKeys;
   end;
@@ -109,8 +118,9 @@ var
   Node: PAmlNode;
 begin
   LockAmlInterpreter;
+  { acpi_has_method: any object of the name. }
   Node := FindChild(PAmlNode(Device^.Node), SegmentOf(Name));
-  Result := (Node <> nil) and (Node^.Kind = NodeMethod);
+  Result := Node <> nil;
   UnlockAmlInterpreter;
 end;
 
@@ -165,7 +175,7 @@ begin
   if not Known then
     Exit;
   ReportPlatformSwitch(Buttons^.Switches, InputSwitchTabletMode, Ord((State and TabletModeFlags) = 0));
-  { SW_DOCK has no switch here. }
+  ReportPlatformSwitch(Buttons^.Switches, InputSwitchDock, Ord((State and DockModeFlag) <> 0));
 end;
 
 procedure NoteVirtualButton(Context: Pointer; Value: LongWord);
@@ -218,10 +228,35 @@ begin
       Buttons^.HasSwitches := True;
     end;
   end;
+  if Buttons^.WakeupMode then
+  begin
+    RequestIdleWake(IdleWakeDevice, Value);
+    { A button's wake event is not reported, as drivers/acpi/button.c. }
+    if Entry^.Kind = SparseKeyKey then
+    begin
+      ReleaseMutex(Buttons^.Lock);
+      Exit;
+    end;
+  end;
   Release := FindSparseKey(Map, Value or 1);
   AutoRelease := (Pressed <> 0) and ((Release = nil) or (Release^.Kind = SparseKeyIgnore));
   ReportSparseKeyEvent(Keys^, Map, Value, Pressed, AutoRelease);
   ReleaseMutex(Buttons^.Lock);
+end;
+
+procedure PrepareVirtualButtonsSleep(Context: Pointer);
+begin
+  PVirtualButtons(Context)^.WakeupMode := True;
+end;
+
+procedure ResumeVirtualButtons(Context: Pointer);
+var
+  Buttons: PVirtualButtons;
+begin
+  Buttons := PVirtualButtons(Context);
+  Buttons^.WakeupMode := False;
+  if Buttons^.HasSwitches then
+    DetectTabletMode(Buttons);
 end;
 
 function ProbeVirtualButtons(Device: PPlatformDevice): Boolean;
@@ -268,6 +303,8 @@ begin
   { After the buttons: VBDL may change it. }
   if HasSwitches then
     DetectTabletMode(Buttons);
+  RegisterPowerHandler('intel-vbtn', PowerStageDevices, @PrepareVirtualButtonsSleep, @ResumeVirtualButtons,
+    Buttons);
   if Device^.DeviceNode <> nil then
   begin
     PDeviceNode(Device^.DeviceNode)^.DriverContext := Buttons;
@@ -288,6 +325,8 @@ end;
 
 function StopVirtualButtons(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
 begin
+  if (Node <> nil) and (Node^.DriverContext <> nil) then
+    UnregisterPowerHandlersWith(Node^.DriverContext);
   RemoveAcpiDeviceNotify(Device^.Node);
   Result := True;
 end;

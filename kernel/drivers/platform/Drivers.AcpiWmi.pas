@@ -216,20 +216,16 @@ end;
 
 { --- _WDG ------------------------------------------------------------------------- }
 
+{ acpi_has_method: any object of that name in the device's scope (no
+  search upwards), as acpi_get_handle finds it. }
 function HasMethod(Device: PAmlNode; constref Name: TWmiMethodName): Boolean;
-var
-  Node: PAmlNode;
 begin
-  Node := FindChild(Device, SegmentOf(@Name[0]));
-  Result := (Node <> nil) and (Node^.Kind = NodeMethod);
+  Result := FindChild(Device, SegmentOf(@Name[0])) <> nil;
 end;
 
 function HasMethodNamed(Device: PAmlNode; Name: PChar): Boolean;
-var
-  Node: PAmlNode;
 begin
-  Node := FindChild(Device, SegmentOf(Name));
-  Result := (Node <> nil) and (Node^.Kind = NodeMethod);
+  Result := FindChild(Device, SegmentOf(Name)) <> nil;
 end;
 
 procedure WarnFirmware(Path: PChar; Name: PChar; What: PChar);
@@ -342,7 +338,18 @@ begin
   ReleaseValue(Value);
   HasEventData := HasMethodNamed(Device, '_WED');
   if Total > MaximumBusBlocks then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('wmi');
+    DebugWrite(@Bus^.Device^.Path[0]);
+    DebugWrite(': _WDG has ');
+    DebugWriteDecimal(Total);
+    DebugWrite(' blocks, the first ');
+    DebugWriteDecimal(MaximumBusBlocks);
+    DebugWriteLine(' are kept');
+    DebugEndMessage;
     Total := MaximumBusBlocks;
+  end;
   for Index := 0 to Total - 1 do
   begin
     Block := @Bus^.Blocks[Bus^.BlockCount];

@@ -48,6 +48,8 @@ interface
 const
   MaximumThermalZones = 16;
   MaximumActiveTrips = 10;
+  { An INT340x zone's PATx trip points (PAT0..PAT9). }
+  MaximumAuxiliaryTrips = 10;
   ThermalZoneNameCapacity = 32;
   { A trip point that is not there (Abi's ThermalTripNone). }
   NoTripPoint = Low(LongInt);
@@ -61,6 +63,9 @@ type
   TActiveCoolingRoutine = procedure(Zone: PThermalZone; Level: LongWord);
   { Reads the trip points again into Zone (a copy). }
   TTripPointReader = procedure(Zone: PThermalZone);
+  { Writes auxiliary trip point Index (a copy of the zone; passive
+    level): 0 or an Error* code. }
+  TAuxiliaryTripWriter = function(Zone: PThermalZone; Index: Integer; MilliCelsius: LongInt): LongInt;
 
   TThermalZone = record
     Name: array[0..ThermalZoneNameCapacity - 1] of Char;
@@ -98,6 +103,17 @@ type
       INT340x zones, which bind no cooling and only log a critical
       temperature (the thermal daemon in user space acts on them). }
     ShowOnly: Boolean;
+    { Shown with the others, acted on by nothing (Linux's INT340x zones):
+      the hot trip point, the auxiliary ones (passive, writable, listed
+      first: invalid until written), and one hysteresis for every trip
+      point (HasHysteresis; else the class's default). }
+    HasHot: Boolean;
+    HotMilliCelsius: LongInt;
+    AuxiliaryCount: Integer;
+    AuxiliaryMilliCelsius: array[0..MaximumAuxiliaryTrips - 1] of LongInt;
+    WriteAuxiliary: TAuxiliaryTripWriter;
+    HasHysteresis: Boolean;
+    HysteresisMilliCelsius: LongInt;
   end;
 
 { Adds a zone (its name, kind, reader, context, trip points and poll
@@ -119,10 +135,15 @@ procedure NotifyThermalZone(Context: Pointer; Value: QWord);
 { The number of the zone whose context is Context, or -1 (a detached
   zone is none). }
 function FindThermalZone(Context: Pointer): Integer;
+{ Linux's trip_point_N_temp store for zone Index's auxiliary trip point
+  Trip (its driver's writer, then the value kept): 0 or an Error* code.
+  Passive level. }
+function SetThermalZoneAuxiliaryTrip(Index, Trip: Integer; MilliCelsius: LongInt): LongInt;
 
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Text,
   Runtime.Memory,
   Kernel.SpinLock,
@@ -246,6 +267,9 @@ begin
   Zones[Index].CriticalMilliCelsius := Zone.CriticalMilliCelsius;
   Zones[Index].ActiveCount := Zone.ActiveCount;
   Zones[Index].ActiveMilliCelsius := Zone.ActiveMilliCelsius;
+  Zones[Index].HasHot := Zone.HasHot;
+  Zones[Index].HotMilliCelsius := Zone.HotMilliCelsius;
+  Zones[Index].AuxiliaryMilliCelsius := Zone.AuxiliaryMilliCelsius;
   { The fans are set again by the next reading. }
   Zones[Index].ActiveDriven := False;
   ReleaseSpinLock(Lock, PreviousLevel);
@@ -550,6 +574,24 @@ begin
     if (Zones[Index].Context = Context) and not Zones[Index].Detached then
       Exit(Index);
   Result := -1;
+end;
+
+function SetThermalZoneAuxiliaryTrip(Index, Trip: Integer; MilliCelsius: LongInt): LongInt;
+var
+  Zone: TThermalZone;
+  PreviousLevel: TPriorityLevel;
+begin
+  if not GetThermalZone(Index, Zone) or Zone.Detached then
+    Exit(ErrorNotFound);
+  if (Trip < 0) or (Trip >= Zone.AuxiliaryCount) or not Assigned(Zone.WriteAuxiliary) then
+    Exit(ErrorNotPermitted);
+  Result := Zone.WriteAuxiliary(@Zone, Trip, MilliCelsius);
+  if Result <> 0 then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Lock);
+  if (Index < ZoneCount) and (Zones[Index].Context = Zone.Context) then
+    Zones[Index].AuxiliaryMilliCelsius[Trip] := MilliCelsius;
+  ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
 procedure NotifyThermalZone(Context: Pointer; Value: QWord);

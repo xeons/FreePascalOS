@@ -84,12 +84,19 @@ type
   TPowerSupplyExtensionReader = procedure(Extension: PPowerSupplyExtension; var Values: TPowerSupplyValues);
   TPowerSupplyExtensionSetter = function(Extension: PPowerSupplyExtension; Prop: TPowerSupplyProperty;
     Value: Int64): LongInt;
+  { Whether an extension applies to battery SupplyName (Linux's
+    battery hook add_battery declining one). Under the class's lock:
+    no waiting. }
+  TPowerSupplyExtensionFilter = function(Extension: PPowerSupplyExtension; SupplyName: PChar): Boolean;
+
   TPowerSupplyExtension = record
     Name: PChar;
     Writable: TPowerSupplyPropertySet;
     Read: TPowerSupplyExtensionReader;
     Setter: TPowerSupplyExtensionSetter;
     Context: Pointer;
+    { nil: every battery. }
+    Accepts: TPowerSupplyExtensionFilter;
   end;
 
   { A supply changed notably (Supply nil: one went or came). }
@@ -149,6 +156,11 @@ begin
     Result := @Supply^.Device^.Name[0];
 end;
 
+function ExtensionApplies(Extension: PPowerSupplyExtension; Supply: PPowerSupply): Boolean;
+begin
+  Result := not Assigned(Extension^.Accepts) or Extension^.Accepts(Extension, PowerSupplyName(Supply));
+end;
+
 { Under the lock: Supply's reading with the extensions' values. }
 procedure ExtendedReading(Supply: PPowerSupply; out Reading: TPowerSupplyReading;
   out Writable: TPowerSupplyPropertySet);
@@ -161,6 +173,8 @@ begin
     Exit;
   for Index := 0 to ExtensionCount - 1 do
   begin
+    if not ExtensionApplies(Extensions[Index], Supply) then
+      Continue;
     if Assigned(Extensions[Index]^.Read) then
       Extensions[Index]^.Read(Extensions[Index], Reading.Values);
     Writable := Writable + Extensions[Index]^.Writable;
@@ -201,7 +215,7 @@ begin
   AcquireMutex(Lock);
   if Supply^.Reading.SupplyType = PowerSupplyTypeBattery then
     for Index := 0 to ExtensionCount - 1 do
-      if Prop in Extensions[Index]^.Writable then
+      if (Prop in Extensions[Index]^.Writable) and ExtensionApplies(Extensions[Index], Supply) then
         Extension := Extensions[Index];
   ReleaseMutex(Lock);
   if Extension <> nil then

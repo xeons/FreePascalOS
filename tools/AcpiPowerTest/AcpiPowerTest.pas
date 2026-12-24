@@ -48,7 +48,8 @@ uses
   Firmware.AcpiBatteries,
   Firmware.AcpiProcessorIdle,
   AcpiPowerDeviceTests,
-  AcpiLaptopDeviceTests;
+  AcpiLaptopDeviceTests,
+  AcpiPlatformDriverTests;
 
 var
   Failures: Integer;
@@ -287,7 +288,8 @@ begin
   CheckIdleStates;
   RunDeviceTests;
   RunLaptopDeviceTests;
-  Failures := Failures + DeviceFailures + LaptopFailures;
+  RunPlatformDriverTests;
+  Failures := Failures + DeviceFailures + LaptopFailures + PlatformDriverFailures;
   if Failures > 0 then
   begin
     WriteLn('ACPI POWER TEST FAILED: ', Failures, ' checks');

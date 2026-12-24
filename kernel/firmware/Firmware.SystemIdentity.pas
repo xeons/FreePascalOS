@@ -37,6 +37,7 @@ type
     Known: Boolean;
     Vendor: array[0..63] of Char;
     Product: array[0..63] of Char;
+    Version: array[0..63] of Char;
     { The low 7 bits of type 3's type byte; 0 if none. }
     ChassisType: Byte;
   end;
@@ -45,6 +46,12 @@ type
 function ReadSystemIdentity(out Identity: TSystemIdentity): Boolean;
 { Part occurs in Text (DMI_MATCH). }
 function TextContains(Text, Part: PChar): Boolean;
+{ Text is Whole (DMI_EXACT_MATCH). }
+function TextIsExactly(Text, Whole: PChar): Boolean;
+{ Linux's dmi_check_system for one entry: the vendor and product (and
+  version, when not nil) found in the system's strings, exactly when
+  Exact; nil parts are not checked. }
+function SystemMatches(constref Identity: TSystemIdentity; Vendor, Product, Version: PChar; Exact: Boolean): Boolean;
 
 implementation
 
@@ -74,6 +81,34 @@ begin
   end;
 end;
 
+function TextIsExactly(Text, Whole: PChar): Boolean;
+var
+  Index: Integer;
+begin
+  if (Text = nil) or (Whole = nil) then
+    Exit(False);
+  Index := 0;
+  while (Whole[Index] <> #0) and (Text[Index] = Whole[Index]) do
+    Inc(Index);
+  Result := (Whole[Index] = #0) and (Text[Index] = #0);
+end;
+
+function PartMatches(Text, Part: PChar; Exact: Boolean): Boolean;
+begin
+  if Part = nil then
+    Exit(True);
+  if Exact then
+    Result := TextIsExactly(Text, Part)
+  else
+    Result := TextContains(Text, Part);
+end;
+
+function SystemMatches(constref Identity: TSystemIdentity; Vendor, Product, Version: PChar; Exact: Boolean): Boolean;
+begin
+  Result := Identity.Known and PartMatches(@Identity.Vendor[0], Vendor, Exact) and
+    PartMatches(@Identity.Product[0], Product, Exact) and PartMatches(@Identity.Version[0], Version, Exact);
+end;
+
 function ReadSystemIdentity(out Identity: TSystemIdentity): Boolean;
 var
   Header: TAbiSmbiosTables;
@@ -83,6 +118,7 @@ begin
   Identity.Known := False;
   Identity.Vendor[0] := #0;
   Identity.Product[0] := #0;
+  Identity.Version[0] := #0;
   Identity.ChassisType := 0;
   Table := ReportedSmbiosTable(Header);
   if Table = nil then
@@ -91,6 +127,8 @@ begin
     SizeOf(Identity.Vendor));
   FindSmbiosString(Table, Header.TableLength, SmbiosTypeSystem, SmbiosProductNameField, @Identity.Product[0],
     SizeOf(Identity.Product));
+  FindSmbiosString(Table, Header.TableLength, SmbiosTypeSystem, SmbiosProductVersionField, @Identity.Version[0],
+    SizeOf(Identity.Version));
   if FindSmbiosByte(Table, Header.TableLength, SmbiosTypeChassis, SmbiosChassisTypeField, Chassis) then
     Identity.ChassisType := Chassis and $7F;
   Identity.Known := True;
