@@ -30,6 +30,7 @@ unit Drivers.IntelGen9State;
 interface
 
 uses
+  Abi.Graphics,
   Kernel.Mutex,
   Drivers.IntelPanelPowerTimings,
   Drivers.IntelGen9Watermarks,
@@ -101,6 +102,13 @@ type
     PortClock: LongWord;
     BitsPerPixel: LongWord;
     Pll: TBroxtonPllState;
+    { The transcoder it is lit through (the eDP transcoder for port A),
+      the mode, and DDI_BUF_CTL without its enable bit. }
+    Transcoder: LongInt;
+    Mode: TDrmModeModeinfo;
+    DdiBuffer: LongWord;
+    { The firmware lit it (its PLL and link are the firmware's). }
+    FirmwareLit: Boolean;
   end;
 
   TIntelGen9Display = record
@@ -114,6 +122,8 @@ type
     Backlight: TIntelGen9Backlight;
     { Each pipe's DDB share as programmed (Finish = Start: none). }
     PipeDdb: array[0..Gen9Pipes - 1] of TGen9DdbEntry;
+    { The output each pipe lights (-1: dark). }
+    PipeOutput: array[0..Gen9Pipes - 1] of LongInt;
     Latencies: TGen9Latencies;
     LatenciesRead: Boolean;
     { GEN8_DE_PORT_ISR's live hotplug bits the hotplug thread last saw. }

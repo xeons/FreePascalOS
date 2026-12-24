@@ -314,8 +314,37 @@ begin
   CheckNumber((Outcome.Levels[0] shr 3) and 3, 0, 'with the pre-emphasis capped to 0');
 end;
 
+procedure RunLinkChecks;
+var
+  Rate: LongWord;
+  Lanes: LongWord;
+  Edid: array[0..127] of Byte;
+begin
+  Check(ChooseGen9DpLink(270000, 4, 0, 148500, 24, Rate, Lanes) and (Rate = 162000) and (Lanes = 4),
+    '1080p on an HBR x4 sink: the lowest rate first, RBR x4');
+  Check(ChooseGen9DpLink(270000, 2, 0, 76420, 18, Rate, Lanes) and (Rate = 162000) and (Lanes = 2),
+    'the Asus panel''s 1366x768 at 18 bpp: RBR x2');
+  Check(ChooseGen9DpLink(540000, 4, 0, 533250, 24, Rate, Lanes) and (Rate = 540000) and (Lanes = 4),
+    '4K60 needs HBR2 x4');
+  Check(not ChooseGen9DpLink(540000, 4, 270000, 533250, 24, Rate, Lanes), 'not with the VBT''s HBR limit');
+  Check(not ChooseGen9DpLink(162000, 1, 0, 148500, 24, Rate, Lanes) and (Lanes = 0), 'nor 1080p on RBR x1');
+  Check(not ChooseGen9DpLink(810000, 4, 0, 1200000, 24, Rate, Lanes), 'HBR3 is not a Broxton rate');
+  CheckNumber(Gen9DpBitsPerPixel(0, nil), 24, 'DP at 8 bits per colour');
+  CheckNumber(Gen9DpBitsPerPixel(18, nil), 18, 'the VBT''s 18 bpp panel');
+  FillChar(Edid, SizeOf(Edid), 0);
+  Edid[18] := 1;
+  Edid[19] := 4;
+  Edid[20] := $80 or (1 shl 4);
+  CheckNumber(Gen9DpBitsPerPixel(0, @Edid[0]), 18, 'an EDID 1.4 6-bit panel');
+  Edid[20] := $80 or (3 shl 4);
+  CheckNumber(Gen9DpBitsPerPixel(0, @Edid[0]), 24, 'a 10-bit monitor runs at 8 bits per colour here');
+  Check((Gen9HdmiMaximumClock(False) = 300000) and (Gen9HdmiMaximumClock(True) = 340000),
+    'HDMI without scrambling: 300 MHz Broxton, 340 MHz Gemini Lake');
+end;
+
 procedure RunGen9PipeTests;
 begin
+  RunLinkChecks;
   RunDdbChecks;
   RunDdiChecks;
   RunTrainingStepChecks;

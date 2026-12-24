@@ -50,6 +50,12 @@ function StartDisplayEmulation(Device: PGraphicsDevice): LongInt;
 { Commits the emulation's configuration again (the master let go). The
   device's Lock is held. }
 procedure RestoreDisplayEmulation(Device: PGraphicsDevice);
+{ A driver's hotplug: Connector's status changed (published under the
+  device's Lock, which the caller does not hold now). A monitor that
+  came gets an output (or its old one lit again, at the size the display
+  device knows); one that went has its CRTC turned off, the output kept
+  dark (the display device layer cannot drop a display). }
+procedure ChangeEmulatedConnector(Device: PGraphicsDevice; Connector: LongInt);
 
 implementation
 
@@ -101,6 +107,8 @@ type
     CursorBuffer: PGraphicsBufferObject;
     CursorFramebuffer: PKmsFramebuffer;
     Cursor: TDisplayCursor;
+    { Its monitor went: its CRTC is off. }
+    Dark: Boolean;
   end;
 
   PEmulation = ^TEmulation;
@@ -571,7 +579,67 @@ begin
   if Emulation = nil then
     Exit;
   for Index := 0 to Emulation^.Count - 1 do
-    CommitOutput(@Emulation^.Outputs[Index]);
+    if not Emulation^.Outputs[Index].Dark then
+      CommitOutput(@Emulation^.Outputs[Index]);
+end;
+
+{ The output's CRTC and planes off. }
+function DarkenOutput(Output: PEmulatedOutput): Boolean;
+var
+  Device: PGraphicsDevice;
+  Commit: PKmsCommit;
+  Crtc: PKmsObject;
+  Plane: PKmsObject;
+begin
+  Device := Output^.Device;
+  if Device^.Master <> nil then
+    Exit(False);
+  Commit := BeginKmsCommit(Device, nil);
+  if Commit = nil then
+    Exit(False);
+  Crtc := @Device^.Kms.Crtcs[Output^.Crtc].Header;
+  SetRole(Device, Commit, Crtc, KmsRoleActive, 0);
+  SetRole(Device, Commit, Crtc, KmsRoleModeId, 0);
+  SetRole(Device, Commit, @Device^.Kms.Connectors[Output^.Connector].Header, KmsRoleConnectorCrtcId, 0);
+  Plane := @Device^.Kms.Planes[Output^.PrimaryPlane].Header;
+  SetRole(Device, Commit, Plane, KmsRoleFbId, 0);
+  SetRole(Device, Commit, Plane, KmsRoleCrtcId, 0);
+  if Output^.CursorPlane >= 0 then
+  begin
+    Plane := @Device^.Kms.Planes[Output^.CursorPlane].Header;
+    SetRole(Device, Commit, Plane, KmsRoleFbId, 0);
+    SetRole(Device, Commit, Plane, KmsRoleCrtcId, 0);
+  end;
+  Result := CommitKms(Device, Commit, DrmModeAtomicAllowModeset, 0) = ErrorNone;
+end;
+
+procedure ChangeEmulatedConnector(Device: PGraphicsDevice; Connector: LongInt);
+var
+  Emulation: PEmulation;
+  Output: PEmulatedOutput;
+  Index: LongInt;
+  Connected: Boolean;
+begin
+  Emulation := PEmulation(Device^.Kms.Emulation);
+  if (Emulation = nil) or (Connector < 0) then
+    Exit;
+  Output := nil;
+  for Index := 0 to Emulation^.Count - 1 do
+    if Emulation^.Outputs[Index].Connector = Connector then
+      Output := @Emulation^.Outputs[Index];
+  Connected := Device^.Kms.Connectors[Connector].Status = DrmConnectionConnected;
+  if Output = nil then
+  begin
+    if Connected and (Emulation^.Count <= High(Emulation^.Outputs)) then
+      StartOutput(Device, Emulation, Connector);
+    Exit;
+  end;
+  AcquireMutex(Device^.Lock);
+  if Connected and Output^.Dark then
+    Output^.Dark := not CommitOutput(Output)
+  else if not Connected and not Output^.Dark then
+    Output^.Dark := DarkenOutput(Output);
+  ReleaseMutex(Device^.Lock);
 end;
 
 end.

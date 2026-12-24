@@ -74,6 +74,8 @@ function RaiseGen9Cdclk(Gpu: PIntelGpu; Minimum: LongWord; Pipe: LongInt): PChar
   whose vblank a divider-only change waits for (-1: none, as for a VCO
   change, when no pipe may run). nil when done, else why not. }
 function SetGen9Cdclk(Gpu: PIntelGpu; Cdclk: LongWord; Pipe: LongInt): PChar;
+{ Waits (asleep, at most 50 ms) for Pipe's frame counter to move. }
+function WaitForVblank(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
 
 implementation
 

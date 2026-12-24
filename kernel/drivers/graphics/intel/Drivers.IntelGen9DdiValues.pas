@@ -135,11 +135,29 @@ procedure Gen9DisableSteps(Kind: TGen9DdiKind; out Steps: TGen9DdiSteps);
 { A step's name for the log and the tests. }
 function Gen9DdiStepName(Step: TGen9DdiStep): PChar;
 function Gen9DdiRegister(Base: LongWord; Port: LongInt): LongWord;
+{ The highest HDMI TMDS clock without scrambling: 300 MHz on Broxton
+  (intel_hdmi_source_max_tmds_clock), 340 MHz on Gemini Lake (which
+  Linux takes to 594 MHz with scrambling, not done here). }
+function Gen9HdmiMaximumClock(GeminiLake: Boolean): LongWord;
+{ intel_dp_compute_link_config_wide at one bpp: the lowest common rate
+  (Broxton's source rates against the sink's standard ones up to
+  SinkMaximumRate, and the VBT's limit; 0: none), then the fewest lanes
+  (1, 2, 4 up to SinkMaximumLanes) the mode fits. }
+function ChooseGen9DpLink(SinkMaximumRate, SinkMaximumLanes, VbtMaximumRate, PixelClock, BitsPerPixel: LongWord;
+  out LinkRate, Lanes: LongWord): Boolean;
+{ The pipe's bits per pixel for DP: 24, or the VBT's eDP bpp below it
+  (intel_dp_max_bpp), or 18 when the EDID says 6 bits per colour. }
+function Gen9DpBitsPerPixel(VbtBitsPerPixel: LongWord; Edid: PByte): LongWord;
 
 implementation
 
+uses
+  Drivers.IntelDisplayClocks;
+
 const
   IntelTranscoderEdp = $F;
+  { bxt_source_rates within the sinks' standard rates (RBR, HBR, HBR2). }
+  Gen9StandardRates: array[0..2] of LongWord = (162000, 270000, 540000);
   StepNames: array[TGen9DdiStep] of PChar = (
     'lane optimization', 'port PLL', 'panel power on', 'signal levels', 'sink D0', 'link training',
     'transcoder clock', 'MSA', 'pipe source', 'PIPE_MISC', 'transcoder timings', 'TRANSCONF', 'line time',
@@ -364,6 +382,52 @@ end;
 function Gen9DdiRegister(Base: LongWord; Port: LongInt): LongWord;
 begin
   Result := Base + LongWord(Port) * DdiRegistersApart;
+end;
+
+function Gen9HdmiMaximumClock(GeminiLake: Boolean): LongWord;
+begin
+  if GeminiLake then
+    Result := 340000
+  else
+    Result := 300000;
+end;
+
+function ChooseGen9DpLink(SinkMaximumRate, SinkMaximumLanes, VbtMaximumRate, PixelClock, BitsPerPixel: LongWord;
+  out LinkRate, Lanes: LongWord): Boolean;
+var
+  Index: LongInt;
+begin
+  LinkRate := 0;
+  Lanes := 0;
+  for Index := Low(Gen9StandardRates) to High(Gen9StandardRates) do
+  begin
+    if (Gen9StandardRates[Index] > SinkMaximumRate) or
+       ((VbtMaximumRate <> 0) and (Gen9StandardRates[Index] > VbtMaximumRate)) then
+      Break;
+    Lanes := 1;
+    while Lanes <= SinkMaximumLanes do
+    begin
+      if ModeFitsLink(BitsPerPixel, PixelClock, Lanes, Gen9StandardRates[Index]) then
+      begin
+        LinkRate := Gen9StandardRates[Index];
+        Exit(True);
+      end;
+      Lanes := Lanes * 2;
+    end;
+  end;
+  Lanes := 0;
+  Result := False;
+end;
+
+function Gen9DpBitsPerPixel(VbtBitsPerPixel: LongWord; Edid: PByte): LongWord;
+begin
+  Result := 24;
+  if (VbtBitsPerPixel <> 0) and (VbtBitsPerPixel < Result) then
+    Result := VbtBitsPerPixel;
+  { EDID 1.4 digital input: bits per colour in byte 20's 6:4 (1: 6). }
+  if (Edid <> nil) and (Edid[18] = 1) and (Edid[19] >= 4) and ((Edid[20] and $80) <> 0) and
+     (((Edid[20] shr 4) and 7) = 1) then
+    Result := 18;
 end;
 
 end.

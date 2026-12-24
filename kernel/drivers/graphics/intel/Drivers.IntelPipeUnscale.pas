@@ -65,7 +65,8 @@ unit Drivers.IntelPipeUnscale;
 interface
 
 uses
-  Drivers.IntelGpuState;
+  Drivers.IntelGpuState,
+  Drivers.IntelGen9Watermarks;
 
 { Whether a lit, scaled pipe can be taken over at its transcoder's mode;
   if so its readout is marked and the watermarks computed (logged).
@@ -73,6 +74,9 @@ uses
 function PrepareIntelPipeUnscale(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
 { The pipe source, scalers and plane 1's size and watermarks written for
   the mode (inside the vblank evasion, before PLANE_SURF). No waits. }
+{ pcode's memory latencies for the watermarks (skl_read_wm_latency and
+  adjust_wm_latency); all 0 if pcode did not answer. }
+function ReadLatencies(Gpu: PIntelGpu; out Latencies: TGen9Latencies): Boolean;
 procedure ApplyIntelPipeUnscale(Gpu: PIntelGpu; Pipe: LongInt);
 
 implementation
@@ -81,8 +85,7 @@ uses
   Debug.Output,
   Drivers.IntelMmio,
   Drivers.IntelDisplayRegisters,
-  Drivers.IntelPcode,
-  Drivers.IntelGen9Watermarks;
+  Drivers.IntelPcode;
 
 const
   DisplayArbitrationControl2 = $45004;
