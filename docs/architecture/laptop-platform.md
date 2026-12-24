@@ -502,18 +502,36 @@ unless locked) and a zone from `_TMP` or, without one, the hottest core
 intel_tcc.c by model). Neither 318Ch nor 5A8Ch has IOSF DTS or MMIO
 features in Linux's table (IOSF DTS is Braswell's only).
 
-**Acer notebooks** (`Drivers.AcerWmi`, `Drivers.AcerWmiKeys`; acer-wmi.c's
-WMID interfaces, no DMI quirk). Bound to `WMID_GUID1` (6AF4F258-...) or
-`WMID_GUID3` (61EF69EA-..., WMID v2); with `AMW0_GUID1` it declines (the
-AMW0 interfaces of older machines are not done). Capabilities come from
-SMBIOS type AAh (the communication button's bitmap and key number) or
-`WMID_GUID2`'s block; with `WMID_GUID3` the RF button and Launch Manager
-mode are turned on. Radio switches `acer-wireless`, `acer-bluetooth`,
-`acer-threeg` (WMID methods 1/2/10 and 4/5/11, or v2's Get/Set Device
-Status); hotkeys of `ACERWMID_EVENT_GUID` (an 8-byte buffer: function 1 is
-a key through `acer_wmi_keymap`, the radio keys report the radios'
-states, the touchpad toggle on or off); without the event GUID the radios
-are read every second.
+**Acer notebooks** (`Drivers.AcerWmi` with `Drivers.AcerWmiQuirks`,
+`Drivers.AcerWmiAmw0`, `Drivers.AcerWmiWmid`, `Drivers.AcerWmiKeys`;
+acer-wmi.c's `acer_wmi_init` and all four interfaces). Bound to
+`WMID_GUID1` (6AF4F258-...), `WMID_GUID3` (61EF69EA-...) or `AMW0_GUID1`
+(67C3371D-...). The blacklist (Aspire One AOA110/AOA150) stops it; with
+`AMW0_GUID1` the vendor must be Acer, Gateway or Packard Bell or a quirk
+must match. The quirk tables are Linux's (`acer_quirks`: Aspire
+1360/1520 brightness -1, the mail LED models, the Predator/Nitro gaming
+ones; `non_acer_quirks`: the Amilo, Medion and Lenovo wireless quirks; the
+Switch 10 models' forced `ACER_CAP_KBD_DOCK`). The interface: AMW0 alone,
+AMW0 v2 (with `WMID_GUID1`), WMID, WMID v2 (`WMID_GUID3`). Capabilities
+come from SMBIOS type AAh (the communication button's bitmap and key
+number) or `WMID_GUID2`'s block (queried with the block enabled; without
+20h the brightness has 9 steps), AMW0's register calls (`wmab_execute`:
+EAX 9610h with EBX A235h/0234h, the mail LED by EAX 86h) and the quirks;
+the brightness is taken away again (ACPI video or the GPU drives the
+panel). With `WMID_GUID3` the RF button and Launch Manager mode are
+turned on (the driver does not load without the latter). AMW0 reads the
+embedded controller (mail LED 0Ah bit 7, WLAN by quirk 7Bh/71h/78h or 0Ah
+bit 2, Bluetooth 0Ah bit 4) and writes through EAX 9610h; AMW0 v2 sets
+WLAN and Bluetooth through WMID and then AMW0. The mail LED is the light
+`acer-wmi::mail` (off over suspend and on removal). Radio switches
+`acer-wireless`, `acer-bluetooth`, `acer-threeg`; hotkeys of
+`ACERWMID_EVENT_GUID` (an 8-byte buffer: function 1 is a key through
+`acer_wmi_keymap`, the radio keys report the radios' states, the touchpad
+toggle on or off; 5 the keyboard dock with that capability; 4, 7 and 8
+nothing; others "Unknown function number - f - k"); failing to install
+its handler fails the driver; without the event GUID the radios are read
+every second (quirk 3's WLAN as a hardware block). Left out: the
+Predator/Nitro gaming features, the BST0001 accelerometer, EC raw mode.
 
 ## Calls, settings and pages
 
