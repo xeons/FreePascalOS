@@ -86,7 +86,8 @@ uses
   Kernel.Arch.UserMode,
   Kernel.Panic,
   Debug.Output,
-  Kernel.Arch.UserCopy;
+  Kernel.Arch.UserCopy,
+  Kernel.Arch.ModelSpecificAccess;
 
 const
   VectorDebug = 1;
@@ -276,6 +277,11 @@ var
 begin
   FaultAddress := 0;
   Vector := TrapFrameVector(Frame);
+
+  { A model specific register a fix tried that this processor (or its
+    hypervisor) does not have. }
+  if RecoverFromModelSpecificFault(Frame) then
+    Exit;
 
   { From a program, the entry code moved the frame to the thread's
     kernel stack, so its thread may be ended like at any exception. }

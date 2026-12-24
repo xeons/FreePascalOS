@@ -26,7 +26,8 @@
 #
 #   test-topology.sh <esp-directory>
 #
-# ACCEL=kvm runs it on the real processor.
+# ACCEL=kvm runs it on the real processor; QEMU_CPU picks another
+# processor model (EPYC for AMD's Zen 1, say).
 
 set -uo pipefail
 
@@ -52,9 +53,9 @@ done
 cp -f "$firmware_variables_template" "$work/OVMF_VARS.fd"
 
 if [[ "${ACCEL:-}" == kvm ]]; then
-    cpu_arguments=(-accel kvm -cpu host)
+    cpu_arguments=(-accel kvm -cpu "${QEMU_CPU:-host}")
 else
-    cpu_arguments=(-cpu max)
+    cpu_arguments=(-cpu "${QEMU_CPU:-max}")
 fi
 
 timeout "$timeout_seconds" qemu-system-x86_64 \
