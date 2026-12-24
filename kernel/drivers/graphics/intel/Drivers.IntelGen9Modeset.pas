@@ -518,6 +518,58 @@ begin
   Result := True;
 end;
 
+{ intel_set_cdclk_post_plane_update: CDCLK down to what the lit pipes
+  still need, after the pipes changed. }
+procedure LowerCdclk(Gpu: PIntelGpu);
+var
+  Pipe: LongInt;
+  Index: LongInt;
+  Lit: LongInt;
+  LitPipe: LongInt;
+  Minimum: LongWord;
+  Need: LongWord;
+  Target: LongWord;
+  Configuration: TGen9CdclkConfiguration;
+  Failure: PChar;
+begin
+  Lit := 0;
+  LitPipe := -1;
+  Minimum := 0;
+  for Pipe := 0 to Gen9Pipes - 1 do
+  begin
+    Index := Gpu^.Gen9.PipeOutput[Pipe];
+    if (Index < 0) or not Gpu^.Pipes[Pipe].Readout.Lit then
+      Continue;
+    Inc(Lit);
+    LitPipe := Pipe;
+    Need := NeededCdclk(Gpu, Index, Gpu^.Pipes[Pipe].Readout.Mode, Gpu^.Gen9.Outputs[Index].LinkRate,
+      Gpu^.Gen9.Outputs[Index].Lanes);
+    if Need > Minimum then
+      Minimum := Need;
+  end;
+  ReadGen9Cdclk(Gpu, Configuration);
+  if not PlanGen9CdclkLowering(GeminiLake(Gpu), Configuration.Cdclk, Configuration.Vco, Minimum,
+    Gpu^.Gen9.AudioCdclkMinimum, Lit, Target) then
+    Exit;
+  if Lit = 0 then
+    LitPipe := -1;
+  Failure := SetGen9Cdclk(Gpu, Target, LitPipe);
+  DebugBeginMessage;
+  DebugWriteTag('intel');
+  if Failure = nil then
+  begin
+    DebugWrite('CDCLK lowered to ');
+    DebugWriteDecimal(Target);
+    DebugWriteLine(' kHz');
+  end
+  else
+  begin
+    DebugWrite('CDCLK not lowered: ');
+    DebugWriteLine(Failure);
+  end;
+  DebugEndMessage;
+end;
+
 function ApplyGen9Crtc(Gpu: PIntelGpu; Pipe: LongInt; Active: Boolean; Output: LongInt;
   const Mode: TDrmModeModeinfo): Boolean;
 var
@@ -531,6 +583,7 @@ begin
     DarkenPipe(Gpu, Pipe);
   if Active and (Output >= 0) and (Gpu^.Gen9.PipeOutput[Pipe] < 0) then
     Result := LightPipe(Gpu, Pipe, Output, Mode);
+  LowerCdclk(Gpu);
   ReleaseMutex(Gpu^.Gen9.Lock);
 end;
 

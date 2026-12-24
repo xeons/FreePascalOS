@@ -153,7 +153,19 @@ is `bxt_set_cdclk`: pcode's 80000000h request, the DE PLL off and on at
 to a pipe's vblank only for a divider change on a named pipe), pcode's
 voltage level, read back. Gemini Lake has one VCO (633.6 MHz); on
 Broxton only 624 MHz needs the other (1248 MHz), which a mode set does
-only with every other pipe dark. CDCLK is raised, never lowered.
+only with every other pipe dark.
+
+CDCLK is raised before a pipe lights (`intel_set_cdclk_pre_plane_update`)
+and lowered after each CRTC commit (`LowerCdclk`,
+`intel_set_cdclk_post_plane_update`): `PlanGen9CdclkLowering` takes the
+lit pipes' highest need and audio's forced minimum (2 x 96 MHz on Gemini
+Lake once the codec is set up, `glk_force_audio_cdclk`), or with no pipe
+lit only the forced minimum (`bxt_modeset_calc_cdclk`'s `actual` for no
+active pipes). With one pipe lit it goes down only by the CD2X divider on
+the same VCO, synced to that pipe's vblank (`intel_cdclk_can_cd2x_update`);
+a VCO change with a pipe lit, or any change with two lit, is left (Linux
+re-sets the pipes). The log says `intel: CDCLK lowered to 79200 kHz`
+(or `CDCLK not lowered: <why>`).
 
 ### Watermarks and the DDB
 
@@ -532,9 +544,11 @@ the QEMU graphics tests only show nothing else broke.
 
 - Without `intel.modeset=on` the firmware's DDB split is kept; Linux
   reallocates it. IPC stays as the firmware set it; Linux turns it on.
-- CDCLK is raised and never lowered (also after audio lets go,
-  `glk_force_audio_cdclk(false)`). A CDCLK on Broxton's other VCO is
-  refused while another pipe is lit (Linux re-sets every pipe).
+- CDCLK is not lowered when that needs a pipe re-set (a VCO change with
+  a pipe lit, any change with two lit), and audio's forced minimum stays
+  once the codec is set up (no `glk_force_audio_cdclk(false)`: the codec
+  has no put-power here). A CDCLK on Broxton's other VCO is refused while
+  another pipe is lit (Linux re-sets every pipe).
 - DP: only the standard rates (no eDP 1.4 rate table, `LINK_RATE_SET`),
   no MST, no PSR, no DSC, no FEC; at most 8 bits per colour (Linux takes
   10 for a 10-bit monitor); link training falls back inside the commit
@@ -585,10 +599,10 @@ golden render state, the self tests, GETPARAM). Still to do, in order:
    and DP (USB-C on the Acer if it has DP alt mode through a VBT port),
    check the brightness keys, an HDMI TV (infoframes, audio, limited
    range) and a 4K60 HDMI 2.0 monitor on the Asus (scrambling); fix
-   what the hardware says. Then eDP rate tables, CDCLK lowering,
+   what the hardware says. Then eDP rate tables,
    suspend/resume of the Gen9 display.
 2. The GT on the laptops: boot, check the log lines above, then run
    Mesa iris and ANV (glxgears/vkcube-class tests) and fix what the
    hardware says.
-3. Interrupt-driven hotplug, Gen9 display suspend/resume, CDCLK
-   lowering, HDMI deep colour.
+3. Interrupt-driven hotplug, Gen9 display suspend/resume, HDMI deep
+   colour.

@@ -268,6 +268,11 @@ begin
         Minimum := BroxtonDpAudioMinimumCdclk;
     end;
   end;
+  { glk_force_audio_cdclk: Gemini Lake keeps CDCLK at 2 x BCLK while
+    the codec may run (force_min_cdclk), so a mode set does not lower it
+    under the codec; the DP minimums come back from the pipe's own need. }
+  if Gpu^.Facts.Platform = IntelPlatformGeminiLake then
+    Gpu^.Gen9.AudioCdclkMinimum := Gen9AudioMinimumCdclk;
   Result := RaiseGen9Cdclk(Gpu, Minimum, Pipe);
 end;
 

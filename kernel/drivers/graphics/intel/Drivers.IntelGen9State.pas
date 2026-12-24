@@ -145,6 +145,8 @@ type
     LatenciesRead: Boolean;
     { GEN8_DE_PORT_ISR's live hotplug bits the hotplug thread last saw. }
     HotplugLive: LongWord;
+    { The CDCLK display audio forced (glk_force_audio_cdclk; 0: none). }
+    AudioCdclkMinimum: LongWord;
     HotplugThreadStarted: Boolean;
   end;
 
