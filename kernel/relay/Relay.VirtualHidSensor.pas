@@ -48,6 +48,7 @@ uses
   Kernel.LedgerOwners,
   Processes.Thread,
   Io.DeviceNodes,
+  Io.DeviceManager,
   Io.SubFunctions,
   Io.SubFunctionMatching,
   Io.HidFunctions,
@@ -200,6 +201,9 @@ begin
   DebugWriteTag('relay');
   DebugWriteLine('the virtual HID sensor hub (driver.test=hid-virtual): an ambient light sensor, report 3');
   DebugEndMessage;
+  { Made after the boot's binding pass: offered, then started (as a hot
+    plugged device). }
+  BindDevices;
 end;
 
 end.
