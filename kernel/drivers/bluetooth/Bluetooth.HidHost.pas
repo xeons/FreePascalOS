@@ -45,6 +45,9 @@ procedure StartHidHost;
 { Connects the profile to a paired HID device. }
 procedure ConnectHid(Connection: PConnection);
 procedure StopHidOnConnection(Connection: PConnection);
+{ Io.BuiltinDrivers: the HID host and HID over GATT (Bluetooth.Gatt) as
+  the stack's HID profile (Bluetooth.ProfileDrivers). }
+procedure RegisterBluetoothHidProfile;
 
 implementation
 
@@ -60,7 +63,9 @@ uses
   Bluetooth.HidInput,
   Bluetooth.UserEvents,
   Drivers.GamepadHosts,
-  Debug.Output;
+  Debug.Output,
+  Bluetooth.Gatt,
+  Bluetooth.ProfileDrivers;
 
 const
   HidData = $A0;
@@ -343,6 +348,19 @@ begin
   InterruptHandlers.Closed := @ChannelClosed;
   RegisterL2capServer(PsmHidControl, @AcceptHid);
   RegisterL2capServer(PsmHidInterrupt, @AcceptHid);
+end;
+
+procedure RegisterBluetoothHidProfile;
+var
+  Operations: THidProfileOperations;
+begin
+  Operations.Start := @StartHidHost;
+  Operations.ConnectClassic := @ConnectHid;
+  Operations.ConnectLowEnergy := @ConnectHogp;
+  Operations.HandleAttributeFrame := @HandleAttFrame;
+  Operations.StopClassic := @StopHidOnConnection;
+  Operations.StopLowEnergy := @StopGattOnConnection;
+  RegisterHidProfile(Operations);
 end;
 
 end.

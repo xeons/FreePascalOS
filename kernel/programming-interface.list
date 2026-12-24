@@ -190,6 +190,14 @@ Bluetooth.Controller
 Bluetooth.Definitions
 Bluetooth.Packets
 Bluetooth.Thread
+# The stack's side for profile drivers (the HID host, HID over GATT):
+# links, devices, L2CAP channels, SDP and the user's events.
+Bluetooth.Connections: DisconnectLink SendL2capFrame
+Bluetooth.Devices: IsPaired
+Bluetooth.L2cap: ChannelIsOpen OpenL2capChannel RegisterL2capServer SendOnChannel
+Bluetooth.Sdp: QueryHidDescriptor
+Bluetooth.UserEvents: PostBluetoothEvent
+Bluetooth.ProfileDrivers: RegisterHidProfile
 
 [subject sound]
 Io.AudioOutput
@@ -297,6 +305,10 @@ Drivers.XhciIsochronousTracking
 Drivers.HidReports
 Drivers.HidControlReports
 Drivers.UsbPointer
+# The keyboard and consumer control decoders the USB and Bluetooth HID
+# drivers share.
+Drivers.UsbKeyboard
+Drivers.UsbControlKeys
 
 [library gamepad-core]
 # What every game controller transport shares: the protocols and their

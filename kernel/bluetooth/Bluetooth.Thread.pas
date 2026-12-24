@@ -68,7 +68,7 @@ uses
   Bluetooth.L2cap,
   Bluetooth.Smp,
   Bluetooth.Sdp,
-  Bluetooth.HidHost,
+  Bluetooth.ProfileDrivers,
   Bluetooth.Audio,
   Bluetooth.Rfcomm,
   Bluetooth.Sco,
@@ -97,7 +97,8 @@ begin
   SetupProgressChanged := @PostBluetoothStateEvent;
   StartSdpServer;
   StartRfcomm;
-  StartHidHost;
+  if Assigned(HidProfile.Start) then
+    HidProfile.Start();
   StartBluetoothAudio;
   StartHandsFree;
   CreateBluetoothDevice;

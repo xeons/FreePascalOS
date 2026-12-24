@@ -157,6 +157,7 @@ uses
   Usb4.Report,
   Drivers.HdAudio.CodecReport,
   AmdGpu.Report,
+  Bluetooth.HidHost,
   Io.DriverStartup;
 
 { Start routines whose results the start-up never looked at. }
@@ -265,6 +266,8 @@ begin
   RegisterUsb4Reports;
   RegisterCodecReports;
   RegisterAmdGpuReports;
+  { The Bluetooth stack's HID profile (Bluetooth.ProfileDrivers). }
+  RegisterBluetoothHidProfile;
   { With the platform's devices (a device tree's). The mailbox's
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;

@@ -69,8 +69,7 @@ uses
   Bluetooth.Controller,
   Bluetooth.Pairing,
   Bluetooth.Discovery,
-  Bluetooth.HidHost,
-  Bluetooth.Gatt,
+  Bluetooth.ProfileDrivers,
   Bluetooth.Audio,
   Bluetooth.HandsFree,
   Bluetooth.UserEvents,
@@ -158,14 +157,18 @@ begin
     @Device^.Name[0]);
   if Connection^.IsLe then
   begin
-    ConnectHogp(Connection);
+    if Assigned(HidProfile.ConnectLowEnergy) then
+      HidProfile.ConnectLowEnergy(Connection);
     Exit;
   end;
   if not Connection^.WantsProfiles then
     Exit;
   Connection^.WantsProfiles := False;
   if (Device^.Flags and BluetoothDeviceIsHid) <> 0 then
-    ConnectHid(Connection)
+  begin
+    if Assigned(HidProfile.ConnectClassic) then
+      HidProfile.ConnectClassic(Connection);
+  end
   else if (Device^.Flags and BluetoothDeviceIsAudio) <> 0 then
   begin
     ConnectAudio(Connection);

@@ -124,8 +124,7 @@ uses
   Bluetooth.Controller,
   Bluetooth.L2cap,
   Bluetooth.Smp,
-  Bluetooth.Gatt,
-  Bluetooth.HidHost,
+  Bluetooth.ProfileDrivers,
   Bluetooth.Audio,
   Bluetooth.Sco,
   Bluetooth.Rfcomm,
@@ -226,14 +225,18 @@ end;
 procedure RemoveConnection(Connection: PConnection; Reason: Byte);
 var
   Controller: PBluetoothController;
+  Hid: THidProfileOperations;
 begin
   Controller := BluetoothController;
   StopAudioOnConnection(Connection);
   StopHandsFreeOnConnection(Connection);
   StopScoOnConnection(Connection);
   StopRfcommOnConnection(Connection);
-  StopHidOnConnection(Connection);
-  StopGattOnConnection(Connection);
+  Hid := HidProfile;
+  if Assigned(Hid.StopClassic) then
+    Hid.StopClassic(Connection);
+  if Assigned(Hid.StopLowEnergy) then
+    Hid.StopLowEnergy(Connection);
   StopSmpOnConnection(Connection);
   StopSdpOnConnection(Connection);
   CloseConnectionChannels(Connection);
