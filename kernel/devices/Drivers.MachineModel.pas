@@ -38,33 +38,46 @@ const
 { The model, or an empty text if it is not known. }
 function MachineModel: PChar;
 
+type
+  { Copies a board's model into Buffer; False when it has none. }
+  TMachineModelSource = function(Buffer: PChar; Capacity: PtrUInt): Boolean;
+
+{ A board driver's model when the device tree names none (the Raspberry
+  Pi firmware's board revision, Drivers.RaspberryPiBoard), set before
+  the first MachineModel call. }
+procedure SetMachineModelSource(Source: TMachineModelSource);
+
 implementation
 
 uses
   Runtime.Text,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
-  Firmware.DeviceTree,
-  Drivers.RaspberryPiBoard;
+  Firmware.DeviceTree;
 
 var
   Model: array[0..MaximumMachineModelLength] of Char;
   IsFound: Boolean;
   { A zeroed spin lock is free. }
   ModelLock: TSpinLock;
+  ModelSource: TMachineModelSource;
+
+procedure SetMachineModelSource(Source: TMachineModelSource);
+begin
+  ModelSource := Source;
+end;
 
 { The model from the firmware (outside the lock: the mailbox waits). }
 procedure FindModel(Buffer: PChar; Capacity: PtrUInt);
 var
-  Board: TBoardInformation;
   TreeModel: PChar;
 begin
   Buffer[0] := #0;
   TreeModel := DeviceTreeModel;
   if TreeModel <> nil then
     CopyText(Buffer, TreeModel, Capacity)
-  else if GetBoardInformation(Board) then
-    CopyText(Buffer, BoardModelName(Board.BoardRevision), Capacity);
+  else if Assigned(ModelSource) then
+    ModelSource(Buffer, Capacity);
 end;
 
 function MachineModel: PChar;

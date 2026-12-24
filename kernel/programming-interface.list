@@ -60,6 +60,11 @@ Kernel.ProcessorPerformance: CurrentPowerProfile
 Kernel.PerformancePolicy:
 Kernel.PriorityBoosts:
 Power.EveryProcessor
+# A board's clock driver (cpufreq): its performance limiter, the clock it
+# reports, the processors' load it governs by, its line in the summary.
+Power.Performance: SetPerformanceLimiter ReportProcessorClock
+Power.ProcessorLoad: StartLoadSample BusiestProcessorPercent
+Power.Summary: SetBoardPowerSummary
 
 [subject interrupts]
 Kernel.Arch.TrapFrame
@@ -85,6 +90,8 @@ Io.Requester
 Io.PowerManagement
 Io.IdleWake: RequestIdleWake
 Io.EventLatency
+# Start routines at the start-up's stages (initcall levels).
+Io.DriverStartup
 
 [subject the DMA service]
 Io.Dma
@@ -155,6 +162,8 @@ Firmware.SystemIdentity
 Firmware.SmbiosStrings
 Firmware.ReportTables
 Firmware.TpmCommands
+# A board driver's model when the device tree names none.
+Drivers.MachineModel: SetMachineModelSource
 
 [subject block devices and SCSI]
 Io.BlockDevice
@@ -258,6 +267,8 @@ Kernel.Random: FillRandom RandomQWord
 Debug.Output: DebugBeginMessage DebugEndMessage DebugWrite DebugWriteCharacter DebugWriteDecimal DebugWriteSignedDecimal DebugWriteHex DebugWriteSize DebugWriteLine DebugWriteTag
 Io.BootLogFile
 Objects.Manager: ReferenceObject DereferenceObject
+# A driver's command in the kernel debug shell (netcards, board).
+Kernel.DebugShell: RegisterDebugShellCommand
 
 [subject user-mode drivers]
 Relay.Index

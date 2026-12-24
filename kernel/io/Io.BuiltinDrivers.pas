@@ -38,6 +38,13 @@
   system come after the PCI ones of their kind, in the old order: HDMI
   audio and the GEM after the PCI cards, the DesignWare USB3 blocks
   after PCI xHCI, the SD hosts last.
+
+  The drivers that also run at points of the start-up (input devices,
+  the board's firmware, serial ports, the USB class drivers before xHCI
+  enumerates, devices with no node, their own threads) have their
+  routines registered here by stage (Io.DriverStartup), in the order
+  the old direct calls of Io.Startup and Kernel.Startup had; the core
+  names no driver.
 }
 unit Io.BuiltinDrivers;
 
@@ -45,6 +52,9 @@ unit Io.BuiltinDrivers;
 
 interface
 
+{ The drivers' start routines by stage (Io.DriverStartup), before the
+  first stage (the input devices) runs. }
+procedure RegisterBuiltinDriverStartups;
 procedure RegisterBuiltinDrivers;
 
 implementation
@@ -119,10 +129,124 @@ uses
   Drivers.Sdhci,
   Drivers.BochsDisplay,
   Drivers.VirtioGpu,
-  AmdGpu.Probe;
+  AmdGpu.Probe,
+  Drivers.VirtualGamepads,
+  Drivers.Ps2Keyboard,
+  Drivers.Ps2Mouse,
+  Drivers.CoreTemp,
+  Drivers.RaspberryPiBoard,
+  Drivers.SerialPorts,
+  Drivers.UsbBus,
+  Drivers.UsbHubs,
+  Drivers.UsbStorage,
+  Drivers.UsbGamepads,
+  Drivers.QmkKeyboardBacklight,
+  Drivers.UsbHid,
+  Drivers.UsbAudio,
+  Drivers.BluetoothUsb,
+  Drivers.UsbVideo,
+  Drivers.RtsxUsb,
+  Drivers.UsbIsoTestBinding,
+  Drivers.SimulatedRadio,
+  Usb4.ConnectionManager,
+  Drivers.NetworkCards,
+  Io.DriverStartup;
+
+{ Start routines whose results the start-up never looked at. }
+
+procedure StartPs2Mouse;
+begin
+  InitializePs2Mouse;
+end;
+
+procedure StartBcm2835Watchdog;
+begin
+  InitializeBcm2835Watchdog;
+end;
+
+procedure StartSerialPorts;
+begin
+  InitializeSerialPorts;
+end;
+
+procedure StartGenetAdapters;
+begin
+  InitializeGenetAdapters;
+end;
+
+procedure StartSimulatedRadio;
+begin
+  InitializeSimulatedRadio;
+end;
+
+procedure StartXhciPlatformControllers;
+begin
+  StartPlatformXhciControllers;
+end;
+
+procedure StartSdhciPlatformControllers;
+begin
+  StartPlatformSdhciControllers;
+end;
+
+procedure RegisterBuiltinDriverStartups;
+begin
+  { Input devices, after the serial console's input. }
+  RegisterDriverStartup(DriverStageInput, @InitializeVirtualGamepads);
+  RegisterDriverStartup(DriverStageInput, @StartPs2Keyboard);
+  RegisterDriverStartup(DriverStageInput, @StartPs2Mouse);
+  { With the buses: RP1 reported when missing, the processor's own
+    sensor where no driver binds one (Intel's). }
+  RegisterDriverStartup(DriverStageBuses, @ReportMissingRp1);
+  RegisterDriverStartup(DriverStageBuses, @StartCoreTemperatureSensor);
+{$ifdef CPUX86_64}
+  RegisterDriverStartup(DriverStageBuses, @ReportIommuSelfTestNotStarted);
+{$endif}
+  { The Raspberry Pi's firmware, its board and clocks. }
+  RegisterDriverStartup(DriverStageBoardFirmware, @StartRaspberryPiBoard);
+  { The Pi 3/4's watchdog (it needs the mailbox), when no other is. }
+  RegisterDriverStartup(DriverStageWatchdog, @StartBcm2835Watchdog);
+  { Serial ports for programs: the ACPI namespace and device tree
+    describe them, PCs' COM ports are probed. }
+  RegisterDriverStartup(DriverStageSerialPorts, @StartSerialPorts);
+  { The USB drivers, with the device manager, which matches the nodes
+    of the devices xHCI finds against them (among equal ranks the
+    earlier registered is tried first). }
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbDeviceDriver);
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbHubDriver);
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbStorageDriver);
+  { Before the HID driver: a game pad's X and Y are no pointer, a
+    Framework module's raw HID interface is its backlight. }
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbGamepadDriver);
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterQmkBacklightDriver);
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbHidDriver);
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbAudioDriver);
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbBluetoothDriver);
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbVideoDriver);
+  { Realtek's USB card readers (rtsx_usb). }
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterRtsxUsbDriver);
+  { A test driver's built-in half (driver.test=usb): QEMU's USB audio
+    device bound at boot as a dual-mode driver's device. }
+  RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbIsoTestDriver);
+  { Devices with no node (the old way), after the I/O system's drivers:
+    GENET adapters; with the simradio option the simulated radio (after
+    the cards: wlan0 stays the first card's); platform xHCI controllers;
+    USB4 after NVMe and xHCI, whose drivers take what a PCIe tunnel
+    brings (in a thread of its own); platform SD hosts after the other
+    disks. }
+  RegisterDriverStartup(DriverStageIoSystemStarted, @StartGenetAdapters);
+  RegisterDriverStartup(DriverStageIoSystemStarted, @StartSimulatedRadio);
+  RegisterDriverStartup(DriverStageIoSystemStarted, @StartXhciPlatformControllers);
+  RegisterDriverStartup(DriverStageIoSystemStarted, @StartUsb4);
+  RegisterDriverStartup(DriverStageIoSystemStarted, @StartSdhciPlatformControllers);
+  { A thread per xHCI controller (each ends with its driver's stop). }
+  RegisterDriverStartup(DriverStageThreads, @StartUsbPortWatchers);
+end;
 
 procedure RegisterBuiltinDrivers;
 begin
+  { The ethernet library's debug shell command. }
+  RegisterNetworkCardCommands;
   { With the platform's devices (a device tree's). The mailbox's
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;

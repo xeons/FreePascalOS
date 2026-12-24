@@ -68,7 +68,6 @@ uses
   Kernel.Scheduler,
   Kernel.Options,
   Kernel.Processors,
-  Kernel.ProcessorTime,
   Processes.Thread,
   Drivers.VideoCoreMailbox,
   Drivers.Rp1Fan,
@@ -76,6 +75,7 @@ uses
   Power.ThermalZones,
   Power.ProcessorLoad,
   Power.Cooling,
+  Power.Summary,
   Debug.Output;
 
 type
@@ -405,6 +405,7 @@ var
 begin
   if not VideoCoreMailboxIsAvailable then
     Exit;
+  SetBoardPowerSummary(@WriteBoardPowerSummary);
   if not QueryMaximumClockRate(FirmwareClockArm, MaximumHertz) then
     Exit;
   if not QueryMinimumClockRate(FirmwareClockArm, MinimumHertz) or (MinimumHertz > MaximumHertz) then

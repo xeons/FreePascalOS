@@ -19,6 +19,14 @@ stands for the module it becomes. A driver unit may use:
     constants are free, as a header's are;
   - the runtime (rtl/).
 
+The other direction is checked too: a kernel unit outside kernel/drivers/
+may not use a driver unit at all, library units included, as Linux's
+core calls no module; the core reaches drivers only through what they
+register (drivers, start routines, providers, operations tables). The
+one exception is the built-in table, Io.BuiltinDrivers: it stands for
+the BUILTIN= list of modules linked into the kernel, whose registration
+routines it calls.
+
 Two passes, like Linux's modpost reading what a module leaves undefined:
 
   1. the sources: every unit a driver unit names in a uses clause, and in
@@ -50,6 +58,7 @@ LIST = os.path.join(ROOT, 'kernel', 'programming-interface.list')
 DRIVERS = os.path.join(ROOT, 'kernel', 'drivers') + os.sep
 SOURCE_TREES = ['kernel', 'shared', 'hal', 'userland/lib/compression', 'rtl']
 RUNTIME = os.path.join(ROOT, 'rtl') + os.sep
+BUILTIN_TABLE = 'io.builtindrivers'
 
 TOKEN = re.compile(r"""
     (?P<string>'(?:[^'\n]|'')*')
@@ -332,6 +341,34 @@ class Checker:
                 return word
         return name
 
+    def check_core_sources(self, core):
+        for unit in core:
+            for used in uses_clauses(unit.words):
+                target = self.unit(used.lower())
+                if target is not None and target.is_driver:
+                    self.problems.append(f'{unit.relative}: uses {used}, a unit of the driver group '
+                                         f'{target.group} (the core reaches drivers only through what they register)')
+
+    def check_core_objects(self, core, directory, nm):
+        checked = 0
+        for unit in core:
+            obj = os.path.join(directory, unit.name + '.o')
+            if not os.path.isfile(obj) or os.path.getmtime(obj) < os.path.getmtime(unit.path):
+                continue
+            checked += 1
+            output = subprocess.run([nm, '-u', obj], capture_output=True, text=True, check=True).stdout
+            seen = set()
+            for line in output.split('\n'):
+                parsed = parse_symbol(line.split()[-1] if line.split() else '')
+                if not parsed:
+                    continue
+                target = self.unit(parsed[0].lower())
+                if target is not None and target.is_driver and target.name not in seen:
+                    seen.add(target.name)
+                    self.problems.append(f'{os.path.relpath(obj, ROOT)}: links against {target.name}, '
+                                         f'a unit of the driver group {target.group}')
+        return checked
+
     def check_objects(self, drivers, directory, nm):
         units_by_symbol = {}
         for key, found in self.units.items():
@@ -416,8 +453,12 @@ def main():
                 problems.append(f'{place}: {spelled} declares no routine or variable {symbol}')
 
     drivers = sorted((found[0] for found in units.values() if found[0].is_driver), key=lambda unit: unit.path)
+    core = sorted((found[0] for key, found in units.items()
+                   if not found[0].is_driver and not found[0].path.startswith(RUNTIME) and key != BUILTIN_TABLE),
+                  key=lambda unit: unit.path)
     checker = Checker(units, entries)
     checker.check_sources(drivers)
+    checker.check_core_sources(core)
     object_note = ''
     if not arguments.no_objects:
         directory = arguments.objects
@@ -429,7 +470,9 @@ def main():
                     break
         if directory and os.path.isdir(directory):
             checked, skipped = checker.check_objects(drivers, directory, arguments.nm)
-            object_note = f', {checked} driver objects in {os.path.relpath(directory, ROOT)}'
+            core_checked = checker.check_core_objects(core, directory, arguments.nm)
+            object_note = (f', {checked} driver objects and {core_checked} core objects in '
+                           f'{os.path.relpath(directory, ROOT)}')
             if skipped:
                 object_note += f' ({skipped} older than their source skipped)'
         else:
@@ -450,7 +493,8 @@ def main():
         return 1
     kpi = sum(1 for entry in entries.values() if entry[1] == 'subject')
     print(f'kpi-check: {len(drivers)} driver units of {groups} groups use only the KPI '
-          f'({kpi} units in {subjects} subjects) and {libraries} libraries{object_note}; 0 violations')
+          f'({kpi} units in {subjects} subjects) and {libraries} libraries, {len(core)} core units no '
+          f'driver unit{object_note}; 0 violations')
     return 0
 
 

@@ -29,6 +29,13 @@ interface
 
 procedure WritePowerSummary;
 
+type
+  TPowerSummaryRoutine = procedure;
+
+{ The board's clock in the summary, after the processors (its driver,
+  Power.BoardClocks, when it starts). }
+procedure SetBoardPowerSummary(Routine: TPowerSummaryRoutine);
+
 implementation
 
 uses
@@ -37,9 +44,16 @@ uses
   Kernel.ProcessorTime,
   Kernel.IdleStates,
   Io.AcpiPower,
-  Power.BoardClocks,
   Power.ThermalZones,
   Debug.Output;
+
+var
+  BoardPowerSummary: TPowerSummaryRoutine;
+
+procedure SetBoardPowerSummary(Routine: TPowerSummaryRoutine);
+begin
+  BoardPowerSummary := Routine;
+end;
 
 procedure WriteProcessor(Index: LongWord);
 var
@@ -90,7 +104,8 @@ begin
     WriteProcessor(Index);
     Inc(Index);
   end;
-  WriteBoardPowerSummary;
+  if Assigned(BoardPowerSummary) then
+    BoardPowerSummary();
   WriteThermalSummary;
   WriteAcpiPowerSummary;
 end;

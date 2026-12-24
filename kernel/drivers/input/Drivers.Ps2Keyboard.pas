@@ -53,6 +53,9 @@ function Ps2KeyboardKeyCount: QWord;
 
 { Returns False if there is no controller or no interrupt routing. }
 function InitializePs2Keyboard: Boolean;
+{ The start-up's input stage (Io.DriverStartup): the keyboard, attached
+  to the console when there is one, and its key count. }
+procedure StartPs2Keyboard;
 
 { The i8042 driver's keyboard node (Drivers.Ps2Nodes;
   docs/architecture/stop-and-start.md). }
@@ -82,6 +85,8 @@ uses
   Runtime.Memory,
   Io.Manager,
   Io.InputDevice,
+  Io.InputEvents,
+  Io.ConsoleInput,
   Debug.Output,
   Drivers.KeyboardLayouts,
   Drivers.KeyboardTranslation,
@@ -393,6 +398,13 @@ begin
   TypematicOutdated := False;
   if ConfigureController then
     StartKeyboard;
+end;
+
+procedure StartPs2Keyboard;
+begin
+  SetKeyboardCounter(KeyboardCounterPs2Keys, @Ps2KeyboardKeyCount);
+  if InitializePs2Keyboard then
+    AttachConsoleInput('keyboard');
 end;
 
 function InitializePs2Keyboard: Boolean;

@@ -91,6 +91,7 @@ uses
   Drivers.UsbControlKeys,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
+  Io.InputEvents,
   Drivers.UsbPointer,
   Debug.Output;
 
@@ -529,6 +530,10 @@ begin
   HidMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);
   SetUsbInterfaceDriverStop(HidDriver, @StopHidInterface, @FreeHidInterface);
+  { The input test's counts (Io.Startup.WriteKeyboardSummary). }
+  SetKeyboardCounter(KeyboardCounterUsbKeys, @UsbKeyboardKeyCount);
+  SetKeyboardCounter(KeyboardCounterUsbRepeats, @UsbKeyboardRepeatCount);
+  SetKeyboardCounter(KeyboardCounterLightsReports, @LightsReportsSent);
 end;
 
 end.
