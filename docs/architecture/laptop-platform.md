@@ -449,6 +449,19 @@ other legacy ids): its companion's `PPCC` as `ppcc.N.*` properties
 (Notify 83h re-reads them) and a zone from `_TMP` or, without one, the
 hottest core (TjMax minus `IA32_THERM_STATUS` 22:16 on each processor).
 
+**Acer notebooks** (`Drivers.AcerWmi`, `Drivers.AcerWmiKeys`; acer-wmi.c's
+WMID interfaces, no DMI quirk). Bound to `WMID_GUID1` (6AF4F258-...) or
+`WMID_GUID3` (61EF69EA-..., WMID v2); with `AMW0_GUID1` it declines (the
+AMW0 interfaces of older machines are not done). Capabilities come from
+SMBIOS type AAh (the communication button's bitmap and key number) or
+`WMID_GUID2`'s block; with `WMID_GUID3` the RF button and Launch Manager
+mode are turned on. Radio switches `acer-wireless`, `acer-bluetooth`,
+`acer-threeg` (WMID methods 1/2/10 and 4/5/11, or v2's Get/Set Device
+Status); hotkeys of `ACERWMID_EVENT_GUID` (an 8-byte buffer: function 1 is
+a key through `acer_wmi_keymap`, the radio keys report the radios'
+states, the touchpad toggle on or off); without the event GUID the radios
+are read every second.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags

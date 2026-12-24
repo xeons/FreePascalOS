@@ -78,6 +78,7 @@ uses
   Drivers.Int3403,
   Drivers.Int3400,
   Drivers.ProcessorThermal,
+  Drivers.AcerWmi,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -158,6 +159,7 @@ begin
   RegisterInt3403Driver;
   RegisterInt3400Driver;
   RegisterProcessorThermalDriver;
+  RegisterAcerWmiDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;
