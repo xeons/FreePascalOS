@@ -28,7 +28,8 @@
   each slot a reader; programs list the readers, connect to a card
   (shared, or exclusive: nobody else while connected), transmit APDUs,
   disconnect, ask a reader's state or wait for it to change, a PC/SC-
-  like model. A program connected first powers the card on; the last
+  like model. A program connected first powers the card on (those that
+  connect while it powers on wait for the same power on); the last
   to go (or one that disconnects with "unpower") powers it off. The
   drivers answer in the order they were asked, which is how answers
   find their programs.
@@ -87,6 +88,10 @@ type
     Holders: TList;
     Exclusive: TSmartcardPeer;
     Waiters: array of TWaiter;
+    { A power on asked of the driver and not answered yet, and the
+      programs connecting meanwhile: one power on for them all. }
+    Powering: Boolean;
+    PowerWaiters: array of TSmartcardPeer;
     constructor Create;
     destructor Destroy; override;
   end;
@@ -110,6 +115,8 @@ type
     procedure StateChanged(Reader: TCardReader);
     procedure CheckWaiters;
     procedure Connect(Peer: TSmartcardPeer; const Message: TSmartcardMessage);
+    procedure PoweredOn(Reader: TCardReader; const Message: TSmartcardMessage);
+    procedure ForgetPowerWaiter(Reader: TCardReader; Peer: TSmartcardPeer);
     function ReadersText: string;
   public
     constructor Create;
@@ -245,6 +252,7 @@ begin
     Exit;
   Peer.Connected := nil;
   Reader.Holders.Remove(Peer);
+  ForgetPowerWaiter(Reader, Peer);
   if Reader.Exclusive = Peer then
     Reader.Exclusive := nil;
   if (Reader.State = SmartcardStatePowered) and ((Reader.Holders.Count = 0) or (Disposition <> SmartcardLeave)) then
@@ -269,6 +277,7 @@ begin
     for Item := High(Reader.Waiters) downto 0 do
       if Reader.Waiters[Item].Peer = Peer then
         Delete(Reader.Waiters, Item, 1);
+    ForgetPowerWaiter(Reader, Peer);
     if Reader.Driver.Peer <> Peer then
       for Item := 0 to High(Reader.Driver.Pending) do
         if Reader.Driver.Pending[Item].Peer = Peer then
@@ -278,10 +287,15 @@ begin
   begin
     LogToChannel(ChannelSystem, 'smartcardservice', SeverityInfo, 0, 'reader ' + Peer.Driver.Device + ' is gone',
       ['Reader', Peer.Driver.Device]);
+    for Index := 0 to FReaders.Count - 1 do
+    begin
+      Reader := TCardReader(FReaders[Index]);
+      if Reader.Driver = Peer.Driver then
+        for Item := 0 to High(Reader.PowerWaiters) do
+          Answer(Reader.PowerWaiters[Item], SmartcardAskConnect, ErrorNoDevice, 0, nil, 'the reader went away');
+    end;
     for Item := 0 to High(Peer.Driver.Pending) do
-      if Peer.Driver.Pending[Item].Code = SmartcardDriverPowerOn then
-        Answer(Peer.Driver.Pending[Item].Peer, SmartcardAskConnect, ErrorNoDevice, 0, nil, 'the reader went away')
-      else if Peer.Driver.Pending[Item].Code = SmartcardDriverTransmit then
+      if Peer.Driver.Pending[Item].Code = SmartcardDriverTransmit then
         Answer(Peer.Driver.Pending[Item].Peer, SmartcardAskTransmit, ErrorNoDevice, 0, nil, 'the reader went away');
     for Index := FReaders.Count - 1 downto 0 do
     begin
@@ -381,9 +395,61 @@ begin
   if Message.Value2 = SmartcardShareExclusive then
     Reader.Exclusive := Peer;
   if Reader.State = SmartcardStatePowered then
-    Answer(Peer, Message.Code, ErrorNone, Reader.Protocol, Reader.Atr, '')
-  else
-    AskDriver(Reader, SmartcardDriverPowerOn, Peer, nil);
+  begin
+    Answer(Peer, Message.Code, ErrorNone, Reader.Protocol, Reader.Atr, '');
+    Exit;
+  end;
+  Insert(Peer, Reader.PowerWaiters, Length(Reader.PowerWaiters));
+  if not Reader.Powering then
+  begin
+    Reader.Powering := True;
+    AskDriver(Reader, SmartcardDriverPowerOn, nil, nil);
+  end;
+end;
+
+procedure TSmartcardServer.ForgetPowerWaiter(Reader: TCardReader; Peer: TSmartcardPeer);
+var
+  Index: LongInt;
+begin
+  for Index := High(Reader.PowerWaiters) downto 0 do
+    if Reader.PowerWaiters[Index] = Peer then
+      Delete(Reader.PowerWaiters, Index, 1);
+end;
+
+{ The driver's answer to the power on: every program that connected
+  meanwhile gets the ATR, or the failure. }
+procedure TSmartcardServer.PoweredOn(Reader: TCardReader; const Message: TSmartcardMessage);
+var
+  Waiters: array of TSmartcardPeer;
+  Index: LongInt;
+begin
+  Reader.Powering := False;
+  Waiters := Reader.PowerWaiters;
+  Reader.PowerWaiters := nil;
+  if Message.Status <> ErrorNone then
+  begin
+    for Index := 0 to High(Waiters) do
+    begin
+      if Waiters[Index].Connected = Reader then
+        Release(Waiters[Index], SmartcardLeave);
+      Answer(Waiters[Index], SmartcardAskConnect, Message.Status, 0, nil, SmartcardText(Message));
+    end;
+    Exit;
+  end;
+  Reader.State := SmartcardStatePowered;
+  Reader.Atr := SmartcardData(Message);
+  Reader.Protocol := Message.Value;
+  StateChanged(Reader);
+  for Index := 0 to High(Waiters) do
+    if Waiters[Index].Connected = Reader then
+      Answer(Waiters[Index], SmartcardAskConnect, ErrorNone, Reader.Protocol, Reader.Atr, '');
+  { Everyone left while it powered on. }
+  if Reader.Holders.Count = 0 then
+  begin
+    AskDriver(Reader, SmartcardDriverPowerOff, nil, nil);
+    Reader.State := SmartcardStatePresent;
+    StateChanged(Reader);
+  end;
 end;
 
 procedure TSmartcardServer.HandleProgram(Peer: TSmartcardPeer; const Message: TSmartcardMessage);
@@ -504,23 +570,7 @@ begin
   Reader := Entry.Reader;
   case Message.Code of
     SmartcardDriverPowerOn:
-      begin
-        if Message.Status = ErrorNone then
-        begin
-          Reader.State := SmartcardStatePowered;
-          Reader.Atr := SmartcardData(Message);
-          Reader.Protocol := Message.Value;
-          StateChanged(Reader);
-          { Every program waiting for the power gets the ATR. }
-          Answer(Entry.Peer, SmartcardAskConnect, ErrorNone, Reader.Protocol, Reader.Atr, '');
-        end
-        else
-        begin
-          if Entry.Peer <> nil then
-            Release(Entry.Peer, SmartcardLeave);
-          Answer(Entry.Peer, SmartcardAskConnect, Message.Status, 0, nil, SmartcardText(Message));
-        end;
-      end;
+      PoweredOn(Reader, Message);
     SmartcardDriverTransmit:
       Answer(Entry.Peer, SmartcardAskTransmit, Message.Status, 0, SmartcardData(Message), SmartcardText(Message));
   end;

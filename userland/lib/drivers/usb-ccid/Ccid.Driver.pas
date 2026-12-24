@@ -34,9 +34,9 @@
   order):
     power on   IccPowerOn (the voltage the reader picks), the ATR
                parsed, the protocol chosen (the specific mode's, T=1 if
-               both take it, else T=0) and, unless the reader sets them
-               from the ATR, SetParameters (at the default rate unless
-               the reader negotiates PPS itself);
+               both take it, else T=0); unless the reader sets the
+               parameters from the ATR, a PPS exchange (below) and
+               SetParameters;
     transmit   an APDU-level reader takes the APDU in an XfrBlock
                (longer than a message: chained, and an answer chained
                is fetched piece by piece); a TPDU-level one is driven
@@ -45,6 +45,18 @@
     power off  IccPowerOff.
   A "time extension" answer keeps the command waiting; a command
   unanswered (10 s, 60 s for a transmit) fails.
+
+  PPS, as pcsc-lite's ccid driver does it (read for behaviour): a
+  TPDU-level reader that does not negotiate itself (neither automatic
+  PPS feature) sends the card a PPS request in an XfrBlock when the
+  card offers a rate of its own in TA1 that the reader's default clock
+  and highest rate allow (else the nearest lower one), or when the
+  protocol chosen is not the card's first; the rate the card echoes
+  goes to SetParameters. A card in a specific mode (TA2) gets no PPS:
+  its TA1 holds unless TA2 says the rate is implicit. A refused or
+  failed PPS powers the card off and on again (ISO/IEC 7816-3, 9.3)
+  and it stays at the default rate with its first protocol. APDU-level
+  readers that do not negotiate leave the card at the default rate.
 }
 unit Ccid.Driver;
 
@@ -63,8 +75,8 @@ uses
   Smartcard.Messages;
 
 type
-  TCcidStep = (CcidStepIdle, CcidStepSlotStatus, CcidStepPowerOn, CcidStepSetParameters, CcidStepPowerOff,
-    CcidStepTransmit);
+  TCcidStep = (CcidStepIdle, CcidStepSlotStatus, CcidStepPowerOn, CcidStepPps, CcidStepPpsPowerOff,
+    CcidStepSetParameters, CcidStepPowerOff, CcidStepTransmit);
 
   TCcidSlot = record
     State: LongInt;
@@ -72,6 +84,10 @@ type
     AtrBytes: TBytes;
     Protocol: LongInt;
     T1: TT1State;
+    { The PPS request sent, and set after one failed: the next power
+      on is at the default rate. }
+    Pps: TBytes;
+    PpsFailed: Boolean;
   end;
 
   TCcidDriver = class(TUsbClassDriver)
@@ -104,6 +120,8 @@ type
     procedure Answer(Status: LongInt; Value: LongInt; const Data: TBytes; const Text: string);
     procedure Take(const Reply: TCcidAnswer);
     procedure PoweredOn(const Reply: TCcidAnswer);
+    procedure PpsAnswered(const Reply: TCcidAnswer);
+    procedure SendParameters(Slot: LongInt; FiDi: Byte);
     procedure Transmitted(const Reply: TCcidAnswer);
     procedure SendApduPiece;
     procedure SendBlock(const Block: TBytes);
@@ -485,6 +503,7 @@ begin
       FSlots[Slot].State := SmartcardStateAbsent;
       FSlots[Slot].Protocol := -1;
       FSlots[Slot].AtrBytes := nil;
+      FSlots[Slot].PpsFailed := False;
     end
     else if (Bits and 2) = 0 then
       Continue;
@@ -559,6 +578,7 @@ begin
     begin
       FSlots[Slot].State := SmartcardStateAbsent;
       FSlots[Slot].Protocol := -1;
+      FSlots[Slot].PpsFailed := False;
       TellSlot(Slot);
     end;
   end
@@ -580,6 +600,13 @@ begin
       end;
     CcidStepPowerOn, CcidStepSetParameters:
       PoweredOn(Reply);
+    CcidStepPps:
+      PpsAnswered(Reply);
+    CcidStepPpsPowerOff:
+      begin
+        FStep := CcidStepPowerOn;
+        SendCommand(CcidPowerOn, Slot, 0, 0, 0, nil, CommandSeconds);
+      end;
     CcidStepPowerOff:
       begin
         if FSlots[Slot].State = SmartcardStatePowered then
@@ -595,8 +622,9 @@ end;
 procedure TCcidDriver.PoweredOn(const Reply: TCcidAnswer);
 var
   Slot, Protocol: LongInt;
-  Parameters: TBytes;
   Atr: TAtr;
+  FiDi: Byte;
+  RetriedAfterPps: Boolean;
 begin
   Slot := Reply.Slot;
   if CcidCommandState(Reply.Status) = CcidCommandFailed then
@@ -621,7 +649,15 @@ begin
     Answer(ErrorCorrupted, 0, Reply.Data, 'the card''s ATR does not parse');
     Exit;
   end;
+  RetriedAfterPps := FSlots[Slot].PpsFailed;
+  FSlots[Slot].PpsFailed := False;
   Protocol := ChooseProtocol(Atr, FDescriptor.Protocols);
+  { After a failed PPS only the card's first protocol is left. }
+  if RetriedAfterPps and not Atr.SpecificMode then
+    if (FDescriptor.Protocols and (LongWord(1) shl Atr.FirstProtocol)) <> 0 then
+      Protocol := Atr.FirstProtocol
+    else
+      Protocol := -1;
   if Protocol < 0 then
   begin
     Answer(ErrorUnsupported, 0, Reply.Data, 'the card and the reader have no protocol in common');
@@ -638,12 +674,64 @@ begin
     Answer(ErrorNone, Protocol, Reply.Data, '');
     Exit;
   end;
-  { Without the reader's own PPS the card stays at the default rate. }
-  if (FDescriptor.Features and (CcidAutoPpsByReader or CcidAutoPpsCurrent)) = 0 then
-    Atr.FiDi := $11;
-  Parameters := AtrParameters(Atr, Protocol);
+  { The reader negotiates PPS itself: the ATR's rate. }
+  if (FDescriptor.Features and (CcidAutoPpsByReader or CcidAutoPpsCurrent)) <> 0 then
+  begin
+    SendParameters(Slot, Atr.FiDi);
+    Exit;
+  end;
+  if Atr.SpecificMode then
+  begin
+    if Atr.ImplicitParameters then
+      SendParameters(Slot, $11)
+    else
+      SendParameters(Slot, Atr.FiDi);
+    Exit;
+  end;
+  FiDi := ChooseFiDi(Atr, FDescriptor);
+  if RetriedAfterPps or (Level <> CcidLevelTpdu) or ((FiDi = $11) and (Protocol = Atr.FirstProtocol)) then
+  begin
+    SendParameters(Slot, $11);
+    Exit;
+  end;
+  FSlots[Slot].Pps := BuildPpsRequest(Protocol, FiDi);
+  FStep := CcidStepPps;
+  { wLevelParameter: the answer's length, as ccid gives it. }
+  SendCommand(CcidXfrBlock, Slot, 0, Byte(Length(FSlots[Slot].Pps)), 0, FSlots[Slot].Pps, CommandSeconds);
+end;
+
+procedure TCcidDriver.SendParameters(Slot: LongInt; FiDi: Byte);
+var
+  Atr: TAtr;
+begin
+  Atr := FSlots[Slot].Atr;
+  Atr.FiDi := FiDi;
   FStep := CcidStepSetParameters;
-  SendCommand(CcidSetParameters, Slot, Byte(Protocol), 0, 0, Parameters, CommandSeconds);
+  SendCommand(CcidSetParameters, Slot, Byte(FSlots[Slot].Protocol), 0, 0, AtrParameters(Atr, FSlots[Slot].Protocol),
+    CommandSeconds);
+end;
+
+procedure TCcidDriver.PpsAnswered(const Reply: TCcidAnswer);
+var
+  Slot: LongInt;
+  FiDi: Byte;
+begin
+  Slot := Reply.Slot;
+  if (CcidCommandState(Reply.Status) = CcidCommandFailed) and (CcidCardState(Reply.Status) = CcidCardAbsent) then
+  begin
+    Answer(SmartcardNoCard, 0, nil, 'no card in the reader');
+    Exit;
+  end;
+  if (CcidCommandState(Reply.Status) <> CcidCommandFailed) and PpsAccepted(FSlots[Slot].Pps, Reply.Data, FiDi) then
+  begin
+    SendParameters(Slot, FiDi);
+    Exit;
+  end;
+  Say(Format('the card refused PPS %s (%s): powered on again at the default rate',
+    [HexOf(FSlots[Slot].Pps), HexOf(Reply.Data)]));
+  FSlots[Slot].PpsFailed := True;
+  FStep := CcidStepPpsPowerOff;
+  SendCommand(CcidPowerOff, Slot, 0, 0, 0, nil, CommandSeconds);
 end;
 
 procedure TCcidDriver.Transmitted(const Reply: TCcidAnswer);

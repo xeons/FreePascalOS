@@ -587,6 +587,8 @@ def run_fingerprint():
         machine.collect(2)
     machine.check('goodix-fingerprint registered the reader with the service',
                   'fingerprint0 27c6:609c firmware=03.02.17 templates=10 touches=12' in listed)
+    machine.check('the reader\'s serial read from its string descriptor (as libfprint does)',
+                  'serial=UID0FA5C0DE_XXXX_MOC_B0' in listed)
     machine.check('the reader is driven from user mode by goodix-fingerprint',
                   re.search(r'\[relay\] usb:virtual-goodix-reader[^\r\n]* is driven from user mode by goodix-fingerprint',
                             machine.text()))

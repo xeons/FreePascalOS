@@ -26,7 +26,9 @@
   1.1, usb.org; pcsc-lite's ccid driver read for behaviour, nothing
   translated): the class descriptor, the messages and their answers,
   and the card's answer to reset (ISO/IEC 7816-3, 8) with the
-  parameters a reader is given for T=0 or T=1.
+  parameters a reader is given for T=0 or T=1, and the PPS exchange
+  (ISO/IEC 7816-3, 9) that moves a card to the rate of its TA1 when
+  the reader does not do it itself.
 
   A message on bulk OUT and an answer on bulk IN are a 10-byte header
   (the message type, the data's length little-endian in 4 bytes, the
@@ -150,6 +152,8 @@ type
     { TA2: a specific mode (the reader must use its protocol). }
     SpecificMode: Boolean;
     SpecificProtocol: LongInt;
+    { TA2's bit 5: the specific mode's rate is implicit, not TA1's. }
+    ImplicitParameters: Boolean;
     GuardTime: Byte;
     { TC2 for T=0. }
     WaitingInteger: Byte;
@@ -173,6 +177,19 @@ function AtrParameters(const Atr: TAtr; Protocol: LongInt): TBytes;
 { The protocol to use: the specific mode's, else T=1 if offered and the
   reader takes it, else T=0. -1: none in common. }
 function ChooseProtocol(const Atr: TAtr; ReaderProtocols: LongWord): LongInt;
+{ Bits a second at FiDi on a clock of ClockKhz (0: Fi or Di reserved). }
+function CardBitRate(FiDi: Byte; ClockKhz: LongWord): LongWord;
+{ The rate to ask the card for: its TA1 if the reader's default clock
+  takes it within the reader's highest rate, else TA1's Fi with the
+  largest lower Di that fits; 11h (the default) without TA1, or with
+  none that fits or a clock not known. }
+function ChooseFiDi(const Atr: TAtr; const Descriptor: TCcidDescriptor): Byte;
+{ PPSS, PPS0 (the protocol, and PPS1 present if FiDi is not 11h),
+  PPS1, PCK. }
+function BuildPpsRequest(Protocol: LongInt; FiDi: Byte): TBytes;
+{ The card's PPS answer: the same protocol, PPS1 echoed or left out
+  (then the default rate), the check byte right. FiDi: the rate taken. }
+function PpsAccepted(const Request, Response: TBytes; out FiDi: Byte): Boolean;
 function HexOf(const Data: TBytes): string;
 function BytesOfHex(const Text: string; out Data: TBytes): Boolean;
 
@@ -442,6 +459,7 @@ begin
   begin
     Result.SpecificMode := True;
     Result.SpecificProtocol := Ta[2] and $0F;
+    Result.ImplicitParameters := (Ta[2] and $10) <> 0;
   end;
   if Tc[2] >= 0 then
     Result.WaitingInteger := Tc[2];
@@ -480,6 +498,95 @@ begin
   if ((Atr.Protocols and 1) <> 0) and ((ReaderProtocols and 1) <> 0) then
     Exit(0);
   Result := -1;
+end;
+
+const
+  { ISO/IEC 7816-3 tables 7 and 8 (0: reserved). }
+  ClockRateFactors: array[0..15] of LongWord = (372, 372, 558, 744, 1116, 1488, 1860, 0, 0, 512, 768, 1024, 1536,
+    2048, 0, 0);
+  BaudRateFactors: array[0..15] of LongWord = (0, 1, 2, 4, 8, 16, 32, 64, 12, 20, 0, 0, 0, 0, 0, 0);
+
+function CardBitRate(FiDi: Byte; ClockKhz: LongWord): LongWord;
+var
+  Fi, Di: LongWord;
+begin
+  Fi := ClockRateFactors[FiDi shr 4];
+  Di := BaudRateFactors[FiDi and $0F];
+  if (Fi = 0) or (Di = 0) then
+    Exit(0);
+  Result := LongWord((QWord(ClockKhz) * 1000 * Di) div Fi);
+end;
+
+function ChooseFiDi(const Atr: TAtr; const Descriptor: TCcidDescriptor): Byte;
+var
+  Best, Candidate: Byte;
+  BestFactor, Factor, Rate: LongWord;
+  Index: Integer;
+begin
+  Result := $11;
+  if not Atr.HasTa1 or (Atr.FiDi = $11) or (Descriptor.DefaultClock = 0) or (Descriptor.MaximumDataRate = 0) then
+    Exit;
+  if CardBitRate(Atr.FiDi, Descriptor.DefaultClock) = 0 then
+    Exit;
+  Best := 0;
+  BestFactor := 0;
+  for Index := 1 to 15 do
+  begin
+    Factor := BaudRateFactors[Index];
+    if (Factor = 0) or (Factor > BaudRateFactors[Atr.FiDi and $0F]) or (Factor <= BestFactor) then
+      Continue;
+    Candidate := (Atr.FiDi and $F0) or Byte(Index);
+    Rate := CardBitRate(Candidate, Descriptor.DefaultClock);
+    if Rate <= Descriptor.MaximumDataRate then
+    begin
+      Best := Candidate;
+      BestFactor := Factor;
+    end;
+  end;
+  if Best <> 0 then
+    Result := Best;
+end;
+
+function BuildPpsRequest(Protocol: LongInt; FiDi: Byte): TBytes;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  if FiDi = $11 then
+    Result := [$FF, Byte(Protocol and $0F), 0]
+  else
+    Result := [$FF, $10 or Byte(Protocol and $0F), FiDi, 0];
+  for Index := 0 to High(Result) - 1 do
+    Result[High(Result)] := Result[High(Result)] xor Result[Index];
+end;
+
+function PpsAccepted(const Request, Response: TBytes; out FiDi: Byte): Boolean;
+var
+  Index: Integer;
+  Check: Byte;
+  Expected: Integer;
+begin
+  FiDi := $11;
+  Result := False;
+  if (Length(Request) < 3) or (Length(Response) < 3) or (Response[0] <> $FF) then
+    Exit;
+  { The same protocol, and no PPS2 or PPS3 the request did not have. }
+  if ((Response[1] and $0F) <> (Request[1] and $0F)) or ((Response[1] and $60) <> 0) then
+    Exit;
+  Expected := 3;
+  if (Response[1] and $10) <> 0 then
+  begin
+    if ((Request[1] and $10) = 0) or (Response[2] <> Request[2]) then
+      Exit;
+    FiDi := Response[2];
+    Expected := 4;
+  end;
+  if Length(Response) <> Expected then
+    Exit;
+  Check := 0;
+  for Index := 0 to High(Response) do
+    Check := Check xor Response[Index];
+  Result := Check = 0;
 end;
 
 function AtrParameters(const Atr: TAtr; Protocol: LongInt): TBytes;

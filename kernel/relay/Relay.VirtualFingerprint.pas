@@ -452,12 +452,52 @@ begin
   Description.ConfigurationLength := SizeOf(Configuration);
 end;
 
+const
+  { The device descriptor (iSerialNumber 3) and that string, a serial
+    of the form Goodix gives its readers (ending in B0, which libfprint
+    looks for). }
+  DeviceDescriptor: array[0..17] of Byte = (18, 1, 0, 2, 0, 0, 0, 64, $C6, $27, $9C, $60, 0, 1, 1, 2, 3, 1);
+  SerialText = 'UID0FA5C0DE_XXXX_MOC_B0';
+
+{ The string descriptor of SerialText into Buffer, at most Length bytes. }
+function CopySerial(Buffer: PByte; Length: LongWord): LongWord;
+var
+  Index: Integer;
+  Descriptor: array[0..2 + 2 * System.Length(SerialText) - 1] of Byte;
+begin
+  Descriptor[0] := SizeOf(Descriptor);
+  Descriptor[1] := 3;
+  for Index := 1 to System.Length(SerialText) do
+  begin
+    Descriptor[2 * Index] := Ord(SerialText[Index]);
+    Descriptor[2 * Index + 1] := 0;
+  end;
+  Result := SizeOf(Descriptor);
+  if Result > Length then
+    Result := Length;
+  CopyMemory(Buffer, @Descriptor[0], Result);
+end;
+
 function Control(Context: Pointer; Setup: QWord; Buffer: Pointer; out Moved: LongWord): LongInt;
 var
   Length, Count: LongWord;
 begin
   Moved := 0;
   Length := Word(Setup shr 48);
+  if (Byte(Setup) = $80) and (Byte(Setup shr 8) = 6) and (Word(Setup shr 16) = $0100) then
+  begin
+    Count := SizeOf(DeviceDescriptor);
+    if Count > Length then
+      Count := Length;
+    CopyMemory(Buffer, @DeviceDescriptor[0], Count);
+    Moved := Count;
+    Exit(ErrorNone);
+  end;
+  if (Byte(Setup) = $80) and (Byte(Setup shr 8) = 6) and (Word(Setup shr 16) = $0303) then
+  begin
+    Moved := CopySerial(Buffer, Length);
+    Exit(ErrorNone);
+  end;
   if (Byte(Setup) = $80) and (Byte(Setup shr 8) = 6) and (Word(Setup shr 16) = $0200) then
   begin
     Count := SizeOf(Configuration);

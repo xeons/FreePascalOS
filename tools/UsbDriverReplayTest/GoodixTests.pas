@@ -29,9 +29,10 @@
       bytes (GET_VERSION), the sensor configuration's CRC, a finger id's
       layout, packages cut across reads and two in one read, an
       identification's answer;
-    - the start: version, configuration (to flash), template list, the
-      registration (vendor:product, firmware, templates, 12 touches for
-      609c); a boot loader firmware refused; a template list that
+    - the start: the serial (the device descriptor's iSerialNumber and
+      its string), version, configuration (to flash), template list, the
+      registration (vendor:product, firmware, place, serial, templates,
+      12 touches for 609c); a boot loader firmware refused; a template list that
       cannot be read clearing the reader;
     - an enrolment (the shield, the list, a new template, captures with
       a retry to center the finger, 12 steps with the finger lifted
@@ -70,10 +71,13 @@ type
   TGoodixModel = class(TModelUsbBus)
   protected
     function TakeOut(Endpoint: Byte; const Data: TBytes): LongInt; override;
+    function AnswerControl(Setup: QWord; const Data: TBytes; out Answer: TBytes): LongInt; override;
   public
     Pending: TBytes;
     Commands: string;
     Firmware: string;
+    { The string descriptor 3 ('': iSerialNumber 0). }
+    Serial: string;
     Silent, CorruptNext, CorruptList: Boolean;
     Captures: LongInt;
     TemplateIds: array of TBytes;
@@ -114,6 +118,33 @@ begin
     CorruptNext := False;
   end;
   Pending := Concat(Pending, Package);
+end;
+
+function TGoodixModel.AnswerControl(Setup: QWord; const Data: TBytes; out Answer: TBytes): LongInt;
+var
+  Index: LongInt;
+begin
+  Answer := nil;
+  if (Byte(Setup) = $80) and (Byte(Setup shr 8) = 6) and (Word(Setup shr 16) = $0100) then
+  begin
+    Answer := Bytes([18, 1, 0, 2, 0, 0, 0, 64, $C6, $27, $9C, $60, 0, 1, 1, 2, 3, 1]);
+    if Serial = '' then
+      Answer[16] := 0;
+    Exit(ErrorNone);
+  end;
+  if (Byte(Setup) = $80) and (Byte(Setup shr 8) = 6) and (Word(Setup shr 16) = $0303) and (Serial <> '') then
+  begin
+    SetLength(Answer, 2 + 2 * Length(Serial));
+    Answer[0] := Length(Answer);
+    Answer[1] := 3;
+    for Index := 1 to Length(Serial) do
+    begin
+      Answer[2 * Index] := Ord(Serial[Index]);
+      Answer[2 * Index + 1] := 0;
+    end;
+    Exit(ErrorNone);
+  end;
+  Result := ErrorIo;
 end;
 
 function TGoodixModel.TakeOut(Endpoint: Byte; const Data: TBytes): LongInt;
@@ -226,6 +257,7 @@ begin
   Description := UsbInterface($27C6, $609C, 0, $FF, $00, $00, [Endpoint($01, 2, 64), Endpoint($83, 2, 64)]);
   Run.Model := TGoodixModel.Create(Description);
   Run.Model.Firmware := Firmware;
+  Run.Model.Serial := 'UID0FA5C0DE_XXXX_MOC_B0';
   Run.Model.CorruptList := CorruptList;
   Run.Driver := TGoodixDriver.Create;
   Run.Driver.Clock := @TestClock;
@@ -355,8 +387,8 @@ begin
   Check(TakeMessage(Run.Channel, Message) and (Message.Code = FingerprintDriverRegister) and (Message.Value = 10) and
     (Message.Value2 = 12), 'goodix: registers the reader (10 templates, 12 touches)');
   Lines := MessageText(Message).Split([#10]);
-  Check((Length(Lines) = 3) and (Lines[0] = '27c6:609c') and (Lines[1] = '03.02.17') and (Lines[2] = 'usb:1-2'),
-    'goodix: the registration names the reader, its firmware and place');
+  Check((Length(Lines) = 4) and (Lines[0] = '27c6:609c') and (Lines[1] = '03.02.17') and (Lines[2] = 'usb:1-2') and
+    (Lines[3] = 'UID0FA5C0DE_XXXX_MOC_B0'), 'goodix: the registration names the reader, its firmware, place and serial');
   Check(Run.Driver.Ready and (Run.Model.WaitingReads($83) = 1), 'goodix: ready, one bulk IN read posted');
 
   Run.Model.Commands := '';

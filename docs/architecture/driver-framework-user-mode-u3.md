@@ -1,6 +1,6 @@
 # Driver framework: user-mode drivers, U3 as built
 
-<!-- summary: user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x, PL2303), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design -->
+<!-- summary: user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x, PL2303), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI, ipps, DNS-SD discovery, kept across its restart) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid (PPS) with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design -->
 
 Status: **built but for raw access** (stage U3 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
@@ -58,8 +58,8 @@ changed the design.
   service's bytes on bulk OUT in 4 KiB pieces, two in flight, bulk IN
   (two reads of 1 KiB posted) back to the service.
 - **The print service** (`printservice`, port `print`): printers on
-  USB (from usb-printer) and on the network by URI (`ipp://host[:port]/path`;
-  no mDNS, no `ipps`), kept in `/var/lib/print/printers`; a spooled
+  USB (from usb-printer) and on the network by URI (`ipp://host[:port]/path`
+  or `ipps://`), kept in `/var/lib/print/printers`; a spooled
   queue in `/var/spool/print`, one worker thread a printer; **IPP
   Everywhere** (RFC 8010 encoding in `Ipp.Messages`, HTTP/1.1 with
   chunked bodies in `Ipp.Http`): `Get-Printer-Attributes` for the
@@ -71,6 +71,32 @@ changed the design.
   tries. A legacy USB printer gets the bytes raw or a format its
   device ID's `CMD` lists. Users cancel their own jobs; root and the
   `wheel` group anyone's and manage printers.
+  - **ipps and https** (`Ipp.Transports`, libtls): a printer's
+    certificate is taken if the system's roots vouch for it, else by
+    its SHA-256 fingerprint, learnt on the first connection and kept
+    with the printer (the list's third column), as CUPS does: a printer
+    whose certificate changed is refused until it is added again. `scan
+    -u https://...` takes the scanner's and prints its fingerprint.
+  - **Its own restart**: a usb-printer host's channel to the service is
+    made by the driver service when the host starts, so a print service
+    started again has none to the printers already plugged in. Once its
+    port is open it asks each running usb-printer relay to restart its
+    host (`ControlRelayRestart`, not counted against the restart limit;
+    `PrintService.UsbPrinters`), and the new hosts register again. This
+    also covers a service that starts after the printers at boot.
+- **DNS-SD discovery** (`Dnssd.Messages`, `Dnssd.Browser`; `print
+  discover`, `scan discover [-s HOST:PORT] [-t SECONDS]`): one-shot
+  multicast DNS queries (RFC 6762 5.1: from a port of its own, the
+  questions' unicast-response bit, so answers come back by unicast) to
+  224.0.0.251 and ff02::fb for `_ipp._tcp`, `_ipps._tcp` (printers) or
+  `_uscan._tcp`, `_uscans._tcp` (eSCL scanners); PTR, SRV, TXT (`rp`,
+  `rs`, `ty`), A and AAAA records, names compressed; the SRV, TXT or
+  address records an answer left out are asked for once; the URIs made
+  from them (an IPv4 address first, link-local IPv6 needing a zone).
+  `-s` sends the queries to one server by unicast instead. The network
+  stack's multicast (`IP_ADD_MEMBERSHIP`, `IPV6_JOIN_GROUP`, IGMP and
+  MLD reports) is there; a resident responder (announcing this
+  machine's services) and continuous browsing are not built.
 - **print** (`print [-P printer] [-t title] [-n copies] [-T type]
   [--raw] [-w] [file...]`, `printers`, `queue`, `cancel`, `add`,
   `remove`, `info`, `wait`), and the **print dialog**: Notepad and Paint
@@ -83,7 +109,10 @@ changed the design.
   `NextDocument` until 404, written as PNG, JPEG or PDF (JPEG pages put
   in a PDF as they are, `DCTDecode`).
 - **goodix-fingerprint** (vendor 27c6, its vendor interfaces; products
-  not in libfprint's goodixmoc list are refused at the start): the
+  not in libfprint's goodixmoc list are refused at the start; the serial
+  number read first from its string descriptor, which goodixmoc expects
+  to end in `B0`: a warning otherwise, as there, and the serial shown in
+  `fingerprint readers`): the
   match-on-chip protocol (`Goodix.Protocol`: the 8-byte header with its
   CRC-8, the CRC-32 over the package, finger ids), one command at a
   time with its acknowledgement (2 s) and answer (5 s, unbounded for a
@@ -94,7 +123,11 @@ changed the design.
   overlap with the last touch, the finger lifted between, the
   duplicate check, the commit), identification, list, delete, cancel.
   The power button shield is set around each enrolment and
-  identification.
+  identification. libfprint also resets the device on its port before
+  claiming it; that needs a bus ring operation the relay does not have
+  (`UsbResetDevice` exists in the kernel; a `DriverUsbResetDevice`
+  operation or a manifest flag the relay acts on before starting the
+  host would be an ABI addition), so it is not done.
 - **The fingerprint service** (`fingerprintservice`, port
   `fingerprint`): who enrolled which template, in
   `/etc/fingerprints/USER` (the folder `rwx------`, the files
@@ -113,7 +146,16 @@ changed the design.
   `NotifySlotChange`, power on with the ATR parsed (ISO/IEC 7816-3:
   TA1, the specific mode, T=1's IFSC, BWI, CWI and EDC, the TCK) and
   the protocol chosen; `SetParameters` unless the reader sets them
-  from the ATR (at the default rate unless it negotiates PPS itself);
+  from the ATR, after a **PPS exchange** (ISO/IEC 7816-3, 9; pcsc-lite's
+  ccid read for behaviour) when a TPDU-level reader does not negotiate
+  itself: TA1's rate if the reader's default clock and highest rate
+  allow it, else TA1's Fi with the largest lower Di that fits, or the
+  protocol chosen not the card's first; the card's echo checked (PPS1
+  left out: the default rate); a refused or unanswered PPS powers the
+  card off and on again at the default rate with its first protocol. A
+  card in a specific mode gets no PPS (TA1 unless TA2 says implicit);
+  APDU-level readers that do not negotiate stay at the default rate;
+  the reader's list of data rates (`GET_DATA_RATES`) is not read;
   APDU-level readers given the APDU (chained both ways), TPDU-level
   ones driven in T=0 (6Cxx, 61xx with GET RESPONSE) and T=1 (the IFSD
   told, I-blocks chained in IFSC pieces, the card's chaining, WTX with
@@ -123,7 +165,9 @@ changed the design.
   each slot a reader; a PC/SC-like API (`Smartcard.Client`): readers,
   connect (shared or exclusive), transmit, disconnect (leave, reset,
   unpower), status, waiting for a change; the first connection powers
-  the card, the last to go powers it off. **smartcard** (`readers`,
+  the card (programs connecting while it powers on wait for the same
+  power on, and a card everyone left meanwhile is powered off again),
+  the last to go powers it off. **smartcard** (`readers`,
   `atr`, `apdu`, `wait`).
 - **Virtual devices for QEMU** (`driver.test=`): `usb-virtual-printer`
   (`Relay.VirtualPrinter`: an IPP over USB printer of PWG raster and
@@ -209,7 +253,7 @@ A program talks to a USB interface no driver has through **/dev/usb**
 
 ## Tests and measurements
 
-- **usb-driver-replay-test** (host; 375 checks): usb-serial on modelled
+- **usb-driver-replay-test** (host; 390 checks): usb-serial on modelled
   FTDI, CP210x, CH34x, PL2303 and CDC ACM adapters and its rates against
   Linux's; usb-printer on a modelled IPP over USB printer (the setting
   chosen and selected, `GET_DEVICE_ID`'s `wIndex`, the registration,
@@ -222,15 +266,20 @@ A program talks to a USB interface no driver has through **/dev/usb**
   list, delete, busy, cancel with the late answer ignored, a 2 s
   timeout, a wrong CRC, a boot loader firmware refused, an unreadable
   list clearing the reader); usb-ccid (a message's bytes, QEMU's class
-  descriptor, ATRs with a wrong TCK, SetParameters, T=0 on a modelled
-  card, T=1 with chaining both ways, WTX and a bad LRC; the driver on
+  descriptor, ATRs with a wrong TCK and a specific mode, SetParameters,
+  PPS (bit rates, TA1 or a lower Di, the request, echoes and refusals;
+  the driver's PPS then SetParameters, a refused and a mute PPS
+  powering the card on again), T=0 on a modelled card, T=1 with chaining both ways, WTX and a bad LRC; the driver on
   TPDU and APDU readers with cards put in and taken out, a time
   extension, a timeout, the unplug); the manifests of all four; the
   raw access rules (`UsbAccessRulesTests`).
-- **print-test** (host; 47 checks): IPP encoding byte for byte and
+- **print-test** (host; 64 checks): IPP encoding byte for byte and
   decoding, PWG raster and URF headers and line compression both ways,
   HTTP with every split of the bytes (lengths, chunked, to the end),
-  printer URIs, eSCL capabilities and settings XML, the scan PDF.
+  printer URIs (ipps and https), eSCL capabilities and settings XML, the
+  scan PDF, DNS-SD (a browse query byte for byte, an answer's PTR, SRV
+  through compressed names, TXT, A and AAAA, the URIs made, cut answers
+  refused, escapes).
 - **usb-u3-driver-test** (QEMU, `U3_TESTS=serial,printing,fingerprint,smartcard,raw`):
   - *serial*: QEMU's FTDI adapter plugged in (`/dev/serialN`), sending,
     echo, `crash-every`, unplugged while open, the ledger clean;
@@ -240,8 +289,14 @@ A program talks to a USB interface no driver has through **/dev/usb**
     printer back under its name; `scan caps` and scans to PNG, JPEG and
     PDF through the pipe; `scripts/ipp-test-server.py` on the host: a
     network printer added by URI took text as PDF, one of URF only got
-    URF, the network scanner gave a PDF of its JPEG page;
-  - *fingerprint*: the virtual reader registered, a finger enrolled in
+    URF, the network scanner gave a PDF of its JPEG page; `print
+    discover` and `scan discover` against the server's DNS-SD responder
+    (by `-s`: QEMU's user network carries no multicast to the host),
+    the scanners' host address asked for after; an `ipps` printer
+    (Python's TLS, a self-signed certificate) printing with its
+    fingerprint kept, a scan over https; the print service restarted and
+    the USB printer back with the network ones, printing;
+  - *fingerprint*: the virtual reader registered (its serial read), a finger enrolled in
     12 touches (one asked again), its file root's alone, enrolled twice
     refused, verified, another user refused, **root logged in by a
     touch**, `crash-every` with the finger still verifying afterwards,
@@ -276,7 +331,9 @@ A program talks to a USB interface no driver has through **/dev/usb**
   `print printers` with its formats; print text, a PDF and an image.
   A legacy printer gets raw data or what its `CMD` lists (PCL from the
   print dialog is not made). A network printer: `print add NAME
-  ipp://ADDRESS/ipp/print`.
+  ipp://ADDRESS/ipp/print`, or `print discover` first (multicast DNS on
+  a real network; an `ipps://` printer's certificate fingerprint is in
+  `/var/lib/print/printers` after the first job).
 - **A scanner**: an IPP over USB multifunction printer's (`scan -d
   PRINTER`) or a network one's (`scan -u http://ADDRESS/eSCL`).
 - **libusb**: `lsusb`, then `libusbtest list`; a device no driver
