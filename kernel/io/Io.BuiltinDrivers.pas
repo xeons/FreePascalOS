@@ -68,6 +68,17 @@ uses
   Drivers.AmdGpio,
   Drivers.GpioSimulator,
   Drivers.UcsiAcpi,
+  Drivers.AcpiWmi,
+  Drivers.AsusWmi,
+  Drivers.WmiBinaryMof,
+  Drivers.AcerWireless,
+  Drivers.IntelVirtualButtons,
+  Drivers.SocButtons,
+  Drivers.AcpiFan,
+  Drivers.Int3403,
+  Drivers.Int3400,
+  Drivers.ProcessorThermal,
+  Drivers.AcerWmi,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -138,6 +149,17 @@ begin
   RegisterIntelGpioDriver;
   RegisterDesignWareI2cDriver;
   RegisterUcsiAcpiDriver;
+  RegisterAcpiWmiDriver;
+  RegisterAsusWmiDriver;
+  RegisterWmiBinaryMofDriver;
+  RegisterAcerWirelessDriver;
+  RegisterIntelVirtualButtonsDriver;
+  RegisterSocButtonsDriver;
+  RegisterAcpiFanDriver;
+  RegisterInt3403Driver;
+  RegisterInt3400Driver;
+  RegisterProcessorThermalDriver;
+  RegisterAcerWmiDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;

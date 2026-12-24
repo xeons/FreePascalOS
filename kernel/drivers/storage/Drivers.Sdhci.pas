@@ -117,6 +117,7 @@ uses
   Io.Dma,
   Drivers.Sdhci.Registers,
   Drivers.Sdhci.Host,
+  Drivers.Sdhci.CardPower,
   Drivers.Sdhci.MmcOperations,
   Drivers.Sdhci.IntelDsm,
   Drivers.Mmc.Commands,

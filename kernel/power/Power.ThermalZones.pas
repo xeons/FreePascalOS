@@ -46,7 +46,7 @@ unit Power.ThermalZones;
 interface
 
 const
-  MaximumThermalZones = 8;
+  MaximumThermalZones = 16;
   MaximumActiveTrips = 10;
   ThermalZoneNameCapacity = 32;
   { A trip point that is not there (Abi's ThermalTripNone). }
@@ -94,6 +94,10 @@ type
     { The node of the driver that described it (a PDeviceNode; nil for
       none): its thermal_zoneN class device's (Io.ThermalClass). }
     Node: Pointer;
+    { Read and shown, its trip points acted on by nothing here: Linux's
+      INT340x zones, which bind no cooling and only log a critical
+      temperature (the thermal daemon in user space acts on them). }
+    ShowOnly: Boolean;
   end;
 
 { Adds a zone (its name, kind, reader, context, trip points and poll
@@ -287,9 +291,9 @@ begin
       Inc(Zone.CriticalReadings)
     else
       Zone.CriticalReadings := 0;
-    Critical := Zone.CriticalReadings >= CriticalReadingsToShutDown;
+    Critical := (Zone.CriticalReadings >= CriticalReadingsToShutDown) and not Zone.ShowOnly;
     Zone.TemperatureMilliCelsius := Temperature;
-    if MonitorOnly then
+    if MonitorOnly or Zone.ShowOnly then
       Limit := 100;
     Active := NextActiveLevel(Zone, Temperature);
     ActiveChanged := Assigned(Zone.SetActive) and not MonitorOnly and (Zone.ActiveCount > 0) and

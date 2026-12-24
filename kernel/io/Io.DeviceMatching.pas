@@ -379,7 +379,7 @@ begin
     FormatUsbMatchRule(Match, Text);
     Exit;
   end;
-  if Match.TextKind = MatchTextSubFunction then
+  if (Match.TextKind = MatchTextSubFunction) or (Match.TextKind = MatchTextWmiGuid) then
   begin
     FormatSubFunctionRule(Match, Text);
     Exit;

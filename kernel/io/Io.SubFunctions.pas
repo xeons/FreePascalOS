@@ -99,7 +99,7 @@ begin
   Result := TextIsEqual(@First.Name[0], @Second.Name[0]) and (First.HasCodecIdentity = Second.HasCodecIdentity) and
     (First.VendorId = Second.VendorId) and (First.DeviceId = Second.DeviceId) and
     (First.Revision = Second.Revision) and (First.SubsystemVendorId = Second.SubsystemVendorId) and
-    (First.SubsystemId = Second.SubsystemId);
+    (First.SubsystemId = Second.SubsystemId) and TextIsEqual(@First.WmiGuid[0], @Second.WmiGuid[0]);
 end;
 
 procedure FormatLocation(Parent: PDeviceNode; Instance: PChar; Location: PChar; Capacity: PtrUInt);

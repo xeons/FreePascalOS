@@ -118,6 +118,7 @@ begin
     DeviceStatusDisabledDriver: Result := 'DEVICE-DISABLED/DRIVER-DISABLED';
     DeviceStatusNoDriverMatch: Result := 'DEVICE-NO-DRIVER/NO-MATCH';
     DeviceStatusNoDriverDeclined: Result := 'DEVICE-NO-DRIVER/ALL-DECLINED';
+    DeviceStatusNoDriverKernel: Result := 'DEVICE-NO-DRIVER/KERNEL-HANDLED';
     DeviceStatusRemoved: Result := 'DEVICE-REMOVED/GONE';
     DeviceStatusStopTimedOut: Result := 'DEVICE-FAILED/STOP-TIMED-OUT';
     DeviceStatusStopFailed: Result := 'DEVICE-FAILED/STOP-FAILED';

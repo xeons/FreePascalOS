@@ -257,6 +257,19 @@ begin
   end;
 end;
 
+{ Whether some ACPI zone's _ALx lists Device at all. }
+function DeviceListed(Device: PAmlNode): Boolean;
+var
+  ZoneIndex, Trip, Index: Integer;
+begin
+  Result := False;
+  for ZoneIndex := 0 to AcpiZoneTotal - 1 do
+    for Trip := 0 to AcpiZones[ZoneIndex].ActiveCount - 1 do
+      for Index := 0 to AcpiZones[ZoneIndex].ActiveDeviceCount[Trip] - 1 do
+        if AcpiZones[ZoneIndex].ActiveDevices[Trip, Index] = Device then
+          Exit(True);
+end;
+
 { Power.ThermalZones' active cooling routine: every ACPI fan set by
   what all the zones ask (a fan two zones list runs while either needs
   it). The zone's new level is already in the policy's table. }
@@ -272,7 +285,9 @@ begin
   while GetCoolingDevice(Index, Device) do
   begin
     Node := PAmlNode(CoolingDeviceContext(Index));
-    if (Device.Kind = CoolingAcpiFan) and (Node <> nil) then
+    { A device its driver registered is the zones' only if they list it. }
+    if ((Device.Kind = CoolingAcpiFan) or ((Device.Kind = CoolingAcpiDevice) and (Node <> nil) and
+        DeviceListed(Node))) and (Node <> nil) then
     begin
       if DeviceWanted(Node, ZoneNumber, TripLevel) then
         SetCoolingDeviceSpeed(Index, 100, ZoneNumber, TripLevel)

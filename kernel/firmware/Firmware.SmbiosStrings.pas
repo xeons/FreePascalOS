@@ -39,6 +39,10 @@ const
   SmbiosManufacturerField = 4;
   { Type 1's product name (DMI_PRODUCT_NAME). }
   SmbiosProductNameField = 5;
+  { Type 3, the enclosure: its type byte (DMI_CHASSIS_TYPE, the low 7
+    bits; 31 convertible, 32 detachable). }
+  SmbiosTypeChassis = 3;
+  SmbiosChassisTypeField = 5;
 
 { The string field FieldOffset of the first structure of StructureType,
   copied into Text (Capacity bytes, zero-terminated); False if there is
@@ -46,10 +50,52 @@ const
 function FindSmbiosString(Table: PByte; Length: LongWord; StructureType: Byte; FieldOffset: Integer; Text: PChar;
   Capacity: Integer): Boolean;
 
+{ The byte field FieldOffset of the first structure of StructureType;
+  False if there is none. }
+function FindSmbiosByte(Table: PByte; Length: LongWord; StructureType: Byte; FieldOffset: Integer;
+  out Value: Byte): Boolean;
+
 implementation
 
 const
   EndOfTable = 127;
+
+{ The position after Position's structure (its strings and their double
+  zero), or Length. }
+function NextStructure(Table: PByte; Length, Position: LongWord): LongWord;
+var
+  Strings: LongWord;
+begin
+  Strings := Position + Table[Position + 1];
+  while (Strings + 1 < Length) and not ((Table[Strings] = 0) and (Table[Strings + 1] = 0)) do
+    Inc(Strings);
+  Result := Strings + 2;
+end;
+
+function FindSmbiosByte(Table: PByte; Length: LongWord; StructureType: Byte; FieldOffset: Integer;
+  out Value: Byte): Boolean;
+var
+  Position: LongWord;
+begin
+  Result := False;
+  Value := 0;
+  if Table = nil then
+    Exit;
+  Position := 0;
+  while Position + 4 <= Length do
+  begin
+    if (Table[Position + 1] < 4) or (Position + Table[Position + 1] > Length) then
+      Exit;
+    if (Table[Position] = StructureType) and (FieldOffset < Table[Position + 1]) then
+    begin
+      Value := Table[Position + LongWord(FieldOffset)];
+      Exit(True);
+    end;
+    if Table[Position] = EndOfTable then
+      Exit;
+    Position := NextStructure(Table, Length, Position);
+  end;
+end;
 
 function FindSmbiosString(Table: PByte; Length: LongWord; StructureType: Byte; FieldOffset: Integer; Text: PChar;
   Capacity: Integer): Boolean;

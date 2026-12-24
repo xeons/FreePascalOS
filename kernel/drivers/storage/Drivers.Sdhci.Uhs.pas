@@ -64,6 +64,8 @@ implementation
 uses
   Kernel.Scheduler,
   Drivers.Sdhci.Registers,
+  Drivers.Sdhci.CardPower,
+  Drivers.Sdhci.Commands,
   Drivers.Sdhci.IntelDsm;
 
 const
