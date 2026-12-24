@@ -92,7 +92,8 @@ const
   RenderTimestampHigh = $235C;
   EightByteRead = $1;
   MaximumQueryItems = 16;
-  EngineClassIsolation = $1F;
+  UserClasses: array[TIntelEngineClass] of Word = (I915EngineClassRender, I915EngineClassCopy, I915EngineClassVideo,
+    I915EngineClassVideoEnhance);
 
 function CountBits(Value: LongWord): LongInt;
 begin
@@ -104,19 +105,38 @@ begin
   end;
 end;
 
-{ The value of a parameter; False if it is not one of the driver's. }
-function ParameterValue(Gpu: PIntelGpu; Parameter: LongInt; out Value: LongInt): Boolean;
+{ intel_engines_has_context_isolation: the user classes whose engines
+  have a default image (a context starts from a clean recorded state). }
+function ContextIsolationClasses(Gpu: PIntelGpu): LongInt;
+var
+  Index: LongInt;
 begin
-  Result := True;
+  Result := 0;
+  for Index := 0 to MaximumIntelEngines - 1 do
+    if IntelEngineOffered(Gpu, Index) and (Gpu^.Engines[Index].DefaultImage <> nil) then
+      Result := Result or (1 shl UserClasses[Gpu^.Engines[Index].EngineClass]);
+end;
+
+{ The value of a parameter; ErrorInvalidArgument if it is not one of the
+  driver's, ErrorNoDevice where i915_getparam has nothing to say. }
+function ParameterValue(Gpu: PIntelGpu; Parameter: LongInt; out Value: LongInt): LongInt;
+begin
+  Result := ErrorNone;
   Value := 0;
   case Parameter of
     I915ParamChipsetId: Value := Gpu^.Pci^.DeviceId;
     I915ParamRevision: Value := Gpu^.Pci^.Revision;
-    I915ParamHasGem, I915ParamHasExecbuf2, I915ParamHasLlc, I915ParamHasWaitTimeout, I915ParamHasExecNoReloc,
-    I915ParamHasExecHandleLut, I915ParamHasWt, I915ParamHasExecSoftpin, I915ParamHasExecAsync,
+    I915ParamHasGem, I915ParamHasExecbuf2, I915ParamHasWaitTimeout, I915ParamHasExecNoReloc,
+    I915ParamHasExecHandleLut, I915ParamHasExecSoftpin, I915ParamHasExecAsync,
     I915ParamHasExecFence, I915ParamHasExecCapture, I915ParamHasExecBatchFirst, I915ParamHasExecFenceArray,
-    I915ParamHasExecSubmitFence, I915ParamHasExecTimelineFences, I915ParamMmapGttCoherent:
+    I915ParamHasExecSubmitFence, I915ParamHasExecTimelineFences:
       Value := 1;
+    I915ParamHasLlc: Value := Ord(Gpu^.Facts.HasLlc);
+    { HAS_WT is HAS_EDRAM (neither the Gen12 parts nor Gen9 LP have it);
+      no Gen11 or later part, nor Gen9 LP, has a coherent GGTT. }
+    I915ParamHasWt, I915ParamMmapGttCoherent: Value := 0;
+    I915ParamHasPooledEu: Value := Ord(Gpu^.Topology.HasPooledEu);
+    I915ParamMinEuInPool: Value := LongInt(Gpu^.Topology.MinEuInPool);
     I915ParamHasBlt: Value := Ord(IntelEngineOffered(Gpu, IntelEngineCopyIndex));
     I915ParamHasBsd: Value := Ord(IntelEngineOffered(Gpu, IntelEngineVideo0Index) or
       IntelEngineOffered(Gpu, IntelEngineVideo2Index));
@@ -127,9 +147,10 @@ begin
     I915ParamMmapVersion: Value := 1;
     I915ParamMmapGttVersion: Value := 4;
     I915ParamHasScheduler: Value := SchedulerCapabilityEnabled or SchedulerCapabilityPriority;
-    I915ParamHasContextIsolation: Value := EngineClassIsolation;
+    I915ParamHasContextIsolation: Value := ContextIsolationClasses(Gpu);
     I915ParamCsTimestampFrequency: Value := LongInt(Gpu^.TimestampFrequency);
     I915ParamSliceMask: Value := LongInt(Gpu^.Topology.SliceMask);
+    { The first slice's subslices. }
     I915ParamSubsliceMask: Value := LongInt(Gpu^.Topology.SubsliceMask);
     I915ParamSubsliceTotal: Value := LongInt(Gpu^.Topology.SubsliceCount);
     I915ParamEuTotal: Value := LongInt(Gpu^.Topology.EuTotal);
@@ -148,7 +169,12 @@ begin
     DrmFposI915ParamRp1Frequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyRp1));
     DrmFposI915ParamRc6ResidencyMs: Value := LongInt(IntelGtFrequency(Gpu, GtRc6ResidencyMilliseconds));
   else
-    Result := False;
+    Result := ErrorInvalidArgument;
+  end;
+  case Parameter of
+    I915ParamSliceMask, I915ParamSubsliceMask, I915ParamSubsliceTotal, I915ParamEuTotal:
+      if Value = 0 then
+        Result := ErrorNoDevice;
   end;
 end;
 
@@ -158,8 +184,9 @@ var
   Value: LongInt;
 begin
   Request := Data;
-  if not ParameterValue(IntelGpuOf(Device), Request^.Param, Value) then
-    Exit(ErrorInvalidArgument);
+  Result := ParameterValue(IntelGpuOf(Device), Request^.Param, Value);
+  if Result <> ErrorNone then
+    Exit;
   Result := CopyToRequester(Request^.Value, @Value, SizeOf(Value));
 end;
 
@@ -206,9 +233,6 @@ var
   Reply: TEngineAnswer;
   Index: LongInt;
   Engine: PIntelEngine;
-const
-  UserClasses: array[TIntelEngineClass] of Word = (I915EngineClassRender, I915EngineClassCopy, I915EngineClassVideo,
-    I915EngineClassVideoEnhance);
 begin
   ZeroMemory(@Reply, SizeOf(Reply));
   { The engines programs may use, numbered from 0 in each class as Linux

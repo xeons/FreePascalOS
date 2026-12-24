@@ -99,6 +99,8 @@ const
   I915ParamEuTotal = 34;
   I915ParamHasGpuReset = 35;
   I915ParamHasExecSoftpin = 37;
+  I915ParamHasPooledEu = 38;
+  I915ParamMinEuInPool = 39;
   I915ParamMmapGttVersion = 40;
   I915ParamHasScheduler = 41;
   I915ParamHucStatus = 42;
