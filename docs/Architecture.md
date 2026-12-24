@@ -2228,6 +2228,19 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel 
 - [How the number moves](architecture/versions.md#how-the-number-moves)
 - [Milestones](architecture/versions.md#milestones)
 
+### [Qualcomm Atheros Wi-Fi (ath10k)](architecture/wireless-ath10k.md)
+
+the ath10k port for QCA9377, QCA6174 and QCA6164: probe and bring-up order, firmware and board files, stages, log lines, what Linux does that the port leaves out
+
+- [Qualcomm Atheros Wi-Fi (ath10k: QCA9377, QCA6174, QCA6164)](architecture/wireless-ath10k.md#qualcomm-atheros-wi-fi-ath10k-qca9377-qca6174-qca6164)
+  - [Units](architecture/wireless-ath10k.md#units)
+  - [Probe and bring-up (Linux's order)](architecture/wireless-ath10k.md#probe-and-bring-up-linuxs-order)
+  - [Connecting](architecture/wireless-ath10k.md#connecting)
+  - [Firmware files](architecture/wireless-ath10k.md#firmware-files)
+  - [Options](architecture/wireless-ath10k.md#options)
+  - [Log lines (tag `ath10k`)](architecture/wireless-ath10k.md#log-lines-tag-ath10k)
+  - [What the port leaves out (and why)](architecture/wireless-ath10k.md#what-the-port-leaves-out-and-why)
+
 ### [Intel Wi-Fi data path audit](architecture/wireless-intel-audit.md)
 
 the Intel driver's data path and the 802.11 layer's receive checks compared line by line with Linux 7.3's iwlwifi and mac80211, with what was fixed and what is left

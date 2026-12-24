@@ -74,6 +74,7 @@ uses
   WirelessTest.MediatekSuspend,
   WirelessTest.MediatekAccessPoint,
   WirelessTest.MediatekConnac3,
+  WirelessTest.Atheros,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -415,5 +416,6 @@ begin
   TestMediatekSuspend;
   TestMediatekAccessPoint;
   TestMediatekConnac3;
+  TestAtheros(FirmwareFolder);
   FinishChecks('WIRELESS TEST');
 end.

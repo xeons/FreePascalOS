@@ -47,3 +47,11 @@ mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin        LICENCE.mediatek
 mediatek/WIFI_RAM_CODE_MT7922_1.bin               LICENCE.mediatek
 mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin LICENCE.mediatek
 mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin      LICENCE.mediatek
+
+# Qualcomm Atheros ath10k (Drivers.AtherosWireless): QCA9377 (168c:0042),
+# QCA6174 (168c:003e) and QCA6164 (168c:0041). The driver asks for
+# firmware-6.bin down to firmware-2.bin in the chip's directory, then
+# board-2.bin (board.bin when it has no entry for the board).
+ath10k/QCA9377/hw1.0/*.bin                        LICENSE.QualcommAtheros-ath10k
+ath10k/QCA6174/hw3.0/*.bin                        LICENSE.QualcommAtheros-ath10k
+ath10k/QCA6174/hw2.1/*.bin                        LICENSE.QualcommAtheros-ath10k
