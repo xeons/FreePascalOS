@@ -63,6 +63,9 @@ procedure InitializeDeviceMappings;
   no redirection runs in between. Passive level. }
 procedure BeginDeviceMapping;
 procedure EndDeviceMapping;
+{ Waits until no device mapping is being made (one asked of a driver
+  before it closed its doors is in place after this). Passive level. }
+procedure WaitForDeviceMappings;
 
 implementation
 
@@ -91,6 +94,12 @@ end;
 
 procedure EndDeviceMapping;
 begin
+  ReleaseSharedLock(MappingLock);
+end;
+
+procedure WaitForDeviceMappings;
+begin
+  AcquireSharedLockExclusive(MappingLock);
   ReleaseSharedLock(MappingLock);
 end;
 

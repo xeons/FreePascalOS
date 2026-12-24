@@ -56,6 +56,13 @@ procedure RestoreDisplayEmulation(Device: PGraphicsDevice);
   device knows); one that went has its CRTC turned off, the output kept
   dark (the display device layer cannot drop a display). }
 procedure ChangeEmulatedConnector(Device: PGraphicsDevice; Connector: LongInt);
+{ The device's driver stops (Graphics.DeviceUnplug; drm_client_dev_unregister
+  for Linux's fbdev emulation): its outputs' framebuffers go (the
+  screen keeps them until the shutdown commit) and their buffers with
+  them. The display devices were held first (Drivers.DisplayHolds), so
+  nothing calls in; the next driver's emulation registers them again.
+  The device's Lock is not held. }
+procedure StopDisplayEmulation(Device: PGraphicsDevice);
 
 implementation
 
@@ -640,6 +647,36 @@ begin
   else if not Connected and not Output^.Dark then
     Output^.Dark := DarkenOutput(Output);
   ReleaseMutex(Device^.Lock);
+end;
+
+procedure StopDisplayEmulation(Device: PGraphicsDevice);
+var
+  Emulation: PEmulation;
+  Output: PEmulatedOutput;
+  Index: LongInt;
+begin
+  Emulation := PEmulation(Device^.Kms.Emulation);
+  if Emulation = nil then
+    Exit;
+  AcquireMutex(Device^.Lock);
+  Device^.Kms.Emulation := nil;
+  for Index := 0 to Emulation^.Count - 1 do
+  begin
+    Output := @Emulation^.Outputs[Index];
+    DropFramebuffer(Device, Output^.Framebuffer);
+    DropFramebuffer(Device, Output^.CursorFramebuffer);
+  end;
+  ReleaseMutex(Device^.Lock);
+  { The creation references; the framebuffers hold theirs until they go. }
+  for Index := 0 to Emulation^.Count - 1 do
+  begin
+    Output := @Emulation^.Outputs[Index];
+    if Output^.Buffer <> nil then
+      DereferenceBufferObject(Output^.Buffer);
+    if Output^.CursorBuffer <> nil then
+      DereferenceBufferObject(Output^.CursorBuffer);
+  end;
+  FreeKernelMemory(Emulation);
 end;
 
 end.
