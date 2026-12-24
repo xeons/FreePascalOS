@@ -419,6 +419,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/iommu \
 	kernel/drivers/platform \
 	kernel/drivers/tpm \
+	kernel/drivers/mei \
 	kernel/drivers/hwmon \
 	kernel/drivers/graphics \
 	kernel/drivers/graphics/intel \
@@ -449,7 +450,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check tpm-test intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
+.PHONY: interrupt-handler-check tpm-test mei-test intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -1493,6 +1494,18 @@ $(TPM_TIS_TEST): tools/TpmTest/TpmTisTest.pas tools/TpmTest/TpmTisChecks.inc ker
 tpm-test: $(TPM_TEST) $(TPM_TIS_TEST)
 	$(TPM_TEST)
 	$(TPM_TIS_TEST)
+
+# The ME interface's core against a played ME (docs/architecture/security-devices.md).
+MEI_TEST := build/tools/MeiTest
+
+$(MEI_TEST): tools/MeiTest/MeiTest.pas tools/MeiTest/MeiFirmware.inc tools/MeiTest/MeiChecks.inc \
+		$(wildcard kernel/drivers/mei/Drivers.Mei*.pas) shared/Runtime.Memory.pas
+	@mkdir -p build/tools/mei-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fushared -Fukernel/drivers/mei -Fitools/MeiTest -FEbuild/tools \
+		-FUbuild/tools/mei-units tools/MeiTest/MeiTest.pas
+
+mei-test: $(MEI_TEST)
+	$(MEI_TEST)
 
 HPET_TEST := build/tools/HpetTest
 

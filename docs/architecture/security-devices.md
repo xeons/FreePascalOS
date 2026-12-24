@@ -1,6 +1,6 @@
 # Security devices
 
-<!-- summary: the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numbers), what is left out -->
+<!-- summary: the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numbers), the Intel ME interface (HBM, MKHI firmware version), what is left out -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -129,6 +129,84 @@ Left out: TPM 1.2,
 the event log, IMA, the physical presence interface, HMAC sessions, the
 resource manager, Pluton and the Arm start methods.
 
+## The Intel ME interface
+
+`kernel/drivers/mei` ports Linux 7.3.7's drivers/misc/mei (pci-me.c,
+hw-me.c, init.c, interrupt.c, client.c, hbm.c, bus.c, bus-fixup.c). The
+Gemini Lake laptop's 8086:319A and the Apollo Lake laptop's 8086:5A9A
+are `MEI_ME_PCH8_CFG`: six firmware status registers (HFS_1..6 at 40h,
+48h, 60h, 64h, 68h, 6Ch), the MKHI version query, no quirk probe, no
+DMA ring, no ME_TRC. All 83 ids of pci-me.c bind with their
+configuration (`Drivers.MeiPciIds`); the Node Manager and SPS quirks
+read function 0's status registers and decline ("Device doesn't have
+valid ME Interface").
+
+The units: `Drivers.MeiTypes` (values, records, the device's
+environment as routines), `Drivers.MeiHardware` (H_CSR at 4, ME_CSR_HA
+at Ch, the host window at 0, the ME window at 8, H_D0I3C at 800h; the
+circular buffers' depth and pointers, the link reset and start, D0i3),
+`Drivers.MeiHbm` (the bus messages), `Drivers.MeiClients` and
+`Drivers.MeiTransfers` (connections, flow control, reads and writes),
+`Drivers.MeiInterrupt` (the thread handler and the stall timer),
+`Drivers.MeiInit` (reset, start, restart, stop), `Drivers.MeiMkhi` (the
+bus rescan and the MKHI fixup), `Drivers.MeiPci` (the PCI driver).
+
+The start: BAR 0 mapped, bus mastering, MSI (else the line, else
+polling every 100-500 ms), then `mei_start`: the link reset (H_RST with
+H_IG; the firmware's ready interrupt; H_RST released, H_RDY and H_IG
+set), HOST_START with version 2.2, the firmware's version (2.0 on these
+TXE parts gives power gating, dynamic clients, immediate enumeration,
+disconnect on timeout, fixed address clients and the OS version
+message; 2.2 adds the capabilities request), the enumeration, each
+client's properties, then ENABLED and the bus rescan. Up to three
+consecutive resets, then the device is disabled. The rescan connects
+the fixed address MKHI client (55213584-9a29-4916-badf-0fb7ed682aeb),
+sends GEN_GET_FW_VERSION (FFh, 02h) and logs each version block
+("FW version0 platform:major.minor.hotfix.build"), then sends the OS
+version rule (FWCAPS 03h/06h, PTT feature, OS type 2, as an internal
+message) and disconnects.
+
+Interrupts: the handler reads H_CSR and, when H_IS or the D0i3 status
+is up, turns the device's interrupt enables off and queues a deferred
+call, which wakes the interrupt worker (`mei-interrupt`); that thread
+runs `mei_me_irq_thread_handler` under the device lock (the firmware's
+reset and ready, the ME buffer's messages, then the control messages
+and writes once the host buffer is free), turns the enables on again,
+and runs the 2 s stall timer (the handshake's 15 ticks, a connect's 3).
+A second worker (`mei-work`) runs `reset_work` and `bus_rescan_work`,
+which wait for the first; a reset the timer asks for runs there too.
+Suspend runs `mei_stop` (no HOST_STOP: the link is reset with
+interrupts off and D0i3 entered when HFS_1 bit 31 says it is there)
+and frees the interrupt; resume connects it and runs `mei_restart`,
+the timer again a second later. Stopping the driver stops the link and
+both threads. Node properties: `mei.hbm-major`, `mei.hbm-minor`,
+`mei.d0i3`, `mei.host-buffer-depth`, `mei.interrupts`.
+
+Differences from Linux: completions run at once, not from a list after
+the handlers; a host client has one write in flight and one read
+buffer (4 KiB; a fixed address client keeps one unread message, a
+second is dropped); the control messages go out client by client
+rather than in one queue's order; an answer matching no waiting client
+is dropped (Linux's `mei_hbm_cl_res` then applies it to the list's last
+entry); a timer reset runs on the work thread; one wake event serves
+every wait (checked every 10 ms at most). Left out: /dev/mei0 (its
+connect ioctl needs a system call interface), runtime power gating
+(the device stays in D0 while driven, as Linux with runtime power
+management off), the DMA ring (none for PCH8; newer parts run
+without it, as Linux does when it cannot allocate one), virtual tags,
+client DMA, notifications, client drivers on the bus (HDCP, PAVP, NFC,
+the watchdog), the GSC and IVSC variants, sysfs.
+
+Expected log lines on both laptops:
+
+    [mei_me] 0000:00:0f.0: link up: HBM 2.0, host buffer N slots, MSI
+    [mei_me] 0000:00:0f.0: FW version0 P:M.m.h.b
+    [mei_me] 0000:00:0f.0: FW version1 ...
+
+and on a failure `wait hw ready failed`, `hw_start failed ret = -62 fw
+status = ...`, `unexpected reset: dev_state = ENABLED fw status = ...`
+or `link layer initialization failed.`
+
 ## Tests
 
 - `make tpm-test` (`tools/TpmTest`): the commands byte for byte and
@@ -152,5 +230,17 @@ resource manager, Pluton and the Arm start methods.
   once, the iTPM probe, Infineon's retries exhausted, Winbond's, STM's
   and Atmel's quirks, a TPM 1.2 tag, and the PCR allocation's -EFAULT
   after an unknown bank.
+- `make mei-test` (`tools/MeiTest`, 155 checks) plays an ME
+  (`MeiFirmware.inc`): the header and message encodings, H_CSR and
+  ME_CSR_HA with the buffers' pointers (wrap, overflow, the write's
+  padding, write-1-to-clear status, the quick handler), the start at
+  HBM 2.0 and 2.2 (the features, the capabilities granted, the
+  enumeration's and properties' messages), the MKHI version and OS
+  messages, a dynamic client's connect, flow control, write, read,
+  timeout and disconnect, a firmware reset, the stop, D0i3 left at the
+  start and entered at the stop, and the failures (no ready: three
+  resets; no answer; a version not spoken; a corrupted header; a
+  message for nobody; the stall timer; a connect timeout).
+- QEMU has no ME interface; the driver is tested on the laptops.
 - No software TPM (swtpm) is installed, so QEMU has no TPM: the QEMU
   tests only show that nothing binds there.

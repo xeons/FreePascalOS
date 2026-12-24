@@ -240,7 +240,7 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
 
 ### [Security devices](architecture/security-devices.md)
 
-the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numbers), what is left out
+the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numbers), the Intel ME interface (HBM, MKHI firmware version), what is left out
 
 - [The TPM](architecture/security-devices.md#the-tpm)
   - Finding it ([in The TPM](architecture/security-devices.md#the-tpm))
@@ -248,6 +248,7 @@ the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numb
   - The TIS FIFO ([in The TPM](architecture/security-devices.md#the-tpm))
   - Commands ([in The TPM](architecture/security-devices.md#the-tpm))
   - The chip ([in The TPM](architecture/security-devices.md#the-tpm))
+- [The Intel ME interface](architecture/security-devices.md#the-intel-me-interface)
 - [Tests](architecture/security-devices.md#tests)
 
 ### [Device interrupts and ACPI](architecture/interrupts-acpi.md)

@@ -74,6 +74,7 @@ uses
   Drivers.AcerWireless,
   Drivers.TpmCrbAcpi,
   Drivers.TpmTisAcpi,
+  Drivers.MeiPci,
   Drivers.IntelVirtualButtons,
   Drivers.SocButtons,
   Drivers.AcpiFan,
@@ -157,6 +158,7 @@ begin
   RegisterAcerWirelessDriver;
   RegisterTpmCrbDriver;
   RegisterTpmTisDriver;
+  RegisterMeiPciDriver;
   RegisterIntelVirtualButtonsDriver;
   RegisterSocButtonsDriver;
   RegisterAcpiFanDriver;
