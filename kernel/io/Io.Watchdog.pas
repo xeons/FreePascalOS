@@ -193,7 +193,10 @@ end;
 
 function UnregisterWatchdog(constref OldDevice: TWatchdogDevice): Boolean;
 begin
-  Result := Present and (Device.Context = OldDevice.Context) and (@Device.Routines.Pet = @OldDevice.Routines.Pet);
+  { The routines' values compared (@ of a field would be the field's own
+    address in objfpc mode, never equal). }
+  Result := Present and (Device.Context = OldDevice.Context) and
+    (Pointer(Device.Routines.Pet) = Pointer(OldDevice.Routines.Pet));
   if not Result then
     Exit;
   if Armed then

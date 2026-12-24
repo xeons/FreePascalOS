@@ -51,6 +51,7 @@ uses
   Runtime.Atomic,
   Kernel.Events,
   Kernel.Mutex,
+  Kernel.LedgerOwners,
   Processes.Thread,
   Io.AcpiNamespace,
   Io.AcpiEvents;
@@ -162,11 +163,17 @@ begin
 end;
 
 procedure EnsureStarted;
+var
+  Previous: TLedgerOwner;
 begin
   PrepareAcpiDeviceNotify;
   if Started then
     Exit;
+  { The kernel's thread, though the first driver to install a handler
+    starts it: it outlives that driver's stop. }
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   Started := CreateSystemThread(@RunAcpiNotify, nil, NotifyPriority, 'AcpiNotify', False, NotifyStackSize) <> nil;
+  LeaveLedgerOwner(Previous);
 end;
 
 function InstallAcpiDeviceNotify(Node: Pointer; Routine: TAcpiDeviceNotifyRoutine; Context: Pointer): Boolean;
