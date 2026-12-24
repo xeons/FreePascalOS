@@ -263,6 +263,22 @@ begin
   Check(TextIsEqual(@Text[0], '05/2021'), 'date text: ' + StrPas(@Text[0]));
   FormatSdRegister(Cid, @Text[0], SizeOf(Text));
   Check(TextIsEqual(@Text[0], '035344534333324780123456780155' + '00'), 'cid text: ' + StrPas(@Text[0]));
+  { An eMMC's (mmc_decode_cid, MMCA version 4): MID 15h, OID 01h, PNM
+    "8GTF4R", PRV 10h, PSN 12345678h, MDT 43h (April, 1997 + 3; 16
+    years more from extended CSD revision 5). }
+  Cid[3] := $00150101;
+  Cid[2] := $38475446;
+  Cid[1] := $34521012;
+  Cid[0] := $34567843;
+  DecodeMmcCid(Cid, 8, Identity);
+  Check(Identity.ManufacturerId = $15, 'MMC manfid');
+  Check(Identity.OemId = $01, 'MMC oemid');
+  Check(TextIsEqual(@Identity.Name[0], '8GTF4R'), 'MMC name: ' + StrPas(@Identity.Name[0]));
+  Check(Identity.ProductRevision = $10, 'MMC prv');
+  Check(Identity.Serial = $12345678, 'MMC serial');
+  Check((Identity.Year = 2016) and (Identity.Month = 4), 'MMC date');
+  DecodeMmcCid(Cid, 4, Identity);
+  Check(Identity.Year = 2000, 'MMC date before extended CSD revision 5');
 end;
 
 procedure CheckLightColors;
