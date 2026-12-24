@@ -130,6 +130,9 @@ const
   TpmErrorTimedOut = -62;
   TpmErrorTooBig = -7;
   TpmErrorCanceled = -125;
+  TpmErrorBrokenPipe = -32;
+  TpmErrorBusy = -16;
+  TpmErrorTryAgain = -11;
 
 type
   TTpmBuffer = record

@@ -94,6 +94,9 @@ type
     RelinquishLocality: TTpmLocalityRoutine;
     CompleteMask: Byte;
     CompleteValue: Byte;
+    { tpm2_get_timeouts: the TPM 2.0 timeouts take over from the
+      transport's own (TIS); nil: nothing to do. }
+    SetTpm2Timeouts: TTpmCancelRoutine;
   end;
 
   PTpmTransport = ^TTpmTransport;
@@ -127,6 +130,9 @@ function TpmTransmitCommand(var Transport: TTpmTransport; var Buffer: TTpmBuffer
 function TpmStartChip(var Transport: TTpmTransport): LongInt;
 procedure TpmStopChip(var Transport: TTpmTransport);
 
+{ tpm2_probe (the chip started): 0 (IsTpm2 from the answer's tag,
+  whatever its response code) or an error. }
+function TpmProbeVersion2(var Transport: TTpmTransport; out IsTpm2: Boolean): LongInt;
 { tpm2_auto_startup (the chip started): 0 or an error. }
 function TpmAutoStartup(var Transport: TTpmTransport): LongInt;
 { tpm_get_pcr_allocation (the chip started). }
@@ -197,8 +203,15 @@ begin
   Result := Transport.Operations.Send(Transport.Context, @Buffer.Data[0], Count);
   if Result < 0 then
   begin
-    NoteNumber(Transport, 'tpm_try_transmit: send(): error', Result);
+    if Result <> TpmErrorBrokenPipe then
+      NoteNumber(Transport, 'tpm_try_transmit: send(): error', Result);
     Exit;
+  end;
+  { No synchronous devices: send gives 0 or an error. }
+  if Result > 0 then
+  begin
+    NoteNumber(Transport, 'tpm_try_transmit: send(): invalid value', Result);
+    Result := 0;
   end;
   Stop := Transport.Clock() + TpmCommandDuration(Command);
   repeat
@@ -311,6 +324,20 @@ begin
   Result := 0;
 end;
 
+{ tpm_relinquish_locality. }
+procedure RelinquishLocality(var Transport: TTpmTransport);
+var
+  Status: LongInt;
+begin
+  if Transport.Operations.RelinquishLocality <> nil then
+  begin
+    Status := Transport.Operations.RelinquishLocality(Transport.Context, Transport.Locality);
+    if Status <> 0 then
+      NoteNumber(Transport, 'tpm_relinquish_locality: : error', Status);
+  end;
+  Transport.Locality := -1;
+end;
+
 function TpmStartChip(var Transport: TTpmTransport): LongInt;
 begin
   Result := 0;
@@ -326,27 +353,15 @@ begin
   begin
     Result := Transport.Operations.CommandReady(Transport.Context);
     if Result <> 0 then
-    begin
-      if Transport.Operations.RelinquishLocality <> nil then
-        Transport.Operations.RelinquishLocality(Transport.Context, Transport.Locality);
-      Transport.Locality := -1;
-    end;
+      RelinquishLocality(Transport);
   end;
 end;
 
 procedure TpmStopChip(var Transport: TTpmTransport);
-var
-  Status: LongInt;
 begin
   if Transport.Operations.GoIdle <> nil then
     Transport.Operations.GoIdle(Transport.Context);
-  if Transport.Operations.RelinquishLocality <> nil then
-  begin
-    Status := Transport.Operations.RelinquishLocality(Transport.Context, Transport.Locality);
-    if Status <> 0 then
-      NoteNumber(Transport, 'tpm_relinquish_locality: : error', Status);
-  end;
-  Transport.Locality := -1;
+  RelinquishLocality(Transport);
 end;
 
 function SelfTest(var Transport: TTpmTransport): LongInt;
@@ -403,8 +418,23 @@ begin
     Result := TpmErrorNoDevice;
 end;
 
+function TpmProbeVersion2(var Transport: TTpmTransport; out IsTpm2: Boolean): LongInt;
+begin
+  IsTpm2 := False;
+  TpmBuildGetProperty(Transport.Buffer, TpmPropertyTotalCommands);
+  Result := TpmTransmitCommand(Transport, Transport.Buffer, 0, nil);
+  { TPM return codes are ignored on purpose. }
+  if Result >= 0 then
+  begin
+    IsTpm2 := TpmBufferTag(Transport.Buffer) = TpmTagNoSessions;
+    Result := 0;
+  end;
+end;
+
 function TpmAutoStartup(var Transport: TTpmTransport): LongInt;
 begin
+  if Assigned(Transport.Operations.SetTpm2Timeouts) then
+    Transport.Operations.SetTpm2Timeouts(Transport.Context);
   Result := SelfTest(Transport);
   if (Result = 0) or (Result = TpmResponseInitialize) then
   begin
@@ -473,6 +503,7 @@ var
   Index: Integer;
   Digest: array[0..TpmMaximumDigestBytes - 1] of Byte;
   Bytes: Word;
+  ParseResult: LongInt;
 begin
   Transport.Banks.Count := 0;
   if Transport.FirmwareUpgrade then
@@ -481,25 +512,35 @@ begin
   Result := TpmTransmitCommand(Transport, Transport.Buffer, 9, 'get tpm pcr allocation');
   if Result = 0 then
   begin
-    Result := TpmParsePcrAllocation(Transport.Buffer, Banks);
-    if Result = TpmErrorNoMemory then
+    ParseResult := TpmParsePcrAllocation(Transport.Buffer, Banks);
+    if ParseResult = TpmErrorNoMemory then
+    begin
       NoteNumber(Transport, 'tpm: out of bank capacity:', ReadBigEndian32(@Transport.Buffer.Data[TpmHeaderSize + 5]));
-    { The banks before a failure stay, as nr_allocated_banks does. }
+      Exit(TpmErrorNoMemory);
+    end;
+    { tpm2_get_pcr_allocation sizes each bank as it walks the
+      selections (tpm2_init_bank_info): rc is the last bank's (0 for a
+      known one, the PCR read's for another; a read that fails stops
+      the walk, a TPM error does not), or -EFAULT where a selection ran
+      past the answer. The banks before a stop stay. }
     for Index := 0 to Banks.Count - 1 do
     begin
       Transport.Banks.Banks[Index] := Banks.Banks[Index];
-      Transport.Banks.Count := Index + 1;
+      Result := 0;
       if not Banks.Banks[Index].Known then
       begin
         Result := ReadPcrDigest(Transport, 0, Banks.Banks[Index].Algorithm, 0, @Digest[0], Bytes);
         if Result < 0 then
-        begin
-          Transport.Banks.Count := Index;
           Break;
-        end;
-        Transport.Banks.Banks[Index].DigestBytes := Bytes;
+        if Result = 0 then
+          Transport.Banks.Banks[Index].DigestBytes := Bytes
+        else
+          Transport.Banks.Banks[Index].DigestBytes := 0;
       end;
+      Transport.Banks.Count := Index + 1;
     end;
+    if (Result >= 0) and (ParseResult <> 0) then
+      Result := ParseResult;
   end;
   if Result > 0 then
     Result := TpmErrorNoDevice;

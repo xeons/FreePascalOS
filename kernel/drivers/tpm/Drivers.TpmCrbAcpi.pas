@@ -311,7 +311,7 @@ begin
   if (Node = nil) or (Node^.DriverContext = nil) then
     Exit;
   Device := PCrbDevice(Node^.DriverContext);
-  UnregisterTpmChip(Device^.Chip, Reason = DeviceStopShutdown);
+  UnregisterTpmChip(Device^.Chip);
   Device^.Chip := nil;
 end;
 

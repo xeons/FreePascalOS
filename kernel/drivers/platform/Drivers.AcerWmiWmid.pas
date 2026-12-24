@@ -90,6 +90,17 @@ const
 var
   MailLedParameter: Byte;
 
+{ "Unknown buffer length %d", in decimal as Linux prints it. }
+procedure WarnLength(Length: LongWord);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('acer-wmi');
+  DebugWrite('Unknown buffer length ');
+  DebugWriteDecimal(Length);
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
 procedure Warn(Text: PChar; First, Second: LongWord; Count: Integer);
 begin
   DebugBeginMessage;
@@ -242,7 +253,7 @@ begin
     Exit;
   if Output.Length <> 8 then
   begin
-    Warn('Unknown buffer length ', Output.Length, 0, 1);
+    WarnLength(Output.Length);
     Exit(False);
   end;
   Error := Output.Bytes[0];
@@ -314,7 +325,7 @@ begin
     Exit;
   if Output.Length <> 4 then
   begin
-    Warn('Unknown buffer length ', Output.Length, 0, 1);
+    WarnLength(Output.Length);
     Exit(False);
   end;
   if (Output.Bytes[0] <> 0) or (Output.Bytes[1] <> 0) then
@@ -391,7 +402,7 @@ begin
     (Output.Kind = WmiDataBuffer);
   if Result and (Output.Length <> 4) then
   begin
-    Warn('Unknown buffer length ', Output.Length, 0, 1);
+    WarnLength(Output.Length);
     Result := False;
   end;
   if Result and ((Output.Bytes[0] <> 0) or (Output.Bytes[1] <> 0)) then

@@ -33,9 +33,12 @@
     sent at once, refused while an answer is unread (EBUSY), then the
     answer read in parts; a failed chip start is EPIPE. No resource
     manager (tpmrm) and no non-blocking writes.
-  - Suspend (tpm_pm_suspend): TPM2_Shutdown(STATE), errors ignored;
-    resume clears the suspended state. Stopping for shutdown
-    (tpm_class_shutdown): TPM2_Shutdown(CLEAR).
+  - Suspend (tpm_pm_suspend): TPM2_Shutdown(STATE), errors ignored
+    ("Ignoring error"); resume clears the suspended state (for TIS
+    after starting the chip: tpm_tis_resume). Unregistering
+    (tpm_del_char_device, tpm_class_shutdown): TPM2_Shutdown(CLEAR).
+  - An answer left unread 120 s is dropped (user_read_timer); write
+    errors are tpm_dev_transmit's errno values.
   - Properties of the node: tpm.version 2, tpm.manufacturer (the four
     characters of TPM_PT_MANUFACTURER), tpm.firmware-version
     (TPM_PT_FIRMWARE_VERSION_1 and _2), tpm.pcr-banks, tpm.commands,
@@ -75,6 +78,11 @@ type
     ResponseLength: LongWord;
     ResponseOffset: LongWord;
     ResponseRead: Boolean;
+    { When the answer came (tpm_common_write's user_read_timer). }
+    ResponseTime: QWord;
+    { tpm_tis_resume: the chip started and stopped before commands are
+      let through again. }
+    StartOnResume: Boolean;
   end;
 
 { Bootstraps and registers a chip of Operations over Context; Tag names
@@ -82,8 +90,12 @@ type
   Passive level. }
 function RegisterTpmChip(Node: PDeviceNode; Tag: PChar; constref Operations: TTpmTransportOperations;
   Context: Pointer; RandomDisabled: Boolean; out Status: LongInt): PTpmChip;
-{ tpm_chip_unregister; Shutdown: TPM2_Shutdown(CLEAR) first. }
-procedure UnregisterTpmChip(Chip: PTpmChip; Shutdown: Boolean);
+{ tpm_chip_unregister: TPM2_Shutdown(CLEAR) first (tpm_del_char_device,
+  and tpm_class_shutdown when the machine goes down). }
+procedure UnregisterTpmChip(Chip: PTpmChip);
+{ After RegisterTpmChip: resume starts and stops the chip first
+  (tpm_tis_resume). }
+procedure SetTpmChipStartOnResume(Chip: PTpmChip; Value: Boolean);
 { The transport (its log routine's Context is the driver's). }
 function TpmChipTransport(Chip: PTpmChip): PTpmTransport;
 
@@ -100,6 +112,9 @@ uses
 
 const
   MaximumChips = 4;
+  { tpm_common_write's user_read_timer: an answer not read in 120 s is
+    dropped. }
+  UnreadAnswerMilliseconds = 120000;
 
 
 var
@@ -191,11 +206,14 @@ end;
 procedure SuspendChip(Context: Pointer);
 var
   Chip: PTpmChip;
+  Status: LongInt;
 begin
   Chip := PTpmChip(Context);
-  if GetOperations(Chip) <> 0 then
+  Status := GetOperations(Chip);
+  if Status <> 0 then
   begin
     Chip^.Suspended := True;
+    LogChip(Chip, 'Ignoring error while suspending:', True, Status);
     Exit;
   end;
   TpmShutdown(Chip^.Transport, TpmStartupState);
@@ -204,8 +222,43 @@ begin
 end;
 
 procedure ResumeChip(Context: Pointer);
+var
+  Chip: PTpmChip;
+  Status: LongInt;
 begin
-  PTpmChip(Context)^.Suspended := False;
+  Chip := PTpmChip(Context);
+  if Chip^.StartOnResume then
+  begin
+    { tpm_tis_resume: a chip that does not start stays suspended, as
+      tpm_pm_resume is not reached. }
+    AcquireMutex(Chip^.Lock);
+    Status := TpmStartChip(Chip^.Transport);
+    if Status = 0 then
+      TpmStopChip(Chip^.Transport);
+    ReleaseMutex(Chip^.Lock);
+    if Status <> 0 then
+      Exit;
+  end;
+  Chip^.Suspended := False;
+end;
+
+procedure SetTpmChipStartOnResume(Chip: PTpmChip; Value: Boolean);
+begin
+  if Chip <> nil then
+    Chip^.StartOnResume := Value;
+end;
+
+{ tpm_timeout_work, run when the answer is next looked at. }
+procedure DropStaleAnswer(Chip: PTpmChip);
+begin
+  if (Chip^.ResponseLength <> 0) and (UptimeMilliseconds - Chip^.ResponseTime >= UnreadAnswerMilliseconds) then
+  begin
+    LogChip(Chip, 'TPM user space timeout is deprecated', False, 0);
+    Chip^.ResponseRead := True;
+    Chip^.ResponseLength := 0;
+    Chip^.ResponseOffset := 0;
+    ZeroMemory(@Chip^.FileBuffer.Data[0], SizeOf(Chip^.FileBuffer.Data));
+  end;
 end;
 
 function ChipOf(Device: PDeviceObject): PTpmChip;
@@ -223,7 +276,7 @@ begin
   AcquireMutex(Chip^.Lock);
   Chip^.ResponseLength := 0;
   Chip^.ResponseOffset := 0;
-  Chip^.ResponseRead := False;
+  Chip^.ResponseRead := True;
   ReleaseMutex(Chip^.Lock);
   Result := ErrorNone;
 end;
@@ -242,6 +295,7 @@ begin
   if Size > TpmBufferSize then
     Exit(ErrorArgumentListTooLong);
   AcquireMutex(Chip^.Lock);
+  DropStaleAnswer(Chip);
   if not Chip^.ResponseRead and (Chip^.ResponseLength <> 0) then
   begin
     ReleaseMutex(Chip^.Lock);
@@ -267,13 +321,15 @@ begin
   if Length > 0 then
   begin
     Chip^.ResponseLength := LongWord(Length);
+    Chip^.ResponseTime := UptimeMilliseconds;
     Request.Information := Int64(Size);
     Result := ErrorNone;
   end
-  else if Length = TpmErrorTimedOut then
-    Result := ErrorTimedOut
+  { tpm_dev_transmit's error as it is (ETIME, ECANCELED, EFAULT...). }
+  else if Length < 0 then
+    Result := -Length
   else
-    Result := ErrorIo;
+    Result := ErrorNone;
   ReleaseMutex(Chip^.Lock);
 end;
 
@@ -290,6 +346,7 @@ begin
   if Request.Length = 0 then
     Exit(ErrorNone);
   AcquireMutex(Chip^.Lock);
+  DropStaleAnswer(Chip);
   if Chip^.ResponseLength <> 0 then
   begin
     Chip^.ResponseRead := True;
@@ -302,6 +359,8 @@ begin
     Dec(Chip^.ResponseLength, Count);
     Request.Information := Count;
   end;
+  if Chip^.ResponseLength = 0 then
+    Chip^.ResponseOffset := 0;
   ReleaseMutex(Chip^.Lock);
   Result := ErrorNone;
 end;
@@ -493,7 +552,7 @@ begin
   Result := Chip;
 end;
 
-procedure UnregisterTpmChip(Chip: PTpmChip; Shutdown: Boolean);
+procedure UnregisterTpmChip(Chip: PTpmChip);
 begin
   if Chip = nil then
     Exit;
@@ -502,7 +561,7 @@ begin
     UnregisterEntropySource(Chip^.Entropy);
   Chip^.Entropy := nil;
   AcquireMutex(Chip^.Lock);
-  if Shutdown and not Chip^.Suspended and (TpmStartChip(Chip^.Transport) = 0) then
+  if TpmStartChip(Chip^.Transport) = 0 then
   begin
     TpmShutdown(Chip^.Transport, TpmStartupClear);
     TpmStopChip(Chip^.Transport);

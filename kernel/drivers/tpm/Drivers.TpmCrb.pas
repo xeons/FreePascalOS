@@ -345,6 +345,7 @@ begin
   Operations.RelinquishLocality := @OperationRelinquishLocality;
   Operations.CompleteMask := CrbDriverComplete;
   Operations.CompleteValue := CrbDriverComplete;
+  Operations.SetTpm2Timeouts := nil;
 end;
 
 { The range holding Physical (-1 none). }
