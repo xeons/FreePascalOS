@@ -2,7 +2,10 @@
 # use (docs/architecture/driver-framework.md, "The kernel programming
 # interface"). Every kernel unit not listed here is internal to the
 # kernel. scripts/check-kpi.py (make kpi-check) fails a driver unit
-# (kernel/drivers/) that uses anything else.
+# (kernel/drivers/) that uses anything else, and a kernel unit outside
+# kernel/drivers/ that uses any driver unit (library units too) but the
+# built-in table, Io.BuiltinDrivers: the core reaches drivers only
+# through what they register.
 #
 #   [subject NAME]   KPI units, grouped as the design groups them
 #   Unit.Name        the unit's whole interface is in the KPI

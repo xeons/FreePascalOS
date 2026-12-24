@@ -182,7 +182,7 @@ changed the design.
 ## Raw access: /dev/usb, lsusb and libusb
 
 A program talks to a USB interface no driver has through **/dev/usb**
-(`kernel/relay/Relay.UsbRaw.pas`; anyone may open it, rw-rw-rw-):
+(`kernel/drivers/usb/Relay.UsbRaw.pas`; anyone may open it, rw-rw-rw-):
 
 - `ControlUsbRawList` (`TAbiUsbRawList`): every configured device under
   the device tree's lock: ids, speed, place ("1-2.4"), node, and each

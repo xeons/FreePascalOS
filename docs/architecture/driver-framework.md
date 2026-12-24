@@ -874,8 +874,9 @@ says, that only part of a unit is exported. Its sections:
 - `[library NAME]`: driver units that other driver groups may use, the
   library modules of "FPC specifics": `usb-core` (the USB bus, its
   descriptors and interfaces, the xHCI transfers Bluetooth and the
-  card reader use), `hid-core` (the report parser and pointer
-  decoding), `gamepad-core`, `mmc-core` (MMC/SD and Memory Stick),
+  card reader use), `hid-core` (the report parser and the pointer,
+  keyboard and consumer control decoding the USB and Bluetooth HID
+  drivers share), `gamepad-core`, `mmc-core` (MMC/SD and Memory Stick),
   `ethernet-core` (rings, frame buffers, the card's registration and
   link), `virtio-pci`, `i8042`, `videocore-firmware`, `bcm2712-dma`.
   Linux's symbol namespaces play this part there.
@@ -886,6 +887,49 @@ directory there (`network/wireless`, `graphics/intel`), standing for
 the module it becomes until phase 5's manifests say exactly. A driver
 unit may use its own group's units, library units, KPI units (and
 only the listed symbols of a partial one) and the runtime.
+
+**The other direction.** The core uses no driver unit at all, library
+units included, as Linux's core calls no module: it reaches drivers
+only through what they register. The one exception is the built-in
+table, `Io.BuiltinDrivers`, which stands for the `BUILTIN=` list of
+modules linked into the kernel and calls their registration routines
+(at phase 5 the module loader calls the same routines of the modules
+it links). What the core used to call by name is registered there:
+
+- **Start stages** (`Io.DriverStartup`, as Linux's initcall levels):
+  the input devices (after the serial console's input), the buses'
+  reports (RP1 missing, the processor's own sensor, the IOMMU self
+  test), the board's firmware (the Raspberry Pi's mailbox, its board
+  and clocks), a watchdog found no other way, serial ports, the USB
+  class drivers before xHCI enumerates, devices with no node (GENET,
+  the simulated radio, platform xHCI and SD hosts, USB4), the drivers'
+  threads, the tests' virtual devices. `Io.Startup` and
+  `Kernel.Startup` run each stage where the old direct calls were;
+  within a stage, routines run in the order the table registers them,
+  which is the old order.
+- **Providers and operations tables**, one per thing the core asks
+  for: the platform's embedded controller, low-power idle device and
+  USB4 controls (`Power.PlatformProviders`; Linux's
+  `acpi_s2idle_dev_ops`), the hardware report's readers
+  (`Io.HardwareReports`), the Bluetooth stack's HID profile
+  (`Bluetooth.ProfileDrivers`, as hidp registers with L2CAP), the
+  relay's USB bus and each bus's relays by node (`Relay.Buses`), the
+  machine's model (`Drivers.MachineModel`), a board's line in the
+  power summary (`Power.Summary`), the keyboards' counts
+  (`Io.InputEvents`), drivers' debug shell commands
+  (`Kernel.DebugShell`), the GPIO simulator's test pulls
+  (`Relay.Admin`).
+- **Code that was a driver moved to `kernel/drivers/`**: the
+  Raspberry Pi's clock governor and fan control (`Power.BoardClocks`,
+  a cpufreq driver), Bluetooth's HID host and HID over GATT, the
+  relay's USB side (interfaces bound to relays, raw access,
+  rematching, the tests' virtual USB devices). **Code that was the
+  core's moved out**: the serial class's rings and opens, which the
+  kernel's serial ports and the user-mode serial class share
+  (`Drivers.SerialRing`, `Drivers.SerialPortOpens` in
+  `kernel/devices`), a USB function's interface parsing the relay's
+  streams use (`Drivers.UsbFunctionInterfaces` in `kernel/io`), the
+  Device Manager's description of a relay binding (`Relay.Buses`).
 
 So that the directory means what it says, the frameworks moved out of
 `kernel/drivers/`: the graphics and display framework to
@@ -912,9 +956,11 @@ undefined:
    internal one. Objects older than their source are skipped and
    counted.
 
-It also fails a list entry that names no unit, a library unit outside
-`kernel/drivers/`, a KPI unit inside it, or a listed symbol the unit
-does not declare. There is no exemption list.
+Both passes also read the core's side: a core unit whose uses clauses
+name a driver unit, or whose object links against one, fails, except
+the built-in table. It also fails a list entry that names no unit, a
+library unit outside `kernel/drivers/`, a KPI unit inside it, or a
+listed symbol the unit does not declare. There is no exemption list.
 
 ### Interface stability
 

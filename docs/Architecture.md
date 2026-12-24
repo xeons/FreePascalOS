@@ -1971,6 +1971,7 @@ DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, t
   - [FPC specifics](architecture/driver-framework.md#fpc-specifics)
   - [The kernel programming interface](architecture/driver-framework.md#the-kernel-programming-interface)
   - [The line as drawn (phase 4)](architecture/driver-framework.md#the-line-as-drawn-phase-4)
+    - The other direction ([in The line as drawn (phase 4)](architecture/driver-framework.md#the-line-as-drawn-phase-4))
     - The check ([in The line as drawn (phase 4)](architecture/driver-framework.md#the-line-as-drawn-phase-4))
   - [Interface stability](architecture/driver-framework.md#interface-stability)
     - First version: modules match one kernel build ([in Interface stability](architecture/driver-framework.md#interface-stability))
