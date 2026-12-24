@@ -83,6 +83,11 @@ procedure RequestDeviceFirmware(Node: Pointer; Names: PPChar; NameCount: LongInt
   Chosen: TFirmwareChosen; Context: Pointer);
 { The driver is done with a delivered file. }
 procedure ReleaseFirmware(Data: PByte);
+{ A driver's stop: its requests with Context that are still held (no
+  system volume yet) are dropped, never to be answered; how many. A
+  request being answered meanwhile is not (the caller waits for its
+  callback). Passive level. }
+function WithdrawFirmwareRequests(Context: Pointer): LongInt;
 
 { Once the volumes are mounted, and again whenever the system volume
   is found: if there is a system volume, reads the requests made so far
@@ -498,6 +503,26 @@ end;
 procedure ReleaseFirmware(Data: PByte);
 begin
   FreeKernelMemory(Data);
+end;
+
+function WithdrawFirmwareRequests(Context: Pointer): LongInt;
+var
+  Index, Kept: Integer;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := 0;
+  PreviousLevel := AcquireSpinLock(Lock);
+  Kept := 0;
+  for Index := 0 to RequestCount - 1 do
+    if Requests[Index].Context = Context then
+      Inc(Result)
+    else
+    begin
+      Requests[Kept] := Requests[Index];
+      Inc(Kept);
+    end;
+  RequestCount := Kept;
+  ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
 procedure DeliverRequestedFirmware;

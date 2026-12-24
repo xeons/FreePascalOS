@@ -111,6 +111,7 @@ uses
   Drivers.RealtekWirelessAc,
   Drivers.MediatekWireless,
   Drivers.AtherosWireless,
+  Drivers.SimulatedRadioNode,
   Drivers.IntelLpssI2c,
   Drivers.I801Smbus,
   Drivers.Xhci,
@@ -191,6 +192,8 @@ begin
   RegisterRealtekWirelessAcDriver;
   RegisterMediatekWirelessDriver;
   RegisterAtherosWirelessDriver;
+  { The tests' simulated radio node (FPOS0003), after the real cards. }
+  RegisterSimulatedRadioNodeDriver;
   RegisterIntelLpssI2cDriver;
   RegisterI801SmbusDriver;
   RegisterXhciDriver;

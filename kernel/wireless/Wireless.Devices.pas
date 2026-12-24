@@ -123,6 +123,12 @@ type
     Adapter: PNetworkAdapter;
     Events: TWirelessEventQueue;
     Table: PBssTable;
+    { The ledger owner (the driver's node) that registered it, and whether
+      its driver is gone (UnregisterWirelessAdapter, Wireless.AdapterRemoval):
+      the record, its interface and its number stay the layer's, and the
+      next registration by the same node takes them back. }
+    OwnerNode: LongWord;
+    Detached: Boolean;
 
     { The radio. }
     RadioEnabled: Boolean;
@@ -251,7 +257,11 @@ var
   WirelessDevices: array[0..MaximumWirelessDevices - 1] of PWirelessDevice;
 
 { For drivers: registers an adapter (and its network interface, wlanN);
-  nil if memory ran out or there are too many. Passive level. }
+  nil if memory ran out or there are too many. Passive level. A driver
+  starting a node whose adapter it unregistered before (a restart or a
+  rebind) gets that adapter back: the same wlanN, its BSS table, its
+  options and counters. The records are the layer's (the kernel's in the
+  resource ledger). }
 function RegisterWirelessAdapter(const Routines: TWirelessDriverRoutines; Context: Pointer;
   const Address: TWirelessAddress; Description: PChar; const Capabilities: TWirelessCapabilities): PWirelessDevice;
 
@@ -337,6 +347,7 @@ uses
   Memory.KernelHeap,
   Kernel.PriorityLevel,
   Kernel.Clock,
+  Kernel.LedgerOwners,
   Wireless.Frames,
   Wireless.MeshFrames,
   Debug.Output;
@@ -349,11 +360,11 @@ begin
     Result := Result or WirelessAdapterAccessPoint;
   if Assigned(Device^.Extensions.StartAccessPoint) and ((Device^.Capabilities.Flags and CapabilityMesh) <> 0) then
     Result := Result or WirelessAdapterMesh;
-  if Device^.RadioEnabled and not Device^.HardwareBlocked then
+  if Device^.RadioEnabled and not Device^.HardwareBlocked and not Device^.Detached then
     Result := Result or WirelessAdapterRadioOn;
   if Device^.HardwareBlocked then
     Result := Result or WirelessAdapterHardwareBlocked;
-  if Device^.Failed then
+  if Device^.Failed or Device^.Detached then
     Result := Result or WirelessAdapterFailed;
   if Device^.Capabilities.Bands[0].ChannelCount > 0 then
     Result := Result or Wireless24Gigahertz;
@@ -1077,7 +1088,7 @@ end;
 procedure WirelessFrameReceived(Device: PWirelessDevice; Frame: PByte; Length: Integer;
   const Info: TWirelessReceiveInfo);
 begin
-  if (Device = nil) or (Length < ManagementHeaderBytes) then
+  if (Device = nil) or Device^.Detached or (Length < ManagementHeaderBytes) then
     Exit;
   case Frame[0] and FrameTypeMask of
     FrameTypeData: ReceiveData(Device, Frame, Length, Info);
@@ -1087,6 +1098,8 @@ end;
 
 procedure WirelessScanFinished(Device: PWirelessDevice; Aborted: Boolean);
 begin
+  if Device^.Detached then
+    Exit;
   if Aborted then
     AtomicOr(Device^.Pending, PendingScanAborted)
   else
@@ -1096,6 +1109,8 @@ end;
 
 procedure WirelessRadioChanged(Device: PWirelessDevice; HardwareBlocked: Boolean);
 begin
+  if Device^.Detached then
+    Exit;
   Device^.HardwareBlocked := HardwareBlocked;
   AtomicOr(Device^.Pending, PendingRadioChanged);
   Wake;
@@ -1103,12 +1118,16 @@ end;
 
 procedure WirelessConnectionLost(Device: PWirelessDevice);
 begin
+  if Device^.Detached then
+    Exit;
   AtomicOr(Device^.Pending, PendingConnectionLost);
   Wake;
 end;
 
 procedure WirelessFirmwareFailed(Device: PWirelessDevice);
 begin
+  if Device^.Detached then
+    Exit;
   Device^.Failed := True;
   Device^.PortAuthorized := False;
   AtomicOr(Device^.Pending, PendingFirmwareFailed);
@@ -1117,6 +1136,8 @@ end;
 
 procedure WirelessFirmwareRecovered(Device: PWirelessDevice);
 begin
+  if Device^.Detached then
+    Exit;
   AtomicOr(Device^.Pending, PendingFirmwareRecovered);
   Wake;
 end;
@@ -1145,7 +1166,7 @@ end;
 
 procedure WirelessRegulatoryHint(Device: PWirelessDevice; Code0, Code1: Char);
 begin
-  if Device = nil then
+  if (Device = nil) or Device^.Detached then
     Exit;
   Device^.FirmwareCountry[0] := Code0;
   Device^.FirmwareCountry[1] := Code1;
@@ -1197,20 +1218,114 @@ begin
   DebugEndMessage;
 end;
 
+{ The adapter a driver of the current owner's node unregistered, nil if
+  none (the wireless lock held). }
+function DetachedDeviceOfCurrentOwner: PWirelessDevice;
+var
+  Index: Integer;
+  Owner: LongWord;
+begin
+  Result := nil;
+  Owner := CurrentLedgerOwner;
+  if Owner = LedgerOwnerKernel then
+    Exit;
+  for Index := 0 to WirelessDeviceCount - 1 do
+    if WirelessDevices[Index]^.Detached and (WirelessDevices[Index]^.OwnerNode = Owner) then
+      Exit(WirelessDevices[Index]);
+end;
+
+procedure SetNetworkRoutines(const Routines: TWirelessDriverRoutines; out NetworkRoutines: TNetworkDriverRoutines);
+begin
+  NetworkRoutines.Transmit := @TransmitEthernet;
+  NetworkRoutines.LinkUp := @LinkIsUp;
+  NetworkRoutines.Kind := NetworkAdapterKindWireless;
+  NetworkRoutines.SetMulticastFilter := nil;
+  if Routines.SetMulticastFilter <> nil then
+    NetworkRoutines.SetMulticastFilter := @ForwardMulticastFilter;
+end;
+
+{ The driver started again on the node: the adapter takes its new
+  routines and state; the connection starts over (the radio as the
+  hardware has it, the radio switch registered again by the thread). }
+function ReattachDevice(Device: PWirelessDevice; const Routines: TWirelessDriverRoutines; Context: Pointer;
+  const Address: TWirelessAddress; Description: PChar; const Capabilities: TWirelessCapabilities): PWirelessDevice;
+var
+  NetworkRoutines: TNetworkDriverRoutines;
+  EthernetAddress: TEthernetAddress;
+  PreviousLevel: TPriorityLevel;
+begin
+  Device^.Capabilities := Capabilities;
+  Device^.Address := Address;
+  CopyText(@Device^.Description[0], Description, SizeOf(Device^.Description));
+  FillMemory(@Device^.Extensions, SizeOf(Device^.Extensions), 0);
+  Device^.CaptureRoutine := nil;
+  Device^.RadioEnabled := True;
+  Device^.HardwareBlocked := False;
+  Device^.Failed := False;
+  Device^.Phase := PhaseIdle;
+  Device^.ScanRunning := False;
+  Device^.Pending := 0;
+  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
+  Device^.Routines := Routines;
+  Device^.Context := Context;
+  Device^.Detached := False;
+  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
+  ReleaseMutex(WirelessLock);
+  SetNetworkRoutines(Routines, NetworkRoutines);
+  CopyMemory(@EthernetAddress[0], @Address[0], 6);
+  { The network layer gives the node's held adapter back (the same
+    interface). }
+  Device^.Adapter := RegisterNetworkAdapter(NetworkRoutines, Device, EthernetAddress, Description);
+  if Device^.Adapter = nil then
+    Exit(nil);
+  DebugBeginMessage;
+  DebugWriteTag('wireless');
+  DebugWrite(@Device^.Adapter^.Name[0]);
+  DebugWriteLine(': back with its driver');
+  DebugEndMessage;
+  Announce(Device);
+  AtomicOr(Device^.Pending, PendingFirmwareRecovered);
+  Wake;
+  Result := Device;
+end;
+
 function RegisterWirelessAdapter(const Routines: TWirelessDriverRoutines; Context: Pointer;
   const Address: TWirelessAddress; Description: PChar; const Capabilities: TWirelessCapabilities): PWirelessDevice;
 var
   Device: PWirelessDevice;
   NetworkRoutines: TNetworkDriverRoutines;
   EthernetAddress: TEthernetAddress;
+  Owner, Previous: TLedgerOwner;
+  Ready: Boolean;
 begin
   Result := nil;
   InitializeWirelessLock;
+  AcquireMutex(WirelessLock);
+  Device := DetachedDeviceOfCurrentOwner;
+  if Device <> nil then
+    Exit(ReattachDevice(Device, Routines, Context, Address, Description, Capabilities));
+  ReleaseMutex(WirelessLock);
   if WirelessDeviceCount = MaximumWirelessDevices then
     Exit;
+  Owner := CurrentLedgerOwner;
+  { The adapter's records are the layer's: they outlive a driver's stop. }
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   Device := PWirelessDevice(AllocateZeroedKernelMemory(SizeOf(TWirelessDevice)));
-  if Device = nil then
+  Ready := Device <> nil;
+  if Ready then
+  begin
+    Device^.Table := PBssTable(AllocateZeroedKernelMemory(SizeOf(TBssTable)));
+    Device^.Queue := PQueuedFrame(AllocateZeroedKernelMemory(ReceiveQueueCapacity * SizeOf(TQueuedFrame)));
+    Device^.TransmitBuffer := PByte(AllocateZeroedKernelMemory(MaximumWirelessFrameBytes));
+    Device^.ReceiveScratch := PByte(AllocateZeroedKernelMemory(MaximumWirelessFrameBytes));
+    Device^.Fragments := PFragmentCache(AllocateZeroedKernelMemory(SizeOf(TFragmentCache)));
+    Ready := (Device^.Table <> nil) and (Device^.Queue <> nil) and (Device^.TransmitBuffer <> nil) and
+      (Device^.ReceiveScratch <> nil) and (Device^.Fragments <> nil) and InitializeEventQueue(Device^.Events);
+  end;
+  LeaveLedgerOwner(Previous);
+  if not Ready then
     Exit;
+  Device^.OwnerNode := Owner;
   Device^.Routines := Routines;
   Device^.Context := Context;
   Device^.Capabilities := Capabilities;
@@ -1218,20 +1333,7 @@ begin
   CopyText(@Device^.Description[0], Description, SizeOf(Device^.Description));
   Device^.RadioEnabled := True;
   Device^.Options := WirelessOptionRoaming or WirelessOptionPowerSave or WirelessOptionBackgroundScan;
-  Device^.Table := PBssTable(AllocateZeroedKernelMemory(SizeOf(TBssTable)));
-  Device^.Queue := PQueuedFrame(AllocateZeroedKernelMemory(ReceiveQueueCapacity * SizeOf(TQueuedFrame)));
-  Device^.TransmitBuffer := PByte(AllocateZeroedKernelMemory(MaximumWirelessFrameBytes));
-  Device^.ReceiveScratch := PByte(AllocateZeroedKernelMemory(MaximumWirelessFrameBytes));
-  Device^.Fragments := PFragmentCache(AllocateZeroedKernelMemory(SizeOf(TFragmentCache)));
-  if (Device^.Table = nil) or (Device^.Queue = nil) or (Device^.TransmitBuffer = nil) or
-    (Device^.ReceiveScratch = nil) or (Device^.Fragments = nil) or not InitializeEventQueue(Device^.Events) then
-    Exit;
-  NetworkRoutines.Transmit := @TransmitEthernet;
-  NetworkRoutines.LinkUp := @LinkIsUp;
-  NetworkRoutines.Kind := NetworkAdapterKindWireless;
-  NetworkRoutines.SetMulticastFilter := nil;
-  if Routines.SetMulticastFilter <> nil then
-    NetworkRoutines.SetMulticastFilter := @ForwardMulticastFilter;
+  SetNetworkRoutines(Routines, NetworkRoutines);
   CopyMemory(@EthernetAddress[0], @Address[0], 6);
   AcquireMutex(WirelessLock);
   Device^.Index := WirelessDeviceCount;

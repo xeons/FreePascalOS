@@ -104,7 +104,7 @@ end;
 
 function StateOf(Device: PWirelessDevice): LongWord;
 begin
-  if not Device^.RadioEnabled or Device^.HardwareBlocked then
+  if not Device^.RadioEnabled or Device^.HardwareBlocked or Device^.Detached then
     Exit(WirelessStateRadioOff);
   case Device^.Phase of
     PhaseScanning: Result := WirelessStateScanning;
@@ -236,11 +236,15 @@ begin
   FillMemory(@Statistics, SizeOf(Statistics), 0);
   Statistics.Size := SizeOf(Statistics);
   GetLayerCounters(Device, Statistics.Layer);
+  { Under the wireless lock: a driver's stop lets go of its routines
+    under it (Wireless.AdapterRemoval). }
+  AcquireMutex(WirelessLock);
   if Assigned(Device^.Routines.GetStatistics) then
   begin
     Device^.Routines.GetStatistics(Device^.Context, Statistics.Driver);
     Statistics.Flags := Statistics.Flags or WirelessStatisticsDriver;
   end;
+  ReleaseMutex(WirelessLock);
   if Device^.Adapter <> nil then
   begin
     NetworkInterface := FindInterfaceByName(@Device^.Adapter^.Name[0]);
@@ -406,7 +410,7 @@ end;
 
 { WirelessCapture: the driver's capture started, stopped or read into
   the caller's buffer (at most 1 MiB). }
-function CaptureRequest(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
+function CaptureRequestLocked(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
 const
   MaximumCaptureBytes = 1024 * 1024;
 var
@@ -443,6 +447,15 @@ begin
   else
     Result := Failure(ErrorInvalidArgument);
   end;
+end;
+
+{ Under the wireless lock: a driver's stop takes its capture routine away
+  under it. }
+function CaptureRequest(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
+begin
+  AcquireMutex(WirelessLock);
+  Result := CaptureRequestLocked(Device, Address, Length, Argument);
+  ReleaseMutex(WirelessLock);
 end;
 
 function RootRequest(Device: PWirelessDevice; Operation, Address, Length, Argument: QWord): Int64;
@@ -691,6 +704,10 @@ begin
       NoteRefusedRequest(Device, Operation);
       Exit(Failure(ErrorNotPermitted));
     end;
+    { An adapter whose driver is gone takes no requests until a driver
+      registers it again. }
+    if Device^.Detached and (Operation <> WirelessWatchEvents) then
+      Exit(Failure(ErrorNoDevice));
     Result := RootRequest(Device, Operation, Address, Length, Argument);
   end;
 end;
