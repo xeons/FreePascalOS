@@ -207,7 +207,7 @@ begin
     Inputs := 1;
   if Inputs > MaximumAmplifierInputs then
     Inputs := MaximumAmplifierInputs;
-  for Index := 0 to Inputs - 1 do
+  for Index := 0 to Inputs - 1 do { unsigned-loop: Inputs is at least 1 here }
   begin
     AskShort(Dumper, Node, ShortVerbGetAmplifier, $2000 or Index);
     AskShort(Dumper, Node, ShortVerbGetAmplifier, Index);
