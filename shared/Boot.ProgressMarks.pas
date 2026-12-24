@@ -83,10 +83,10 @@ begin
   else
     BytesPerPixel := 4;
 
-  for Row := Top to Top + Size - 1 do
+  for Row := Top to Top + Size - 1 do { unsigned-loop: Size is at least 8 }
   begin
     Line := Pixels + (QWord(Row) * Framebuffer.PixelsPerScanLine + Left) * BytesPerPixel;
-    for Column := 0 to Size - 1 do
+    for Column := 0 to Size - 1 do { unsigned-loop: Size is at least 8 }
       if BytesPerPixel = 2 then
         PWord(Line + Column * 2)^ := $FFFF
       else

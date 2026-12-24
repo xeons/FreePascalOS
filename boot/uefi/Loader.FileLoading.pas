@@ -165,7 +165,7 @@ begin
     if LoadedFile.MemoryType = TemporaryFileMemory then
       FreeTemporaryBuffer(LoadedFile.Contents)
     else
-      FirmwareBootServices^.FreePages(TEfiPhysicalAddress(LoadedFile.Contents),
+      FreeLoaderPages(TEfiPhysicalAddress(LoadedFile.Contents),
         PagesNeededFor(LoadedFile.SizeInBytes));
   end;
   LoadedFile.Contents := nil;

@@ -209,6 +209,97 @@ begin
   end;
 end;
 
+{ Marks [PhysicalStart, + PageCount pages) as Kind in the sorted
+  regions, splitting each region it covers part of. The loader's own
+  blocks are EfiLoaderData to the firmware (Loader.Memory); this puts
+  back what they hold. Nothing happens past MaximumMemoryRegions. }
+procedure PaintRegion(var BootInformation: TBootInformation; PhysicalStart, PageCount: QWord;
+  Kind: LongWord);
+var
+  Index: QWord;
+  Region: TMemoryRegion;
+  RegionStart: QWord;
+  RegionEnd: QWord;
+  PaintEnd: QWord;
+  OverlapStart: QWord;
+  OverlapEnd: QWord;
+  Pieces: array[0..2] of TMemoryRegion;
+  PieceCount: QWord;
+  Move: QWord;
+begin
+  PaintEnd := PhysicalStart + PageCount * PageSize;
+  Index := 0;
+  while Index < BootInformation.MemoryRegionCount do
+  begin
+    Region := BootInformation.MemoryRegions[Index];
+    RegionStart := Region.PhysicalStart;
+    RegionEnd := RegionStart + Region.PageCount * PageSize;
+    if (RegionEnd <= PhysicalStart) or (RegionStart >= PaintEnd) or (Region.Kind = Kind) then
+    begin
+      Inc(Index);
+      Continue;
+    end;
+
+    OverlapStart := RegionStart;
+    if PhysicalStart > OverlapStart then
+      OverlapStart := PhysicalStart;
+    OverlapEnd := RegionEnd;
+    if PaintEnd < OverlapEnd then
+      OverlapEnd := PaintEnd;
+
+    PieceCount := 0;
+    if OverlapStart > RegionStart then
+    begin
+      Pieces[PieceCount] := Region;
+      Pieces[PieceCount].PageCount := (OverlapStart - RegionStart) div PageSize;
+      Inc(PieceCount);
+    end;
+    Pieces[PieceCount] := Region;
+    Pieces[PieceCount].PhysicalStart := OverlapStart;
+    Pieces[PieceCount].PageCount := (OverlapEnd - OverlapStart) div PageSize;
+    Pieces[PieceCount].Kind := Kind;
+    Inc(PieceCount);
+    if OverlapEnd < RegionEnd then
+    begin
+      Pieces[PieceCount] := Region;
+      Pieces[PieceCount].PhysicalStart := OverlapEnd;
+      Pieces[PieceCount].PageCount := (RegionEnd - OverlapEnd) div PageSize;
+      Inc(PieceCount);
+    end;
+
+    if BootInformation.MemoryRegionCount + PieceCount - 1 > MaximumMemoryRegions then
+      Exit;
+    { Room for the extra pieces: the regions after this one move up. }
+    Move := BootInformation.MemoryRegionCount;
+    while Move > Index + 1 do
+    begin
+      Dec(Move);
+      BootInformation.MemoryRegions[Move + PieceCount - 1] := BootInformation.MemoryRegions[Move];
+    end;
+    for Move := 0 to PieceCount - 1 do { unsigned-loop: PieceCount is at least 1 }
+      BootInformation.MemoryRegions[Index + Move] := Pieces[Move];
+    BootInformation.MemoryRegionCount := BootInformation.MemoryRegionCount + PieceCount - 1;
+    Index := Index + PieceCount;
+  end;
+end;
+
+{ The loader's own blocks, as their kinds, over the firmware's
+  EfiLoaderData. }
+procedure PaintLoaderRanges(var BootInformation: TBootInformation);
+var
+  Index: LongWord;
+  Range: PLoaderRange;
+begin
+  Index := 0;
+  while Index < LoaderRangeCount do
+  begin
+    Range := LoaderRangeAt(Index);
+    PaintRegion(BootInformation, Range^.PhysicalStart, Range^.PageCount,
+      TranslateMemoryType(Range^.MemoryType));
+    Inc(Index);
+  end;
+end;
+
 procedure SortRegionsByAddress(var BootInformation: TBootInformation);
 var
   OuterIndex: QWord;
@@ -313,6 +404,7 @@ begin
   end;
 
   SortRegionsByAddress(BootInformation);
+  PaintLoaderRanges(BootInformation);
   MergeAdjacentRegions(BootInformation);
 end;
 
