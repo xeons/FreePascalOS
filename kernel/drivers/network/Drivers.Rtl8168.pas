@@ -127,7 +127,7 @@ begin
     Link.SpeedMegabits := 10;
 end;
 
-function StartCard(Pci: PPciDevice): Boolean;
+function StartCard(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Chip: TRealtekChip;
   Card: PRealtekCard;
@@ -152,6 +152,8 @@ begin
     Exit;
   end;
   Result := StartRealtekCard(Card, 'Realtek RTL8168/8111');
+  if Result then
+    Node^.DriverContext := Card;
 end;
 
 var
@@ -160,10 +162,24 @@ var
 
 function StartRtl8168Device(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  if StartCard(PciOfNode(Node)) then
+  if StartCard(Node, PciOfNode(Node)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
+end;
+
+function StopRtl8168Device(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  if Node^.DriverContext <> nil then
+    StopRealtekCard(PRealtekCard(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveRtl8168Device(Node: PDeviceNode);
+begin
+  if Node^.DriverContext <> nil then
+    FreeRealtekCard(PRealtekCard(Node^.DriverContext));
+  Node^.DriverContext := nil;
 end;
 
 procedure RegisterRtl8168Driver;
@@ -172,6 +188,8 @@ begin
   Rtl8168Matches[1] := PciDeviceMatch(RealtekVendorId, $8161, nil);
   Rtl8168Matches[2] := EndOfMatches;
   RegisterPciDriver(Rtl8168Description, 'r8168', @Rtl8168Matches[0], DeviceServiceIoSystem, @StartRtl8168Device);
+  Rtl8168Description.StopDevice := @StopRtl8168Device;
+  Rtl8168Description.RemoveDevice := @RemoveRtl8168Device;
 end;
 
 end.

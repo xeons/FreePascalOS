@@ -506,6 +506,10 @@ begin
   AmdGpuMatches[0] := PciClassMatch(AmdVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
   AmdGpuMatches[1] := EndOfMatches;
   RegisterPciDriver(AmdGpuDescription, 'amdgpu', @AmdGpuMatches[0], DeviceServiceDisplays, @StartAmdGpu);
+  { docs/architecture/stop-and-start.md, "Not converted": displays have
+    no unregister or class hold yet (programs map their framebuffers,
+    the console draws on them). }
+  AmdGpuDescription.StopRefusal := 'a display: the display layer cannot let go of one yet (no display hold)';
 end;
 
 end.

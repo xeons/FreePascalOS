@@ -79,7 +79,9 @@ var
   Blocked: Boolean;
   Node: PDeviceNode;
 begin
-  if Device^.RadioSwitchTried then
+  { A driver's stop takes the switch away; the next driver's start gets
+    a new one (wiphy_register's rfkill). }
+  if Device^.RadioSwitchTried or Device^.Detached then
     Exit;
   Device^.RadioSwitchTried := True;
   Name[0] := #0;

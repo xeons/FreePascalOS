@@ -90,6 +90,8 @@ procedure FreeRings(Device: PAcDevice);
 { rtw_pci_setup (rtw_hci_setup). }
 procedure SetupHostInterface(Device: PAcDevice);
 procedure ConnectInterrupt(Device: PAcDevice);
+{ rtw_pci_disable_interrupt and rtw_pci_free_irq (rtw_pci_remove). }
+procedure DisconnectInterrupt(Device: PAcDevice);
 { rtw_pci_start / rtw_pci_stop. }
 procedure StartHostInterface(Device: PAcDevice);
 procedure StopHostInterface(Device: PAcDevice);
@@ -117,6 +119,7 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PciMessageInterrupts,
+  Io.PciLineInterrupts,
   Io.NodeDma,
   RealtekWirelessAc.Registers,
   RealtekWirelessAc.FirmwareFile,
@@ -604,6 +607,17 @@ begin
   Device^.InterruptKind := ConnectPciInterrupt(Device^.Pci, @HandleInterrupt, Device);
   if Device^.InterruptKind = PciInterruptNone then
     SayLine(Device, 'no interrupt: the rings are polled every 20 ms');
+end;
+
+procedure DisconnectInterrupt(Device: PAcDevice);
+begin
+  DisableInterrupts(Device);
+  if Device^.InterruptKind <> PciInterruptNone then
+    DisconnectPciInterrupt(Device^.Pci, @HandleInterrupt, Device);
+  Device^.InterruptKind := PciInterruptNone;
+  CancelTimer(Device^.PollTimer);
+  CancelDeferredCall(Device^.PollCall);
+  CancelDeferredCall(Device^.ServiceCall);
 end;
 
 procedure StartHostInterface(Device: PAcDevice);

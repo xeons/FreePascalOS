@@ -77,6 +77,7 @@ uses
   Kernel.Events,
   Kernel.Mutex,
   Kernel.Clock,
+  Kernel.LedgerOwners,
   Wireless.Devices,
   Debug.Output,
   RealtekWirelessAc.Device,
@@ -201,6 +202,8 @@ begin
   Wait := 20;
   repeat
     WaitForEventWithOptions(Link^.WorkEvent, Wait, False);
+    if Link^.Stopping then
+      Break;
     AtomicExchange(Link^.WorkPending, 0);
     Wait := 20;
     AcquireMutex(WirelessLock);
@@ -226,7 +229,10 @@ begin
       Watchdog(Device);
     end;
     ReleaseMutex(WirelessLock);
-  until False;
+  until Link^.Stopping;
+  { The driver's stop waits for this: the thread leaves its node first. }
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Link^.WorkerEnded);
 end;
 
 end.

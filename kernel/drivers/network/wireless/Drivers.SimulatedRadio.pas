@@ -72,6 +72,15 @@ interface
   many. }
 function InitializeSimulatedRadio: Integer;
 
+{ For the simulated radio's node driver (Drivers.SimulatedRadioNode, the
+  tests' ACPI device FPOS0003): a radio numbered Number registered as the
+  current ledger owner's, the one it stopped before taken again (nil if
+  none could be made); its stop unregisters the adapter, cancels its
+  timers and leaves it on the medium, silent, until then. The records
+  are the medium's (the kernel's). }
+function StartNodeRadio(Number: Integer): Pointer;
+procedure StopNodeRadio(Radio: Pointer);
+
 implementation
 
 uses
@@ -90,6 +99,8 @@ uses
   Wireless.Devices,
   Wireless.EventQueues,
   Wireless.SimulatorHooks,
+  Wireless.AdapterRemoval,
+  Kernel.LedgerOwners,
   Debug.Output;
 
 const
@@ -139,6 +150,10 @@ type
   PSimulatedRadio = ^TSimulatedRadio;
   TSimulatedRadio = record
     Number: Integer;
+    { Its node driver stopped it (StopNodeRadio): it hears and sends
+      nothing until started again. }
+    Gone: Boolean;
+    OwnerNode: LongWord;
     Address: TWirelessAddress;
     Device: PWirelessDevice;
     RadioOn: Boolean;
@@ -258,7 +273,7 @@ var
   Index: Integer;
 begin
   for Index := 0 to Medium^.RadioCount - 1 do
-    if AddressesEqual(Medium^.Radios[Index]^.Address, Address) then
+    if not Medium^.Radios[Index]^.Gone and AddressesEqual(Medium^.Radios[Index]^.Address, Address) then
       Exit(Medium^.Radios[Index]);
   Result := nil;
 end;
@@ -331,7 +346,8 @@ var
   Copy: array[0..MaximumWirelessFrameBytes - 1] of Byte;
   PreviousLevel: TPriorityLevel;
 begin
-  if not Listens(Radio, Frequency) or (Length < ManagementHeaderBytes) or (Length > MaximumWirelessFrameBytes) then
+  if Radio^.Gone or not Listens(Radio, Frequency) or (Length < ManagementHeaderBytes) or
+    (Length > MaximumWirelessFrameBytes) then
     Exit;
   Group := AddressIsGroup(FrameAddress(Frame, 1)^);
   if not Group and not AddressesEqual(FrameAddress(Frame, 1)^, Radio^.Address) then
@@ -885,25 +901,34 @@ begin
   Capabilities.MaximumScanSsids := 4;
 end;
 
-function CreateRadio(Number: Integer): PSimulatedRadio;
+{ The radio's record and its timers, the medium's (the kernel's). }
+function AllocateRadio(Number: Integer): PSimulatedRadio;
 var
-  Radio: PSimulatedRadio;
+  Previous: TLedgerOwner;
+begin
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := AllocateZeroedKernelMemory(SizeOf(TSimulatedRadio));
+  if Result <> nil then
+  begin
+    Result^.Number := Number;
+    InitializeTimer(Result^.ScanTimer);
+    InitializeDeferredCall(Result^.ScanCall, @ScanEnded, Result);
+    InitializeTimer(Result^.BeaconTimer);
+    InitializeDeferredCall(Result^.BeaconCall, @SendBeacon, Result);
+  end;
+  LeaveLedgerOwner(Previous);
+end;
+
+{ Registers Radio's adapter as the current ledger owner's. }
+function RegisterRadio(Radio: PSimulatedRadio): Boolean;
+var
   Routines: TWirelessDriverRoutines;
   Extensions: TWirelessDriverExtensions;
   Capabilities: TWirelessCapabilities;
 begin
-  Result := nil;
-  Radio := AllocateZeroedKernelMemory(SizeOf(TSimulatedRadio));
-  if Radio = nil then
-    Exit;
-  Radio^.Number := Number;
   Radio^.Address[0] := $02;
-  Radio^.Address[4] := Number + 1;
+  Radio^.Address[4] := Radio^.Number + 1;
   Radio^.RadioOn := True;
-  InitializeTimer(Radio^.ScanTimer);
-  InitializeDeferredCall(Radio^.ScanCall, @ScanEnded, Radio);
-  InitializeTimer(Radio^.BeaconTimer);
-  InitializeDeferredCall(Radio^.BeaconCall, @SendBeacon, Radio);
   FillMemory(@Routines, SizeOf(Routines), 0);
   Routines.StartScan := @StartScan;
   Routines.StopScan := @StopScan;
@@ -924,7 +949,7 @@ begin
   CopyMemory(@Capabilities.FirmwareVersion[0], PChar('simulated 2'), 12);
   Radio^.Device := RegisterWirelessAdapter(Routines, Radio, Radio^.Address, 'Simulated radio', Capabilities);
   if Radio^.Device = nil then
-    Exit;
+    Exit(False);
   FillMemory(@Extensions, SizeOf(Extensions), 0);
   Extensions.SetMode := @SetMode;
   Extensions.StartAccessPoint := @StartAccessPoint;
@@ -935,7 +960,90 @@ begin
   Extensions.SetStationAuthorized := @SetStationAuthorized;
   Extensions.SetChannel := @SetChannel;
   SetWirelessDriverExtensions(Radio^.Device, Extensions);
+  Result := True;
+end;
+
+function CreateRadio(Number: Integer): PSimulatedRadio;
+begin
+  Result := AllocateRadio(Number);
+  if (Result <> nil) and not RegisterRadio(Result) then
+    Result := nil;
+end;
+
+{ The medium, once (the kernel's); False if memory ran out. }
+function EnsureMedium: Boolean;
+var
+  Previous: TLedgerOwner;
+begin
+  if Medium = nil then
+  begin
+    Previous := EnterLedgerOwner(LedgerOwnerKernel);
+    Medium := AllocateZeroedKernelMemory(SizeOf(TMedium));
+    if (Medium <> nil) and not InitializeEventQueue(Medium^.Events) then
+      Medium := nil;
+    LeaveLedgerOwner(Previous);
+    if Medium = nil then
+      Exit(False);
+  end;
+  SimulatorEvents := @Medium^.Events;
+  SimulatorRequest := @SimulatorCall;
+  Result := True;
+end;
+
+function StartNodeRadio(Number: Integer): Pointer;
+var
+  Index: Integer;
+  Radio: PSimulatedRadio;
+  Owner: LongWord;
+begin
+  Result := nil;
+  if not EnsureMedium then
+    Exit;
+  Owner := CurrentLedgerOwner;
+  Radio := nil;
+  for Index := 0 to Medium^.RadioCount - 1 do
+    if Medium^.Radios[Index]^.Gone and (Medium^.Radios[Index]^.OwnerNode = Owner) then
+      Radio := Medium^.Radios[Index];
+  if Radio = nil then
+  begin
+    if Medium^.RadioCount = MaximumRadios then
+      Exit;
+    Radio := AllocateRadio(Number);
+    if Radio = nil then
+      Exit;
+    Radio^.OwnerNode := Owner;
+    Radio^.Gone := True;
+    Medium^.Radios[Medium^.RadioCount] := Radio;
+    Inc(Medium^.RadioCount);
+  end;
+  if not RegisterRadio(Radio) then
+    Exit;
+  Radio^.Gone := False;
   Result := Radio;
+end;
+
+procedure StopNodeRadio(Radio: Pointer);
+var
+  Simulated: PSimulatedRadio;
+  PreviousLevel: TPriorityLevel;
+begin
+  Simulated := PSimulatedRadio(Radio);
+  { The layer first (ieee80211_unregister_hw before the hardware's
+    stop): it leaves the network through the radio, then never calls
+    it again. }
+  UnregisterWirelessAdapter(Simulated^.Device);
+  PreviousLevel := AcquireSpinLock(Medium^.Lock);
+  Simulated^.Gone := True;
+  Simulated^.Beaconing := False;
+  Simulated^.Scanning := False;
+  Simulated^.Joined := False;
+  Simulated^.FilterKnown := False;
+  FillMemory(@Simulated^.Keys, SizeOf(Simulated^.Keys), 0);
+  ReleaseSpinLock(Medium^.Lock, PreviousLevel);
+  CancelTimer(Simulated^.ScanTimer);
+  CancelTimer(Simulated^.BeaconTimer);
+  CancelDeferredCall(Simulated^.ScanCall);
+  CancelDeferredCall(Simulated^.BeaconCall);
 end;
 
 function InitializeSimulatedRadio: Integer;
@@ -955,21 +1063,18 @@ begin
     Count := 1;
   if Count > MaximumRadios then
     Count := MaximumRadios;
-  Medium := AllocateZeroedKernelMemory(SizeOf(TMedium));
-  if (Medium = nil) or not InitializeEventQueue(Medium^.Events) then
+  if not EnsureMedium then
     Exit;
   for Index := 0 to Count - 1 do
   begin
+    if Medium^.RadioCount = MaximumRadios then
+      Break;
     Radio := CreateRadio(Index);
     if Radio = nil then
       Break;
     Medium^.Radios[Medium^.RadioCount] := Radio;
     Inc(Medium^.RadioCount);
   end;
-  if Medium^.RadioCount = 0 then
-    Exit;
-  SimulatorEvents := @Medium^.Events;
-  SimulatorRequest := @SimulatorCall;
   Result := Medium^.RadioCount;
 end;
 

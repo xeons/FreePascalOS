@@ -118,6 +118,14 @@ function CreateRealtekCard(Pci: PPciDevice; const Chip: TRealtekChip; ChipData: 
 { Brings the card up, connects its interrupt, registers its adapter
   under Description and its power handler. Card^.Address must be set. }
 function StartRealtekCard(Card: PRealtekCard; Description: PChar): Boolean;
+{ A driver's stop, as rtl_remove_one's unregister_netdev (rtl8169_close:
+  rtl8169_down, free_irq): the rings stopped, the chip quiet, the
+  timers and deferred calls cancelled, the interrupt disconnected. The
+  adapter stays the network layer's for the next start. }
+procedure StopRealtekCard(Card: PRealtekCard);
+{ The removal: the adapter detached, the rings, counters and register
+  mapping let go, the card freed (not its ChipData). }
+procedure FreeRealtekCard(Card: PRealtekCard);
 
 { Helpers for BringUp. }
 function ResetRealtekChip(Card: PRealtekCard): Boolean;
@@ -548,6 +556,39 @@ begin
   StartRunning(Card);
   RegisterPowerHandler('Realtek Ethernet', PowerStageDevices, @SuspendCard, @ResumeCard, Card);
   Result := True;
+end;
+
+{ --- Stopping a card ---------------------------------------------------------------- }
+
+procedure StopRealtekCard(Card: PRealtekCard);
+begin
+  AcquireMutex(Card^.ConfigurationLock);
+  Card^.IsSuspended := True;
+  StopRealtekRings(Card^.Rings);
+  QuietChip(Card);
+  ReleaseMutex(Card^.ConfigurationLock);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  CancelDeferredCall(Card^.WatchCall);
+  if Card^.UsesInterrupts then
+    DisconnectPciInterrupt(Card^.Pci, @HandleRealtekInterrupt, Card);
+  Card^.UsesInterrupts := False;
+  { Nothing queues them any more; a run that set its timer again is
+    undone. }
+  CancelDeferredCall(Card^.ServiceCall);
+  CancelTimer(Card^.PollTimer);
+  CancelTimer(Card^.WatchTimer);
+end;
+
+procedure FreeRealtekCard(Card: PRealtekCard);
+begin
+  RemoveNetworkCard(@Card^.Card);
+  FreeRealtekRings(Card^.Rings);
+  if Card^.CountersMemory.Address <> nil then
+    FreeDmaBuffer(Card^.CountersMemory);
+  if Card^.Registers <> nil then
+    UnmapDeviceMemory(Card^.Registers, Card^.RegistersBytes);
+  FreeKernelMemory(Card);
 end;
 
 end.

@@ -72,6 +72,10 @@ function ConnectAtherosInterrupt(Device: PAtherosDevice): Integer;
 { Stops the deferred routine and the poll (the firmware failed, or the
   driver gives up). }
 procedure StopServicing(Device: PAtherosDevice);
+{ ath10k_pci_free_irq, ath10k_pci_deinit_irq (a driver's stop): no
+  interrupt, timer or deferred routine of the device runs after it.
+  Passive level. }
+procedure DisconnectAtherosInterrupt(Device: PAtherosDevice);
 { The firmware crashed: servicing stopped, what Linux's dump work logs
   (the register dump from hi_failure_state). Passive level. }
 procedure ReportFirmwareCrash(Device: PAtherosDevice);
@@ -240,6 +244,29 @@ begin
   CancelTimer(Device^.PollTimer);
   CancelTimer(Device^.RefillTimer);
   DisableInterrupts(Device);
+end;
+
+procedure DisconnectAtherosInterrupt(Device: PAtherosDevice);
+begin
+  StopServicing(Device);
+  if Device^.MessageInterrupt then
+    DisconnectPciMessageInterrupt(Device^.Pci, @HandleInterrupt, Device)
+  else if Device^.LineInterrupt then
+  begin
+    DisableAndClearLineInterrupt(Device);
+    DisconnectPciLineInterrupt(Device^.Pci, @HandleInterrupt, Device);
+  end;
+  Device^.MessageInterrupt := False;
+  Device^.LineInterrupt := False;
+  CancelTimer(Device^.PollTimer);
+  CancelTimer(Device^.RefillTimer);
+  CancelTimer(Device^.ConnectionLossTimer);
+  CancelTimer(Device^.ScanTimer);
+  CancelDeferredCall(Device^.ServiceCall);
+  CancelDeferredCall(Device^.PollCall);
+  CancelDeferredCall(Device^.RefillCall);
+  CancelDeferredCall(Device^.ConnectionLossCall);
+  CancelDeferredCall(Device^.ScanTimeoutCall);
 end;
 
 procedure ReportFirmwareCrash(Device: PAtherosDevice);

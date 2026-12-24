@@ -47,12 +47,17 @@ through the devices command, checking that
   binds;
 - a second COM port (serial8250) writes before and after its restart;
 - an SD card (sdhci-pci) reads after a restart, rebind and bind, and
-  fails while unbound.
+  fails while unbound;
+- the later parts (scripts/driver_rebind_groups.py): the wireless
+  layer's unregister path on the simulated radio's node (FPOS0003 in
+  tools/DriverRebindTest/rebind-devices.asl), joined to wifisim's
+  access point across each action.
 
     test-driver-rebind.py <esp-directory> <system-disk-image>
 
 DRIVERS (environment, comma separated) picks the parts: net, disk,
-audio, usb, refuse, cycle, input, acpi, serial, sdhci (default all).
+audio, usb, refuse, cycle, input, acpi, serial, sdhci, wireless
+(default all).
 TEST_KERNEL_OPTIONS adds kernel options (driver.check=all: checking
 mode). Exits with 0 when every check passed.
 """
@@ -63,10 +68,14 @@ import socket
 import subprocess
 import sys
 import time
+import types
+
+import driver_rebind_groups as groups
 
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(esp_directory)
-parts = set((os.environ.get('DRIVERS') or 'net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci').split(','))
+parts = set((os.environ.get('DRIVERS') or
+             'net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci,wireless,platform,pci').split(','))
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
@@ -86,7 +95,9 @@ with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as opti
     # The usb part: the mouse behind the hub has its first interface drop
     # fail (as a controller refusing it would).
     fault = ' usbdropfault=1-8.1' if 'usb' in parts else ''
-    options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '') + fault).strip() + '\n')
+    test_drivers = ' driver.test=gpio' if 'platform' in parts else ''
+    options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '') + fault +
+                   test_drivers).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
 for name in ('blk', 'nvme', 'sata', 'stick', 'hubstick', 'sd'):
@@ -138,6 +149,14 @@ if 'acpi' in parts:
     subprocess.run(['python3', '-I', os.path.join(root, 'tools/AcpiPowerTest/make-table.py'),
                     os.path.join(work, 'power.aml'), '--ssdt', '--buttons'], check=True, stdout=subprocess.DEVNULL)
     machine += ['-acpitable', 'file=' + os.path.join(work, 'power.aml')]
+if parts & {'wireless', 'platform'}:
+    table = groups.compile_table(work)
+    if table is None:
+        print('[driver-rebind] FAIL: iasl (acpica) is needed for the wireless and platform parts')
+        sys.exit(1)
+    machine += ['-acpitable', 'file=' + table]
+if 'pci' in parts:
+    machine += groups.PCI_DEVICES
 if 'sdhci' in parts:
     machine += ['-device', 'sdhci-pci', '-drive', 'if=none,id=sd,format=raw,file=' + os.path.join(work, 'sd.img'),
                 '-device', 'sd-card,drive=sd']
@@ -677,6 +696,16 @@ if shell and 'sdhci' in parts:
         action('bind', device, 'sdhci')
         check('sdhci: started after the bind', started(device))
         check('sdhci: its card reads after the bind', reads(disk))
+
+helpers = types.SimpleNamespace(run=run, action=action, check=check, started=started, removal_check=removal_check,
+                                resolved=resolved, wait_for=wait_for, collect=collect, received=received,
+                                type_line=type_line)
+if shell and 'wireless' in parts:
+    groups.wireless_part(helpers)
+if shell and 'platform' in parts:
+    groups.platform_part(helpers)
+if shell and 'pci' in parts:
+    groups.pci_part(helpers)
 
 if qemu.poll() is None:
     qemu.kill()

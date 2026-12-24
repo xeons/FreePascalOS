@@ -104,7 +104,7 @@ end;
 
 function StateOf(Device: PWirelessDevice): LongWord;
 begin
-  if not Device^.RadioEnabled or Device^.HardwareBlocked then
+  if not Device^.RadioEnabled or Device^.HardwareBlocked or Device^.Detached then
     Exit(WirelessStateRadioOff);
   case Device^.Phase of
     PhaseScanning: Result := WirelessStateScanning;
@@ -236,10 +236,16 @@ begin
   FillMemory(@Statistics, SizeOf(Statistics), 0);
   Statistics.Size := SizeOf(Statistics);
   GetLayerCounters(Device, Statistics.Layer);
-  if Assigned(Device^.Routines.GetStatistics) then
+  { Without the wireless lock, as ever; a driver's stop waits for the
+    call to end (Wireless.AdapterRemoval). }
+  if EnterUnlockedCall(Device) then
   begin
-    Device^.Routines.GetStatistics(Device^.Context, Statistics.Driver);
-    Statistics.Flags := Statistics.Flags or WirelessStatisticsDriver;
+    if Assigned(Device^.Routines.GetStatistics) then
+    begin
+      Device^.Routines.GetStatistics(Device^.Context, Statistics.Driver);
+      Statistics.Flags := Statistics.Flags or WirelessStatisticsDriver;
+    end;
+    LeaveUnlockedCall(Device);
   end;
   if Device^.Adapter <> nil then
   begin
@@ -406,7 +412,7 @@ end;
 
 { WirelessCapture: the driver's capture started, stopped or read into
   the caller's buffer (at most 1 MiB). }
-function CaptureRequest(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
+function CaptureCall(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
 const
   MaximumCaptureBytes = 1024 * 1024;
 var
@@ -443,6 +449,16 @@ begin
   else
     Result := Failure(ErrorInvalidArgument);
   end;
+end;
+
+{ Without the wireless lock, as ever; a driver's stop waits for the
+  call to end. }
+function CaptureRequest(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
+begin
+  if not EnterUnlockedCall(Device) then
+    Exit(Failure(ErrorNoDevice));
+  Result := CaptureCall(Device, Address, Length, Argument);
+  LeaveUnlockedCall(Device);
 end;
 
 function RootRequest(Device: PWirelessDevice; Operation, Address, Length, Argument: QWord): Int64;
@@ -691,6 +707,10 @@ begin
       NoteRefusedRequest(Device, Operation);
       Exit(Failure(ErrorNotPermitted));
     end;
+    { An adapter whose driver is gone takes no requests until a driver
+      registers it again. }
+    if Device^.Detached and (Operation <> WirelessWatchEvents) then
+      Exit(Failure(ErrorNoDevice));
     Result := RootRequest(Device, Operation, Address, Length, Argument);
   end;
 end;

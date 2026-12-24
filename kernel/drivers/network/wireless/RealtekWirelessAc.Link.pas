@@ -77,6 +77,11 @@ type
     Wireless: PWirelessDevice;
     WorkEvent: TEvent;
     WorkPending: PtrUInt;
+    { The driver's stop: the worker ends (Stopping, then WorkEvent) and
+      says so (WorkerEnded) once it is the kernel's. }
+    Stopping: Boolean;
+    WorkerRunning: Boolean;
+    WorkerEnded: TEvent;
   end;
 
 var

@@ -246,9 +246,36 @@ const
   SimulatorIds: array[0..1] of PChar = ('FPOS0002', nil);
   SimulatorDriver: TPlatformDriver = (Name: 'gpio-sim'; Ids: @SimulatorIds[0]; Probe: @ProbeGpioSimulator);
 
+{ A line still connected (a consumer bound) keeps it running. }
+function RefuseGpioSimulator(Device: PPlatformDevice): PChar;
+begin
+  Result := nil;
+  if Present then
+    Result := GpioControllerStopRefusal(@Controller);
+end;
+
+{ As the gpio-sim's removal: the controller unregistered (its consumers
+  stopped first and gave their lines back); the pins forgotten. }
+function StopGpioSimulator(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  if not Present then
+    Exit(True);
+  if not UnregisterGpioController(@Controller) then
+    Exit(False);
+  Present := False;
+  Result := True;
+end;
+
+procedure RemoveGpioSimulator(Device: PPlatformDevice; Node: PDeviceNode);
+begin
+  FillMemory(@Pins[0], SizeOf(Pins), 0);
+end;
+
 procedure RegisterGpioSimulatorDriver;
 begin
   RegisterAcpiPlatformDriver(SimulatorDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
+  { docs/architecture/stop-and-start.md }
+  SetAcpiPlatformDriverStop(SimulatorDriver, @StopGpioSimulator, @RemoveGpioSimulator, @RefuseGpioSimulator, nil);
 end;
 
 end.

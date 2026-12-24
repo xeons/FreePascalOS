@@ -48,6 +48,17 @@
   Options: ath10k.disable leaves the adapters alone; ath10k.stage=N
   stops after stage N (1 the probe, 2 the BMI download, 3 the WMI
   service ready, 4 the services and HTT up but no adapter registered).
+
+  Stopping (restart, rebind, unbind) follows ath10k_pci_remove: the
+  bring-up thread and the worker it becomes end (a firmware request
+  still held is withdrawn), ath10k_core_unregister's
+  ath10k_mac_unregister before HTC and HIF stop ("we must unregister
+  from mac80211 before we stop HTC and HIF"): the adapter leaves the
+  802.11 layer, then ath10k_stop's ath10k_halt as system sleep does it
+  (the scan aborted, the vdev deleted, the peers forgotten,
+  ath10k_core_stop with the pdev suspend, hif_stop's warm reset), then
+  ath10k_pci_free_irq; the removal frees the pipes, the HTT rings and
+  the firmware and board files and unmaps BAR 0 (AtherosWireless.Teardown).
 }
 unit Drivers.AtherosWireless;
 
@@ -98,7 +109,13 @@ uses
   AtherosWireless.Station,
   AtherosWireless.Transmit,
   AtherosWireless.Restart,
-  AtherosWireless.Worker;
+  AtherosWireless.Teardown,
+  AtherosWireless.Worker,
+  Kernel.Events,
+  Kernel.Threads,
+  Kernel.Mutex,
+  Kernel.LedgerOwners,
+  Wireless.AdapterRemoval;
 
 const
   AtherosVendorId = $168C;
@@ -266,7 +283,7 @@ begin
     ReportNumber(Device, 'could not init core: ', Result);
 end;
 
-procedure BringUp(Context: Pointer);
+procedure RunBringUp(Context: Pointer);
 var
   Device: PAtherosDevice;
   Status: Integer;
@@ -330,9 +347,20 @@ begin
     Report(Device, 'stopped before registering (ath10k.stage)');
     Exit;
   end;
+  if Device^.Stopping then
+    Exit;
   RegisterAdapter(Device);
   if Device^.Running then
     RunAtherosWorker(Device);
+end;
+
+{ The bring-up thread, the worker after it: it ends as the kernel's
+  before it says so (a driver's stop waits for that). }
+procedure BringUp(Context: Pointer);
+begin
+  RunBringUp(Context);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(PAtherosDevice(Context)^.ThreadEnded);
 end;
 
 { ath10k_pci_claim and the rest of ath10k_pci_probe. }
@@ -349,6 +377,8 @@ begin
   Device^.Pci := Pci;
   Device^.Node := Node;
   Device^.Stage := StageOption;
+  InitializeEvent(Device^.ThreadEnded, EventKindNotification, False);
+  Node^.DriverContext := Device;
   if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort or (Bar.SizeInBytes = 0) then
   begin
     Report(Device, 'failed to map BAR 0');
@@ -364,6 +394,7 @@ begin
     Report(Device, 'failed to iomap BAR 0');
     Exit;
   end;
+  Device^.RegistersBytes := Bar.SizeInBytes;
   Device^.PipeReceived := @HtcReceive;
   InitializeAtherosDevice(Device);
   { System sleep without WoW (mac80211's ath10k_stop and ath10k_start;
@@ -415,11 +446,67 @@ begin
     Report(Device, 'stopped after the probe (ath10k.stage)');
     Exit;
   end;
-  if CreateSystemThread(@BringUp, Device, 12, 'ath10k', False) = nil then
+  Device^.ThreadRunning := CreateSystemThread(@BringUp, Device, 12, 'ath10k', False) <> nil;
+  if not Device^.ThreadRunning then
   begin
     Report(Device, 'could not start the bring-up thread');
     Result := False;
   end;
+end;
+
+{ --- Stopping ---------------------------------------------------------------------- }
+
+const
+  ThreadEndMilliseconds = 7000;
+
+function StopAtherosWirelessDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Device: PAtherosDevice;
+begin
+  Result := True;
+  Device := PAtherosDevice(Node^.DriverContext);
+  if Device = nil then
+    Exit;
+  { cancel_work_sync(&ar->register_work): the bring-up and the worker
+    end first. }
+  Device^.Stopping := True;
+  SignalEvent(Device^.WorkEvent);
+  if Device^.ThreadRunning and
+    (WaitForEventWithOptions(Device^.ThreadEnded, ThreadEndMilliseconds, False) <> WaitSignaled) then
+  begin
+    Report(Device, 'the bring-up did not end; not stopped');
+    Exit(False);
+  end;
+  Device^.ThreadRunning := False;
+  { ath10k_mac_unregister. }
+  if Device^.Wireless <> nil then
+    UnregisterWirelessAdapter(Device^.Wireless);
+  Device^.Wireless := nil;
+  { Its drv_stop: ath10k_stop (ath10k_halt), as ieee80211_suspend has it
+    without WoW (AtherosWireless.Restart's SuspendAtheros). }
+  AcquireMutex(Device^.ConfigurationMutex);
+  HaltAtheros(Device);
+  Device^.Running := False;
+  ReleaseMutex(Device^.ConfigurationMutex);
+  { ath10k_pci_free_irq, ath10k_pci_deinit_irq. }
+  DisconnectAtherosInterrupt(Device);
+  Report(Device, 'stopped');
+end;
+
+procedure RemoveAtherosWirelessDevice(Node: PDeviceNode);
+var
+  Device: PAtherosDevice;
+begin
+  Device := PAtherosDevice(Node^.DriverContext);
+  if Device = nil then
+    Exit;
+  FreeAtherosMemory(Device);
+  FreeAtherosFirmwareFiles(Device);
+  if Device^.Registers <> nil then
+    UnmapDeviceMemory(Device^.Registers, Device^.RegistersBytes);
+  Device^.Registers := nil;
+  Node^.DriverContext := nil;
+  FreeKernelMemory(Device);
 end;
 
 var
@@ -456,6 +543,8 @@ begin
   AtherosWirelessMatches[3] := EndOfMatches;
   RegisterPciDriver(AtherosWirelessDescription, 'ath10k', @AtherosWirelessMatches[0], DeviceServiceIoSystem,
     @StartAtherosWirelessDevice);
+  AtherosWirelessDescription.StopDevice := @StopAtherosWirelessDevice;
+  AtherosWirelessDescription.RemoveDevice := @RemoveAtherosWirelessDevice;
 end;
 
 end.

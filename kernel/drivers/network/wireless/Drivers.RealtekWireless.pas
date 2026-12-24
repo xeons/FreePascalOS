@@ -75,6 +75,15 @@
   Boot options: rtw89.disable=1 (leave them alone), rtw89.poweron=0
   (do not power the chip on: only the firmware file is checked),
   rtw89.stage=N.
+
+  Stopping (restart, rebind, unbind) follows rtw89_pci_remove: the
+  firmware's answer and the bring-up after it waited for (a request
+  still held is withdrawn), rtw89_core_unregister (the adapter leaves
+  the 802.11 layer, whose stop is rtw89_ops_stop: rtw89_core_stop, the
+  host interface stopped, the WLAN CPU disabled and the MAC powered
+  off), rtw89_pci_free_irq; the removal frees the rings
+  (rtw89_pci_clear_resource), the link, the scan and calibration
+  state, unmaps BAR 2 and lets the firmware file go (rtw89_core_deinit).
 }
 unit Drivers.RealtekWireless;
 
@@ -123,7 +132,12 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
-  Io.PciBus;
+  Io.PciBus,
+  Kernel.Events,
+  Kernel.Threads,
+  Kernel.Mutex,
+  Kernel.LedgerOwners,
+  Wireless.Devices;
 
 type
   PRealtekAdapter = ^TRealtekAdapter;
@@ -134,6 +148,11 @@ type
     FirmwareSize: QWord;
     Firmware: TRealtekFirmware;
     Image: TRealtekImage;
+    RegistersBytes: QWord;
+    Stopping: Boolean;
+    { Signaled when the firmware's answers and the bring-up after them
+      are done (what a stop waits for). }
+    BringUpEnded: TEvent;
   end;
 
 function PowerOnDisabled: Boolean;
@@ -385,7 +404,7 @@ begin
   end;
 end;
 
-procedure BringUp(Context: Pointer);
+procedure RunBringUp(Context: Pointer);
 var
   Adapter: PRealtekAdapter;
   Device: PRealtekDevice;
@@ -431,7 +450,7 @@ begin
   DebugWrite(' packets received so far');
   SayEnd;
   InitializeCalibration(Device);
-  if StageDone(Adapter, StageCalibration) then
+  if StageDone(Adapter, StageCalibration) or Adapter^.Stopping then
   begin
     StopAdapter(Adapter);
     Exit;
@@ -443,6 +462,14 @@ begin
     Exit;
   end;
   StageDone(Adapter, StageRegistered);
+end;
+
+{ The bring-up thread: it ends as the kernel's before it says so. }
+procedure BringUp(Context: Pointer);
+begin
+  RunBringUp(Context);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(PRealtekAdapter(Context)^.BringUpEnded);
 end;
 
 procedure RequestNextFirmware(Adapter: PRealtekAdapter); forward;
@@ -457,7 +484,7 @@ begin
   if Data = nil then
   begin
     Dec(Device^.Format);
-    if Device^.Format >= 0 then
+    if (Device^.Format >= 0) and not Adapter^.Stopping then
     begin
       RequestNextFirmware(Adapter);
       Exit;
@@ -466,14 +493,21 @@ begin
     DebugWrite(Device^.Model^.FirmwareBase);
     DebugWrite('*.bin in /lib/firmware; make wifi-firmware, then make system-disk)');
     SayEnd;
+    SignalEvent(Adapter^.BringUpEnded);
     Exit;
   end;
   Adapter^.FirmwareData := Data;
   Adapter^.FirmwareSize := Size;
-  if not SelectImage(Adapter) then
+  if Adapter^.Stopping or not SelectImage(Adapter) then
+  begin
+    SignalEvent(Adapter^.BringUpEnded);
     Exit;
+  end;
   if CreateSystemThread(@BringUp, Adapter, 12, 'rtw89', False, 64 * 1024) = nil then
-    BringUp(Adapter);
+  begin
+    RunBringUp(Adapter);
+    SignalEvent(Adapter^.BringUpEnded);
+  end;
 end;
 
 procedure RequestNextFirmware(Adapter: PRealtekAdapter);
@@ -484,7 +518,7 @@ end;
 
 { --- Probing ------------------------------------------------------------------------ }
 
-function StartAdapter(Pci: PPciDevice; Model: PRealtekModel): Boolean;
+function StartAdapter(Node: PDeviceNode; Pci: PPciDevice; Model: PRealtekModel): Boolean;
 var
   Adapter: PRealtekAdapter;
   Device: PRealtekDevice;
@@ -500,15 +534,22 @@ begin
   Device^.Model := Model;
   Device^.Quotas := ChipQuotasFor(Model^.Chip);
   Adapter^.StageLimit := StageLimitOption;
+  InitializeEvent(Adapter^.BringUpEnded, EventKindNotification, False);
   if not PciReadBar(Pci, 2, Bar) or Bar.IsIoPort then
   begin
     SayLine(Device, 'no memory BAR 2');
+    FreeKernelMemory(Adapter);
     Exit;
   end;
   PciEnableDevice(Pci, True);
   Device^.Registers := MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes);
   if Device^.Registers = nil then
+  begin
+    FreeKernelMemory(Adapter);
     Exit;
+  end;
+  Adapter^.RegistersBytes := Bar.SizeInBytes;
+  Node^.DriverContext := Adapter;
   Device^.Cv := ReadMask32(Device, RegSysCfg1, BitChipVerMask);
   if (Model^.Chip = ChipRtl8852a) and (Device^.Cv <= ChipVersionCbv) then
     if Read32(Device, RegGpio07FuncSel) = RegisterDead then
@@ -563,10 +604,76 @@ begin
     SetNodeReason(Node, 'left alone (rtw89.disable)');
     Exit(DeviceStartDeclined);
   end;
-  if StartAdapter(Pci, PRealtekModel(Node^.Match^.Data)) then
+  if StartAdapter(Node, Pci, PRealtekModel(Node^.Match^.Data)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
+end;
+
+{ --- Stopping ---------------------------------------------------------------------- }
+
+const
+  BringUpWaitMilliseconds = 7000;
+
+function StopRealtekWirelessDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Adapter: PRealtekAdapter;
+  Device: PRealtekDevice;
+begin
+  Result := True;
+  Adapter := PRealtekAdapter(Node^.DriverContext);
+  if Adapter = nil then
+    Exit;
+  Device := @Adapter^.Device;
+  Adapter^.Stopping := True;
+  if not EventIsSignaled(Adapter^.BringUpEnded) and (WithdrawFirmwareRequests(Adapter) = 0) and
+    (WaitForEventWithOptions(Adapter^.BringUpEnded, BringUpWaitMilliseconds, False) <> WaitSignaled) then
+  begin
+    SayLine(Device, 'the bring-up did not end; not stopped');
+    Exit(False);
+  end;
+  { rtw89_core_unregister_hw: ieee80211_unregister_hw. }
+  if not StopRealtekLink(Device) then
+  begin
+    SayLine(Device, 'the worker did not end; not stopped');
+    Exit(False);
+  end;
+  { rtw89_ops_stop: rtw89_core_stop under rtwdev->mutex. }
+  AcquireMutex(WirelessLock);
+  StopAdapter(Adapter);
+  ReleaseMutex(WirelessLock);
+  { rtw89_pci_free_irq. }
+  DisconnectInterrupt(Device);
+  SayLine(Device, 'stopped; the chip is powered off');
+end;
+
+procedure RemoveRealtekWirelessDevice(Node: PDeviceNode);
+var
+  Adapter: PRealtekAdapter;
+  Device: PRealtekDevice;
+begin
+  Adapter := PRealtekAdapter(Node^.DriverContext);
+  if Adapter = nil then
+    Exit;
+  Device := @Adapter^.Device;
+  FreeRealtekLink(Device);
+  if Device^.ScanState <> nil then
+    FreeKernelMemory(Device^.ScanState);
+  Device^.ScanState := nil;
+  if Device^.CalibrationState <> nil then
+    FreeKernelMemory(Device^.CalibrationState);
+  Device^.CalibrationState := nil;
+  { rtw89_pci_clear_resource: the rings; rtw89_pci_declaim_device. }
+  FreeRings(Device);
+  if Device^.Registers <> nil then
+    UnmapDeviceMemory(Device^.Registers, Adapter^.RegistersBytes);
+  Device^.Registers := nil;
+  { rtw89_core_deinit's firmware release. }
+  if Adapter^.FirmwareData <> nil then
+    ReleaseFirmware(Adapter^.FirmwareData);
+  Adapter^.FirmwareData := nil;
+  Node^.DriverContext := nil;
+  FreeKernelMemory(Adapter);
 end;
 
 procedure RegisterRealtekWirelessDriver;
@@ -579,6 +686,8 @@ begin
   RealtekWirelessMatches[RealtekModelCount] := EndOfMatches;
   RegisterPciDriver(RealtekWirelessDescription, 'rtw89', @RealtekWirelessMatches[0], DeviceServiceIoSystem,
     @StartRealtekWirelessDevice);
+  RealtekWirelessDescription.StopDevice := @StopRealtekWirelessDevice;
+  RealtekWirelessDescription.RemoveDevice := @RemoveRealtekWirelessDevice;
 end;
 
 end.

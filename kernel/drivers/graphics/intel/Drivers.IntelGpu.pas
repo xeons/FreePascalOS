@@ -584,6 +584,10 @@ begin
   IntelGpuMatches[0] := PciClassMatch(IntelVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
   IntelGpuMatches[1] := EndOfMatches;
   RegisterPciDriver(IntelGpuDescription, 'intel-gpu', @IntelGpuMatches[0], DeviceServiceDisplays, @StartIntelGpu);
+  { docs/architecture/stop-and-start.md, "Not converted": displays have
+    no unregister or class hold yet (programs map their framebuffers,
+    the console draws on them). }
+  IntelGpuDescription.StopRefusal := 'a display: the display layer cannot let go of one yet (no display hold)';
   IntelGpuDescription.Flags := DriverFlagConsoleOnly;
 end;
 

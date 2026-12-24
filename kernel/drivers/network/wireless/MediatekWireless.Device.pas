@@ -219,6 +219,7 @@ type
     Pci: PPciDevice;
     Model: PMediatekModel;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     RemapLock: TSpinLock;
     ChipId: LongWord;
@@ -298,6 +299,10 @@ function StartDma(Device: PMediatekDevice): Boolean;
 function ResetDma(Device: PMediatekDevice): Boolean;
 { Masks the interrupts and stops the WFDMA (shutdown, suspend). }
 procedure StopDma(Device: PMediatekDevice);
+{ A driver's stop (devm_free_irq, the WFDMA stopped): the interrupt
+  disconnected, the poll timer and deferred routines out of the way.
+  Passive level. }
+procedure DisconnectDeviceInterrupt(Device: PMediatekDevice);
 
 { Sends an MCU command (Payload, Length bytes; nil/0 for none). With
   Wait, waits for the answer: Status is its status (0: success) and
@@ -351,6 +356,7 @@ uses
   Kernel.Threads,
   Io.PlatformDevices,
   Io.NodeDma,
+  Io.PciLineInterrupts,
   Kernel.Scheduler,
   Kernel.Clock,
   Debug.Output;
@@ -522,6 +528,7 @@ begin
   LimitDmaBusAddresses(Device^.Dma, QWord($100000000));
   PciEnableDevice(Pci, True);
   Device^.Registers := MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes);
+  Device^.RegistersBytes := Bar.SizeInBytes;
   Result := Device^.Registers <> nil;
 end;
 
@@ -899,6 +906,19 @@ begin
   ClearChipBits(Device, WfdmaReset, WfdmaResetDmaScheduler or WfdmaResetLogic);
   SetChipBits(Device, WfdmaReset, WfdmaResetDmaScheduler or WfdmaResetLogic);
   Device^.Started := False;
+end;
+
+procedure DisconnectDeviceInterrupt(Device: PMediatekDevice);
+begin
+  if not Device^.RingsAllocated then
+    Exit;
+  Device^.Stopped := True;
+  if Device^.InterruptKind <> PciInterruptNone then
+    DisconnectPciInterrupt(Device^.Pci, @HandleInterrupt, Device);
+  Device^.InterruptKind := PciInterruptNone;
+  CancelTimer(Device^.PollTimer);
+  CancelDeferredCall(Device^.PollCall);
+  CancelDeferredCall(Device^.ServiceCall);
 end;
 
 { --- The MCU channel ----------------------------------------------------------- }

@@ -147,6 +147,7 @@ type
   TIntelTransport = record
     Pci: PPciDevice;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     HardwareRevision: LongWord;
     RadioId: LongWord;
@@ -238,6 +239,10 @@ function StartHardware(Transport: PIntelTransport; out Address: array of Byte): 
 { Allocates rings and buffers (once). }
 function AllocateTransport(Transport: PIntelTransport): Boolean;
 procedure ConnectTransportInterrupt(Transport: PIntelTransport);
+{ iwl_trans_pcie_free's free_irq (a driver's stop, the device stopped):
+  the interrupt disconnected, the poll timer and deferred routines out
+  of the way. Passive level. }
+procedure DisconnectTransportInterrupt(Transport: PIntelTransport);
 { Copies the firmware into DMA memory, writes the context info and
   kicks the boot. }
 function StartFirmware(Transport: PIntelTransport; const Image: TFirmwareImage): Boolean;
@@ -298,6 +303,7 @@ uses
   Memory.DeviceMapping,
   Io.PlatformDevices,
   Io.NodeDma,
+  Io.PciLineInterrupts,
   Kernel.Arch.TrapFrame,
   Kernel.PriorityLevel,
   Kernel.Scheduler,
@@ -443,6 +449,7 @@ begin
   Transport^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Transport^.Registers = nil then
     Exit;
+  Transport^.RegistersBytes := Bar.SizeInBytes;
   InitializeMutex(Transport^.CommandMutex);
   InitializeEvent(Transport^.CommandDone, EventKindSynchronization, False);
   Transport^.HardwareRevision := ReadRegister(Transport, CsrHardwareRevision);
@@ -882,6 +889,19 @@ begin
   InitializeTimer(Transport^.PollTimer);
   Transport^.InterruptKind := ConnectPciInterrupt(Transport^.Pci, @HandleInterrupt, Transport);
   ConfigureInterruptMode(Transport);
+end;
+
+procedure DisconnectTransportInterrupt(Transport: PIntelTransport);
+begin
+  Transport^.Stopped := True;
+  if Transport^.Registers <> nil then
+    DisableInterrupts(Transport);
+  if Transport^.InterruptKind <> PciInterruptNone then
+    DisconnectPciInterrupt(Transport^.Pci, @HandleInterrupt, Transport);
+  Transport^.InterruptKind := PciInterruptNone;
+  CancelTimer(Transport^.PollTimer);
+  CancelDeferredCall(Transport^.PollCall);
+  CancelDeferredCall(Transport^.ServiceCall);
 end;
 
 { --- The boot -------------------------------------------------------------- }
