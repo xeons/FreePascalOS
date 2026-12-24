@@ -72,6 +72,10 @@ uses
 
 { On the boot processor, once the HAL is ready. }
 procedure InitializeIdleStates;
+{ The executing processor's own idle settings (the model's MSRs on
+  x86-64): each processor other than the boot processor as it starts,
+  every processor as it wakes from sleep. Interrupts disabled. }
+procedure PrepareIdleOnThisProcessor;
 { One wait of the executing processor (the idle thread's), until an
   interrupt. Interrupts are enabled before and after. }
 procedure IdleProcessor;
@@ -290,6 +294,11 @@ procedure SetIdleWindowHookForTest(Hook: TIdleWindowHook);
 begin
   IdleWindowHook := Hook;
   FullMemoryBarrier;
+end;
+
+procedure PrepareIdleOnThisProcessor;
+begin
+  ArchPrepareIdleOnThisProcessor;
 end;
 
 function IdleStateCount: Integer;

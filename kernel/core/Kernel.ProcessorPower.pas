@@ -133,6 +133,7 @@ uses
   Kernel.InterProcessor,
   Kernel.Clock,
   Kernel.Panic,
+  Kernel.IdleStates,
   Hal.Platform;
 
 const
@@ -295,6 +296,8 @@ end;
 procedure WakeEntry(Processor: PProcessor);
 begin
   ReinitializeThisProcessor(Processor);
+  { Sleep reset the model's C-state MSRs. }
+  PrepareIdleOnThisProcessor;
   if Processor^.Index = 0 then
   begin
     HalContinueClockAfterSleep;

@@ -20,12 +20,19 @@
   The idle states of an x86-64 processor.
 
   State 0 is HLT. Deeper ones are entered with MONITOR/MWAIT and a
-  C-state hint: CPUID leaf 5 says how many sub-states each MWAIT C-state
-  has (EDX, four bits per state from C0), and the hint for C(n) is
-  (n - 1) shl 4 with sub-state 0. Their exit latencies are not told by
-  the processor; typical figures stand in, until ACPI's _CST (read once
-  the namespace is loaded, Io.AcpiProcessorIdle) gives the firmware's
-  own hints and latencies.
+  C-state hint (C-state in bits 4-7, 0 being C1; sub-state in 0-3), or
+  by reading an I/O port. Where they come from, as Linux has it:
+  - Intel models with a table of their own (Kernel.Arch.IntelIdleModels,
+    Linux's intel_idle values) use it from the start; for the models
+    that check it against the firmware (servers, mostly) a state whose
+    hint ACPI's _CST does not list is left out once _CST is read
+    (Io.AcpiProcessorIdle; unless the state is always enabled). Other
+    models' tables ignore _CST. Kernel.Arch.IntelIdleSelection decides.
+  - Every other processor (an Intel model without a table, AMD, ...)
+    has HLT only until _CST is read, and then the firmware's MWAIT and
+    port states (Linux's intel_idle on _CST, or acpi_idle). No states
+    are made up from CPUID leaf 5: its sub-state counts tell which
+    hints exist, not what their exits cost.
 
   ACPI's _CST may also list states entered by reading an I/O port (the
   chipset's P_LVLx registers, older machines): read with interrupts
@@ -37,19 +44,23 @@
     emulation reports MONITOR but its MWAIT does not sleep with several
     processors, and a port read there only exits to it), unless
     idle=mwait (or idle=port for port states) asks for them;
-  - the kernel's clock keeps counting in them (HalClockRunsInDeepIdle:
-    an invariant time stamp counter, or the HPET where the clock was
-    moved to it; a counter that is not invariant stops in deep states);
-  - CPUID 5 states its monitor line size and that interrupts end MWAIT.
+  - C3 and deeper only where the kernel's clock keeps counting in them
+    (HalClockRunsInDeepIdle: an invariant time stamp counter, or the
+    HPET where the clock was moved to it; a counter that is not
+    invariant stops there - Linux's "TSC halts in idle"); C1E and C2
+    (hints below 20h) of a model's table are used either way;
+  - CPUID 5 states its monitor line size and that interrupts end MWAIT;
+    a table's hint is used only where CPUID 5 lists sub-states for its
+    C-state (intel_idle_verify_cstate).
   Where the local APIC timer does not keep running in deep states (no
   ARAT, CPUID 6 EAX bit 2) every state deeper than C1 is marked as
   stopping it (IdleStateStopsTimer): the boot processor's clock then
   wakes the processors in them (Kernel.BroadcastTimer).
   idle=halt keeps to HLT; maxcstate=N stops at C(N).
 
-  Intel models with a table of their own (Kernel.Arch.IntelIdleTables,
-  as Linux's intel_idle) use it instead of the states guessed from
-  CPUID leaf 5, and the firmware's _CST is not used then.
+  The model's start-up settings (auto-demotion and C1E promotion off,
+  Kernel.Arch.IntelIdleHardware) are made by every processor as it
+  starts or wakes (ArchPrepareIdleOnThisProcessor).
 }
 unit Kernel.Arch.IdleStates;
 
@@ -69,11 +80,17 @@ function ArchDiscoverIdleStates(var States: array of TIdleState): Integer;
   the wait itself, so one that came since the caller disabled them
   ends it at once (and is taken on return). }
 procedure ArchEnterIdleState(constref State: TIdleState; ProcessorIndex: LongWord);
-{ A state the firmware lists (ACPI _CST: its C-state type, how it is
-  entered - AcpiIdleEntry* - with its MWAIT hint or port, and its exit
-  latency) as one of ours; False if it may not be used. }
-function ArchIdleStateFromFirmware(CStateType, Entry, Parameter, LatencyMicroseconds: LongWord;
-  out State: TIdleState): Boolean;
+{ The states to use once the firmware listed Listed (its first
+  ListedCount; ACPI _CST), into States from index 0 (they follow state
+  0): True with their Count to replace states 1 and up, False to keep
+  the states there are. PrepareProcessorsAgain: every processor should
+  call ArchPrepareIdleOnThisProcessor again (the firmware's states
+  brought settings with them). }
+function ArchIdleStatesFromFirmware(constref Listed: array of TFirmwareIdleEntry; ListedCount: Integer;
+  var States: array of TIdleState; out Count: Integer; out PrepareProcessorsAgain: Boolean): Boolean;
+{ The executing processor's own idle settings (MSRs), as it starts or
+  wakes, with interrupts disabled. }
+procedure ArchPrepareIdleOnThisProcessor;
 { The capabilities to tell the firmware in _PDC/_OSC (Intel's processor
   driver capability bits). }
 function ArchProcessorCapabilities: LongWord;
@@ -85,7 +102,9 @@ uses
   Kernel.ProcessorSets,
   Runtime.Memory,
   Kernel.Arch.Cpu,
-  Kernel.Arch.IntelIdleTables,
+  Kernel.Arch.IntelIdleDefinitions,
+  Kernel.Arch.IntelIdleSelection,
+  Kernel.Arch.IntelIdleHardware,
   Kernel.Options,
   Hal.PortIo,
   Hal.Platform;
@@ -99,14 +118,12 @@ const
   MonitorWaitExtensionsBit = 1;
   MonitorWaitInterruptBreakBit = 2;
   AlwaysRunningApicTimerBit = 4;
-  { MWAIT C-states C1 to C7 (leaf 5 counts sub-states up to C7). }
+  { The firmware's MWAIT C-states C2 to C7 (C-state field 1 to 6 of the
+    hint: CPUID 5 counts sub-states up to MWAIT C7). }
   DeepestMonitorWaitState = 7;
   NanosecondsPerMicrosecond = 1000;
-  { Typical exit latencies of MWAIT C2 to C7, in microseconds (C1E,
-    C3, C6, C7, C8/C9, C10 on recent Intel processors). }
-  TypicalExitLatency: array[2..DeepestMonitorWaitState] of LongWord = (10, 80, 150, 250, 500, 1000);
   { Staying less than this many times the exit latency is not worth the
-    trip. }
+    trip (the firmware's C2 and deeper, as intel_idle takes _CST). }
   ResidencyFactor = 3;
 
 type
@@ -122,8 +139,13 @@ var
   DeepestAllowed: LongWord = 7;
   TimerKeepsRunning: Boolean = False;
   PortStatesUsable: Boolean = False;
-  { The states came from the model's table (_CST is then not used). }
-  ModelTableUsed: Boolean = False;
+  { The Intel model's entry where its MWAIT states may be used (Linux's
+    intel_idle would load), else nil. }
+  IntelModel: PIntelIdleModel = nil;
+  IntelFacts: TIntelIdleFacts;
+  { The model's per-processor settings are made (from the start for a
+    model with a table; once _CST gave the states for one without). }
+  ProcessorSettingsActive: Boolean = False;
 
 { Called with interrupts disabled: STI takes effect only after the next
   instruction, so MWAIT starts before any interrupt can be taken, and a
@@ -149,12 +171,29 @@ begin
   Result := GetKernelOptionValue(Name, @Text[0], SizeOf(Text)) and TextIsEqual(@Text[0], Value);
 end;
 
-procedure NameState(var State: TIdleState; Number: LongWord);
+{ "Cn (ACPI)" or "Cn (port)": n the C-state number of a firmware state. }
+procedure NameFirmwareState(var State: TIdleState; Number: LongWord; Kind: PChar);
+var
+  Position: Integer;
 begin
-  CopyText(@State.Name[0], 'Cn (MWAIT)', IdleStateNameCapacity);
+  ZeroMemory(@State.Name[0], IdleStateNameCapacity);
+  State.Name[0] := 'C';
   State.Name[1] := Char(Ord('0') + Number);
+  State.Name[2] := ' ';
+  State.Name[3] := '(';
+  Position := 4;
+  while (Kind^ <> #0) and (Position < IdleStateNameCapacity - 2) do
+  begin
+    State.Name[Position] := Kind^;
+    Inc(Kind);
+    Inc(Position);
+  end;
+  State.Name[Position] := ')';
 end;
 
+{ MONITOR/MWAIT may be used at all: told, with interrupts as break
+  events, and not under a hypervisor (unless idle=mwait). Which states
+  the clock allows is decided per state. }
 function DecideMonitorWait: Boolean;
 var
   Registers: TCpuidResult;
@@ -177,8 +216,6 @@ begin
     Exit;
   if (Registers.Ecx and (MonitorWaitExtensionsBit or MonitorWaitInterruptBreakBit)) <>
      (MonitorWaitExtensionsBit or MonitorWaitInterruptBreakBit) then
-    Exit;
-  if not HalClockRunsInDeepIdle then
     Exit;
   Result := True;
 end;
@@ -226,54 +263,35 @@ begin
     Result := Result or CapabilityC1FixedHardware or CapabilityC2C3FixedHardware;
 end;
 
-{ The model's own states (Kernel.Arch.IntelIdleTables) after state 0,
-  those whose C-state CPUID leaf 5 lists sub-states for (SubStates, its
-  EDX) and maxcstate= allows. False without a table for this model. }
-function AddModelTableStates(var States: array of TIdleState; var Count: Integer;
-  SubStates: LongWord; Limit: QWord): Boolean;
-var
-  Entries: PIntelIdleEntry;
-  EntryCount: Integer;
-  Index: Integer;
-  Entry: PIntelIdleEntry;
-  CState: LongWord;
-  HasLimit: Boolean;
-  ExitMicroseconds: QWord;
-  ResidencyMicroseconds: QWord;
+{ What the selection needs to know of this processor, besides the
+  model's MSRs. }
+procedure GatherFacts(SubStates: LongWord);
 begin
-  Result := FindIntelIdleTable(Entries, EntryCount);
-  if not Result then
-    Exit;
-  ModelTableUsed := True;
-  HasLimit := GetKernelOptionNumber('maxcstate', Limit);
-  for Index := 0 to EntryCount - 1 do
-  begin
-    Entry := Entries + Index;
-    CState := ((Entry^.Hint shr 4) and $F) + 1;
-    if ((SubStates shr (CState * 4)) and $F) = 0 then
-      Continue;
-    if HasLimit and (Entry^.Number > Limit) then
-      Continue;
-    if Count > High(States) then
-      Break;
-    ZeroMemory(@States[Count], SizeOf(TIdleState));
-    CopyText(@States[Count].Name[0], Entry^.Name, IdleStateNameCapacity);
-    States[Count].Method := IdleMethodMonitorWait;
-    States[Count].Parameter := Entry^.Hint;
-    States[Count].Flags := TimerFlags;
-    IntelIdleEntryLatency(Entry^, ExitMicroseconds, ResidencyMicroseconds);
-    States[Count].ExitLatencyNanoseconds := ExitMicroseconds * NanosecondsPerMicrosecond;
-    States[Count].TargetResidencyNanoseconds := ResidencyMicroseconds * NanosecondsPerMicrosecond;
-    Inc(Count);
-  end;
+  ZeroMemory(@IntelFacts, SizeOf(IntelFacts));
+  IntelFacts.SubStates := SubStates;
+  IntelFacts.LimitSet := GetKernelOptionNumber('maxcstate', IntelFacts.Limit);
+  IntelFacts.ClockRunsInDeepIdle := HalClockRunsInDeepIdle;
+  IntelFacts.TimerKeepsRunning := TimerKeepsRunning;
+  IntelFacts.PackageCount := 1;
+  ReadIntelIdleModelFacts(IntelModel^, IntelFacts);
+end;
+
+function ModelHasTable: Boolean;
+begin
+  Result := (IntelModel <> nil) and (IntelModel^.Processor^.Entries <> nil);
+end;
+
+procedure ArchPrepareIdleOnThisProcessor;
+begin
+  if ProcessorSettingsActive then
+    ApplyIntelIdleProcessorSettings(IntelModel^.Processor^);
 end;
 
 function ArchDiscoverIdleStates(var States: array of TIdleState): Integer;
 var
   Registers: TCpuidResult;
-  Number: LongWord;
-  SubStates: LongWord;
   Limit: QWord;
+  NoHints: TIntelIdleFirmwareHints;
 begin
   ZeroMemory(@States[0], SizeOf(TIdleState));
   CopyText(@States[0].Name[0], 'C1 (HLT)', IdleStateNameCapacity);
@@ -289,26 +307,22 @@ begin
   if not MonitorWaitUsable then
     Exit;
 
-  ExecuteCpuid(CpuidMonitorWait, 0, Registers);
-  if AddModelTableStates(States, Result, Registers.Edx, Limit) then
+  IntelModel := FindThisIntelIdleModel;
+  if IntelModel = nil then
+    { HLT until the firmware's _CST, if any. }
     Exit;
-  Number := 2;
-  while (Number <= DeepestAllowed) and (Result <= High(States)) do
-  begin
-    SubStates := (Registers.Edx shr (Number * 4)) and $F;
-    if SubStates > 0 then
-    begin
-      ZeroMemory(@States[Result], SizeOf(TIdleState));
-      NameState(States[Result], Number);
-      States[Result].Method := IdleMethodMonitorWait;
-      States[Result].Parameter := (Number - 1) shl 4;
-      States[Result].Flags := TimerFlags;
-      States[Result].ExitLatencyNanoseconds := QWord(TypicalExitLatency[Number]) * NanosecondsPerMicrosecond;
-      States[Result].TargetResidencyNanoseconds := States[Result].ExitLatencyNanoseconds * ResidencyFactor;
-      Inc(Result);
-    end;
-    Inc(Number);
-  end;
+  ExecuteCpuid(CpuidMonitorWait, 0, Registers);
+  GatherFacts(Registers.Edx);
+  ApplyIntelIdleStartSettings(IntelModel^);
+  if not ModelHasTable then
+    Exit;
+  { Until _CST is read (and for good where the model does not check
+    against it, or the firmware has none): the whole table, as
+    intel_idle without ACPI C-state information. }
+  ZeroMemory(@NoHints, SizeOf(NoHints));
+  Result := Result + SelectIntelIdleStates(IntelModel^, IntelFacts, NoHints, States[1..High(States)]);
+  ProcessorSettingsActive := True;
+  ArchPrepareIdleOnThisProcessor;
 end;
 
 procedure ArchEnterIdleState(constref State: TIdleState; ProcessorIndex: LongWord);
@@ -333,8 +347,7 @@ begin
   Result := PortStatesUsable and (CStateType >= 2) and (CStateType <= DeepestAllowed) and (Port <= $FFFF);
   if not Result then
     Exit;
-  CopyText(@State.Name[0], 'Cn (port)', IdleStateNameCapacity);
-  State.Name[1] := Char(Ord('0') + CStateType);
+  NameFirmwareState(State, CStateType, 'port');
   State.Method := IdleMethodPortRead;
   State.Parameter := Port;
   State.Flags := TimerFlags;
@@ -342,36 +355,71 @@ begin
   State.TargetResidencyNanoseconds := State.ExitLatencyNanoseconds * ResidencyFactor;
 end;
 
-function ArchIdleStateFromFirmware(CStateType, Entry, Parameter, LatencyMicroseconds: LongWord;
-  out State: TIdleState): Boolean;
+{ One firmware state as one of ours (C2 and deeper: C1 is HLT); False
+  if it may not be used. A state of C-state type 2 or deeper stops a
+  counter that is not invariant (Linux marks it unstable), so they need
+  the clock to keep running. }
+function StateFromFirmware(constref Listed: TFirmwareIdleEntry; out State: TIdleState): Boolean;
 const
-  EntryPortRead = 1;
+  TlbFlushingType = 3;
 var
   Number: LongWord;
-  Hint: LongWord;
 begin
   ZeroMemory(@State, SizeOf(State));
-  if ModelTableUsed then
-    Exit(False);
-  if Entry = EntryPortRead then
-    Exit(PortStateFromFirmware(CStateType, Parameter, LatencyMicroseconds, State));
-  Hint := Parameter;
-  Number := ((Hint shr 4) and $F) + 1;
-  Result := MonitorWaitUsable and (CStateType >= 2) and (Number >= 2) and (Number <= DeepestAllowed);
+  if Listed.Entry = FirmwareIdleEntryPortRead then
+    Exit(PortStateFromFirmware(Listed.CStateType, Listed.Parameter, Listed.LatencyMicroseconds, State));
+  Number := ((Listed.Parameter shr 4) and $F) + 1;
+  Result := MonitorWaitUsable and HalClockRunsInDeepIdle and (Listed.CStateType >= 2) and (Number >= 2) and
+    (Number <= DeepestAllowed);
   if not Result then
     Exit;
-  NameState(State, Number);
-  State.Name[4] := 'A';
-  State.Name[5] := 'C';
-  State.Name[6] := 'P';
-  State.Name[7] := 'I';
-  State.Name[8] := ')';
-  State.Name[9] := #0;
+  NameFirmwareState(State, Number, 'ACPI');
   State.Method := IdleMethodMonitorWait;
-  State.Parameter := Hint;
+  State.Parameter := Listed.Parameter;
   State.Flags := TimerFlags;
-  State.ExitLatencyNanoseconds := QWord(LatencyMicroseconds) * NanosecondsPerMicrosecond;
+  if Listed.CStateType >= TlbFlushingType then
+    State.Flags := State.Flags or IdleStateFlushesTlb;
+  State.ExitLatencyNanoseconds := QWord(Listed.LatencyMicroseconds) * NanosecondsPerMicrosecond;
   State.TargetResidencyNanoseconds := State.ExitLatencyNanoseconds * ResidencyFactor;
+end;
+
+function ArchIdleStatesFromFirmware(constref Listed: array of TFirmwareIdleEntry; ListedCount: Integer;
+  var States: array of TIdleState; out Count: Integer; out PrepareProcessorsAgain: Boolean): Boolean;
+var
+  Hints: TIntelIdleFirmwareHints;
+  Index: Integer;
+begin
+  Count := 0;
+  PrepareProcessorsAgain := False;
+  if ModelHasTable then
+  begin
+    { The table stays; _CST only leaves states out, for the models that
+      check against it. }
+    if (IntelModel^.Processor^.Attributes and IntelIdleChecksFirmware) = 0 then
+      Exit(False);
+    { Ivy Town's table follows the packages, all known by now. }
+    ReadIntelIdleModelFacts(IntelModel^, IntelFacts);
+    CollectFirmwareHints(Listed, ListedCount, IntelFacts, Hints);
+    Count := SelectIntelIdleStates(IntelModel^, IntelFacts, Hints, States);
+    Exit(True);
+  end;
+  { A listed model without a table (Tremont): intel_idle takes _CST
+    where every state in it is entered with MWAIT, and makes the
+    model's settings then. }
+  if (IntelModel <> nil) and not ProcessorSettingsActive and
+     FirmwareStatesAllMonitorWait(Listed, ListedCount, IntelFacts) then
+  begin
+    ProcessorSettingsActive := True;
+    PrepareProcessorsAgain := True;
+  end;
+  for Index := 0 to ListedCount - 1 do
+  begin
+    if (Index > High(Listed)) or (Count > High(States)) then
+      Break;
+    if StateFromFirmware(Listed[Index], States[Count]) then
+      Inc(Count);
+  end;
+  Result := Count > 0;
 end;
 
 end.

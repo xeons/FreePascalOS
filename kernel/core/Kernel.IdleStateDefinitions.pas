@@ -47,8 +47,26 @@ const
   { The processor loses its registers (PSCI power-down): it comes back
     through an entry point and its saved state. }
   IdleStateLosesContext = $02;
+  { Entering it flushes the processor's TLB (told, as Linux's
+    CPUIDLE_FLAG_TLB_FLUSHED; nothing acts on it yet). }
+  IdleStateFlushesTlb = $04;
+
+  { TFirmwareIdleEntry.Entry. }
+  FirmwareIdleEntryMonitorWait = 0;
+  FirmwareIdleEntryPortRead = 1;
 
 type
+  { A state the firmware lists (ACPI _CST), as the architecture's code
+    takes it: its C-state type (1-3), how it is entered
+    (FirmwareIdleEntry*) with the MWAIT hint or port, and its worst exit
+    latency. }
+  TFirmwareIdleEntry = record
+    CStateType: LongWord;
+    Entry: LongWord;
+    Parameter: LongWord;
+    LatencyMicroseconds: LongWord;
+  end;
+
   TIdleState = record
     Name: array[0..IdleStateNameCapacity - 1] of Char;
     Method: LongWord;

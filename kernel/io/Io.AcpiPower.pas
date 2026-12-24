@@ -109,6 +109,8 @@ uses
   Power.ThermalZones,
   Power.AcpiSupplies,
   Power.PerformanceStates,
+  Power.EveryProcessor,
+  Kernel.Arch.Cpu,
   Debug.Output;
 
 const
@@ -391,34 +393,57 @@ begin
   end;
 end;
 
-function EntryParameter(constref State: TAcpiIdleState): LongWord;
+function FirmwareEntryOf(constref State: TAcpiIdleState): TFirmwareIdleEntry;
 begin
+  Result.CStateType := State.CStateType;
+  Result.LatencyMicroseconds := State.LatencyMicroseconds;
   if State.Entry = AcpiIdleEntryPortRead then
-    Result := State.Port
+  begin
+    Result.Entry := FirmwareIdleEntryPortRead;
+    Result.Parameter := State.Port;
+  end
   else
-    Result := State.MonitorWaitHint;
+  begin
+    Result.Entry := FirmwareIdleEntryMonitorWait;
+    Result.Parameter := State.MonitorWaitHint;
+  end;
+end;
+
+procedure PrepareIdleOnProcessor(Context: Pointer);
+var
+  InterruptsWereEnabled: Boolean;
+begin
+  InterruptsWereEnabled := SaveAndDisableInterrupts;
+  PrepareIdleOnThisProcessor;
+  RestoreInterrupts(InterruptsWereEnabled);
 end;
 
 procedure TakeFirmwareIdleStates;
 var
   Listed: array[0..MaximumAcpiIdleStates - 1] of TAcpiIdleState;
+  Entries: array[0..MaximumAcpiIdleStates - 1] of TFirmwareIdleEntry;
   States: array[0..MaximumAcpiIdleStates - 1] of TIdleState;
   Count: Integer;
   Index: Integer;
+  PrepareProcessorsAgain: Boolean;
 begin
   LockAmlInterpreter;
   Count := ReadAcpiIdleStates(Listed);
   UnlockAmlInterpreter;
-  FirmwareIdleStateTotal := 0;
   for Index := 0 to Count - 1 do
-    if ArchIdleStateFromFirmware(Listed[Index].CStateType, Listed[Index].Entry, EntryParameter(Listed[Index]),
-       Listed[Index].LatencyMicroseconds, States[FirmwareIdleStateTotal]) then
-      Inc(FirmwareIdleStateTotal);
-  if FirmwareIdleStateTotal > 0 then
+    Entries[Index] := FirmwareEntryOf(Listed[Index]);
+  if not ArchIdleStatesFromFirmware(Entries, Count, States, FirmwareIdleStateTotal, PrepareProcessorsAgain) then
+    FirmwareIdleStateTotal := 0
+  else
   begin
     SetFirmwareIdleStates(States, FirmwareIdleStateTotal);
     WriteIdleStates;
   end;
+  { The model's settings that came with the firmware's states, on the
+    processors running already (those starting later make them as they
+    start). }
+  if PrepareProcessorsAgain then
+    RunOnEveryProcessor(@PrepareIdleOnProcessor, nil);
 end;
 
 procedure ReadBatteries;

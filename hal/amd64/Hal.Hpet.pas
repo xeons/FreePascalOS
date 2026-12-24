@@ -128,6 +128,7 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Options,
   Debug.Output,
+  Hal.PortIo,
   Hal.HpetMath;
 
 const
@@ -256,6 +257,63 @@ begin
   DebugEndMessage;
 end;
 
+{ Bay Trail's HPET is not reliable: Linux's early quirks
+  (force_disable_hpet, arch/x86/kernel/early-quirks.c) leave it off
+  wherever the host bridge is 8086:0F00, and hpet=force does not bring
+  it back. The PCI functions (Io.Pci, ECAM) are not found yet when the
+  HPET starts, so the host bridge (00:00.0) is read through
+  configuration mechanism 1 (ports CF8h/CFCh), as Linux's early quirks
+  read it - and only on a Silvermont processor of model 37h (Bay
+  Trail), the only one with that host bridge, so no other machine's
+  ports are touched this early. }
+function IsBayTrailHostBridge: Boolean;
+const
+  { "GenuineIntel" }
+  IntelEbx = $756E6547;
+  IntelEdx = $49656E69;
+  IntelEcx = $6C65746E;
+  SilvermontModel = $37;
+  ConfigurationAddressPort = $CF8;
+  ConfigurationDataPort = $CFC;
+  { Enable bit; bus 0, device 0, function 0; the register's offset. }
+  HostBridgeIdentifiers = $80000000;
+  HostBridgeClass = $80000008;
+  IntelVendor = $8086;
+  BayTrailHostBridge = $0F00;
+  { Base class 06h, subclass 00h. }
+  HostBridgeClassCode = $0600;
+var
+  Registers: TCpuidResult;
+  Family: LongWord;
+  Model: LongWord;
+  Identifiers: LongWord;
+  ClassWord: LongWord;
+begin
+  Result := False;
+  ExecuteCpuid(0, 0, Registers);
+  if (Registers.Ebx <> IntelEbx) or (Registers.Edx <> IntelEdx) or (Registers.Ecx <> IntelEcx) then
+    Exit;
+  ExecuteCpuid(1, 0, Registers);
+  Family := (Registers.Eax shr 8) and $F;
+  Model := ((Registers.Eax shr 4) and $F) or (((Registers.Eax shr 16) and $F) shl 4);
+  if (Family <> 6) or (Model <> SilvermontModel) then
+    Exit;
+  WritePortLongWord(ConfigurationAddressPort, HostBridgeIdentifiers);
+  Identifiers := ReadPortLongWord(ConfigurationDataPort);
+  WritePortLongWord(ConfigurationAddressPort, HostBridgeClass);
+  ClassWord := ReadPortLongWord(ConfigurationDataPort) shr 16;
+  Result := ((Identifiers and $FFFF) = IntelVendor) and ((Identifiers shr 16) = BayTrailHostBridge) and
+    (ClassWord = HostBridgeClassCode);
+end;
+
+procedure ReportBayTrail;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('hpet');
+  DebugWriteLine('not reliable on Bay Trail (host bridge 8086:0F00): not used');
+  DebugEndMessage;
+end;
+
 function ReadRawCounter: QWord;
 var
   High: LongWord;
@@ -313,6 +371,11 @@ begin
   Present := False;
   if OptionTurnsHpetOff then
     Exit;
+  if IsBayTrailHostBridge then
+  begin
+    ReportBayTrail;
+    Exit;
+  end;
   if HpetStopsInPackageC10 then
   begin
     ReportPackageC10(OptionForcesHpet);
