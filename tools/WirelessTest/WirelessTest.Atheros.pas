@@ -45,7 +45,8 @@ uses
   AtherosWireless.WmiPeerCommands,
   AtherosWireless.Capabilities,
   AtherosWireless.ReceiveDescriptors,
-  WirelessTest.AtherosRules;
+  WirelessTest.AtherosRules,
+  WirelessTest.AtherosLayouts;
 
 function LoadFile(const Path: string; out Data: TBytes): Boolean;
 var
@@ -256,6 +257,7 @@ begin
   TestWmmDefaults;
   TestModesAndHeaders;
   TestAtherosRules;
+  TestAtherosLayouts;
 end;
 
 end.

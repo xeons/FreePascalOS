@@ -80,6 +80,7 @@ uses
   AtherosWireless.Commands;
 
 const
+  ErrorNoSpace = -28;
   CcmpHeaderBytes = 8;
   CcmpMicBytes = 8;
   ManagementHeaderBytes = 24;
@@ -124,9 +125,13 @@ begin
     ReportNumber(Device, 'failed to transmit management frame via WMI: ', ErrorNotSupported);
     Exit;
   end;
-  Slot := ClaimTransmitSlot(Device, Buffer, BusAddress);
+  Slot := ClaimManagementSlot(Device, Buffer, BusAddress);
   if Slot < 0 then
+  begin
+    { idr_alloc's -ENOSPC past mgmt_max_num_pending_tx. }
+    ReportNumber(Device, 'failed to transmit management frame by ref via WMI: ', ErrorNoSpace);
     Exit;
+  end;
   Move(Frame^, Buffer^, Length);
   if ((Frame[1] and FrameControlProtected) <> 0) and ((Frame[0] and FrameSubtypeMask) in
     [FrameAction, FrameDeauthentication, FrameDisassociation]) then
@@ -147,14 +152,20 @@ begin
   Result := True;
 end;
 
-{ ath10k_mac_tx_h_get_txpath, then the path. }
+{ ath10k_mac_tx_h_get_txpath, then the path: WMI, HTT 3.x's TX_FRM in
+  management mode, or older HTT's MGMT_TX. A frame without the
+  protected bit goes with NO_ENCRYPT (ath10k_tx_h_use_hwcrypto false:
+  ATH10K_SKB_F_NO_HWCRYPT). }
 function SendManagement(Device: PAtherosDevice; Frame: PByte; Length: Integer; Tail: Integer): Boolean;
 begin
   if ManagementOverWmi(HasFeature(Device^.Firmware, FeatureHasWmiManagementTransmit),
     HasService(Device, ServiceManagementTransmitWmi)) then
     Result := TransmitManagementOverWmi(Device, Frame, Length)
+  else if Device^.HttMajor >= 3 then
+    Result := HttTransmitFrame(Device, Frame, Length, TransmitModeManagement,
+      (Frame[1] and FrameControlProtected) = 0, TidManagement, Tail)
   else
-    Result := HttTransmitFrame(Device, Frame, Length, TransmitModeManagement, False, TidManagement, Tail);
+    Result := HttTransmitManagement(Device, Frame, Length, Tail);
 end;
 
 function AtherosTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
@@ -210,10 +221,12 @@ begin
     Exit;
   if Device^.TransmitPaused <> 0 then
     Exit;
-  NoEncrypt := (Flags and TransmitNoEncryption) <> 0;
   Move(Frame^, Copy[0], Length);
-  if Device^.PairwiseKey and not NoEncrypt then
+  if Device^.PairwiseKey and ((Flags and TransmitNoEncryption) = 0) then
     Copy[1] := Copy[1] or FrameControlProtected;
+  { ath10k_mac_tx_h_fill_cb: a frame that is not protected goes with
+    NO_ENCRYPT. }
+  NoEncrypt := (Copy[1] and FrameControlProtected) = 0;
   Tid := TidNonQosMulticast;
   if ((Copy[0] and TypeMask) = TypeData) and ((Copy[0] and QosDataSubtype) <> 0) then
   begin
@@ -328,6 +341,11 @@ begin
   Result := Status = 0;
 end;
 
+{ What mac80211 does before the access point's peer goes: the station's
+  pairwise key DISABLE_KEY (ieee80211_free_sta_keys, then
+  IEEE80211_STA_NOTEXIST). The group keys go after the peer
+  (wpa_supplicant's del_key), when ath10k_set_key finds no peer and
+  sends nothing; the peer's deletion takes them from the firmware. }
 procedure AtherosRemoveKeys(Context: Pointer);
 var
   Device: PAtherosDevice;
@@ -339,11 +357,11 @@ begin
     if Device^.KeyInstalled[Slot] then
     begin
       Device^.KeyInstalled[Slot] := False;
-      if Device^.BssPeer then
+      if Device^.BssPeer and (Device^.Keys[Slot].Kind = KeyKindPairwise) then
       begin
         Status := SendKey(Device, Device^.Keys[Slot], True);
         if Status <> 0 then
-          ReportNumber(Device, 'failed to remove key for vdev: ', Status);
+          ReportNumber(Device, 'failed to install key for vdev: ', Status);
       end;
     end;
   Device^.PairwiseKey := False;

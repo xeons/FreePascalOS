@@ -164,6 +164,25 @@ const
   TagPeerKickoutMinimum = 8;
   TagRoamMinimum = 12;
   TagTransmitPauseMinimum = 20;
+  { The rest of wmi_tlv_policies: tags the station does not read, whose
+    short TLVs still fail the event. }
+  TagWowEventInfo = $31;
+  TagHostSwbaEvent = $43;
+  TagTimInfo = $44;
+  TagP2pNoaInfo = $45;
+  TagOffloadBeaconStatus = $DE;
+  TagP2pNoaEvent = $DF;
+  TagDiagnosticDataEvent = $104;
+  { wmi_tlv_wow_event_info, wmi_host_swba_event, wmi_tim_info (4-word
+    bitmap), wmi_p2p_noa_info (4 descriptors), wmi_tlv_bcn_tx_status_ev,
+    wmi_tlv_p2p_noa_ev, wmi_tlv_diag_data_ev. }
+  TagWowEventInfoMinimum = 16;
+  TagHostSwbaMinimum = 4;
+  TagTimInfoMinimum = 32;
+  TagP2pNoaInfoMinimum = 68;
+  TagOffloadBeaconStatusMinimum = 8;
+  TagP2pNoaEventMinimum = 4;
+  TagDiagnosticDataMinimum = 4;
   { WMI_SPECTRAL_NOISE_FLOOR_REF_DEFAULT. }
   SpectralNoiseFloorReference = -96;
 
@@ -192,6 +211,13 @@ begin
     TagReady: Result := TagReadyMinimum;
     TagRoamEvent: Result := TagRoamMinimum;
     TagTransmitPauseEvent: Result := TagTransmitPauseMinimum;
+    TagWowEventInfo: Result := TagWowEventInfoMinimum;
+    TagHostSwbaEvent: Result := TagHostSwbaMinimum;
+    TagTimInfo: Result := TagTimInfoMinimum;
+    TagP2pNoaInfo: Result := TagP2pNoaInfoMinimum;
+    TagOffloadBeaconStatus: Result := TagOffloadBeaconStatusMinimum;
+    TagP2pNoaEvent: Result := TagP2pNoaEventMinimum;
+    TagDiagnosticDataEvent: Result := TagDiagnosticDataMinimum;
   else
     Result := 0;
   end;
