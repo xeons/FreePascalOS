@@ -23,7 +23,7 @@ design.
   `drm-usage-stats.rst`.
 - **Today:** the graphics framework with KMS (atomic), buffer
   objects, sync objects, a scheduler, sharing
-  (`kernel/drivers/graphics/Graphics.*`), the Intel Gen12 driver, the
+  (`kernel/graphics/Graphics.*`), the Intel Gen12 driver, the
   AMD driver in bring-up, virtio-gpu, the Bochs display
   (docs/architecture/display.md, docs/Graphics.md,
   docs/architecture/intel-graphics.md,

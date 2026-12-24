@@ -14,7 +14,7 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
-"""Writes kernel/drivers/devices/Drivers.CeaModeTable.inc from a Linux tree.
+"""Writes kernel/graphics/Drivers.CeaModeTable.inc from a Linux tree.
 
 The CTA-861 video formats (edid_cea_modes_1, edid_cea_modes_193) and the
 HDMI 1.4b 4K formats (edid_4k_modes) are read from Linux's

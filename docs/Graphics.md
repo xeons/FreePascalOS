@@ -39,7 +39,7 @@ user mode (libdrm, Mesa); tests; the order of work; and what is done.
 | `shared/Abi.Graphics.pas` | The unit that includes the four |
 | `shared/Abi.SystemCalls.inc` | `CallControlHandleWithData` (the ioctl path with a record), `ControlDisplayGetGraphicsOutput` |
 | `kernel/io/Io.Requester.pas` | A dispatch routine's access to its caller's memory and handles |
-| `kernel/drivers/graphics/Graphics.*` | The framework |
+| `kernel/graphics/Graphics.*` | The framework |
 | `kernel/drivers/virtio/Drivers.VirtioGpu*` | The virtio-gpu driver |
 | `kernel/drivers/graphics/intel/Drivers.Intel*` | The Intel driver (Iris Xe, Gen12; docs/architecture/intel-graphics.md) |
 | `shared/Abi.GraphicsIntel.inc` | The i915 ioctls (Linux's `i915_drm.h` subset), C header `<freepascalos/drm/i915_drm.h>` |
