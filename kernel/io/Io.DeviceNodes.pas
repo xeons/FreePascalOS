@@ -88,6 +88,11 @@ const
     still in DriverContext and starts the device from it; without the
     flag a restart removes the driver's state first. }
   DriverFlagRestartsInPlace = $10;
+  { The device still scans the firmware's framebuffer out after its
+    stop (Intel's display: the stop puts the planes back on it so the
+    console shows): the stop's fence leaves bus mastering and the IOMMU
+    alone, since the display engine reads memory through them. }
+  DriverFlagScansOutAfterStop = $20;
 
   { TDeviceNode.Flags past the ABI's (DeviceNodeFlag*, never shown): a
     function sub-node whose parent's driver stopped (Io.SubFunctions):
