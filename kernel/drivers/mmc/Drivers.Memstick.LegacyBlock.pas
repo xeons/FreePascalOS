@@ -62,6 +62,9 @@ function MsbCapacitySectors(Msb: PMsbCard): QWord;
 function MsbTransfer(Msb: PMsbCard; IsWrite: Boolean; Offset, Length: QWord; Buffer: PByte): Integer;
 { The flush timer's work, when it is due (or Force). }
 function MsbFlushIfDue(Msb: PMsbCard; Force: Boolean): Integer;
+{ msb_start after memstick_check kept the stick: the register window
+  dropped and the cache written back. }
+procedure MsbStart(Msb: PMsbCard);
 { msb_ftl_initialize, msb_ftl_scan, msb_cache_flush, msb_update_block
   and msb_get_free_block (the test's). }
 function MsbFtlInitialize(Msb: PMsbCard): Integer;
@@ -192,8 +195,13 @@ begin
     Exit(ErrorInvalid);
   end;
   Msb^.LogicalBlockCount := MsLogicalBlockCount(Msb^.ZoneCount);
-  if Msb^.LogicalBlockCount < 0 then
+  { Under one zone the count is -2: Linux's kmalloc_array of it fails
+    (-ENOMEM) and the stick is not taken. }
+  if Msb^.LogicalBlockCount <= 0 then
+  begin
     Msb^.LogicalBlockCount := 0;
+    Exit(MsbErrorNoMemory);
+  end;
   ZeroMemory(@Msb^.UsedBlocks[0], SizeOf(Msb^.UsedBlocks));
   ZeroMemory(@Msb^.ErasedBlocks[0], SizeOf(Msb^.ErasedBlocks));
   for Index := 0 to MsMaximumZones - 1 do
@@ -368,6 +376,8 @@ procedure MsbCacheDiscard(Msb: PMsbCard);
 begin
   if Msb^.CacheBlockLba = MsBlockInvalid then
     Exit;
+  { timer_delete_sync. }
+  Msb^.CacheFlushArmed := False;
   Msb^.CacheBlockLba := MsBlockInvalid;
   Msb^.ValidCachePages := 0;
 end;
@@ -430,6 +440,7 @@ begin
   begin
     Msb^.CacheBlockLba := Lba;
     Msb^.CacheFlushDue := Msb^.Clock() + MsCacheFlushMilliseconds;
+    Msb^.CacheFlushArmed := True;
   end;
   CopyMemory(@Msb^.Cache[Page * Msb^.PageSize], Data, Msb^.PageSize);
   Msb^.ValidCachePages := Msb^.ValidCachePages or (QWord(1) shl Page);
@@ -457,8 +468,23 @@ begin
   Result := MemstickErrorNone;
   if Msb^.CacheBlockLba = MsBlockInvalid then
     Exit;
-  if Force or (Msb^.Clock() >= Msb^.CacheFlushDue) then
-    Result := MsbCacheFlush(Msb);
+  if not Force then
+  begin
+    { The timer fires once (msb_cache_flush_timer): a flush that fails
+      leaves the cache for the next block, the next start or a flush
+      request, as Linux does. }
+    if not Msb^.CacheFlushArmed or (Msb^.Clock() < Msb^.CacheFlushDue) then
+      Exit;
+    Msb^.CacheFlushArmed := False;
+  end;
+  Result := MsbCacheFlush(Msb);
+end;
+
+procedure MsbStart(Msb: PMsbCard);
+begin
+  MsbInvalidateWindow(Msb);
+  { "Kick cache flush anyway, its harmless". }
+  MsbFlushIfDue(Msb, True);
 end;
 
 function MsbCapacitySectors(Msb: PMsbCard): QWord;

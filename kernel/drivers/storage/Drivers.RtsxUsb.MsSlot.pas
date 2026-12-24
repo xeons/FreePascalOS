@@ -62,7 +62,8 @@ procedure StartMsSlot(Slot: PRtsxMsSlot; Announce: Boolean);
 procedure WatchMsSlot(Slot: PRtsxMsSlot);
 { After waking: the stick's disk goes, the slot is checked again. }
 procedure RestartMsSlot(Slot: PRtsxMsSlot);
-{ The driver stops: the disk fails from now, the slot powered off. }
+{ The driver stops: a legacy stick's cache written back, the disk
+  fails from now, the slot powered off. }
 procedure StopMsSlot(Slot: PRtsxMsSlot);
 { The disks freed (FreeRtsxUsb), or handed to the kernel (Unplugged). }
 procedure FreeMsSlot(Slot: PRtsxMsSlot; Unplugged: Boolean);
@@ -237,6 +238,10 @@ end;
 
 procedure StopMsSlot(Slot: PRtsxMsSlot);
 begin
+  { A legacy stick still in has its write cache written back first
+    (the watcher has ended, the chip still answers). }
+  if StickIsPresent(Slot) then
+    MemstickDiskWriteBack(Slot^.Disk);
   MemstickDiskIsGone(Slot^.Disk);
   { memstick_remove_host: the power off. }
   MemstickPowerOffSlot(@Slot^.Ms^.Memstick);

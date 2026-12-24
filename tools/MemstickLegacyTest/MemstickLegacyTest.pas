@@ -148,6 +148,7 @@ begin
   TestCache;
   TestFailures;
   TestReadOnly;
+  TestTimerAndStart;
   TestPowerCuts;
   if Failures = 0 then
     WriteLn('MEMSTICK LEGACY TEST PASSED (', Checks, ' checks)')

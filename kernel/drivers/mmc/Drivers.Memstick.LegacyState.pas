@@ -95,8 +95,10 @@ type
     Cache: array[0..MsbMostBlockBytes - 1] of Byte;
     ValidCachePages: QWord;
     CacheBlockLba: LongInt;
+    { cache_flush_timer: armed when the cache gets its block (mod_timer),
+      disarmed when it fires or the cache is discarded; it fires once. }
     CacheFlushDue: QWord;
-    NeedFlushCache: Boolean;
+    CacheFlushArmed: Boolean;
     BlockBuffer: array[0..MsbMostBlockBytes - 1] of Byte;
     { msb_ftl_scan's overwrite flags. }
     ScanOverwriteFlags: array[0..MsbMostBlocks - 1] of Byte;

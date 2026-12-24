@@ -226,3 +226,48 @@ begin
   Stick.Registers[7] := MemstickClassReadOnly;
   Check((NewCard = MemstickErrorNone) and not Msb^.ReadOnly, 'RO class: writable (Linux checks ROM only)');
 end;
+
+{ The second review's fixes: the flush timer fires once, msb_start
+  writes the cache back, and a stick of under one zone is not taken. }
+procedure TestTimerAndStart;
+var
+  Pba: Word;
+begin
+  FreshStick;
+  PlaceBlock(10, 5, $A5, $F8, $FF);
+  Check(NewCard = MemstickErrorNone, 'timer: init');
+  FillChar(Buffer, 512, $5A);
+  MsbTransfer(Msb, True, LbaOffset(5, 3), 512, @Buffer[0]);
+  Check(Msb^.CacheFlushArmed and (Msb^.CacheFlushDue = 2000), 'timer armed with the cache');
+  { The flush the timer runs fails (no CED): the cache stays, the timer
+    does not run again. }
+  Now := 2000;
+  Stick.Hang := True;
+  ClockStep := 100;
+  Check(MsbFlushIfDue(Msb, False) <> MemstickErrorNone, 'a due flush that fails');
+  Stick.Hang := False;
+  ClockStep := 0;
+  Check((Msb^.CacheBlockLba = 5) and not Msb^.CacheFlushArmed, 'cache kept, timer spent');
+  Now := Now + 5000;
+  Check((MsbFlushIfDue(Msb, False) = MemstickErrorNone) and (Msb^.CacheBlockLba = 5),
+    'no second flush from the spent timer');
+  Check(Msb^.LogicalToPhysical[5] = 10, 'flash untouched since');
+  { memstick_check kept the stick: msb_start drops the window and
+    writes the cache back. }
+  MsbStart(Msb);
+  Pba := Msb^.LogicalToPhysical[5];
+  Check((Msb^.CacheBlockLba = MsBlockInvalid) and (Pba <> 10), 'start: cache written back');
+  Check(PageFilled(Pba, 3, $5A) and PageFilled(Pba, 4, $A5), 'start: merged block');
+  { A discarded cache disarms the timer. }
+  MsbTransfer(Msb, True, LbaOffset(6, 0), 512, @Buffer[0]);
+  MsbTransfer(Msb, True, LbaOffset(6, 0), 16384, @Buffer[0]);
+  Check((Msb^.CacheBlockLba = MsBlockInvalid) and not Msb^.CacheFlushArmed, 'discard disarms the timer');
+  { Fewer than 512 blocks: zone_count 0, logical_block_count -2. }
+  FreshStick;
+  Stick.Flash[0][0].Data[MsBootAttributesOffset + 4] := Byte(500 shr 8);
+  Stick.Flash[0][0].Data[MsBootAttributesOffset + 5] := 500 and $FF;
+  Stick.Flash[1][0].Data[MsBootAttributesOffset + 4] := Byte(500 shr 8);
+  Stick.Flash[1][0].Data[MsBootAttributesOffset + 5] := 500 and $FF;
+  Check(NewCard = MsbErrorNoMemory, 'under one zone: not taken (ENOMEM)');
+  Check(Msb^.LogicalBlockCount = 0, 'no logical blocks');
+end;

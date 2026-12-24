@@ -34,9 +34,11 @@
     register counts pages in 16 bits), legacy through ms_block's write
     cache, with the host's lock; a card gone fails what comes after.
     The legacy cache is written back when its time is due (checked
-    before each request and by the slot's watcher, MemstickDiskService)
-    and on a flush request (Linux declares no write cache, so it never
-    gets one).
+    before each request and by the slot's watcher, MemstickDiskService),
+    when the check keeps the stick (msb_start), on a flush request
+    (Linux declares no write cache, so it never gets one) and when the
+    driver stops with the stick in (MemstickDiskWriteBack; Linux's
+    msb_stop only stops the timer, and what was cached is lost).
 }
 unit Drivers.Memstick.Disk;
 
@@ -88,6 +90,8 @@ procedure MemstickDiskIsGone(Disk: PMemstickDisk);
 procedure FreeMemstickDisk(Disk: PMemstickDisk);
 { The flush timer's work for a legacy stick's cache (the watcher's). }
 procedure MemstickDiskService(Disk: PMemstickDisk);
+{ A legacy stick's cache written back now (the driver stops). }
+procedure MemstickDiskWriteBack(Disk: PMemstickDisk);
 { Its size in 512-byte sectors and whether it is write protected. }
 function MemstickDiskSectors(Disk: PMemstickDisk): QWord;
 function MemstickDiskReadOnly(Disk: PMemstickDisk): Boolean;
@@ -421,6 +425,9 @@ begin
   Check := MemstickCheck(Host, KnownCard, (Known <> nil) and Known^.Active, Found);
   if Check = MemstickCheckSameCard then
   begin
+    { card->start: ms_block's msb_start. }
+    if Known^.Legacy <> nil then
+      MsbStart(Known^.Legacy);
     ReleaseMutex(Host^.Lock);
     Exit;
   end;
@@ -479,6 +486,16 @@ begin
   AcquireMutex(Disk^.Host^.Lock);
   if Disk^.Active and not Disk^.IsGone then
     MsbFlushIfDue(Disk^.Legacy, False);
+  ReleaseMutex(Disk^.Host^.Lock);
+end;
+
+procedure MemstickDiskWriteBack(Disk: PMemstickDisk);
+begin
+  if (Disk = nil) or (Disk^.Legacy = nil) then
+    Exit;
+  AcquireMutex(Disk^.Host^.Lock);
+  if Disk^.Active and not Disk^.IsGone then
+    MsbFlushIfDue(Disk^.Legacy, True);
   ReleaseMutex(Disk^.Host^.Lock);
 end;
 

@@ -649,22 +649,33 @@ vendor specific (FF/06/50): bulk OUT 01, bulk IN 82, interrupt IN 83
   free block picked at random in the zone, the old block flagged UDST
   first and erased after; a whole-block request is written straight;
   no free block or three failed blocks = read-only). The ROM class and
-  boot `device_type & 3` are read only. The disk's size is pages per
-  block x logical blocks x page size. Differences: the flush timer is
-  a due time checked before each request and by the slot's watcher
-  (Linux's timer queues the work); a flush request writes the cache
-  back (Linux declares no cache); a write retried after an erase keeps
-  its block marked used (Linux's erase leaves it free while it is
-  mapped); an update with no old block erases nothing (Linux erases
-  MS_BLOCK_INVALID); the scan drops a logical address past the table
-  like one of another zone (Linux indexes past it); the debug-only
-  bitmap validation is left out. `make memstick-legacy-test` (170
-  checks) runs the driver over a simulated stick: canned boot page and
+  boot `device_type & 3` are read only; a stick of under 512 blocks
+  (no whole zone) is not taken (Linux's table allocation of -2 entries
+  fails). The disk's size is pages per block x logical blocks x page
+  size. A check that keeps the stick runs `msb_start` (the register
+  window dropped, the cache written back). Differences: the flush
+  timer is a due time checked before each request and by the slot's
+  watcher (Linux's timer queues the work); it fires once per cached
+  block, as Linux's, so a flush that fails is not retried until the
+  next block, start or flush request; a flush request writes the cache
+  back (Linux declares no cache); the driver's stop writes the cache
+  back while the stick is in (Linux's `msb_stop` only stops the timer,
+  losing up to a second of writes on a rebind or shutdown); a write
+  retried after an erase keeps its block marked used (Linux's erase
+  leaves the new block free while it is mapped, so the next update can
+  take it and overwrite live data, and its later erase hits the "already
+  unused" check and makes the stick read-only); an update with no old
+  block erases nothing (Linux erases MS_BLOCK_INVALID); the scan drops
+  a logical address past the table like one of another zone (Linux
+  indexes past it when the block count is not a multiple of 512); the
+  debug-only bitmap validation is left out. `make memstick-legacy-test`
+  (181 checks) runs the driver over a simulated stick: canned boot page and
   register bytes, every scan case, ECC reads, writes and the cache,
   write and erase failures, read-only sticks, the INT timeout, and a
   power cut at each of the 34 flash operations of an update and of a
   cache flush, after which every block reads old or new, whole, with
-  the free counts matching the bitmap.
+  the free counts matching the bitmap; the one-shot flush timer, the
+  start's write-back and a stick of under one zone.
 - **Power**: after waking the chip is reset (`rtsx_usb_reset_resume`)
   and the card brought up again; the same card (CID) keeps its disk;
   the Memory Stick slot is checked again (a stick's disk stays if
