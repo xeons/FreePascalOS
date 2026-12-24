@@ -58,7 +58,7 @@
 
   A register with bits to clear is read, changed and written only when it
   changes (wa_list_apply); a masked one is written as is. The lists are
-  Linux's merged and sorted results.
+  Drivers.IntelGen9WorkaroundLists'.
 }
 unit Drivers.IntelGen9Workarounds;
 
@@ -69,59 +69,6 @@ interface
 uses
   Drivers.IntelGpuState,
   Drivers.IntelEngineTypes;
-
-type
-  TGen9Workaround = record
-    Offset: LongWord;
-    Clear: LongWord;
-    SetBits: LongWord;
-  end;
-
-const
-  { The render engine's list (rcs_engine_wa_init, Gemini Lake; Broxton
-    adds FF_SLICE_CS_CHICKEN2). }
-  Gen9RenderWorkaroundCount = 6;
-  Gen9RenderWorkarounds: array[0..Gen9RenderWorkaroundCount - 1] of TGen9Workaround = (
-    { WaContextSwitchWithConcurrentTLBInvalidate: GEN9_CSFE_CHICKEN1_RCS. }
-    (Offset: $20D4; Clear: 0; SetBits: $00040004),
-    { GEN7_FF_SLICE_CS_CHICKEN1: GEN9_FFSC_PERCTX_PREEMPT_CTRL. }
-    (Offset: $20E0; Clear: 0; SetBits: $40004000),
-    { Disable atomics in L3: GEN9_SCRATCH_LNCF1. }
-    (Offset: $B008; Clear: $00000001; SetBits: 0),
-    { WaProgramL3SqcReg1DefaultForPerf: GEN8_L3SQCREG1 credits 62/2. }
-    (Offset: $B100; Clear: $00FFC000; SetBits: $00F84000),
-    { WaOCLCoherentLineFlush and the non-IA atomics off: GEN8_L3SQCREG4. }
-    (Offset: $B118; Clear: $00600000; SetBits: $00200000),
-    { WaEnableLbsSlaRetryTimerDecrement, EVICTION_PERF_FIX off:
-      BDW_SCRATCH1. }
-    (Offset: $B11C; Clear: $00000104; SetBits: $00000004));
-  { WaDisablePooledEuLoadBalancingFix:bxt. }
-  BroxtonFfSliceCsChicken2: TGen9Workaround = (Offset: $20E4; Clear: 0; SetBits: $04000400);
-  { gen9_whitelist_build, sorted: GEN9_CTX_PREEMPT_REG, GEN8_CS_CHICKEN1,
-    COMMON_SLICE_CHICKEN2, GEN8_HDC_CHICKEN1; Gemini Lake adds
-    GEN9_SLICE_COMMON_ECO_CHICKEN1. }
-  Gen9Whitelist: array[0..3] of LongWord = ($2248, $2580, $7014, $7304);
-  GeminiLakeWhitelistExtra = $731C;
-  { chv_setup_private_ppat. }
-  Gen9PrivatePatLow = $00000040;
-  Gen9PrivatePatHigh = $40404040;
-  { broxton_mocs_table: 0 uncached, 1 the PTE's caching, 2 cached in L3;
-    the rest take entry 1 (I915_MOCS_PTE). }
-  BroxtonMocsControl: array[0..2] of LongWord = ($00000009, $00000030, $00000039);
-  BroxtonMocsL3: array[0..2] of LongWord = ($0010, $0030, $0030);
-  BroxtonUnusedMocsEntry = 1;
-  Gen9MocsEntries = 64;
-
-{ wa_list_apply's step: the value written to a register holding Old
-  (and whether it is written). }
-function Gen9WorkaroundValue(const Workaround: TGen9Workaround; Old: LongWord; out Write: Boolean): LongWord;
-{ The MCR selector's value for the first enabled slice and subslice
-  (gen9_wa_init_mcr), with the mask it replaces. }
-function Gen9McrSelector(SliceMask, SubsliceMask: LongWord): LongWord;
-{ An engine's MOCS table entry and the render engine's L3 control pair
-  (two entries per register) as intel_mocs.c writes them. }
-function Gen9MocsControl(Index: LongWord): LongWord;
-function Gen9L3ControlPair(Index: LongWord): LongWord;
 
 procedure ApplyGen9GtWorkarounds(Gpu: PIntelGpu);
 procedure ProgramGen9PrivatePat(Gpu: PIntelGpu);
@@ -138,14 +85,11 @@ implementation
 uses
   Drivers.IntelPlatforms,
   Drivers.IntelMmio,
-  Drivers.IntelRingCommands;
+  Drivers.IntelRingCommands,
+  Drivers.IntelGen9WorkaroundLists;
 
 const
   Gen8McrSelector = $FDC;
-  Gen8McrSliceShift = 26;
-  Gen8McrSubsliceShift = 24;
-  Gen8McrSliceMask = $3 shl Gen8McrSliceShift;
-  Gen8McrSubsliceMask = $3 shl Gen8McrSubsliceShift;
   GamEcoCheck = $4090;
   { BDW_DISABLE_HDC_INVALIDATION, ECOCHK_DIS_TLB. }
   GamEcoCheckBits = (1 shl 25) or (1 shl 8);
@@ -158,48 +102,6 @@ const
   RingForceToNonPrivileged = $4D0;
   RingNonPrivilegedSlots = 12;
   RingNoPid = $94;
-
-function LowestBit(Mask: LongWord): LongWord;
-begin
-  Result := 0;
-  while (Result < 31) and ((Mask and (LongWord(1) shl Result)) = 0) do
-    Inc(Result);
-end;
-
-function Gen9WorkaroundValue(const Workaround: TGen9Workaround; Old: LongWord; out Write: Boolean): LongWord;
-begin
-  if Workaround.Clear = 0 then
-    Old := 0;
-  Result := (Old and not Workaround.Clear) or Workaround.SetBits;
-  Write := (Result <> Old) or (Workaround.Clear = 0);
-end;
-
-function Gen9McrSelector(SliceMask, SubsliceMask: LongWord): LongWord;
-begin
-  Result := ((LowestBit(SliceMask) shl Gen8McrSliceShift) and Gen8McrSliceMask) or
-    ((LowestBit(SubsliceMask) shl Gen8McrSubsliceShift) and Gen8McrSubsliceMask);
-end;
-
-function Gen9MocsControl(Index: LongWord): LongWord;
-begin
-  if Index <= High(BroxtonMocsControl) then
-    Result := BroxtonMocsControl[Index]
-  else
-    Result := BroxtonMocsControl[BroxtonUnusedMocsEntry];
-end;
-
-function L3Of(Index: LongWord): LongWord;
-begin
-  if Index <= High(BroxtonMocsL3) then
-    Result := BroxtonMocsL3[Index]
-  else
-    Result := BroxtonMocsL3[BroxtonUnusedMocsEntry];
-end;
-
-function Gen9L3ControlPair(Index: LongWord): LongWord;
-begin
-  Result := L3Of(2 * Index) or (L3Of(2 * Index + 1) shl 16);
-end;
 
 procedure Apply(Gpu: PIntelGpu; const Workaround: TGen9Workaround);
 var
@@ -244,7 +146,7 @@ procedure ProgramL3Control(Gpu: PIntelGpu);
 var
   Index: LongWord;
 begin
-  for Index := 0 to Gen9MocsEntries div 2 - 1 do
+  for Index := 0 to Gen9MocsEntries div 2 - 1 do { unsigned-loop: Gen9MocsEntries is the constant 64 }
     IntelWrite32(Gpu^.Mmio, Gen9L3CacheControl + Index * 4, Gen9L3ControlPair(Index));
 end;
 
@@ -271,7 +173,7 @@ var
   Base: LongWord;
 begin
   Base := EngineMocsBase(Engine);
-  for Index := 0 to Gen9MocsEntries - 1 do
+  for Index := 0 to Gen9MocsEntries - 1 do { unsigned-loop: Gen9MocsEntries is the constant 64 }
     IntelWrite32(Gpu^.Mmio, Base + Index * 4, Gen9MocsControl(Index));
   if Engine^.EngineClass = IntelRenderClass then
     ProgramL3Control(Gpu);

@@ -233,7 +233,8 @@ begin
   end
   else
   begin
-    { A stalling flush, then the store. }
+    { A stalling flush, then the store (__gen8_emit_flush_dw and
+      gen8_emit_ggtt_write: MI_FLUSH_DW + 1, four dwords each). }
     EmitDword(Writer, MiFlushDwGen8);
     EmitDword(Writer, 0);
     EmitDword(Writer, 0);
@@ -315,10 +316,11 @@ end;
 
 procedure EmitFlush(var Writer: TRingWriter);
 begin
-  EmitDword(Writer, MiFlushDwGen8);
+  { intel_migrate.c's i915_flush_dw (three dwords), then a no-op. }
+  EmitDword(Writer, MiFlushDw);
   EmitDword(Writer, 0);
   EmitDword(Writer, 0);
-  EmitDword(Writer, 0);
+  EmitDword(Writer, MiNoop);
 end;
 
 end.

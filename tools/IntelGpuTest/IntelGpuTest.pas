@@ -44,7 +44,8 @@ uses
   Gen9Tests,
   Gen9DisplayTests,
   Gen9PanelTests,
-  Gen9PipeTests;
+  Gen9PipeTests,
+  Gen9GtTests;
 
 begin
   RunPlatformTests;
@@ -63,6 +64,7 @@ begin
   RunGen9DisplayTests;
   RunGen9PanelTests;
   RunGen9PipeTests;
+  RunGen9GtTests;
   if Failures > 0 then
   begin
     WriteLn('INTEL GPU TEST: ', Failures, ' of ', Checks, ' checks failed');

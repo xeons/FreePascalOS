@@ -77,13 +77,6 @@ type
     BusyControl: LongWord;
   end;
 
-{ chv_get_stolen_reserved: the reserved part of stolen memory from
-  GEN6_STOLEN_RESERVED (False: none). }
-function DecodeGen9StolenReserved(Value: LongWord; out Base, Size: QWord): Boolean;
-{ bxt_check_bios_rc6_setup's context check: the context base (a page
-  assumed) inside the reserved range. }
-function Gen9Rc6ContextPlaced(ContextBase: LongWord; ReservedBase, ReservedSize: QWord): Boolean;
-
 { RC6 programmed and on (with its log lines); Rc6.Enabled says whether. }
 procedure EnableIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
 procedure ParkIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
@@ -95,7 +88,8 @@ uses
   Debug.Output,
   Drivers.IntelMmio,
   Drivers.IntelEngineTypes,
-  Drivers.IntelEngineRegisters;
+  Drivers.IntelEngineRegisters,
+  Drivers.IntelStolenReserved;
 
 const
   Gen6RcControl = $A090;
@@ -132,11 +126,6 @@ const
   Gen8MiscControl0 = $A180;
   Gen8Rc6ContextInfo = $8504;
   Gen6StolenReserved = $1082C0;
-  StolenReservedEnable = 1 shl 0;
-  StolenReservedAddressMask = LongWord($FFF) shl 20;
-  StolenReservedSizeShift = 7;
-  StolenReservedSizeMask = $3;
-  PageBytes = 4096;
 
 procedure Log(What: PChar);
 begin
@@ -144,24 +133,6 @@ begin
   DebugWriteTag('intel');
   DebugWriteLine(What);
   DebugEndMessage;
-end;
-
-function DecodeGen9StolenReserved(Value: LongWord; out Base, Size: QWord): Boolean;
-begin
-  Base := 0;
-  Size := 0;
-  Result := (Value and StolenReservedEnable) <> 0;
-  if not Result then
-    Exit;
-  Base := Value and StolenReservedAddressMask;
-  Size := QWord(1024 * 1024) shl ((Value shr StolenReservedSizeShift) and StolenReservedSizeMask);
-end;
-
-function Gen9Rc6ContextPlaced(ContextBase: LongWord; ReservedBase, ReservedSize: QWord): Boolean;
-begin
-  { resource end is start + size - 1. }
-  Result := (ReservedSize <> 0) and (ContextBase >= ReservedBase) and
-    (QWord(ContextBase) + PageBytes < ReservedBase + ReservedSize - 1);
 end;
 
 { bxt_check_bios_rc6_setup, the reads first and the log after. }
