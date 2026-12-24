@@ -2050,6 +2050,7 @@ Broxton/Apollo Lake and Gemini Lake: display takeover, DMC, audio, CDCLK; the GT
   - [What Linux says (the check before)](architecture/intel-graphics-gen9.md#what-linux-says-the-check-before)
   - [The units](architecture/intel-graphics-gen9.md#the-units)
   - [Display takeover](architecture/intel-graphics-gen9.md#display-takeover)
+  - [Mode setting](architecture/intel-graphics-gen9.md#mode-setting)
   - [DMC, audio, hotplug](architecture/intel-graphics-gen9.md#dmc-audio-hotplug)
   - [Log lines to expect](architecture/intel-graphics-gen9.md#log-lines-to-expect)
   - [Tests](architecture/intel-graphics-gen9.md#tests)

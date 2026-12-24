@@ -77,6 +77,9 @@ notice, as the Gen12 units do.
 | `Drivers.IntelPipeUnscale` | showing a scaled firmware mode at the panel's mode | `skl_scaler.c`, `skl_watermark.c` |
 | `Drivers.IntelGen9Clocks` | the CDCLK tables and arithmetic (pure, host-tested) | `intel_cdclk.c` |
 | `Drivers.IntelGen9Cdclk` | raising CDCLK by the CD2X divider | `intel_cdclk.c` |
+| `Drivers.IntelGen9Dpll` | the port PLLs' dividers and register values (pure, host-tested) | `intel_dpll_mgr.c`, `intel_dpll.c` |
+| `Drivers.IntelBroxtonPhyTables` | the DDI PHYs' layout and register addresses, the swing tables (pure, host-tested) | `intel_dpio_phy.c`, `bxt_dpio_phy_regs.h`, `intel_ddi_buf_trans.c` |
+| `Drivers.IntelBroxtonPhy` | PHY power-up, voltage swing, lane optimization, the port PLLs | `intel_dpio_phy.c`, `intel_dpll_mgr.c` |
 
 Changed for Gen9: `Drivers.IntelGpu` (stolen base, options, the GT
 skipped), `Drivers.IntelInterrupts` (Gen8 dispatch), `Drivers.IntelPowerWells`,
@@ -100,6 +103,23 @@ writes PLANE_WM 0-7 and the transition watermark. If the DDB share is too
 small for level 0 the pipe is not taken over and the firmware's frame
 buffer stays.
 
+### Mode setting
+
+Written and host-tested so far, not yet used by a mode change: the DDI
+PHYs (Broxton: PHY0 with ports B and C on two channels, PHY1 with port A
+and the calibration resistor; Gemini Lake: PHY0 B, PHY1 A, PHY2 C), their
+power-up as `bxt_dpio_phy_init` (punit power bit, the reserved bit
+polled, IREF offsets E4h, power gating, PHY1's GRC copied, the 20 us
+reset delay on Gemini Lake, COMMON_RESET_DIS), the voltage swing
+(margin, scale, de-emphasis per lane, the group registers around it) and
+lane latency optimization; the port PLLs on the 100 MHz reference: DP
+rates from `bxt_dp_clk_val`, HDMI by `chv_find_best_dpll` with
+`intel_limits_bxt`, the coefficients by VCO range and the lane stagger
+by port clock, enabled and read back as Linux does. The swing table is
+HDMI's (entry from the VBT's `hdmi_level_shifter_value`, default 9), eDP's
+low swing when the VBT's `edp_vswing_preemph` nibble for the panel is 0,
+else DP's. On the takeover each lit port logs its PHY and PLL.
+
 ### DMC, audio, hotplug
 
 `intel.dmc=on` loads the platform's file as on Gen12 (the payload is
@@ -118,6 +138,7 @@ Asus E210MA (Gemini Lake, eDP 1366x768, firmware frame buffer 800x600):
 
     [intel] Gemini Lake (device 3185, revision ..), graphics 9, display 10, GT0, south bridge ...
     [intel] power wells (main): firmware 0x..., driver 0x..., now 0x...
+    [intel] port A: PHY1 on, PLL at 270000 kHz   (the eDP link's rate, whatever the firmware trained)
     [intel] pipe A: the firmware scales 800x600 to 1366x768; the first commit shows the mode unscaled (watermark levels 0-N)
     [intel] the Gen9 GT is not driven yet: no render node
     [intel] 1 pipe(s) taken over, vblanks by MSI
@@ -162,12 +183,14 @@ recognition, stolen memory, Gen8 interrupts, power wells and DC states,
 the takeover with flips (and the unscale), the DMC, display audio with
 CDCLK, hotplug detection. Still to do, in order:
 
-1. Mode setting: the Broxton DPIO PHY (`bxt_dpio_phy_regs.h`, PHY
-   power-on, `bxt_ddi_phy_*`), the port PLLs (`bxt_find_best_dpll`,
-   `bxt_ddi_set_dpll_hw_state`, `bxt_dp_clk_val`), the BXT/GLK DDI
-   buffer translation tables, eDP panel power (PP_* at C7200h) and the
-   BXT backlight (BXT_BLC_PWM_* at C8250h), and CDCLK changes across
-   VCOs; then HDMI/DP hotplug mode sets.
+1. Mode setting, the rest: eDP panel power sequencing (`intel_pps.c`,
+   Broxton's PPS registers and the VBT's delays), the BXT backlight
+   (`BXT_BLC_PWM_*` at C8250h, the VBT's PWM frequency and its
+   `pwm_delays`), CDCLK changes across VCOs (every pipe off), the DDI
+   enable sequence using the PHY and PLL units (power domains for the
+   port's DDI IO and AUX, DDI_BUF_CTL, TRANS_DDI_FUNC_CTL, DP link
+   training with the BXT swing levels, HDMI), then HDMI/DP hotplug mode
+   sets.
 2. The GT: Gen9 forcewake (FORCEWAKE_RENDER_GEN9 A278h, MEDIA A270h,
    BLITTER A188h and the Gen9 ranges), Gen8 ELSP execlists and their
    CSB, the Gen9 context image layout and descriptor, the BXT/GLK

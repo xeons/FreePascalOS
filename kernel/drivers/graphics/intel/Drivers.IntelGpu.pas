@@ -123,6 +123,7 @@ uses
   Drivers.IntelDmc,
   Drivers.IntelPipeUnscale,
   Drivers.IntelGen8Interrupts,
+  Drivers.IntelBroxtonPhy,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -375,6 +376,8 @@ begin
   for Pipe := 0 to MaximumIntelPipes - 1 do
   begin
     LogPipeReadout(Gpu, Pipe);
+    if Gpu^.Facts.IsGen9LowPower and Gpu^.Pipes[Pipe].Readout.Lit and (Gpu^.Pipes[Pipe].Readout.Port >= 0) then
+      LogBroxtonPort(Gpu, Gpu^.Pipes[Pipe].Readout.Port);
     PrepareIntelPipeUnscale(Gpu, Pipe);
   end;
   KeepFirmwareFramebuffer(Gpu);
