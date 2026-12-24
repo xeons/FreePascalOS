@@ -229,10 +229,12 @@ begin
     Exit(False);
   Buffer := SlotAddress(Device, Slot);
   Move(Frame^, Buffer[TransmitFrameOffset], Length);
+  FillChar(Description, SizeOf(Description), 0);
+  { ath10k_htt_tx_32 takes the prefetch before the MIC room is added. }
+  Description.PrefetchLength := PrefetchLength(Length);
   if Tail > 0 then
     FillChar(Buffer[TransmitFrameOffset + Length], Tail, 0);
   Inc(Length, Tail);
-  FillChar(Description, SizeOf(Description), 0);
   Description.Endpoint := Device^.HttEndpoint;
   Description.Mode := Mode;
   Description.NoEncrypt := NoEncrypt;
@@ -242,7 +244,6 @@ begin
   Description.MsduId := Slot;
   Description.FrameAddress := SlotBusAddress(Device, Slot) + TransmitFrameOffset;
   Description.BufferAddress := SlotBusAddress(Device, Slot);
-  Description.PrefetchLength := PrefetchLength(Length);
   Description.HasFrequency := (Device^.HttMajor >= 3) and (Device^.HttMinor >= 4);
   Description.Frequency := 0;
   BuildTransmitBuffer(Buffer, Description);
