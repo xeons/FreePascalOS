@@ -213,7 +213,7 @@ begin
   MagicLength := TextLength(Magic) + 1;
   if Size < MagicLength then
     Exit;
-  for Index := 0 to MagicLength - 1 do
+  for Index := 0 to MagicLength - 1 do { unsigned-loop: MagicLength counts the zero, at least 1 }
     if Data[Index] <> Byte(Magic[Index]) then
       Exit;
   MagicLength := Align4(MagicLength);
@@ -407,8 +407,8 @@ begin
         if ElementLength = NameLength then
         begin
           Same := True;
-          for Index := 0 to NameLength - 1 do
-            if Data[Index] <> Byte(Name[Index]) then
+          for Index := 1 to NameLength do
+            if Data[Index - 1] <> Byte(Name[Index - 1]) then
             begin
               Same := False;
               Break;
