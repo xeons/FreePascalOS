@@ -129,6 +129,10 @@ type
       next registration by the same node takes them back. }
     OwnerNode: LongWord;
     Detached: Boolean;
+    { Calls into the driver made without the wireless lock (statistics,
+      capture: Processes.WirelessCalls) still running; the unregister
+      waits for none before it returns. }
+    UnlockedCalls: Int64;
 
     { The radio. }
     RadioEnabled: Boolean;
@@ -337,6 +341,11 @@ procedure InitializeWirelessLock;
 { Set by Wireless.Thread: wakes the thread. }
 var
   WakeWirelessThread: procedure = nil;
+
+{ A call into the driver without the wireless lock: False (and nothing
+  to leave) if its driver is gone; otherwise LeaveUnlockedCall after. }
+function EnterUnlockedCall(Device: PWirelessDevice): Boolean;
+procedure LeaveUnlockedCall(Device: PWirelessDevice);
 
 implementation
 
@@ -1354,6 +1363,19 @@ begin
     InitializeMutex(WirelessLock);
     WirelessLockReady := True;
   end;
+end;
+
+function EnterUnlockedCall(Device: PWirelessDevice): Boolean;
+begin
+  AtomicIncrement(Device^.UnlockedCalls);
+  Result := not Device^.Detached;
+  if not Result then
+    AtomicDecrement(Device^.UnlockedCalls);
+end;
+
+procedure LeaveUnlockedCall(Device: PWirelessDevice);
+begin
+  AtomicDecrement(Device^.UnlockedCalls);
 end;
 
 end.

@@ -57,6 +57,7 @@ uses
   Kernel.SpinLock,
   Kernel.Mutex,
   Kernel.PriorityLevel,
+  Kernel.Scheduler,
   Io.RadioSwitches,
   Network.ChangeWatchers,
   Wireless.Definitions,
@@ -229,6 +230,9 @@ begin
   { Outside the wireless lock: a soft block's setter takes it under the
     radio switches' change lock. }
   UnregisterRadioSwitch(Switch);
+  { The calls made without the lock that began before the detach. }
+  while Device^.UnlockedCalls <> 0 do
+    SleepMilliseconds(1);
   NoteNetworkChange;
   Say(Device, 'its driver is gone (the adapter waits for one)');
 end;

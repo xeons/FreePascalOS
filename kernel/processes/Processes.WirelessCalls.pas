@@ -236,15 +236,17 @@ begin
   FillMemory(@Statistics, SizeOf(Statistics), 0);
   Statistics.Size := SizeOf(Statistics);
   GetLayerCounters(Device, Statistics.Layer);
-  { Under the wireless lock: a driver's stop lets go of its routines
-    under it (Wireless.AdapterRemoval). }
-  AcquireMutex(WirelessLock);
-  if Assigned(Device^.Routines.GetStatistics) then
+  { Without the wireless lock, as ever; a driver's stop waits for the
+    call to end (Wireless.AdapterRemoval). }
+  if EnterUnlockedCall(Device) then
   begin
-    Device^.Routines.GetStatistics(Device^.Context, Statistics.Driver);
-    Statistics.Flags := Statistics.Flags or WirelessStatisticsDriver;
+    if Assigned(Device^.Routines.GetStatistics) then
+    begin
+      Device^.Routines.GetStatistics(Device^.Context, Statistics.Driver);
+      Statistics.Flags := Statistics.Flags or WirelessStatisticsDriver;
+    end;
+    LeaveUnlockedCall(Device);
   end;
-  ReleaseMutex(WirelessLock);
   if Device^.Adapter <> nil then
   begin
     NetworkInterface := FindInterfaceByName(@Device^.Adapter^.Name[0]);
@@ -410,7 +412,7 @@ end;
 
 { WirelessCapture: the driver's capture started, stopped or read into
   the caller's buffer (at most 1 MiB). }
-function CaptureRequestLocked(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
+function CaptureCall(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
 const
   MaximumCaptureBytes = 1024 * 1024;
 var
@@ -449,13 +451,14 @@ begin
   end;
 end;
 
-{ Under the wireless lock: a driver's stop takes its capture routine away
-  under it. }
+{ Without the wireless lock, as ever; a driver's stop waits for the
+  call to end. }
 function CaptureRequest(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
 begin
-  AcquireMutex(WirelessLock);
-  Result := CaptureRequestLocked(Device, Address, Length, Argument);
-  ReleaseMutex(WirelessLock);
+  if not EnterUnlockedCall(Device) then
+    Exit(Failure(ErrorNoDevice));
+  Result := CaptureCall(Device, Address, Length, Argument);
+  LeaveUnlockedCall(Device);
 end;
 
 function RootRequest(Device: PWirelessDevice; Operation, Address, Length, Argument: QWord): Int64;
