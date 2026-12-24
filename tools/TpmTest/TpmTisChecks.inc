@@ -158,7 +158,7 @@ begin
   ItpmFlaw := True;
   PrepareTis(Tis, Transport);
   CheckNumber(SetUpTpmTis(Tis, Transport), TpmErrorIo, 'a flawed chip without the workaround: EIO');
-  Check(Logged('Exhausted tpm_tis_send_data retries'), 'its sends exhausted');
+  Check(Logged('Exhausted 50 tpm_tis_send_data retries'), 'its sends exhausted');
   ResetChip($001B8086);
   ItpmFlaw := True;
   PrepareTis(Tis, Transport);
@@ -174,7 +174,7 @@ begin
   DropValid := True;
   TpmBuildGetCommandAttributes(Buffer, 1);
   CheckNumber(TpmTransmit(Transport, Buffer), TpmErrorTryAgain, 'stsValid never back: EAGAIN');
-  Check(Logged('Exhausted tpm_tis_send_data retries: 50'), '"Exhausted 50 tpm_tis_send_data retries"');
+  Check(Logged('Exhausted 50 tpm_tis_send_data retries'), '"Exhausted 50 tpm_tis_send_data retries"');
   DropValid := False;
   TpmStopChip(Transport);
 end;
@@ -207,4 +207,9 @@ begin
   PrepareTis(Tis, Transport);
   SetUpTpmTis(Tis, Transport);
   CheckNumber(Tis.PollMinimumMicroseconds, 14700, 'Atmel: TIS_TIMEOUT_MIN_ATML');
+  CheckNumber(TisPollMilliseconds(Tis), 15, 'Atmel: status polls every 15 ms');
+  ResetChip($001B8086);
+  PrepareTis(Tis, Transport);
+  SetUpTpmTis(Tis, Transport);
+  CheckNumber(TisPollMilliseconds(Tis), 1, 'others: status polls every 1 ms (100-500 us)');
 end;

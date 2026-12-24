@@ -68,8 +68,13 @@ vendor quirks: Atmel's longer polls, Infineon's stsValid retry,
 Winbond 00FEh's 5 ms settle after giving up the locality. Resume
 starts and stops the chip before commands go through (tpm_tis_resume);
 removal unregisters and clears the global interrupt enable. Linux's
-100-500 us sleeps between polls are 1 ms here (the scheduler's sleep).
-Left out: interrupts (off in Linux by default), Braswell's LPC CLKRUN#
+100-500 us sleeps between polls are 1 ms here (the scheduler's sleep);
+Atmel's 14.7-15 ms are 15 ms, between status polls and send retries
+alike. A function-by-function comparison with tpm_tis.c and
+tpm_tis_core.c found only that and the exhausted-retries message's
+wording to fix. Left out: interrupts (off in Linux by default; with them
+on, Linux probes the line with a TPM2_GetCapability and falls back to
+polling, which is where this driver stays), Braswell's LPC CLKRUN#
 workaround (`is_bsw`: Airmont only, neither laptop), TPM 1.2, the
 `force` and `hid` options.
 
