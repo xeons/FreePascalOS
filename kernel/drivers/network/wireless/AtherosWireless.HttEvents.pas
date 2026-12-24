@@ -68,6 +68,7 @@ uses
   AtherosWireless.ReceiveDescriptors,
   AtherosWireless.HttMessages,
   AtherosWireless.HttReceive,
+  AtherosWireless.HttReceiveRing,
   AtherosWireless.HttTransmit;
 
 function FindPeer(Device: PAtherosDevice; VdevId: LongWord; const Address: TWmiAddressBytes): Integer;

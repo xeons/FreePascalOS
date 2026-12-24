@@ -87,7 +87,7 @@ uses
   AtherosWireless.Pipes,
   AtherosWireless.Bmi,
   AtherosWireless.Htc,
-  AtherosWireless.HttReceive,
+  AtherosWireless.HttReceiveRing,
   AtherosWireless.HttTransmit,
   AtherosWireless.Service,
   AtherosWireless.Boot,
