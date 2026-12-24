@@ -391,7 +391,11 @@ them. The dialog shows the report's size and where it was written and
 offers to open the folder.
 
 The existing boot mode `report` and `hwreport --power-off` keep
-working, on the new data.
+working, on the new data. `hwreport` already puts the driver coverage
+summary at the top of `report.txt` (every node with its ids, driver and
+state; the devices without a driver and the failing ones first), and
+`devices.txt`/`devices.json` beside it (docs/architecture/real-hardware.md,
+"Trying drivers on a real PC").
 
 ## The command line
 

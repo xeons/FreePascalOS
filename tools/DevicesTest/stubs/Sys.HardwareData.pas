@@ -32,6 +32,7 @@ uses
 
 function ReadHardwareRecord(Kind, Index: QWord; out Destination; Size: QWord): LongInt;
 function ReadHardwareBytes(Kind, Index: QWord; out Bytes: TBytes): LongInt;
+function ReadLiveHardwareBytes(Kind, Index, Capacity: QWord; out Bytes: TBytes): LongInt;
 
 implementation
 
@@ -45,6 +46,12 @@ begin
 end;
 
 function ReadHardwareBytes(Kind, Index: QWord; out Bytes: TBytes): LongInt;
+begin
+  Bytes := nil;
+  Result := ErrorNotFound;
+end;
+
+function ReadLiveHardwareBytes(Kind, Index, Capacity: QWord; out Bytes: TBytes): LongInt;
 begin
   Bytes := nil;
   Result := ErrorNotFound;

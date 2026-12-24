@@ -443,7 +443,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test print-test usb-u3-driver-test \
+.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test hwreport-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test print-test usb-u3-driver-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -1201,6 +1201,12 @@ hdaudio-codecs-qemu-test: esp $(SYSTEM_DISK)
 hardware-errors-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-hardware-errors.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# The boot menu's hardware report (mode=report) from a USB stick image in
+# QEMU, twice: the report folder, its files and the power off, then the
+# stick nearly full (docs/hardware-reports.md).
+hwreport-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-hwreport.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # USB devices and interfaces as device nodes in QEMU: the [devices]
 # list's USB part, the tree below the xHCI function, a keyboard
 # interface's candidates (gamepad declined, hid by its class rule),
@@ -1781,16 +1787,17 @@ hdmi-audio-test: $(HDMI_AUDIO_TEST)
 # The HD Audio codec drivers' logic on modelled codecs (the Framework
 # 16's ALC295, an MSI ALC1220): identity, Linux's fix-ups, the path
 # search, jacks and presence, the HDMI codecs' pin to port maps, ELD
-# from EDID (tools/HdAudioTest).
+# from EDID, the hardware report's codec dump and its text
+# (tools/HdAudioTest).
 HDA_CODEC_TEST := build/tools/HdAudioTest
 
 $(HDA_CODEC_TEST): $(wildcard tools/HdAudioTest/*.pas) $(wildcard kernel/drivers/sound/Drivers.HdAudio.*.pas) \
 		kernel/drivers/graphics/Graphics.Eld.pas kernel/io/Io.SubFunctionMatching.pas kernel/io/Io.DeviceMatching.pas \
-		shared/Abi.Devices.inc
+		shared/Abi.Devices.inc shared/Abi.HardwareData.inc userland/lib/devices/HardwareReport.CodecText.pas
 	@mkdir -p build/tools/hda-codec-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/sound -Fukernel/drivers/graphics -Fukernel/io -Fushared \
-		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Futools/HdAudioTest -FEbuild/tools -FUbuild/tools/hda-codec-units \
-		tools/HdAudioTest/HdAudioTest.pas
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/sound -Fukernel/drivers/graphics -Fukernel/io -Fushared -Fishared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Futools/HdAudioTest -Fuuserland/lib/devices -FEbuild/tools \
+		-FUbuild/tools/hda-codec-units tools/HdAudioTest/HdAudioTest.pas
 
 hda-codec-test: $(HDA_CODEC_TEST)
 	$(HDA_CODEC_TEST)
@@ -2717,7 +2724,7 @@ DEVICES_TEST_SOURCES := $(wildcard tools/DevicesTest/*.pas tools/DevicesTest/stu
 $(DEVICES_TEST): $(DEVICES_TEST_SOURCES)
 	@mkdir -p $(DEVICES_TEST_UNITS)
 	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/DevicesTest -Futools/DevicesTest/stubs -Futools/CryptoTest \
-		-Fuuserland/lib/devices -Fuuserland/lib/json -Fushared -Fishared -FU$(DEVICES_TEST_UNITS) -o$@ \
+		-Fuuserland/lib/devices -Fuuserland/lib/json -Fushared -Fishared -Fuuserland/lib/system -FU$(DEVICES_TEST_UNITS) -o$@ \
 		tools/DevicesTest/DevicesTest.pas
 
 devices-test: $(DEVICES_TEST)

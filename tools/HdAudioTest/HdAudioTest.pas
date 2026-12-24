@@ -43,6 +43,10 @@ uses
   Drivers.HdAudio.Fixups,
   Drivers.HdAudio.HdmiPorts,
   Graphics.Eld,
+  Classes,
+  Abi.SystemCalls,
+  Drivers.HdAudio.CodecDump,
+  HardwareReport.CodecText,
   HdmiStreamChecks,
   HdAudioModel,
   JackPolicyChecks;
@@ -282,6 +286,67 @@ begin
   Check(not BuildEld(@Edid[0], 128, False, Eld), 'ELD: none from a base block alone');
 end;
 
+{ The hardware report's codec dump on the Framework's codec: only
+  "get" verbs (the coefficient index put back as it was), and the dump
+  laid out by the report's decoder (HardwareReport.CodecText). }
+function ReadModelCoefficient(Context: Pointer; Address, Node, Index: LongWord; out Value: LongWord): Boolean;
+begin
+  Result := ReadCoefficientThrough(Access, Node, Index, Value);
+end;
+
+procedure TestCodecDump;
+var
+  Sink: THdAudioDumpSink;
+  Answers: array of TAbiHdAudioVerbAnswer;
+  Header: TAbiHdAudioCodecDump;
+  Dump: TBytes;
+  Lines: TStringList;
+  Index: Integer;
+  SetVerbs: Boolean;
+begin
+  BuildFrameworkCodec;
+  Model.Coefficients[0, $10] := $1234;
+  Model.CoefficientIndex[0] := $33;
+  ClearLog;
+  Answers := nil;
+  SetLength(Answers, HdAudioCodecDumpMaximumEntries);
+  Sink.Answers := @Answers[0];
+  Sink.Capacity := HdAudioCodecDumpMaximumEntries;
+  Sink.Count := 0;
+  Sink.Truncated := False;
+  DumpCodec(Access, @ReadModelCoefficient, nil, Sink);
+  Check(Sink.Count > 50, 'dump: answers kept (' + IntToStr(Sink.Count) + ')');
+  Check(not Sink.Truncated, 'dump: the codec fits');
+  SetVerbs := False;
+  for Index := 0 to Model.LogCount - 1 do
+    if Model.Log[Index].Verb <> VerbSetCoefficientIndex then
+      SetVerbs := True;
+  Check(not SetVerbs, 'dump: nothing but the coefficient index is set (' + LoggedVerbsTo($14) + ')');
+  Check(Model.CoefficientIndex[0] = $33, 'dump: the coefficient index is put back');
+  Header := Default(TAbiHdAudioCodecDump);
+  Header.Device := $1F;
+  Header.FunctionNumber := 3;
+  Header.EntryCount := Sink.Count;
+  Dump := nil;
+  SetLength(Dump, SizeOf(Header) + Sink.Count * SizeOf(TAbiHdAudioVerbAnswer));
+  Move(Header, Dump[0], SizeOf(Header));
+  Move(Answers[0], Dump[SizeOf(Header)], Sink.Count * SizeOf(TAbiHdAudioVerbAnswer));
+  Lines := TStringList.Create;
+  try
+    Check(DescribeCodecDump(Dump, Lines), 'dump text: read');
+    Check(Pos('Vendor Id: 0x10ec0295', Lines.Text) > 0, 'dump text: the vendor id');
+    Check(Pos('Subsystem Id: 0xf1110006', Lines.Text) > 0, 'dump text: the subsystem id');
+    Check(Pos('Node 0x14 [Pin Complex]', Lines.Text) > 0, 'dump text: the speaker pin');
+    Check(Pos('Pin Default 0x90170110: [Fixed] Speaker at Int N/A', Lines.Text) > 0,
+      'dump text: the speaker''s default configuration');
+    Check(Pos('Pin Default 0x03211020: [Jack] HP Out at Ext Left', Lines.Text) > 0,
+      'dump text: the headphone jack''s');
+    Check(Pos('0x10: 0x1234', Lines.Text) > 0, 'dump text: the Realtek coefficient');
+  finally
+    Lines.Free;
+  end;
+end;
+
 begin
   TestIdentity;
   TestFixups;
@@ -293,6 +358,7 @@ begin
   TestInputChoice;
   TestHeadsetMode;
   TestHdmiStream;
+  TestCodecDump;
   if Failures > 0 then
   begin
     WriteLn('hd audio codec test: ', Failures, ' of ', Checks, ' checks FAILED');

@@ -180,6 +180,10 @@ begin
   Inc(Model.LogCount);
 end;
 
+const
+  { The four-bit verb that reads the coefficient index back. }
+  ModelVerbGetCoefficientIndex = $D;
+
 { Which coefficient bank a node's are (-1: none). }
 function BankOf(Node: LongWord): Integer;
 begin
@@ -205,13 +209,13 @@ begin
   Result := True;
   Node := (Command shr 20) and $FF;
   Short := (Command shr 16) and $F;
-  { Four-bit verbs: 2 (format), 3 (amplifier), 4, 5, C (coefficients). }
+  { Four-bit verbs: 2 (format), 3 (amplifier), 4, 5, C, D (coefficients). }
   if Short in [VerbSetFormat, VerbSetAmplifier, VerbSetProcessingCoefficient, VerbSetCoefficientIndex,
-     VerbGetProcessingCoefficient] then
+     VerbGetProcessingCoefficient, ModelVerbGetCoefficientIndex] then
   begin
     Payload := Command and $FFFF;
     Bank := BankOf(Node);
-    if Short <> VerbGetProcessingCoefficient then
+    if not (Short in [VerbGetProcessingCoefficient, ModelVerbGetCoefficientIndex]) then
       LogVerb(Node, Short, Payload);
     case Short of
       VerbSetFormat: if Node <= LastWidget then Model.Widgets[Node].Format := Payload;
@@ -219,6 +223,8 @@ begin
       VerbSetCoefficientIndex: if Bank >= 0 then Model.CoefficientIndex[Bank] := Payload and $FF;
       VerbGetProcessingCoefficient: if Bank >= 0 then
         Response := Model.Coefficients[Bank, Model.CoefficientIndex[Bank]];
+      ModelVerbGetCoefficientIndex: if Bank >= 0 then
+        Response := Model.CoefficientIndex[Bank];
       VerbSetProcessingCoefficient: if Bank >= 0 then
         Model.Coefficients[Bank, Model.CoefficientIndex[Bank]] := Word(Payload);
     end;

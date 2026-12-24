@@ -32,7 +32,9 @@
   Unless identifiers are asked for, what identifies this very machine is
   replaced by placeholders (Devices.Placeholders) in every text file of
   the folder, the EDID dumps in report.txt are left out, and the binary
-  files that hold serial numbers (smbios*.bin, edid*.bin) are not kept.
+  files that hold serial numbers (smbios*.bin, edid*.bin, the USB
+  descriptors and storage identify data: usb/*.bin, storage/*.bin) are
+  not kept.
 }
 unit Devices.Report;
 
@@ -60,6 +62,11 @@ function WriteDeviceReport(const Folder: string; Tree: TDeviceTree; constref Opt
 { Placeholders for the identifiers in the text files of Folder; the
   binary files that hold serial numbers removed. }
 procedure ScrubReportFolder(const Folder: string);
+{ devices.txt's lines: the summary, every view and every device
+  (Placeholders nil: identifiers kept). The caller frees them. }
+function DeviceTreeLines(Tree: TDeviceTree; Placeholders: TObject): TStringList;
+{ devices.json's text. }
+function DeviceTreeJson(Tree: TDeviceTree; IncludeIdentifiers: Boolean): string;
 
 implementation
 
@@ -143,7 +150,9 @@ begin
     else
     begin
       Extension := LowerCase(ExtractFileExt(Search.Name));
-      if (Copy(Search.Name, 1, 6) = 'smbios') or (Copy(Search.Name, 1, 4) = 'edid') then
+      if (Copy(Search.Name, 1, 6) = 'smbios') or (Copy(Search.Name, 1, 4) = 'edid') or
+         ((Extension = '.bin') and ((ExtractFileName(ExcludeTrailingPathDelimiter(Folder)) = 'usb') or
+         (ExtractFileName(ExcludeTrailingPathDelimiter(Folder)) = 'storage'))) then
         DeleteFile(Path)
       else if (Extension = '.txt') or (Extension = '.log') then
         ScrubFile(Path, Placeholders);
@@ -177,62 +186,79 @@ begin
   end;
 end;
 
+function DeviceTreeLines(Tree: TDeviceTree; Placeholders: TObject): TStringList;
+var
+  View: TDeviceView;
+  Root: TDeviceViewItem;
+  Index: Integer;
+begin
+  Result := TStringList.Create;
+  WriteSummary(Tree, Result);
+  for View := Low(TDeviceView) to High(TDeviceView) do
+  begin
+    Result.Add('');
+    Result.Add('== ' + ViewName(View));
+    Root := BuildView(Tree, View, NoFilter);
+    try
+      WriteView(Root, View, Result);
+    finally
+      Root.Free;
+    end;
+  end;
+  Result.Add('');
+  Result.Add('== Devices');
+  for Index := 0 to Tree.Count - 1 do
+  begin
+    Result.Add('');
+    WriteNode(Tree[Index], Result, TPlaceholders(Placeholders), True);
+  end;
+end;
+
+function DeviceTreeJson(Tree: TDeviceTree; IncludeIdentifiers: Boolean): string;
+var
+  Json: TJsonObject;
+  JsonOptions: TDeviceJsonOptions;
+begin
+  JsonOptions.IncludeIdentifiers := IncludeIdentifiers;
+  JsonOptions.IncludeDetails := True;
+  Json := TreeToJson(Tree, JsonOptions);
+  try
+    Result := Json.ToPrettyJson;
+  finally
+    Json.Free;
+  end;
+end;
+
 function WriteDeviceReport(const Folder: string; Tree: TDeviceTree; constref Options: TDeviceReportOptions;
   out ReportPath: string): Boolean;
 var
   Writer: TReportWriter;
   HardwarePath: string;
   Lines: TStringList;
-  View: TDeviceView;
-  Root: TDeviceViewItem;
-  Json: TJsonObject;
-  JsonOptions: TDeviceJsonOptions;
-  Index: Integer;
   Placeholders: TPlaceholders;
+  Hardware: THardwareReportOptions;
 begin
   ReportPath := '';
-  Result := WriteHardwareReport(Folder, Options.Hardware, Writer, HardwarePath);
+  Hardware := Options.Hardware;
+  if Hardware.Tree = nil then
+    Hardware.Tree := Tree;
+  Result := WriteHardwareReport(Folder, Hardware, Writer, HardwarePath);
   if not Result then
     Exit;
   Writer.Free;
-  Lines := TStringList.Create;
   Placeholders := nil;
   if not Options.IncludeIdentifiers then
     Placeholders := TPlaceholders.Create;
+  Lines := nil;
   try
-    WriteSummary(Tree, Lines);
-    for View := Low(TDeviceView) to High(TDeviceView) do
-    begin
-      Lines.Add('');
-      Lines.Add('== ' + ViewName(View));
-      Root := BuildView(Tree, View, NoFilter);
-      try
-        WriteView(Root, View, Lines);
-      finally
-        Root.Free;
-      end;
-    end;
-    Lines.Add('');
-    Lines.Add('== Devices');
-    for Index := 0 to Tree.Count - 1 do
-    begin
-      Lines.Add('');
-      WriteNode(Tree[Index], Lines, Placeholders, True);
-    end;
+    Lines := DeviceTreeLines(Tree, Placeholders);
     ReportPath := IncludeTrailingPathDelimiter(Folder) + 'devices.txt';
     Lines.SaveToFile(ReportPath);
   finally
-    Placeholders.Free;
     Lines.Free;
+    Placeholders.Free;
   end;
-  JsonOptions.IncludeIdentifiers := Options.IncludeIdentifiers;
-  JsonOptions.IncludeDetails := True;
-  Json := TreeToJson(Tree, JsonOptions);
-  try
-    SaveText(IncludeTrailingPathDelimiter(Folder) + 'devices.json', Json.ToPrettyJson);
-  finally
-    Json.Free;
-  end;
+  SaveText(IncludeTrailingPathDelimiter(Folder) + 'devices.json', DeviceTreeJson(Tree, Options.IncludeIdentifiers));
   if not Options.IncludeIdentifiers then
     ScrubReportFolder(Folder);
 end;
