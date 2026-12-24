@@ -1812,6 +1812,15 @@ user-mode drivers stage U2 as built: USB stream pools, isochronous transfers thr
 - [What to try on the laptops](architecture/driver-framework-user-mode-u2.md#what-to-try-on-the-laptops)
 - [Design corrections from U2](architecture/driver-framework-user-mode-u2.md#design-corrections-from-u2)
 
+### [Driver framework: user-mode drivers, U4 as built](architecture/driver-framework-user-mode-u4.md)
+
+user-mode drivers stage U4 as built: protocol 1.3, I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u4.md#what-exists)
+- [Tests](architecture/driver-framework-user-mode-u4.md#tests)
+- [What to try on the laptops](architecture/driver-framework-user-mode-u4.md#what-to-try-on-the-laptops)
+- [Design corrections from U4](architecture/driver-framework-user-mode-u4.md#design-corrections-from-u4)
+
 ### [Driver framework: user-mode drivers (DRAFT design)](architecture/driver-framework-user-mode.md)
 
 DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration

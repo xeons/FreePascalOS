@@ -522,7 +522,7 @@ interface with the checks moved into the kernel.
 | **USB interface** | control transfers addressed to the interface or its endpoints, and standard requests to the device that don't change shared state; bulk, interrupt and isochronous transfers on the interface's endpoints; selecting an alternate setting; clearing a halt; reading every descriptor | `SET_CONFIGURATION` and `SET_ADDRESS`; transfers on other interfaces' endpoints; a port reset unless the grant covers every interface of the device (a whole-device grant) |
 | **USB device** (whole) | the above for all interfaces, choosing the configuration, port reset, power requests (remote wake, link power management hints) | touching the hub or other devices |
 | **HID device** (USB, I2C or Bluetooth below it; the kernel's transport driver stays) | the report descriptor, input reports as a stream, get and set of feature and output reports, idle and protocol requests | reports of top-level collections the grant doesn't cover (a keyboard's lighting interface is granted; its boot keyboard collection stays with the kernel driver) |
-| **I2C device** | transfers (write, read, combined) to the device's address or addresses; its interrupt as an interrupt object; its reset and power GPIO lines and power state through the power calls | other addresses; bus speed changes beyond the device's ACPI or device-tree setting |
+| **I2C device** | transfers (write, read, combined) and SMBus transactions to the device's address (one; U4); its interrupt as an interrupt object; its reset and power GPIO lines and power state through the power calls | other addresses; bus speed changes beyond the device's ACPI or device-tree setting |
 | **SPI device** | transfers with its chip select, at up to its described speed and mode | other chip selects |
 | **GPIO lines** | read, write and direction of the lines the node's resources list; edge or level interrupts as interrupt objects | other lines; pin function changes |
 | **ACPI device** | evaluating the methods the manifest lists, under the device's own scope (`_DSM` with listed UUIDs, a named control method); notifications as events | any other path; `_PSx`, `_ON`, `_OFF` (power goes through the power calls); operation regions directly |
@@ -1240,6 +1240,9 @@ applications and the libusb port.
 **U4. I2C, GPIO, ACPI and HID-sensor grants.** The HID sensor drivers
 (`Drivers.HidSensors`, `Drivers.HidAmbientLight`) move; NFC and other
 I2C peripherals become possible. The touchpad stays where it is.
+Built: [U4 as built](driver-framework-user-mode-u4.md) (the sensor hub
+moved as a `hid.sensor-hub` sub-node of the transport with a dual-mode
+driver; grants are one address; read-only memories are a class).
 
 **U5. PCI grants: registers, interrupts, DMA.** Needs DMA remapping in
 the IOMMU drivers, which is a project of its own (class survey,
