@@ -493,9 +493,7 @@ begin
     StartGen9Hotplug(Gpu)
   else
     ProbeIntelOutputs(Gpu);
-  if Gpu^.GtIdentified and Gpu^.EnginesAllowed and (Gpu^.Facts.GraphicsVersion < 11) then
-    Log('the Gen9 engines are not started yet')
-  else if Gpu^.GtIdentified and Gpu^.EnginesAllowed then
+  if Gpu^.GtIdentified and Gpu^.EnginesAllowed then
     StartIntelGt(Gpu)
   else if Gpu^.GtIdentified then
     Log('intel.engines=off: the engines are not started');

@@ -178,6 +178,10 @@ const
   RingFaultValid = $1;
   Gen12FaultTlbData0 = $CEB8;
   Gen12FaultTlbData1 = $CEBC;
+  { Below Gen12 (gen8_check_faults). }
+  Gen8RingFault = $4094;
+  Gen8FaultTlbData0 = $4B10;
+  Gen8FaultTlbData1 = $4B14;
 
   { The GT's identity and fuses (gt/intel_gt_regs.h). }
   Gen12GtGeometryDssEnable = $913C;
