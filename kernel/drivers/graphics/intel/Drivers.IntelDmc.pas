@@ -45,7 +45,8 @@
 {
   Loading the display microcontroller's main program (docs/architecture/intel-graphics.md,
   "Bring-up order", step 4) with intel.dmc=on: the file (adlp_dmc.bin,
-  else adlp_dmc_ver2_16.bin; tgl_dmc_ver2_12.bin) parsed and checked
+  else adlp_dmc_ver2_16.bin; tgl_dmc_ver2_12.bin; glk_dmc_ver1_04.bin,
+  bxt_dmc_ver1_07.bin) parsed and checked
   (Drivers.IntelDmcFirmware), the DMC's event handlers turned off, its
   program written to its memory, its start-up MMIO writes made (Tiger
   Lake's flip queue and HRR events left off, as Linux does), the first
@@ -173,11 +174,14 @@ begin
   FlushBootLogFile(BootLogFlushMilliseconds);
   IntelModify32(Gpu^.Mmio, DcStateDebug, DcStateDebugMaskCores or DcStateDebugMaskMemoryUp,
     DcStateDebugMaskCores or DcStateDebugMaskMemoryUp);
-  for Index := 0 to EventHandlers - 1 do
-  begin
-    IntelWrite32(Gpu^.Mmio, EventControlFirst + Index * 4, EventTypeEdge01 or (EventFalse shl EventIdShift));
-    IntelWrite32(Gpu^.Mmio, EventHandlerAddressFirst + Index * 4, 0);
-  end;
+  { disable_all_event_handlers: display 12 on (the Gen9 LP DMC's own
+    MMIO writes set its handlers up). }
+  if Gpu^.Facts.DisplayVersion >= 12 then
+    for Index := 0 to EventHandlers - 1 do
+    begin
+      IntelWrite32(Gpu^.Mmio, EventControlFirst + Index * 4, EventTypeEdge01 or (EventFalse shl EventIdShift));
+      IntelWrite32(Gpu^.Mmio, EventHandlerAddressFirst + Index * 4, 0);
+    end;
   Program_ := PLongWord(Data + Firmware.ProgramOffset);
   for Index := 0 to Firmware.ProgramDwords - 1 do
     IntelWrite32(Gpu^.Mmio, Firmware.LoadAddress + Index * 4, Program_[Index]);
@@ -205,6 +209,14 @@ begin
   begin
     DebugWrite(' refused: ');
     DebugWriteLine(Firmware.Refusal);
+    DebugEndMessage;
+    FreeKernelMemory(Data);
+    Exit;
+  end;
+  { parse_dmc_fw_header: a payload above the platform's size is refused. }
+  if QWord(Firmware.ProgramDwords) * 4 > Gpu^.Facts.DmcMaximumBytes then
+  begin
+    DebugWriteLine(' refused: its program is larger than the platform''s DMC memory');
     DebugEndMessage;
     FreeKernelMemory(Data);
     Exit;
