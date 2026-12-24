@@ -192,7 +192,7 @@ begin
 end;
 
 procedure PutGen9Child(var Builder: TVbtBuilder; Handle, DeviceType: Word; DvoPort, DdcPin, Flags,
-  AuxChannel: Byte);
+  AuxChannel, LevelShift: Byte);
 var
   Child: array[0..Gen9ChildBytes - 1] of Byte;
   Index: LongInt;
@@ -202,6 +202,8 @@ begin
   Child[1] := Handle shr 8;
   Child[2] := DeviceType and $FF;
   Child[3] := DeviceType shr 8;
+  { hdmi_level_shifter_value (bits 4:0). }
+  Child[7] := LevelShift;
   Child[16] := DvoPort;
   Child[19] := DdcPin;
   { efp_routed, lane_reversal, lspcon, iboost, hpd_invert (bit 4). }
@@ -244,10 +246,10 @@ begin
   PutByte(Builder, 0);
   PutByte(Builder, 0);
   PutByte(Builder, Gen9ChildBytes);
-  PutGen9Child(Builder, $0008, $1806, 10, 0, $10, $40);
-  PutGen9Child(Builder, $0004, $60D2, 1, 1, $10, $10);
-  PutGen9Child(Builder, $0040, $68C6, 8, 2, $00, $20);
-  PutGen9Child(Builder, 0, 0, 0, 0, 0, 0);
+  PutGen9Child(Builder, $0008, $1806, 10, 0, $10, $40, 0);
+  PutGen9Child(Builder, $0004, $60D2, 1, 1, $10, $10, 8);
+  PutGen9Child(Builder, $0040, $68C6, 8, 2, $00, $20, 8);
+  PutGen9Child(Builder, 0, 0, 0, 0, 0, 0, 0);
   EndBlock(Builder, Block);
   { LFP options: panel type 2. }
   Block := BeginBlock(Builder, 40);
@@ -269,6 +271,13 @@ begin
     else
       for Field := 1 to 5 do
         PutWord(Builder, 1);
+  { color_depth, 16 fast link parameters, sdrrs_msa_timing_delay,
+    edp_s3d_feature, edp_t3_optimization, then edp_vswing_preemph:
+    panel 2's nibble 0 (the low swing table). }
+  for Field := 1 to 44 do
+    PutByte(Builder, 0);
+  PutLongWord(Builder, $11111011);
+  PutLongWord(Builder, $11111111);
   EndBlock(Builder, Block);
   { LFP backlight: 6-byte entries; entry 2 active high at 1 kHz. }
   Block := BeginBlock(Builder, 43);
@@ -304,6 +313,8 @@ begin
   Check(Vbt.Children[0].HotplugInverted and Vbt.Children[1].HotplugInverted,
     Name + ': hpd_invert on ports A and B');
   CheckNumber(Vbt.PanelType, 2, Name + ': panel type 2');
+  Check((Vbt.Children[1].HdmiLevelShift = 8) and (Vbt.Children[0].HdmiLevelShift = 0),
+    Name + ': HDMI level shift 8 on port B');
   Check(Vbt.PowerSequence.Valid, Name + ': its eDP power sequence');
   CheckNumber(Vbt.PowerSequence.PowerUpToAux, 2000, Name + ': T1+T3 200 ms');
   CheckNumber(Vbt.PowerSequence.BacklightOnDelay, 120, Name + ': T8 12 ms');
@@ -323,6 +334,7 @@ begin
   ParseIntelVbt(@Builder.Data[0], Builder.Length, 10, Vbt);
   CheckGen9Vbt(Vbt, 'the Gemini Lake VBT made here');
   Check(not Vbt.Children[2].HotplugInverted, 'its port C is not inverted');
+  Check(Vbt.EdpLowSwing, 'its panel 2 asks for the low voltage swing');
   Builder.Data[BdbVersionOffset] := 195;
   ParseIntelVbt(@Builder.Data[0], Builder.Length, 10, Vbt);
   Check(Vbt.Valid and not Vbt.Children[0].HotplugInverted, 'hpd_invert is ignored before BDB 196');
@@ -341,6 +353,7 @@ begin
   ParseIntelVbt(@Data[0], Length(Data), 10, Vbt);
   CheckGen9Vbt(Vbt, 'the Asus E210MA''s VBT');
   Check(Vbt.Children[2].HotplugInverted, 'the Asus inverts port C too');
+  Check(not Vbt.EdpLowSwing, 'the Asus panel keeps the normal swing (its nibble is 1)');
 end;
 
 procedure RunGen9Tests(const VbtPath: string);

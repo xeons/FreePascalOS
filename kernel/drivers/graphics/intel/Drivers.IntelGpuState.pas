@@ -207,6 +207,9 @@ type
     FirmwareEdid: array[0..127] of Byte;
     HasFirmwareEdid: Boolean;
     DmcLoaded: Boolean;
+    { Broxton / Gemini Lake: the resistor calibration (GRC) the PHYs
+      without the resistor copied (display->state.bxt_phy_grc). }
+    BroxtonPhyGrc: LongWord;
     { Forcewake holds (Drivers.IntelForcewake). }
     ForcewakeLock: TMutex;
     ForcewakeHolds: array[TIntelForcewakeDomain] of LongInt;

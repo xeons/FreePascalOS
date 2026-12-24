@@ -41,7 +41,8 @@ uses
   PowerTests,
   ModesetTests,
   DmcTests,
-  Gen9Tests;
+  Gen9Tests,
+  Gen9DisplayTests;
 
 begin
   RunPlatformTests;
@@ -57,6 +58,7 @@ begin
   RunDmcTests;
   RunVbtTests;
   RunGen9Tests(ParamStr(2));
+  RunGen9DisplayTests;
   if Failures > 0 then
   begin
     WriteLn('INTEL GPU TEST: ', Failures, ' of ', Checks, ' checks failed');

@@ -88,6 +88,9 @@ type
     { The hotplug line is inverted (hpd_invert, BDB 196 on; Broxton and
       Gemini Lake honour it). }
     HotplugInverted: Boolean;
+    { The HDMI voltage swing entry (hdmi_level_shifter_value, BDB 158
+      on), -1 for the platform's default. }
+    HdmiLevelShift: LongInt;
     { The highest DP link rate the board allows (0: no limit), in Linux's
       units (10 kbit/s per lane: 162000 is RBR, 810000 HBR3). }
     MaximumLinkRate: LongWord;
@@ -137,6 +140,9 @@ type
     { The panel entry (0..15) or NoVbtPanel. }
     PanelType: LongInt;
     PowerSequence: TIntelPanelPowerSequence;
+    { The eDP panel wants the low voltage swing table
+      (edp_vswing_preemph's nibble for the panel is 0, BDB 173 on). }
+    EdpLowSwing: Boolean;
     Backlight: TIntelBacklight;
     PanelTimings: TIntelPanelTimings;
     { The panel type said "match the EDID's product" (0FFh), which this
@@ -211,6 +217,11 @@ const
   ChildDvoPort = 16;
   ChildDdcPin = 19;
   ChildFlags0 = 23;
+  ChildHdmiLevelShift = 7;
+  { struct bdb_edp: 16 power sequences, color_depth, 16 fast link
+    parameters, sdrrs_msa_timing_delay, edp_s3d_feature,
+    edp_t3_optimization, then edp_vswing_preemph (64 bits). }
+  EdpVswingPreemphasisOffset = 204;
   ChildAuxChannel = 25;
   ChildTypeCFlags = 33;
   ChildMaximumLinkRate = 38;
@@ -247,6 +258,11 @@ function ReadLongWord(Data: PByte): LongWord;
 begin
   Result := LongWord(Data[0]) or (LongWord(Data[1]) shl 8) or (LongWord(Data[2]) shl 16) or
     (LongWord(Data[3]) shl 24);
+end;
+
+function ReadQWord(Data: PByte): QWord;
+begin
+  Result := QWord(ReadLongWord(Data)) or (QWord(ReadLongWord(Data + 4)) shl 32);
 end;
 
 function StartsWith(Data: PByte; Text: PChar): Boolean;
@@ -388,6 +404,9 @@ begin
   Parsed.AuxChannel := Child[ChildAuxChannel];
   Parsed.LaneReversal := (Version >= 184) and ((Child[ChildFlags0] and $02) <> 0);
   Parsed.HotplugInverted := (Version >= 196) and ((Child[ChildFlags0] and $10) <> 0);
+  Parsed.HdmiLevelShift := -1;
+  if Version >= 158 then
+    Parsed.HdmiLevelShift := Child[ChildHdmiLevelShift] and $1F;
   Parsed.IsDisplayPort := (Parsed.DeviceType and VbtDeviceDisplayPort) <> 0;
   Parsed.IsEdp := Parsed.IsDisplayPort and ((Parsed.DeviceType and VbtDeviceInternalConnector) <> 0);
   Parsed.IsHdmi := ((Parsed.DeviceType and VbtDeviceTmdsDvi) <> 0) and
@@ -459,6 +478,8 @@ begin
   Vbt.PowerSequence.PowerDownDelay := ReadWord(Entry + 6);
   Vbt.PowerSequence.PowerCycleDelay := ReadWord(Entry + 8);
   Vbt.PowerSequence.Valid := True;
+  if (Vbt.Version >= 173) and (EdpVswingPreemphasisOffset + 8 <= BlockSize) then
+    Vbt.EdpLowSwing := ((ReadQWord(Block + EdpVswingPreemphasisOffset) shr (LongWord(Vbt.PanelType) * 4)) and $F) = 0;
 end;
 
 procedure ParseBacklight(var Vbt: TIntelVbt; Block: PByte; BlockSize: LongWord);
