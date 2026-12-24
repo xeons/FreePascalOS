@@ -843,14 +843,7 @@ e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
   - [Intel Wi-Fi (AX210, AX211)](architecture/wireless.md#intel-wi-fi-ax210-ax211)
     - Access point and P2P ([in Intel Wi-Fi (AX210, AX211)](architecture/wireless.md#intel-wi-fi-ax210-ax211))
   - [Wi-Fi on real hardware](architecture/wireless.md#wi-fi-on-real-hardware)
-  - [Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce)
-    - Channels ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Transmit power ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Receiving the signal ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - The station ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Scans ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Frames ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Not done yet ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - [Realtek Wi-Fi](architecture/wireless.md#realtek-wi-fi)
   - [MediaTek Wi-Fi (mt76 connac2: MT7921, MT7922, MT7925)](architecture/wireless.md#mediatek-wi-fi-mt76-connac2-mt7921-mt7922-mt7925)
   - [Realtek and MediaTek on real hardware](architecture/wireless.md#realtek-and-mediatek-on-real-hardware)
   - [The wireless service and libwireless](architecture/wireless.md#the-wireless-service-and-libwireless)
@@ -2254,5 +2247,32 @@ the Intel driver's data path and the 802.11 layer's receive checks compared line
 - [The 802.11 layer (mac80211/rx.c, wpa.c)](architecture/wireless-intel-audit.md#the-80211-layer-mac80211rxc-wpac)
 - [Totals](architecture/wireless-intel-audit.md#totals)
 - [Bugs fixed](architecture/wireless-intel-audit.md#bugs-fixed)
+
+### [Realtek Wi-Fi (rtw88)](architecture/wireless-rtw88.md)
+
+the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, firmware, data path, coexistence, what differs from Linux and why, the log on real hardware
+
+- [Realtek Wi-Fi (rtw88: RTL8821CE)](architecture/wireless-rtw88.md#realtek-wi-fi-rtw88-rtl8821ce)
+  - [rtw88 units](architecture/wireless-rtw88.md#rtw88-units)
+  - [Linux's probe and power-on order](architecture/wireless-rtw88.md#linuxs-probe-and-power-on-order)
+  - [rtw88 stages](architecture/wireless-rtw88.md#rtw88-stages)
+  - [rtw88 data path](architecture/wireless-rtw88.md#rtw88-data-path)
+  - [rtw88 coexistence](architecture/wireless-rtw88.md#rtw88-coexistence)
+  - [rtw88 against Linux](architecture/wireless-rtw88.md#rtw88-against-linux)
+  - [rtw88 tests](architecture/wireless-rtw88.md#rtw88-tests)
+  - [rtw88 on real hardware](architecture/wireless-rtw88.md#rtw88-on-real-hardware)
+
+### [Realtek Wi-Fi (rtw89)](architecture/wireless-rtw89.md)
+
+the rtw89 driver (RTL8852AE, RTL8852BE, RTL8852CE): units, stages, firmware, power tables, data path, what is left
+
+- [Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce)
+  - Channels ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Transmit power ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Receiving the signal ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - The station ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Scans ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Frames ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Not done yet ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
 
 <!-- index:end -->

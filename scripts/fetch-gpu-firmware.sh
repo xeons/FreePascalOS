@@ -54,4 +54,4 @@ else
     git -C "$directory" reset --hard FETCH_HEAD
 fi
 echo "linux-firmware $(git -C "$directory" log -1 --format='%h (%cs)') in $directory:"
-(cd "$directory" && find amdgpu i915 intel rtw89 mediatek -type f 2> /dev/null | wc -l | xargs echo "  files:")
+(cd "$directory" && find amdgpu i915 intel rtw88 rtw89 mediatek -type f 2> /dev/null | wc -l | xargs echo "  files:")
