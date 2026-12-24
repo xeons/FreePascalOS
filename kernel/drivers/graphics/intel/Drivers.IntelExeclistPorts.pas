@@ -114,6 +114,7 @@ uses
   Drivers.IntelEngines,
   Drivers.IntelGtPower,
   Drivers.IntelWorkaroundCommands,
+  Drivers.IntelCacheFlush,
   Drivers.IntelPlatforms;
 
 const
@@ -338,8 +339,10 @@ var
   Entry: QWord;
 begin
   Write := EngineStatusPage(Engine)[Engine^.CsbWriteIndex] and $FF;
-  if Write >= Engine^.CsbEntries then
+  if (Write >= Engine^.CsbEntries) or (Engine^.CsbHead = Write) then
     Exit;
+  { process_csb's rmb(): the entries are read after the write pointer. }
+  LoadFence;
   while Engine^.CsbHead <> Write do
   begin
     Engine^.CsbHead := (Engine^.CsbHead + 1) mod Engine^.CsbEntries;
@@ -369,6 +372,9 @@ begin
         end;
     end;
   end;
+  { The entries are evicted, so the next update is read fresh from
+    memory (process_csb's drm_clflush_virt_range). }
+  FlushCacheRange(EngineStatusPage(Engine) + StatusPageCsbFirst, Engine^.CsbEntries * 8);
 end;
 
 { Contexts that are neither runnable nor in a port any more are let go. }
@@ -383,25 +389,31 @@ end;
 
 { --- Writing the ports (engine lock held) ------------------------------------- }
 
-procedure PadRing(Context: PIntelHardwareContext);
+{ WaIdleLiteRestore: a context given again must have its tail moved.
+  False when the padding does not fit before the ring's end. }
+function PadRing(Context: PIntelHardwareContext): Boolean;
 var
   Ring: PLongWord;
 begin
-  { WaIdleLiteRestore: a context given again must have its tail moved. }
   Ring := GgttObjectAddress(Context^.Ring);
   if Context^.Tail + 8 > IntelRingBytes then
-    Exit;
+    Exit(False);
   Ring[Context^.Tail div 4] := MiArbCheck;
   Ring[Context^.Tail div 4 + 1] := MiNoop;
   Context^.Tail := (Context^.Tail + 8) mod IntelRingBytes;
+  Result := True;
 end;
 
 function PrepareDescriptor(Engine: PIntelEngine; Context: PIntelHardwareContext): QWord;
 var
   State: PRegisterState;
+  ForceRestore: Boolean;
 begin
+  { execlists_update_context: a tail that does not move forward is
+    restored from the image (CTX_DESC_FORCE_RESTORE). }
+  ForceRestore := False;
   if (Context^.SubmittedTail >= 0) and (Context^.SubmittedTail = Context^.Tail) then
-    PadRing(Context);
+    ForceRestore := not PadRing(Context);
   State := PRegisterState(ContextRegisterState(Context));
   State^[ContextRingTail] := Context^.Tail;
   if Engine^.Gen9 then
@@ -409,7 +421,7 @@ begin
   else
     Result := ContextDescriptor(Context^.State.Address, Context^.Id, Engine^.EngineClass, Engine^.Instance);
   { The first time, the image is read whole (intel_lrc.c's lrc_update_regs). }
-  if Context^.SubmittedTail < 0 then
+  if (Context^.SubmittedTail < 0) or ForceRestore then
     Result := Result or ContextDescriptorForceRestore;
   Context^.SubmittedTail := Context^.Tail;
 end;
@@ -433,6 +445,9 @@ begin
       Ids[Port] := Contexts[Port]^.Id;
     end;
   end;
+  { execlists_update_context's wmb(): the images and rings are complete
+    before the ELSP write. }
+  StoreFence;
   if Engine^.Gen9 then
   begin
     { write_desc to the ELSP: upper then lower dword, the last port

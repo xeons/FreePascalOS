@@ -217,6 +217,8 @@ begin
   Page := EngineStatusPage(Engine);
   for Index := 0 to LongInt(Engine^.CsbEntries) * 2 - 1 do
     Page[StatusPageCsbFirst + Index] := $FFFFFFFF;
+  { reset_csb_pointers: the entries flushed, so the GPU's are seen. }
+  FlushCacheRange(@Page[StatusPageCsbFirst], Engine^.CsbEntries * 8);
   WriteEngine(Gpu, Engine, RingContextStatusPointer, $FFFF0000 or (ResetValue shl 8) or ResetValue);
   ReadEngine(Gpu, Engine, RingContextStatusPointer);
   Engine^.CsbHead := ResetValue;
