@@ -36,11 +36,16 @@ SDIO and USB variants, and WCN3990 (SNOC, QMI).
   defaults), `Association` (peer assoc arguments as
   `ath10k_peer_assoc_prepare`), `ChannelRules` (channel power, HT40+
   flags, the access point's power level; `WirelessTest.AtherosRules.pas`)
-  and `WmiManagement` (management frames over WMI).
+  and `WmiManagement` (management frames over WMI). The byte layout of
+  every WMI-TLV command the station sends, the event TLV checks
+  (`wmi_tlv_policies`) and HTT's TX_FRM, MGMT_TX and set-up messages are
+  checked field by field against Linux's structures in
+  `WirelessTest.AtherosLayouts.pas`.
 - Kernel: `Types` (the device record), `Device` (registers, wake, resets,
   interrupts), `Pipes`, `TargetAccess` (diagnostic window), `Bmi`, `Boot`
   (chip reset, power up, OTP, board and firmware download), `Htc`, `Wmi`,
-  `HttReceive`, `HttEvents`, `HttTransmit`, `Service` (interrupt and
+  `HttReceiveRing` (the ring and its buffer pool), `HttReceive` (RX_IND,
+  in-order, chained and offloaded MSDUs), `HttEvents`, `HttTransmit`, `Service` (interrupt and
   deferred routine, crash report), `FirmwareFetch`, `CoreStart`
   (`ath10k_core_start`, `ath10k_start`, the station vdev), `Channels`,
   `Commands` (WMI commands that wait), `Scan`, `Station`, `StationEvents`,
@@ -120,7 +125,12 @@ defaults), DTIM, ERP protection, slot and preamble when they change, then
 `ath10k_bss_assoc`: peer assoc, SMPS, beamforming, vdev up, the power
 save workaround poke. Keys go to the firmware (CCMP, TKIP; 3 s for the
 HTT security indication); BIP is the 802.11 layer's in software; the
-peer is authorized after the pairwise key. Protected management frames
+peer is authorized after every pairwise key. A rekey installs the new
+key over the old one (mac80211 disables the old key of the same index
+first; the firmware ends up the same). On leaving, only the pairwise key
+is disabled (cipher NONE) before the peer goes, as mac80211's
+`ieee80211_free_sta_keys` does; the group keys are removed after the
+peer in Linux, when `ath10k_set_key` finds no peer and sends nothing. Protected management frames
 get the CCMP header mac80211 builds for `GENERATE_IV_MGMT` and 8 bytes
 of MIC room. Management frames go by HTT (TID 17) as Linux does for HTT
 3.x, unless the firmware has HAS_WMI_MGMT_TX or the MGMT_TX_WMI service
@@ -129,8 +139,13 @@ reference from a transmit slot, completed by the 0x7006/0x7007 events;
 without MGMT_TX_BY_REF TLV firmware has no command and the frame fails
 ("failed to transmit management frame via WMI: -95"), as in Linux. The
 bundle event's statuses are read from its status array (Linux reads the
-descriptor ids twice there). Data goes in native wifi mode with the QoS
-control removed.
+descriptor ids twice there); WMI holds at most 50 frames
+(TARGET_TLV_MGMT_NUM_MSDU_DESC, -28 past it). Firmware with HTT before
+3.0 gets management frames as HTT MGMT_TX (`ath10k_htt_mgmt_tx`: the
+frame's address and first 32 bytes through HTC). Data goes in native
+wifi mode with the QoS control removed. Every frame without the
+protected bit goes with TX_FRM's NO_ENCRYPT flag
+(`ath10k_tx_h_use_hwcrypto` false sets ATH10K_SKB_F_NO_HWCRYPT).
 
 Transmit power: the channel list and vdev start carry the channel's
 max_power doubled (`ChannelRules`: 20 dBm in 2.4 GHz and 30 dBm in 5 GHz
@@ -233,3 +248,9 @@ the extended board id path stops at reading the id.
   radar channels passive and hint the country to the 802.11 layer.
 - Kickouts are counted; beacon loss starts the 3 s connection loss timer.
 - The scan dwell from the 802.11 layer is ignored (firmware defaults).
+- 256 transmit slots (msdu ids) instead of TARGET_TLV_NUM_MSDU_DESC
+  (1056): each slot is a 4 KiB DMA buffer the frame is copied into; the
+  firmware is still told 1056 (`num_msdu_desc`), as Linux tells it.
+  Checksum offload (CKSUM_L3/L4) is not asked for: the network stack
+  computes checksums, as for a frame Linux sends without
+  CHECKSUM_PARTIAL.

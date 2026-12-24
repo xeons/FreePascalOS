@@ -95,7 +95,7 @@ uses
   AtherosWireless.Device,
   AtherosWireless.Pipes,
   AtherosWireless.TargetAccess,
-  AtherosWireless.HttReceive,
+  AtherosWireless.HttReceiveRing,
   AtherosWireless.StationEvents;
 
 const

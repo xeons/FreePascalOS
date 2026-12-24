@@ -63,6 +63,7 @@ const
   MaximumHostMemoryChunks = 16;
   MaximumRateSetEntries = 128;
   TlvHeaderBytes = 4;
+  ResourceConfigBytes = 44 * 4;
 
 type
   TWmiAddress = TWmiAddressBytes;
@@ -255,7 +256,8 @@ begin
   PutLe32(Command + 16, WmiAbiNamespace2);
   PutLe32(Command + 20, WmiAbiNamespace3);
   PutLe32(Command + 24, Parameters.ChunkCount);
-  Config := StartStructure(Buffer, Result, TagResourceConfig, 43 * 4);
+  { wmi_tlv_resource_config: 41 fields, rx_timeout_pri[4] among them. }
+  Config := StartStructure(Buffer, Result, TagResourceConfig, ResourceConfigBytes);
   PutLe32(Config + 0 * 4, TargetVdevs);
   PutLe32(Config + 1 * 4, TargetPeers);
   if Parameters.RxFullReorder then
@@ -297,7 +299,7 @@ begin
   HostCapabilities := ResourceFlagManagementBundleCompletion;
   if Parameters.TransmitDataAckRssi then
     HostCapabilities := HostCapabilities or ResourceFlagTransmitAckRssi;
-  PutLe32(Config + 42 * 4, HostCapabilities);
+  PutLe32(Config + 43 * 4, HostCapabilities);
   PutTlv(Buffer + Result, TagArrayStruct, Parameters.ChunkCount * (TlvHeaderBytes + 16));
   Inc(Result, TlvHeaderBytes);
   for Index := 0 to Parameters.ChunkCount - 1 do

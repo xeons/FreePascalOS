@@ -311,6 +311,10 @@ type
     TransmitBlocked: Boolean;
     TransmitFrames: QWord;
     TransmitFailed: QWord;
+    { Slots WMI holds by reference (wmi->mgmt_pending_tx, at most
+      TARGET_TLV_MGMT_NUM_MSDU_DESC). }
+    ManagementSlot: array[0..TransmitSlotCount - 1] of Boolean;
+    ManagementPending: Integer;
     ControlMemory: TDmaBuffer;
     ControlBusy: array[0..ControlSlotCount - 1] of Boolean;
 

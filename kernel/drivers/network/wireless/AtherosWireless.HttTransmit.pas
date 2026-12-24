@@ -56,6 +56,8 @@ uses
 
 const
   HttVersionMilliseconds = 3000;
+  { TARGET_TLV_MGMT_NUM_MSDU_DESC. }
+  WmiManagementPendingLimit = 50;
 
 function AllocateHttTransmit(Device: PAtherosDevice): Boolean;
 { Every slot free again (a firmware start). }
@@ -72,9 +74,15 @@ function HttTransmitFrame(Device: PAtherosDevice; Frame: PByte; Length: Integer;
   NoEncrypt: Boolean; Tid: LongWord; Tail: Integer): Boolean;
 { A slot back from the target (TX_COMPL_IND, MGMT_TX_COMPL_IND). }
 procedure CompleteTransmit(Device: PAtherosDevice; MsduId: LongWord; Acknowledged: Boolean);
-{ A transmit slot (its msdu id; -1 when none is free) and its memory,
-  for a frame WMI sends by reference; CompleteTransmit frees it. }
+{ ath10k_htt_mgmt_tx (HTT before 3.0): the frame from a slot, its
+  first 32 bytes and its address in an HTT MGMT_TX message through HTC;
+  Tail more bytes of room after it. MGMT_TX_COMPL_IND frees the slot. }
+function HttTransmitManagement(Device: PAtherosDevice; Frame: PByte; Length: Integer; Tail: Integer): Boolean;
+{ A transmit slot (its msdu id; -1 when none is free) and its memory.
+  ClaimManagementSlot: for a frame WMI sends by reference, at most
+  WmiManagementPendingLimit at once; CompleteTransmit frees it. }
 function ClaimTransmitSlot(Device: PAtherosDevice; out Buffer: PByte; out BusAddress: LongWord): Integer;
+function ClaimManagementSlot(Device: PAtherosDevice; out Buffer: PByte; out BusAddress: LongWord): Integer;
 
 implementation
 
@@ -132,6 +140,9 @@ begin
     Device^.TransmitBusy[Index] := False;
   for Index := 0 to ControlSlotCount - 1 do
     Device^.ControlBusy[Index] := False;
+  for Index := 0 to TransmitSlotCount - 1 do
+    Device^.ManagementSlot[Index] := False;
+  Device^.ManagementPending := 0;
   Device^.TransmitFree := TransmitSlotCount;
   Device^.TransmitBlocked := False;
 end;
@@ -203,8 +214,9 @@ begin
     HttMaximumAmsdu));
 end;
 
-{ ath10k_htt_tx_alloc_msdu_id. }
-function ClaimTransmitSlot(Device: PAtherosDevice; out Buffer: PByte; out BusAddress: LongWord): Integer;
+{ ath10k_htt_tx_alloc_msdu_id (idr_alloc: the lowest free id); for
+  WMI's frames also the mgmt_pending_tx limit. }
+function ClaimSlot(Device: PAtherosDevice; Management: Boolean; out Buffer: PByte; out BusAddress: LongWord): Integer;
 var
   Index: Integer;
   PreviousLevel: TPriorityLevel;
@@ -213,15 +225,20 @@ begin
   Buffer := nil;
   BusAddress := 0;
   PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
-  if Device^.TransmitFree > 0 then
+  if (Device^.TransmitFree > 0) and not (Management and (Device^.ManagementPending >= WmiManagementPendingLimit)) then
     for Index := 0 to TransmitSlotCount - 1 do
       if (Result < 0) and not Device^.TransmitBusy[Index] then
       begin
         Result := Index;
         Device^.TransmitBusy[Index] := True;
         Dec(Device^.TransmitFree);
+        if Management then
+        begin
+          Device^.ManagementSlot[Index] := True;
+          Inc(Device^.ManagementPending);
+        end;
       end;
-  if Result < 0 then
+  if (Result < 0) and not Management then
     Device^.TransmitBlocked := True;
   ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
   if Result >= 0 then
@@ -229,6 +246,27 @@ begin
     Buffer := SlotAddress(Device, Result);
     BusAddress := SlotBusAddress(Device, Result);
   end;
+end;
+
+function ClaimTransmitSlot(Device: PAtherosDevice; out Buffer: PByte; out BusAddress: LongWord): Integer;
+begin
+  Result := ClaimSlot(Device, False, Buffer, BusAddress);
+end;
+
+function ClaimManagementSlot(Device: PAtherosDevice; out Buffer: PByte; out BusAddress: LongWord): Integer;
+begin
+  Result := ClaimSlot(Device, True, Buffer, BusAddress);
+end;
+
+procedure ReleaseSlot(Device: PAtherosDevice; Slot: Integer);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
+  Device^.TransmitBusy[Slot] := False;
+  Inc(Device^.TransmitFree);
+  Device^.TransmitBlocked := True;
+  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
 end;
 
 function HttTransmitFrame(Device: PAtherosDevice; Frame: PByte; Length: Integer; Mode: LongWord;
@@ -239,7 +277,6 @@ var
   BusAddress: LongWord;
   Description: TTransmitDescription;
   Items: array[0..1] of TPipeItem;
-  PreviousLevel: TPriorityLevel;
 begin
   if (Length <= 0) or (Length + Tail > TransmitSlotBytes - TransmitFrameOffset) or (Device^.HttEndpoint < 0) then
     Exit(False);
@@ -279,13 +316,32 @@ begin
   if Result then
     Inc(Device^.TransmitFrames)
   else
-  begin
-    PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
-    Device^.TransmitBusy[Slot] := False;
-    Inc(Device^.TransmitFree);
-    Device^.TransmitBlocked := True;
-    ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
-  end;
+    ReleaseSlot(Device, Slot);
+end;
+
+function HttTransmitManagement(Device: PAtherosDevice; Frame: PByte; Length: Integer; Tail: Integer): Boolean;
+var
+  Slot: Integer;
+  Buffer: PByte;
+  BusAddress: LongWord;
+  Message: array[0..HttManagementTransmitBytes - 1] of Byte;
+begin
+  if (Length <= 0) or (Length + Tail > TransmitSlotBytes - TransmitFrameOffset) or (Device^.HttEndpoint < 0) then
+    Exit(False);
+  Slot := ClaimTransmitSlot(Device, Buffer, BusAddress);
+  if Slot < 0 then
+    Exit(False);
+  Move(Frame^, Buffer[TransmitFrameOffset], Length);
+  if Tail > 0 then
+    FillChar(Buffer[TransmitFrameOffset + Length], Tail, 0);
+  Inc(Length, Tail);
+  BuildManagementTransmit(@Message[0], BusAddress + TransmitFrameOffset, Slot, Length, Device^.VdevId,
+    Buffer + TransmitFrameOffset);
+  Result := SendControl(Device, @Message[0], HttManagementTransmitBytes) = 0;
+  if Result then
+    Inc(Device^.TransmitFrames)
+  else
+    ReleaseSlot(Device, Slot);
 end;
 
 procedure CompleteTransmit(Device: PAtherosDevice; MsduId: LongWord; Acknowledged: Boolean);
@@ -300,6 +356,11 @@ begin
   if Device^.TransmitBusy[MsduId] then
   begin
     Device^.TransmitBusy[MsduId] := False;
+    if Device^.ManagementSlot[MsduId] then
+    begin
+      Device^.ManagementSlot[MsduId] := False;
+      Dec(Device^.ManagementPending);
+    end;
     Inc(Device^.TransmitFree);
     Wake := Device^.TransmitBlocked;
     Device^.TransmitBlocked := False;

@@ -83,7 +83,7 @@ uses
   AtherosWireless.Bmi,
   AtherosWireless.Boot,
   AtherosWireless.Wmi,
-  AtherosWireless.HttReceive,
+  AtherosWireless.HttReceiveRing,
   AtherosWireless.HttTransmit,
   AtherosWireless.Commands,
   AtherosWireless.Channels;

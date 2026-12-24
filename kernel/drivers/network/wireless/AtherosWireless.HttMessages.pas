@@ -55,6 +55,7 @@ const
   HttTransmitFrame = 1;
   HttReceiveRingConfiguration = 2;
   HttAggregationConfiguration = 5;
+  HttManagementTransmit = 7;
   { T2H messages of TLV firmware (HTT_TLV_T2H_MSG_TYPE_*). }
   HttVersionConfirm = $0;
   HttReceiveIndication = $1;
@@ -107,6 +108,10 @@ const
   HttRingConfigurationBytes = 40;
   HttVersionRequestBytes = 4;
   HttAggregationBytes = 3;
+  { htt_cmd_hdr and htt_mgmt_tx_desc: pad[3], msdu_paddr, desc_id, len,
+    vdev_id, hdr[HTT_MGMT_FRM_HDR_DOWNLOAD_LEN], the qca99x0 rate. }
+  HttManagementHeaderBytes = 32;
+  HttManagementTransmitBytes = 56;
   { ATH10K_HTT_MAX_NUM_AMPDU_DEFAULT, ATH10K_HTT_MAX_NUM_AMSDU_DEFAULT. }
   HttMaximumAmpdu = 64;
   HttMaximumAmsdu = 3;
@@ -149,6 +154,9 @@ function BuildVersionRequest(Buffer: PByte): Integer;
 function BuildReceiveRingConfiguration(Buffer: PByte; AllocationIndexAddress, RingAddress: LongWord;
   RingSize, FirmwareIndex: Word): Integer;
 function BuildAggregationConfiguration(Buffer: PByte; Ampdu, Amsdu: Byte): Integer;
+{ ath10k_htt_mgmt_tx's MGMT_TX message (HttManagementTransmitBytes). }
+procedure BuildManagementTransmit(Buffer: PByte; FrameAddress, DescriptorId, Length, VdevId: LongWord;
+  Frame: PByte);
 { The 40-byte ath10k_htt_txbuf_32 of a frame (ath10k_htt_tx_32). }
 procedure BuildTransmitBuffer(Buffer: PByte; const Description: TTransmitDescription);
 { What ath10k_htt_tx_32's prefetch is for a frame of Length bytes. }
@@ -243,6 +251,23 @@ begin
   Buffer[1] := Ampdu;
   Buffer[2] := Amsdu;
   Result := HttAggregationBytes;
+end;
+
+procedure BuildManagementTransmit(Buffer: PByte; FrameAddress, DescriptorId, Length, VdevId: LongWord;
+  Frame: PByte);
+var
+  Copy: LongWord;
+begin
+  FillChar(Buffer^, HttManagementTransmitBytes, 0);
+  Buffer[0] := HttManagementTransmit;
+  PutLe32(Buffer + 4, FrameAddress);
+  PutLe32(Buffer + 8, DescriptorId);
+  PutLe32(Buffer + 12, Length);
+  PutLe32(Buffer + 16, VdevId);
+  Copy := Length;
+  if Copy > HttManagementHeaderBytes then
+    Copy := HttManagementHeaderBytes;
+  Move(Frame^, Buffer[20], Copy);
 end;
 
 function PrefetchLength(Length: LongWord): Word;
