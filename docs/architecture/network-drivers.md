@@ -197,7 +197,8 @@ the patch, when it arrives, is applied on top. The driver asks for the
 file through `Io.Firmware` (`RequestFirmware`); drivers start before any
 volume is mounted, so `Io.Startup` calls `DeliverRequestedFirmware`
 once the volumes are, which reads `/lib/firmware/<name>` from the
-system volume (`make system-disk` installs `firmware/` there) and calls
+system volume (`make system-disk` installs it there from the
+linux-firmware download of `scripts/ethernet-firmware.list`) and calls
 each driver back at passive level with the contents (or nil: the
 missing file is logged and the driver goes on without it); later
 requests are answered at once. `Drivers.RealtekFirmware` reads the file

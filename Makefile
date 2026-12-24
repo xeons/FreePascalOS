@@ -683,7 +683,7 @@ pdf-cmaps:
 filter-lists:
 	python3 -I -B scripts/fetch-filter-lists.py
 
-.PHONY: usb-image gpu-firmware wifi-firmware bluetooth-firmware
+.PHONY: usb-image gpu-firmware wifi-firmware bluetooth-firmware ethernet-firmware
 usb-image: esp $(SYSTEM_DISK)
 	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
 
@@ -735,6 +735,11 @@ wifi-firmware:
 # The same download, for scripts/bluetooth-firmware.list (Intel's ibt
 # files).
 bluetooth-firmware:
+	scripts/fetch-gpu-firmware.sh
+
+# The same download, for scripts/ethernet-firmware.list (Realtek's
+# rtl_nic files for the RTL8168, RTL8125 and RTL8126 drivers).
+ethernet-firmware:
 	scripts/fetch-gpu-firmware.sh
 
 # The system image as a network boot or the Raspberry Pi 5 is served it,

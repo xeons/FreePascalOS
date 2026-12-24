@@ -59,12 +59,14 @@
 #                   libgcc_s, libstdc++, the C.UTF-8 locale in
 #                   /usr/lib/locale) and the C test programs (from
 #                   <user-build-directory>/usr, see toolchain/c-runtime.mk)
-#   /lib/firmware   firmware devices load (from firmware/, with its
-#                   vendors' licences and WHENCE; and the graphics
-#                   firmware of scripts/gpu-firmware.list and the Wi-Fi
-#                   firmware of scripts/wifi-firmware.list from a
-#                   linux-firmware download, LINUX_FIRMWARE_DIRECTORY,
-#                   when there is one: scripts/fetch-gpu-firmware.sh)
+#   /lib/firmware   firmware devices load: the graphics, Wi-Fi,
+#                   Bluetooth and Ethernet firmware of
+#                   scripts/gpu-firmware.list, wifi-firmware.list,
+#                   bluetooth-firmware.list and ethernet-firmware.list
+#                   from a linux-firmware download,
+#                   LINUX_FIRMWARE_DIRECTORY, when there is one
+#                   (scripts/fetch-gpu-firmware.sh), with linux-firmware's
+#                   licences and a WHENCE for each list
 #   /tmp, /home
 #
 # The image is a whole disk with a GPT partition table and one partition,
@@ -216,14 +218,9 @@ if [[ -f "$user_build_directory/zoneinfo/tzdata.zi" ]]; then
     mkdir -p "$staging_directory/usr/share/zoneinfo"
     cp "$user_build_directory"/zoneinfo/* "$staging_directory/usr/share/zoneinfo/"
 fi
-# Firmware that drivers load into their devices, laid out as
-# linux-firmware is, licences and WHENCE included.
-if [[ -d "$source_directory/firmware" ]]; then
-    mkdir -p "$staging_directory/lib/firmware"
-    cp -r "$source_directory"/firmware/* "$staging_directory/lib/firmware/"
-fi
-# The graphics and Wi-Fi firmware scripts/gpu-firmware.list and
-# scripts/wifi-firmware.list name, from a
+# The firmware drivers load into their devices (the graphics, Wi-Fi,
+# Bluetooth and Ethernet firmware the scripts/*-firmware.list files
+# name), from a
 # linux-firmware download (scripts/fetch-gpu-firmware.sh) when
 # LINUX_FIRMWARE_DIRECTORY names one that is there: never part of this
 # repository, so skipped without a word otherwise.
@@ -275,6 +272,7 @@ if [[ -n "${LINUX_FIRMWARE_DIRECTORY:-}" && -d "${LINUX_FIRMWARE_DIRECTORY:-}" ]
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/gpu-firmware.list" Graphics WHENCE.gpu
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/wifi-firmware.list" Wi-Fi WHENCE.wifi
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/bluetooth-firmware.list" Bluetooth WHENCE.bluetooth
+    copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/ethernet-firmware.list" Ethernet WHENCE.ethernet
 fi
 # The native Free Pascal compiler (/bin/fpc, /bin/ppcx64 or ppca64,
 # /etc/fpc.cfg, the units in /usr/lib/fpc), when it was built
