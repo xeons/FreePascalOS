@@ -96,7 +96,8 @@ uses
   Drivers.IntelGen9DdiValues,
   Drivers.IntelGen9Ddi,
   Drivers.IntelGen9PipeBuffers,
-  Drivers.IntelGen9Outputs;
+  Drivers.IntelGen9Outputs,
+  Drivers.IntelHdmiPlan;
 
 const
   { SKL_PW_CTL_IDX_PW_2; GLK's AUX A-C and DDI IO A-C wells. }
@@ -375,7 +376,9 @@ begin
   Readout^.Mode := Mode;
   Readout^.Transcoder := Output^.Transcoder;
   Readout^.Port := Output^.Port;
-  if Output^.Kind = Gen9OutputHdmi then
+  if (Output^.Kind = Gen9OutputHdmi) and Output^.Hdmi.HasHdmiSink then
+    Readout^.DdiMode := DdiModeHdmi
+  else if Output^.Kind = Gen9OutputHdmi then
     Readout^.DdiMode := DdiModeDvi
   else
     Readout^.DdiMode := DdiModeDisplayPortSst;
@@ -390,6 +393,13 @@ begin
     Readout^.PlaneControl := PlaneGammaDisable
   else
     Readout^.PlaneControl := 0;
+  { The pipe CSC for limited range: skl_plane_ctl_crtc before Gemini
+    Lake, glk_plane_color_ctl_crtc on it. }
+  if Output^.Hdmi.LimitedColorRange then
+    if Gpu^.Facts.DisplayVersion < 10 then
+      Readout^.PlaneControl := Readout^.PlaneControl or PlaneControlPipeCscEnable
+    else
+      Readout^.PlaneColorControl := Readout^.PlaneColorControl or PlaneColorPipeCscEnable;
   Readout^.PlaneWidth := Mode.Hdisplay;
   Readout^.PlaneHeight := Mode.Vdisplay;
   Gpu^.Pipes[Pipe].PlaneOn := False;
@@ -416,7 +426,28 @@ begin
   DebugWrite(' kHz on port ');
   DebugWrite(PortName(Output^.Port));
   if Output^.Kind = Gen9OutputHdmi then
-    DebugWrite(' (HDMI')
+  begin
+    if not Output^.Hdmi.HasHdmiSink then
+      DebugWrite(' (DVI')
+    else
+    begin
+      DebugWrite(' (HDMI, infoframes');
+      if Output^.Hdmi.HasAudio then
+        DebugWrite(', audio');
+      if Output^.Hdmi.LimitedColorRange then
+        DebugWrite(', limited range');
+    end;
+    if Output^.Hdmi.Scrambling then
+    begin
+      DebugWrite(', scrambled');
+      if Output^.Hdmi.HighTmdsClockRatio then
+        DebugWrite(' at 1/40');
+      if Output^.ScdcFailed then
+        DebugWrite(' (the sink''s SCDC did not take it)')
+      else if Output^.ScramblingUnseen then
+        DebugWrite(' (the sink did not report it in 200 ms)');
+    end;
+  end
   else
   begin
     DebugWrite(' (DP link ');

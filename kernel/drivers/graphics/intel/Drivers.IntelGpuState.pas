@@ -219,6 +219,11 @@ type
     BroxtonPhyGrc: LongWord;
     { Gen9 LP's mode setting, panel power and backlight. }
     Gen9: TIntelGen9Display;
+    { One GMBUS transfer and one AUX transaction at a time (gmbus_mutex,
+      the AUX channel's lock): the mode set, hotplug and the audio poll
+      all talk to monitors. }
+    GmbusLock: TMutex;
+    AuxLock: TMutex;
     { Forcewake holds (Drivers.IntelForcewake). }
     ForcewakeLock: TMutex;
     ForcewakeHolds: array[TIntelForcewakeDomain] of LongInt;

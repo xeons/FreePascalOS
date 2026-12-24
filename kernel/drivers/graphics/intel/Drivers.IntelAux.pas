@@ -71,6 +71,7 @@ function ReadIntelEdidOverAux(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWo
 implementation
 
 uses
+  Kernel.Mutex,
   Drivers.IntelMmio;
 
 const
@@ -101,6 +102,7 @@ const
   DeferRetries = 32;
   ErrorRetries = 5;
   EdidAddress = $50;
+  SegmentAddress = $30;
 
 function ControlRegister(AuxChannel: LongInt): LongWord;
 begin
@@ -228,23 +230,35 @@ end;
 
 function ReadIntelDpcd(Gpu: PIntelGpu; AuxChannel: LongInt; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
 begin
+  AcquireMutex(Gpu^.AuxLock);
   Result := (Count > 0) and Request(Gpu, AuxChannel, AuxNativeRead, Address, Data, Count, True, False);
+  ReleaseMutex(Gpu^.AuxLock);
 end;
 
 function WriteIntelDpcd(Gpu: PIntelGpu; AuxChannel: LongInt; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
 begin
+  AcquireMutex(Gpu^.AuxLock);
   Result := (Count > 0) and Request(Gpu, AuxChannel, AuxNativeWrite, Address, Data, Count, False, False);
+  ReleaseMutex(Gpu^.AuxLock);
 end;
 
-function ReadIntelEdidOverAux(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
+function ReadEdidBlock(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
 var
   Offset: Byte;
+  Segment: Byte;
   Chunk: LongWord;
 begin
   Result := False;
   { The offset written (middle of transaction), then 16 bytes at a time,
     then the transaction ended with an address-only stop. }
   Offset := Byte((Block * 128) and $FF);
+  { Blocks from 2 on: the E-DDC segment pointer first (only then, not to
+    upset monitors that do not have one). }
+  Segment := Byte(Block shr 1);
+  if (Segment <> 0) and
+     not Request(Gpu, AuxChannel, AuxI2cWrite or AuxI2cMiddleOfTransaction, SegmentAddress, @Segment, 1, False,
+       True) then
+    Exit;
   if not Request(Gpu, AuxChannel, AuxI2cWrite or AuxI2cMiddleOfTransaction, EdidAddress, @Offset, 1, False, True) then
     Exit;
   for Chunk := 0 to 7 do
@@ -253,6 +267,13 @@ begin
       Exit;
   Request(Gpu, AuxChannel, AuxI2cRead, EdidAddress, nil, 0, True, True);
   Result := True;
+end;
+
+function ReadIntelEdidOverAux(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
+begin
+  AcquireMutex(Gpu^.AuxLock);
+  Result := ReadEdidBlock(Gpu, AuxChannel, Block, Data);
+  ReleaseMutex(Gpu^.AuxLock);
 end;
 
 end.

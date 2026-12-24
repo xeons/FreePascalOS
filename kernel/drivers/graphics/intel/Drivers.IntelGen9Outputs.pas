@@ -90,7 +90,9 @@ uses
   Graphics.KmsObjects,
   Graphics.DisplayEmulation,
   Drivers.Edid,
+  Drivers.EdidCta,
   Drivers.DisplayModes,
+  Drivers.IntelHdmiPlan,
   Drivers.IntelMmio,
   Drivers.IntelVbt,
   Drivers.IntelAux,
@@ -191,6 +193,46 @@ begin
   Result := Sum = 0;
 end;
 
+type
+  TEdidReadContext = record
+    Gpu: PIntelGpu;
+    Output: ^TIntelGen9Output;
+  end;
+  PEdidReadContext = ^TEdidReadContext;
+
+function ReadBlockOfOutput(Context: Pointer; Block: LongWord; Data: PByte): Boolean;
+var
+  Read: PEdidReadContext;
+begin
+  Read := PEdidReadContext(Context);
+  if Read^.Output^.Kind = Gen9OutputHdmi then
+    Result := ReadIntelEdidOverGmbus(Read^.Gpu, Read^.Output^.DdcPin, Block, Data)
+  else
+    Result := ReadIntelEdidOverAux(Read^.Gpu, Read^.Output^.AuxIndex, Block, Data);
+end;
+
+{ _drm_do_get_edid's extension part, then drm_parse_cea_ext; an
+  extension that does not read loses the whole EDID, as in Linux. }
+procedure ReadExtensions(Gpu: PIntelGpu; Output: Pointer);
+var
+  Context: TEdidReadContext;
+  Target: ^TIntelGen9Output;
+begin
+  Target := Output;
+  Context.Gpu := Gpu;
+  Context.Output := Target;
+  Target^.EdidBlocks := 1;
+  if Target^.HasEdid and not ReadEdidExtensions(@ReadBlockOfOutput, @Context, @Target^.Edid[0], Target^.EdidBlocks) then
+  begin
+    Target^.HasEdid := False;
+    Target^.EdidBlocks := 0;
+  end;
+  if Target^.HasEdid then
+    ParseCtaExtensions(@Target^.Edid[0], Target^.EdidBlocks, Target^.Sink)
+  else
+    ParseCtaExtensions(@Target^.Edid[0], 0, Target^.Sink);
+end;
+
 function DetectGen9Output(Gpu: PIntelGpu; Index: LongInt): Boolean;
 var
   Output: ^TIntelGen9Output;
@@ -204,6 +246,7 @@ begin
     { intel_hdmi_detect: a monitor is there when its EDID reads. }
     Output^.HasEdid := (Output^.DdcPin <> 0) and ReadIntelEdidOverGmbus(Gpu, Output^.DdcPin, 0, @Output^.Edid[0]) and
       ValidEdid(Output^.Edid);
+    ReadExtensions(Gpu, Output);
     Output^.Connected := Output^.HasEdid;
     Exit(Output^.Connected);
   end;
@@ -219,6 +262,7 @@ begin
     Output^.EdpRevision := 0;
   if Output^.HasDpcd then
     Output^.HasEdid := ReadIntelEdidOverAux(Gpu, Output^.AuxIndex, 0, @Output^.Edid[0]) and ValidEdid(Output^.Edid);
+  ReadExtensions(Gpu, Output);
   if VddTurnedOn then
     IntelPanelVddOff(Gpu);
   { eDP: the panel is always there (the firmware's EDID stands in). }
@@ -226,24 +270,28 @@ begin
   begin
     CopyMemory(@Output^.Edid[0], @Gpu^.FirmwareEdid[0], 128);
     Output^.HasEdid := ValidEdid(Output^.Edid);
+    Output^.EdidBlocks := 1;
   end;
   Output^.Connected := Output^.HasDpcd or (Output^.Kind = Gen9OutputEdp);
   Result := Output^.Connected;
 end;
 
-{ hdmi_port_clock_limit: the source's (no scrambling: 300/340 MHz), the
-  VBT's, and single-link DVI's 165 MHz for a monitor that is not HDMI (an
-  EDID without extension blocks has no HDMI vendor block). }
+{ The source's TMDS limit (594 MHz on Gemini Lake, which scrambles
+  above 340 MHz; 300 MHz on Broxton) under the VBT's. }
+function Gen9HdmiSourceMaximum(Gpu: PIntelGpu; Index: LongInt): LongWord;
+begin
+  Result := IntelHdmiSourceMaximumTmds(Gpu^.Facts.DisplayVersion, Gpu^.Gen9.Outputs[Index].HdmiMaximumClock);
+end;
+
+{ hdmi_port_clock_limit: the source's, then the sink's TMDS limit from
+  its HDMI blocks, or single-link DVI's 165 MHz for a monitor that is
+  not HDMI. }
 function Gen9HdmiClockLimit(Gpu: PIntelGpu; Index: LongInt): LongWord;
 var
   Output: ^TIntelGen9Output;
 begin
   Output := @Gpu^.Gen9.Outputs[Index];
-  Result := Gen9HdmiMaximumClock(Gpu^.Facts.DisplayVersion >= 10);
-  if (Output^.HdmiMaximumClock <> 0) and (Output^.HdmiMaximumClock < Result) then
-    Result := Output^.HdmiMaximumClock;
-  if Output^.HasEdid and (Output^.Edid[126] = 0) and (Result > 165000) then
-    Result := 165000;
+  Result := IntelHdmiPortClockLimit(Gen9HdmiSourceMaximum(Gpu, Index), Output^.Sink, Output^.Sink.IsHdmi);
 end;
 
 function PlanGen9DpLink(Gpu: PIntelGpu; Index: LongInt; PixelClock: LongWord;
@@ -275,6 +323,7 @@ var
   Cdclk: LongWord;
   BitsPerPixel: LongWord;
   Dividers: TBroxtonDividers;
+  Plan: TIntelHdmiPlan;
 begin
   Result := nil;
   Output := @Gpu^.Gen9.Outputs[Index];
@@ -288,13 +337,12 @@ begin
     Exit('wider or taller than the planes go');
   if Output^.Kind = Gen9OutputHdmi then
   begin
-    if Mode.Clock > Gen9HdmiClockLimit(Gpu, Index) then
-      Exit('faster than the port or the monitor goes (no scrambling here)');
     { hdmi_port_clock_valid. }
-    if Mode.Clock < 25000 then
-      Exit('slower than TMDS goes');
-    if (Mode.Clock > 223333) and (Mode.Clock < 240000) then
-      Exit('the port PLL cannot make 223-240 MHz');
+    Result := IntelHdmiPortClockProblem(Mode.Clock, Gen9HdmiClockLimit(Gpu, Index), GeminiLake);
+    if Result <> nil then
+      Exit;
+    if not PlanIntelHdmi(Mode, Output^.Sink, 24, Mode.Clock, Gen9HdmiSourceMaximum(Gpu, Index), Plan) then
+      Exit('its picture aspect does not fit the AVI infoframe');
     if not FindBroxtonHdmiDividers(Mode.Clock, Dividers) then
       Exit('no port PLL dividers make its clock');
     Cdclk := Gen9PipeMinimumCdclk(GeminiLake, Mode.Clock, True, False, 0, 0);
@@ -456,11 +504,11 @@ begin
     Status := DrmConnectionDisconnected;
   if (Count = 0) or not Output^.Connected then
   begin
-    SetKmsConnectorModes(@Gpu^.Graphics, Output^.Connector, Status, Modes[0..0], Width, Height, Edid, 128);
+    SetKmsConnectorModes(@Gpu^.Graphics, Output^.Connector, Status, Modes[0..0], Width, Height, Edid, LongWord(Output^.EdidBlocks) * EdidBlockBytes);
     Gpu^.Graphics.Kms.Connectors[Output^.Connector].ModeCount := 0;
   end
   else
-    SetKmsConnectorModes(@Gpu^.Graphics, Output^.Connector, Status, Modes[0..Count - 1], Width, Height, Edid, 128);
+    SetKmsConnectorModes(@Gpu^.Graphics, Output^.Connector, Status, Modes[0..Count - 1], Width, Height, Edid, LongWord(Output^.EdidBlocks) * EdidBlockBytes);
 end;
 
 function LiveBit(Gpu: PIntelGpu; Port: LongInt): Boolean;

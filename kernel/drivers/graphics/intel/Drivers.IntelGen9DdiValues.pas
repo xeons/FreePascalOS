@@ -95,10 +95,10 @@ type
     hooks) and of darkening it (hsw_crtc_disable). }
   TGen9DdiStep = (
     StepLaneOptimization, StepPortPll, StepPanelPowerOn, StepSignalLevels, StepSinkPowerOn,
-    StepLinkTraining, StepTranscoderClock, StepMsa, StepPipeSource, StepPipeMisc, StepTranscoderTimings,
+    StepLinkTraining, StepTranscoderClock, StepInfoframes, StepMsa, StepPipeSource, StepPipeMisc, StepTranscoderTimings,
     StepTranscoderConfiguration, StepLineTime, StepDdiFunction, StepTranscoderOn,
-    StepVblanksOn, StepDdiBufferOn, StepPanelBacklightOn, StepBacklightOn, StepPlanes,
-    StepBacklightOff, StepPanelBacklightOff, StepVblanksOff, StepTranscoderOff, StepDdiFunctionOff,
+    StepVblanksOn, StepSinkScrambling, StepDdiBufferOn, StepScramblingWait, StepPanelBacklightOn,
+    StepBacklightOn, StepPlanes, StepSinkScramblingOff, StepInfoframesOff, StepBacklightOff, StepPanelBacklightOff, StepVblanksOff, StepTranscoderOff, StepDdiFunctionOff,
     StepScalersOff, StepSinkPowerOff, StepTranscoderClockOff, StepDdiBufferOff, StepPanelVddOn,
     StepPanelPowerOff, StepPortPllOff, StepPlanesOff);
 
@@ -135,10 +135,6 @@ procedure Gen9DisableSteps(Kind: TGen9DdiKind; out Steps: TGen9DdiSteps);
 { A step's name for the log and the tests. }
 function Gen9DdiStepName(Step: TGen9DdiStep): PChar;
 function Gen9DdiRegister(Base: LongWord; Port: LongInt): LongWord;
-{ The highest HDMI TMDS clock without scrambling: 300 MHz on Broxton
-  (intel_hdmi_source_max_tmds_clock), 340 MHz on Gemini Lake (which
-  Linux takes to 594 MHz with scrambling, not done here). }
-function Gen9HdmiMaximumClock(GeminiLake: Boolean): LongWord;
 { intel_dp_compute_link_config_wide at one bpp: the lowest common rate
   (Broxton's source rates against the sink's standard ones up to
   SinkMaximumRate, and the VBT's limit; 0: none), then the fewest lanes
@@ -163,10 +159,10 @@ const
   Gen9StandardRates: array[0..2] of LongWord = (162000, 270000, 540000);
   StepNames: array[TGen9DdiStep] of PChar = (
     'lane optimization', 'port PLL', 'panel power on', 'signal levels', 'sink D0', 'link training',
-    'transcoder clock', 'MSA', 'pipe source', 'PIPE_MISC', 'transcoder timings', 'TRANSCONF', 'line time',
-    'DDI function', 'transcoder on', 'vblanks on', 'DDI buffer on', 'panel backlight on', 'backlight on',
-    'planes, DDB and watermarks',
-    'backlight off', 'panel backlight off', 'vblanks off', 'transcoder off', 'DDI function off',
+    'transcoder clock', 'infoframes', 'MSA', 'pipe source', 'PIPE_MISC', 'transcoder timings', 'TRANSCONF',
+    'line time', 'DDI function', 'transcoder on', 'vblanks on', 'sink scrambling', 'DDI buffer on',
+    'scrambling wait', 'panel backlight on', 'backlight on', 'planes, DDB and watermarks',
+    'sink scrambling off', 'infoframes off', 'backlight off', 'panel backlight off', 'vblanks off', 'transcoder off', 'DDI function off',
     'scalers off', 'sink D3', 'transcoder clock off', 'DDI buffer off', 'panel VDD on', 'panel power off',
     'port PLL off', 'planes off');
 
@@ -312,6 +308,9 @@ begin
     A's. }
   if Kind <> Gen9DdiEdp then
     Add(Steps, StepTranscoderClock);
+  { intel_ddi_pre_enable_hdmi: hsw_set_infoframes (DVI: all off). }
+  if not DisplayPort then
+    Add(Steps, StepInfoframes);
   if DisplayPort then
     Add(Steps, StepMsa);
   { The pipe and transcoder (hsw_configure_cpu_transcoder with the M/N). }
@@ -335,8 +334,12 @@ begin
   end
   else
   begin
+    { intel_ddi_enable_hdmi: the sink's SCDC first, the buffer, then the
+      wait for the sink to see scrambled data. }
+    Add(Steps, StepSinkScrambling);
     Add(Steps, StepSignalLevels);
     Add(Steps, StepDdiBufferOn);
+    Add(Steps, StepScramblingWait);
   end;
   { skl_commit_modeset_enables: the planes (their DDB shares and
     watermarks) after the pipe is lit. }
@@ -351,6 +354,9 @@ begin
   DisplayPort := Kind in [Gen9DdiDisplayPort, Gen9DdiEdp];
   { The planes off first (intel_crtc_disable_planes). }
   Add(Steps, StepPlanesOff);
+  { intel_ddi_disable_hdmi: the sink's scrambling and ratio reset. }
+  if not DisplayPort then
+    Add(Steps, StepSinkScramblingOff);
   { intel_ddi_disable_dp: intel_edp_backlight_off (the panel's enable
     bit and its delay, then the PWM). }
   if Kind = Gen9DdiEdp then
@@ -365,7 +371,10 @@ begin
   Add(Steps, StepScalersOff);
   { intel_ddi_post_disable_dp / _hdmi. }
   if DisplayPort then
-    Add(Steps, StepSinkPowerOff);
+    Add(Steps, StepSinkPowerOff)
+  else
+    { intel_ddi_post_disable_hdmi: the infoframes off first. }
+    Add(Steps, StepInfoframesOff);
   if Kind <> Gen9DdiEdp then
     Add(Steps, StepTranscoderClockOff);
   Add(Steps, StepDdiBufferOff);
@@ -385,14 +394,6 @@ end;
 function Gen9DdiRegister(Base: LongWord; Port: LongInt): LongWord;
 begin
   Result := Base + LongWord(Port) * DdiRegistersApart;
-end;
-
-function Gen9HdmiMaximumClock(GeminiLake: Boolean): LongWord;
-begin
-  if GeminiLake then
-    Result := 340000
-  else
-    Result := 300000;
 end;
 
 function ChooseGen9DpLink(SinkMaximumRate, SinkMaximumLanes, VbtMaximumRate, PixelClock, BitsPerPixel: LongWord;

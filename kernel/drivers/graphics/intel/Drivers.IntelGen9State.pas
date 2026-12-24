@@ -36,7 +36,9 @@ uses
   Drivers.IntelGen9Watermarks,
   Drivers.IntelGen9Ddb,
   Drivers.IntelGen9Dpll,
-  Drivers.IntelDpTraining;
+  Drivers.IntelDpTraining,
+  Drivers.EdidCta,
+  Drivers.IntelHdmiPlan;
 
 const
   Gen9Ports = 3;
@@ -94,7 +96,11 @@ type
     { What detection last saw. }
     Connected: Boolean;
     HasEdid: Boolean;
-    Edid: array[0..127] of Byte;
+    { The base block and the valid extension blocks after it, and what
+      the CTA ones say about the sink. }
+    EdidBlocks: LongInt;
+    Edid: array[0..EdidMostBlocks * EdidBlockBytes - 1] of Byte;
+    Sink: TCtaSinkInfo;
     HasDpcd: Boolean;
     Dpcd: array[0..Gen9DpcdBytes - 1] of Byte;
     { eDP: DP_EDP_DPCD_REV (700h; 0 unread, 3 eDP 1.4). }
@@ -112,6 +118,12 @@ type
     Transcoder: LongInt;
     Mode: TDrmModeModeinfo;
     DdiBuffer: LongWord;
+    { HDMI: what the pipe sends (signalling, infoframes, scrambling). }
+    Hdmi: TIntelHdmiPlan;
+    { The sink did not take its SCDC settings, or did not report
+      scrambled data in time. }
+    ScdcFailed: Boolean;
+    ScramblingUnseen: Boolean;
     { The firmware lit it (its PLL and link are the firmware's). }
     FirmwareLit: Boolean;
   end;

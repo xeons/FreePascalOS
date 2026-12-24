@@ -383,6 +383,8 @@ begin
   Result := False;
   GetPciFunctionDmaAttributes(Gpu^.Pci, Gpu^.Dma);
   InitializeMutex(Gpu^.ForcewakeLock);
+  InitializeMutex(Gpu^.GmbusLock);
+  InitializeMutex(Gpu^.AuxLock);
   InitializeIntelVmBindings;
   ReadStolenMemory(Gpu);
   DetectIntelSouthBridge(Gpu);

@@ -195,7 +195,8 @@ VBT's bpp for eDP if lower, 18 for a 6-bit EDID; the lowest of
 RBR/HBR/HBR2 the sink and the VBT's `dp_max_link_rate` allow, then the
 fewest lanes up to the sink's and the VBT's `dp_max_lane_count`; an eDP
 panel before eDP 1.4 (DPCD 700h below 3) the highest rate and most lanes,
-as Linux's `use_max_params`; HDMI: 8 bpc, four lanes, DVI signalling), CDCLK raised if needed, the DDB shared out
+as Linux's `use_max_params`; HDMI: 8 bpc, four lanes, HDMI signalling with
+infoframes for an HDMI sink and DVI for another, see "HDMI infoframes"), CDCLK raised if needed, the DDB shared out
 again (lit pipes that shrink are written first, armed by their PLANE_SURF
 and a vblank waited, then those that grow), then `EnableGen9Output` runs
 `Gen9EnableSteps`' list: lane optimization, the port PLL, eDP panel
@@ -208,10 +209,14 @@ sets every lane's Broxton swing entry; idle then normal pattern at the
 end, port A not waiting for idle as on Linux; the equalization pattern
 is the highest both ends have at any rate, as `intel_dp_training_pattern`:
 TPS3 from DPCD 1.2, TPS4 from 1.4 on Gemini Lake), TRANS_CLK_SEL (not eDP),
-TRANS_MSA_MISC, PIPESRC, PIPE_MISC (6 bpc dithered), M1/N1 and timings,
+HDMI's infoframes, TRANS_MSA_MISC, PIPESRC, PIPE_MISC (6 bpc dithered)
+and the pipe CSC (limited range only), M1/N1 and timings,
 TRANS_MULT, the frame start delay, TRANSCONF, WM_LINETIME, the DDI
-function, the transcoder on, for HDMI the signal levels and DDI buffer,
-for eDP the PWM then the panel's backlight enable. Last the plane's DDB
+function (HDMI: scrambling and the high TMDS ratio bits), the transcoder
+on, for HDMI the sink's SCDC, the signal levels, the DDI buffer and the
+wait for the sink to see scrambling, for eDP the PWM then the panel's
+backlight enable. Darkening HDMI resets the sink's SCDC after the
+planes and turns the infoframes off before the transcoder clock. Last the plane's DDB
 share, watermarks and PLANE_SIZE are written; the commit then shows the
 plane. A failed step darkens the port again and the commit reports it.
 
@@ -227,11 +232,59 @@ its established and standard sizes as CVT reduced-blanking timings, for
 an eDP panel without EDID the VBT's panel timing, and 1024x768 if nothing
 else; each kept only if the port can make it (`Gen9ModeProblem`: no
 interlace, at most 4096x4096; HDMI from 25 MHz up to 300 (Broxton) or
-340 MHz (Gemini Lake), the VBT's `hdmi_max_data_rate` (the Asus VBT says
-297 MHz for port B) and 165 MHz for a monitor whose EDID has no
-extension (not HDMI: single-link DVI), not 223.3-240 MHz, within the
-PLL's dividers, as `hdmi_port_clock_valid`; DP within a link; CDCLK
-within the platform's).
+594 MHz (Gemini Lake, scrambled above 340), the VBT's `hdmi_max_data_rate`
+(the Asus VBT says 297 MHz for port B), the sink's TMDS limit from its
+HDMI blocks or 165 MHz for a monitor that is not HDMI (single-link DVI),
+not 223.3-240 MHz nor on Gemini Lake 446.7-480 MHz, within the PLL's
+dividers, as `hdmi_port_clock_valid`; an AVI frame that can carry its
+picture aspect; DP within a link; CDCLK within the platform's).
+
+### EDID extension blocks
+
+Every block the base block counts (at most seven extensions) is read,
+as `_drm_do_get_edid`: GMBUS and I2C-over-AUX write the E-DDC segment
+pointer (30h, block / 2) first for blocks 2 on, each block gets four
+tries to be valid, a block that does not read loses the EDID, invalid
+blocks are dropped (`edid_filter_invalid_blocks`; a CTA block with a bad
+checksum stays) and the base's count and checksum fixed. GMBUS on
+Broxton/Gemini Lake turns its clock gating off around a transfer
+(Display WA #0868, GEN9_CLKGATE_DIS_4 bit 14); GMBUS and AUX each take a
+per-GPU mutex (the mode set, hotplug and the audio poll all use them).
+`Drivers.EdidCta` walks the CTA data blocks as `drm_parse_cea_ext`:
+HDMI's vendor block (an HDMI sink, its TMDS limit, infoframes when the
+HDMI video bit is set), the HDMI Forum's (infoframes, SCDC, scrambling
+and the low-rate bit, TMDS above 340 MHz), the VCDB's QS bit, the video
+and 4:2:0 video blocks, audio. `Drivers.CeaModes` holds the CTA-861
+formats and HDMI's four 4K ones, generated from Linux's `drm_edid.c` by
+`scripts/make-cea-modes.py`, and matches modes as `drm_match_cea_mode`
+(59.94 Hz clocks, the one-line-longer variants of VICs 8-28, aspect).
+
+### HDMI infoframes
+
+An HDMI sink gets HDMI signalling and, through the transcoder's
+VIDEO_DIP registers (HSW_TVIDEO_DIP_CTL 60200h and the data buffers, as
+`hsw_set_infoframes`): GCP (colour indication above 8 bpc, default phase
+when the timings allow), the AVI frame (RGB, underscan, the VIC and its
+aspect, VICs over 64 only to an HDMI 2.0 sink or one listing them,
+quantization as `drm_hdmi_avi_infoframe_quant_range`), the SPD ("Intel",
+"Integrated gfx", a PC) and the vendor frame (HDMI VIC for the 4K
+formats) when the sink takes it. Each frame is packed as `hdmi.c` does,
+with the DIP's hole at byte 3 and zero padding to 32 bytes. CTA formats
+but VIC 1 go out in limited range, as `intel_hdmi_limited_color_range`:
+the pipe CSC gets `ilk_csc_matrix_limited_range`, SKL_BOTTOM_COLOR its
+CSC bit and the plane its pipe CSC bit. A DVI sink gets none of it.
+
+### HDMI 2.0 scrambling
+
+Gemini Lake's source limit is 594 MHz, so (as
+`source_supports_scrambling`) a sink whose HDMI Forum block has SCDC and
+a TMDS rate scrambles above 340 MHz with the 1/40 TMDS bit clock ratio,
+and also below when it says it can. The sink's SCDC (I2C 54h, TMDS_CONFIG
+20h) gets the ratio (then 2 ms) and the scrambling bit over GMBUS before
+the DDI buffer goes on, and SCDC 21h is polled for up to 200 ms after;
+the transcoder's DDI function gets bits 0 and 4. Darkening resets both.
+A sink that does not answer is still lit (Linux only logs it); the lit
+line says so.
 
 A thread polls GEN8_DE_PORT_ISR's live hotplug bits (3 + port, inverted
 in hardware as the VBT says) every 250 ms. A change on a DP or HDMI port
@@ -248,13 +301,37 @@ not commit; the master sees the connector's new state when it asks.
 
 `intel.dmc=on` loads the platform's file as on Gen12 (the payload is
 checked against the platform's DMC size). Display audio starts on ports
-the firmware lit with HDMI or DP: PW_2 is the audio well, the live state
+the firmware lit with HDMI or DP, or with `intel.modeset=on` on every
+HDMI and DP output, each following the pipe the mode set lit it on (an
+HDMI sink only: a DVI monitor has no ELD; the poll notices a pipe that
+moved or went dark): PW_2 is the audio well, the live state
 is GEN8_DE_PORT_ISR's (after hotplug detection is turned on, inverted as
 the VBT says: the Asus VBT inverts all three ports), the ELD comes from
-the EDID over GMBUS or AUX. Before the codec is powered CDCLK is raised
+every block of the EDID over GMBUS or AUX. Before the codec is powered CDCLK is raised
 to the audio minimum by the CD2X divider alone on the running pipe;
 Gemini Lake's firmware CDCLK is often 79.2 or 158.4 MHz, Broxton's 144.
 A change needing another VCO (every pipe off) is refused and logged.
+
+### Caching without an LLC
+
+Gen9 LP has no LLC but snoops (`has_snoop`), and its GGTT is not
+coherent. `Drivers.IntelCacheRules` (pure) is i915's rules: the cache
+levels NONE/LLC/L3_LLC/WT map to PAT indices 0-3 (`LEGACY_CACHELEVEL`;
+Gen12 `TGL_CACHELEVEL` 3/0/0/2), PPGTT entries get PWT|PCD for NONE (the
+private PAT's entry 3, uncached), PCD for WT, the PAT bit (entry 4,
+snooped) otherwise (`gen8_pte_encode`), scratch pages uncached. Objects
+start at LLC (snooped) when the platform has an LLC or snoops, as
+`i915_gem_object_create_shmem`; SET_CACHING NONE/CACHED/DISPLAY and
+GET_CACHING follow `i915_gem_set_caching_ioctl`. Each buffer carries its
+read and write domains, coherency and `cache_dirty`; SET_DOMAIN and
+SW_FINISH, the execbuffer's moves to the GPU (`eb_move_to_gpu`, then
+read domains to GPU, a written object to RENDER) and the scanout pin
+(NONE, then `i915_gem_object_flush_if_display`) CLFLUSH exactly where
+`i915_gem_clflush_object` would, with the sfence/mfence and the GGTT
+write flush (a posting read of RING_TAIL 2030h). MMAP_OFFSET's GTT/WC/
+WB/UC kinds get their own fake offsets (WC and UC need PAT, FIXED is
+ENODEV for system memory); the dumb map is WC without an LLC. Gen12
+keeps its cached scanout and flip-time flushes.
 
 ### The GT
 
@@ -373,7 +450,9 @@ With `intel.modeset=on` also:
     [intel] Gen9 output 2: DP on port C, AUX 2
     [intel] Gen9 LP mode setting on: 3 outputs, CDCLK 79200 kHz, DBUF 1020 blocks
     [intel] hotplug: HDMI on port B connected, EDID read
-    [intel] pipe B lit: 1920x1080 at 148500 kHz on port B (HDMI, 24 bpp), CDCLK 316800 kHz, DDB 424-1020
+    [intel] pipe B lit: 1920x1080 at 148500 kHz on port B (HDMI, infoframes, audio, limited range, 24 bpp), CDCLK 316800 kHz, DDB 424-1020
+    [intel] pipe B lit: 3840x2160 at 594000 kHz on port B (HDMI, infoframes, audio, limited range, scrambled at 1/40, 24 bpp), CDCLK 316800 kHz, DDB 424-1020
+    [intel] pipe B lit: 1280x1024 at 108000 kHz on port B (DVI, 24 bpp), CDCLK 158400 kHz, DDB 424-1020
     [intel] hotplug: HDMI on port B disconnected
     [intel] pipe B darkened
 
@@ -437,7 +516,16 @@ Broxton's ROW_CHICKEN), the indirect context batch dword by dword, the
 null render state's relocations and auxiliary batch, PAT, MOCS and L3
 pairs, the render workaround list and `wa_list_apply`'s rule, the
 whitelist, `BXT_RP_STATE_CAP` and `intel_gpu_freq`, and the stolen
-reserved decode with the RC6 context placement. QEMU cannot emulate an Intel GPU;
+reserved decode with the RC6 context placement. `CacheTests`: cache
+levels to PAT indices and PTE bits on Gen9 LP and Gen12, coherency,
+domain transitions and when CLFLUSH happens, the scanout rule,
+SET/GET_CACHING, the mmap kinds. `HdmiTests`: the CTA format tables and
+`drm_match_cea_mode` (59.94 Hz, the alternate timings, aspect, HDMI
+VICs), CTA block parsing, extension reading with retries and the
+filter, the AVI/SPD/vendor frames byte for byte with their checksums,
+the DIP hole, the HDMI plan (HDMI or DVI, range, audio, GCP, scrambling
+and the 1/40 ratio), the TMDS limits and PLL holes, and the Asus
+E210MA's panel EDID (no extensions). QEMU cannot emulate an Intel GPU;
 the QEMU graphics tests only show nothing else broke.
 
 ### Differences from Linux kept on purpose
@@ -451,10 +539,16 @@ the QEMU graphics tests only show nothing else broke.
   no MST, no PSR, no DSC, no FEC; at most 8 bits per colour (Linux takes
   10 for a 10-bit monitor); link training falls back inside the commit
   (Linux re-runs the mode set); no sink count or downstream port checks.
-- HDMI: no AVI or other infoframes, so the port signals DVI (no audio on
-  a newly lit HDMI pipe; Linux sends HDMI with infoframes to an HDMI
-  sink); no scrambling, so Gemini Lake stops at 340 MHz (Linux 594); no
-  DP++ dual mode adapter handling. Only the EDID's first block is read.
+- HDMI: 8 bits per colour only (Linux takes 12 for a deep colour sink),
+  RGB only (no YCbCr 4:2:0 output), no HDR (DRM) or gamut infoframes,
+  no Broadcast RGB / content type / colorspace properties (their
+  automatic defaults), no DP++ dual mode adapter handling, no GMBUS
+  bit-banging retry, no re-mode set when a sink loses its SCDC settings
+  on a hotplug (`intel_hdmi_reset_link`); the cursor does not get the
+  pipe CSC bit in limited range. The EDID: no HF-EEODB block count and
+  no header repair. A GMBUS NAK waits out the 50 ms timeout. Audio on a
+  pipe that goes dark is turned off by the next poll (Linux turns it off
+  before the pipe). DP's limited range for CTA formats is not done.
 - CDCLK counts audio's minimum for every DP and HDMI pipe (Linux only
   for pipes with audio): a CDCLK at least as high as Linux's.
 - Pipe gamma and CSC are not loaded: the planes bypass them (Linux's
@@ -471,9 +565,7 @@ the QEMU graphics tests only show nothing else broke.
 - GT: the L3 flush scratch of the indirect context batch is in the
   second page of that batch's object (Linux uses the GT scratch page).
   The golden render state's page is freed after a synchronous wait.
-  Every binding uses PAT index 0 (snooped on Gen9 LP): Linux maps
-  `I915_CACHE_NONE` objects uncached, so this costs snoop bandwidth but
-  never coherency. An engine reset goes on when the prepare step times
+  An engine reset goes on when the prepare step times
   out (Linux skips the first try). No GuC/HuC (Linux does not use the
   GuC for submission on Gen9 either), no OA/perf, no `intel_sseu`
   reconfiguration from user space, no RC6 residency counters, no
@@ -493,13 +585,12 @@ golden render state, the self tests, GETPARAM). Still to do, in order:
 
 1. On the laptops: boot with `intel.modeset=on`, plug and unplug HDMI
    and DP (USB-C on the Acer if it has DP alt mode through a VBT port),
-   check the brightness keys; fix what the hardware says. Then HDMI
-   infoframes and audio on hotplugged pipes, eDP rate tables, CDCLK
-   lowering, suspend/resume of the Gen9 display.
+   check the brightness keys, an HDMI TV (infoframes, audio, limited
+   range) and a 4K60 HDMI 2.0 monitor on the Asus (scrambling); fix
+   what the hardware says. Then eDP rate tables, CDCLK lowering,
+   suspend/resume of the Gen9 display.
 2. The GT on the laptops: boot, check the log lines above, then run
    Mesa iris and ANV (glxgears/vkcube-class tests) and fix what the
    hardware says.
-3. The non-LLC caching rules in full: objects follow SET_CACHING and
-   the mmap type (uncached PAT index for `I915_CACHE_NONE`, clflush on
-   CPU access domains as `i915_gem_clflush_object`), so scanout buffers
-   written through a WB map reach memory; today every page is snooped.
+3. Interrupt-driven hotplug, Gen9 display suspend/resume, CDCLK
+   lowering, HDMI deep colour.
