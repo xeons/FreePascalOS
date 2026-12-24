@@ -38,6 +38,7 @@ uses
   Drivers.IntelGen9Ddb,
   Drivers.IntelGen9Dpll,
   Drivers.IntelDpTraining,
+  Drivers.IntelGen9DdiValues,
   Drivers.EdidCta,
   Drivers.IntelHdmiPlan,
   Drivers.IntelGen9PowerMap,
@@ -114,6 +115,8 @@ type
     SinkCount: LongInt;
     { eDP: DP_EDP_DPCD_REV (700h; 0 unread, 3 eDP 1.4). }
     EdpRevision: Byte;
+    { The eDP 1.4 panel's DP_SUPPORTED_LINK_RATES (none: LINK_BW_SET). }
+    SinkRates: TGen9DpRates;
     { The pipe it is lit on (-1: dark) and the link it runs. }
     Pipe: LongInt;
     LinkRate: LongWord;

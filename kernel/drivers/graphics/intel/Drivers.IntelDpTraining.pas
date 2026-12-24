@@ -65,6 +65,7 @@ interface
 const
   DpcdLinkBandwidthSet = $100;
   DpcdLaneCountSet = $101;
+  DpcdLinkRateSet = $115;
   DpcdTrainingPatternSet = $102;
   DpcdTrainingLaneSet = $103;
   DpcdLaneStatus = $202;
@@ -80,6 +81,8 @@ const
   MaximumVoltageSwing = 3;
   MaximumPreEmphasis = 3;
   MaximumDpLanes = 4;
+  { DP_MAX_SUPPORTED_RATES: the entries of DP_SUPPORTED_LINK_RATES. }
+  MaximumDpSinkRates = 8;
 
 type
   TDpLaneLevels = array[0..MaximumDpLanes - 1] of Byte;
@@ -107,6 +110,10 @@ type
     SupportsPatternFour: Boolean;
     { TRAINING_AUX_RD_INTERVAL's channel equalization wait (us). }
     EqualizationDelay: LongWord;
+    { An eDP 1.4 sink's DP_SUPPORTED_LINK_RATES (kHz, as read); with any,
+      the rate is set by its index (use_rate_select). }
+    RateTableCount: LongWord;
+    RateTable: array[0..MaximumDpSinkRates - 1] of LongWord;
   end;
 
   TDpTrainingResult = record
@@ -128,6 +135,8 @@ procedure TrainDpLink(const Callbacks: TDpTrainingCallbacks; const Sink: TDpSink
 { One rate and lane count only; True if trained. }
 function TrainDpLinkAt(const Callbacks: TDpTrainingCallbacks; const Sink: TDpSinkCapabilities;
   LinkRate, Lanes: LongWord; var Outcome: TDpTrainingResult): Boolean;
+{ The index of LinkRate in the sink's rate table; -1 if not there. }
+function DpRateIndex(const Sink: TDpSinkCapabilities; LinkRate: LongWord): LongInt;
 { The fallback after a failure at LinkRate/Lanes; False when none is left. }
 function NextDpFallback(var LinkRate, Lanes: LongWord; MaximumRate: LongWord): Boolean;
 { drm_dp_channel_eq_ok on DP_LANE0_1_STATUS onwards (the lanes' status
@@ -340,10 +349,45 @@ begin
   Outcome.FailedStep := 'channel equalization';
 end;
 
+function DpRateIndex(const Sink: TDpSinkCapabilities; LinkRate: LongWord): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to LongInt(Sink.RateTableCount) - 1 do
+    if Sink.RateTable[Index] = LinkRate then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ intel_dp_link_training_set_bw: LINK_BW_SET and LANE_COUNT_SET, or for
+  a sink with a rate table LANE_COUNT_SET then LINK_RATE_SET (an eDP 1.4
+  sink ignores LINK_RATE_SET once LINK_BW_SET is written). }
+function WriteLinkSettings(const Callbacks: TDpTrainingCallbacks; const Sink: TDpSinkCapabilities;
+  LinkRate, Lanes: LongWord): Boolean;
+var
+  Data: array[0..1] of Byte;
+  Index: LongInt;
+begin
+  Data[1] := Lanes;
+  if Sink.EnhancedFraming then
+    Data[1] := Data[1] or DpcdEnhancedFraming;
+  if Sink.RateTableCount = 0 then
+  begin
+    Data[0] := LinkRate div 27000;
+    Exit(Callbacks.WriteDpcd(Callbacks.Context, DpcdLinkBandwidthSet, @Data[0], 2));
+  end;
+  { intel_dp_rate_select: index 0 when the rate is not in the table. }
+  Index := DpRateIndex(Sink, LinkRate);
+  if Index < 0 then
+    Index := 0;
+  Data[0] := Byte(Index);
+  Result := Callbacks.WriteDpcd(Callbacks.Context, DpcdLaneCountSet, @Data[1], 1) and
+    Callbacks.WriteDpcd(Callbacks.Context, DpcdLinkRateSet, @Data[0], 1);
+end;
+
 function TrainDpLinkAt(const Callbacks: TDpTrainingCallbacks; const Sink: TDpSinkCapabilities;
   LinkRate, Lanes: LongWord; var Outcome: TDpTrainingResult): Boolean;
 var
-  Data: array[0..1] of Byte;
   Levels: TDpLaneLevels;
   Off: Byte;
 begin
@@ -354,11 +398,7 @@ begin
     Outcome.FailedStep := 'source';
     Exit;
   end;
-  Data[0] := LinkRate div 27000;
-  Data[1] := Lanes;
-  if Sink.EnhancedFraming then
-    Data[1] := Data[1] or DpcdEnhancedFraming;
-  if not Callbacks.WriteDpcd(Callbacks.Context, DpcdLinkBandwidthSet, @Data[0], 2) then
+  if not WriteLinkSettings(Callbacks, Sink, LinkRate, Lanes) then
   begin
     Outcome.FailedStep := 'DPCD';
     Exit;

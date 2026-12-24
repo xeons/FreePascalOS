@@ -300,6 +300,7 @@ begin
   Callbacks.WriteDpcd := @StepWrite;
   Callbacks.ReadDpcd := @StepRead;
   Callbacks.Delay := @StepDelay;
+  FillChar(Capabilities, SizeOf(Capabilities), 0);
   Capabilities.MaximumLinkRate := 270000;
   Capabilities.MaximumLanes := 2;
   Capabilities.EnhancedFraming := True;
@@ -314,6 +315,119 @@ begin
     IntToStr(Sink.Applied[3]) + ' ' + IntToStr(Sink.Applied[4]));
   CheckNumber(Outcome.Levels[0] and 3, 3, 'trained at swing 3');
   CheckNumber((Outcome.Levels[0] shr 3) and 3, 0, 'with the pre-emphasis capped to 0');
+end;
+
+type
+  TLinkWrites = record
+    BandwidthWrites: LongInt;
+    LaneCount: LongInt;
+    RateSelect: LongInt;
+  end;
+  PLinkWrites = ^TLinkWrites;
+
+function RecordSetLink(Context: Pointer; LinkRate, Lanes: LongWord): Boolean;
+begin
+  Result := True;
+end;
+
+procedure RecordSetSource(Context: Pointer; Pattern: LongWord; const Levels: TDpLaneLevels);
+begin
+end;
+
+function RecordWrite(Context: Pointer; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
+begin
+  case Address of
+    DpcdLinkBandwidthSet: Inc(PLinkWrites(Context)^.BandwidthWrites);
+    DpcdLaneCountSet: PLinkWrites(Context)^.LaneCount := Data[0];
+    DpcdLinkRateSet: PLinkWrites(Context)^.RateSelect := Data[0];
+  end;
+  Result := True;
+end;
+
+{ A sink that never locks: training stops after clock recovery. }
+function RecordRead(Context: Pointer; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
+begin
+  FillChar(Data^, Count, 0);
+  Result := True;
+end;
+
+procedure RecordDelay(Context: Pointer; Microseconds: LongWord);
+begin
+end;
+
+procedure RunRateTableChecks;
+var
+  Table: array[0..15] of Byte;
+  Rates: TGen9DpRates;
+  Common: TGen9DpRates;
+  NoTable: TGen9DpRates;
+  Rate: LongWord;
+  Lanes: LongWord;
+  Writes: TLinkWrites;
+  Callbacks: TDpTrainingCallbacks;
+  Capabilities: TDpSinkCapabilities;
+  Outcome: TDpTrainingResult;
+begin
+  { intel_edp_set_sink_rates: 8100, 10800, 13500 (200 kHz units), then
+    0 ends the table. }
+  FillChar(Table, SizeOf(Table), 0);
+  Table[0] := $A4; Table[1] := $1F;
+  Table[2] := $30; Table[3] := $2A;
+  Table[4] := $BC; Table[5] := $34;
+  Table[8] := $A4; Table[9] := $1F;
+  DecodeEdpSinkRates(@Table[0], Rates);
+  Check((Rates.Count = 3) and (Rates.Rates[0] = 162000) and (Rates.Rates[1] = 216000) and (Rates.Rates[2] = 270000),
+    'an eDP 1.4 rate table: 1.62, 2.16, 2.7 GHz up to the first zero');
+  Gen9CommonDpRates(0, Rates, 0, Common);
+  Check((Common.Count = 3) and (Common.Rates[1] = 216000), 'the table''s rates within bxt_rates (MAX_LINK_RATE unused)');
+  Rates.Rates[2] := 810000;
+  Gen9CommonDpRates(0, Rates, 0, Common);
+  Check(Common.Count = 2, 'HBR3 in a table is not a Broxton rate');
+  Rates.Rates[2] := 270000;
+  Gen9CommonDpRates(0, Rates, 216000, Common);
+  Check((Common.Count = 2) and (Common.Rates[1] = 216000), 'the VBT''s limit on a table');
+  NoTable.Count := 0;
+  Gen9CommonDpRates(0, NoTable, 0, Common);
+  Check((Common.Count = 1) and (Common.Rates[0] = 162000), 'no rate in the DPCD: 1.62 GHz (intel_dp_set_default_sink_rates)');
+  Gen9CommonDpRates(540000, NoTable, 0, Common);
+  Check((Common.Count = 3) and (Common.Rates[0] = 162000) and (Common.Rates[1] = 270000) and
+    (Common.Rates[2] = 540000), 'no table: the standard rates up to MAX_LINK_RATE');
+  Gen9CommonDpRates(0, Rates, 0, Common);
+  Check(ChooseGen9DpLinkFrom(Common, 1, 76420, 18, False, Rate, Lanes) and (Rate = 216000) and (Lanes = 1),
+    '1366x768 at 18 bpp on one lane: the table''s 2.16 GHz');
+  Rate := 270000;
+  Lanes := 4;
+  Check(NextGen9DpFallback(Common, Rate, Lanes) and (Rate = 216000) and (Lanes = 4), 'fallback 2.7 -> 2.16 x4');
+  Check(NextGen9DpFallback(Common, Rate, Lanes) and (Rate = 162000) and (Lanes = 4), 'fallback 2.16 -> 1.62 x4');
+  Check(NextGen9DpFallback(Common, Rate, Lanes) and (Rate = 270000) and (Lanes = 2), 'fallback 1.62 x4 -> 2.7 x2');
+  { intel_dp_link_training_set_bw with use_rate_select: LANE_COUNT_SET
+    and LINK_RATE_SET (the index), never LINK_BW_SET. }
+  FillChar(Writes, SizeOf(Writes), 0);
+  Writes.LaneCount := -1;
+  Writes.RateSelect := -1;
+  Callbacks.Context := @Writes;
+  Callbacks.SetLink := @RecordSetLink;
+  Callbacks.SetSource := @RecordSetSource;
+  Callbacks.WriteDpcd := @RecordWrite;
+  Callbacks.ReadDpcd := @RecordRead;
+  Callbacks.Delay := @RecordDelay;
+  FillChar(Capabilities, SizeOf(Capabilities), 0);
+  Capabilities.MaximumLinkRate := 270000;
+  Capabilities.MaximumLanes := 2;
+  Capabilities.EnhancedFraming := True;
+  Capabilities.RateTableCount := 3;
+  Capabilities.RateTable[0] := 162000;
+  Capabilities.RateTable[1] := 216000;
+  Capabilities.RateTable[2] := 270000;
+  FillChar(Outcome, SizeOf(Outcome), 0);
+  TrainDpLinkAt(Callbacks, Capabilities, 216000, 2, Outcome);
+  CheckNumber(Writes.BandwidthWrites, 0, 'rate select: no LINK_BW_SET');
+  CheckNumber(Writes.LaneCount, 2 or DpcdEnhancedFraming, 'rate select: LANE_COUNT_SET 2 with enhanced framing');
+  CheckNumber(Writes.RateSelect, 1, 'rate select: LINK_RATE_SET 1 for 2.16 GHz');
+  Capabilities.RateTableCount := 0;
+  FillChar(Writes, SizeOf(Writes), 0);
+  TrainDpLinkAt(Callbacks, Capabilities, 270000, 2, Outcome);
+  CheckNumber(Writes.BandwidthWrites, 1, 'no table: LINK_BW_SET as before');
 end;
 
 procedure RunLinkChecks;
@@ -350,6 +464,7 @@ end;
 procedure RunGen9PipeTests;
 begin
   RunLinkChecks;
+  RunRateTableChecks;
   RunDdbChecks;
   RunDdiChecks;
   RunTrainingStepChecks;

@@ -146,6 +146,10 @@ function IntelPatIndexOfLevel(const Platform: TIntelCachePlatform; Level: LongWo
 { The PPGTT entry's caching bits for PatIndex: gen8_pte_encode before
   Gen12, gen12_pte_encode from Gen12. }
 function IntelPpgttCacheBits(const Platform: TIntelCachePlatform; PatIndex: LongWord): QWord;
+{ gen8_ppgtt_create's vm->has_read_only (!IS_GRAPHICS_VER(11, 12)):
+  read-only PPGTT entries, the scratch page's among them
+  (gen8_init_scratch). }
+function IntelPpgttHasReadOnly(const Platform: TIntelCachePlatform): Boolean;
 { i915_gem_object_has_cache_level. }
 function IntelObjectHasCacheLevel(const State: TIntelCacheState; const Platform: TIntelCachePlatform;
   Level: LongWord): Boolean;
@@ -231,6 +235,11 @@ begin
     Result := TigerLakeCacheLevels[Level]
   else
     Result := Level;
+end;
+
+function IntelPpgttHasReadOnly(const Platform: TIntelCachePlatform): Boolean;
+begin
+  Result := (Platform.GraphicsVersion < 11) or (Platform.GraphicsVersion > 12);
 end;
 
 function IntelPpgttCacheBits(const Platform: TIntelCachePlatform; PatIndex: LongWord): QWord;

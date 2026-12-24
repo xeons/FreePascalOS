@@ -70,6 +70,11 @@ begin
     'a Gen9 LP snooped read-only entry');
   CheckNumber(EncodePpgttEntryWithBits($123000, IntelPpgttCacheBits(Gen12, 0), False),
     EncodePpgttEntry($123000, 0, False), 'Gen12 write-back as before');
+  { gen8_init_scratch: the scratch PTE read-only where has_read_only. }
+  Check(IntelPpgttHasReadOnly(Gen9), 'Gen9 LP: PPGTT has_read_only (scratch page read-only)');
+  Check(not IntelPpgttHasReadOnly(Gen12), 'Gen12: no PPGTT has_read_only (scratch page writable)');
+  CheckNumber(EncodePpgttEntryWithBits($123000, IntelPpgttCacheBits(Gen9, 0), IntelPpgttHasReadOnly(Gen9)), $123019,
+    'gen8_init_scratch: the Gen9 LP scratch PTE (uncached, read-only)');
   { gen8_pde_encode: LLC no bits, NONE PWT|PCD (the scratch tables). }
   CheckNumber(EncodePageDirectoryEntry($5000), $5003, 'a page directory entry (cached)');
   CheckNumber(EncodeUncachedDirectoryEntry($5000), $501B, 'a scratch directory entry (uncached)');
