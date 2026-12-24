@@ -473,11 +473,15 @@ begin
     Log('intel.gt=off: no render node');
   SetOperations(Gpu^.InterruptsConnected);
   { Drivers.IntelSuspend replays display 12/13's PLLs and combo PHYs;
-    Gen9 LP has neither, so it is not suspended by the driver yet. }
-  if Gpu^.Facts.DisplayVersion < 11 then
+    Gen9 LP goes through its power wells, DC9 and the mode set
+    (Drivers.IntelGen9Suspend), which needs intel.modeset=on to light
+    the panel again. }
+  if (Gpu^.Facts.DisplayVersion < 11) and not (Gpu^.Facts.IsGen9LowPower and Gpu^.ModesetAllowed) then
   begin
     Operations.Suspend := nil;
     Operations.Resume := nil;
+    if Gpu^.Facts.IsGen9LowPower then
+      Log('intel.modeset=off: no driver suspend (nothing could light the panel after it)');
   end;
   DescribeDevice(Gpu);
   PrepareGraphicsDevice(@Gpu^.Graphics);

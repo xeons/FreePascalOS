@@ -95,6 +95,12 @@ notice, as the Gen12 units do.
 | `Drivers.IntelGen9PipeBuffers` | the DDB shares and watermarks written, shrinking pipes first | `skl_watermark.c`, `skl_universal_plane.c` |
 | `Drivers.IntelGen9Modeset` | the KMS commit on a pipe: CDCLK, link, enable/disable | `intel_display.c`, `intel_cdclk.c` |
 | `Drivers.IntelGen9State` | the Gen9 display state the units share | |
+| `Drivers.IntelGen9PowerMap` | the BXT/GLK power wells, their domains, get/put by reference, async puts, sanitize and verify (pure, host-tested) | `intel_display_power_map.c`, `intel_display_power.c` |
+| `Drivers.IntelGen9DcStates` | DC_STATE_EN writes, DC5 and DC9, DBUF, the PCH reset handshake, display clock gating (pure, host-tested) | `intel_display_power_well.c`, `intel_display_power.c`, `intel_display_clock_gating.c` |
+| `Drivers.IntelGen9DisplayCore` | the hsw, DC off and DPIO common well operations, display core init/uninit, suspend_late and resume_early (pure, host-tested) | `intel_display_power_well.c`, `intel_display_power.c` |
+| `Drivers.IntelGen9Power` | the wells on the hardware: the lock, the users' domains, the 100 ms delayed puts' thread, the log | `intel_display_power.c` |
+| `Drivers.IntelGen9Suspend` | the display's part of a suspend to RAM and resume | `i915_driver.c`, `intel_display_driver.c` |
+| `Drivers.IntelGtResume` | the GT after a resume: full reset, init_hw, RPS, engines, RC6 | `gt/intel_gt_pm.c`, `gt/intel_reset.c` |
 
 Changed for Gen9: `Drivers.IntelGpu` (stolen base, options, the GT
 skipped), `Drivers.IntelInterrupts` (Gen8 dispatch), `Drivers.IntelPowerWells`,
@@ -461,12 +467,116 @@ What Linux 7.3.7 does on Gen9 LP and this driver follows:
   class, ENODEV for empty topology), the topology query from the Gen9
   masks, and the rest of the Gen12 interface unchanged.
 
+### Display power wells, DC states and suspend
+
+From Linux 7.3.7 (`intel_display_power_map.c`, `intel_display_power.c`,
+`intel_display_power_well.c`, `i915_driver.c`, `gt/intel_gt_pm.c`).
+
+The wells, in list order (a get walks it forwards and switches a well on
+when its count goes from 0 to 1, a put backwards): always-on (every
+domain), PW_1 (no domains: the display core's, HSW index 14, fuses),
+DC off (PW_2's domains plus AUX A, GMBUS, GT_IRQ, DC_OFF, INIT), PW_2
+(index 15, fuses, holds pipe B/C's interrupt registers: pipes B and C,
+their panel fitters, transcoders A-C, DDI lanes B/C, VGA, audio, AUX
+B/C, INIT), the DPIO common lane wells (a PHY each: port A's PHY1 and,
+on Broxton, PHY0 for B and C; Gemini Lake has PHY0 for B and PHY2 for
+C), and on Gemini Lake the AUX A-C wells (indices 8-10) and the DDI IO
+A-C wells (1-3, not INIT's). A crtc holds its pipe, transcoder (eDP's
+is always-on), DDI lanes and IO, the panel fitter when scaled, and for
+DP/eDP the main link's AUX; an AUX transfer its channel's AUX (put 100
+ms later), GMBUS its domain, the awake GT GT_IRQ (put 100 ms after it
+parks), display audio AUDIO_MMIO and AUDIO_PLAYBACK.
+
+Registers: HSW_PWR_WELL_CTL1-4 at 45400h-4540Ch (BIOS, driver, KVMR,
+debug), request bit 2·index+1, state bit 2·index. SKL_FUSE_STATUS
+42000h, the gate's bit 27-gate (PW_1 waits for gate 0 before its
+request and gate 1 after; PW_2 for gate 2 after). A disable waits 1 ms
+for the state to clear only when no other register requests the well
+(the DMC keeps PW_1 through the BIOS and debug registers).
+DC_STATE_EN 45504h: 0 disable, 1 up to DC5, 8 DC9 (DC6 is not allowed
+on GLK/BXT); a write is read back and rewritten until it reads right
+seven times in a row, at most 100 rewrites. DBUF_CTL_S0 45008h (request
+bit 31, state bit 30, 10 µs). HSW_NDE_RSTWRN_OPT 46408h bit 4 (the PCH
+reset handshake) is cleared. The DC off well's enable sets DC_STATE_EN
+to 0 and checks DBUF and the PHYs in use; its disable allows DC5 when
+the DMC is loaded (with PW_2 off). Without the DMC every well stays on
+(Linux holds INIT for it).
+
+Boot: the DC tracking read, `bxt_display_core_init` (DC states off, the
+handshake off, PW_1, `bxt_cdclk_init_hw`'s sanitize, DBUF on), every
+INIT well on, the BIOS's requests moved to the driver register, the
+display clock gating workarounds (CHICKEN_PAR1_1 bit 3, CHICKEN_DCPR_1
+bit 13, DISP_ARB_CTL bit 31, GLK's PWM gating off at 46530h bits 13-14;
+Broxton's RM_TIMEOUT 950 and DISP_FBC_WM_DIS). The firmware-lit pipes
+take their domains at the readout; at the end of the takeover INIT is
+given back and wells left on without a user go off.
+
+Suspend (`SuspendIntelGpu`): INIT taken again (every well on), the
+hotplug thread held, every lit pipe darkened through the mode set, the
+panel's forced VDD off, audio's domains put, the engines waited idle,
+the GT parked with RC6 and RPS off, the GGTT kept, every interrupt
+reset (the powered pipes, EDP_PSR, DE port, DE misc, PCU), then
+`suspend_late`: INIT put, the delayed puts done, `bxt_display_core_uninit`
+(DC states off, DBUF off, CDCLK to the 19.2 MHz bypass, PW_1's request
+off, 10 µs), the panel sequencer marked for reprogramming, DC9.
+
+Resume: the DC tracking read, DC9 left, `bxt_display_core_init(resume)`
+with the DMC program written again, INIT's wells on; the GGTT, the
+interrupts, the GT (below), GMBUS reset (GMBUS0 and GMBUS4 to 0), the
+panel sequencer's delays programmed again, hotplug detection on, audio's
+domains taken, the hotplug thread resynced (every live line compared),
+then the KMS core's recommit lights the pipes through `ApplyGen9Crtc` →
+`LightPipe` (the backlight at its kept level), and INIT is given back
+100 ms later.
+
+The GT (`intel_gt_resume`): every engine readied for reset and the GT
+reset whole (GDRST full, twice, 2 ms each, 50 µs settle), forcewake,
+RC6 sanitized (PG_ENABLE, RC_CONTROL, RC_STATE to 0), the GT
+workarounds with `gtt_write_workarounds` (L3_LRA_1_GPGPU 5FF101FFh, the
+64K IPS field, GTT_CACHE_EN F0007FFFh; these were missing at boot too),
+the PAT and MOCS L3 pairs, RPS, every engine's workarounds and
+whitelist then `execlists_resume` (its MOCS, execlists, the CSB, the
+ports emptied; a context still running at the suspend is canceled), the
+engine interrupts (with Gen9's master error and semaphore bits), RC6
+(the BIOS's RC6 setup is checked only at boot). The golden render state
+is not run again (Linux runs it only for the default image, kept in
+memory).
+
+Runtime DC5 needs nothing more: it is the DC off well's put when the
+last user goes (every DP/eDP pipe dark, no AUX or GMBUS transfer for
+100 ms, the GT parked). Runtime DC9 (device runtime suspend) is not
+done.
+
+Log lines after a suspend and resume (both laptops; the Acer's list has
+`dpio-common-bc` and no AUX/DDI IO wells):
+
+    [intel] suspend: 1 pipes darkened through the mode set, hotplug held
+    [intel] display power wells (suspend: display core uninitialized, DC9): always-on on/.. PW_1 off DC_off on PW_2 off ...; DC_STATE_EN 0x08
+    [intel] suspend: GT parked (RC6 and RPS off), GGTT kept, display core in DC9
+    [intel] display power wells (resume: DC9 left, display core initialized, INIT held): ... PW_2 on/1 dpio-common-a on/1 ...; DC_STATE_EN 0x00
+    [intel] resume: GT reset (GDRST full); workarounds, PAT, MOCS, RPS, engines restarted, RC6
+    [intel] resume: display core back, hotplug resynced; the pipes are lit by the recommit
+    [intel] pipe A lit: 1366x768 at ... kHz on port A (eDP, ...)
+    [intel] display power wells (resume: INIT given back after the recommit): ... PW_2 off ...
+
+and at boot `display power wells (display core initialized, INIT
+held)`, `display power wells (boot: INIT given back, unused wells off)`
+(with `N left on unused by the firmware turned off` when the firmware
+left some) and `the main DMC is loaded (DC5 when the display power
+wells are all off)`. Trouble: `display power: DC state mismatch`,
+`writing the DC state failed`, `a power well did not come on`, `a
+power gate's fuses did not load`, `a DDI PHY in use did not come back
+from DC5`, `unexpected DBUF power state`, `display power wells (...)`
+followed by `<well>: on without a reference` or `off with a reference`,
+`CDCLK not initialized`, `resume: GT reset not acknowledged`, or a
+pipe that does not light after the resume.
+
 ### Log lines to expect
 
 Asus E210MA (Gemini Lake, eDP 1366x768, firmware frame buffer 800x600):
 
     [intel] Gemini Lake (device 3185, revision ..), graphics 9, display 10, GT0, south bridge ...
-    [intel] power wells (main): firmware 0x..., driver 0x..., now 0x...
+    [intel] display power wells (display core initialized, INIT held): always-on on/.. PW_1 on DC_off on/.. PW_2 on/.. ...; DC_STATE_EN 0x00
     [intel] eDP panel power: sequencer 0 (the VBT's), power up 200 ms, backlight on 12 / off 200 ms, power down 50 ms, power cycle 500 ms (PP_ON 0x07D00001, PP_OFF 0x01F40001)
     [intel] backlight: BXT PWM controller 0, period 19200 (the firmware's; the VBT says 1000 Hz), minimum 0, duty N, on
     [backlight] using intel-bxt-pwm (19201 levels ...)   (instead of acpi-video)
@@ -504,7 +614,8 @@ pin and level shift are the VBT's.) A failed light-up says
 `pipe B not lit: link training` (or the step that failed).
 
 With `intel.dmc=on`: `i915/glk_dmc_ver1_04.bin: DMC 1.4, 2072 dwords;
-loading` and `the main DMC is loaded (display C states stay off)`.
+loading` and `the main DMC is loaded (DC5 when the display power wells
+are all off)`.
 Acer (Apollo Lake, 1920x1080 frame buffer): `Broxton (Apollo Lake) (device
 5A84, ...), graphics 9, display 9`, the GT line with `3 subslices (mask
 0x07), 18 EUs (pooled, at least 9 in a pool)` (fewer on a fused part),
@@ -570,7 +681,16 @@ the DIP hole, the HDMI plan (HDMI or DVI, range, audio, GCP, scrambling
 and the 1/40 ratio), the TMDS limits and PLL holes, and the Asus
 E210MA's panel EDID (no extensions). `HotplugTests`: storm counting
 (long pulses only, the period, the threshold) and the short pulse's
-masks, sink count and RX_CAP_CHANGED. QEMU cannot emulate an Intel GPU;
+masks, sink count and RX_CAP_CHANGED. `Gen9PowerTests`: both well lists
+against Linux's (names, order, indices, PHYs, domains), the crtc
+domains, get order (DC states off before PW_2, PW_2's pipe interrupts,
+the PHY after) and put order, nested references, async puts taken over
+by a get and flushed, the DC_STATE_EN rewrite loop (3 stale reads, and
+one that never sticks), the allowed mask, the DMC mismatch, DC5's
+check, DBUF, the handshake, the clock gating values, and the boot, the
+suspend (DC off, DBUF, CDCLK, PW_1, 10 µs, the sequencer, DC9) and the
+resume (DC9 off, DC off, handshake, PW_1, CDCLK, DBUF, DMC, the INIT
+wells) as register traces, with sanitize and verify. QEMU cannot emulate an Intel GPU;
 the QEMU graphics tests only show nothing else broke.
 
 ### Differences from Linux kept on purpose
@@ -615,7 +735,19 @@ the QEMU graphics tests only show nothing else broke.
   counted in the thread, so pulses between two wakes count once. An
   output lit on one pipe cannot move to another in one
   commit; display audio ports are the ones the firmware lit.
-- Suspend/resume is not done on Gen9 LP (driver suspend is off there).
+- Power wells (see "Display power wells, DC states and suspend"): no
+  PSR, so DC5 is entered only while every DP/eDP output is dark (an
+  eDP pipe holds AUX A, which holds DC off, as in Linux without PSR);
+  no runtime suspend of the device (DC9 at runtime), no `disable_power_well`
+  option. Display audio holds AUDIO_PLAYBACK from its first power-up to
+  the suspend (Linux puts it when the codec idles). The PHYs are checked
+  only for being on after DC5 (`bxt_dpio_phy_verify_state` checks every
+  register), CDCLK is not compared after DC5, and turning pipe B/C's
+  interrupts off before PW_2 goes does not wait for a running handler
+  (`intel_parent_irq_synchronize`).
+- Suspend needs `intel.modeset=on` (without it nothing could light the
+  panel again, so the driver suspend stays off). The GT resume does not
+  stop the command streamers before the full reset (S3 powered them off).
 - The DSI transcoders (MIPI A/C) are not read: neither laptop has DSI.
 - GT: the L3 flush scratch of the indirect context batch is in the
   second page of that batch's object (Linux uses the GT scratch page).
@@ -629,21 +761,23 @@ the QEMU graphics tests only show nothing else broke.
 ### Status of Gen9 LP and what is left
 
 Built, host-tested where pure, not yet run on the hardware: platform
-recognition, stolen memory, Gen8 interrupts, power wells and DC states,
-the takeover with flips (and the unscale), the DMC, display audio with
-CDCLK, hotplug detection, the eDP panel power sequencer and BXT PWM
-backlight, `intel.modeset=on`'s mode setting and hotplug, and the GT
-(execlists on all four engines, workarounds, MOCS/PAT, RC6/RPS, the
-golden render state, the self tests, GETPARAM). Still to do, in order:
+recognition, stolen memory, Gen8 interrupts, power wells by reference
+with DC5 and DC9, suspend to RAM and resume, the takeover with flips
+(and the unscale), the DMC, display audio with CDCLK, hotplug
+detection, the eDP panel power sequencer and BXT PWM backlight,
+`intel.modeset=on`'s mode setting and hotplug, and the GT (execlists on
+all four engines, workarounds, MOCS/PAT, RC6/RPS, the golden render
+state, the self tests, GETPARAM). Still to do, in order:
 
 1. On the laptops: boot with `intel.modeset=on`, plug and unplug HDMI
    and DP (USB-C on the Acer if it has DP alt mode through a VBT port),
    check the brightness keys, an HDMI TV (infoframes, audio, limited
-   range) and a 4K60 HDMI 2.0 monitor on the Asus (scrambling); fix
-   what the hardware says. Then eDP rate tables,
-   suspend/resume of the Gen9 display.
+   range) and a 4K60 HDMI 2.0 monitor on the Asus (scrambling), suspend
+   and resume a few times (the log lines in "Display power wells, DC
+   states and suspend"); fix what the hardware says. Then eDP rate
+   tables.
 2. The GT on the laptops: boot, check the log lines above, then run
    Mesa iris and ANV (glxgears/vkcube-class tests) and fix what the
    hardware says.
-3. Gen9 display suspend/resume, HDMI deep colour, DP link retraining
-   on a short pulse.
+3. PSR (DC5 with the panel lit), runtime suspend (DC9 when idle), HDMI
+   deep colour, DP link retraining on a short pulse.

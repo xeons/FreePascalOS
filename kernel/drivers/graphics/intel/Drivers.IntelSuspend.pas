@@ -38,6 +38,14 @@
   This is a best effort until full modesetting is written: the combo
   PHY's calibration and the sink-guided link training are not done, so
   the log says what was replayed and whether the transcoder came back.
+
+  Gen9 LP replays nothing: its display goes dark through the mode set,
+  the display core is uninitialized and put in DC9
+  (Drivers.IntelGen9Suspend), and waking it is initialized again, the
+  GT reset and restarted in Linux's order (Drivers.IntelGtResume), and
+  the KMS core's recommit lights the pipes through the mode set
+  (docs/architecture/intel-graphics-gen9.md, "Display power wells, DC
+  states and suspend").
 }
 unit Drivers.IntelSuspend;
 
@@ -73,6 +81,9 @@ uses
   Drivers.IntelWorkarounds,
   Drivers.IntelGtPower,
   Drivers.IntelAux,
+  Drivers.IntelGtStart,
+  Drivers.IntelGtResume,
+  Drivers.IntelGen9Suspend,
   Drivers.IntelVbt;
 
 const
@@ -101,8 +112,6 @@ const
   PanelPowerUnlock = LongWord($ABCD) shl 16;
   WaitMicroseconds = 50000;
   DpcdNoAuxHandshake = $40;
-  { Interrupt bits wanted again (as at start). }
-  EngineInterruptBits = GtRenderUserInterrupt or GtContextSwitchInterrupt;
 
 type
   TSavedPipe = record
@@ -253,15 +262,24 @@ var
   Index: LongInt;
 begin
   Gpu := IntelGpuOf(Device);
+  if Gpu^.Facts.IsGen9LowPower then
+    PrepareGen9DisplaySuspend(Gpu);
   if Gpu^.GtStarted then
     for Index := 0 to MaximumIntelEngines - 1 do
       if Gpu^.Engines[Index].Started and not WaitForIntelEngineIdle(@Gpu^.Engines[Index], IdleWaitMilliseconds) then
         Log('suspend: an engine was still busy after a second (its work may be lost)');
   SuspendIntelGtPower(Gpu);
   SaveGgtt(Gpu);
-  SaveDisplay(Gpu);
+  if not Gpu^.Facts.IsGen9LowPower then
+    SaveDisplay(Gpu);
   QuietIntelInterrupts(Gpu);
-  Log('suspend: GT parked, GGTT and display state kept');
+  if Gpu^.Facts.IsGen9LowPower then
+  begin
+    FinishGen9DisplaySuspend(Gpu);
+    Log('suspend: GT parked (RC6 and RPS off), GGTT kept, display core in DC9');
+  end
+  else
+    Log('suspend: GT parked, GGTT and display state kept');
 end;
 
 procedure ResumeGt(Gpu: PIntelGpu);
@@ -287,9 +305,9 @@ begin
     RestartIntelEngine(Gpu, Engine);
     ApplyEngineWorkarounds(Gpu, Engine);
   end;
-  EnableIntelRenderInterrupts(Gpu, EngineInterruptBits);
+  EnableIntelRenderInterrupts(Gpu, IntelEngineInterruptBits(Gpu));
   if Gpu^.VideoEnginesAllowed then
-    EnableIntelVideoInterrupts(Gpu, EngineInterruptBits, Gpu^.Engines[IntelEngineVideo0Index].Started,
+    EnableIntelVideoInterrupts(Gpu, IntelEngineInterruptBits(Gpu), Gpu^.Engines[IntelEngineVideo0Index].Started,
       Gpu^.Engines[IntelEngineVideo2Index].Started, Gpu^.Engines[IntelEngineVideoEnhancementIndex].Started);
   { The GT power state as at boot (this forcewake hold becomes the awake
     GT's). }
@@ -393,6 +411,15 @@ var
   Gpu: PIntelGpu;
 begin
   Gpu := IntelGpuOf(Device);
+  if Gpu^.Facts.IsGen9LowPower then
+  begin
+    BeginGen9DisplayResume(Gpu);
+    RestoreGgtt(Gpu);
+    ReenableIntelInterrupts(Gpu);
+    ResumeIntelGen9Gt(Gpu);
+    FinishGen9DisplayResume(Gpu);
+    Exit;
+  end;
   RestoreGgtt(Gpu);
   ResumeDisplay(Gpu);
   ReenableIntelInterrupts(Gpu);

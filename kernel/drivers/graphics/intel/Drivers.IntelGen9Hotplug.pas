@@ -97,6 +97,12 @@ uses
 
 { The hotplug thread, after the device is registered. }
 procedure StartGen9Hotplug(Gpu: PIntelGpu);
+{ intel_hpd_block_all for the suspend (a detection under way finishes
+  first; the pulses wait), and after the resume the interrupt pins
+  armed again and every line compared with what was seen before (the
+  resume's intel_hpd_init and the hotplug poll). }
+procedure BlockGen9Hotplug(Gpu: PIntelGpu);
+procedure UnblockGen9Hotplug(Gpu: PIntelGpu);
 implementation
 
 uses
@@ -334,18 +340,25 @@ begin
     for Port := 0 to Gen9Ports - 1 do
       if Gpu^.Gen9.StormUntil[Port] <> 0 then
         Polled := True;
-    if Polled then
+    if Polled or Gpu^.Gen9.HotplugBlocked then
       Timeout := HotplugPollMilliseconds
     else
       Timeout := InfiniteTimeout;
     Now := ClockNanoseconds;
     for Port := 0 to Gen9Ports - 1 do
-      if RetryAt[Port] <> 0 then
+      if (RetryAt[Port] <> 0) and not Gpu^.Gen9.HotplugBlocked then
         if RetryAt[Port] <= Now then
           Timeout := 0
         else if (RetryAt[Port] - Now) div NanosecondsPerMillisecond + 1 < Timeout then
           Timeout := (RetryAt[Port] - Now) div NanosecondsPerMillisecond + 1;
     WaitForEventWithOptions(Gpu^.Gen9.HotplugWakeup, Timeout, False);
+    if Gpu^.Gen9.HotplugBlocked then
+      Continue;
+    if Gpu^.Gen9.HotplugResync then
+    begin
+      Gpu^.Gen9.HotplugResync := False;
+      First := True;
+    end;
     Pins := LongWord(AtomicExchange(Gpu^.Gen9.PendingHotplugPins, 0));
     Long := LongWord(AtomicExchange(Gpu^.Gen9.PendingHotplugLong, 0));
     Now := ClockNanoseconds;
@@ -404,6 +417,26 @@ begin
     SetGen9HotplugInterrupts(Gpu, InterruptPins(Gpu));
     Gpu^.Gen9.HotplugInterrupts := True;
   end;
+  SignalEvent(Gpu^.Gen9.HotplugWakeup);
+end;
+
+procedure BlockGen9Hotplug(Gpu: PIntelGpu);
+begin
+  Gpu^.Gen9.HotplugBlocked := True;
+  if not Gpu^.Gen9.HotplugThreadStarted then
+    Exit;
+  AcquireMutex(Gpu^.Gen9.Lock);
+  ReleaseMutex(Gpu^.Gen9.Lock);
+end;
+
+procedure UnblockGen9Hotplug(Gpu: PIntelGpu);
+begin
+  Gpu^.Gen9.HotplugResync := True;
+  Gpu^.Gen9.HotplugBlocked := False;
+  if not Gpu^.Gen9.HotplugThreadStarted then
+    Exit;
+  if Gpu^.Gen9.HotplugInterrupts then
+    SetGen9HotplugInterrupts(Gpu, InterruptPins(Gpu));
   SignalEvent(Gpu^.Gen9.HotplugWakeup);
 end;
 

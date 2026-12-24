@@ -2088,6 +2088,7 @@ Broxton/Apollo Lake and Gemini Lake: takeover, panel power and backlight, mode s
   - [DMC, audio, hotplug](architecture/intel-graphics-gen9.md#dmc-audio-hotplug)
   - [Caching without an LLC](architecture/intel-graphics-gen9.md#caching-without-an-llc)
   - [The GT](architecture/intel-graphics-gen9.md#the-gt)
+  - [Display power wells, DC states and suspend](architecture/intel-graphics-gen9.md#display-power-wells-dc-states-and-suspend)
   - [Log lines to expect](architecture/intel-graphics-gen9.md#log-lines-to-expect)
   - [Tests](architecture/intel-graphics-gen9.md#tests)
   - [Differences from Linux kept on purpose](architecture/intel-graphics-gen9.md#differences-from-linux-kept-on-purpose)
