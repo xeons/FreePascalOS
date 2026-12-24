@@ -337,6 +337,7 @@ const
   BitDmaBurstSize64 = $2;
   BitDmaBurstSize512 = $1;
   BitDmaBurstSize1024 = $0;
+  { REG_RXPKTNUM ($2B0) is not here: REG_RXPKT_NUM ($284) has its Pascal name. }
   RegEarlyModeControl = $2BC;
   RegIntMig = $304;
   RegHciMixCfg = $3FC;
