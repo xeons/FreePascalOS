@@ -320,15 +320,20 @@ var
   Lanes: LongWord;
   Edid: array[0..127] of Byte;
 begin
-  Check(ChooseGen9DpLink(270000, 4, 0, 148500, 24, Rate, Lanes) and (Rate = 162000) and (Lanes = 4),
+  Check(ChooseGen9DpLink(270000, 4, 0, 148500, 24, False, Rate, Lanes) and (Rate = 162000) and (Lanes = 4),
     '1080p on an HBR x4 sink: the lowest rate first, RBR x4');
-  Check(ChooseGen9DpLink(270000, 2, 0, 76420, 18, Rate, Lanes) and (Rate = 162000) and (Lanes = 2),
+  Check(ChooseGen9DpLink(270000, 2, 0, 76420, 18, False, Rate, Lanes) and (Rate = 162000) and (Lanes = 2),
     'the Asus panel''s 1366x768 at 18 bpp: RBR x2');
-  Check(ChooseGen9DpLink(540000, 4, 0, 533250, 24, Rate, Lanes) and (Rate = 540000) and (Lanes = 4),
+  Check(ChooseGen9DpLink(540000, 4, 0, 533250, 24, False, Rate, Lanes) and (Rate = 540000) and (Lanes = 4),
     '4K60 needs HBR2 x4');
-  Check(not ChooseGen9DpLink(540000, 4, 270000, 533250, 24, Rate, Lanes), 'not with the VBT''s HBR limit');
-  Check(not ChooseGen9DpLink(162000, 1, 0, 148500, 24, Rate, Lanes) and (Lanes = 0), 'nor 1080p on RBR x1');
-  Check(not ChooseGen9DpLink(810000, 4, 0, 1200000, 24, Rate, Lanes), 'HBR3 is not a Broxton rate');
+  Check(not ChooseGen9DpLink(540000, 4, 270000, 533250, 24, False, Rate, Lanes), 'not with the VBT''s HBR limit');
+  Check(not ChooseGen9DpLink(162000, 1, 0, 148500, 24, False, Rate, Lanes) and (Lanes = 0), 'nor 1080p on RBR x1');
+  Check(not ChooseGen9DpLink(810000, 4, 0, 1200000, 24, False, Rate, Lanes), 'HBR3 is not a Broxton rate');
+  Check(ChooseGen9DpLink(270000, 2, 0, 76420, 18, True, Rate, Lanes) and (Rate = 270000) and (Lanes = 2),
+    'an eDP 1.3 panel runs its maximum link: HBR x2');
+  Check(ChooseGen9DpLink(810000, 4, 270000, 76420, 18, True, Rate, Lanes) and (Rate = 270000) and (Lanes = 4),
+    'the maximum within the VBT''s limit');
+  Check(not ChooseGen9DpLink(162000, 1, 0, 148500, 24, True, Rate, Lanes), 'or nothing if that does not fit');
   CheckNumber(Gen9DpBitsPerPixel(0, nil), 24, 'DP at 8 bits per colour');
   CheckNumber(Gen9DpBitsPerPixel(18, nil), 18, 'the VBT''s 18 bpp panel');
   FillChar(Edid, SizeOf(Edid), 0);

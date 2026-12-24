@@ -86,6 +86,9 @@ type
     HdmiLevelShift: LongInt;
     { The VBT's DP rate limit (0: none). }
     MaximumLinkRate: LongWord;
+    { The VBT's HDMI clock and DP lane limits (0: none). }
+    HdmiMaximumClock: LongWord;
+    DpMaximumLanes: LongWord;
     Encoder: LongInt;
     Connector: LongInt;
     { What detection last saw. }
@@ -94,6 +97,8 @@ type
     Edid: array[0..127] of Byte;
     HasDpcd: Boolean;
     Dpcd: array[0..Gen9DpcdBytes - 1] of Byte;
+    { eDP: DP_EDP_DPCD_REV (700h; 0 unread, 3 eDP 1.4). }
+    EdpRevision: Byte;
     { The pipe it is lit on (-1: dark) and the link it runs. }
     Pipe: LongInt;
     LinkRate: LongWord;

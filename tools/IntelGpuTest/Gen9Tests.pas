@@ -202,7 +202,7 @@ begin
   Child[1] := Handle shr 8;
   Child[2] := DeviceType and $FF;
   Child[3] := DeviceType shr 8;
-  { hdmi_level_shifter_value (bits 4:0). }
+  { hdmi_level_shifter_value (bits 4:0), hdmi_max_data_rate (7:5). }
   Child[7] := LevelShift;
   Child[16] := DvoPort;
   Child[19] := DdcPin;
@@ -247,7 +247,8 @@ begin
   PutByte(Builder, 0);
   PutByte(Builder, Gen9ChildBytes);
   PutGen9Child(Builder, $0008, $1806, 10, 0, $10, $40, 0);
-  PutGen9Child(Builder, $0004, $60D2, 1, 1, $10, $10, 8);
+  { HDMI at most 297 MHz (hdmi_max_data_rate 1), as the Asus VBT. }
+  PutGen9Child(Builder, $0004, $60D2, 1, 1, $10, $10, $28);
   PutGen9Child(Builder, $0040, $68C6, 8, 2, $00, $20, 8);
   PutGen9Child(Builder, 0, 0, 0, 0, 0, 0, 0);
   EndBlock(Builder, Block);
@@ -355,6 +356,9 @@ begin
   CheckNumber(Vbt.PanelType, 2, Name + ': panel type 2');
   Check((Vbt.Children[1].HdmiLevelShift = 8) and (Vbt.Children[0].HdmiLevelShift = 0),
     Name + ': HDMI level shift 8 on port B');
+  Check((Vbt.Children[1].HdmiMaximumClock = 297000) and (Vbt.Children[2].HdmiMaximumClock = 0),
+    Name + ': HDMI on port B at most 297 MHz (hdmi_max_data_rate 1)');
+  CheckNumber(Vbt.Children[2].DpMaximumLanes, 0, Name + ': no DP lane limit before BDB 244');
   Check(Vbt.PowerSequence.Valid, Name + ': its eDP power sequence');
   CheckNumber(Vbt.PowerSequence.PowerUpToAux, 2000, Name + ': T1+T3 200 ms');
   CheckNumber(Vbt.PowerSequence.BacklightOnDelay, 120, Name + ': T8 12 ms');

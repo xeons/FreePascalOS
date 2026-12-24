@@ -94,6 +94,11 @@ type
     { The highest DP link rate the board allows (0: no limit), in Linux's
       units (10 kbit/s per lane: 162000 is RBR, 810000 HBR3). }
     MaximumLinkRate: LongWord;
+    { The highest HDMI TMDS clock (kHz, hdmi_max_data_rate, BDB 204 on;
+      0: the platform's) and DP lanes (dp_max_lane_count + 1, BDB 244
+      on; 0: no limit). }
+    HdmiMaximumClock: LongWord;
+    DpMaximumLanes: LongWord;
   end;
 
   { The panel's power sequencing, in 100 microsecond units (Linux's
@@ -246,6 +251,9 @@ const
   ChildHdmiLevelShift = 7;
   ChildAuxChannel = 25;
   ChildTypeCFlags = 33;
+  { hdmi_max_data_rate in bits 7:5 of the level shifter's byte;
+    dp_max_lane_count in bits 7:6 of the flags byte. }
+  HdmiMaximumClocks: array[0..7] of LongWord = (0, 297000, 165000, 594000, 340000, 300000, 0, 0);
   ChildMaximumLinkRate = 38;
   ChildMinimumBytes = 26;
 
@@ -422,6 +430,10 @@ begin
   Parsed.HdmiLevelShift := -1;
   if Version >= 158 then
     Parsed.HdmiLevelShift := Child[ChildHdmiLevelShift] and $1F;
+  if Version >= 204 then
+    Parsed.HdmiMaximumClock := HdmiMaximumClocks[Child[ChildHdmiLevelShift] shr 5];
+  if Version >= 244 then
+    Parsed.DpMaximumLanes := (Child[ChildFlags0] shr 6) + 1;
   Parsed.IsDisplayPort := (Parsed.DeviceType and VbtDeviceDisplayPort) <> 0;
   Parsed.IsEdp := Parsed.IsDisplayPort and ((Parsed.DeviceType and VbtDeviceInternalConnector) <> 0);
   Parsed.IsHdmi := ((Parsed.DeviceType and VbtDeviceTmdsDvi) <> 0) and

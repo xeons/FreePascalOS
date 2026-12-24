@@ -82,6 +82,7 @@ uses
   Debug.Output,
   Drivers.IntelMmio,
   Drivers.IntelDisplayRegisters,
+  Drivers.IntelDisplayReadout,
   Drivers.IntelModeset,
   Drivers.IntelPowerWells,
   Drivers.IntelPipeUnscale,
@@ -91,10 +92,10 @@ uses
   Drivers.IntelGen9State,
   Drivers.IntelGen9Clocks,
   Drivers.IntelGen9Cdclk,
-  Drivers.IntelGen9Watermarks,
   Drivers.IntelGen9Ddb,
   Drivers.IntelGen9DdiValues,
   Drivers.IntelGen9Ddi,
+  Drivers.IntelGen9PipeBuffers,
   Drivers.IntelGen9Outputs;
 
 const
@@ -102,18 +103,7 @@ const
   PowerWell2 = 15;
   GeminiLakeAuxWells: array[0..2] of LongInt = (8, 9, 10);
   GeminiLakeDdiWells: array[0..2] of LongInt = (1, 2, 3);
-  DisplayArbitrationControl2 = $45004;
-  DisplayIpcEnable = $8;
   PlaneGammaDisable = LongWord(1) shl 13;
-  CursorWidth = 64;
-
-procedure LogLine(What: PChar);
-begin
-  DebugBeginMessage;
-  DebugWriteTag('intel');
-  DebugWriteLine(What);
-  DebugEndMessage;
-end;
 
 function GeminiLake(Gpu: PIntelGpu): Boolean;
 begin
@@ -174,6 +164,37 @@ begin
   end;
 end;
 
+{ A lit pipe whose plane cannot be flipped as it is (tiled, another
+  format, scaled without the unscale) is darkened, to be lit afresh by
+  the first commit. }
+procedure DarkenRefusedPipes(Gpu: PIntelGpu);
+var
+  Pipe: LongInt;
+  Index: LongInt;
+  Reason: PChar;
+begin
+  for Pipe := 0 to Gen9Pipes - 1 do
+  begin
+    Index := Gpu^.Gen9.PipeOutput[Pipe];
+    if Index < 0 then
+      Continue;
+    Reason := TakeOverRefusal(Gpu^.Pipes[Pipe].Readout);
+    if Reason = nil then
+      Continue;
+    DisableGen9Output(Gpu, Index);
+    Gpu^.Pipes[Pipe].Readout.Lit := False;
+    Gpu^.Gen9.PipeDdb[Pipe].Start := 0;
+    Gpu^.Gen9.PipeDdb[Pipe].Finish := 0;
+    DebugBeginMessage;
+    DebugWriteTag('intel');
+    DebugWrite('pipe ');
+    DebugWrite(PipeLetter(Pipe));
+    DebugWrite(' darkened for a fresh mode set: ');
+    DebugWriteLine(Reason);
+    DebugEndMessage;
+  end;
+end;
+
 procedure StartGen9Modeset(Gpu: PIntelGpu);
 var
   Index: LongInt;
@@ -199,6 +220,7 @@ begin
       InitBroxtonPhy(Gpu, Phy);
   MarkFirmwareOutputs(Gpu);
   Gpu^.Gen9.LatenciesRead := ReadLatencies(Gpu, Gpu^.Gen9.Latencies);
+  DarkenRefusedPipes(Gpu);
   for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
     DetectGen9Output(Gpu, Index);
   Gpu^.Gen9.Enabled := True;
@@ -276,9 +298,7 @@ begin
     LinkRate := 0;
     Exit(True);
   end;
-  BitsPerPixel := Gen9DpBitsPerPixel(Gpu^.Vbt.EdpPanel.BitsPerPixel, @Output^.Edid[0]);
-  Result := ChooseGen9DpLink(LongWord(Output^.Dpcd[1]) * 27000, Output^.Dpcd[2] and $1F, Output^.MaximumLinkRate,
-    Mode.Clock, BitsPerPixel, LinkRate, Lanes);
+  Result := PlanGen9DpLink(Gpu, Index, Mode.Clock, BitsPerPixel, LinkRate, Lanes);
 end;
 
 function CheckGen9Crtc(Gpu: PIntelGpu; Pipe: LongInt; Active: Boolean; Output: LongInt;
@@ -315,141 +335,6 @@ begin
     Exit('the mode needs a CDCLK on the other VCO, which needs every pipe off');
 end;
 
-{ --- The DDB and watermarks ----------------------------------------------------- }
-
-procedure PlanesOf(Gpu: PIntelGpu; const Mode: TDrmModeModeinfo; out Planes: TGen9PipePlanes);
-begin
-  ZeroMemory(@Planes, SizeOf(Planes));
-  Planes.PrimaryOn := True;
-  Planes.Primary.DisplayVersion := Gpu^.Facts.DisplayVersion;
-  Planes.Primary.PixelRate := Mode.Clock;
-  Planes.Primary.HorizontalTotal := Mode.Htotal;
-  Planes.Primary.Width := Mode.Hdisplay;
-  Planes.Primary.BytesPerPixel := 4;
-  Planes.Primary.IpcEnabled := (IntelRead32(Gpu^.Mmio, DisplayArbitrationControl2) and DisplayIpcEnable) <> 0;
-  Planes.PrimaryHeight := Mode.Vdisplay;
-  Planes.CursorOn := True;
-  Planes.Cursor := Planes.Primary;
-  Planes.Cursor.Width := CursorWidth;
-end;
-
-{ skl_write_plane_wm / skl_write_cursor_wm and the buffers; armed by
-  the PLANE_SURF / CURBASE write (written again for a lit plane). }
-procedure WritePipeDdb(Gpu: PIntelGpu; Pipe: LongInt; const Allocation: TGen9PipeAllocation; Arm: Boolean);
-var
-  Level: LongInt;
-  Readout: ^TIntelPipeReadout;
-begin
-  Readout := @Gpu^.Pipes[Pipe].Readout;
-  for Level := 0 to Gen9WatermarkLevels - 1 do
-  begin
-    IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneWatermark0, Pipe, 0) + LongWord(Level) * 4,
-      EncodeGen9Watermark(Allocation.PrimaryWatermarks.Levels[Level]));
-    IntelWrite32(Gpu^.Mmio, CursorRegister(CursorWatermark0, Pipe) + LongWord(Level) * 4,
-      EncodeGen9Watermark(Allocation.CursorWatermarks.Levels[Level]));
-  end;
-  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneWatermarkTransition, Pipe, 0),
-    EncodeGen9Watermark(Allocation.PrimaryWatermarks.Transition));
-  IntelWrite32(Gpu^.Mmio, CursorRegister(CursorWatermarkTransition, Pipe),
-    EncodeGen9Watermark(Allocation.CursorWatermarks.Transition));
-  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneBufferConfiguration, Pipe, 0), Gen9DdbEntryValue(Allocation.Primary));
-  IntelWrite32(Gpu^.Mmio, CursorRegister(CursorBufferConfiguration, Pipe), Gen9DdbEntryValue(Allocation.Cursor));
-  Readout^.PlaneBufferStart := Allocation.Primary.Start;
-  Readout^.PlaneBufferEnd := Allocation.Primary.Finish;
-  Readout^.CursorBufferStart := Allocation.Cursor.Start;
-  Readout^.CursorBufferEnd := Allocation.Cursor.Finish;
-  Readout^.CursorWatermark0 := EncodeGen9Watermark(Allocation.CursorWatermarks.Levels[0]);
-  Gpu^.Gen9.PipeDdb[Pipe].Start := Allocation.Primary.Start;
-  Gpu^.Gen9.PipeDdb[Pipe].Finish := Allocation.Cursor.Finish;
-  if Arm then
-  begin
-    IntelWrite32(Gpu^.Mmio, CursorRegister(CursorBase, Pipe), IntelRead32(Gpu^.Mmio, CursorRegister(CursorBase, Pipe)));
-    IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneSurface, Pipe, 0),
-      IntelRead32(Gpu^.Mmio, PlaneRegister(PlaneSurface, Pipe, 0)));
-  end;
-end;
-
-{ skl_compute_ddb for the pipes that will be lit (Lit[n]); the pipes
-  already lit get their new shares: those that shrink first with a
-  vblank waited (skl_commit_modeset_enables), the others after. False if
-  a pipe's planes do not fit even level 0. }
-function ShareDdb(Gpu: PIntelGpu; const Lit: array of Boolean; const Modes: array of TDrmModeModeinfo;
-  out Allocations: array of TGen9PipeAllocation): Boolean;
-var
-  Widths: array[0..Gen9Pipes - 1] of LongWord;
-  Entries: array[0..Gen9Pipes - 1] of TGen9DdbEntry;
-  Planes: TGen9PipePlanes;
-  Pipe: LongInt;
-  Active: LongInt;
-  Shrink: Boolean;
-  Round: LongInt;
-begin
-  Active := 0;
-  for Pipe := 0 to Gen9Pipes - 1 do
-  begin
-    Widths[Pipe] := 0;
-    if Lit[Pipe] then
-    begin
-      Widths[Pipe] := Modes[Pipe].Hdisplay;
-      Inc(Active);
-    end;
-  end;
-  SplitGen9Ddb(Gen9DbufBlocks(GeminiLake(Gpu)), Widths, Entries);
-  Result := True;
-  for Pipe := 0 to Gen9Pipes - 1 do
-    if Lit[Pipe] then
-    begin
-      PlanesOf(Gpu, Modes[Pipe], Planes);
-      if not AllocateGen9PipeDdb(Entries[Pipe], Active, Planes, Gpu^.Gen9.Latencies, Allocations[Pipe]) then
-        Result := False;
-    end;
-  if not Result then
-    Exit;
-  { The lit pipes: shrinking (or moving) ones first, then the others. }
-  for Round := 0 to 1 do
-  begin
-    for Pipe := 0 to Gen9Pipes - 1 do
-    begin
-      if not Lit[Pipe] or not Gpu^.Pipes[Pipe].Readout.Lit or (Gpu^.Gen9.PipeOutput[Pipe] < 0) then
-        Continue;
-      Shrink := (Allocations[Pipe].Primary.Start <> Gpu^.Gen9.PipeDdb[Pipe].Start) or
-        (Allocations[Pipe].Cursor.Finish < Gpu^.Gen9.PipeDdb[Pipe].Finish);
-      if Shrink = (Round = 0) then
-      begin
-        WritePipeDdb(Gpu, Pipe, Allocations[Pipe], True);
-        WaitForVblank(Gpu, Pipe);
-      end;
-    end;
-  end;
-end;
-
-{ The planes' DDB shares for the pipes lit now (after one went dark or
-  before one lights: Lighting, -1 for none, at Mode). }
-function Redistribute(Gpu: PIntelGpu; Lighting: LongInt; const Mode: TDrmModeModeinfo;
-  out Allocation: TGen9PipeAllocation): Boolean;
-var
-  Lit: array[0..Gen9Pipes - 1] of Boolean;
-  Modes: array[0..Gen9Pipes - 1] of TDrmModeModeinfo;
-  Allocations: array[0..Gen9Pipes - 1] of TGen9PipeAllocation;
-  Pipe: LongInt;
-begin
-  for Pipe := 0 to Gen9Pipes - 1 do
-  begin
-    Lit[Pipe] := Gpu^.Pipes[Pipe].Readout.Lit;
-    Modes[Pipe] := Gpu^.Pipes[Pipe].Readout.Mode;
-  end;
-  if Lighting >= 0 then
-  begin
-    Lit[Lighting] := True;
-    Modes[Lighting] := Mode;
-  end;
-  Result := ShareDdb(Gpu, Lit, Modes, Allocations);
-  if Lighting >= 0 then
-    Allocation := Allocations[Lighting]
-  else
-    ZeroMemory(@Allocation, SizeOf(Allocation));
-end;
-
 { --- The commit ---------------------------------------------------------------- }
 
 procedure DarkenPipe(Gpu: PIntelGpu; Pipe: LongInt);
@@ -470,7 +355,7 @@ begin
   Gpu^.Gen9.PipeDdb[Pipe].Finish := 0;
   { The others grow into its share. }
   ZeroMemory(@NoMode, SizeOf(NoMode));
-  Redistribute(Gpu, -1, NoMode, Unused);
+  RedistributeGen9Ddb(Gpu, -1, NoMode, Unused);
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite('pipe ');
@@ -573,7 +458,7 @@ begin
   if Wanted > Configuration.Cdclk then
     Failure := SetGen9Cdclk(Gpu, Wanted, -1);
   if Failure = nil then
-    if not Redistribute(Gpu, Pipe, Mode, Allocation) then
+    if not RedistributeGen9Ddb(Gpu, Pipe, Mode, Allocation) then
       Failure := 'the planes do not fit the DDB';
   if Failure = nil then
   begin
@@ -581,7 +466,7 @@ begin
     if Failure = nil then
     begin
       MarkLit(Gpu, Pipe, Index, Mode);
-      WritePipeDdb(Gpu, Pipe, Allocation, False);
+      WriteGen9PipeDdb(Gpu, Pipe, Allocation, False);
       IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneSize, Pipe, 0),
         ((LongWord(Mode.Vdisplay) - 1) shl 16) or (LongWord(Mode.Hdisplay) - 1));
     end;

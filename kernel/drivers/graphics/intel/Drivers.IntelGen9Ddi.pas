@@ -299,7 +299,7 @@ begin
   Result.EnhancedFraming := (Output.Dpcd[2] and $80) <> 0;
   { TPS3 from DPCD 1.2 (bit 6), TPS4 from 1.4 (bit 7 of 3); Broxton's
     source has TPS3 (display 9 on), Gemini Lake's TPS4 too (10 on). }
-  Result.SupportsPatternThree := (Output.Dpcd[2] and $40) <> 0;
+  Result.SupportsPatternThree := (Output.Dpcd[0] >= $12) and ((Output.Dpcd[2] and $40) <> 0);
   Result.SupportsPatternFour := False;
   { drm_dp_read_channel_eq_delay: 400 us, or 4 ms a step (at most 4). }
   Interval := Output.Dpcd[DpcdTrainingAuxReadInterval] and $7F;
@@ -333,7 +333,7 @@ begin
   Callbacks.Delay := @TrainingDelay;
   Sink := SinkOf(Output);
   if GeminiLake(Gpu) then
-    Sink.SupportsPatternFour := (Output.Dpcd[3] and $80) <> 0;
+    Sink.SupportsPatternFour := (Output.Dpcd[0] >= $14) and ((Output.Dpcd[3] and $80) <> 0);
   { intel_dp_link_training_set_mode: no downspread, 8b/10b. }
   Coding[0] := 0;
   Coding[1] := 1;

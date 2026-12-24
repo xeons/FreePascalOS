@@ -278,11 +278,13 @@ begin
   Outcome.FailedStep := 'clock recovery';
 end;
 
-function EqualizationPattern(const Sink: TDpSinkCapabilities; LinkRate: LongWord): LongWord;
+{ intel_dp_training_pattern: the highest pattern source and sink both
+  have, at any rate (Sink's flags carry the source's support too). }
+function EqualizationPattern(const Sink: TDpSinkCapabilities): LongWord;
 begin
-  if (LinkRate >= 810000) and Sink.SupportsPatternFour then
+  if Sink.SupportsPatternFour then
     Result := PatternFour
-  else if (LinkRate >= 540000) and Sink.SupportsPatternThree then
+  else if Sink.SupportsPatternThree then
     Result := PatternThree
   else
     Result := PatternTwo;
@@ -298,7 +300,7 @@ var
   Delay: LongWord;
 begin
   Result := False;
-  Pattern := EqualizationPattern(Sink, LinkRate);
+  Pattern := EqualizationPattern(Sink);
   DpcdPattern := Pattern;
   { TPS4 is sent scrambled; the others with scrambling off. }
   if Pattern <> PatternFour then

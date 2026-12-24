@@ -66,6 +66,9 @@ procedure InitGen9Outputs(Gpu: PIntelGpu);
 { Reads what is plugged into output Index (DPCD, EDID); its Connected. }
 function DetectGen9Output(Gpu: PIntelGpu; Index: LongInt): Boolean;
 { Why output Index cannot show Mode (nil: it can). }
+{ The bits per pixel and DP link output Index would run PixelClock at. }
+function PlanGen9DpLink(Gpu: PIntelGpu; Index: LongInt; PixelClock: LongWord;
+  out BitsPerPixel, LinkRate, Lanes: LongWord): Boolean;
 function Gen9ModeProblem(Gpu: PIntelGpu; Index: LongInt; const Mode: TDrmModeModeinfo): PChar;
 { The modes output Index offers now, preferred first; their count. }
 function Gen9OutputModes(Gpu: PIntelGpu; Index: LongInt; out Modes: array of TDrmModeModeinfo): LongInt;
@@ -103,6 +106,9 @@ const
   Gen8DisplayPortIsr = $44440;
   Gen9HotplugDdiAShift = 3;
   HotplugPollMilliseconds = 250;
+  { DP_EDP_DPCD_REV and DP_EDP_14. }
+  EdpDpcdRevision = $700;
+  EdpRevision14 = 3;
   MaximumGen9Width = 4096;
   MaximumGen9Height = 4096;
   PortNames: array[0..2] of PChar = ('A', 'B', 'C');
@@ -138,6 +144,8 @@ begin
     Output^.LaneReversal := Child^.LaneReversal;
     Output^.HdmiLevelShift := Child^.HdmiLevelShift;
     Output^.MaximumLinkRate := Child^.MaximumLinkRate;
+    Output^.HdmiMaximumClock := Child^.HdmiMaximumClock;
+    Output^.DpMaximumLanes := Child^.DpMaximumLanes;
     Output^.Pipe := -1;
     Output^.Encoder := -1;
     Output^.Connector := -1;
@@ -203,6 +211,12 @@ begin
   VddTurnedOn := (Output^.Kind = Gen9OutputEdp) and (Gpu^.Gen9.Panel.Sequencer >= 0) and IntelPanelVddOn(Gpu);
   Output^.HasDpcd := ReadIntelDpcd(Gpu, Output^.AuxIndex, 0, @Output^.Dpcd[0], Gen9DpcdBytes) and
     (Output^.Dpcd[0] <> 0);
+  { intel_edp_init_dpcd: before eDP 1.4 the panel runs the maximum
+    link (use_max_params). }
+  Output^.EdpRevision := 0;
+  if Output^.HasDpcd and (Output^.Kind = Gen9OutputEdp) and
+     not ReadIntelDpcd(Gpu, Output^.AuxIndex, EdpDpcdRevision, @Output^.EdpRevision, 1) then
+    Output^.EdpRevision := 0;
   if Output^.HasDpcd then
     Output^.HasEdid := ReadIntelEdidOverAux(Gpu, Output^.AuxIndex, 0, @Output^.Edid[0]) and ValidEdid(Output^.Edid);
   if VddTurnedOn then
@@ -217,6 +231,41 @@ begin
   Result := Output^.Connected;
 end;
 
+{ hdmi_port_clock_limit: the source's (no scrambling: 300/340 MHz), the
+  VBT's, and single-link DVI's 165 MHz for a monitor that is not HDMI (an
+  EDID without extension blocks has no HDMI vendor block). }
+function Gen9HdmiClockLimit(Gpu: PIntelGpu; Index: LongInt): LongWord;
+var
+  Output: ^TIntelGen9Output;
+begin
+  Output := @Gpu^.Gen9.Outputs[Index];
+  Result := Gen9HdmiMaximumClock(Gpu^.Facts.DisplayVersion >= 10);
+  if (Output^.HdmiMaximumClock <> 0) and (Output^.HdmiMaximumClock < Result) then
+    Result := Output^.HdmiMaximumClock;
+  if Output^.HasEdid and (Output^.Edid[126] = 0) and (Result > 165000) then
+    Result := 165000;
+end;
+
+function PlanGen9DpLink(Gpu: PIntelGpu; Index: LongInt; PixelClock: LongWord;
+  out BitsPerPixel, LinkRate, Lanes: LongWord): Boolean;
+var
+  Output: ^TIntelGen9Output;
+  VbtBitsPerPixel: LongWord;
+begin
+  Output := @Gpu^.Gen9.Outputs[Index];
+  VbtBitsPerPixel := 0;
+  if Output^.Kind = Gen9OutputEdp then
+    VbtBitsPerPixel := Gpu^.Vbt.EdpPanel.BitsPerPixel;
+  BitsPerPixel := Gen9DpBitsPerPixel(VbtBitsPerPixel, @Output^.Edid[0]);
+  { intel_dp_max_common_lane_count: the sink's and the VBT's. }
+  Lanes := Output^.Dpcd[2] and $1F;
+  if (Output^.DpMaximumLanes <> 0) and (Output^.DpMaximumLanes < Lanes) then
+    Lanes := Output^.DpMaximumLanes;
+  Result := ChooseGen9DpLink(LongWord(Output^.Dpcd[1]) * 27000, Lanes, Output^.MaximumLinkRate,
+    PixelClock, BitsPerPixel, (Output^.Kind = Gen9OutputEdp) and (Output^.EdpRevision < EdpRevision14), LinkRate,
+    Lanes);
+end;
+
 function Gen9ModeProblem(Gpu: PIntelGpu; Index: LongInt; const Mode: TDrmModeModeinfo): PChar;
 var
   Output: ^TIntelGen9Output;
@@ -224,6 +273,7 @@ var
   Rate: LongWord;
   Lanes: LongWord;
   Cdclk: LongWord;
+  BitsPerPixel: LongWord;
   Dividers: TBroxtonDividers;
 begin
   Result := nil;
@@ -238,8 +288,13 @@ begin
     Exit('wider or taller than the planes go');
   if Output^.Kind = Gen9OutputHdmi then
   begin
-    if Mode.Clock > Gen9HdmiMaximumClock(GeminiLake) then
-      Exit('faster than HDMI goes without scrambling');
+    if Mode.Clock > Gen9HdmiClockLimit(Gpu, Index) then
+      Exit('faster than the port or the monitor goes (no scrambling here)');
+    { hdmi_port_clock_valid. }
+    if Mode.Clock < 25000 then
+      Exit('slower than TMDS goes');
+    if (Mode.Clock > 223333) and (Mode.Clock < 240000) then
+      Exit('the port PLL cannot make 223-240 MHz');
     if not FindBroxtonHdmiDividers(Mode.Clock, Dividers) then
       Exit('no port PLL dividers make its clock');
     Cdclk := Gen9PipeMinimumCdclk(GeminiLake, Mode.Clock, True, False, 0, 0);
@@ -248,8 +303,7 @@ begin
   begin
     if not Output^.HasDpcd then
       Exit('the sink''s DPCD was not read');
-    if not ChooseGen9DpLink(LongWord(Output^.Dpcd[1]) * 27000, Output^.Dpcd[2] and $1F, Output^.MaximumLinkRate,
-       Mode.Clock, Gen9DpBitsPerPixel(Gpu^.Vbt.EdpPanel.BitsPerPixel, @Output^.Edid[0]), Rate, Lanes) then
+    if not PlanGen9DpLink(Gpu, Index, Mode.Clock, BitsPerPixel, Rate, Lanes) then
       Exit('no DP link the sink and port share carries it');
     Cdclk := Gen9PipeMinimumCdclk(GeminiLake, Mode.Clock, Output^.Kind <> Gen9OutputEdp, True, Rate, Lanes);
   end;

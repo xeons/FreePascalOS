@@ -142,11 +142,14 @@ function Gen9HdmiMaximumClock(GeminiLake: Boolean): LongWord;
 { intel_dp_compute_link_config_wide at one bpp: the lowest common rate
   (Broxton's source rates against the sink's standard ones up to
   SinkMaximumRate, and the VBT's limit; 0: none), then the fewest lanes
-  (1, 2, 4 up to SinkMaximumLanes) the mode fits. }
+  (1, 2, 4 up to SinkMaximumLanes) the mode fits. UseMaximum (an eDP
+  panel before eDP 1.4: intel_dp->use_max_params) takes the highest rate
+  and most lanes, or nothing. }
 function ChooseGen9DpLink(SinkMaximumRate, SinkMaximumLanes, VbtMaximumRate, PixelClock, BitsPerPixel: LongWord;
-  out LinkRate, Lanes: LongWord): Boolean;
-{ The pipe's bits per pixel for DP: 24, or the VBT's eDP bpp below it
-  (intel_dp_max_bpp), or 18 when the EDID says 6 bits per colour. }
+  UseMaximum: Boolean; out LinkRate, Lanes: LongWord): Boolean;
+{ The pipe's bits per pixel for DP: 24, or (eDP: pass the VBT's eDP
+  bpp, else 0) the VBT's below it (intel_dp_max_bpp), or 18 when the
+  EDID says 6 bits per colour. }
 function Gen9DpBitsPerPixel(VbtBitsPerPixel: LongWord; Edid: PByte): LongWord;
 
 implementation
@@ -393,12 +396,27 @@ begin
 end;
 
 function ChooseGen9DpLink(SinkMaximumRate, SinkMaximumLanes, VbtMaximumRate, PixelClock, BitsPerPixel: LongWord;
-  out LinkRate, Lanes: LongWord): Boolean;
+  UseMaximum: Boolean; out LinkRate, Lanes: LongWord): Boolean;
 var
   Index: LongInt;
 begin
   LinkRate := 0;
   Lanes := 0;
+  if UseMaximum then
+  begin
+    for Index := Low(Gen9StandardRates) to High(Gen9StandardRates) do
+      if (Gen9StandardRates[Index] <= SinkMaximumRate) and
+         ((VbtMaximumRate = 0) or (Gen9StandardRates[Index] <= VbtMaximumRate)) then
+        LinkRate := Gen9StandardRates[Index];
+    Lanes := 4;
+    while (Lanes > 1) and (Lanes > SinkMaximumLanes) do
+      Lanes := Lanes div 2;
+    if (LinkRate <> 0) and (SinkMaximumLanes <> 0) and ModeFitsLink(BitsPerPixel, PixelClock, Lanes, LinkRate) then
+      Exit(True);
+    LinkRate := 0;
+    Lanes := 0;
+    Exit(False);
+  end;
   for Index := Low(Gen9StandardRates) to High(Gen9StandardRates) do
   begin
     if (Gen9StandardRates[Index] > SinkMaximumRate) or
