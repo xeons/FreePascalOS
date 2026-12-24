@@ -73,6 +73,13 @@ uses
 { Registers the wlan adapter (passive level, after power on); False on
   failure. }
 function RegisterAcAdapter(Device: PAcDevice; Description: PChar): Boolean;
+{ The driver's stop, first (rtw_unregister_hw: ieee80211_unregister_hw):
+  the adapter leaves the 802.11 layer, then the worker ends. False if
+  the worker did not end in time. }
+function StopAcAdapter(Device: PAcDevice): Boolean;
+{ The driver's removal, after the hardware's stop: the link, its
+  transmit slot and the receive aggregation state freed. }
+procedure FreeAcAdapter(Device: PAcDevice);
 
 implementation
 
@@ -83,10 +90,12 @@ uses
   Memory.KernelHeap,
   Kernel.SpinLock,
   Kernel.Events,
+  Kernel.Threads,
   Processes.Thread,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
+  Wireless.AdapterRemoval,
   Debug.Output,
   RealtekWirelessAc.Registers,
   RealtekWirelessAc.Descriptors,
@@ -425,6 +434,7 @@ begin
   InitializeSpinLock(Device^.C2hQueue.Lock);
   InitializeSpinLock(Device^.Reports.Lock);
   InitializeEvent(Link^.WorkEvent, EventKindSynchronization, False);
+  InitializeEvent(Link^.WorkerEnded, EventKindNotification, False);
   CurrentLink := Link;
   Device^.FrameHandler := @ReceiveFrame;
   Device^.C2hHandler := @ReceiveC2h;
@@ -453,9 +463,53 @@ begin
     SayLine(Device, 'the 802.11 layer took no more adapters');
     Exit;
   end;
-  if CreateSystemThread(@RunWorker, Link, WorkerPriority, 'rtw88-work', False, WorkerStackBytes) = nil then
+  Link^.WorkerRunning := CreateSystemThread(@RunWorker, Link, WorkerPriority, 'rtw88-work', False,
+    WorkerStackBytes) <> nil;
+  if not Link^.WorkerRunning then
     SayLine(Device, 'no worker thread: scans will not end');
   Result := True;
+end;
+
+const
+  WorkerEndMilliseconds = 5000;
+
+function StopAcAdapter(Device: PAcDevice): Boolean;
+var
+  Link: PAcLink;
+begin
+  Result := True;
+  Link := CurrentLink;
+  if (Link = nil) or (Link^.Device <> Device) then
+    Exit;
+  if Link^.Wireless <> nil then
+    UnregisterWirelessAdapter(Link^.Wireless);
+  Link^.Stopping := True;
+  SignalEvent(Link^.WorkEvent);
+  if Link^.WorkerRunning then
+    Result := WaitForEventWithOptions(Link^.WorkerEnded, WorkerEndMilliseconds, False) = WaitSignaled;
+  if Result then
+    Link^.WorkerRunning := False;
+end;
+
+procedure FreeAcAdapter(Device: PAcDevice);
+var
+  Link: PAcLink;
+begin
+  Link := CurrentLink;
+  if (Link = nil) or (Link^.Device <> Device) or Link^.WorkerRunning then
+    Exit;
+  CurrentLink := nil;
+  Device^.FrameHandler := nil;
+  Device^.C2hHandler := nil;
+  Device^.TransmitReadyHandler := nil;
+  Device^.WakeWorkerHandler := nil;
+  if Device^.TransmitBuffer <> nil then
+    FreeKernelMemory(Device^.TransmitBuffer);
+  Device^.TransmitBuffer := nil;
+  if Device^.Aggregation.Receive <> nil then
+    FreeKernelMemory(Device^.Aggregation.Receive);
+  Device^.Aggregation.Receive := nil;
+  FreeKernelMemory(Link);
 end;
 
 end.

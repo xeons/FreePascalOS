@@ -76,6 +76,16 @@
   Boot options: rtw88.disable=1 (leave it alone), rtw88.poweron=0 (do not
   power the chip on: only the firmware file is checked), rtw88.stage=N,
   rtw88.disableaspm=1 (rtw_disable_aspm: the PCIe link's ASPM left off).
+
+  Stopping (restart, rebind, unbind) follows rtw_pci_remove: the bring-up
+  waited for (rtw_wait_firmware_completion; a firmware request still
+  held is withdrawn), rtw_unregister_hw (the adapter leaves the 802.11
+  layer, whose stop is rtw_core_stop: the works cancelled, the host
+  interface stopped, the coexistence's power-off setting, the MAC
+  powered off), rtw_pci_disable_interrupt and rtw_pci_free_irq; the
+  removal frees the rings (rtw_pci_deinit), unmaps BAR 2
+  (rtw_pci_io_unmapping) and lets the firmware file go
+  (rtw_core_deinit). The adapter keeps its wlanN for the next start.
 }
 unit Drivers.RealtekWirelessAc;
 
@@ -124,7 +134,11 @@ uses
   RealtekWirelessAc.RegulatoryMap,
   RealtekWirelessAc.Link,
   Kernel.Mutex,
+  Kernel.Events,
+  Kernel.Threads,
+  Kernel.LedgerOwners,
   Wireless.Devices,
+  RealtekWirelessAc.Scan,
   RealtekWirelessAc.WlanAdapter;
 
 const
@@ -140,6 +154,10 @@ type
   TAcAdapter = record
     Device: TAcDevice;
     StageLimit: Integer;
+    RegistersBytes: QWord;
+    { Signaled when the firmware's callback and the bring-up after it are
+      done (what a stop waits for). }
+    BringUpEnded: TEvent;
   end;
 
 function OptionIsOff(Name: PChar): Boolean;
@@ -423,7 +441,7 @@ begin
   end;
 end;
 
-procedure BringUp(Context: Pointer);
+procedure RunBringUp(Context: Pointer);
 var
   Adapter: PAcAdapter;
   Device: PAcDevice;
@@ -497,13 +515,13 @@ begin
   ReleaseMutex(WirelessLock);
 end;
 
-procedure FirmwareArrived(Context: Pointer; Data: PByte; Size: QWord);
+{ True when the bring-up is to run with the firmware delivered. }
+function CheckFirmware(Adapter: PAcAdapter; Data: PByte; Size: QWord): Boolean;
 var
-  Adapter: PAcAdapter;
   Device: PAcDevice;
   Header: TAcFirmwareHeader;
 begin
-  Adapter := PAcAdapter(Context);
+  Result := False;
   Device := @Adapter^.Device;
   if Data = nil then
   begin
@@ -514,6 +532,7 @@ begin
   if not ParseFirmwareHeader(Data, Size, Header) or not FirmwareSizeValid(Header, Size) then
   begin
     SayLine(Device, 'the firmware file is not an RTL8821C image');
+    ReleaseFirmware(Data);
     Exit;
   end;
   Device^.FirmwareData := Data;
@@ -528,13 +547,34 @@ begin
     SayLine(Device, 'firmware checked; not powered on (rtw88.poweron=0)');
     Exit;
   end;
-  if CreateSystemThread(@BringUp, Adapter, 12, 'rtw88', False, 64 * 1024) = nil then
-    BringUp(Adapter);
+  Result := True;
+end;
+
+{ The bring-up thread: it ends as the kernel's before it says so. }
+procedure BringUp(Context: Pointer);
+begin
+  RunBringUp(Context);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(PAcAdapter(Context)^.BringUpEnded);
+end;
+
+procedure FirmwareArrived(Context: Pointer; Data: PByte; Size: QWord);
+var
+  Adapter: PAcAdapter;
+begin
+  Adapter := PAcAdapter(Context);
+  if CheckFirmware(Adapter, Data, Size) then
+  begin
+    if CreateSystemThread(@BringUp, Adapter, 12, 'rtw88', False, 64 * 1024) = nil then
+      RunBringUp(Adapter);
+    Exit;
+  end;
+  SignalEvent(Adapter^.BringUpEnded);
 end;
 
 { --- Probing ------------------------------------------------------------------------ }
 
-function StartAdapter(Pci: PPciDevice): Boolean;
+function StartAdapter(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Adapter: PAcAdapter;
   Device: PAcDevice;
@@ -547,6 +587,7 @@ begin
   Device := @Adapter^.Device;
   Device^.Owner := Adapter;
   Device^.Pci := Pci;
+  InitializeEvent(Adapter^.BringUpEnded, EventKindNotification, False);
   Adapter^.StageLimit := StageLimitOption;
   { rtw_pci_probe: atomic_set(&rtwpci->link_usage, 1). }
   Device^.LinkUsage := 1;
@@ -556,12 +597,18 @@ begin
   if not PciReadBar(Pci, 2, Bar) or Bar.IsIoPort then
   begin
     SayLine(Device, 'no memory BAR 2');
+    FreeKernelMemory(Adapter);
     Exit;
   end;
   PciEnableDevice(Pci, True);
   Device^.Registers := MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes);
   if Device^.Registers = nil then
+  begin
+    FreeKernelMemory(Adapter);
     Exit;
+  end;
+  Adapter^.RegistersBytes := Bar.SizeInBytes;
+  Node^.DriverContext := Adapter;
   Say(Device, ModelName);
   DebugWrite(', revision ');
   DebugWriteDecimal(PciRead8(Pci, $08));
@@ -572,6 +619,69 @@ begin
   SayEnd;
   RequestFirmware(FirmwareName, @FirmwareArrived, Adapter);
   Result := True;
+end;
+
+{ --- Stopping ---------------------------------------------------------------------- }
+
+const
+  { rtw_wait_firmware_completion: a firmware answer being delivered, and
+    the bring-up after it, within the stop's deadline. }
+  BringUpWaitMilliseconds = 7000;
+
+function StopRealtekWirelessAcDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Adapter: PAcAdapter;
+  Device: PAcDevice;
+begin
+  Result := True;
+  Adapter := PAcAdapter(Node^.DriverContext);
+  if Adapter = nil then
+    Exit;
+  Device := @Adapter^.Device;
+  if not EventIsSignaled(Adapter^.BringUpEnded) and (WithdrawFirmwareRequests(Adapter) = 0) and
+    (WaitForEventWithOptions(Adapter^.BringUpEnded, BringUpWaitMilliseconds, False) <> WaitSignaled) then
+  begin
+    SayLine(Device, 'the bring-up did not end; not stopped');
+    Exit(False);
+  end;
+  { rtw_unregister_hw: ieee80211_unregister_hw, whose drv_stop is
+    rtw_ops_stop (rtw_core_stop under rtwdev->mutex). }
+  if not StopAcAdapter(Device) then
+  begin
+    SayLine(Device, 'the worker did not end; not stopped');
+    Exit(False);
+  end;
+  AcquireMutex(WirelessLock);
+  CoreStop(Device);
+  ReleaseMutex(WirelessLock);
+  { rtw_pci_disable_interrupt, rtw_pci_free_irq. }
+  DisconnectInterrupt(Device);
+  SayLine(Device, 'stopped; the chip is powered off');
+end;
+
+procedure RemoveRealtekWirelessAcDevice(Node: PDeviceNode);
+var
+  Adapter: PAcAdapter;
+  Device: PAcDevice;
+begin
+  Adapter := PAcAdapter(Node^.DriverContext);
+  if Adapter = nil then
+    Exit;
+  Device := @Adapter^.Device;
+  FreeAcAdapter(Device);
+  FreeScan(Device);
+  FreeTransmitPowerTables(Device);
+  { rtw_pci_destroy: rtw_pci_deinit (the rings), rtw_pci_io_unmapping. }
+  FreeRings(Device);
+  if Device^.Registers <> nil then
+    UnmapDeviceMemory(Device^.Registers, Adapter^.RegistersBytes);
+  Device^.Registers := nil;
+  { rtw_core_deinit: release_firmware. }
+  if Device^.FirmwareData <> nil then
+    ReleaseFirmware(Device^.FirmwareData);
+  Device^.FirmwareData := nil;
+  Node^.DriverContext := nil;
+  FreeKernelMemory(Adapter);
 end;
 
 var
@@ -594,7 +704,7 @@ begin
     SetNodeReason(Node, 'left alone (rtw88.disable)');
     Exit(DeviceStartDeclined);
   end;
-  if StartAdapter(Pci) then
+  if StartAdapter(Node, Pci) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
@@ -605,6 +715,8 @@ begin
   AcMatches[0] := PciDeviceMatch(RealtekVendorId, Rtl8821ceDeviceId, nil);
   AcMatches[1] := EndOfMatches;
   RegisterPciDriver(AcDescription, 'rtw88', @AcMatches[0], DeviceServiceIoSystem, @StartRealtekWirelessAcDevice);
+  AcDescription.StopDevice := @StopRealtekWirelessAcDevice;
+  AcDescription.RemoveDevice := @RemoveRealtekWirelessAcDevice;
 end;
 
 end.
