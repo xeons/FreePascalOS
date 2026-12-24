@@ -2236,6 +2236,7 @@ the ath10k port for QCA9377, QCA6174 and QCA6164: probe and bring-up order, firm
   - [Units](architecture/wireless-ath10k.md#units)
   - [Probe and bring-up (Linux's order)](architecture/wireless-ath10k.md#probe-and-bring-up-linuxs-order)
   - [Connecting](architecture/wireless-ath10k.md#connecting)
+  - [Crash recovery and system sleep](architecture/wireless-ath10k.md#crash-recovery-and-system-sleep)
   - [Firmware files](architecture/wireless-ath10k.md#firmware-files)
   - [Options](architecture/wireless-ath10k.md#options)
   - [Log lines (tag `ath10k`)](architecture/wireless-ath10k.md#log-lines-tag-ath10k)
