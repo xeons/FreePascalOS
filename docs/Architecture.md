@@ -223,6 +223,8 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - Events ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Platform keys ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Asus notebooks ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Device notify handlers ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - The Acer wireless button ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
 - [Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages)
   - Calls ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
   - System settings service ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))

@@ -71,6 +71,7 @@ uses
   Drivers.AcpiWmi,
   Drivers.AsusWmi,
   Drivers.WmiBinaryMof,
+  Drivers.AcerWireless,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -144,6 +145,7 @@ begin
   RegisterAcpiWmiDriver;
   RegisterAsusWmiDriver;
   RegisterWmiBinaryMofDriver;
+  RegisterAcerWirelessDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;

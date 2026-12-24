@@ -388,6 +388,16 @@ battery. Events: `_WED`'s integer masked to FFFFh, the key filter, then
 WLAN and Bluetooth (`30001h`), the CPU fan, `RSOC` and the Fn lock; it has
 no keyboard light, throttle policy or fan boost.
 
+**Device notify handlers** (`Io.AcpiDeviceNotify`, Linux's
+`acpi_dev_install_notify_handler`). A driver installs a routine for its
+device's node; a Notify of 80h or more to that node is only queued while
+AML runs and the routine runs on the `AcpiNotify` thread (as Linux's
+kacpi notify workqueue), where it may log, evaluate AML and report keys.
+
+**The Acer wireless button** (`Drivers.AcerWireless`, acer-wireless.c):
+`10251229` (SMKB); its Notify 80h is `KEY_RFKILL` pressed and released,
+any other value is logged as an unknown SMKB event.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags
