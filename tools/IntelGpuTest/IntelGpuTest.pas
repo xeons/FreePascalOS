@@ -49,7 +49,8 @@ uses
   Gen9PowerTests,
   CacheTests,
   HdmiTests,
-  HotplugTests;
+  HotplugTests,
+  UapiTests;
 
 begin
   RunPlatformTests;
@@ -76,6 +77,7 @@ begin
   else
     RunHdmiTests('');
   RunHotplugTests;
+  RunUapiTests;
   if Failures > 0 then
   begin
     WriteLn('INTEL GPU TEST: ', Failures, ' of ', Checks, ' checks failed');

@@ -277,36 +277,70 @@ end;
 { Sets one parameter of a context; ErrorNone or an Abi error. }
 function SetParameter(Gpu: PIntelGpu; State: PIntelFile; var Context: TIntelContext;
   const Parameter: TDrmI915GemContextParam): LongInt;
+const
+  { sizeof(struct drm_i915_gem_context_param_sseu). }
+  ContextParamSseuBytes = 32;
 var
   Vm: PIntelVm;
 begin
   Result := ErrorNone;
+  { set_proto_ctx_param and ctx_setparam: the flags take no size. }
+  case Parameter.Param of
+    I915ContextParamPriority, I915ContextParamRecoverable, I915ContextParamBannable,
+    I915ContextParamNoErrorCapture, I915ContextParamPersistence:
+      if Parameter.Size <> 0 then
+        Exit(ErrorInvalidArgument);
+  end;
   case Parameter.Param of
     I915ContextParamVm:
       begin
         Vm := VmOf(State, Parameter.Value);
         if Vm = nil then
           Exit(ErrorNotFound);
-        { Only before the context ran: its hardware contexts point at
-          the address space they were made with. }
+        { Only before the context ran (Linux: while it is a proto
+          context): its hardware contexts point at the address space
+          they were made with. }
         if ContextHasRun(Context) then
-          Exit(ErrorBusy);
+          Exit(ErrorInvalidArgument);
         ReferenceIntelVm(Vm);
         DereferenceIntelVm(Context.Vm);
         Context.Vm := Vm;
       end;
+    { validate_priority: above the default only with CAP_SYS_NICE (the
+      administrator here). }
     I915ContextParamPriority:
-      if (Int64(Parameter.Value) >= -1023) and (Int64(Parameter.Value) <= 1023) then
-        Context.Priority := Int64(Parameter.Value)
+      if (Int64(Parameter.Value) < -1023) or (Int64(Parameter.Value) > 1023) then
+        Result := ErrorInvalidArgument
+      else if (Int64(Parameter.Value) > 0) and not RequesterIsAdministrator then
+        Result := ErrorNotPermitted
+      else
+        Context.Priority := Int64(Parameter.Value);
+    I915ContextParamRecoverable: Context.Recoverable := Parameter.Value <> 0;
+    { Only CAP_SYS_ADMIN may make a context unbannable. }
+    I915ContextParamBannable:
+      if (Parameter.Value = 0) and not RequesterIsAdministrator then
+        Result := ErrorNotPermitted
+      else
+        Context.Bannable := Parameter.Value <> 0;
+    I915ContextParamNoErrorCapture: Context.NoErrorCapture := Parameter.Value <> 0;
+    { proto_context_set_persistence: a context is cancelled by
+      preempting it to idle, so without preemption it must persist. }
+    I915ContextParamPersistence:
+      if (Parameter.Value = 0) and not (Gpu^.PreemptionAllowed and Gpu^.ExeclistPairsAllowed) then
+        Result := ErrorNoDevice
+      else
+        Context.Persistence := Parameter.Value <> 0;
+    I915ContextParamEngines: Result := ReadEngineMap(Gpu, Context, Parameter.Value, Parameter.Size);
+    { set_sseu: only Gen11 may change its slices. }
+    I915ContextParamSseu:
+      if Parameter.Size < ContextParamSseuBytes then
+        Result := ErrorInvalidArgument
+      else if Gpu^.Facts.GraphicsVersion <> 11 then
+        Result := ErrorNoDevice
       else
         Result := ErrorInvalidArgument;
-    I915ContextParamRecoverable: Context.Recoverable := Parameter.Value <> 0;
-    I915ContextParamBannable: Context.Bannable := Parameter.Value <> 0;
-    I915ContextParamNoErrorCapture: Context.NoErrorCapture := Parameter.Value <> 0;
-    I915ContextParamPersistence: Context.Persistence := Parameter.Value <> 0;
-    I915ContextParamEngines: Result := ReadEngineMap(Gpu, Context, Parameter.Value, Parameter.Size);
-    I915ContextParamRingsize: ;
   else
+    { RINGSIZE, BAN_PERIOD, NO_ZEROMAP and the rest are refused. }
     Result := ErrorInvalidArgument;
   end;
 end;

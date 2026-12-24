@@ -78,12 +78,10 @@ uses
   Drivers.IntelEngines,
   Drivers.IntelGtIdentity,
   Drivers.IntelForcewake,
+  Drivers.IntelFixedParameters,
   Drivers.IntelMmio;
 
 const
-  { I915_SCHEDULER_CAP_*. }
-  SchedulerCapabilityEnabled = $01;
-  SchedulerCapabilityPriority = $02;
   { Linux's INTEL_PPGTT_FULL. }
   FullPpgtt = 2;
   { The render engine's timestamp (RING_TIMESTAMP of 0x2000) and the
@@ -120,21 +118,19 @@ end;
 { The value of a parameter; ErrorInvalidArgument if it is not one of the
   driver's, ErrorNoDevice where i915_getparam has nothing to say. }
 function ParameterValue(Gpu: PIntelGpu; Parameter: LongInt; out Value: LongInt): LongInt;
+var
+  Known: Boolean;
 begin
+  Result := IntelFixedParameter(Parameter, Gpu^.Facts.GraphicsVersion,
+    Gpu^.PreemptionAllowed and Gpu^.ExeclistPairsAllowed, Value, Known);
+  if Known then
+    Exit;
   Result := ErrorNone;
   Value := 0;
   case Parameter of
     I915ParamChipsetId: Value := Gpu^.Pci^.DeviceId;
     I915ParamRevision: Value := Gpu^.Pci^.Revision;
-    I915ParamHasGem, I915ParamHasExecbuf2, I915ParamHasWaitTimeout, I915ParamHasExecNoReloc,
-    I915ParamHasExecHandleLut, I915ParamHasExecSoftpin, I915ParamHasExecAsync,
-    I915ParamHasExecFence, I915ParamHasExecCapture, I915ParamHasExecBatchFirst, I915ParamHasExecFenceArray,
-    I915ParamHasExecSubmitFence, I915ParamHasExecTimelineFences:
-      Value := 1;
     I915ParamHasLlc: Value := Ord(Gpu^.Facts.HasLlc);
-    { HAS_WT is HAS_EDRAM (neither the Gen12 parts nor Gen9 LP have it);
-      no Gen11 or later part, nor Gen9 LP, has a coherent GGTT. }
-    I915ParamHasWt, I915ParamMmapGttCoherent: Value := 0;
     I915ParamHasPooledEu: Value := Ord(Gpu^.Topology.HasPooledEu);
     I915ParamMinEuInPool: Value := LongInt(Gpu^.Topology.MinEuInPool);
     I915ParamHasBlt: Value := Ord(IntelEngineOffered(Gpu, IntelEngineCopyIndex));
@@ -144,20 +140,17 @@ begin
       IntelEngineOffered(Gpu, IntelEngineVideo2Index));
     I915ParamHasVebox: Value := Ord(IntelEngineOffered(Gpu, IntelEngineVideoEnhancementIndex));
     I915ParamHasAliasingPpgtt: Value := FullPpgtt;
-    I915ParamMmapVersion: Value := 1;
-    I915ParamMmapGttVersion: Value := 4;
-    I915ParamHasScheduler: Value := SchedulerCapabilityEnabled or SchedulerCapabilityPriority;
     I915ParamHasContextIsolation: Value := ContextIsolationClasses(Gpu);
-    I915ParamCsTimestampFrequency: Value := LongInt(Gpu^.TimestampFrequency);
+    { i915_perf_oa_timestamp_frequency is the GT's clock on these. }
+    I915ParamCsTimestampFrequency, I915ParamOaTimestampFrequency: Value := LongInt(Gpu^.TimestampFrequency);
     I915ParamSliceMask: Value := LongInt(Gpu^.Topology.SliceMask);
     { The first slice's subslices. }
     I915ParamSubsliceMask: Value := LongInt(Gpu^.Topology.SubsliceMask);
     I915ParamSubsliceTotal: Value := LongInt(Gpu^.Topology.SubsliceCount);
     I915ParamEuTotal: Value := LongInt(Gpu^.Topology.EuTotal);
-    { A full reset and per-engine resets (Linux counts both). }
-    I915ParamHasGpuReset: Value := 2;
-    I915ParamHucStatus, I915ParamHasUserptrProbe, I915ParamCmdParserVersion,
-    I915ParamPerfRevision:
+    { HuC on Gen12 (not authenticated); no userptr and no perf here, so
+      their probes say none; no fence registers are handed out. }
+    I915ParamHucStatus, I915ParamHasUserptrProbe, I915ParamPerfRevision, I915ParamNumFencesAvail:
       Value := 0;
     { This system's: the GT's frequencies and RC6 residency. }
     DrmFposI915ParamActualFrequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyActual));
