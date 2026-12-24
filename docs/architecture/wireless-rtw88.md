@@ -1,6 +1,6 @@
 # Realtek Wi-Fi (rtw88)
 
-<!-- summary: the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, firmware, data path, coexistence, what differs from Linux and why, the log on real hardware -->
+<!-- summary: the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, firmware, data path (scan, A-MPDU, TX reports, watchdog), LPS/IPS, recovery, regulatory, coexistence with BT info, what differs from Linux and why, the log on real hardware -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md). The 802.11 layer it plugs
@@ -18,7 +18,7 @@ E210MA, subsystem 1a3b:3040). Bluetooth is a USB device of its own
 (IMC Networks) and has its own driver; this one only shares the antenna
 with it through the coexistence code. The adapter registers as a
 station (scans, WPA2 and WPA3 joins through the wireless service, data
-with the hardware's CCMP). Untested on hardware.
+with the hardware's CCMP, A-MPDU both ways, LPS and IPS). Untested on hardware.
 
 | PCI ID | Part | Firmware | Goes to |
 |---|---|---|---|
@@ -49,7 +49,18 @@ with the hardware's CCMP). Untested on hardware.
 | `.InitialGain` | phy.c | false alarms and DIG |
 | `.PowerTracking` | rtw8821c.c, phy.c | thermal power tracking, IQK on a thermal change |
 | `.PowerLimits`, `.TransmitPower` | phy.c | by-rate and limit tables, `rtw_phy_get_tx_power_index`, the TX AGC writes |
-| `.Coexistence`, `.CoexistenceHardware` | coex.c, rtw8821c.c | Wi-Fi/Bluetooth coexistence (see below) |
+| `.Coexistence`, `.CoexistenceHardware` | coex.c, rtw8821c.c | Wi-Fi/Bluetooth coexistence: the notices, `rtw_coex_run_coex`, the delayed works, the counters (see below) |
+| `.CoexistenceActions`, `.CoexistenceProfiles`, `.CoexistenceTdma` | coex.c | the coex actions (idle, inquiry, HID games, 5 GHz, Wi-Fi only, not connected, link scan, freerun, HFP, HID, A2DP, A2DP sink, PAN, A2DP+HID), the TDMA and table setters |
+| `.CoexistenceBluetooth`, `.BluetoothInfo` | coex.c, fw.c | the BT info and WL info C2H, the BT MP info request/response, the LNA constraint, ignore-WLAN-action; `.BluetoothInfo` is the pure decoder (`rtw_coex_bt_info_notify`, profiles, `rtw_coex_algorithm`) |
+| `.C2hEvents` | fw.c `rtw_fw_c2h_cmd_rx_irqsafe`, `rtw_fw_c2h_cmd_handle` | C2H at the deferred level (BT MP info, WLAN RF on) or queued for the worker (CCX reports, BT/WL info, RA report) |
+| `.PowerSave`, `.DeviceState` | ps.c, main.c | LPS (`rtw_enter_lps`/`rtw_leave_lps`, deep mode LCLK, RPWM/CPWM), IPS (`rtw_enter_ips`/`rtw_leave_ips` around `rtw_core_stop`/`rtw_core_start`), the state records |
+| `.ReservedPages`, `.CommandLayouts` | fw.c | the station's reserved pages (dummy, PS-Poll, QoS null, null, LPS_PG_DPK, LPS_PG_INFO) and their H2C; the pure H2C encodings |
+| `.TransmitReport` | tx.c | `rtw_tx_report_enable`/`_handle`/`_purge_timer` |
+| `.BlockAckFrames`, `.Aggregation` | mac80211 agg-tx.c, agg-rx.c, rtw88 `ampdu_action` | TX and RX block-ack sessions, reordering (`MediatekWireless.Reorder`) |
+| `.Flush` | pci.c, mac.c | `rtw_pci_flush_queues`, `rtw_mac_flush_queues` |
+| `.Recovery` | main.c `rtw_fw_recovery_work` | the firmware's FW_TRIGGER, restart |
+| `.RegulatoryMap` | regd.c | `rtw_reg_map` (`RegulatoryMap.inc`, generated) and its lookup |
+| `.Link`, `.Worker`, `.ReceivePath` | main.c, rx.c | the worker's work bits, the 2 s watchdog, received frames (stats, beacon count, BA, reorder) |
 | `.Channel` | main.c | `rtw_set_channel` (need_rfk, the band notice, TX power), `mgd_prepare_tx` |
 | `.Scan` | main.c, mac80211 scan.c | the software scan |
 | `.Station` | main.c, mac80211.c, sec.c | port, station, RA, WMM EDCA, CAM keys, RSSI |
@@ -57,11 +68,14 @@ with the hardware's CCMP). Untested on hardware.
 | `.Descriptors` | tx.c, rx.c, rtw8821c.c, phy.c | TX descriptor, RX descriptor and PHY status, RSSI |
 | `.Transmit` | tx.c | management and data frames, the CCMP header |
 | `.Capabilities` | main.c | bands, HT/VHT capabilities, ciphers |
-| `.WlanAdapter` | mac80211.c, main.c | the adapter routines, the worker (scan steps, 2 s watchdog), the RA report C2H |
+| `.WlanAdapter` | mac80211.c | the adapter routines (`rtw_ops_*`: config/idle, scan, join, assoc, keys, power save) |
 
 `tools/WirelessTest/make-rtw88-tables.py RTW88_DIRECTORY` regenerates
-the three generated include files from the Linux sources (the register
-values are Linux's own, never retyped).
+the generated include files from the Linux sources (the register values
+and `rtw_reg_map` are Linux's own, never retyped). Two Linux names that
+become the same Pascal name (`REG_RXPKT_NUM` 0x284, `REG_RXPKTNUM`
+0x2B0) keep the first; the second is named in a comment and the
+generator warns.
 
 ### Linux's probe and power-on order
 
@@ -110,7 +124,8 @@ What rtw88 does for an RTL8821CE, read from the source before the port
    power tracking when the thermal average moved 8. No DPK, no LCK.
 8. TX descriptor 48 bytes (no checksum on PCIe), RX descriptor 24 bytes +
    32 bytes of PHY status (pages 0 and 1). LPS/IPS: rtw88 enters LPS only
-   when idle and associated; IPS when the interface is idle.
+   when idle and associated; IPS when the interface is idle (see power
+   saving below).
 
 ### rtw88 stages
 
@@ -134,9 +149,14 @@ leaves the card alone.
 
 Scans are software scans as mac80211 runs them for rtw88 (the
 RTL8821C's firmware has no SCAN_OFFLOAD, nor NOTIFY_SCAN: features
-0x07): `rtw_core_scan_start`, every channel tuned with `rtw_set_channel`,
-probe requests unless passive, 60 ms active / 111 ms passive dwell,
-`rtw_core_scan_complete`, back to the operating channel when associated.
+0x07): out of LPS, `rtw_core_scan_start`, every channel tuned with
+`rtw_set_channel`, probe requests unless passive, 60 ms active / 111 ms
+passive dwell, `rtw_core_scan_complete`, back to the operating channel
+when associated. While associated it does what mac80211's offchannel
+code does: a null frame with PM=1 and a flush before leaving, and
+before each channel `ieee80211_scan_state_decision` (frames queued, or
+the next channel would keep it away over 125 ms) → back home with PM=0
+for 200 ms, then PM=1 and a flush again; PM=0 at the end.
 
 Joining: the operating channel and width, the BSSID, default EDCA,
 `mgd_prepare_tx` (coex ASSOCIATE_START, IQK if needed). Associated: the
@@ -158,9 +178,66 @@ rate (or 11M/54M), its rate ID, bandwidth, STBC, LDPC (as
 `le32_encode_bits` keeps them: VHT's LDPC flag does not fit the bit),
 TID as qsel, AC queue by TID.
 
-The watchdog every 2 s: busy traffic (100 frames), coex status change and
-check, then outside scans the RSSI info H2C, false alarms and DIG, CCK
-PD (2.4 GHz), the RA update every 8 s, the RRSR, power tracking.
+TX A-MPDU: as mac80211 + `rtw_txq_check_agg`: a QoS data frame not on
+VO and not EAPOL asks for a session on its TID; the worker sends the
+ADDBA request (A-MSDU, immediate, 64, no timeout, SSN = the TID's next
+sequence), 1 s for the response, at most 3 tries per 15 s and 15 in
+all; `-EINVAL` (no HT, or MFP before the port is authorized) blocks the
+TID as rtw88's BLOCK_BA. Operational sessions set AGG_EN,
+MAX_AGG_NUM (`(BIT(2) << ampdu_factor) - 1`) and AMPDU_DEN. RX: ADDBA
+requests are answered (TID ≥ 8 or no HT: 37; delayed policy or a window
+over 64: 38; window 0 → 64; the same token again: success only with the
+same timeout) and reordered with `MediatekWireless.Reorder`; DELBA
+from the peer ends either side. Under MFP the BA action frames go and
+come protected (hardware CCMP). RTS: only over the RTS threshold
+(mac80211's default, off).
+
+TX reports: frames that want one (the scan's and power save's nulls)
+carry SPE_RPT and the 6-bit sequence in SW_DEFINE; the C2H CCX report
+(V0, or V1 through HALMAC) completes them; 500 ms without a report →
+`failed to get tx report from firmware`.
+
+The watchdog every 2 s (`rtw_watch_dog_work`): skip unless running;
+busy traffic (> 100 frames each way), coex status change on a change;
+`ps_active` traffic (> 50); the TP EWMA; then outside scans: leave LPS,
+coex status check, the RSSI info H2C, false alarms and DIG, CCK PD
+(2.4 GHz), the RA update every 8 s, the RRSR, power tracking; beacon
+loss (fewer than half the beacons the interval promised); enter LPS when
+power save is on, associated, not busy and no beacon loss.
+
+### rtw88 power saving
+
+LPS (ps.c): `rtw_enter_lps` with the reserved pages downloaded at
+association (dummy at page 0, PS-Poll 1, QoS null 2, null 3, LPS_PG_DPK
+4-5, LPS_PG_INFO 6; RSVD_PAGE H2C probe 0, PS-Poll 1, null 3, QoS null
+2): SET_PWR_MODE mode LPS, rlbm 1, smart_ps 2, awake 1, state RF_OFF,
+then the deep mode (LCLK: RPWM 0x3D9 toggled, CPWM 0x3DA polled 100 us
+steps, 15 ms). `rtw_leave_lps`: deep off, SET_PWR_MODE ALL_ON; the
+firmware's WLAN_RFON C2H within 100 ms or TCR bit 0x80 polled 5 x 20 ms
+(`firmware failed to leave lps state`). Deep mode is left before every
+H2C and TX kick (no TX_WAKE feature). `rtw88.nolps=1` turns LPS off;
+the wireless service's power-save option turns it off too.
+
+IPS: when the adapter is idle (not scanning, not joined), `rtw_enter_ips`:
+coex IPS enter, `rtw_core_stop` (C2H queue cleared, coex works
+cancelled, interrupts off, coex power off setting, MAC power off). The
+next scan or join runs `rtw_leave_ips`: `rtw_core_start` (host interface,
+MAC power on, firmware download, `rtw_mac_init`, PHY, interrupts, the
+info H2Cs, coex, security engine, deep mode, RCR), coex IPS leave, the
+channel, the port configuration again. `rtw88.noips=1` keeps it on.
+H2Cs are dropped while the MAC is off.
+
+Firmware recovery: the C2HCMD interrupt with `REG_MCU_TST_CFG` =
+`VAL_FW_TRIGGER` queues `rtw_fw_recovery_work`: MCU_TST_CFG cleared,
+the connection ended in the 802.11 layer (keys, BA sessions, station,
+LPS), IPS, `rtw_core_start`, then the layer is told it may connect
+again (where mac80211 restarts the hardware with its saved state). More
+than 3 restarts in 60 s leave the adapter off.
+
+Regulatory (regd.c): the efuse's country code (0xCB/0xCC) looked up in
+`rtw_reg_map` gives the TX power domain per band (`rtw_regd_get`) and a
+hint to the 802.11 layer; a code not in the map is worldwide (both
+`RTW_REGD_WW`).
 
 ### rtw88 coexistence
 
@@ -174,41 +251,76 @@ with the 5 GHz, Wi-Fi only, not connected, link-scan and Bluetooth-idle
 actions, the delayed works (connecting 2 s, defreeze 5 s, wl_remain
 12 s), and the Bluetooth counters.
 
-Not translated: the Bluetooth info C2H, so Bluetooth stays "not
-connected, idle" for the actions: when Bluetooth is busy (A2DP, HID,
-inquiry, SCO), the tables Linux would pick for it are not used and
-Bluetooth gets the idle share of the air time.
+The Bluetooth side's state comes from the firmware's BT info C2H
+(`rtw_coex_bt_info_notify`, decoded by the pure `.BluetoothInfo`):
+inquiry/page, ACL busy, A2DP (bitpool, sink), HID (slots, pairs), PAN,
+HFP/SCO, BLE, multi-link, relink, re-enable, then
+`rtw_coex_update_bt_link_info` and `rtw_coex_algorithm` pick the action:
+HFP, HID, A2DP, A2DP sink, PAN, A2DP+HID, A2DP+PAN, PAN+HID,
+A2DP+PAN+HID, freerun when the Wi-Fi RSSI is high, the game-HID and
+inquiry actions. The BT MP info query (BT patch/version, scan type, LNA
+constraint) waits 10 ms for its answer (`coex request time out`). The
+counters are checked every watchdog (`bt_ctr_ok`), the BT on/off from
+the score board, LPS/IPS notices go to coex. Bluetooth audio
+(A2DP) on the Asus's IMC Networks module gets Linux's TDMA cases.
 
 ### rtw88 against Linux
 
 After the port every function was compared with Linux 7.3's again
-(addresses, values, order, timeouts). Fixed in that pass: `link_usage`
-starting at 1; VHT STBC/LDPC in the TX descriptor as `le32_encode_bits`
-truncates them; the QoS TID read before an HT control; power tracking
-(missing) added; CCK PD (`rtw_phy_cck_pd`, `rtw8821c_phy_cck_pd_set`,
-missing) added; the RRSR update (`rtw_phy_rrsr_update`, missing) added;
-the RA report C2H (missing) added, which also gives
-power tracking its `tx_rate`; GENMASK enum values in the generator.
+(addresses, values, order, timeouts). Fixed in the first pass:
+`link_usage` starting at 1; VHT STBC/LDPC in the TX descriptor as
+`le32_encode_bits` truncates them; the QoS TID read before an HT
+control; power tracking, CCK PD and the RRSR update (missing) added; the
+RA report C2H added; GENMASK enum values in the generator.
+
+A second, separate comparison (function by function) found and fixed:
+the RX/TX stats (`rtw_rx_stats`/`rtw_tx_stats` count unicast data bytes
+and frames, RX before the CRC drop); the beacon count and beacon loss;
+the reserved pages and RSVD_PAGE H2C at association;
+`rtw_vif_port_config`'s default port leaving LPS first; leaving deep PS
+at every mac80211 op; the watchdog's order (LPS leave and enter, IPS);
+C2H handling split as Linux does it (BT MP info and RF on at the
+interrupt's deferred level, the rest queued for the worker); FW_TRIGGER
+→ recovery instead of a log line; null frames as management info
+(VO, report); RX ADDBA requests were not answered; coex: `rtw_coex_set_tdma`
+(the PS-TDMA type and the `tdma_adj` when the TDMA did not change),
+the table toggle, the counters (`monitor_bt_ctr` skipped when the BT is
+disabled), the whole `run_coex` tree (freeze check, under-IPS/LPS
+cases, `bt_idle` case 114 with the slot extend), `rtw_coex_monitor_bt_enable`,
+the RF parameter tables; regulatory (worldwide only) → efuse country;
+the generator's REG_RXPKT_NUM/REG_RXPKTNUM collision (0x2B0 had
+0x284's name).
 
 Left out on purpose:
 
 | Linux | Why |
 |---|---|
-| LPS (`rtw_enter_lps`, the reserved pages for null/PS-poll/QoS null) and IPS | power saving only; the radio stays awake (more power, no lost frames). The reserved-page download is not needed without LPS. |
 | Beacon filter offload, hardware scan offload | the RTL8821C firmware has neither feature (0x07) |
-| `rtw_fw_recovery` | logged when the firmware asks |
-| BT info C2H and the BT-busy coex actions | see coexistence; Bluetooth gets the idle share |
-| `rtw_fw_update_wl_phy_info`, CFO tracking, TX path diversity, DPK tracking, adaptivity | the PHY info H2C is informational; the 8821C has no CFO, path diversity or DPK ops in Linux; the firmware has no ADAPTIVITY feature |
-| TX A-MPDU (`ampdu_action`), RTS | the 802.11 layer does not start TX aggregation for this driver; the RTS threshold is off by default in mac80211 too |
-| Management frame encryption in software (`SW_MGMT_TX`) | the layer has no software CCMP; the hardware encrypts robust unicast management frames instead (same result on air) |
-| The null-function PS frames around an associated scan | mac80211's offchannel PS; frames from the AP during a scan may be lost |
-| TX status reports, WoWLAN, SAR, beamformee sounding beyond init, country regulatory (WW only), SRRC CCK filter | not needed for a station on these machines |
+| `rtw_fw_update_wl_phy_info`, CFO tracking, TX path diversity, DPK tracking, adaptivity | the PHY info H2C is informational; the 8821C has no CFO, path diversity or DPK ops in Linux; the firmware has no ADAPTIVITY feature (Linux uses it for debugfs only) |
+| Management frame encryption in software (`SW_MGMT_TX`) | the layer has no software CCMP; the hardware encrypts robust unicast management frames (BA actions, SA query) instead: the same bytes on air |
+| WoWLAN, SAR, beamformee sounding beyond init, SRRC CCK filter | not needed for a station on these machines |
 | The TX descriptor checksum | USB/SDIO only |
+| Holding frames while an ADDBA is out | mac80211 queues the TID's frames until the response; here they go out as single MPDUs meanwhile |
+| The RX BA session's inactivity timeout | the AP's timeout is 0 in practice; a DELBA or a new join ends the session |
+| Reorder release timeouts | `MediatekWireless.Reorder`'s (100 ms below TID 4, 40 ms from 4; A-MSDUs over 2400 bytes are not held) instead of mac80211's 100 ms |
+| `ieee80211_restart_hw` | recovery reconnects through the 802.11 layer instead of replaying mac80211's saved state |
+| Data frames during a scan | mac80211 stops the queues off channel; here the layer's frames still go (counted, so the scan goes home sooner) |
+| An unbind/stop (`rtw_pci_remove`) | the driver framework has no stop for this bus driver yet |
 
 ### rtw88 tests
 
 `make wireless-test` checks the pure parts (52 checks in
-`tools/WirelessTest/WirelessTest.RealtekAc.pas`): the efuse map's one-
+`tools/WirelessTest/WirelessTest.RealtekAc.pas`, 66 in
+`WirelessTest.RealtekAcLink.pas`): SET_PWR_MODE for LPS enter and leave,
+RSVD_PAGE, QUERY_BT_MP_INFO and IGNORE_WLAN_ACTION byte for byte; the
+reserved pages' layout (pages 0-6, offsets, size, over size); TX report
+sequences and V0/V1 reports; BT info on canned C2H payloads (A2DP with
+ACL busy and a re-enable, the same report skipped, a short one,
+inquiry/page with a relink, a BT IQK failure) with the profiles and
+`COEX_ALGO_A2DP`; AGG_EN/SPE_RPT/AMPDU_DEN/MAX_AGG_NUM and the RTS
+fields; the ADDBA request's bytes, responses, the session start checks
+and the frames that ask for one; regd's map (US, JP, GB, TV's split
+domains, the last entry, an unprogrammed efuse). The first file: the efuse map's one-
 and two-byte headers, the 8821C offsets and defaults, the firmware
 file's header and sizes (when `make wifi-firmware` has fetched it), TX
 descriptor words for a management frame and for every field, RX
@@ -238,8 +350,19 @@ branches, the RA mask and rate ID for HT and 11b peers, and bit rates.
    [rtw88] ... stage 7 (registered) done
    ```
 
-   then scans in the wireless service and, after a join, `associated,
-   AID n`. Stage 1 is the first to check (the power sequences, the
+   then `country domain XX is PGed on efuse (TX power regd a/b)` or
+   `no country on efuse (0x.. 0x..): worldwide TX power limits`, `idle:
+   powered off (IPS) until the next scan or connection`, scans in the
+   wireless service and, after a join, `associated, AID n`, `entered LPS
+   (rlbm 1, smart_ps 2, deep mode LCLK)` when the link is quiet, `TX
+   block-ack session: TID n, window w` and `RX block-ack session: TID n,
+   window w, starting at s` with traffic. Problems: `firmware failed to
+   leave lps state` (boot with `rtw88.nolps=1`), `leave idle state
+   failed` / `failed to leave ips state` (`rtw88.noips=1`), `beacon loss:
+   r of e beacons in 2 s; LPS held off`, `firmware crash, start reset and
+   recover` then `firmware restarted`, `unhandled firmware c2h
+   interrupt`, `coex request time out`, `failed to get tx report from
+   firmware`, `rsvd page over size`, `failed to download drv rsvd page`. Stage 1 is the first to check (the power sequences, the
    firmware download and the efuse all run there); `rtw88.stage=1`
    stops after it. Lines that mean a stop: `rfe isn't supported`,
    `failed to download firmware`, `firmware not ready`, `mac power on

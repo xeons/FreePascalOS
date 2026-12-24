@@ -2250,13 +2250,14 @@ the Intel driver's data path and the 802.11 layer's receive checks compared line
 
 ### [Realtek Wi-Fi (rtw88)](architecture/wireless-rtw88.md)
 
-the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, firmware, data path, coexistence, what differs from Linux and why, the log on real hardware
+the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, firmware, data path (scan, A-MPDU, TX reports, watchdog), LPS/IPS, recovery, regulatory, coexistence with BT info, what differs from Linux and why, the log on real hardware
 
 - [Realtek Wi-Fi (rtw88: RTL8821CE)](architecture/wireless-rtw88.md#realtek-wi-fi-rtw88-rtl8821ce)
   - [rtw88 units](architecture/wireless-rtw88.md#rtw88-units)
   - [Linux's probe and power-on order](architecture/wireless-rtw88.md#linuxs-probe-and-power-on-order)
   - [rtw88 stages](architecture/wireless-rtw88.md#rtw88-stages)
   - [rtw88 data path](architecture/wireless-rtw88.md#rtw88-data-path)
+  - [rtw88 power saving](architecture/wireless-rtw88.md#rtw88-power-saving)
   - [rtw88 coexistence](architecture/wireless-rtw88.md#rtw88-coexistence)
   - [rtw88 against Linux](architecture/wireless-rtw88.md#rtw88-against-linux)
   - [rtw88 tests](architecture/wireless-rtw88.md#rtw88-tests)
