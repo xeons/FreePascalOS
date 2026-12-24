@@ -4455,6 +4455,8 @@ const
   InputEventSwitch = 16;
   InputSwitchLid = 0;
   InputSwitchAdapter = 1;
+  { Value 1: a convertible folded into a tablet (Linux's SW_TABLET_MODE). }
+  InputSwitchTabletMode = 2;
 
   KeyCodeExtended = $100;
   { A keyboard's media and system keys (USB HID consumer and system
@@ -4487,6 +4489,23 @@ const
   KeyCodeBrightnessUp = KeyCodeNoScanCode + 2;
   { The wireless radio button (airplane mode). }
   KeyCodeAirplaneMode = KeyCodeNoScanCode + 3;
+  { Keys this ABI names by their Linux input code (input-event-codes.h:
+    KEY_*), the platform drivers' keymaps' (Io.SparseKeymaps): a key
+    without a set 1 code is KeyCodeLinuxInput plus its Linux code. }
+  KeyCodeLinuxInput = $400;
+  KeyCodeDisplaySwitch = KeyCodeLinuxInput + 227;
+  KeyCodeKeyboardLightToggle = KeyCodeLinuxInput + 228;
+  KeyCodeKeyboardLightDown = KeyCodeLinuxInput + 229;
+  KeyCodeKeyboardLightUp = KeyCodeLinuxInput + 230;
+  KeyCodeCamera = KeyCodeLinuxInput + 212;
+  KeyCodeScreenLock = KeyCodeLinuxInput + 152;
+  KeyCodeBluetooth = KeyCodeLinuxInput + 237;
+  KeyCodeWirelessLan = KeyCodeLinuxInput + 238;
+  KeyCodeMicrophoneMute = KeyCodeLinuxInput + 248;
+  KeyCodeTouchpadToggle = KeyCodeLinuxInput + $212;
+  KeyCodeTouchpadOn = KeyCodeLinuxInput + $213;
+  KeyCodeTouchpadOff = KeyCodeLinuxInput + $214;
+  KeyCodeRotateLock = KeyCodeLinuxInput + $231;
   ButtonLeft = 1;
   ButtonRight = 2;
   ButtonMiddle = 3;

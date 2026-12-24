@@ -221,6 +221,8 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - The bus ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Drivers of blocks ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Events ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Platform keys ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Asus notebooks ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
 - [Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages)
   - Calls ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
   - System settings service ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))

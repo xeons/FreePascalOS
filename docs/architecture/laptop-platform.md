@@ -357,6 +357,37 @@ notify id gets `_WED(notify id)` evaluated (always, even with no one
 listening: some firmware queues its events), then its driver (once its
 probe returned) and its installed handler hear of it.
 
+**Platform keys** (`Io.SparseKeymaps`, `Io.PlatformKeys`). The WMI and
+button drivers report through Linux's sparse keymaps: entries of a
+firmware code and a key (`KEY_*`), an ignored code, or a switch; the first
+entry with the code is the one, an unknown code is `KEY_UNKNOWN` pressed
+and released. Linux keys become key codes: the set 1 codes the system has
+(volume, media, power, sleep, browser, calculator, mail), brightness and
+`KEY_RFKILL` (airplane mode) its own, any other `KeyCodeLinuxInput` (400h)
+plus the Linux code (`KeyCodeTouchpadToggle`, `KeyCodeKeyboardLightUp`,
+`KeyCodeMicrophoneMute`, `KeyCodeDisplaySwitch`, ...); `SW_TABLET_MODE` is
+the switch `InputSwitchTabletMode`. Each driver has an input source, and
+each press is logged: `[input] asus-nb-wmi key 0x88 KEY_RFKILL`.
+
+**Asus notebooks** (`Drivers.AsusWmi`, `Drivers.AsusWmiKeys`; Linux's
+asus-wmi.c with asus-nb-wmi.c, no DMI quirk: `quirk_asus_unknown`).
+`asus-nb-wmi` binds the event GUID `0B3CBB35-E3C2-45ED-91C2-4C5A6D195D1C`
+when the management GUID `97845ED0-4E6D-11DE-8A39-0800200C9A66` is there,
+and calls its `WMNB` with 24 bytes of arguments: `INIT`, `SPEC(0, 9)`,
+`SFUN` (logged), `DSTS` (`DCTS` when the device's `_UID` is `ASUSWMI`),
+`DEVS CWAP 0`; the CPU fan when `CPU_FAN_CTRL` is present (automatic,
+hardware monitor `asus` fan1 `cpu_fan`, DSTS times 100 rpm); the keyboard
+light when `KBD_BACKLIGHT` answers (levels 0-3, keys C4h/C5h/C7h); radio
+switches `asus-wlan`, `asus-bluetooth` (and WiMAX, WWAN, GPS, UWB) for the
+radios DSTS shows, WLAN set through `WLAN_LED` when the user bit is set
+(unless an ATK4001/ATK4002 device has them); `DEVS BACKLIGHT 2`; the Fn
+lock on when present and not disabled by the BIOS (toggled by 4Eh); the
+battery's `charge_control_end_threshold` (`RSOC`, 100 at start) on every
+battery. Events: `_WED`'s integer masked to FFFFh, the key filter, then
+`asus_nb_wmi_keymap` (81 entries). The E210MA's `ATKD` answers DSTS for
+WLAN and Bluetooth (`30001h`), the CPU fan, `RSOC` and the Fn lock; it has
+no keyboard light, throttle policy or fan boost.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags

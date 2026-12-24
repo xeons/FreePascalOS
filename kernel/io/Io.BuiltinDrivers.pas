@@ -69,6 +69,7 @@ uses
   Drivers.GpioSimulator,
   Drivers.UcsiAcpi,
   Drivers.AcpiWmi,
+  Drivers.AsusWmi,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -140,6 +141,7 @@ begin
   RegisterDesignWareI2cDriver;
   RegisterUcsiAcpiDriver;
   RegisterAcpiWmiDriver;
+  RegisterAsusWmiDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;
