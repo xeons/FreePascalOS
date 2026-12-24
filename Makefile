@@ -1820,6 +1820,8 @@ graphics-logic-test: $(GRAPHICS_LOGIC_TEST)
 INTEL_GPU_TEST := build/tools/IntelGpuTest
 INTEL_GPU_SOURCES := $(wildcard tools/IntelGpuTest/*.pas) $(wildcard kernel/drivers/graphics/intel/*.pas) \
 	kernel/drivers/devices/Drivers.Edid.pas kernel/drivers/devices/Drivers.DisplayModes.pas \
+	kernel/drivers/devices/Drivers.EdidCta.pas kernel/drivers/devices/Drivers.CeaModes.pas \
+	kernel/drivers/devices/Drivers.CeaModeTable.inc kernel/drivers/devices/Drivers.HdmiInfoframes.pas \
 	shared/Abi.Graphics.pas $(GRAPHICS_ABI_SOURCES)
 
 $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)

@@ -108,6 +108,14 @@ function Gen9CdclkControlValue(Cdclk, Vco: LongWord; Pipe: LongInt): LongWord;
   lanes. }
 function Gen9PipeMinimumCdclk(GeminiLake: Boolean; PixelRate: LongWord; Audio, DisplayPort: Boolean;
   LinkRate, Lanes: LongWord): LongWord;
+{ bxt_modeset_calc_cdclk and intel_modeset_calc_cdclk after a commit,
+  for a lower CDCLK: Minimum the lit pipes' need (and audio's forced
+  minimum); with no pipe lit the table's lowest at or above the forced
+  minimum (ForcedMinimum), on any VCO; with one pipe lit only a CD2X
+  change on the same VCO (Linux re-sets the pipes otherwise, which is
+  not done here). True with Target when CDCLK should go down. }
+function PlanGen9CdclkLowering(GeminiLake: Boolean; Current, CurrentVco, Minimum, ForcedMinimum: LongWord;
+  LitPipes: LongInt; out Target: LongWord): Boolean;
 implementation
 
 type
@@ -164,6 +172,22 @@ begin
     if RowAt(GeminiLake, Index).Cdclk = Cdclk then
       Exit(Gen9CdclkReference * RowAt(GeminiLake, Index).Ratio);
   Result := 0;
+end;
+
+function PlanGen9CdclkLowering(GeminiLake: Boolean; Current, CurrentVco, Minimum, ForcedMinimum: LongWord;
+  LitPipes: LongInt; out Target: LongWord): Boolean;
+begin
+  if LitPipes = 0 then
+    Target := Gen9CdclkAtLeast(GeminiLake, ForcedMinimum)
+  else
+  begin
+    if Minimum < ForcedMinimum then
+      Minimum := ForcedMinimum;
+    Target := Gen9CdclkAtLeast(GeminiLake, Minimum);
+  end;
+  Result := Target < Current;
+  if Result and (LitPipes > 0) then
+    Result := (LitPipes = 1) and (CurrentVco <> 0) and (Gen9CdclkVco(GeminiLake, Target) = CurrentVco);
 end;
 
 function Gen9CdclkVoltageLevel(Cdclk: LongWord): LongWord;

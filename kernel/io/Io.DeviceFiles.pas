@@ -70,9 +70,10 @@ function WriteDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Of
 { Asks the driver for the device memory a program may map: Length bytes
   at Offset (page aligned): contiguous from Physical, or the pages listed
   at Pages (when not nil; ordinary memory, each page referenced by the
-  mapping). Returns ErrorNone or an Abi error code. }
+  mapping). WriteCombining or Uncached: how the processor caches it.
+  Returns ErrorNone or an Abi error code. }
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;
-  out WriteCombining: Boolean; out Pages: Pointer): LongInt;
+  out WriteCombining, Uncached: Boolean; out Pages: Pointer): LongInt;
 { Sends a flush request (fsync of a device: a disk writes its cache to
   the medium). ErrorNone also for a device whose driver has nothing to
   flush. }
@@ -289,12 +290,13 @@ begin
 end;
 
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;
-  out WriteCombining: Boolean; out Pages: Pointer): LongInt;
+  out WriteCombining, Uncached: Boolean; out Pages: Pointer): LongInt;
 var
   Request: TIoRequest;
 begin
   Physical := 0;
   WriteCombining := False;
+  Uncached := False;
   Pages := nil;
   if OpenFile^.IsDirectory then
     Exit(ErrorUnsupported);
@@ -310,6 +312,7 @@ begin
     Exit;
   Physical := Request.MapPhysical;
   WriteCombining := Request.MapWriteCombining;
+  Uncached := Request.MapUncached;
   Pages := Request.MapPages;
 end;
 

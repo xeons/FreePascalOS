@@ -61,7 +61,7 @@ Manuals for Tiger Lake and Alder Lake.
 | `Drivers.IntelExecbuffer` | `EXECBUFFER2` | `gem/i915_gem_execbuffer.c` |
 | `Drivers.IntelDmcFirmware`, `Drivers.IntelDmc` | the DMC firmware parsed (host-tested) and loaded | `display/intel_dmc.c` |
 | `Drivers.IntelSelfTests` | the boot self tests: store-dword, blit, render batch; GT faults | `gt/intel_migrate.c`, `gen8_engine_cs.c`, `intel_gt.c` |
-| `Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`, `Drivers.IntelContextStatus`, `Drivers.IntelGtWorker` | two-port execlists, preemption, timeslices, the CSB (planner and CSB host-tested), the GT worker | `gt/intel_execlists_submission.c` |
+| `Drivers.IntelExeclists`, `Drivers.IntelExeclistPorts`, `Drivers.IntelExeclistPlanner`, `Drivers.IntelContextStatus`, `Drivers.IntelGtWorker` | two-port execlists, preemption, timeslices, the CSB (planner and CSB host-tested), the GT worker | `gt/intel_execlists_submission.c` |
 | `Drivers.IntelDefaultImage` | the recorded default context image | `gt/intel_gt.c`, `intel_lrc.c` |
 | `Drivers.IntelGtPower`, `Drivers.IntelRpsPolicy`, `Drivers.IntelForcewakeRanges` | park/unpark, RC6, host RPS and its policy, the Gen12 forcewake ranges (pure parts host-tested) | `gt/intel_rc6.c`, `intel_rps.c`, `intel_uncore.c` |
 | `Drivers.IntelBindingRanges` | address-space binding ranges (host-tested) | - |
@@ -242,10 +242,14 @@ Written, built, host-tested where pure, not yet run on the hardware:
   and MI_STORE_DATA_IMM from a batch in the PPGTT); `intel.selftest=off`.
 - A recorded default context image per engine (`Drivers.IntelDefaultImage`,
   `__engines_record_defaults`): the kernel context's first request runs
-  with restore inhibited and the context workarounds, the saved image is
+  with restore inhibited and the context workarounds (one LRI between two
+  EMIT_BARRIERs, `intel_engine_emit_ctx_wa`: the flush PIPE_CONTROL with
+  HDC and L3 flushes, then the invalidation with the AUX table's; an
+  EMIT_INVALIDATE on rcs0 also starts with that flush, without L3, since
+  the AUX table invalidation needs it), the saved image is
   checked and kept, new contexts copy it (`intel.defaultimage=off`
   falls back to restore inhibit).
-- Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`,
+- Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPorts`, `Drivers.IntelExeclistPlanner`,
   `Drivers.IntelContextStatus`): per-context timelines and breadcrumbs,
   two ports, Gen12 CSB decoding, lite restores, priority preemption with
   i915's preempt busy-wait, 1 ms timeslices among equal priorities, a

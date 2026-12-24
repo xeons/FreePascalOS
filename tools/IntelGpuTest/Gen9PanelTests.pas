@@ -117,6 +117,8 @@ begin
 end;
 
 procedure RunModeCdclkChecks;
+var
+  Target: LongWord;
 begin
   { 1366x768 at 76.42 MHz: Gemini Lake runs two pixels a clock. }
   CheckNumber(Gen9PipeMinimumCdclk(True, 76420, False, True, 162000, 1), 38210, 'Gemini Lake 1366x768: 38.21 MHz');
@@ -132,6 +134,20 @@ begin
     'Broxton DP HBR2 x4 with audio: WA #1144''s 432 MHz');
   CheckNumber(Gen9CdclkAtLeast(False, 432000), 576000, 'Broxton: 576 MHz for it');
   CheckNumber(Gen9CdclkVco(False, 288000), 1152000, 'Broxton 288 MHz: the 1152 MHz VCO');
+  { Lowering after a commit (bxt_modeset_calc_cdclk, post_plane_update). }
+  Check(PlanGen9CdclkLowering(True, 316800, Gen9CdclkVco(True, 316800), 38210, 0, 1, Target) and (Target = 79200),
+    'Gemini Lake, one pipe at 720p: down to 79.2 MHz by the CD2X divider');
+  Check(not PlanGen9CdclkLowering(True, 316800, Gen9CdclkVco(True, 316800), 38210, 192000, 1, Target),
+    'not while audio forces 2 x BCLK');
+  Check(not PlanGen9CdclkLowering(True, 316800, Gen9CdclkVco(True, 316800), 38210, 0, 2, Target),
+    'not with two pipes lit (Linux would re-set both)');
+  Check(not PlanGen9CdclkLowering(False, 624000, Gen9CdclkVco(False, 624000), 148500, 0, 1, Target),
+    'Broxton 624 to 288 MHz: another VCO, a pipe would go off');
+  Check(PlanGen9CdclkLowering(False, 576000, Gen9CdclkVco(False, 576000), 148500, 0, 1, Target) and
+    (Target = 288000), 'Broxton 576 to 288 MHz: the same VCO');
+  Check(PlanGen9CdclkLowering(False, 624000, Gen9CdclkVco(False, 624000), 0, 0, 0, Target) and (Target = 144000),
+    'no pipe lit: the lowest, on any VCO');
+  Check(not PlanGen9CdclkLowering(True, 79200, Gen9CdclkVco(True, 79200), 0, 0, 0, Target), 'already lowest');
   CheckNumber(Gen9CdclkVco(False, 624000), 1248000, '624 MHz needs the other VCO');
   CheckNumber(Gen9PipeMinimumCdclk(False, 594000, False, False, 0, 0), 594000, '4K HDMI on Broxton');
   CheckNumber(Gen9CdclkAtLeast(False, 594000), 624000, 'Broxton: 624 MHz (the VCO change)');

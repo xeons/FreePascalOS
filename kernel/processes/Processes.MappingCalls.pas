@@ -48,6 +48,7 @@ implementation
 uses
   Abi.SystemCalls,
   Memory.Layout,
+  Memory.Arch.PageTables,
   Kernel.Mutex,
   Io.Manager,
   Io.DeviceFiles,
@@ -100,7 +101,7 @@ begin
     Error := ErrorInvalidArgument
   else
     Error := MapPagesIntoAddressSpace(CurrentProcess^.AddressSpace, Section^.Pages + FirstPage,
-      Length shr PageShift, True, Start);
+      Length shr PageShift, True, 0, Start);
   DereferenceObject(Section);
   if Error <> ErrorNone then
     Exit(Failure(Error));
@@ -142,9 +143,11 @@ var
   OpenedFile: POpenFile;
   Physical: QWord;
   WriteCombining: Boolean;
+  Uncached: Boolean;
   Pages: Pointer;
   Error: LongInt;
   Start: QWord;
+  CacheMapping: LongWord;
 begin
   if (Offset and PageOffsetMask) <> 0 then
     Exit(Failure(ErrorInvalidArgument));
@@ -161,12 +164,17 @@ begin
   OpenFile := ReferenceDeviceFile(Handle);
   if OpenFile = nil then
     Exit(MapSection(Handle, Offset, Length));
-  Error := QueryDeviceMapping(OpenFile, Offset, Length, Physical, WriteCombining, Pages);
+  Error := QueryDeviceMapping(OpenFile, Offset, Length, Physical, WriteCombining, Uncached, Pages);
+  CacheMapping := 0;
+  if WriteCombining then
+    CacheMapping := MappingWriteCombining
+  else if Uncached then
+    CacheMapping := MappingUncached;
   if (Error = ErrorNone) and (Pages <> nil) then
     { Ordinary pages (a graphics buffer object's): referenced, like a
-      section's. }
+      section's, cached as the driver said. }
     Error := MapPagesIntoAddressSpace(CurrentProcess^.AddressSpace, PPhysicalAddress(Pages),
-      Length shr PageShift, (OpenFile^.OpenFlags and OpenWrite) <> 0, Start)
+      Length shr PageShift, (OpenFile^.OpenFlags and OpenWrite) <> 0, CacheMapping, Start)
   else if Error = ErrorNone then
     Error := MapDeviceIntoAddressSpace(CurrentProcess^.AddressSpace, Physical, Length,
       (OpenFile^.OpenFlags and OpenWrite) <> 0, WriteCombining, Start);

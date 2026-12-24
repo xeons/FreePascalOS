@@ -249,6 +249,8 @@ begin
     TakeGen8GtInterrupts(Gpu, Master);
     if (Master and not LongWord(Gen8GtInterrupts)) <> 0 then
       TakePipeIdentities(Gpu, Master);
+    if ((Master and Gen8DisplayPortInterrupt) <> 0) and Gpu^.Facts.IsGen9LowPower then
+      TakeGen9PortInterrupts(Gpu);
   end;
   IntelWrite32(Gpu^.Mmio, Gen8MasterInterrupt, Gen8MasterInterruptControl);
   if Master <> 0 then
@@ -325,6 +327,9 @@ begin
   PmEvents := LongWord(AtomicExchange(Gpu^.PendingPmEvents, 0));
   if PmEvents <> 0 then
     SignalEvent(Gpu^.WorkerWakeup);
+  { The hotplug thread takes the pins (intel_hpd_irq_handler's work). }
+  if Gpu^.Gen9.PendingHotplugPins <> 0 then
+    SignalEvent(Gpu^.Gen9.HotplugWakeup);
 end;
 
 procedure WritePipeMask(Gpu: PIntelGpu; Pipe: LongInt);

@@ -187,9 +187,10 @@ begin
     StepLineTime, StepDdiFunction, StepTranscoderOn, StepVblanksOn, StepBacklightOn, StepPanelBacklightOn,
     StepPlanes], 'lighting eDP');
   Gen9EnableSteps(Gen9DdiHdmi, Steps);
-  CheckSteps(Steps, [StepLaneOptimization, StepPortPll, StepTranscoderClock, StepPipeSource, StepPipeMisc,
-    StepTranscoderTimings, StepTranscoderConfiguration, StepLineTime, StepDdiFunction, StepTranscoderOn,
-    StepVblanksOn, StepSignalLevels, StepDdiBufferOn, StepPlanes], 'lighting HDMI');
+  CheckSteps(Steps, [StepLaneOptimization, StepPortPll, StepTranscoderClock, StepInfoframes, StepPipeSource,
+    StepPipeMisc, StepTranscoderTimings, StepTranscoderConfiguration, StepLineTime, StepDdiFunction,
+    StepTranscoderOn, StepVblanksOn, StepSinkScrambling, StepSignalLevels, StepDdiBufferOn, StepScramblingWait,
+    StepPlanes], 'lighting HDMI (infoframes after the transcoder clock, SCDC before the buffer)');
   Gen9EnableSteps(Gen9DdiDisplayPort, Steps);
   CheckSteps(Steps, [StepLaneOptimization, StepPortPll, StepSignalLevels, StepSinkPowerOn, StepLinkTraining,
     StepTranscoderClock, StepMsa, StepPipeSource, StepPipeMisc, StepTranscoderTimings,
@@ -200,8 +201,9 @@ begin
     StepDdiFunctionOff, StepScalersOff, StepSinkPowerOff, StepDdiBufferOff, StepPanelVddOn, StepPanelPowerOff,
     StepPortPllOff], 'darkening eDP');
   Gen9DisableSteps(Gen9DdiHdmi, Steps);
-  CheckSteps(Steps, [StepPlanesOff, StepVblanksOff, StepTranscoderOff, StepDdiFunctionOff, StepScalersOff,
-    StepTranscoderClockOff, StepDdiBufferOff, StepPortPllOff], 'darkening HDMI');
+  CheckSteps(Steps, [StepPlanesOff, StepSinkScramblingOff, StepVblanksOff, StepTranscoderOff, StepDdiFunctionOff,
+    StepScalersOff, StepInfoframesOff, StepTranscoderClockOff, StepDdiBufferOff, StepPortPllOff],
+    'darkening HDMI (the sink''s scrambling reset first, the infoframes off before the clock)');
 end;
 
 type
@@ -343,8 +345,6 @@ begin
   CheckNumber(Gen9DpBitsPerPixel(0, @Edid[0]), 18, 'an EDID 1.4 6-bit panel');
   Edid[20] := $80 or (3 shl 4);
   CheckNumber(Gen9DpBitsPerPixel(0, @Edid[0]), 24, 'a 10-bit monitor runs at 8 bits per colour here');
-  Check((Gen9HdmiMaximumClock(False) = 300000) and (Gen9HdmiMaximumClock(True) = 340000),
-    'HDMI without scrambling: 300 MHz Broxton, 340 MHz Gemini Lake');
 end;
 
 procedure RunGen9PipeTests;

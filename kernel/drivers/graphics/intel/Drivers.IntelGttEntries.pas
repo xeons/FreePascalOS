@@ -47,8 +47,10 @@
   - a GGTT entry is the page's address (bits 45:12) with the present bit;
     its caching is the GGTT's (PAT index 0);
   - a PPGTT entry adds the writable bit and the PAT index in bits 3, 4
-    and 7; a page directory entry at any level is the next table's
-    address, present and writable, cached;
+    and 7 (Gen12; before Gen12 the cache level picks the bits,
+    Drivers.IntelCacheRules); a page directory entry at any level is
+    the next table's address, present and writable, cached, and the
+    scratch tables' uncached;
   - a 48-bit address splits into four 9-bit table indices above the
     page offset (level 3, the PML4, at bits 47:39).
 
@@ -85,8 +87,15 @@ function GgttEntryIsPresent(Entry: QWord): Boolean;
 { A PPGTT page entry for Physical with PAT index Pat; ReadOnly clears the
   writable bit. }
 function EncodePpgttEntry(Physical: QWord; Pat: LongWord; ReadOnly: Boolean): QWord;
-{ A page directory entry (any level above the page tables). }
+{ The same with the caching bits given (Drivers.IntelCacheRules'
+  IntelPpgttCacheBits: gen8_pte_encode or gen12_pte_encode). }
+function EncodePpgttEntryWithBits(Physical, CacheBits: QWord; ReadOnly: Boolean): QWord;
+{ A page directory entry (any level above the page tables):
+  gen8_pde_encode for I915_CACHE_LLC (PPAT_CACHED_PDE, no bits). }
 function EncodePageDirectoryEntry(Physical: QWord): QWord;
+{ gen8_pde_encode for I915_CACHE_NONE (PPAT_UNCACHED): the scratch
+  tables' entries. }
+function EncodeUncachedDirectoryEntry(Physical: QWord): QWord;
 { The index of GPU address Address in the table of Level (0: the page
   table, 3: the PML4). }
 function PpgttTableIndex(Address: QWord; Level: LongInt): LongWord;
@@ -119,6 +128,18 @@ begin
     Result := Result or GttEntryPat1;
   if (Pat and 4) <> 0 then
     Result := Result or GttEntryPat2;
+end;
+
+function EncodePpgttEntryWithBits(Physical, CacheBits: QWord; ReadOnly: Boolean): QWord;
+begin
+  Result := (Physical and GgttEntryAddressMask) or GttEntryPresent or CacheBits;
+  if not ReadOnly then
+    Result := Result or GttEntryWritable;
+end;
+
+function EncodeUncachedDirectoryEntry(Physical: QWord): QWord;
+begin
+  Result := EncodePageDirectoryEntry(Physical) or GttEntryPat0 or GttEntryPat1;
 end;
 
 function EncodePageDirectoryEntry(Physical: QWord): QWord;

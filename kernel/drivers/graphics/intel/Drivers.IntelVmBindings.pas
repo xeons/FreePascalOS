@@ -43,6 +43,7 @@ interface
 uses
   Kernel.Mutex,
   Graphics.Types,
+  Drivers.IntelCacheRules,
   Drivers.IntelPpgtt;
 
 type
@@ -70,6 +71,9 @@ type
     { The buffer (not referenced) and its list of bindings. }
     Buffer: PGraphicsBufferObject;
     Owner: PIntelBufferBindings;
+    { The PAT index its entries have (the buffer's cache level when it
+      was bound). }
+    PatIndex: LongWord;
   end;
   PIntelBinding = ^TIntelBinding;
 
@@ -84,15 +88,18 @@ type
 
 { Once, before any address space is made. }
 procedure InitializeIntelVmBindings;
-{ A new address space with one reference; nil if memory is short. }
-function CreateIntelVm: PIntelVm;
+{ A new address space with one reference, entries as Platform has
+  them; nil if memory is short. }
+function CreateIntelVm(const Platform: TIntelCachePlatform): PIntelVm;
 procedure ReferenceIntelVm(Vm: PIntelVm);
 procedure DereferenceIntelVm(Vm: PIntelVm);
 { Binds Buffer (whose bindings list is BufferBindings) at Address (page
-  aligned) unless it is bound there already, unbinding what overlapped;
+  aligned) with PAT index PatIndex unless it is bound there already with
+  it (a cache level changed since: its entries are written again, as
+  i915 rebinds a VMA after set_cache_level), unbinding what overlapped;
   False if a table or memory ran out. }
 function BindIntelVmBuffer(Vm: PIntelVm; Buffer: PGraphicsBufferObject; BufferBindings: PIntelBufferBindings;
-  Address: QWord): Boolean;
+  Address: QWord; PatIndex: LongWord): Boolean;
 { Unbinds a buffer from every address space it is bound in (it is going). }
 procedure UnbindIntelBuffer(BufferBindings: PIntelBufferBindings);
 
@@ -102,7 +109,6 @@ uses
   Runtime.Atomic,
   Runtime.Memory,
   Memory.KernelHeap,
-  Drivers.IntelGttEntries,
   Drivers.IntelBindingRanges;
 
 const
@@ -117,12 +123,12 @@ begin
   InitializeMutex(BindingLock);
 end;
 
-function CreateIntelVm: PIntelVm;
+function CreateIntelVm(const Platform: TIntelCachePlatform): PIntelVm;
 begin
   Result := AllocateZeroedKernelMemory(SizeOf(TIntelVm));
   if Result = nil then
     Exit;
-  Result^.Ppgtt := CreatePpgtt;
+  Result^.Ppgtt := CreatePpgtt(Platform);
   if Result^.Ppgtt = nil then
   begin
     FreeKernelMemory(Result);
@@ -238,7 +244,7 @@ begin
 end;
 
 function BindIntelVmBuffer(Vm: PIntelVm; Buffer: PGraphicsBufferObject; BufferBindings: PIntelBufferBindings;
-  Address: QWord): Boolean;
+  Address: QWord; PatIndex: LongWord): Boolean;
 var
   Index: LongWord;
   Found: Boolean;
@@ -251,9 +257,17 @@ begin
   Index := SearchBindingRange(PBindingRange(Vm^.Bindings), Vm^.Count, SizeOf(TIntelBinding), Address, Found);
   if Found and (Vm^.Bindings[Index].Buffer = Buffer) and (Vm^.Bindings[Index].PageCount = Buffer^.PageCount) then
   begin
+    Result := True;
+    if Vm^.Bindings[Index].PatIndex <> PatIndex then
+    begin
+      { Every page is mapped already: no table is made. }
+      Result := MapPpgttPages(Vm^.Ppgtt, Address, Buffer^.Pages, Buffer^.PageCount, PatIndex, False);
+      if Result then
+        Vm^.Bindings[Index].PatIndex := PatIndex;
+    end;
     ReleaseMutex(Vm^.Lock);
     ReleaseMutex(BindingLock);
-    Exit(True);
+    Exit;
   end;
   FindOverlappingRanges(PBindingRange(Vm^.Bindings), Vm^.Count, SizeOf(TIntelBinding), Address, Buffer^.PageCount,
     OverlapFirst, OverlapCount);
@@ -262,7 +276,7 @@ begin
     AddBufferRecord(BufferBindings, Vm, Address);
   if Result then
   begin
-    Result := MapPpgttPages(Vm^.Ppgtt, Address, Buffer^.Pages, Buffer^.PageCount, IntelPatWriteBack, False);
+    Result := MapPpgttPages(Vm^.Ppgtt, Address, Buffer^.Pages, Buffer^.PageCount, PatIndex, False);
     if not Result then
     begin
       { What did get mapped points back at scratch. }
@@ -281,6 +295,7 @@ begin
     Binding^.PageCount := Buffer^.PageCount;
     Binding^.Buffer := Buffer;
     Binding^.Owner := BufferBindings;
+    Binding^.PatIndex := PatIndex;
   end;
   ReleaseMutex(Vm^.Lock);
   ReleaseMutex(BindingLock);

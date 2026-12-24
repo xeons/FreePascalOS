@@ -25,7 +25,11 @@
   the codec is the DDI port (port A 0, the Type-C ports from 3), as
   Linux's pin_eld_notify names it. The monitor's EDID is read when the
   provider starts (over AUX for DisplayPort, GMBUS for HDMI, the base
-  block and the CTA extension) and made into its ELD. Every second the
+  block and every extension block) and made into its ELD; an HDMI
+  monitor without HDMI's vendor block (DVI) has none. With the Gen9 LP
+  mode setting path on, each HDMI or DisplayPort output is a port
+  whose pipe is the one the mode set lit it on, so pipes lit after boot
+  carry audio too. Every second the
   codec's poll looks at the port's live hotplug state (the south
   display's SDEISR for the combo ports, the display engine's HPD ISR
   and SDEISR for the Type-C ones), when the firmware armed it; a port
@@ -58,6 +62,8 @@ uses
   Debug.Output,
   Graphics.Eld,
   Graphics.DisplayAudio,
+  Drivers.EdidCta,
+  Drivers.IntelGen9State,
   Drivers.IntelPlatforms,
   Drivers.IntelMmio,
   Drivers.IntelDisplayRegisters,
@@ -84,7 +90,6 @@ const
   GeminiLakeDpAudioMinimumCdclk = 316800;
   DisplayEngineHotplugIsr = $44470;
   FirstTypeCPort = 3;
-  EdidBlockBytes = 128;
   VblankWaitMilliseconds = 50;
 
 type
@@ -99,6 +104,8 @@ type
     Present: Boolean;
     Eld: TEld;
     Enabled: Boolean;
+    { The Gen9 output it is (-1: a firmware-lit pipe). }
+    Gen9Output: LongInt;
   end;
 
   PIntelAudioState = ^TIntelAudioState;
@@ -151,29 +158,52 @@ end;
 
 { --- Monitors ------------------------------------------------------------------------ }
 
-{ The EDID's base block and its first extension (the CTA block with the
-  audio data). }
-function ReadPortEld(Gpu: PIntelGpu; constref Port: TIntelAudioPort; out Eld: TEld): Boolean;
+type
+  TEldReadContext = record
+    Gpu: PIntelGpu;
+    Port: ^TIntelAudioPort;
+  end;
+  PEldReadContext = ^TEldReadContext;
+
+function ReadPortBlock(Context: Pointer; Block: LongWord; Data: PByte): Boolean;
 var
-  Edid: array[0..2 * EdidBlockBytes - 1] of Byte;
-  Bytes: LongWord;
-  Read: Boolean;
+  Read: PEldReadContext;
+begin
+  Read := PEldReadContext(Context);
+  if Read^.Port^.DisplayPort then
+    Result := (Read^.Port^.AuxIndex >= 0) and ReadIntelEdidOverAux(Read^.Gpu, Read^.Port^.AuxIndex, Block, Data)
+  else
+    Result := (Read^.Port^.DdcPin <> 0) and ReadIntelEdidOverGmbus(Read^.Gpu, Read^.Port^.DdcPin, Block, Data);
+end;
+
+{ The EDID's base block and every extension (drm_edid_to_eld walks all
+  the CTA blocks); intel_hdmi_has_audio: an HDMI port carries audio
+  only to an HDMI sink. }
+function ReadPortEld(Gpu: PIntelGpu; var Port: TIntelAudioPort; out Eld: TEld): Boolean;
+var
+  Edid: array[0..EdidMostBlocks * EdidBlockBytes - 1] of Byte;
+  Context: TEldReadContext;
+  Blocks: LongInt;
+  Sink: TCtaSinkInfo;
 begin
   ZeroMemory(@Eld, SizeOf(Eld));
-  if Port.DisplayPort then
-    Read := (Port.AuxIndex >= 0) and ReadIntelEdidOverAux(Gpu, Port.AuxIndex, 0, @Edid[0])
-  else
-    Read := (Port.DdcPin <> 0) and ReadIntelEdidOverGmbus(Gpu, Port.DdcPin, 0, @Edid[0]);
-  if not Read or (Edid[0] <> 0) or (Edid[1] <> $FF) or (Edid[126] = 0) then
+  Context.Gpu := Gpu;
+  Context.Port := @Port;
+  if not ReadPortBlock(@Context, 0, @Edid[0]) or not EdidBlockValid(@Edid[0], True) or (Edid[126] = 0) then
     Exit(False);
-  if Port.DisplayPort then
-    Read := ReadIntelEdidOverAux(Gpu, Port.AuxIndex, 1, @Edid[EdidBlockBytes])
-  else
-    Read := ReadIntelEdidOverGmbus(Gpu, Port.DdcPin, 1, @Edid[EdidBlockBytes]);
-  if not Read then
+  if not ReadEdidExtensions(@ReadPortBlock, @Context, @Edid[0], Blocks) then
     Exit(False);
-  Bytes := 2 * EdidBlockBytes;
-  Result := BuildEld(@Edid[0], Bytes, Port.DisplayPort, Eld);
+  ParseCtaExtensions(@Edid[0], Blocks, Sink);
+  if not Port.DisplayPort and not Sink.IsHdmi then
+    Exit(False);
+  Result := BuildEld(@Edid[0], LongWord(Blocks) * EdidBlockBytes, Port.DisplayPort, Eld);
+end;
+
+{ A Gen9 output's port follows the pipe the mode set lit it on. }
+procedure FollowGen9Pipe(Gpu: PIntelGpu; var Port: TIntelAudioPort);
+begin
+  if Port.Gen9Output >= 0 then
+    Port.Pipe := Gpu^.Gen9.Outputs[Port.Gen9Output].Pipe;
 end;
 
 { The port's live hotplug state (Linux's icp_digital_port_connected and
@@ -223,6 +253,9 @@ begin
   Minimum := Gen9AudioMinimumCdclk;
   for Index := 0 to State^.Count - 1 do
   begin
+    FollowGen9Pipe(Gpu, State^.Ports[Index]);
+    if State^.Ports[Index].Pipe < 0 then
+      Continue;
     if Pipe < 0 then
       Pipe := State^.Ports[Index].Pipe;
     Readout := @Gpu^.Pipes[State^.Ports[Index].Pipe].Readout;
@@ -235,6 +268,11 @@ begin
         Minimum := BroxtonDpAudioMinimumCdclk;
     end;
   end;
+  { glk_force_audio_cdclk: Gemini Lake keeps CDCLK at 2 x BCLK while
+    the codec may run (force_min_cdclk), so a mode set does not lower it
+    under the codec; the DP minimums come back from the pipe's own need. }
+  if Gpu^.Facts.Platform = IntelPlatformGeminiLake then
+    Gpu^.Gen9.AudioCdclkMinimum := Gen9AudioMinimumCdclk;
   Result := RaiseGen9Cdclk(Gpu, Minimum, Pipe);
 end;
 
@@ -242,7 +280,7 @@ function MonitorThere(Gpu: PIntelGpu; constref Port: TIntelAudioPort): Boolean;
 var
   Revision: Byte;
 begin
-  if not PipeRuns(Gpu, Port.Pipe) then
+  if (Port.Pipe < 0) or not Gpu^.Pipes[Port.Pipe].Readout.Lit or not PipeRuns(Gpu, Port.Pipe) then
     Exit(False);
   if Port.LiveTrusted then
     Exit(LiveState(Gpu, Port.Port));
@@ -333,7 +371,8 @@ begin
     Exit(False);
   AcquireMutex(State^.Lock);
   Port := @State^.Ports[Index];
-  Result := State^.Powered and Port^.Present;
+  FollowGen9Pipe(State^.Gpu, Port^);
+  Result := State^.Powered and Port^.Present and (Port^.Pipe >= 0);
   if Result then
   begin
     if not Port^.Enabled then
@@ -378,6 +417,17 @@ begin
   AcquireMutex(State^.Lock);
   for Index := 0 to State^.Count - 1 do
   begin
+    { A port whose pipe moved or went dark loses what it ran. }
+    if (State^.Ports[Index].Gen9Output >= 0) and
+       (State^.Gpu^.Gen9.Outputs[State^.Ports[Index].Gen9Output].Pipe <> State^.Ports[Index].Pipe) then
+    begin
+      if State^.Ports[Index].Enabled and (State^.Ports[Index].Pipe >= 0) then
+        DisablePortLocked(State, Index);
+      State^.Ports[Index].Enabled := False;
+      FollowGen9Pipe(State^.Gpu, State^.Ports[Index]);
+      State^.Ports[Index].Present := False;
+      Result := True;
+    end;
     There := MonitorThere(State^.Gpu, State^.Ports[Index]);
     if There = State^.Ports[Index].Present then
       Continue;
@@ -427,9 +477,37 @@ begin
     Port^.AuxIndex := AuxIndexOf(Gpu, Child^.AuxChannel);
     Port^.DdcPin := Child^.DdcPin;
   end;
+  Port^.Gen9Output := -1;
   Port^.LiveTrusted := LiveState(Gpu, Port^.Port);
   Port^.Present := True;
   ReadPortEld(Gpu, Port^, Port^.Eld);
+  Inc(State^.Count);
+end;
+
+{ An HDMI or DisplayPort output of the Gen9 LP mode set (eDP panels
+  carry no audio); present once its pipe is lit and its monitor there. }
+procedure AddGen9Port(State: PIntelAudioState; Index: LongInt);
+var
+  Gpu: PIntelGpu;
+  Output: ^TIntelGen9Output;
+  Port: ^TIntelAudioPort;
+begin
+  Gpu := State^.Gpu;
+  Output := @Gpu^.Gen9.Outputs[Index];
+  if not (Output^.Kind in [Gen9OutputHdmi, Gen9OutputDisplayPort]) or (State^.Count >= MaximumIntelPipes) then
+    Exit;
+  Port := @State^.Ports[State^.Count];
+  Port^.Gen9Output := Index;
+  Port^.Pipe := Output^.Pipe;
+  Port^.Port := Output^.Port;
+  Port^.DisplayPort := Output^.Kind = Gen9OutputDisplayPort;
+  Port^.Connector := Output^.Connector;
+  Port^.AuxIndex := Output^.AuxIndex;
+  Port^.DdcPin := Output^.DdcPin;
+  Port^.LiveTrusted := True;
+  Port^.Present := MonitorThere(Gpu, Port^);
+  if Port^.Present then
+    ReadPortEld(Gpu, Port^, Port^.Eld);
   Inc(State^.Count);
 end;
 
@@ -445,8 +523,13 @@ begin
   for Index := 0 to State^.Count - 1 do
     with State^.Ports[Index] do
     begin
-      DebugWrite(', pipe ');
-      DebugWriteDecimal(Pipe);
+      if Pipe < 0 then
+        DebugWrite(', dark')
+      else
+      begin
+        DebugWrite(', pipe ');
+        DebugWriteDecimal(Pipe);
+      end;
       if DisplayPort then
         DebugWrite(' DisplayPort')
       else
@@ -481,8 +564,12 @@ begin
   InitializeMutex(State^.Lock);
   State^.Frequency := IntelAudioFrequencyFor(IntelRead32(Gpu^.Mmio, IntelAudioFrequencyControl),
     Gpu^.Facts.DisplayVersion, Gpu^.Facts.Platform = IntelPlatformTigerLake);
-  for Pipe := 0 to MaximumIntelPipes - 1 do
-    AddPort(State, Pipe);
+  if Gpu^.Facts.IsGen9LowPower and Gpu^.Gen9.Enabled then
+    for Pipe := 0 to Gpu^.Gen9.OutputCount - 1 do
+      AddGen9Port(State, Pipe)
+  else
+    for Pipe := 0 to MaximumIntelPipes - 1 do
+      AddPort(State, Pipe);
   Routines.PortCount := @PortCount;
   Routines.ReadPort := @ReadPort;
   Routines.PowerUp := @PowerUp;

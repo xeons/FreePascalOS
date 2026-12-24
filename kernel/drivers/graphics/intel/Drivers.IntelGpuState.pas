@@ -45,6 +45,7 @@ uses
   Drivers.IntelGtTopology,
   Drivers.IntelEngineTypes,
   Drivers.IntelVmBindings,
+  Drivers.IntelCacheRules,
   Drivers.IntelDisplayRegisters,
   Drivers.IntelGen9State;
 
@@ -156,6 +157,8 @@ type
     Pci: PPciDevice;
     PciIndex: LongInt;
     Facts: TIntelPlatformFacts;
+    { The caching rules' platform (from the facts: LLC or not). }
+    CachePlatform: TIntelCachePlatform;
     Mmio: TIntelMmio;
     Stolen: TIntelStolenMemory;
     SouthBridge: TIntelSouthBridge;
@@ -216,6 +219,11 @@ type
     BroxtonPhyGrc: LongWord;
     { Gen9 LP's mode setting, panel power and backlight. }
     Gen9: TIntelGen9Display;
+    { One GMBUS transfer and one AUX transaction at a time (gmbus_mutex,
+      the AUX channel's lock): the mode set, hotplug and the audio poll
+      all talk to monitors. }
+    GmbusLock: TMutex;
+    AuxLock: TMutex;
     { Forcewake holds (Drivers.IntelForcewake). }
     ForcewakeLock: TMutex;
     ForcewakeHolds: array[TIntelForcewakeDomain] of LongInt;
@@ -237,8 +245,11 @@ type
     { Where it is in the GGTT while bound (scanout). }
     GgttNode: TRangeNode;
     GgttBound: Boolean;
-    { What programs said of it (I915Caching*, I915Tiling*, its stride). }
-    Caching: LongWord;
+    { Its cache level, PAT index and cache domains
+      (Drivers.IntelGemDomains), under Lock. }
+    Cache: TIntelCacheState;
+    Lock: TMutex;
+    { What programs said of it (I915Tiling*, its stride). }
     Tiling: LongWord;
     TilingStride: LongWord;
     { The address spaces it is bound in (Drivers.IntelVmBindings). }

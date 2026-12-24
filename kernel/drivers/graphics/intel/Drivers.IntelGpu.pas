@@ -109,6 +109,8 @@ uses
   Drivers.IntelDisplayReadout,
   Drivers.IntelKms,
   Drivers.IntelBuffers,
+  Drivers.IntelGemDomains,
+  Drivers.IntelCacheRules,
   Drivers.IntelDiagnostics,
   Drivers.IntelForcewake,
   Drivers.IntelGtIdentity,
@@ -128,6 +130,7 @@ uses
   Drivers.IntelGen9Backlight,
   Drivers.IntelGen9Modeset,
   Drivers.IntelGen9Outputs,
+  Drivers.IntelGen9Hotplug,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -316,6 +319,7 @@ begin
   Graphics^.BusIdentity.SubvendorId := PciRead16(Gpu^.Pci, PciSubsystemVendorOffset);
   Graphics^.BusIdentity.SubdeviceId := PciRead16(Gpu^.Pci, PciSubsystemOffset);
   Graphics^.Dma := Gpu^.Dma;
+  Graphics^.MapOffsetKinds := IntelMapOffsetKinds;
   Graphics^.Operations := @Operations;
   Graphics^.Context := Gpu;
 end;
@@ -324,6 +328,7 @@ procedure SetOperations(InterruptsConnected: Boolean);
 begin
   ZeroMemory(@Operations, SizeOf(Operations));
   Operations.DestroyBuffer := @DestroyIntelBuffer;
+  Operations.MapBuffer := @MapIntelBuffer;
   Operations.AtomicCheck := @IntelAtomicCheck;
   Operations.AtomicCommit := @IntelAtomicCommit;
   Operations.DirtyFramebuffer := @IntelDirtyFramebuffer;
@@ -379,6 +384,8 @@ begin
   Result := False;
   GetPciFunctionDmaAttributes(Gpu^.Pci, Gpu^.Dma);
   InitializeMutex(Gpu^.ForcewakeLock);
+  InitializeMutex(Gpu^.GmbusLock);
+  InitializeMutex(Gpu^.AuxLock);
   InitializeIntelVmBindings;
   ReadStolenMemory(Gpu);
   DetectIntelSouthBridge(Gpu);
@@ -431,6 +438,7 @@ begin
   Gpu^.Pci := Pci;
   Gpu^.PciIndex := PciDeviceIndexOf(Pci);
   Gpu^.Facts := Facts;
+  Gpu^.CachePlatform := IntelCachePlatformOf(Facts.GraphicsVersion, Facts.HasLlc);
   ReadOptions(Gpu);
   if not Gpu^.DisplayAllowed then
   begin

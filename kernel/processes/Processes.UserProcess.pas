@@ -353,7 +353,7 @@ begin
   Physical := ClockPagePhysicalAddress;
   if Physical = 0 then
     Exit(ErrorNone);
-  Result := MapPagesIntoAddressSpace(Space, @Physical, 1, False, Address);
+  Result := MapPagesIntoAddressSpace(Space, @Physical, 1, False, 0, Address);
 end;
 
 function BuildInitialStack(Space: PAddressSpace; const Startup: TProcessStartup;

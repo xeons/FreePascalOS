@@ -49,7 +49,8 @@
   (restore inhibited), so it inherits none. Masked registers get their
   bits with the mask; the others get only the bits set, as Linux writes
   them. Gen9's list (all masked registers, merged and sorted as Linux
-  keeps it) is fenced by a full flush before and after (EMIT_BARRIER).
+  keeps it) and Gen12's are fenced by the render engine's EMIT_BARRIER
+  before and after, as intel_engine_emit_ctx_wa.
   Pure: tested on the host.
 }
 unit Drivers.IntelWorkaroundCommands;
@@ -65,7 +66,10 @@ const
   HizChicken = $7018;
   Gen11CommonSliceChicken3 = $7304;
 
-procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass; Broxton: Boolean = False);
+{ AuxRegister: the render engine's AUX table invalidation register on
+  Gen12 (0: none), for the barriers. }
+procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass; Broxton: Boolean = False;
+  AuxRegister: LongWord = 0);
 
 const
   Gen9ContextWorkaroundCount = 9;
@@ -131,7 +135,7 @@ procedure EmitGen9ContextWorkarounds(var Writer: TRingWriter; Broxton: Boolean);
 var
   Index: LongInt;
 begin
-  EmitGen8Flush(Writer, IntelRenderClass, True);
+  EmitRenderBarrier(Writer, 0);
   EmitDword(Writer, MiLoadRegisterImmediate(Gen9ContextWorkaroundCount));
   for Index := 0 to Gen9ContextWorkaroundCount - 1 do
     if Broxton and (Gen9ContextWorkarounds[Index * 2] = $E4F0) then
@@ -139,10 +143,11 @@ begin
     else
       EmitRegister(Writer, Gen9ContextWorkarounds[Index * 2], Gen9ContextWorkarounds[Index * 2 + 1]);
   EmitDword(Writer, MiNoop);
-  EmitGen8Flush(Writer, IntelRenderClass, True);
+  EmitRenderBarrier(Writer, 0);
 end;
 
-procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass; Broxton: Boolean);
+procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass; Broxton: Boolean;
+  AuxRegister: LongWord);
 const
   Registers = 6;
 begin
@@ -153,6 +158,7 @@ begin
     EmitGen9ContextWorkarounds(Writer, Broxton);
     Exit;
   end;
+  EmitRenderBarrier(Writer, AuxRegister);
   EmitDword(Writer, MiLoadRegisterImmediate(Registers));
   EmitRegister(Writer, Gen11CommonSliceChicken3, Masked(Gen12DisableCpsAwareColorPipe));
   EmitRegister(Writer, Gen8CsChicken1, (PreemptGpgpuLevelMask shl 16) or PreemptGpgpuThreadGroupLevel);
@@ -162,6 +168,7 @@ begin
   EmitRegister(Writer, Gen8WmChicken2, WaitOnDepthStallDoneDisable);
   { An even number of dwords: 1 + 12 + this. }
   EmitDword(Writer, MiNoop);
+  EmitRenderBarrier(Writer, AuxRegister);
 end;
 
 end.

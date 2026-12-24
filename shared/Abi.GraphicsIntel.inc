@@ -59,6 +59,7 @@ const
   DrmI915GemBusy = $17;
   DrmI915GemCreate = $1B;
   DrmI915GemSetDomain = $1F;
+  DrmI915GemSwFinish = $20;
   DrmI915GemSetTiling = $21;
   DrmI915GemGetTiling = $22;
   DrmI915GemMmapGtt = $24;
@@ -234,6 +235,8 @@ const
     (DrmCommandBase + DrmI915GemCreate);
   DrmIoctlI915GemSetDomain = DrmIoctlDirectionWrite or (12 shl DrmIoctlSizeShift) or DrmIoctlType or
     (DrmCommandBase + DrmI915GemSetDomain);
+  DrmIoctlI915GemSwFinish = DrmIoctlDirectionWrite or (4 shl DrmIoctlSizeShift) or DrmIoctlType or
+    (DrmCommandBase + DrmI915GemSwFinish);
   DrmIoctlI915GemSetTiling = DrmIoctlDirectionReadWrite or (16 shl DrmIoctlSizeShift) or DrmIoctlType or
     (DrmCommandBase + DrmI915GemSetTiling);
   DrmIoctlI915GemGetTiling = DrmIoctlDirectionReadWrite or (16 shl DrmIoctlSizeShift) or DrmIoctlType or
@@ -372,6 +375,10 @@ type
   TDrmI915GemBusy = record
     Handle: LongWord;
     Busy: LongWord;
+  end;
+
+  TDrmI915GemSwFinish = record
+    Handle: LongWord;
   end;
 
   TDrmI915GemCaching = record

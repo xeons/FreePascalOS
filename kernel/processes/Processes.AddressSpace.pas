@@ -312,9 +312,11 @@ procedure ReleaseImageRegions(Space: PAddressSpace; Start, Finish: QWord; LoadTa
 function MapDeviceIntoAddressSpace(Space: PAddressSpace; Physical: TPhysicalAddress; Length: QWord;
   Writable, WriteCombining: Boolean; out Start: QWord): LongInt;
 { Maps PageCount pages (Pages[0..PageCount-1], each referenced again)
-  into the run time allocation area, writable if Writable. }
+  into the run time allocation area, writable if Writable, cached as
+  CacheMapping says (0 write-back, MappingWriteCombining or
+  MappingUncached). }
 function MapPagesIntoAddressSpace(Space: PAddressSpace; Pages: PPhysicalAddress; PageCount: QWord;
-  Writable: Boolean; out Start: QWord): LongInt;
+  Writable: Boolean; CacheMapping: LongWord; out Start: QWord): LongInt;
 
 { Maps a zero filled page at Address with the given attributes. If a page
   is already there its attributes are combined with Attributes. }
@@ -1293,7 +1295,7 @@ begin
 end;
 
 function MapPagesIntoAddressSpace(Space: PAddressSpace; Pages: PPhysicalAddress; PageCount: QWord;
-  Writable: Boolean; out Start: QWord): LongInt;
+  Writable: Boolean; CacheMapping: LongWord; out Start: QWord): LongInt;
 var
   PreviousLevel: TPriorityLevel;
   Attributes: LongWord;
@@ -1306,7 +1308,7 @@ begin
     Exit(ErrorInvalidArgument);
   Length := PageCount shl PageShift;
   Attributes := RegionReadable;
-  Mapping := MappingUser;
+  Mapping := MappingUser or CacheMapping;
   if Writable then
   begin
     Attributes := Attributes or RegionWritable;
@@ -1319,6 +1321,7 @@ begin
     Result := AddRegionLocked(Space, Start, Length, Attributes, RegionKindSection, False);
   if Result = ErrorNone then
   begin
+    FindRegionLocked(Space, Start)^.CacheMapping := CacheMapping;
     for Index := 0 to PageCount - 1 do { unsigned-loop: PageCount >= 1 (checked above) }
     begin
       if not MapPageInAddressSpace(Space^.Root, Start + (Index shl PageShift), Pages[Index], Mapping) then
@@ -1358,7 +1361,7 @@ begin
   if Region^.IsGuard or ((Region^.Attributes and RegionReadable) = 0) then
     Result := MappingUser or MappingNoAccess
   else
-    Result := MappingAttributesFor(Region^.Attributes);
+    Result := MappingAttributesFor(Region^.Attributes) or Region^.CacheMapping;
 end;
 
 { Maps a fresh zero filled page for Region at PageAddress. }

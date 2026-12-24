@@ -130,6 +130,9 @@ function TrainDpLinkAt(const Callbacks: TDpTrainingCallbacks; const Sink: TDpSin
   LinkRate, Lanes: LongWord; var Outcome: TDpTrainingResult): Boolean;
 { The fallback after a failure at LinkRate/Lanes; False when none is left. }
 function NextDpFallback(var LinkRate, Lanes: LongWord; MaximumRate: LongWord): Boolean;
+{ drm_dp_channel_eq_ok on DP_LANE0_1_STATUS onwards (the lanes' status
+  and DP_LANE_ALIGN_STATUS_UPDATED). }
+function ChannelEqualized(const Status: array of Byte; Lanes: LongWord): Boolean;
 
 implementation
 

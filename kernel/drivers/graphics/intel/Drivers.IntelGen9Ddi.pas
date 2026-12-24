@@ -92,7 +92,8 @@ uses
   Drivers.IntelGen9Backlight,
   Drivers.IntelBroxtonPhy,
   Drivers.IntelBroxtonPhyTables,
-  Drivers.IntelDpTraining;
+  Drivers.IntelDpTraining,
+  Drivers.IntelGen9Hdmi;
 
 const
   DdiBufferActiveMicroseconds = 518;
@@ -131,9 +132,13 @@ function DdiKindOf(const Output: TIntelGen9Output): TGen9DdiKind;
 begin
   case Output.Kind of
     Gen9OutputEdp: Result := Gen9DdiEdp;
-    { Without AVI infoframes (not written yet) the port signals DVI,
-      which every HDMI monitor takes. }
-    Gen9OutputHdmi: Result := Gen9DdiDvi;
+    { HDMI signalling (with infoframes) for an HDMI sink, DVI for
+      another (intel_ddi_transcoder_func_reg_val_get). }
+    Gen9OutputHdmi:
+      if Output.Hdmi.HasHdmiSink then
+        Result := Gen9DdiHdmi
+      else
+        Result := Gen9DdiDvi;
   else
     Result := Gen9DdiDisplayPort;
   end;
@@ -445,13 +450,25 @@ begin
     StepTranscoderClock:
       IntelWrite32(Gpu^.Mmio, TranscoderClockSelectBase + LongWord(Transcoder) * 4,
         Gen9TranscoderClockSelect(Output.Port));
+    StepInfoframes:
+      SetGen9Infoframes(Gpu, Output, True);
+    { A sink that does not take its SCDC settings is still lit, as in
+      Linux (which only logs it). }
+    StepSinkScrambling:
+      Output.ScdcFailed := not SetGen9SinkScrambling(Gpu, Output, Output.Hdmi.HighTmdsClockRatio,
+        Output.Hdmi.Scrambling);
+    StepScramblingWait:
+      Output.ScramblingUnseen := not WaitGen9SinkScrambling(Gpu, Output);
     StepMsa:
       IntelWrite32(Gpu^.Mmio, TranscoderRegister(TranscoderMsaMiscBase, Transcoder), Gen9MsaMisc(Output.BitsPerPixel));
     StepPipeSource:
       IntelWrite32(Gpu^.Mmio, TranscoderRegister(PipeSourceSize, Pipe),
         ((LongWord(Mode.Hdisplay) - 1) shl 16) or (LongWord(Mode.Vdisplay) - 1));
     StepPipeMisc:
-      IntelWrite32(Gpu^.Mmio, PipeRegister(PipeMiscellaneous, Pipe), Gen9PipeMisc(Output.BitsPerPixel));
+      begin
+        IntelWrite32(Gpu^.Mmio, PipeRegister(PipeMiscellaneous, Pipe), Gen9PipeMisc(Output.BitsPerPixel));
+        LoadGen9PipeCsc(Gpu, Pipe, Output.Hdmi.LimitedColorRange);
+      end;
     StepTranscoderTimings:
       WriteTimings(Gpu, Output, Pipe, Mode);
     StepTranscoderConfiguration:
@@ -463,7 +480,8 @@ begin
     StepDdiFunction:
       IntelWrite32(Gpu^.Mmio, TranscoderRegister(TranscoderDdiFunctionControl, Transcoder),
         Gen9TranscoderDdiFunction(DdiKindOf(Output), Output.Port, Pipe, Transcoder, Output.BitsPerPixel,
-        Output.Lanes, (Mode.Flags and DrmModeFlagPhsync) <> 0, (Mode.Flags and DrmModeFlagPvsync) <> 0));
+        Output.Lanes, (Mode.Flags and DrmModeFlagPhsync) <> 0, (Mode.Flags and DrmModeFlagPvsync) <> 0) or
+        Gen9HdmiFunctionBits(Output));
     StepTranscoderOn:
       begin
         IntelModify32(Gpu^.Mmio, PipeRegister(TranscoderConfiguration, Transcoder), TranscoderEnable,
@@ -499,6 +517,10 @@ begin
         if Gpu^.Pipes[Pipe].CursorOn then
           HideCursorPlane(Gpu, Pipe);
       end;
+    StepSinkScramblingOff:
+      SetGen9SinkScrambling(Gpu, Output, False, False);
+    StepInfoframesOff:
+      SetGen9Infoframes(Gpu, Output, False);
     StepPanelBacklightOff:
       IntelPanelBacklightOff(Gpu);
     StepBacklightOff:
@@ -574,6 +596,11 @@ begin
     Output^.Transcoder := Pipe;
   Output^.Pipe := Pipe;
   Output^.Mode := Mode;
+  if not PlanGen9Hdmi(Gpu, Output^, Mode) then
+  begin
+    Output^.Pipe := -1;
+    Exit('the AVI infoframe');
+  end;
   Gpu^.Gen9.PipeOutput[Pipe] := Index;
   Gen9EnableSteps(DdiKindOf(Output^), Steps);
   for Step := 0 to Steps.Count - 1 do

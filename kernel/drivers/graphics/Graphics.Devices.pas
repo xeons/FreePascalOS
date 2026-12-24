@@ -233,20 +233,34 @@ begin
 end;
 
 { mmap at a buffer's fake offset: its pages, or its range of the BAR
-  (device memory, write-combined). }
+  (device memory, write-combined), or what the driver says for the
+  offset's kind. }
 function MapNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   File_: PGraphicsFile;
+  Graphics: PGraphicsDevice;
   Buffer: PGraphicsBufferObject;
   Inside: QWord;
+  Kind: LongWord;
 begin
   File_ := PGraphicsFile(Request.OpenFile^.Context);
-  Buffer := FindBufferAtOffset(File_^.Device, Request.Offset, Request.Length, Inside);
+  Graphics := File_^.Device;
+  Buffer := FindBufferAtOffset(Graphics, Request.Offset, Request.Length, Inside);
   if Buffer = nil then
     Exit(ErrorInvalidArgument);
+  { Which of the buffer's offsets (one per kind, each Size bytes); the
+    mapping must stay inside one. }
+  Kind := Inside div Buffer^.Size;
+  Inside := Inside mod Buffer^.Size;
+  Result := ErrorNone;
+  if Request.Length > Buffer^.Size - Inside then
+    Result := ErrorInvalidArgument
   { The pages are referenced by the mapping right after this; the
     buffer's own handle keeps them meanwhile. }
-  if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
+  else if Assigned(Graphics^.Operations^.MapBuffer) then
+    Result := Graphics^.Operations^.MapBuffer(Graphics, Buffer, Kind, Inside, Request.Length,
+      Request.MapPhysical, Request.MapPages, Request.MapWriteCombining, Request.MapUncached)
+  else if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
   begin
     Request.MapPhysical := Buffer^.DeviceMemory.Physical + Inside;
     Request.MapWriteCombining := True;
@@ -254,7 +268,6 @@ begin
   else
     Request.MapPages := @Buffer^.Pages[Inside shr PageShift];
   DereferenceBufferObject(Buffer);
-  Result := ErrorNone;
 end;
 
 procedure CreateGraphicsDriver;
