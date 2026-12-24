@@ -256,7 +256,7 @@ begin
   Preamp := State.Settings.Preamp;
   UsesPreamp := Preamp <> GainOne;
   UsesLimiter := (State.Settings.Flags and AudioEqualizerLimiter) <> 0;
-  for Frame := 0 to Frames - 1 do
+  for Frame := 0 to Frames - 1 do { unsigned-loop: Frames = 0 left above }
   begin
     for Channel := 0 to 1 do
     begin
