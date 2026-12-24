@@ -75,12 +75,20 @@ type
     CheckContext: Boolean;
     { GEN6_RC_CONTROL while busy. }
     BusyControl: LongWord;
+    { rc6->supported: decided once (on Gen9 LP by the BIOS's RC6 setup,
+      bxt_check_bios_rc6_setup, at the first enable). }
+    Checked: Boolean;
+    Supported: Boolean;
   end;
 
 { RC6 programmed and on (with its log lines); Rc6.Enabled says whether. }
 procedure EnableIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
 procedure ParkIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
 procedure UnparkIntelRc6(Gpu: PIntelGpu; const Rc6: TIntelRc6);
+{ intel_rc6_disable (before a suspend) and intel_rc6_sanitize (at the
+  resume's start: off whatever the firmware left); forcewake held. }
+procedure DisableIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
+procedure SanitizeIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
 
 implementation
 
@@ -264,7 +272,12 @@ var
 begin
   Rc6.Enabled := False;
   Rc6.CheckContext := Gpu^.Facts.GraphicsVersion = 9;
-  if Gpu^.Facts.IsGen9LowPower and not FirmwareSetRc6Up(Gpu) then
+  if not Rc6.Checked then
+  begin
+    Rc6.Checked := True;
+    Rc6.Supported := not Gpu^.Facts.IsGen9LowPower or FirmwareSetRc6Up(Gpu);
+  end;
+  if not Rc6.Supported then
     Exit;
   { intel_rc6_init's sanitize: off before it is programmed. }
   DisableRc6(Gpu);
@@ -308,6 +321,21 @@ procedure UnparkIntelRc6(Gpu: PIntelGpu; const Rc6: TIntelRc6);
 begin
   if Rc6.Enabled then
     IntelWrite32(Gpu^.Mmio, Gen6RcControl, Rc6.BusyControl);
+end;
+
+procedure DisableIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
+begin
+  if not Rc6.Enabled then
+    Exit;
+  Rc6.Enabled := False;
+  DisableRc6(Gpu);
+end;
+
+procedure SanitizeIntelRc6(Gpu: PIntelGpu; var Rc6: TIntelRc6);
+begin
+  Rc6.Enabled := False;
+  if Rc6.Supported then
+    DisableRc6(Gpu);
 end;
 
 end.

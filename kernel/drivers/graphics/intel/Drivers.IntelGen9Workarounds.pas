@@ -96,6 +96,17 @@ const
   Gen8UnitClockGateControl6 = $9430;
   Gen8SdeUnitClockGateDisable = 1 shl 14;
   Gen8HdcUnitClockGateDisableHdcRequest = 1 shl 28;
+  { gtt_write_workarounds: GEN8_L3_LRA_1_GPGPU with
+    GEN9_L3_LRA_1_GPGPU_DEFAULT_VALUE_BXT (WaIncreaseDefaultTLBEntries),
+    GEN8_GAMW_ECO_DEV_RW_IA's GAMW_ECO_ENABLE_64K_IPS_FIELD (64K pages,
+    up to Gen10) and HSW_GTT_CACHE_EN's GTT_CACHE_EN_ALL
+    (WaGttCachingOffByDefault; no 2M pages on Gen9 LP). }
+  Gen8L3LraGpgpu = $4DD4;
+  Gen9LowPowerL3LraGpgpuDefault = $5FF101FF;
+  Gen8GamwEcoDevice = $4080;
+  GamwEcoEnable64kIps = $F;
+  GttCacheEnable = $4024;
+  GttCacheEnableAll = LongWord($F0007FFF);
   Gen8PrivatePatLowRegister = $40E0;
   Gen8PrivatePatHighRegister = $40E4;
   Gen9L3CacheControl = $B020;
@@ -134,6 +145,14 @@ begin
   if Gpu^.Facts.Platform = IntelPlatformBroxton then
     IntelWrite32(Gpu^.Mmio, Gen8UnitClockGateControl6, IntelRead32(Gpu^.Mmio, Gen8UnitClockGateControl6) or
       Gen8SdeUnitClockGateDisable or Gen8HdcUnitClockGateDisableHdcRequest);
+  { i915_ppgtt_init_hw's gtt_write_workarounds (at load, after a reset,
+    after a resume). }
+  if Gpu^.Facts.IsGen9LowPower then
+  begin
+    IntelWrite32(Gpu^.Mmio, Gen8L3LraGpgpu, Gen9LowPowerL3LraGpgpuDefault);
+    IntelWrite32(Gpu^.Mmio, Gen8GamwEcoDevice, IntelRead32(Gpu^.Mmio, Gen8GamwEcoDevice) or GamwEcoEnable64kIps);
+    IntelWrite32(Gpu^.Mmio, GttCacheEnable, GttCacheEnableAll);
+  end;
 end;
 
 procedure ProgramGen9PrivatePat(Gpu: PIntelGpu);

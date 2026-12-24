@@ -91,6 +91,13 @@ procedure RunIntelGtPowerHousekeeping(Gpu: PIntelGpu);
   the awake GT's). }
 procedure SuspendIntelGtPower(Gpu: PIntelGpu);
 procedure ResumeIntelGtPower(Gpu: PIntelGpu);
+{ The resume in intel_gt_resume's order (forcewake held): RC6 sanitized
+  first (intel_rc6_sanitize), RPS enabled after the GT's registers
+  (intel_rps_enable), RC6 enabled after the engines (intel_rc6_enable;
+  the BIOS's RC6 setup is not checked again), and the GT awake. }
+procedure SanitizeIntelGtPowerForResume(Gpu: PIntelGpu);
+procedure EnableIntelRpsForResume(Gpu: PIntelGpu);
+procedure FinishIntelGtPowerResume(Gpu: PIntelGpu);
 { A GT register read with its forcewake domains held for the read. }
 function ReadIntelGtRegister(Gpu: PIntelGpu; Offset: LongWord): LongWord;
 { The GT's frequencies in MHz (actual, requested, soft limits, RP0, RPn)
@@ -126,6 +133,8 @@ uses
   Drivers.IntelContextStatus,
   Drivers.IntelInterrupts,
   Drivers.IntelRpsPolicy,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power,
   Drivers.IntelRc6;
 
 const
@@ -359,6 +368,24 @@ begin
     Gen12RpStat1CagfMask));
 end;
 
+{ __gt_unpark / __gt_park: the display's GT_IRQ domain (its interrupt
+  path) held while awake, given back 100 ms after parking. }
+procedure AcquireDisplayGtInterrupts(Gpu: PIntelGpu);
+begin
+  if Gpu^.Gen9.GtInterruptsHeld or not Gen9PowerReady(Gpu) then
+    Exit;
+  AcquireGen9Power(Gpu, Gen9DomainGtInterrupts);
+  Gpu^.Gen9.GtInterruptsHeld := True;
+end;
+
+procedure ReleaseDisplayGtInterrupts(Gpu: PIntelGpu);
+begin
+  if not Gpu^.Gen9.GtInterruptsHeld then
+    Exit;
+  Gpu^.Gen9.GtInterruptsHeld := False;
+  ReleaseGen9PowerLater(Gpu, Gen9DomainGtInterrupts);
+end;
+
 procedure StartIntelGtPower(Gpu: PIntelGpu);
 var
   Megahertz: LongWord;
@@ -411,6 +438,7 @@ begin
   Awake := True;
   BootHeld := True;
   LastBusy := ClockNanoseconds;
+  AcquireDisplayGtInterrupts(Gpu);
   UnparkIntelRc6(Gpu, Rc6);
   UnparkRps(Gpu);
   GtPowerReady := True;
@@ -438,6 +466,7 @@ begin
     if AcquireIntelForcewake(Gpu) then
     begin
       Awake := True;
+      AcquireDisplayGtInterrupts(Gpu);
       UnparkIntelRc6(Gpu, Rc6);
       UnparkRps(Gpu);
     end
@@ -491,6 +520,7 @@ begin
     ParkRps(Gpu);
     ParkIntelRc6(Gpu, Rc6);
     ReleaseIntelForcewake(Gpu);
+    ReleaseDisplayGtInterrupts(Gpu);
     Awake := False;
   end;
   ReleaseMutex(PowerLock);
@@ -505,10 +535,64 @@ begin
   begin
     ParkRps(Gpu);
     ParkIntelRc6(Gpu, Rc6);
+    ReleaseDisplayGtInterrupts(Gpu);
+    { intel_gt_suspend_late: RC6 and RPS off (forcewake still held). }
+    if Gpu^.Facts.IsGen9LowPower then
+    begin
+      DisableIntelRc6(Gpu, Rc6);
+      if RpsEnabled then
+      begin
+        { gen6_rps_disable after rps_disable_interrupts. }
+        SetIntelPmInterrupts(Gpu, 0);
+        Write32(Gpu, Gen6PmInterruptMask, $FFFFFFFF);
+        Write32(Gpu, Gen6RpControl, 0);
+        Rps.PowerMode := -1;
+      end;
+    end;
     ReleaseIntelForcewake(Gpu);
     Awake := False;
   end;
   BootHeld := False;
+  ReleaseMutex(PowerLock);
+end;
+
+procedure SanitizeIntelGtPowerForResume(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+    Exit;
+  AcquireMutex(PowerLock);
+  SanitizeIntelRc6(Gpu, Rc6);
+  ReleaseMutex(PowerLock);
+end;
+
+procedure EnableIntelRpsForResume(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+    Exit;
+  AcquireMutex(PowerLock);
+  if RpsEnabled then
+  begin
+    RpsEnabled := False;
+    EnableRps(Gpu);
+  end;
+  ReleaseMutex(PowerLock);
+end;
+
+procedure FinishIntelGtPowerResume(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+  begin
+    ReleaseIntelForcewake(Gpu);
+    Exit;
+  end;
+  AcquireMutex(PowerLock);
+  if Rc6.Supported then
+    EnableIntelRc6(Gpu, Rc6);
+  Awake := True;
+  LastBusy := ClockNanoseconds;
+  AcquireDisplayGtInterrupts(Gpu);
+  UnparkIntelRc6(Gpu, Rc6);
+  UnparkRps(Gpu);
   ReleaseMutex(PowerLock);
 end;
 

@@ -39,6 +39,8 @@ uses
 
 { Starts the GT's thread (Gpu identified, interrupts connected). }
 procedure StartIntelGt(Gpu: PIntelGpu);
+{ The engine interrupt bits the GT's banks enable. }
+function IntelEngineInterruptBits(Gpu: PIntelGpu): LongWord;
 
 implementation
 
@@ -88,7 +90,7 @@ end;
 { The engine interrupts the GT's banks enable: Gen9's are
   gen8_gt_irq_postinstall's (the master error and semaphore wait
   besides the user interrupt and the context switch). }
-function EngineInterruptBits(Gpu: PIntelGpu): LongWord;
+function IntelEngineInterruptBits(Gpu: PIntelGpu): LongWord;
 begin
   Result := GtRenderUserInterrupt or GtContextSwitchInterrupt;
   if Gpu^.Facts.GraphicsVersion < 11 then
@@ -169,9 +171,9 @@ begin
     PrepareIntelExeclists(Engine);
     ApplyEngineWorkarounds(Gpu, Engine);
   end;
-  EnableIntelRenderInterrupts(Gpu, EngineInterruptBits(Gpu));
+  EnableIntelRenderInterrupts(Gpu, IntelEngineInterruptBits(Gpu));
   if Gpu^.VideoEnginesAllowed then
-    EnableIntelVideoInterrupts(Gpu, EngineInterruptBits(Gpu),
+    EnableIntelVideoInterrupts(Gpu, IntelEngineInterruptBits(Gpu),
       Gpu^.Engines[IntelEngineVideo0Index].Started, Gpu^.Engines[IntelEngineVideo2Index].Started,
       Gpu^.Engines[IntelEngineVideoEnhancementIndex].Started)
   else
