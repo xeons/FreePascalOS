@@ -38,8 +38,10 @@
 #   make nvme-queue-test      NVMe queue pairs: identifiers, phases, late completions (host)
 #   make driver-ring-test     user-mode drivers: request rings, hostile peers, replay bus (host)
 #   make usb-driver-replay-test  user-mode USB drivers on modelled devices and bus captures (host)
+#   make i2c-driver-replay-test  SMBus emulation, the i801 host, the I2C grant policy, at24, hid-sensor-hub (host)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
+#   make i2c-user-mode-driver-test  user-mode I2C, GPIO, ACPI and HID sensor drivers: i801 SMBus, at24, crashes (QEMU)
 #   make usb-camera-test   usb-video in user and kernel mode on the virtual camera, isochronous OUT on usb-audio (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-classes-test  The class devices' table, attributes, power supply words, hwmon names,
@@ -442,7 +444,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test \
+.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test user-mode-driver-test i2c-user-mode-driver-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -891,7 +893,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test \
+test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1139,6 +1141,16 @@ user-mode-driver-test: esp $(SYSTEM_DISK)
 .PHONY: usb-user-mode-driver-test
 usb-user-mode-driver-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-user-mode-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# User-mode I2C, GPIO, ACPI and HID sensor drivers in QEMU
+# (driver.test=i2c,gpio,hid-virtual; an SSDT of test devices compiled with
+# iasl): the i801 SMBus host, i2ctest through every U4 grant, at24 on
+# QEMU's i2c-ddc (reads alike while it crashes every 2 s, restart,
+# unbind and bind), the virtual sensor hub through hid-sensor-hub in user
+# mode and in kernel mode.
+.PHONY: i2c-user-mode-driver-test
+i2c-user-mode-driver-test: esp $(SYSTEM_DISK)
+	python3 -I scripts/test-i2c-user-mode-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The USB camera in QEMU (driver.test=usb,usb-virtual): usb-video in user
 # mode on the relay's virtual UVC camera (frame rate, drops, processor
@@ -2008,6 +2020,30 @@ $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 
 usb-driver-replay-test: $(USB_DRIVER_REPLAY_TEST)
 	$(USB_DRIVER_REPLAY_TEST)
+
+# The U4 user-mode drivers' pure parts on the host: SMBus emulation over
+# I2C transfers, the i801 host's transactions on a modelled ICH9, the I2C
+# grant policy, at24 on modelled EEPROMs (each access ladder, retries),
+# the manifests' I2C keys and hid-sensor-hub on the Framework 16's sensor
+# hub descriptor.
+I2C_DRIVER_REPLAY_TEST := build/tools/I2cDriverReplayTest
+I2C_DRIVER_REPLAY_TEST_UNITS := build/tools/i2c-driver-replay-test-units
+I2C_DRIVER_REPLAY_TEST_SOURCES := tools/I2cDriverReplayTest/I2cDriverReplayTest.pas tools/CryptoTest/TestChecks.pas \
+	tools/UsbDriverReplayTest/UsbDriverHarness.pas kernel/io/Io.I2cSmbus.pas kernel/relay/Relay.I2cPolicy.pas \
+	kernel/drivers/i2c/Drivers.I801SmbusTransactions.pas $(wildcard kernel/drivers/hid/Drivers.Hid*.pas) \
+	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
+	$(wildcard userland/lib/drivers/at24/*) $(wildcard userland/lib/drivers/hid-sensor-hub/*) \
+	userland/lib/drivers/i2ctest/driver.toml
+
+$(I2C_DRIVER_REPLAY_TEST): $(I2C_DRIVER_REPLAY_TEST_SOURCES)
+	@mkdir -p $(I2C_DRIVER_REPLAY_TEST_UNITS)
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Futools/UsbDriverReplayTest -Fushared -Fishared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fukernel/io -Fukernel/drivers/i2c -Fukernel/drivers/hid \
+		-Fukernel/drivers/usb -Fuuserland/lib/driver -Fuuserland/lib/drivers/at24 -Fuuserland/lib/drivers/hid-sensor-hub \
+		-FU$(I2C_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
+
+i2c-driver-replay-test: $(I2C_DRIVER_REPLAY_TEST)
+	$(I2C_DRIVER_REPLAY_TEST)
 
 # DMA remapping's pure parts: the IVRS reader on the Framework 16's own
 # table and on made ones, the DMAR reader, the device address allocator

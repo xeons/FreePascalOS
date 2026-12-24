@@ -1,0 +1,613 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
+}
+
+{
+  The U4 user-mode drivers' pure parts on the host
+  (docs/architecture/driver-framework-user-mode-u4.md): SMBus emulation
+  over plain I2C transfers (Io.I2cSmbus), the i801 SMBus host's
+  transactions on a modelled ICH9 (Drivers.I801SmbusTransactions), the
+  I2C grant policy (Relay.I2cPolicy), at24 on modelled EEPROMs through
+  each access ladder with retries (Linux's at24 and regmap-i2c), the
+  manifests' I2C keys, and hid-sensor-hub on the Framework 16's sensor
+  hub descriptor over a modelled HID collection.
+}
+program I2cDriverReplayTest;
+
+{$mode objfpc}{$H+}
+
+uses
+  SysUtils,
+  Classes,
+  Abi.SystemCalls,
+  TestChecks,
+  Driver.Objects,
+  Driver.Bus,
+  Driver.I2cBus,
+  Driver.I2cReplay,
+  Driver.HidBus,
+  Driver.Manifest,
+  Io.I2cSmbus,
+  Drivers.I801SmbusTransactions,
+  Relay.I2cPolicy,
+  At24.Chips,
+  At24.Driver,
+  HidSensorHub.Driver,
+  UsbDriverHarness;
+
+const
+  FrameworkSensorHubDescriptor: array[0..295] of Byte = (
+    $05, $20, $09, $41, $A1, $00, $85, $03, $05, $20, $0A, $09, $03, $15, $00, $25,
+    $02, $75, $08, $95, $01, $A1, $02, $0A, $30, $08, $0A, $31, $08, $0A, $32, $08,
+    $B1, $00, $C0, $0A, $16, $03, $15, $00, $25, $05, $75, $08, $95, $01, $A1, $02,
+    $0A, $40, $08, $0A, $41, $08, $0A, $42, $08, $0A, $43, $08, $0A, $44, $08, $0A,
+    $45, $08, $B1, $00, $C0, $0A, $19, $03, $15, $00, $25, $05, $75, $08, $95, $01,
+    $A1, $02, $0A, $50, $08, $0A, $51, $08, $0A, $52, $08, $0A, $53, $08, $0A, $54,
+    $08, $0A, $55, $08, $B1, $00, $C0, $0A, $01, $02, $15, $00, $25, $06, $75, $08,
+    $95, $01, $A1, $02, $0A, $00, $08, $0A, $01, $08, $0A, $02, $08, $0A, $03, $08,
+    $0A, $04, $08, $0A, $05, $08, $0A, $06, $08, $B1, $00, $C0, $0A, $0E, $03, $15,
+    $00, $27, $FF, $FF, $FF, $FF, $75, $20, $95, $01, $55, $00, $B1, $02, $0A, $D1,
+    $E4, $15, $00, $26, $10, $27, $75, $10, $95, $01, $55, $0E, $B1, $02, $0A, $D1,
+    $24, $15, $00, $26, $FF, $FF, $75, $10, $95, $01, $55, $00, $B1, $02, $0A, $D1,
+    $34, $15, $00, $26, $FF, $FF, $75, $10, $95, $01, $55, $00, $B1, $02, $05, $20,
+    $0A, $01, $02, $15, $00, $25, $06, $75, $08, $95, $01, $A1, $02, $0A, $00, $08,
+    $0A, $01, $08, $0A, $02, $08, $0A, $03, $08, $0A, $04, $08, $0A, $05, $08, $0A,
+    $06, $08, $81, $00, $C0, $0A, $02, $02, $15, $00, $25, $05, $75, $08, $95, $01,
+    $A1, $02, $0A, $10, $08, $0A, $11, $08, $0A, $12, $08, $0A, $13, $08, $0A, $14,
+    $08, $0A, $15, $08, $81, $00, $C0, $0A, $D1, $04, $15, $00, $26, $FF, $FF, $55,
+    $00, $75, $10, $95, $01, $81, $02, $C0);
+
+{ --- SMBus emulation ---------------------------------------------------------- }
+
+procedure TestSmbusEmulation;
+var
+  Plan: TSmbusEmulation;
+  Data: array[0..SmbusDataCapacity] of Byte;
+  Read: array[0..SmbusDataCapacity] of Byte;
+  Length: LongWord;
+begin
+  Check((EmulatedSmbusFunctionality and DriverI2cFunctionI2c) <> 0, 'emulation: plain transfers');
+  Check((EmulatedSmbusFunctionality and DriverI2cFunctionSmbusReadI2cBlock) <> 0, 'emulation: I2C block reads');
+  FillChar(Data, SizeOf(Data), 0);
+  Check(PlanEmulatedSmbus(DriverSmbusByteData, True, $10, @Data[0], 0, Plan) = ErrorNone, 'byte data read planned');
+  Check((Plan.WriteLength = 1) and (Plan.Write[0] = $10) and (Plan.ReadLength = 1),
+    'byte data read: the command written, one byte read');
+  Data[0] := $5A;
+  Check(PlanEmulatedSmbus(DriverSmbusByteData, False, $10, @Data[0], 1, Plan) = ErrorNone, 'byte data write planned');
+  Check((Plan.WriteLength = 2) and (Plan.Write[1] = $5A) and (Plan.ReadLength = 0), 'byte data write: command, value');
+  Data[0] := 8;
+  Check(PlanEmulatedSmbus(DriverSmbusI2cBlockData, True, $20, @Data[0], 1, Plan) = ErrorNone, 'I2C block read planned');
+  Check((Plan.WriteLength = 1) and (Plan.ReadLength = 8), 'I2C block read: eight bytes after the command');
+  FillChar(Read, SizeOf(Read), $33);
+  FinishEmulatedSmbus(DriverSmbusI2cBlockData, True, Plan, @Read[0], @Data[0], Length);
+  Check((Length = 9) and (Data[0] = 8) and (Data[8] = $33), 'I2C block read: the count first, then the bytes');
+  FinishEmulatedSmbus(DriverSmbusWordData, True, Plan, @Read[0], @Data[0], Length);
+  Check(Length = 2, 'word data: two bytes');
+  Data[0] := 0;
+  Check(PlanEmulatedSmbus(DriverSmbusBlockData, False, 0, @Data[0], 1, Plan) <> ErrorNone, 'an empty block is refused');
+  Data[0] := DriverSmbusBlockMaximum + 1;
+  Check(SmbusInputLength(DriverSmbusBlockData, False, @Data[0], 40) = -1, 'a block past 32 bytes is refused');
+  Check(SmbusFunctionOf(DriverSmbusI2cBlockData, True) = DriverI2cFunctionSmbusReadI2cBlock,
+    'the function bit of an I2C block read');
+end;
+
+{ --- A modelled ICH9 SMBus host ------------------------------------------------ }
+
+type
+  TModelIch9 = record
+    Registers: array[0..15] of Byte;
+    Configuration: Byte;
+    Eeprom: array[0..255] of Byte;
+    Present: Byte;
+    Pointer: Byte;
+    LastSeen: Boolean;
+    Stuck: Boolean;
+    Clock: QWord;
+  end;
+  PModelIch9 = ^TModelIch9;
+
+procedure FinishCommand(Model: PModelIch9; Ok: Boolean);
+begin
+  if Ok then
+    Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] or I801StatusInterrupt
+  else
+    Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] or I801StatusDeviceError;
+end;
+
+procedure StartCommand(Model: PModelIch9; Control: Byte);
+var
+  Address: Byte;
+  IsRead: Boolean;
+  Command: Byte;
+begin
+  if Model^.Stuck then
+  begin
+    Model^.Registers[I801HostStatus] := I801StatusBusy;
+    Exit;
+  end;
+  Address := Model^.Registers[I801HostAddress] shr 1;
+  IsRead := (Model^.Registers[I801HostAddress] and 1) <> 0;
+  Command := Model^.Registers[I801HostCommand];
+  if Address <> Model^.Present then
+  begin
+    FinishCommand(Model, False);
+    Exit;
+  end;
+  case Control and $1C of
+    I801CommandQuick:
+      FinishCommand(Model, True);
+    I801CommandByteData:
+      begin
+        if IsRead then
+          Model^.Registers[I801HostData0] := Model^.Eeprom[Command]
+        else
+          Model^.Eeprom[Command] := Model^.Registers[I801HostData0];
+        FinishCommand(Model, True);
+      end;
+    I801CommandWordData:
+      begin
+        Model^.Registers[I801HostData0] := Model^.Eeprom[Command];
+        Model^.Registers[I801HostData1] := Model^.Eeprom[Byte(Command + 1)];
+        FinishCommand(Model, True);
+      end;
+    I801CommandI2cBlockData:
+      begin
+        { A read's command is in DAT1 (the ICH5 datasheet). }
+        Model^.Pointer := Model^.Registers[I801HostData1];
+        Model^.LastSeen := (Control and I801ControlLastByte) <> 0;
+        Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] or I801StatusByteDone;
+      end;
+  else
+    FinishCommand(Model, False);
+  end;
+end;
+
+function ModelRead(Context: Pointer; Offset: LongWord): Byte;
+var
+  Model: PModelIch9 absolute Context;
+begin
+  if Offset = I801BlockData then
+    Exit(Model^.Eeprom[Model^.Pointer]);
+  Result := Model^.Registers[Offset and 15];
+end;
+
+procedure ModelWrite(Context: Pointer; Offset: LongWord; Value: Byte);
+var
+  Model: PModelIch9 absolute Context;
+begin
+  case Offset of
+    I801HostStatus:
+      begin
+        if ((Value and I801StatusByteDone) <> 0) and
+           ((Model^.Registers[I801HostStatus] and I801StatusByteDone) <> 0) then
+        begin
+          Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] and not I801StatusByteDone;
+          { The byte taken: the next, or the end after the last. }
+          if Model^.LastSeen then
+            Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] or I801StatusInterrupt
+          else
+          begin
+            Model^.Pointer := Byte(Model^.Pointer + 1);
+            Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] or I801StatusByteDone;
+            if (Model^.Registers[I801HostControl] and I801ControlLastByte) <> 0 then
+              Model^.LastSeen := True;
+          end;
+          Value := Value and not I801StatusByteDone;
+        end;
+        { Write one to clear. }
+        Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] and not (Value and I801StatusFlags);
+      end;
+    I801HostControl:
+      begin
+        Model^.Registers[I801HostControl] := Value and not I801ControlStart;
+        if (Value and I801ControlKill) <> 0 then
+        begin
+          Model^.Stuck := False;
+          Model^.Registers[I801HostStatus] := I801StatusFailed;
+        end
+        else if (Value and I801ControlStart) <> 0 then
+          StartCommand(Model, Value);
+      end;
+  else
+    Model^.Registers[Offset and 15] := Value;
+  end;
+end;
+
+function ModelReadConfiguration(Context: Pointer; Offset: LongWord): Byte;
+begin
+  Result := PModelIch9(Context)^.Configuration;
+end;
+
+procedure ModelWriteConfiguration(Context: Pointer; Offset: LongWord; Value: Byte);
+begin
+  PModelIch9(Context)^.Configuration := Value;
+end;
+
+procedure ModelPause(Context: Pointer);
+begin
+  Inc(PModelIch9(Context)^.Clock);
+end;
+
+function ModelNow(Context: Pointer): QWord;
+begin
+  Result := PModelIch9(Context)^.Clock;
+end;
+
+procedure TestI801Host;
+var
+  Model: TModelIch9;
+  Host: TI801Host;
+  Data: array[0..SmbusDataCapacity] of Byte;
+  Length: LongWord;
+  Index: LongInt;
+  Alike: Boolean;
+begin
+  Model := Default(TModelIch9);
+  for Index := 0 to 255 do
+    Model.Eeprom[Index] := Byte(Index xor $A5);
+  Model.Present := $50;
+  Model.Configuration := I801HostConfigurationEnable;
+  Host := Default(TI801Host);
+  Host.Access.Context := @Model;
+  Host.Access.Read := @ModelRead;
+  Host.Access.Write := @ModelWrite;
+  Host.Access.ReadConfiguration := @ModelReadConfiguration;
+  Host.Access.WriteConfiguration := @ModelWriteConfiguration;
+  Host.Access.Pause := @ModelPause;
+  Host.Access.Now := @ModelNow;
+  Host.Features := I801FeaturesIch5;
+  SetUpI801Host(Host);
+  Check((I801Functionality(Host) and DriverI2cFunctionSmbusReadI2cBlock) <> 0, 'i801: ICH5 and later read I2C blocks');
+  Check((I801Functionality(Host) and DriverI2cFunctionI2c) = 0, 'i801: no plain I2C transfers');
+
+  Length := 0;
+  Check(I801Transaction(Host, $50, DriverSmbusByteData, True, $10, @Data[0], Length) = ErrorNone,
+    'i801: byte data read');
+  Check((Length = 1) and (Data[0] = ($10 xor $A5)), 'i801: the byte at command 10');
+  Data[0] := $5A;
+  Length := 1;
+  Check(I801Transaction(Host, $50, DriverSmbusByteData, False, $10, @Data[0], Length) = ErrorNone,
+    'i801: byte data write');
+  Check(Model.Eeprom[$10] = $5A, 'i801: the byte written');
+  Length := 0;
+  Check(I801Transaction(Host, $50, DriverSmbusWordData, True, $20, @Data[0], Length) = ErrorNone,
+    'i801: word data read');
+  Check((Length = 2) and (Data[0] = ($20 xor $A5)) and (Data[1] = ($21 xor $A5)), 'i801: the word, low byte first');
+
+  Data[0] := 32;
+  Length := 1;
+  Check(I801Transaction(Host, $50, DriverSmbusI2cBlockData, True, $40, @Data[0], Length) = ErrorNone,
+    'i801: I2C block read of 32 bytes');
+  Alike := Length = 33;
+  for Index := 1 to 32 do
+    if Data[Index] <> Byte(($40 + Index - 1) xor $A5) then
+      Alike := False;
+  Check(Alike and (Data[0] = 32), 'i801: the 32 bytes byte by byte, the count first');
+  Data[0] := 1;
+  Length := 1;
+  Check((I801Transaction(Host, $50, DriverSmbusI2cBlockData, True, $80, @Data[0], Length) = ErrorNone) and
+    (Length = 2) and (Data[1] = ($80 xor $A5)), 'i801: a one-byte I2C block read (LAST_BYTE at the start)');
+
+  Length := 0;
+  Check(I801Transaction(Host, $51, DriverSmbusByteData, True, 0, @Data[0], Length) = ErrorNoSuchAddress,
+    'i801: no device at the address: ErrorNoSuchAddress (Linux -ENXIO)');
+  Model.Stuck := True;
+  Length := 0;
+  Check(I801Transaction(Host, $50, DriverSmbusByteData, True, 0, @Data[0], Length) = ErrorTimedOut,
+    'i801: a host that never finishes times out');
+  Check(Host.Killed >= 1, 'i801: and the transaction was killed');
+  Length := 0;
+  Check(I801Transaction(Host, $50, DriverSmbusByteData, True, $10, @Data[0], Length) = ErrorNone,
+    'i801: the host works again after the kill');
+  Check(I801Transaction(Host, $50, DriverSmbusQuick, False, 0, @Data[0], Length) = ErrorNone,
+    'i801: a quick command');
+  RestoreI801Host(Host);
+end;
+
+{ --- The I2C grant policy ------------------------------------------------------ }
+
+procedure TestPolicy;
+var
+  Policy: TI2cGrantPolicy;
+  Methods: array[0..DriverIndexMaximumAcpiMethods * 4 - 1] of Char;
+  Functions: array[0..DriverIndexMaximumAcpiFunctions - 1] of TAbiDriverAcpiFunctions;
+  Uuid: TAcpiUuid;
+  Name: TAcpiMethodName;
+  Smbus: QWord;
+begin
+  Policy := Default(TI2cGrantPolicy);
+  Policy.Functionality := DriverI2cFunctionSmbusByteData or DriverI2cFunctionSmbusReadI2cBlock;
+  Policy.MaximumTransfer := 64;
+  Smbus := DriverSmbusByteData or DriverSmbusRead or (QWord($10) shl 16);
+  Check(CheckI2cEntry(Policy, DriverI2cSmbus, Smbus, 0, 2) = ErrorNone, 'policy: a byte data read the host can');
+  Check((SmbusProtocolOf(Smbus) = DriverSmbusByteData) and SmbusIsRead(Smbus) and (SmbusCommandOf(Smbus) = $10),
+    'policy: the fields of an SMBus code');
+  Check(CheckI2cEntry(Policy, DriverI2cSmbus, DriverSmbusWordData or DriverSmbusRead, 0, 2) = ErrorUnsupported,
+    'policy: what the host cannot is ErrorUnsupported');
+  Check(CheckI2cEntry(Policy, DriverI2cSmbus, Smbus or (QWord(1) shl 40), 0, 2) = ErrorAccessDenied,
+    'policy: other bits (an address, PEC) are refused');
+  Check(CheckI2cEntry(Policy, DriverI2cTransfer, 0, 1, 2) = ErrorUnsupported,
+    'policy: plain transfers on an SMBus host are ErrorUnsupported');
+  Policy.Functionality := Policy.Functionality or DriverI2cFunctionI2c;
+  Check(CheckI2cEntry(Policy, DriverI2cTransfer, 0, 1, 2) = ErrorNone, 'policy: write then read, own address');
+  Check(CheckI2cEntry(Policy, DriverI2cTransfer, $51, 1, 2) = ErrorAccessDenied,
+    'policy: a transfer naming an address or flags is refused');
+  Check(CheckI2cEntry(Policy, DriverI2cTransfer, 0, 3, 2) = ErrorInvalidArgument,
+    'policy: a write longer than the buffer is malformed');
+  Check(CheckI2cEntry(Policy, DriverI2cTransfer, 0, 1, 65) = ErrorInvalidArgument,
+    'policy: past the size limit is refused');
+  Check(CheckI2cEntry(Policy, 99, 0, 0, 2) = ErrorInvalidArgument, 'policy: no bus-wide operations');
+
+  FillChar(Methods, SizeOf(Methods), 0);
+  Move(PChar('TSTMNTFY')^, Methods[0], 8);
+  FillChar(Functions, SizeOf(Functions), 0);
+  Check(ParseAcpiUuid('6E3A2C91-5B1D-4F7A-9C2E-0F4B8D7A1C35', Uuid), 'policy: a UUID parses');
+  Move(Uuid, Functions[0].Uuid, 16);
+  Functions[0].Functions := 1 shl 1;
+  LoadAcpiPolicy(Policy, Methods, Functions);
+  Check((Policy.MethodCount = 2) and (Policy.FunctionCount = 1), 'policy: the manifest''s methods and _DSM');
+  Name := 'TSTM';
+  Check(CheckAcpiMethod(Policy, Name) = ErrorNone, 'policy: a granted method');
+  Name := 'SECR';
+  Check(CheckAcpiMethod(Policy, Name) = ErrorAccessDenied, 'policy: a method not granted');
+  Name := '_STA';
+  Check(CheckAcpiMethod(Policy, Name) = ErrorAccessDenied, 'policy: the kernel''s methods never');
+  Name := '_PS3';
+  Check(CheckAcpiMethod(Policy, Name) = ErrorAccessDenied, 'policy: power methods only through the power call');
+  Check(CheckDeviceFunction(Policy, Uuid, 1) = ErrorNone, 'policy: a granted _DSM function');
+  Check(CheckDeviceFunction(Policy, Uuid, 2) = ErrorAccessDenied, 'policy: a _DSM function not granted');
+  Uuid[0] := Uuid[0] xor 1;
+  Check(CheckDeviceFunction(Policy, Uuid, 1) = ErrorAccessDenied, 'policy: another UUID');
+  Check(GpioDirectionAllowed(0, True) and GpioDirectionAllowed(0, False), 'policy: an unrestricted line either way');
+end;
+
+{ --- at24 ---------------------------------------------------------------------- }
+
+{ A millisecond passes at each look (the retry loop's time). }
+function PassingClock: QWord;
+begin
+  Inc(TestNow);
+  Result := TestNow;
+end;
+
+function StartAt24(Bus: TModelI2cBus; out Driver: TAt24Driver): LongInt;
+var
+  Classes: TClassDeviceList;
+begin
+  Driver := TAt24Driver.Create;
+  Driver.Quiet := True;
+  Driver.Clock := @PassingClock;
+  Result := Driver.AddDevice(Bus, 'i2c-test', 1, nil);
+  if Result = ErrorNone then
+    Result := Driver.StartDevice(Classes);
+end;
+
+procedure TestAt24Access(Functionality: LongWord; Expected: TAt24Access; const Title: string);
+var
+  Bus: TModelI2cBus;
+  Driver: TAt24Driver;
+  Buffer: array[0..255] of Byte;
+  Alike: Boolean;
+  Index: LongInt;
+begin
+  Bus := TModelI2cBus.Create(Functionality, '24c02', 256);
+  try
+    Check(StartAt24(Bus, Driver) = ErrorNone, 'at24 (' + Title + '): starts');
+    Check(Driver.Access = Expected, 'at24 (' + Title + '): ' + At24AccessName(Expected));
+    Check(Driver.ReadRange(0, 256, @Buffer[0]) = ErrorNone, 'at24 (' + Title + '): reads all 256 bytes');
+    Alike := True;
+    for Index := 0 to 255 do
+      if Buffer[Index] <> Bus.Memory[Index] then
+        Alike := False;
+    Check(Alike, 'at24 (' + Title + '): as the chip holds them');
+    Driver.Free;
+  finally
+    Bus.Free;
+  end;
+end;
+
+procedure TestAt24;
+var
+  Bus: TModelI2cBus;
+  Driver: TAt24Driver;
+  Completer: TListCompleter;
+  Read, Write, Size: TTestRequest;
+  Completion: TCompletion;
+  Buffer: array[0..15] of Byte;
+begin
+  TestAt24Access(DriverI2cFunctionI2c or EmulatedSmbusFunctionality, At24AccessI2c, 'plain I2C');
+  TestAt24Access(DriverI2cFunctionSmbusReadI2cBlock or DriverI2cFunctionSmbusWriteI2cBlock or
+    DriverI2cFunctionSmbusByteData, At24AccessI2cBlock, 'SMBus I2C block');
+  TestAt24Access(DriverI2cFunctionSmbusByteData, At24AccessByte, 'SMBus byte data');
+
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusQuick, '24c02', 256);
+  Check(StartAt24(Bus, Driver) = ErrorUnsupported, 'at24: a host that can read none of it is refused');
+  Driver.Free;
+  Bus.Free;
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData, '24c04', 512);
+  Check(StartAt24(Bus, Driver) = ErrorUnsupported, 'at24: a chip of two addresses is refused in user mode');
+  Driver.Free;
+  Bus.Free;
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData, 'no-such-chip', 256);
+  Check(StartAt24(Bus, Driver) = ErrorNoDevice, 'at24: an unknown chip');
+  Driver.Free;
+  Bus.Free;
+
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusReadI2cBlock or DriverI2cFunctionSmbusWriteI2cBlock or
+    DriverI2cFunctionSmbusByteData, '24c02', 256);
+  Check(StartAt24(Bus, Driver) = ErrorNone, 'at24: starts for the requests');
+  Completer := TListCompleter.Create;
+  Driver.Completer := Completer;
+  Bus.FailNext := 3;
+  Check(Driver.ReadRange(16, 16, @Buffer[0]) = ErrorNone, 'at24: a chip busy for three tries is read');
+  Check(Driver.Retries = 3, 'at24: three retries counted');
+  Read := TTestRequest.Create(1, DriverRequestRead, 0, 0, 16);
+  Read.Request.Entry.Offset := 250;
+  Driver.StartRequest(Read.Request);
+  Check(Completer.Find(1, Completion) and (Completion.Status = ErrorNone) and (Completion.Value = 6),
+    'at24: a read across the end stops at it');
+  Check(Read.Buffer[5] = Bus.Memory[255], 'at24: with the last byte');
+  Read.Request.Entry.RequestId := 2;
+  Read.Request.Entry.Offset := 256;
+  Driver.StartRequest(Read.Request);
+  Check(Completer.Find(2, Completion) and (Completion.Value = 0), 'at24: a read at the end reads nothing');
+  Write := TTestRequest.Create(3, DriverRequestWrite, 0, 0, 4);
+  Driver.StartRequest(Write.Request);
+  Check(Completer.Find(3, Completion) and (Completion.Status = ErrorReadOnly), 'at24: writes are refused');
+  Size := TTestRequest.Create(4, DriverRequestControl, DriverControlNvmemSize, 0, 0);
+  Driver.StartRequest(Size.Request);
+  Check(Completer.Find(4, Completion) and (Completion.Value = 256), 'at24: its size');
+  Bus.FailNext := 1000000;
+  Check(Driver.ReadRange(0, 1, @Buffer[0]) <> ErrorNone, 'at24: a chip that never answers gives up');
+  Read.Free;
+  Write.Free;
+  Size.Free;
+  Driver.Free;
+  Completer.Free;
+  Bus.Free;
+end;
+
+{ --- Manifests ----------------------------------------------------------------- }
+
+procedure TestManifests;
+var
+  Manifest: TDriverManifest;
+  Entry: TAbiDriverServiceDriver;
+begin
+  Manifest := LoadDriverManifest('userland/lib/drivers/at24/driver.toml');
+  Check((Length(Manifest.Matches) >= 10) and (Manifest.Matches[0].Bus = DeviceBusI2c), 'manifest: at24''s I2C matches');
+  Entry := ManifestToServiceEntry(Manifest);
+  Check(Entry.MatchCount = LongWord(Length(Manifest.Matches)), 'manifest: at24 fits the index');
+  Manifest := LoadDriverManifest('userland/lib/drivers/i2ctest/driver.toml');
+  Check(Manifest.IsTest and (Length(Manifest.AcpiMethods) = 2), 'manifest: i2ctest is a test with two methods');
+  Check((Length(Manifest.AcpiFunctions) = 1) and (Manifest.AcpiFunctions[0].Functions = 2),
+    'manifest: and _DSM function 1 of its UUID');
+  Entry := ManifestToServiceEntry(Manifest);
+  Check((Entry.Flags and DriverIndexTest) <> 0, 'manifest: the index entry is a test');
+  Manifest := LoadDriverManifest('userland/lib/drivers/hid-sensor-hub/driver.toml');
+  Check((Length(Manifest.Modes) = 2) and (Manifest.Modes[0] = 'user'), 'manifest: hid-sensor-hub is dual mode');
+  Check((Length(Manifest.Publishes) = 1) and (Manifest.Publishes[0] = DriverClassSensor),
+    'manifest: and publishes a sensor');
+  try
+    ParseDriverManifest('name = "x"' + LineEnding + 'version = "1"' + LineEnding + 'mode = ["user"]' + LineEnding +
+      '[grant]' + LineEnding + 'dsm = ["not-a-uuid/1"]' + LineEnding);
+    Check(False, 'manifest: a malformed _DSM grant is refused');
+  except
+    on EManifest do
+      Check(True, 'manifest: a malformed _DSM grant is refused');
+  end;
+end;
+
+{ --- hid-sensor-hub ------------------------------------------------------------ }
+
+function SensorEventOf(const Completion: TCompletion): TAbiDriverSensorEvent;
+begin
+  Result := Default(TAbiDriverSensorEvent);
+  if Length(Completion.Data) >= SizeOf(Result) then
+    Move(Completion.Data[0], Result, SizeOf(Result));
+end;
+
+procedure TestSensorHub;
+var
+  Bus: TModelHidBus;
+  Driver: THidSensorHubDriver;
+  Completer: TListCompleter;
+  Classes: TClassDeviceList;
+  Reads: array[0..2] of TTestRequest;
+  Event: TAbiDriverSensorEvent;
+  Completion: TCompletion;
+  Feature: TBytes;
+  Index: LongInt;
+begin
+  Bus := TModelHidBus.Create(FrameworkSensorHubDescriptor, True);
+  SetLength(Feature, 15);
+  FillChar(Feature[0], 15, 0);
+  { As the hub answers it: report 3, power off (D4), ready. }
+  Feature[0] := 3;
+  Feature[3] := 5;
+  Feature[4] := 1;
+  Bus.Features[3] := Feature;
+  Driver := THidSensorHubDriver.Create;
+  Driver.Quiet := True;
+  Completer := TListCompleter.Create;
+  Driver.Completer := Completer;
+  Check(Driver.AddDevice(Bus, 'hid-test', 1, nil) = ErrorNone, 'sensor hub: takes the HID collection');
+  Check(Driver.StartDevice(Classes) = ErrorNone, 'sensor hub: starts');
+  Check((Classes.Count = 1) and (Classes.Classes[0] = DriverClassSensor), 'sensor hub: a sensor class device');
+  Check(Driver.Sensor.Found and (Driver.Sensor.ReportId = 3), 'sensor hub: the light sensor at report 3');
+  Feature := Bus.Features[3];
+  Check((Length(Feature) = 15) and (Feature[0] = 3) and (Feature[2] = 1) and (Feature[3] = 1) and
+    (Feature[5] or (Feature[6] shl 8) = 250), 'sensor hub: turned on (all events, full power, 250 ms)');
+  Check(Feature[4] = 1, 'sensor hub: the sensor state byte left as the hub had it');
+  Check(Bus.Posted >= 1, 'sensor hub: input reads posted');
+  for Index := 0 to 2 do
+  begin
+    Reads[Index] := TTestRequest.Create(10 + Index, DriverRequestRead, DriverControlSensorEvent, 0,
+      SizeOf(TAbiDriverSensorEvent));
+    Driver.StartRequest(Reads[Index].Request);
+  end;
+  Check(Completer.Find(10, Completion), 'sensor hub: the first event read answered');
+  Move(Reads[0].Buffer[0], Event, SizeOf(Event));
+  Check((Event.Kind = DriverSensorEventPublished) and (StrPas(@Event.Name[0]) = 'als') and
+    (StrPas(@Event.Channels[0].Name[0]) = 'illuminance') and (Event.AmbientLight = 1),
+    'sensor hub: the sensor published first, "als" with its illuminance');
+  Bus.QueueInput([3, 1, 3, $59, $01]);
+  Bus.QueueInput([3, 6, 3, $00, $01]);
+  Bus.QueueInput([3, 1, 3, $2C, $01]);
+  Driver.ServeBus;
+  Check(Completer.Find(11, Completion), 'sensor hub: a reading answers the next read');
+  Move(Reads[1].Buffer[0], Event, SizeOf(Event));
+  Check((Event.Kind = DriverSensorEventReading) and (Event.Mask = 1) and (Event.Values[0] = 345000),
+    'sensor hub: 345 lux in thousandths');
+  Check(Completer.Find(12, Completion), 'sensor hub: the third read');
+  Move(Reads[2].Buffer[0], Event, SizeOf(Event));
+  Check(Event.Values[0] = 300000, 'sensor hub: a reading in the error state is left out (300 lux next)');
+  Check(Driver.Readings = 2, 'sensor hub: two readings');
+  Driver.StopDevice(0);
+  Feature := Bus.Features[3];
+  Check((Length(Feature) = 15) and (Feature[2] = 0) and (Feature[3] = 5),
+    'sensor hub: its stop turns it off (no events, power off)');
+  for Index := 0 to 2 do
+    Reads[Index].Free;
+  Driver.Free;
+  Completer.Free;
+  Bus.Free;
+
+  Bus := TModelHidBus.Create([$05, $01, $09, $02, $A1, $01, $C0], False);
+  Driver := THidSensorHubDriver.Create;
+  Driver.Quiet := True;
+  Driver.AddDevice(Bus, 'hid-test', 1, nil);
+  Check(Driver.StartDevice(Classes) = ErrorNoDevice, 'sensor hub: a collection without a light sensor is refused');
+  Driver.Free;
+  Bus.Free;
+end;
+
+begin
+  TestSmbusEmulation;
+  TestI801Host;
+  TestPolicy;
+  TestAt24;
+  TestManifests;
+  TestSensorHub;
+  FinishChecks('I2C driver replay test');
+end.
