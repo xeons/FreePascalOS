@@ -240,11 +240,12 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
 
 ### [Security devices](architecture/security-devices.md)
 
-the TPM 2.0 (command response buffer, commands, /dev/tpm0, random numbers), what is left out
+the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numbers), what is left out
 
 - [The TPM](architecture/security-devices.md#the-tpm)
   - Finding it ([in The TPM](architecture/security-devices.md#the-tpm))
   - The command response buffer ([in The TPM](architecture/security-devices.md#the-tpm))
+  - The TIS FIFO ([in The TPM](architecture/security-devices.md#the-tpm))
   - Commands ([in The TPM](architecture/security-devices.md#the-tpm))
   - The chip ([in The TPM](architecture/security-devices.md#the-tpm))
 - [Tests](architecture/security-devices.md#tests)

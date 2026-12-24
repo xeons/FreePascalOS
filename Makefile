@@ -1475,14 +1475,24 @@ laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
 # played device (docs/architecture/security-devices.md).
 TPM_TEST := build/tools/TpmTest
 
+TPM_TIS_TEST := build/tools/TpmTisTest
+
 $(TPM_TEST): tools/TpmTest/TpmTest.pas kernel/firmware/Firmware.TpmCommands.pas \
 		kernel/drivers/tpm/Drivers.TpmTransport.pas kernel/drivers/tpm/Drivers.TpmCrb.pas
 	@mkdir -p build/tools/tpm-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fukernel/drivers/tpm -FEbuild/tools -FUbuild/tools/tpm-units \
 		tools/TpmTest/TpmTest.pas
 
-tpm-test: $(TPM_TEST)
+# The TIS FIFO against a played register file.
+$(TPM_TIS_TEST): tools/TpmTest/TpmTisTest.pas tools/TpmTest/TpmTisChecks.inc kernel/firmware/Firmware.TpmCommands.pas \
+		kernel/drivers/tpm/Drivers.TpmTransport.pas kernel/drivers/tpm/Drivers.TpmTis.pas
+	@mkdir -p build/tools/tpm-tis-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fukernel/drivers/tpm -Fitools/TpmTest -FEbuild/tools \
+		-FUbuild/tools/tpm-tis-units tools/TpmTest/TpmTisTest.pas
+
+tpm-test: $(TPM_TEST) $(TPM_TIS_TEST)
 	$(TPM_TEST)
+	$(TPM_TIS_TEST)
 
 HPET_TEST := build/tools/HpetTest
 
