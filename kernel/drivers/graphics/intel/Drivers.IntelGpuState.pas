@@ -60,9 +60,10 @@ const
 
 type
   { The GT's power domains forcewake holds awake (intel_uncore.c's
-    FW_DOMAIN_ID_*): render, the GT's common part, the media boxes. }
+    FW_DOMAIN_ID_*): render, the GT's common part, the media boxes
+    (Gen11+), and Gen9's one media domain. }
   TIntelForcewakeDomain = (ForcewakeRender, ForcewakeGt, ForcewakeVideo0, ForcewakeVideo2,
-    ForcewakeVideoEnhancement0);
+    ForcewakeVideoEnhancement0, ForcewakeMedia);
   TIntelForcewakeDomains = set of TIntelForcewakeDomain;
 
   TIntelGgtt = record

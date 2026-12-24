@@ -196,7 +196,7 @@ begin
   DecodeGtTopology($0F, $80, Topology);
   CheckNumber(Topology.EuTotal, 56, 'a fused GT''s EUs');
   CheckNumber(Topology.EuMask, $3FFF, 'the last pair off');
-  CheckNumber(TopologyQueryBytes, 16 + 14, 'the topology answer''s bytes');
+  CheckNumber(TopologyQueryBytes(Topology), 16 + 14, 'the topology answer''s bytes');
   BuildTopologyQuery(Topology, @Answer[0]);
   Header := @Answer[0];
   Check((Header^.MaxSlices = 1) and (Header^.MaxSubslices = 6) and (Header^.MaxEusPerSubslice = 16),

@@ -201,7 +201,10 @@ var
   Mask: LongWord;
   Domain: TIntelForcewakeDomain;
 begin
-  Mask := ForcewakeMaskOf(Offset);
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    Mask := Gen9ForcewakeMaskOf(Offset)
+  else
+    Mask := ForcewakeMaskOf(Offset);
   Domains := [];
   for Domain := Low(TIntelForcewakeDomain) to High(TIntelForcewakeDomain) do
     if (Mask and (LongWord(1) shl Ord(Domain))) <> 0 then

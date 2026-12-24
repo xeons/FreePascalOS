@@ -128,11 +128,14 @@ const
   Gen11GpmInterruptMask = $1900EC;
   Gen11CryptoInterruptMask = $1900F0;
   Gen11GunitInterruptMask = $1900F4;
-  { An engine's interrupt bits (in its identity and its enable/mask). }
+  { An engine's interrupt bits (in its identity and its enable/mask):
+    i915_reg.h's GT_RENDER_USER_INTERRUPT, GT_CONTEXT_SWITCH_INTERRUPT,
+    GT_WAIT_SEMAPHORE_INTERRUPT (bit 11) and GT_CS_MASTER_ERROR_INTERRUPT
+    (bit 3). }
   GtRenderUserInterrupt = $0001;
   GtContextSwitchInterrupt = $0100;
-  GtWaitOnSemaphoreInterrupt = $0400;
-  GtCsMasterErrorInterrupt = $8000;
+  GtWaitOnSemaphoreInterrupt = $0800;
+  GtCsMasterErrorInterrupt = $0008;
 
   { --- Forcewake ------------------------------------------------------------- }
 
@@ -144,6 +147,9 @@ const
   ForcewakeVideoAcknowledgeBase = $0D50;
   ForcewakeVideoEnhancementRequestBase = $A560;
   ForcewakeVideoEnhancementAcknowledgeBase = $0D70;
+  { Gen9: FORCEWAKE_MEDIA_GEN9 and FORCEWAKE_ACK_MEDIA_GEN9. }
+  Gen9ForcewakeMediaRequest = $A270;
+  Gen9ForcewakeMediaAcknowledge = $0D88;
   ForcewakeKernel = $0001;
   ForcewakeKernelFallback = $8000;
 

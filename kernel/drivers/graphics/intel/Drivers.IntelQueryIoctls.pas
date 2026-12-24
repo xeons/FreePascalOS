@@ -186,8 +186,14 @@ function AnswerTopology(Gpu: PIntelGpu; var Item: TDrmI915QueryItem): LongInt;
 var
   Buffer: array[0..63] of Byte;
 begin
+  { fill_topology_info: no shape known, no answer. }
+  if Gpu^.Topology.MaxSlices = 0 then
+  begin
+    Item.Length := -ErrorNoDevice;
+    Exit(ErrorNone);
+  end;
   BuildTopologyQuery(Gpu^.Topology, @Buffer[0]);
-  Result := Answer(Item, @Buffer[0], TopologyQueryBytes);
+  Result := Answer(Item, @Buffer[0], TopologyQueryBytes(Gpu^.Topology));
 end;
 
 function AnswerEngines(Gpu: PIntelGpu; var Item: TDrmI915QueryItem): LongInt;

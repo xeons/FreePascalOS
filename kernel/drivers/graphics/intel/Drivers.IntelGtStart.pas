@@ -85,6 +85,16 @@ begin
   DebugEndMessage;
 end;
 
+{ The engine interrupts the GT's banks enable: Gen9's are
+  gen8_gt_irq_postinstall's (the master error and semaphore wait
+  besides the user interrupt and the context switch). }
+function EngineInterruptBits(Gpu: PIntelGpu): LongWord;
+begin
+  Result := GtRenderUserInterrupt or GtContextSwitchInterrupt;
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    Result := Result or GtCsMasterErrorInterrupt or GtWaitOnSemaphoreInterrupt;
+end;
+
 procedure LogSubmissionOptions(Gpu: PIntelGpu);
 begin
   DebugBeginMessage;
@@ -159,9 +169,9 @@ begin
     PrepareIntelExeclists(Engine);
     ApplyEngineWorkarounds(Gpu, Engine);
   end;
-  EnableIntelRenderInterrupts(Gpu, GtRenderUserInterrupt or GtContextSwitchInterrupt);
+  EnableIntelRenderInterrupts(Gpu, EngineInterruptBits(Gpu));
   if Gpu^.VideoEnginesAllowed then
-    EnableIntelVideoInterrupts(Gpu, GtRenderUserInterrupt or GtContextSwitchInterrupt,
+    EnableIntelVideoInterrupts(Gpu, EngineInterruptBits(Gpu),
       Gpu^.Engines[IntelEngineVideo0Index].Started, Gpu^.Engines[IntelEngineVideo2Index].Started,
       Gpu^.Engines[IntelEngineVideoEnhancementIndex].Started)
   else

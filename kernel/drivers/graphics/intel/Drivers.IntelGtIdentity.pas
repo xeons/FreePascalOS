@@ -44,7 +44,10 @@
   What the Intel GT is (docs/architecture/intel-graphics.md, "Bring-up order", step 8): its
   dual subslices and EUs, its timestamp frequency and which engines its
   fuses leave (render, copy, video 0 and 2, video enhancement 0 on these
-  chips), read with the GT awake and logged. Only reads.
+  chips), read with the GT awake and logged. Gen9 LP (Broxton, Gemini
+  Lake: bxt_info and glk_info) has render, copy, one video and one video
+  enhancement engine, no engine fuses, and its shape in GEN8_FUSE2 and
+  GEN9_EU_DISABLE (gen9_sseu_info_init). Only reads.
 }
 unit Drivers.IntelGtIdentity;
 
@@ -83,11 +86,69 @@ const
   { The engines Linux's tgl_info and adl_p_info list. }
   PlatformEngines = IntelEngineRender0 or IntelEngineCopy0 or IntelEngineVideo0 or IntelEngineVideo2 or
     IntelEngineVideoEnhancement0;
+  { GEN9_LP_FEATURES' platform_engine_mask: RCS0, VCS0, BCS0, VECS0. }
+  Gen9LowPowerEngines = IntelEngineRender0 or IntelEngineCopy0 or IntelEngineVideo0 or IntelEngineVideoEnhancement0;
+  Gen8Fuse2 = $9120;
+  Gen9EuDisable0 = $9134;
+
+procedure LogIdentity(Gpu: PIntelGpu);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('intel');
+  DebugWrite('GT: ');
+  DebugWriteDecimal(Gpu^.Topology.SubsliceCount);
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    DebugWrite(' subslices (mask 0x')
+  else
+    DebugWrite(' dual subslices (mask 0x');
+  DebugWriteHex(Gpu^.Topology.SubsliceMask, 2);
+  DebugWrite('), ');
+  DebugWriteDecimal(Gpu^.Topology.EuTotal);
+  DebugWrite(' EUs');
+  if Gpu^.Topology.HasPooledEu then
+  begin
+    DebugWrite(' (pooled, at least ');
+    DebugWriteDecimal(Gpu^.Topology.MinEuInPool);
+    DebugWrite(' in a pool)');
+  end;
+  DebugWrite(', timestamps at ');
+  DebugWriteDecimal(Gpu^.TimestampFrequency);
+  DebugWrite(' Hz, engines');
+  if (Gpu^.EngineMask and IntelEngineRender0) <> 0 then
+    DebugWrite(' rcs0');
+  if (Gpu^.EngineMask and IntelEngineCopy0) <> 0 then
+    DebugWrite(' bcs0');
+  if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
+    DebugWrite(' vcs0');
+  if (Gpu^.EngineMask and IntelEngineVideo2) <> 0 then
+    DebugWrite(' vcs2');
+  if (Gpu^.EngineMask and IntelEngineVideoEnhancement0) <> 0 then
+    DebugWrite(' vecs0');
+  DebugWriteLine(' (not started yet)');
+  DebugEndMessage;
+end;
+
+function IdentifyGen9Gt(Gpu: PIntelGpu): Boolean;
+begin
+  Result := AcquireIntelForcewake(Gpu);
+  if not Result then
+    Exit;
+  DecodeGen9LowPowerTopology(IntelRead32(Gpu^.Mmio, Gen8Fuse2), IntelRead32(Gpu^.Mmio, Gen9EuDisable0),
+    Gpu^.Topology);
+  Gpu^.TimestampFrequency := DecodeGen9TimestampFrequency(IntelRead32(Gpu^.Mmio, CtcMode),
+    IntelRead32(Gpu^.Mmio, Gen9TimestampOverride));
+  ReleaseIntelForcewake(Gpu);
+  Gpu^.EngineMask := Gen9LowPowerEngines;
+  Gpu^.GtIdentified := True;
+  LogIdentity(Gpu);
+end;
 
 function IdentifyIntelGt(Gpu: PIntelGpu): Boolean;
 var
   VideoFuses: LongWord;
 begin
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    Exit(IdentifyGen9Gt(Gpu));
   Result := AcquireIntelForcewake(Gpu);
   if not Result then
     Exit;
@@ -105,29 +166,7 @@ begin
   if ((VideoFuses shr VideoEnhancementDisableShift) and VideoEnhancementDisableMask and $01) <> 0 then
     Gpu^.EngineMask := Gpu^.EngineMask and not LongWord(IntelEngineVideoEnhancement0);
   Gpu^.GtIdentified := True;
-  DebugBeginMessage;
-  DebugWriteTag('intel');
-  DebugWrite('GT: ');
-  DebugWriteDecimal(Gpu^.Topology.SubsliceCount);
-  DebugWrite(' dual subslices (mask 0x');
-  DebugWriteHex(Gpu^.Topology.SubsliceMask, 2);
-  DebugWrite('), ');
-  DebugWriteDecimal(Gpu^.Topology.EuTotal);
-  DebugWrite(' EUs, timestamps at ');
-  DebugWriteDecimal(Gpu^.TimestampFrequency);
-  DebugWrite(' Hz, engines');
-  if (Gpu^.EngineMask and IntelEngineRender0) <> 0 then
-    DebugWrite(' rcs0');
-  if (Gpu^.EngineMask and IntelEngineCopy0) <> 0 then
-    DebugWrite(' bcs0');
-  if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
-    DebugWrite(' vcs0');
-  if (Gpu^.EngineMask and IntelEngineVideo2) <> 0 then
-    DebugWrite(' vcs2');
-  if (Gpu^.EngineMask and IntelEngineVideoEnhancement0) <> 0 then
-    DebugWrite(' vecs0');
-  DebugWriteLine(' (not started yet)');
-  DebugEndMessage;
+  LogIdentity(Gpu);
 end;
 
 end.
