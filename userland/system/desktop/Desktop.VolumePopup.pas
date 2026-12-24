@@ -18,8 +18,9 @@
 
 {
   The volume control the volume icon opens: a small pop-up above the
-  taskbar with the default output's volume on a slider, Mute, and a
-  button that opens the mixer (volumecontrol).
+  taskbar with the default output's volume on a slider, Mute, and
+  buttons that open the mixer (volumecontrol) and the Control Panel's
+  Sound page (the equalizer).
 
   The slider and Mute act at once on the output (Audio.Outputs: anyone
   may); when the pop-up closes, a change is kept for the next boot by
@@ -54,10 +55,12 @@ type
     FSlider: TSlider;
     FMute: TCheckBox;
     FSettingsButton: TButton;
+    FEqualizerButton: TButton;
     FChanged: Boolean;
     procedure SliderChanged(Sender: TControl);
     procedure MuteChanged(Sender: TControl);
     procedure SettingsClicked(Sender: TControl);
+    procedure EqualizerClicked(Sender: TControl);
     procedure Closed(Sender: TControl);
     procedure KeepChange;
   public
@@ -82,7 +85,7 @@ uses
 
 const
   PopupWidth = 220;
-  PopupHeight = 112;
+  PopupHeight = 140;
   Margin = 10;
 
 constructor TVolumePopup.CreateVolumePopup(AOwner: TControlWindow; Left, Bottom: LongInt);
@@ -120,12 +123,16 @@ begin
   FMute := TCheckBox.Create(Root);
   FMute.Text := '&Mute';
   FMute.Checked := State.Muted;
-  FMute.SetBounds(Margin, PopupHeight - Margin - 23, 80, 23);
+  FMute.SetBounds(Margin, Margin + 56, 80, 23);
   FMute.OnChange := @MuteChanged;
   FSettingsButton := TButton.Create(Root);
   FSettingsButton.Text := '&Mixer...';
   FSettingsButton.SetBounds(PopupWidth - Margin - 90, PopupHeight - Margin - 23, 90, 23);
   FSettingsButton.OnClick := @SettingsClicked;
+  FEqualizerButton := TButton.Create(Root);
+  FEqualizerButton.Text := '&Equalizer...';
+  FEqualizerButton.SetBounds(Margin, PopupHeight - Margin - 23, 100, 23);
+  FEqualizerButton.OnClick := @EqualizerClicked;
   FValue.Text := IntToStr(FSlider.Position) + '%';
   FSlider.Enabled := HasOutput;
   FMute.Enabled := HasOutput;
@@ -151,6 +158,8 @@ begin
   SayPlace('volume-mute', Self, FMute.PixelBounds.Left + Scaled(6), FMute.PixelBounds.Top + Scaled(11));
   SayPlace('volume-settings', Self, (FSettingsButton.PixelBounds.Left + FSettingsButton.PixelBounds.Right) div 2,
     (FSettingsButton.PixelBounds.Top + FSettingsButton.PixelBounds.Bottom) div 2);
+  SayPlace('volume-equalizer', Self, (FEqualizerButton.PixelBounds.Left + FEqualizerButton.PixelBounds.Right) div 2,
+    (FEqualizerButton.PixelBounds.Top + FEqualizerButton.PixelBounds.Bottom) div 2);
 end;
 
 procedure TVolumePopup.SliderChanged(Sender: TControl);
@@ -172,6 +181,13 @@ procedure TVolumePopup.SettingsClicked(Sender: TControl);
 begin
   Dismiss;
   StartCommand('volumecontrol', '', 'Volume Control');
+end;
+
+{ The Control Panel's Sound page, where the equalizer is. }
+procedure TVolumePopup.EqualizerClicked(Sender: TControl);
+begin
+  Dismiss;
+  StartCommand('controlpanel', 'sound', 'Control Panel');
 end;
 
 { The change is kept for the next boot by the service (anyone may). }

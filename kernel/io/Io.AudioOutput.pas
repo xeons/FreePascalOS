@@ -76,6 +76,14 @@
   the audio ledger entry) is given back, the rest is the system's (the
   resource ledger, docs/architecture/resource-ledger.md).
 
+  Equalizer. Each output has an equalizer for each of its routes
+  (AudioRoute*: an HD Audio codec's speakers, headphones and line out;
+  the main route for an output with one), off until the system settings
+  service gives the one kept (ControlAudioSetEqualizer); the driver
+  says which route sounds now (SetAudioOutputRoute: headphones plugged
+  in) and the mixer runs that route's equalizer (Io.AudioEqualizer) on
+  the sum of the streams, before the output's volume and the clip.
+
   Everyone may change the volumes, the mute and the default, as anyone
   at the machine could turn its knobs; the system settings service
   gives the remembered ones at start, and the Bluetooth service makes
@@ -166,6 +174,11 @@ function AudioOutputCount: Integer;
 { The mixer: a system thread runs this, if there are outputs; it never
   returns. }
 procedure RunAudioMixer(Context: Pointer);
+{ For the driver: where the output sounds now (AudioRoute*), so the
+  mixer runs that route's equalizer. At dispatch level or below. }
+procedure SetAudioOutputRoute(Output: PAudioOutput; Route: LongWord);
+{ For the driver: what the hardware is (ControlAudioGetHardwareId). }
+procedure SetAudioOutputHardwareId(Output: PAudioOutput; HardwareId: QWord);
 
 implementation
 
@@ -188,6 +201,7 @@ uses
   Io.AudioStreams,
   Io.AudioInput,
   Io.AudioVolume,
+  Io.AudioEqualizer,
   Io.Lights,
   Debug.Output;
 
@@ -229,6 +243,19 @@ type
     IsGone: Boolean;
     { The ring's pages are DMA buffers (registered with attributes). }
     RingIsDma: Boolean;
+    { Guards Equalizers, Route and EqualizerChanged (the controls and the
+      driver against the mixer). }
+    EqualizerLock: TSpinLock;
+    { What each route's equalizer is set to. }
+    Equalizers: array[0..AudioRouteCount - 1] of TAbiAudioEqualizer;
+    Route: LongWord;
+    { The mixer is to load the route's equalizer (it, or the route,
+      changed); RouteChanged: start it afresh. }
+    EqualizerChanged: Boolean;
+    RouteChanged: Boolean;
+    HardwareId: QWord;
+    { The mixer's own: the equalizer that runs. }
+    Equalizer: TAudioEqualizerState;
   end;
 
 var
@@ -299,6 +326,29 @@ begin
   SignalEvent(MixerWake);
 end;
 
+{ Takes the route's equalizer into the one the mixer runs, if it or the
+  route changed. On the mixer's thread. }
+procedure FollowEqualizer(State: POutputState);
+var
+  PreviousLevel: TPriorityLevel;
+  Settings: TAbiAudioEqualizer;
+  Changed, Restart: Boolean;
+begin
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  Changed := State^.EqualizerChanged;
+  Restart := State^.RouteChanged;
+  if Changed then
+    Settings := State^.Equalizers[State^.Route];
+  State^.EqualizerChanged := False;
+  State^.RouteChanged := False;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+  if not Changed then
+    Exit;
+  LoadAudioEqualizer(State^.Equalizer, Settings);
+  if Restart then
+    ResetAudioEqualizer(State^.Equalizer);
+end;
+
 { Mixes every stream into period Index of the ring. Caller holds the
   streams lock. }
 procedure MixPeriod(Output: PAudioOutput; Index: QWord);
@@ -327,6 +377,8 @@ begin
     SignalEventWithBoost(Stream^.SpaceFreed, BoostSound);
     Stream := Stream^.Next;
   end;
+  FollowEqualizer(State);
+  RunAudioEqualizer(State^.Equalizer, State^.Mix, AudioPeriodFrames);
   Samples := PSmallInt(Output^.Periods[Index mod AudioPeriodCount]);
   { Hardware without a volume control: the master volume scales the
     sum, by the curve every output's volume follows (Io.AudioVolume). }
@@ -402,6 +454,8 @@ begin
       State^.Played := 0;
       State^.Mixed := 0;
       State^.SilentPeriods := 0;
+      { What the filters held from the last time is long past. }
+      ResetAudioEqualizer(State^.Equalizer);
       while State^.Mixed < MixAheadPeriods do
       begin
         MixPeriod(Output, State^.Mixed);
@@ -704,6 +758,35 @@ begin
   Request.Information := Int64(Done);
 end;
 
+{ ControlAudioGetEqualizer and ...Set: the record is the request's
+  buffer. }
+function ControlEqualizer(State: POutputState; var Request: TIoRequest): LongInt;
+var
+  Settings: PAbiAudioEqualizer;
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Request.Buffer = nil) or (Request.Length <> SizeOf(TAbiAudioEqualizer)) then
+    Exit(ErrorInvalidArgument);
+  Settings := PAbiAudioEqualizer(Request.Buffer);
+  if Settings^.Route >= AudioRouteCount then
+    Exit(ErrorInvalidArgument);
+  if Request.ControlCode = ControlAudioGetEqualizer then
+  begin
+    PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+    Settings^ := State^.Equalizers[Settings^.Route];
+    ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+    Exit(ErrorNone);
+  end;
+  if not AudioEqualizerSettingsValid(Settings^) then
+    Exit(ErrorInvalidArgument);
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  State^.Equalizers[Settings^.Route] := Settings^;
+  if Settings^.Route = State^.Route then
+    State^.EqualizerChanged := True;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+  Result := ErrorNone;
+end;
+
 function ControlAudioDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   Output: PAudioOutput;
@@ -784,6 +867,12 @@ begin
       Request.Information := State^.Number;
     ControlAudioGetKind:
       Request.Information := Output^.Routines.Kind;
+    ControlAudioGetEqualizer, ControlAudioSetEqualizer:
+      Result := ControlEqualizer(State, Request);
+    ControlAudioGetRoute:
+      Request.Information := State^.Route;
+    ControlAudioGetHardwareId:
+      Request.Information := Int64(State^.HardwareId);
     ControlAudioGetQueued:
       Request.Information := StreamQueuedBytes(Stream);
     ControlAudioGetPosition:
@@ -937,6 +1026,57 @@ begin
   Result := -1;
 end;
 
+{ Every route's equalizer off, the main route sounding. }
+procedure ResetEqualizers(State: POutputState);
+var
+  PreviousLevel: TPriorityLevel;
+  Route: LongWord;
+begin
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  for Route := 0 to AudioRouteCount - 1 do
+  begin
+    ZeroMemory(@State^.Equalizers[Route], SizeOf(TAbiAudioEqualizer));
+    State^.Equalizers[Route].Route := Route;
+    State^.Equalizers[Route].Preamp := LongWord(1) shl AudioEqualizerGainShift;
+  end;
+  State^.Route := AudioRouteMain;
+  State^.HardwareId := 0;
+  State^.EqualizerChanged := True;
+  State^.RouteChanged := True;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+end;
+
+procedure SetAudioOutputRoute(Output: PAudioOutput; Route: LongWord);
+var
+  State: POutputState;
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Output = nil) or (Route >= AudioRouteCount) then
+    Exit;
+  State := StateOf(Output);
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  if State^.Route <> Route then
+  begin
+    State^.Route := Route;
+    State^.EqualizerChanged := True;
+    State^.RouteChanged := True;
+  end;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+end;
+
+procedure SetAudioOutputHardwareId(Output: PAudioOutput; HardwareId: QWord);
+var
+  State: POutputState;
+  PreviousLevel: TPriorityLevel;
+begin
+  if Output = nil then
+    Exit;
+  State := StateOf(Output);
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  State^.HardwareId := HardwareId;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+end;
+
 { An output that went takes the new one's routines and ring (its
   streams lock held, so the mixer is not in it). False if memory is
   short (it stays gone). }
@@ -963,6 +1103,9 @@ begin
   State^.Played := 0;
   State^.Mixed := 0;
   State^.SilentPeriods := 0;
+  { Another device: its driver says its route and what it is; its
+    equalizers are given again by the settings service. }
+  ResetEqualizers(State);
   State^.IsGone := False;
 end;
 
@@ -1052,6 +1195,8 @@ begin
   Result^.Context := Context;
   InitializeMutex(State^.StreamsLock);
   InitializeSpinLock(State^.Lock);
+  InitializeSpinLock(State^.EqualizerLock);
+  ResetEqualizers(State);
   InitializeEvent(State^.PeriodDone, EventKindNotification, False);
   State^.MasterVolume := DefaultMasterVolume;
   State^.Number := OutputCount;

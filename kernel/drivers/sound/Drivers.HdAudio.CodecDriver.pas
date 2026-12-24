@@ -257,6 +257,12 @@ begin
     Exit;
   end;
   SetOutputsStream(Codec^.Access, Codec^.Outputs, Codec^.Bus^.StreamTag(Direction^.Stream));
+  { For the equalizer's defaults made for a machine: the codec and the
+    board (10EC0295h, F1110006h). }
+  with Codec^.Node^.SubFunction do
+    if HasCodecIdentity then
+      SetAudioOutputHardwareId(Direction^.Output, (QWord(VendorId) shl 48) or (QWord(DeviceId) shl 32) or
+        (QWord(SubsystemVendorId) shl 16) or SubsystemId);
   Result := True;
 end;
 
@@ -378,6 +384,28 @@ end;
 
 { What Linux's jack callbacks do, in its order: the microphone
   (auto-mic or the capture source), the headset mode, the automute. }
+{ Where the sound goes now, for the equalizer: headphones when they are
+  in, else the speakers, else the line out (the first output pin's
+  role on a codec without speakers). }
+function SoundingRoute(constref Outputs: TCodecOutputs): LongWord;
+var
+  Index: LongInt;
+  HasSpeaker: Boolean;
+begin
+  HasSpeaker := False;
+  for Index := 0 to Outputs.Count - 1 do
+    if Outputs.Items[Index].Role = OutputSpeaker then
+      HasSpeaker := True;
+  if Outputs.HeadphonePresent then
+    Result := AudioRouteHeadphones
+  else if HasSpeaker then
+    Result := AudioRouteSpeaker
+  else if (Outputs.Count > 0) and (Outputs.Items[0].Role = OutputHeadphone) then
+    Result := AudioRouteHeadphones
+  else
+    Result := AudioRouteLineOut;
+end;
+
 procedure FollowJacks(Codec: PCodecDriver);
 var
   Wanted: LongWord;
@@ -396,7 +424,10 @@ begin
     UpdateRealtekHeadset(Codec^.Access, Codec^.Headset, PinJackPresent(Codec, Codec^.Headset.HeadphonePin),
       Codec^.InputPin = Codec^.Headset.MicrophonePin);
   if Codec^.HasPlayback then
+  begin
     UpdateAutomute(Codec^.Access, Codec^.Outputs);
+    SetAudioOutputRoute(Codec^.Playback.Output, SoundingRoute(Codec^.Outputs));
+  end;
   ReleaseMutex(Codec^.Lock);
   PublishPins(Codec);
 end;

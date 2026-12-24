@@ -2393,6 +2393,44 @@ const
   { The number of the output the stream plays on now (N of /dev/audioN;
     for a stream of /dev/audio, the default it followed last). }
   ControlAudioGetOutputNumber = 118;
+  { (CallControlHandleWithData, in and out) The output's equalizer for
+    the route TAbiAudioEqualizer.Route names: what it holds now. }
+  ControlAudioGetEqualizer = 119;
+  { (CallControlHandleWithData, in) The output's equalizer for a route
+    (AudioRoute*), used while the output sounds there: a preamp, up to
+    AudioEqualizerMaximumBands biquads and a limiter, run by the mixer
+    on the sum of the streams before the output's volume. Without
+    AudioEqualizerEnabled the samples pass unchanged.
+    ErrorInvalidArgument for a band that is not stable or a gain out of
+    range. }
+  ControlAudioSetEqualizer = 120;
+  { Where the output sounds now (AudioRoute*): an HD Audio codec's
+    speakers, or its headphones while they are plugged in. }
+  ControlAudioGetRoute = 121;
+  { What the hardware is, for defaults made for a machine: for HD Audio
+    the codec's vendor and device id shl 32 or its subsystem id
+    (10EC0295h shl 32 or F1110006h); 0 when it says nothing. }
+  ControlAudioGetHardwareId = 122;
+
+  { Routes of an output: the one an output without several has; an HD
+    Audio codec's built-in speakers, headphone jack and line out. }
+  AudioRouteMain = 0;
+  AudioRouteSpeaker = 1;
+  AudioRouteHeadphones = 2;
+  AudioRouteLineOut = 3;
+  AudioRouteCount = 4;
+
+  { The equalizer's bands and fixed point (TAbiAudioEqualizer): each
+    band's coefficients are Q28 (1 shl 28 is 1.0) of the difference
+    equation y = B0 x + B1 x1 + B2 x2 - A1 y1 - A2 y2 (A0 divided out);
+    the preamp and the limiter's ceiling are Q24 amplitudes (1 shl 24 is
+    0 dB, the ceiling a fraction of full scale). }
+  AudioEqualizerMaximumBands = 10;
+  AudioEqualizerCoefficientShift = 28;
+  AudioEqualizerGainShift = 24;
+  { TAbiAudioEqualizer.Flags. }
+  AudioEqualizerEnabled = $01;
+  AudioEqualizerLimiter = $02;
 
   AudioOutputKindHdAudio = 1;
   AudioOutputKindAc97 = 2;
@@ -3270,6 +3308,32 @@ type
     Name: array[0..AbiNameCapacity - 1] of Char;
   end;
   PAbiDirectoryEntry = ^TAbiDirectoryEntry;
+
+  { One biquad of an output's equalizer (Q28, ControlAudioSetEqualizer). }
+  TAbiAudioEqualizerBand = record
+    B0: LongInt;
+    B1: LongInt;
+    B2: LongInt;
+    A1: LongInt;
+    A2: LongInt;
+  end;
+
+  { An output's equalizer for one of its routes. }
+  TAbiAudioEqualizer = record
+    { AudioRoute*. }
+    Route: LongWord;
+    { AudioEqualizer*. }
+    Flags: LongWord;
+    BandCount: LongWord;
+    { Q24 amplitude before the bands (at most 4.0, +12 dB). }
+    Preamp: LongWord;
+    { Q24 fraction of full scale the limiter holds the peaks under (at
+      most 1.0). }
+    LimiterCeiling: LongWord;
+    Reserved: LongWord;
+    Bands: array[0..AudioEqualizerMaximumBands - 1] of TAbiAudioEqualizerBand;
+  end;
+  PAbiAudioEqualizer = ^TAbiAudioEqualizer;
 
   TAbiProcessorDescription = record
     { "GenuineIntel", "AuthenticAMD", "ARM", "Broadcom", ... }
