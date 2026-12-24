@@ -395,6 +395,10 @@ begin
   BochsMatches[0] := PciDeviceMatch(BochsVendor, BochsDevice, nil);
   BochsMatches[1] := EndOfMatches;
   RegisterPciDriver(BochsDescription, 'bochs', @BochsMatches[0], DeviceServiceDisplays, @StartBochsDevice);
+  { docs/architecture/stop-and-start.md, "Not converted": displays have
+    no unregister or class hold yet (programs map their framebuffers,
+    the console draws on them). }
+  BochsDescription.StopRefusal := 'a display: the display layer cannot let go of one yet (no display hold)';
   BochsDescription.Flags := DriverFlagFirmwareConsole;
 end;
 

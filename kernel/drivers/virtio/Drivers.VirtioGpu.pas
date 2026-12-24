@@ -427,6 +427,10 @@ begin
   VirtioGpuMatches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeGpu, nil);
   VirtioGpuMatches[1] := EndOfMatches;
   RegisterPciDriver(VirtioGpuDescription, 'virtio-gpu', @VirtioGpuMatches[0], DeviceServiceDisplays, @StartVirtioGpu);
+  { docs/architecture/stop-and-start.md, "Not converted": displays have
+    no unregister or class hold yet (programs map their framebuffers,
+    the console draws on them). }
+  VirtioGpuDescription.StopRefusal := 'a display: the display layer cannot let go of one yet (no display hold)';
 end;
 
 end.
