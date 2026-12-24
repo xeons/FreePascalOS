@@ -20,7 +20,7 @@ every section in them.
 - **The index:** after adding, renaming or removing a heading, run
   `scripts/docs-index.py` to regenerate the index; `make docs-check`
   (part of `make test`) fails while it is stale. Keep each topic file
-  under about 1500 lines: split one that grows past that by subtopic.
+  under about 5000 lines: split one that grows past that by subtopic.
 - Section titles are cross-references, so a renamed heading means
   updating the places that quote it (`grep -rn '"Old title"'`).
 
