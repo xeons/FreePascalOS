@@ -1087,6 +1087,8 @@ mt7925/mcu.c (NIC capabilities through UNI CHIP_CONFIG, the BSS/STA
 records, keys, scans) and the connac3 TXD/RXD (mt76_connac3_mac.h). Its
 downloads use the connac2 patch and RAM formats already done.
 
+Qualcomm Atheros QCA9377/QCA6174 (ath10k): see [wireless-ath10k.md](wireless-ath10k.md).
+
 ### Realtek and MediaTek on real hardware
 
 The Realtek driver registers the RTL8852BE as wlan0 (the RTL8852AE

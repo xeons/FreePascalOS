@@ -106,6 +106,10 @@ function ResetChip(Device: PAtherosDevice): Integer;
 begin
   { ath10k_pci_cold_reset. }
   ColdReset(Device);
+  { The chip is kept awake (Linux's pci_ps wakes it before each access
+    once its 60 ms sleep timer has put it to sleep, as during the
+    reset's 40 ms): the wake request again after the reset. }
+  ForceWake(Device);
   Result := WaitForTargetInitialized(Device);
   if Result <> 0 then
   begin
