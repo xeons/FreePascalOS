@@ -1,0 +1,327 @@
+# The kernel programming interface (KPI): the kernel units a driver may
+# use (docs/architecture/driver-framework.md, "The kernel programming
+# interface"). Every kernel unit not listed here is internal to the
+# kernel. scripts/check-kpi.py (make kpi-check) fails a driver unit
+# (kernel/drivers/) that uses anything else.
+#
+#   [subject NAME]   KPI units, grouped as the design groups them
+#   Unit.Name        the unit's whole interface is in the KPI
+#   Unit.Name: A B   only the routines and variables A and B are (the
+#                    rest of the unit is the kernel's own); its types and
+#                    constants are free, as a C header's are. Nothing
+#                    after the colon: types and constants only.
+#   [library NAME]   driver units other driver groups may use: the
+#                    design's library modules (a group is a directory
+#                    under kernel/drivers/, the module it will become)
+#
+# A unit joins the KPI when a driver needs it and it has a shape worth
+# keeping; a driver that reaches for an internal gets a KPI routine or
+# uses an existing one instead (driver-framework-status.md, phase 4).
+
+[subject runtime]
+Runtime.Memory
+Runtime.Text
+Runtime.Atomic
+Io.TextBuffers
+
+[subject definitions]
+# Records and constants shared with programs and the boot loader.
+Abi.SystemCalls
+Abi.Graphics
+Boot.Information:
+BacklightLevels
+SerialLineSettings
+
+[subject memory]
+Memory.KernelHeap: AllocateKernelMemory AllocateZeroedKernelMemory FreeKernelMemory SetKernelMemoryOwner
+Memory.DeviceMapping: MapDeviceMemory UnmapDeviceMemory
+Memory.Layout: PhysicalToVirtual RoundUpToPage RoundDownToPage PagesForBytes
+Memory.PhysicalPages: AllocateZeroedPhysicalPage AllocateZeroedPhysicalPageBelow AllocateZeroedContiguousPhysicalPages FreePhysicalPage GetPhysicalMemoryStatistics
+
+[subject synchronization]
+Kernel.SpinLock: InitializeSpinLock AcquireSpinLock ReleaseSpinLock AcquireSpinLockAtLevel AcquireSpinLockAtCurrentLevel ReleaseSpinLockAtCurrentLevel TryAcquireSpinLockAtCurrentLevel
+Kernel.Mutex: InitializeMutex AcquireMutex TryAcquireMutex ReleaseMutex
+Kernel.Events: InitializeEvent SignalEvent SignalEventWithBoost ResetEvent EventIsSignaled WaitForEvent WaitForEventWithOptions AcquireEventLock ReleaseEventLock SignalEventLocked ResetEventLocked
+Kernel.PriorityLevel
+
+[subject threads, timers and deferred work]
+Kernel.Threads:
+Processes.Thread: CreateSystemThread
+Kernel.Scheduler: SleepMilliseconds SleepAlertable YieldExecution
+Kernel.Timers: InitializeTimer SetTimer CancelTimer
+Kernel.DeferredCalls: InitializeDeferredCall QueueDeferredCall CancelDeferredCall
+Kernel.Clock: ClockNanoseconds ClockTickCount UptimeMilliseconds MillisecondsToTicks
+Kernel.LedgerOwners: CurrentLedgerOwner EnterLedgerOwner LeaveLedgerOwner
+
+[subject processors]
+Kernel.Arch.Cpu: CpuRelax SaveAndDisableInterrupts RestoreInterrupts ExecuteCpuid ReadModelSpecificRegister WriteModelSpecificRegister DisableAsynchronousAborts EnableAsynchronousAborts
+Kernel.Processors: CurrentProcessorIndex
+Kernel.ProcessorPerformance: CurrentPowerProfile
+Kernel.PerformancePolicy:
+Kernel.PriorityBoosts:
+Power.EveryProcessor
+
+[subject interrupts]
+Kernel.Arch.TrapFrame
+Kernel.Interrupts:
+Io.InterruptRouting
+Io.PciMessageInterrupts
+Io.PciLineInterrupts
+
+[subject the device manager]
+Io.DeviceNodes
+Io.DeviceManager
+Io.DeviceMatching
+Io.DeviceComposites
+Io.DeviceEvents: PostDeviceEvent
+Io.SubFunctions
+Io.SubFunctionMatching
+Io.DeviceQueues
+Io.DeviceQueueRules
+Io.DriverRecords
+Io.ResourceLedger: LedgerTake LedgerTakeFor LedgerGive LedgerHandOver
+Io.Manager
+Io.Requester
+Io.PowerManagement
+Io.IdleWake: RequestIdleWake
+Io.EventLatency
+
+[subject the DMA service]
+Io.Dma
+Io.NodeDma
+Io.DmaRemapping: RequestDirectDma DmaRemappingIsActive DmaRemappingFlushIsLazy SetDmaRemappingFlushLazy MapDmaPages UnmapDmaPages SetDmaFaultHandler FenceDmaDevice UnfenceDmaDevice
+
+[subject the firmware service]
+Io.Firmware
+
+[subject the PCI bus]
+Io.Pci
+Io.PciBus
+Io.PciSizes
+Io.PciExpansionRom
+Io.PciHotplug
+
+[subject other buses]
+Hal.PortIo
+Hal.SerialPort: SerialConsoleLocation SerialPortInterrupt
+Io.UsbMatching
+Io.I2cBuses
+Io.GpioControllers
+Io.HidFunctions
+Io.PlatformDevices
+Io.PlatformConnections
+Io.PlatformProperties
+
+[subject ACPI]
+Io.AcpiNamespace
+Io.AcpiMatching
+Io.AcpiPlatformDrivers
+Io.AcpiPciDevices
+Io.AcpiDeviceNotify
+Io.AcpiEvents: RegisterNotifyHandler
+Io.AcpiCoreDrivers: AcpiDriverDevice SetAcpiCoreDriverHooks
+Io.AcpiEmbeddedController: ReadEmbeddedControllerAddress WriteEmbeddedControllerAddress
+Io.AcpiVideoKeys: AcpiVideoHandlesBrightnessKeys
+Firmware.Acpi
+Firmware.AcpiConnections
+Firmware.AcpiDeviceFunctions
+Firmware.AcpiDeviceWalk
+Firmware.AcpiFans
+Firmware.AcpiFanStates
+Firmware.AcpiLpat
+Firmware.AcpiProperties
+Firmware.AcpiResourceList
+Firmware.AmlInterpreter
+Firmware.AmlNamespace
+Firmware.AmlValues
+Firmware.LegacyIrqOverrides
+Firmware.DptfTables
+Firmware.WmiGuidBlocks
+
+[subject the device tree]
+DeviceTree.Blob
+DeviceTree.Addresses
+Firmware.DeviceTree
+Firmware.DeviceTreeInterrupts
+Firmware.DeviceTreeMachine
+Firmware.DeviceTreePci
+Firmware.DeviceTreeRp1
+Io.DeviceTreeBus
+Io.DeviceTreeDrivers
+Io.DeviceTreeMatching
+
+[subject system identity]
+Firmware.SystemIdentity
+Firmware.SmbiosStrings
+Firmware.ReportTables
+Firmware.TpmCommands
+
+[subject block devices and SCSI]
+Io.BlockDevice
+Io.DiskArrival
+Io.ScsiDevices
+Io.ScsiSense
+Io.MemoryCards
+Io.MmcCardRegisters
+
+[subject network adapters and wireless]
+Io.NetworkAdapters
+Wireless.Adapters
+Wireless.AdapterRemoval
+Wireless.Definitions
+Wireless.Devices
+Wireless.Elements
+Wireless.EventQueues
+Wireless.Frames
+Wireless.Regulatory
+Wireless.SimulatorHooks
+
+[subject Bluetooth]
+Bluetooth.Controller
+Bluetooth.Definitions
+Bluetooth.Packets
+Bluetooth.Thread
+
+[subject sound]
+Io.AudioOutput
+Io.AudioInput
+Io.AudioVolume
+
+[subject input]
+Io.InputDevice
+Io.InputEvents
+Io.InputClassHolds
+Io.ConsoleInput
+Io.PointerDevices
+Io.Gamepads
+Io.SparseKeymaps
+Io.PlatformKeys
+Drivers.KeyboardLayouts
+Drivers.KeyboardRepeat
+Drivers.KeyboardTranslation
+
+[subject graphics and displays]
+Graphics.BufferFences
+Graphics.BufferObjects
+Graphics.DeviceUnplug
+Graphics.Devices
+Graphics.DisplayAudio
+Graphics.DisplayEmulation
+Graphics.Eld
+Graphics.Fences
+Graphics.KmsObjects
+Graphics.KmsState
+Graphics.KmsVblank
+Graphics.MemoryManager
+Graphics.RangeAllocator
+Graphics.Scheduler
+Graphics.SchedulerQueues
+Graphics.Sharing
+Graphics.SyncObjects
+Graphics.Types
+Drivers.DisplayDevice
+Drivers.DisplayModes
+Drivers.Edid
+Drivers.EdidCta
+Drivers.HdmiInfoframes
+Drivers.FirmwareConsole
+Drivers.GraphicsOptions
+Io.GraphicsOpRegion
+Io.Backlight
+Debug.FramebufferConsole: ConsoleRedraw SetConsoleDisplayLost
+
+[subject cameras]
+Io.Cameras
+
+[subject platform classes]
+Io.PowerSupplies
+Io.PowerSupplyProperties
+Io.HardwareMonitors
+Io.HardwareMonitorChannels
+Io.Lights
+Io.LightColors
+Io.KeyboardBacklight
+Io.AmbientLight
+Io.RadioSwitches
+Io.TypecConnectors
+Io.TypecStates
+Io.UcsiProtocol
+Io.EntropySources
+Io.Watchdog
+Power.ThermalZones
+Power.Cooling
+
+[subject options, the log and device files]
+Kernel.Options: KernelOptionIsSet GetKernelOptionValue GetKernelOptionNumber
+Kernel.Panic:
+Kernel.Random: FillRandom RandomQWord
+Debug.Output: DebugBeginMessage DebugEndMessage DebugWrite DebugWriteCharacter DebugWriteDecimal DebugWriteSignedDecimal DebugWriteHex DebugWriteSize DebugWriteLine DebugWriteTag
+Io.BootLogFile
+Objects.Manager: ReferenceObject DereferenceObject
+
+[subject user-mode drivers]
+Relay.Index
+Relay.UsbDevices
+Relay.HidCollections
+
+[library usb-core]
+# The USB host stack the USB function drivers outside kernel/drivers/usb
+# use (Bluetooth, the Realtek card reader): the bus, descriptors,
+# interfaces and the xHCI transfers.
+Drivers.UsbBus
+Drivers.UsbDescriptors
+Drivers.UsbInterfaces
+Drivers.Xhci
+Drivers.XhciIsochronous
+Drivers.XhciIsochronousTracking
+
+[library hid-core]
+# The HID report descriptor parser and the report decoders the USB, I2C
+# and Bluetooth transports share.
+Drivers.HidReports
+Drivers.HidControlReports
+Drivers.UsbPointer
+
+[library gamepad-core]
+# What every game controller transport shares: the protocols and their
+# decoders, the hosts and their messages.
+Drivers.GamepadHosts
+Drivers.GamepadMessages
+Drivers.GamepadProtocols
+Drivers.PlayStationReports
+
+[library mmc-core]
+# The MMC/SD core and the Memory Stick core the card hosts drive.
+Drivers.Mmc.Block
+Drivers.Mmc.Commands
+Drivers.Mmc.Host
+Drivers.Mmc.Rescan
+Drivers.Mmc.SdCard
+Drivers.Memstick.Core
+Drivers.Memstick.Disk
+Drivers.Memstick.Host
+Drivers.Memstick.LegacyFormat
+Drivers.Memstick.Protocol
+
+[library ethernet-core]
+# What every network card driver shares: descriptor rings and frame
+# buffers, the adapter's registration and link.
+Drivers.NetworkBuffers
+Drivers.NetworkCards
+
+[library virtio-pci]
+# The virtio transport over PCI.
+Drivers.VirtioPci
+
+[library i8042]
+# The PS/2 controller and keyboard the laptop platform drivers filter.
+Drivers.Ps2Controller
+Drivers.Ps2Keyboard
+
+[library videocore-firmware]
+# The Raspberry Pi firmware's mailbox (clocks, power, the board).
+Drivers.VideoCoreMailbox
+
+[library bcm2712-dma]
+# The Raspberry Pi 5's DMA channels.
+Drivers.Bcm2712Dma
