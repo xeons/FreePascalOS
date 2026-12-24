@@ -73,6 +73,10 @@ uses
 function TransmitManagementFrame(Device: PAcDevice; Frame: PByte; Length: Integer): Boolean;
 { Encrypt: with the pairwise key, if one is installed. }
 function TransmitDataFrame(Device: PAcDevice; Frame: PByte; Length: Integer; Encrypt: Boolean): Boolean;
+{ ieee80211_send_nullfunc to the access point (a QoS null of TID 7 with
+  WMM), PM set for PowerSave, with a TX report; Sequence is the report's.
+  False when it could not be queued. }
+function TransmitNullFrame(Device: PAcDevice; PowerSave: Boolean; out Sequence: Byte): Boolean;
 
 implementation
 
@@ -82,7 +86,10 @@ uses
   Kernel.SpinLock,
   RealtekWirelessAc.Registers,
   RealtekWirelessAc.Descriptors,
-  RealtekWirelessAc.Pci;
+  RealtekWirelessAc.Pci,
+  RealtekWirelessAc.Link,
+  RealtekWirelessAc.Aggregation,
+  RealtekWirelessAc.TransmitReport;
 
 const
   SecurityHeaderBytes = 8;
@@ -92,6 +99,10 @@ const
   { ieee802_1d_to_ac, then rtw_tx_ac_to_hwq. }
   QueueOfTid: array[0..7] of Byte = (RtwTxQueueBe, RtwTxQueueBk, RtwTxQueueBk, RtwTxQueueBe, RtwTxQueueVi,
     RtwTxQueueVi, RtwTxQueueVo, RtwTxQueueVo);
+  { wiphy->rts_threshold: (u32)-1 unless set (mac80211 sets use_rts only
+    in the rate control rtw88 does not use). }
+  RtsThreshold: LongWord = $FFFFFFFF;
+  NullFrameBytes = 26;
 
 function HeaderLength(Frame: PByte): Integer;
 begin
@@ -185,10 +196,62 @@ begin
   ReleaseSpinLock(Device^.TransmitLock, Previous);
 end;
 
+{ rtw_tx_mgmt_pkt_info_update. }
+procedure ManagementInfo(Device: PAcDevice; Frame: PByte; var Info: TTransmitInfo);
+begin
+  FillChar(Info, SizeOf(Info), 0);
+  Info.MacId := Device^.MacId;
+  ManagementRate(Device, Info);
+  Info.DisableQueueSelectSequence := True;
+  Info.HardwareSequence := True;
+  Info.HardwareSequenceSelect := 0;
+  Info.Broadcast := (Frame[4] and 1) <> 0;
+end;
+
+{ rtw_tx_stats: unicast data, its bytes and count. }
+procedure CountTransmit(Device: PAcDevice; Frame: PByte; Length: Integer);
+begin
+  if (Frame[4] and 1) <> 0 then
+    Exit;
+  Inc(Device^.Traffic.TransmitUnicastBytes, Length);
+  Inc(Device^.Traffic.TransmitCount);
+end;
+
+function IsNullFrame(Frame: PByte): Boolean; inline;
+begin
+  { ieee80211_is_any_nullfunc: data subtypes 4 and 12. }
+  Result := ((Frame[0] and $0C) = $08) and ((Frame[0] and $70) = $40);
+end;
+
+{ A null or QoS null: management packet info (rtw_tx_pkt_info_update),
+  the voice queue with priority 7 unless a QoS null's TID says else. }
+function SendNull(Device: PAcDevice; Frame: PByte; Length: Integer; Report: Boolean; out Sequence: Byte): Boolean;
+var
+  Info: TTransmitInfo;
+  Tid: Byte;
+begin
+  ManagementInfo(Device, Frame, Info);
+  Tid := 7;
+  if (Frame[0] and $80) <> 0 then
+    Tid := Frame[24] and 7;
+  Info.QueueSelect := Tid;
+  Sequence := 0;
+  if Report then
+  begin
+    RequestTransmitReport(Device, Info);
+    Sequence := Info.SoftwareDefine;
+  end;
+  CountTransmit(Device, Frame, Length);
+  Result := SendFrame(Device, QueueOfTid[Tid], Info, Frame, Length);
+end;
+
 function TransmitManagementFrame(Device: PAcDevice; Frame: PByte; Length: Integer): Boolean;
 var
   Info: TTransmitInfo;
 begin
+  { rtw_ops_tx: dropped while not RTW_FLAG_RUNNING (IPS). }
+  if not Device^.Running then
+    Exit(True);
   FillChar(Info, SizeOf(Info), 0);
   Info.MacId := Device^.MacId;
   ManagementRate(Device, Info);
@@ -209,8 +272,13 @@ end;
 function TransmitDataFrame(Device: PAcDevice; Frame: PByte; Length: Integer; Encrypt: Boolean): Boolean;
 var
   Info: TTransmitInfo;
-  Tid: Byte;
+  Tid, Sequence: Byte;
 begin
+  if not Device^.Running then
+    Exit(True);
+  Inc(Device^.Traffic.ScanStepFrames);
+  if IsNullFrame(Frame) then
+    Exit(SendNull(Device, Frame, Length, False, Sequence));
   FillChar(Info, SizeOf(Info), 0);
   Info.MacId := Device^.MacId;
   Info.Sequence := (Frame[22] or (Word(Frame[23]) shl 8)) shr 4;
@@ -238,11 +306,50 @@ begin
       Tid := Frame[24] and 7;
   end;
   Info.QueueSelect := Tid;
-  Inc(Device^.TransmitCount);
+  if Device^.StationAdded and not Info.Broadcast then
+  begin
+    { IEEE80211_TX_CTL_AMPDU, or rtw_txq_check_agg. }
+    if ((Frame[0] and $80) <> 0) and NoteAggregation(Device, Tid, Frame, Length, HeaderLength(Frame),
+      QueueOfTid[Tid] = RtwTxQueueVo, Info) then
+      QueueWork(CurrentLink, WorkBlockAck);
+    Info.Rts := LongWord(Length) > RtsThreshold;
+  end;
+  CountTransmit(Device, Frame, Length);
   if Encrypt and Device^.PairwiseKeyInstalled then
     Result := SendProtected(Device, QueueOfTid[Tid], Info, Frame, Length)
   else
     Result := SendFrame(Device, QueueOfTid[Tid], Info, Frame, Length);
+end;
+
+function TransmitNullFrame(Device: PAcDevice; PowerSave: Boolean; out Sequence: Byte): Boolean;
+var
+  Frame: array[0..NullFrameBytes - 1] of Byte;
+  Index, Length: Integer;
+begin
+  Sequence := 0;
+  if not Device^.Running or not Device^.Associated then
+    Exit(False);
+  FillChar(Frame, SizeOf(Frame), 0);
+  { IEEE80211_FTYPE_DATA | STYPE_NULLFUNC | FCTL_TODS (QOS_NULLFUNC with
+    WMM, its QoS control 7). }
+  Frame[0] := $48;
+  Frame[1] := $01;
+  Length := 24;
+  if Device^.Aggregation.PeerQos then
+  begin
+    Frame[0] := $C8;
+    Frame[24] := 7;
+    Length := 26;
+  end;
+  if PowerSave then
+    Frame[1] := Frame[1] or $10;
+  for Index := 0 to 5 do
+  begin
+    Frame[4 + Index] := Device^.Bssid[Index];
+    Frame[10 + Index] := Device^.Address[Index];
+    Frame[16 + Index] := Device^.Bssid[Index];
+  end;
+  Result := SendNull(Device, @Frame[0], Length, True, Sequence);
 end;
 
 end.

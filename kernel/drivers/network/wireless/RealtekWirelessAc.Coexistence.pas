@@ -51,15 +51,12 @@
 {
   Wi-Fi and Bluetooth sharing the RTL8821C's antenna (rtw88's coex.c with
   the 8821C's hooks from rtw8821c.c): the power on setting, the hardware
-  configuration (PTA, the priority masks, the antenna path, the
-  coexistence table and TDMA), the score board shared with the
-  Bluetooth side, and the notifications for scans, band switches,
-  connects and the media status, which run rtw_coex_run_coex.
-
-  The Bluetooth side's status comes from its BT info reports, which this
-  driver does not parse; it stays COEX_BTSTATUS_NCON_IDLE, as rtw88 has it
-  until the first report, so only the actions for that state (5 GHz, BT
-  off, not connected, link or scan, BT idle) are taken.
+  configuration, rtw_coex_run_coex (the Wi-Fi link information, then the
+  action for the Wi-Fi and Bluetooth state: RealtekWirelessAc.
+  CoexistenceActions and CoexistenceProfiles), the notifications for
+  scans, band switches, connects, the media status, LPS and IPS, the
+  delayed works rtw88 queues, and the watchdog's part. The Bluetooth
+  side's reports are RealtekWirelessAc.CoexistenceBluetooth's.
 }
 unit RealtekWirelessAc.Coexistence;
 
@@ -71,20 +68,6 @@ uses
   RealtekWirelessAc.Device;
 
 const
-  CoexScanFinish = 0;
-  CoexScanStart = 1;
-  CoexScanStart2g = 2;
-  CoexScanStart5g = 3;
-
-  CoexAssociateFinish = 0;
-  CoexAssociateStart = 1;
-  CoexAssociate5gFinish = 2;
-  CoexAssociate5gStart = 3;
-
-  CoexMediaDisconnect = 0;
-  CoexMediaConnect = 1;
-  CoexMediaConnect5g = 2;
-
   CoexSwitchBandTo24g = 1;
   CoexSwitchBandTo5g = 2;
   CoexSwitchBandTo24gNotForScan = 3;
@@ -95,72 +78,134 @@ procedure CoexPowerOnSetting(Device: PAcDevice);
 procedure CoexInitHardwareConfig(Device: PAcDevice; WifiOnly: Boolean);
 { rtw_coex_power_off_setting. }
 procedure CoexPowerOffSetting(Device: PAcDevice);
+{ rtw_coex_run_coex. }
+procedure CoexRun(Device: PAcDevice; Reason: Byte);
+{ rtw_coex_update_wl_ch_info. }
+procedure UpdateChannelInfo(Device: PAcDevice; Kind: Byte);
 procedure CoexScanNotify(Device: PAcDevice; Kind: Byte);
 procedure CoexSwitchBandNotify(Device: PAcDevice; Kind: Byte);
 procedure CoexConnectNotify(Device: PAcDevice; Kind: Byte);
 procedure CoexMediaStatusNotify(Device: PAcDevice; Kind: Byte);
-{ The watchdog's part (every 2 s): the busy traffic flag
-  (rtw_coex_wl_status_change_notify when it changes),
-  rtw_coex_wl_status_check, and the delayed works rtw88 queues
-  (wl_connecting 2 s, defreeze 5 s, wl_remain 12 s). }
-procedure CoexWatchdog(Device: PAcDevice; Busy: Boolean);
+procedure CoexLpsNotify(Device: PAcDevice; Kind: Byte);
+procedure CoexIpsNotify(Device: PAcDevice; Kind: Byte);
+{ rtw_coex_wl_status_change_notify (the busy traffic flag changed). }
+procedure CoexStatusChangeNotify(Device: PAcDevice);
+{ rtw_coex_wl_status_check. }
+procedure CoexStatusCheck(Device: PAcDevice);
+{ The delayed works that are due (the worker, every pass). }
+procedure CoexRunWorks(Device: PAcDevice);
+{ rtw_core_stop's cancel_delayed_work_sync of each. }
+procedure CoexCancelWorks(Device: PAcDevice);
 
 implementation
 
 uses
+  IntelWireless.Bytes,
   Kernel.Clock,
   RealtekWirelessAc.Registers,
+  RealtekWirelessAc.Descriptors,
   RealtekWirelessAc.Commands,
-  RealtekWirelessAc.CoexistenceHardware;
+  RealtekWirelessAc.BluetoothInfo,
+  RealtekWirelessAc.CoexistenceHardware,
+  RealtekWirelessAc.CoexistenceTdma,
+  RealtekWirelessAc.CoexistenceBluetooth,
+  RealtekWirelessAc.CoexistenceActions,
+  RealtekWirelessAc.CoexistenceProfiles;
 
 const
-  { wl_rssi_step_8821c and rssi_tolerance. }
+  { wl_rssi_step_8821c. }
   WifiRssiSteps: array[0..3] of Byte = (101, 45, 101, 40);
-  RssiTolerance = 2;
   { bt_afh_span_bw20 and bt_afh_span_bw40. }
   AfhSpan20 = $24;
   AfhSpan40 = $36;
-  WatchdogSeconds = 1000000000;
+  SecondNanoseconds = 1000000000;
 
-var
-  { The delayed works, as clock times (0: not queued). One adapter. }
-  ConnectingDue, DefreezeDue, RemainDue: QWord;
-
-{ rtw_coex_next_rssi_state. }
-function NextRssiState(Previous, Rssi, Threshold: Byte): Byte;
+function Due(Seconds: LongWord): QWord;
 begin
-  if (Previous = CoexRssiStateLow) or (Previous = CoexRssiStateStayLow) then
-  begin
-    if Rssi >= Threshold + RssiTolerance then
-      Result := CoexRssiStateHigh
-    else
-      Result := CoexRssiStateStayLow;
-  end
-  else if Rssi < Threshold then
-    Result := CoexRssiStateLow
-  else
-    Result := CoexRssiStateStayHigh;
+  Result := ClockNanoseconds + QWord(Seconds) * SecondNanoseconds;
 end;
 
-{ rtw_coex_update_wl_link_info (the noisy detection is for CCK lock
-  workarounds the 8821C's actions here do not use). }
+{ dm_info->cck_ok_cnt + cck_err_cnt: the 8821C's false alarm statistics
+  (rtw8821c_false_alarm_statistics) fill neither, so rtw88 sees 0. }
+function CckCounts(Device: PAcDevice): LongWord;
+begin
+  if Device = nil then
+    Exit(0);
+  Result := 0;
+end;
+
+{ rtw_coex_wl_noisy_detect. }
+procedure NoisyDetect(Device: PAcDevice);
+var
+  CckCount: LongWord;
+begin
+  CckCount := CckCounts(Device);
+  with Device^.Coex do
+  begin
+    if Device^.CoexWifiBusy then
+      Exit;
+    if CckCount > 250 then
+    begin
+      if WifiCounters[CoexCntWlNoisy2] < 5 then
+        Inc(WifiCounters[CoexCntWlNoisy2]);
+      if WifiCounters[CoexCntWlNoisy2] = 5 then
+      begin
+        WifiCounters[CoexCntWlNoisy0] := 0;
+        WifiCounters[CoexCntWlNoisy1] := 0;
+      end;
+    end
+    else if CckCount < 100 then
+    begin
+      if WifiCounters[CoexCntWlNoisy0] < 5 then
+        Inc(WifiCounters[CoexCntWlNoisy0]);
+      if WifiCounters[CoexCntWlNoisy0] = 5 then
+      begin
+        WifiCounters[CoexCntWlNoisy1] := 0;
+        WifiCounters[CoexCntWlNoisy2] := 0;
+      end;
+    end
+    else
+    begin
+      if WifiCounters[CoexCntWlNoisy1] < 5 then
+        Inc(WifiCounters[CoexCntWlNoisy1]);
+      if WifiCounters[CoexCntWlNoisy1] = 5 then
+      begin
+        WifiCounters[CoexCntWlNoisy0] := 0;
+        WifiCounters[CoexCntWlNoisy2] := 0;
+      end;
+    end;
+    if WifiCounters[CoexCntWlNoisy2] = 5 then
+      NoisyLevel := 2
+    else if WifiCounters[CoexCntWlNoisy1] = 5 then
+      NoisyLevel := 1
+    else
+      NoisyLevel := 0;
+  end;
+end;
+
+{ rtw_coex_update_wl_link_info. }
 procedure UpdateLinkInfo(Device: PAcDevice; Reason: Byte);
 var
   Index: Integer;
 begin
-  Device^.CoexWifiConnected := Device^.Associated;
+  Device^.CoexWifiConnected := Device^.StationAdded;
   { wl_gl_busy: on at once, off after the 12 s wl_remain work. }
   if Device^.CoexBusyTraffic <> Device^.CoexWifiBusy then
   begin
     if Device^.CoexBusyTraffic then
       Device^.CoexWifiBusy := True
-    else if RemainDue = 0 then
-      RemainDue := ClockNanoseconds + 12 * QWord(WatchdogSeconds);
+    else if Device^.Coex.WifiRemainDue = 0 then
+      Device^.Coex.WifiRemainDue := Due(12);
   end;
+  if Device^.Traffic.TransmitThroughput > Device^.Traffic.ReceiveThroughput then
+    Device^.Coex.ThroughputDirection := CoexWlTputTx
+  else
+    Device^.Coex.ThroughputDirection := CoexWlTputRx;
   Device^.CoexLinkScan := Device^.Scanning or (Reason = CoexRsn2gconstart) or (Reason = CoexRsn2gscanstart) or
     (Reason = CoexRsn2gswitchband);
+  NoisyDetect(Device);
   for Index := 0 to 3 do
-    Device^.CoexRssiState[Index] := NextRssiState(Device^.CoexRssiState[Index], Device^.MinimumRssi,
+    Device^.CoexRssiState[Index] := NextCoexRssiState(Device^.CoexRssiState[Index], Device^.MinimumRssi,
       WifiRssiSteps[Index]);
   WriteScoreBoard(Device, CoexScbdScan, Device^.CoexLinkScan or Device^.CoexHighPriorityTask1 or
     Device^.CoexHighPriorityTask2 or Device^.CoexWifiBusy);
@@ -174,62 +219,6 @@ begin
   end;
 end;
 
-procedure TableAndTdma(Device: PAcDevice; SharedTable, SharedTdmaCase, SeparateTable, SeparateTdmaCase: Byte);
-begin
-  if Device^.Efuse.SharedAntenna then
-  begin
-    SetTable(Device, False, SharedTable);
-    SetTdma(Device, False, SharedTdmaCase);
-  end
-  else
-  begin
-    SetTable(Device, False, SeparateTable);
-    SetTdma(Device, False, SeparateTdmaCase);
-  end;
-end;
-
-{ rtw_coex_action_bt_idle with ant_switch_with_bt unset. }
-procedure ActionBluetoothIdle(Device: PAcDevice);
-var
-  Busy: Boolean;
-  Tdma: Byte;
-begin
-  SetNormalRfParameters(Device);
-  SetAntennaPath(Device, False, CoexSetAnt2g);
-  Busy := Device^.CoexWifiBusy;
-  if Device^.Efuse.SharedAntenna then
-  begin
-    if not Busy then
-    begin
-      SetTable(Device, False, 10);
-      SetTdma(Device, False, 3);
-    end
-    else if Device^.CoexBluetoothStatus = CoexBtstatusNconIdle then
-    begin
-      if Device^.CoexLowPriorityReceive + Device^.CoexLowPriorityTransmit > 250 then
-        Tdma := 17
-      else
-        Tdma := 7;
-      SetTable(Device, False, 11);
-      SetTdma(Device, False, Tdma);
-    end
-    else
-    begin
-      SetTable(Device, False, 12);
-      SetTdma(Device, False, 7);
-    end;
-  end
-  else
-  begin
-    SetTable(Device, False, 112);
-    if Busy then
-      SetTdma(Device, False, 103)
-    else
-      SetTdma(Device, False, 104);
-  end;
-end;
-
-{ rtw_coex_run_coex, as far as the Bluetooth status stays NCON_IDLE. }
 procedure CoexRun(Device: PAcDevice; Reason: Byte);
 begin
   if not Device^.Running then
@@ -237,38 +226,49 @@ begin
   Device^.CoexReason := Reason;
   UpdateLinkInfo(Device, Reason);
   MonitorBluetoothEnable(Device);
-  if Device^.CoexStopped then
+  if Device^.CoexStopped or Device^.Coex.UnderIps then
     Exit;
-  if Device^.CoexFreeze and (Reason = CoexRsnBtinfo) then
+  if Device^.CoexFreeze and (Reason = CoexRsnBtinfo) and not Device^.Coex.Bluetooth.SetupLink then
     Exit;
+  Inc(Device^.Coex.WifiCounters[CoexCntWlCoexrun]);
+  Device^.Coex.Freerun := False;
   if Device^.CoexUnder5g then
   begin
-    { rtw_coex_action_wl_under5g. }
     Device^.CoexMode := CoexWlink5g;
-    SetAntennaPath(Device, True, CoexSetAnt5g);
-    SetNormalRfParameters(Device);
-    WriteScoreBoard(Device, CoexScbdFix2m, False);
-    TableAndTdma(Device, 0, 0, 100, 100);
+    ActionWifiUnder5g(Device);
   end
   else
   begin
     Device^.CoexMode := CoexWlink2g1port;
-    if not Device^.CoexBluetoothDisabled and Device^.CoexWifiConnected then
-      ActionBluetoothIdle(Device)
-    else
+    if Device^.CoexBluetoothDisabled then
     begin
-      { rtw_coex_action_wl_only, _wl_not_connected and _wl_linkscan
-        (without A2DP). }
-      SetAntennaPath(Device, False, CoexSetAnt2g);
-      SetNormalRfParameters(Device);
-      if Device^.CoexBluetoothDisabled and Device^.CoexWifiConnected then
-        TableAndTdma(Device, 2, 0, 100, 100)
-      else if not Device^.CoexBluetoothDisabled and Device^.CoexLinkScan then
-        TableAndTdma(Device, 9, 7, 112, 107)
+      { rf4ce_en is false. }
+      if not Device^.CoexWifiConnected then
+        ActionWifiNotConnected(Device)
       else
-        TableAndTdma(Device, 1, 0, 100, 100);
-    end;
+        ActionWifiOnly(Device);
+    end
+    else if Device^.Coex.UnderLps and not Device^.Coex.ForceLpsControl then
+      ActionWifiNativeLps(Device)
+    else if Device^.Coex.Bluetooth.GameHidExist and Device^.CoexWifiConnected then
+      ActionBluetoothGameHid(Device)
+    else if Device^.Coex.Bluetooth.WhckTest then
+      ActionBluetoothWhqlTest(Device)
+    else if Device^.Coex.Bluetooth.SetupLink then
+      ActionBluetoothRelink(Device)
+    else if Device^.Coex.Bluetooth.InquiryPage then
+      ActionBluetoothInquiry(Device)
+    else if ((Device^.CoexBluetoothStatus = CoexBtstatusNconIdle) or
+      (Device^.CoexBluetoothStatus = CoexBtstatusConIdle)) and Device^.CoexWifiConnected then
+      ActionBluetoothIdle(Device)
+    else if Device^.CoexLinkScan and not Device^.Coex.Freerun then
+      ActionWifiLinkScan(Device)
+    else if Device^.CoexWifiConnected then
+      ActionWifiConnected(Device)
+    else
+      ActionWifiNotConnected(Device);
   end;
+  { wl_mimo_ps_support is false; rtw8821c's coex_set_gnt_fix is empty. }
   LimitTransmit(Device);
 end;
 
@@ -346,15 +346,15 @@ begin
   for Index := 0 to 3 do
     Device^.CoexRssiState[Index] := CoexRssiStateLow;
   Device^.CoexMode := CoexWlinkMax;
-  ConnectingDue := 0;
-  DefreezeDue := 0;
-  RemainDue := 0;
-  Device^.CoexBusyTraffic := False;
+  FillChar(Device^.Coex, SizeOf(Device^.Coex), 0);
+  for Index := 0 to CoexRssiStep - 1 do
+    Device^.Coex.Bluetooth.RssiState[Index] := CoexRssiStateLow;
+  Device^.Coex.ReceiveRate := DescRate55m;
+  Device^.Coex.RtsReceiveRate := DescRate55m;
 
   Device^.CoexKtVersion := Read8(Device, $F1) shr 4;
   MonitorBluetoothEnable(Device);
-  { rtw_coex_wl_slot_extend(false). }
-  SendBluetoothWifiControl(Device, CoexH2c69WlLeakap, [Para1H2c69Dis5ms, 0, 0, 0, 0]);
+  SetSlotExtend(Device, Device^.CoexSlotExtend);
   Set8(Device, RegBcnCtrl, BitEnBcnFunction);
   SetRfeType(Device);
   SetInitial(Device);
@@ -410,6 +410,7 @@ begin
   end
   else
   begin
+    Device^.Coex.WifiCounters[CoexCntWlScanap] := 30;
     Device^.CoexHighPriorityTask2 := False;
     CoexRun(Device, CoexRsnScanfinish);
   end;
@@ -447,11 +448,12 @@ begin
       begin
         Device^.CoexHighPriorityTask1 := True;
         Device^.CoexWifiConnecting := True;
-        ConnectingDue := ClockNanoseconds + 2 * QWord(WatchdogSeconds);
+        Device^.Coex.WifiCounters[CoexCntWlConnpkt] := 2;
+        Device^.Coex.ConnectingDue := Due(2);
         SetAntennaPath(Device, True, CoexSetAnt2g);
         CoexRun(Device, CoexRsn2gconstart);
         Device^.CoexFreeze := True;
-        DefreezeDue := ClockNanoseconds + 5 * QWord(WatchdogSeconds);
+        Device^.Coex.DefreezeDue := Due(5);
       end;
   else
     Device^.CoexHighPriorityTask1 := False;
@@ -487,37 +489,64 @@ begin
   UpdateChannelInfo(Device, Kind);
 end;
 
-procedure CoexWatchdog(Device: PAcDevice; Busy: Boolean);
-var
-  Now: QWord;
-  Value: LongWord;
-  Changed: Boolean;
+procedure CoexLpsNotify(Device: PAcDevice; Kind: Byte);
 begin
-  Now := ClockNanoseconds;
-  Changed := Busy <> Device^.CoexBusyTraffic;
-  Device^.CoexBusyTraffic := Busy;
-  if Changed then
-    CoexRun(Device, CoexRsnWlstatus);
-  if (ConnectingDue <> 0) and (Now >= ConnectingDue) then
+  if Device^.CoexStopped then
+    Exit;
+  if Kind = CoexLpsEnable then
   begin
-    ConnectingDue := 0;
-    Device^.CoexWifiConnecting := False;
-    CoexRun(Device, CoexRsnWlstatus);
-  end;
-  if (DefreezeDue <> 0) and (Now >= DefreezeDue) then
+    Device^.Coex.UnderLps := True;
+    if Device^.Coex.ForceLpsControl then
+      { For PS-TDMA. }
+      WriteScoreBoard(Device, CoexScbdActive, True)
+    else
+    begin
+      { For native power save. }
+      WriteScoreBoard(Device, CoexScbdActive, False);
+      WriteScoreBoard(Device, CoexScbdWlbusy, False);
+      CoexRun(Device, CoexRsnLps);
+    end;
+  end
+  else if Kind = CoexLpsDisable then
   begin
-    DefreezeDue := 0;
-    Device^.CoexFreeze := False;
-    Device^.CoexHighPriorityTask1 := False;
-    CoexRun(Device, CoexRsnWlstatus);
+    Device^.Coex.UnderLps := False;
+    WriteScoreBoard(Device, CoexScbdActive, True);
+    if not Device^.Coex.ForceLpsControl and not Device^.CoexBluetoothDisabled then
+      QueryBluetoothInfo(Device);
+    CoexRun(Device, CoexRsnLps);
   end;
-  if (RemainDue <> 0) and (Now >= RemainDue) then
+end;
+
+procedure CoexIpsNotify(Device: PAcDevice; Kind: Byte);
+begin
+  if Device^.CoexStopped then
+    Exit;
+  if Kind = CoexIpsEnter then
   begin
-    RemainDue := 0;
-    Device^.CoexWifiBusy := Device^.CoexBusyTraffic;
-    CoexRun(Device, CoexRsnWlstatus);
+    Device^.Coex.UnderIps := True;
+    WriteScoreBoard(Device, CoexScbdAll, False);
+    SetAntennaPath(Device, True, CoexSetAntWoff);
+    ActionCoexAllOff(Device);
+  end
+  else if Kind = CoexIpsLeave then
+  begin
+    WriteScoreBoard(Device, CoexScbdActive or CoexScbdOnoff, True);
+    { The hardware set-up again, Wi-Fi only excluded. }
+    CoexInitHardwareConfig(Device, False);
+    Device^.Coex.UnderIps := False;
   end;
-  { rtw_coex_wl_status_check: rtw_coex_monitor_bt_ctr. }
+end;
+
+procedure CoexStatusChangeNotify(Device: PAcDevice);
+begin
+  CoexRun(Device, CoexRsnWlstatus);
+end;
+
+{ rtw_coex_monitor_bt_ctr. }
+procedure MonitorBluetoothCounters(Device: PAcDevice);
+var
+  Value: LongWord;
+begin
   Value := Read32(Device, RegBtActStatistics);
   Device^.CoexHighPriorityTransmit := Value and $FFFF;
   Device^.CoexHighPriorityReceive := Value shr 16;
@@ -525,6 +554,91 @@ begin
   Device^.CoexLowPriorityTransmit := Value and $FFFF;
   Device^.CoexLowPriorityReceive := Value shr 16;
   Write8(Device, RegBtCoexEnhIntrCtrl, BitRGrantallWlmask or BitStatisBtEn);
+  Device^.Coex.Bluetooth.CounterOk := not (Device^.Coex.UnderLps or Device^.Coex.UnderIps or
+    ((Device^.CoexHighPriorityReceive > 60000) and (Device^.CoexHighPriorityTransmit = 60000) and
+    (Device^.CoexLowPriorityReceive > 60000) and (Device^.CoexLowPriorityTransmit = 60000)));
+end;
+
+procedure CoexStatusCheck(Device: PAcDevice);
+begin
+  if (Device^.Coex.UnderLps and not Device^.Coex.ForceLpsControl) or Device^.Coex.UnderIps then
+    Exit;
+  MonitorBluetoothCounters(Device);
+end;
+
+{ True (and the work dequeued) when Work is due. }
+function Take(var Work: QWord; Now: QWord): Boolean;
+begin
+  Result := (Work <> 0) and (Now >= Work);
+  if Result then
+    Work := 0;
+end;
+
+procedure CoexRunWorks(Device: PAcDevice);
+var
+  Now: QWord;
+begin
+  if not Device^.Running then
+    Exit;
+  Now := ClockNanoseconds;
+  with Device^.Coex do
+  begin
+    { rtw_coex_bt_relink_work. }
+    if Take(RelinkDue, Now) then
+    begin
+      Bluetooth.SetupLink := False;
+      CoexRun(Device, CoexRsnWlstatus);
+    end;
+    { rtw_coex_bt_reenable_work. }
+    if Take(ReenableDue, Now) then
+      Bluetooth.Reenable := False;
+    { rtw_coex_defreeze_work. }
+    if Take(DefreezeDue, Now) then
+    begin
+      Device^.CoexFreeze := False;
+      Device^.CoexHighPriorityTask1 := False;
+      CoexRun(Device, CoexRsnWlstatus);
+    end;
+    { rtw_coex_wl_remain_work. }
+    if Take(WifiRemainDue, Now) then
+    begin
+      Device^.CoexWifiBusy := Device^.CoexBusyTraffic;
+      CoexRun(Device, CoexRsnWlstatus);
+    end;
+    { rtw_coex_bt_remain_work. }
+    if Take(BluetoothRemainDue, Now) then
+    begin
+      Bluetooth.InquiryRemain := Bluetooth.InquiryPage;
+      CoexRun(Device, CoexRsnBtstatus);
+    end;
+    { rtw_coex_wl_connecting_work. }
+    if Take(ConnectingDue, Now) then
+    begin
+      Device^.CoexWifiConnecting := False;
+      CoexRun(Device, CoexRsnWlstatus);
+    end;
+    { rtw_coex_bt_multi_link_remain_work. }
+    if Take(MultiLinkRemainDue, Now) then
+      Bluetooth.MultiLinkRemain := False;
+    { rtw_coex_wl_ccklock_work. }
+    if Take(CckLockDue, Now) then
+      CckLock := False;
+  end;
+end;
+
+procedure CoexCancelWorks(Device: PAcDevice);
+begin
+  with Device^.Coex do
+  begin
+    RelinkDue := 0;
+    ReenableDue := 0;
+    DefreezeDue := 0;
+    WifiRemainDue := 0;
+    BluetoothRemainDue := 0;
+    ConnectingDue := 0;
+    MultiLinkRemainDue := 0;
+    CckLockDue := 0;
+  end;
 end;
 
 end.

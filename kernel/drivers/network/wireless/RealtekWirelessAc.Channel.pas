@@ -72,6 +72,8 @@ function ChannelWidthOf(Megahertz: LongWord): Byte;
 function WidthMegahertz(Width: Byte): LongWord;
 { rtw_set_channel: False if the channel is not one of the chip's. }
 function TuneChannel(Device: PAcDevice; Frequency, CenterFrequency, WidthMhz: LongWord): Boolean;
+{ The centre frequency of the channel tuned to (0 before the first). }
+function CenterFrequencyOf(Device: PAcDevice): LongWord;
 { rtw_chip_prepare_tx (from mgd_prepare_tx, after
   rtw_coex_connect_notify(COEX_ASSOCIATE_START)). }
 procedure PrepareTransmit(Device: PAcDevice);
@@ -140,6 +142,18 @@ begin
   if not Device^.Scanning then
     Device^.NeedCalibration := True;
   Result := True;
+end;
+
+function CenterFrequencyOf(Device: PAcDevice): LongWord;
+begin
+  if Device^.CenterChannel > 14 then
+    Result := 5000 + LongWord(Device^.CenterChannel) * 5
+  else if Device^.CenterChannel = 14 then
+    Result := 2484
+  else if Device^.CenterChannel <> 0 then
+    Result := 2407 + LongWord(Device^.CenterChannel) * 5
+  else
+    Result := 0;
 end;
 
 procedure PrepareTransmit(Device: PAcDevice);

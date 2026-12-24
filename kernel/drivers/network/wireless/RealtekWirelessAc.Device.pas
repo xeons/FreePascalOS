@@ -70,6 +70,7 @@ uses
   Io.Dma,
   Io.PciMessageInterrupts,
   RealtekWirelessAc.Registers,
+  RealtekWirelessAc.DeviceState,
   RealtekWirelessAc.EfuseMap,
   RealtekWirelessAc.PowerLimits,
   RealtekWirelessAc.RateSelection;
@@ -189,6 +190,10 @@ type
     C2hHandler: TAcC2hHandler;
     FrameHandler: TAcFrameHandler;
     TransmitReadyHandler: TAcTransmitReadyHandler;
+    { After each pass over the receive ring (under ServiceLock), and to
+      wake the worker (from the deferred call). }
+    ReceiveDoneHandler: TAcTransmitReadyHandler;
+    WakeWorkerHandler: TAcTransmitReadyHandler;
 
     { rtw_set_trx_fifo_info (in pages of 128 bytes). }
     TransmitFifoPages: Word;
@@ -249,7 +254,9 @@ type
     { hal->cch_by_bw and hal->tx_pwr_tbl[path A]. }
     CenterByBandwidth: array[0..2] of Byte;
     PowerIndexTable: array[0..PowerRateCount - 1] of Byte;
-    Regulatory: Byte;
+    { rtw_regd_get by band: rtwdev->regd.regulatory's txpwr_regd_2g and
+      txpwr_regd_5g. }
+    Regulatory: array[0..1] of Byte;
     TransmitPowerLevel: Byte;
     IqkDone: Boolean;
     IqkCounter: Integer;
@@ -286,15 +293,12 @@ type
       the next connection's frames (mgd_prepare_tx). }
     NeedCalibration: Boolean;
     { Transmitting (RealtekWirelessAc.Transmit): the pairwise key (the
-      CCMP header is the driver's, IEEE80211_KEY_FLAG_GENERATE_IV) and
-      the frames counted for the watchdog's busy traffic. }
+      CCMP header is the driver's, IEEE80211_KEY_FLAG_GENERATE_IV). }
     TransmitLock: TSpinLock;
     TransmitBuffer: PByte;
     PairwiseKeyInstalled: Boolean;
     PairwiseKeyIndex: Byte;
     TransmitPacketNumber: QWord;
-    TransmitCount: LongWord;
-    ReceiveCount: LongWord;
     LastSignal: LongInt;
     LastReceiveRate: LongWord;
     { The software scan (RealtekWirelessAc.Scan). }
@@ -342,6 +346,17 @@ type
     CoexHighPriorityTransmit, CoexHighPriorityReceive: Word;
     CoexLowPriorityTransmit, CoexLowPriorityReceive: Word;
     CoexChannelInfo: array[0..2] of Byte;
+
+    { RealtekWirelessAc.DeviceState: power save, the rest of the
+      coexistence state, the C2H queue, TX reports, aggregation, the
+      traffic counters, recovery. }
+    PowerSave: TAcPowerSave;
+    Coex: TAcCoexState;
+    C2hQueue: TAcC2hQueue;
+    Reports: TAcTransmitReports;
+    Aggregation: TAcAggregation;
+    Traffic: TAcTraffic;
+    Recovery: TAcRecovery;
 
     { The driver's state above the hardware (Drivers.RealtekWirelessAc). }
     Owner: Pointer;

@@ -119,7 +119,10 @@ uses
   Io.PciMessageInterrupts,
   Io.NodeDma,
   RealtekWirelessAc.Registers,
-  RealtekWirelessAc.PciLink;
+  RealtekWirelessAc.FirmwareFile,
+  RealtekWirelessAc.PciLink,
+  RealtekWirelessAc.PowerSave,
+  RealtekWirelessAc.Recovery;
 
 const
   PollMilliseconds = 20;
@@ -349,7 +352,13 @@ begin
     if Ring^.WritePointer >= Ring^.Entries then
       Ring^.WritePointer := 0;
     if Kick then
+    begin
+      { rtw_pci_tx_kick_off_queue: out of deep PS first, unless the
+        firmware wakes for TX itself. }
+      if (Device^.FirmwareFeatures and FeatureTransmitWake) = 0 then
+        LeaveDeepForTransmit(Device);
       Write16(Device, Ring^.IndexRegister, Ring^.WritePointer and TrxBdIdxMask);
+    end;
     if AvailableDescriptors(Ring^.WritePointer, Ring^.ReadPointer, Ring^.Entries) < 2 then
       Ring^.Stopped := True;
   end;
@@ -560,9 +569,14 @@ begin
   begin
     { rtw_fw_c2h_cmd_isr. }
     if Read8(Device, RegMcuTstCfg) = ValFwTrigger then
-      SayLine(Device, 'the firmware asked for recovery (rtw_fw_recovery is not translated)')
+      NoteFirmwareTrigger(Device)
     else
-      SayLine(Device, 'unhandled firmware c2h interrupt');
+    begin
+      { Logged by the worker. }
+      AtomicOr(Device^.Recovery.Unhandled, 1);
+      if Assigned(Device^.WakeWorkerHandler) then
+        Device^.WakeWorkerHandler(Device);
+    end;
   end;
   if Device^.Running then
     EnableInterrupts(Device);

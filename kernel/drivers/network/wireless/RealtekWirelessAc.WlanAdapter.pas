@@ -54,12 +54,11 @@
   rtw_init_vht_cap for one stream), the driver routines in the order
   mac80211 calls rtw88's ops - the software scan, joining (the channel,
   the BSSID, the EDCA defaults, mgd_prepare_tx), the association
-  (rtw_sta_add, BSS_CHANGED_ASSOC, the WMM parameters), frames out,
-  CCMP keys in the security CAM - and the receive side: frames with the
-  FCS stripped, decrypted ones flagged (the CCMP header and MIC stay, as
-  rtw88 reports only RX_FLAG_DECRYPTED), the signal from the PHY status,
-  the access point's RSSI average. A worker thread steps the scan and
-  runs rtw88's 2 s watchdog.
+  (rtw_sta_add, BSS_CHANGED_ASSOC with the reserved pages, the WMM
+  parameters), frames out, CCMP keys in the security CAM, power save
+  (LPS when allowed, IPS while idle: IEEE80211_CONF_IDLE) - with
+  rtw_leave_lps_deep first as each op does. The receive side is
+  RealtekWirelessAc.ReceivePath's, the worker RealtekWirelessAc.Worker's.
 }
 unit RealtekWirelessAc.WlanAdapter;
 
@@ -80,13 +79,10 @@ implementation
 uses
   Abi.SystemCalls,
   IntelWireless.Bytes,
-  Runtime.Atomic,
   Kernel.PriorityLevel,
   Memory.KernelHeap,
   Kernel.SpinLock,
   Kernel.Events,
-  Kernel.Mutex,
-  Kernel.Clock,
   Processes.Thread,
   Wireless.Definitions,
   Wireless.Adapters,
@@ -95,109 +91,36 @@ uses
   RealtekWirelessAc.Registers,
   RealtekWirelessAc.Descriptors,
   RealtekWirelessAc.RateSelection,
-  RealtekWirelessAc.Phy,
-  RealtekWirelessAc.InitialGain,
-  RealtekWirelessAc.PowerTracking,
   RealtekWirelessAc.Station,
   RealtekWirelessAc.Coexistence,
   RealtekWirelessAc.Channel,
   RealtekWirelessAc.Transmit,
   RealtekWirelessAc.Scan,
-  RealtekWirelessAc.Capabilities;
+  RealtekWirelessAc.Capabilities,
+  RealtekWirelessAc.PowerSave,
+  RealtekWirelessAc.ReservedPages,
+  RealtekWirelessAc.Aggregation,
+  RealtekWirelessAc.C2hEvents,
+  RealtekWirelessAc.Link,
+  RealtekWirelessAc.ReceivePath,
+  RealtekWirelessAc.Worker;
 
 const
-  { The 8821C's c2h_ra_report_size. }
-  RaReportBytes = 7;
-  WorkScan = $01;
-  WatchdogNanoseconds = 2000 * 1000000;
   WorkerPriority = 12;
   WorkerStackBytes = 64 * 1024;
-  FcsBytes = 4;
-  { rtw_watch_dog_work's busy traffic threshold. }
-  BusyFrames = 100;
-
-type
-  PAcLink = ^TAcLink;
-  TAcLink = record
-    Device: PAcDevice;
-    Wireless: PWirelessDevice;
-    WorkEvent: TEvent;
-    WorkPending: PtrUInt;
-  end;
-
-var
-  { The adapter for the receive and transmit callbacks (one RTL8821CE). }
-  CurrentLink: PAcLink;
-
-{ --- Receiving ---------------------------------------------------------------- }
-
-function SameAddress(A, B: PByte): Boolean;
-begin
-  Result := (A[0] = B[0]) and (A[1] = B[1]) and (A[2] = B[2]) and (A[3] = B[3]) and (A[4] = B[4]) and (A[5] = B[5]);
-end;
-
-{ get_hdr_bssid. }
-function FrameBssid(Frame: PByte): PByte;
-begin
-  case Frame[1] and 3 of
-    0: Result := Frame + 16;
-    1: Result := Frame + 4;
-    2: Result := Frame + 10;
-  else
-    Result := nil;
-  end;
-end;
-
-procedure ReceiveFrame(Device: PAcDevice; StatusPointer: Pointer; Frame: PByte; Length: Integer);
-var
-  Status: PReceiveStatus;
-  Info: TWirelessReceiveInfo;
-  Bssid: PByte;
-begin
-  if (CurrentLink = nil) or (CurrentLink^.Wireless = nil) then
-    Exit;
-  Status := StatusPointer;
-  { mac80211 drops RX_FLAG_FAILED_FCS_CRC frames. }
-  if Status^.CrcError or (Length < 10 + FcsBytes) then
-    Exit;
-  Dec(Length, FcsBytes);
-  FillChar(Info, SizeOf(Info), 0);
-  Info.Frequency := Device^.Frequency;
-  if Status^.HasSignal then
-    Info.SignalDbm := Status^.SignalPower
-  else
-    Info.SignalDbm := Device^.LastSignal;
-  Info.Rate := DescriptorRateBitrate(Status^.Rate, Status^.Bandwidth, False);
-  if Status^.Decrypted then
-  begin
-    Info.Flags := ReceiveDecrypted or ReceiveSecurityHeaderPresent or ReceiveMicPresent;
-    Info.MicBytes := 8;
-  end
-  else if Status^.IcvError then
-    Info.Flags := ReceiveDecryptFailed;
-  { rtw_rx_addr_match: the access point's frames to us and its beacons
-    feed its RSSI average. }
-  if not Status^.IcvError and Status^.PhyStatus and ((Frame[0] and $0C) <> $04) and Device^.StationAdded then
-  begin
-    Bssid := FrameBssid(Frame);
-    if (Bssid <> nil) and SameAddress(Bssid, @Device^.Bssid[0]) and
-      (SameAddress(Frame + 4, @Device^.Address[0]) or (Frame[0] = $80)) then
-    begin
-      AddStationRssi(Device, Status^.Rssi);
-      Device^.LastSignal := Info.SignalDbm;
-      if Info.Rate <> 0 then
-        Device^.LastReceiveRate := Info.Rate;
-    end;
-  end;
-  if (Frame[0] and $0C) = $08 then
-    Inc(Device^.ReceiveCount);
-  WirelessFrameReceived(CurrentLink^.Wireless, Frame, Length, Info);
-end;
 
 procedure TransmitSpaceFreed(Device: PAcDevice);
 begin
   if (CurrentLink <> nil) and (CurrentLink^.Wireless <> nil) then
     WirelessTransmitReady(CurrentLink^.Wireless);
+end;
+
+{ ieee80211_recalc_idle: IEEE80211_CONF_IDLE when nothing is going on
+  (rtw_ops_config enters IPS unless scanning). }
+procedure RecalculateIdle(Device: PAcDevice);
+begin
+  if not Device^.PowerSave.Joined and not Device^.Scanning then
+    EnterInactive(Device);
 end;
 
 { --- Frames out, keys ---------------------------------------------------- }
@@ -225,6 +148,7 @@ begin
   { CCMP only (rtw_ops_set_key: GCMP and CCMP-256 are EOPNOTSUPP). }
   if (Key.Cipher <> WirelessCipherCcmp128) or (Key.KeyIndex > 3) then
     Exit(False);
+  LeaveDeep(Device);
   Result := WriteKey(Device, Key.Kind = 1, Key.KeyIndex, Key.Address, @Key.Key[0]);
   if Result and (Key.Kind = 1) then
   begin
@@ -245,27 +169,31 @@ begin
   Previous := AcquireSpinLock(Device^.TransmitLock);
   Device^.PairwiseKeyInstalled := False;
   ReleaseSpinLock(Device^.TransmitLock, Previous);
-  ClearKeys(Device);
+  LeaveDeep(Device);
+  if Device^.PoweredOn then
+    ClearKeys(Device)
+  else
+    Device^.SecurityCamUsed := 0;
 end;
 
 { --- Scans, joins ------------------------------------------------------------ }
-
-procedure QueueWork(Link: PAcLink; Work: PtrUInt);
-begin
-  AtomicOr(Link^.WorkPending, Work);
-  SignalEvent(Link^.WorkEvent);
-end;
 
 function StartScanRoutine(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
 var
   Link: PAcLink;
 begin
   Link := PAcLink(Context);
-  if Link^.Device^.Scanning then
+  if Link^.Device^.Scanning or Link^.Device^.Recovery.Restarting then
+    Exit(False);
+  LeaveDeep(Link^.Device);
+  { Out of IDLE for the scan. }
+  if not LeaveInactive(Link^.Device) then
     Exit(False);
   Result := StartScan(Link^.Device, Request);
   if Result then
-    QueueWork(Link, WorkScan);
+    QueueWork(Link, WorkScan)
+  else
+    RecalculateIdle(Link^.Device);
 end;
 
 procedure StopScanRoutine(Context: Pointer);
@@ -277,6 +205,7 @@ begin
     Exit;
   FinishScan(Link^.Device);
   WirelessScanFinished(Link^.Wireless, True);
+  RecalculateIdle(Link^.Device);
 end;
 
 procedure SetEdca(Device: PAcDevice; Elements: PByte; Length: Integer; Capability: Word; SupportedRates: LongWord);
@@ -296,11 +225,24 @@ var
 begin
   Link := PAcLink(Context);
   Device := Link^.Device;
+  if Device^.Recovery.Restarting then
+    Exit(False);
   if Device^.Scanning then
     StopScanRoutine(Context);
+  Device^.PowerSave.Joined := True;
+  LeaveDeep(Device);
+  if not LeaveInactive(Device) then
+  begin
+    Device^.PowerSave.Joined := False;
+    Exit(False);
+  end;
   if not TuneChannel(Device, Join.Frequency, Join.OperatingCenter, Join.OperatingWidth) then
     if not TuneChannel(Device, Join.Frequency, Join.Frequency, 20) then
+    begin
+      Device^.PowerSave.Joined := False;
+      RecalculateIdle(Device);
       Exit(False);
+    end;
   Device^.BasicRates := Join.BasicRates;
   SetBssid(Device, Join.Bssid);
   SetEdca(Device, nil, 0, Join.Capability, Join.SupportedRates);
@@ -316,15 +258,29 @@ var
   Device: PAcDevice;
 begin
   Device := PAcLink(Context)^.Device;
+  LeaveDeep(Device);
   if Device^.Associated then
   begin
-    SetAssociated(Device, False, 0);
-    RemoveStation(Device);
+    { BSS_CHANGED_ASSOC off: rtw_leave_lps. }
+    LeaveLeisure(Device);
     Device^.Associated := False;
+    RecalculateLeisure(Device);
+    EndAggregationSessions(Device);
+    if Device^.PoweredOn then
+    begin
+      SetAssociated(Device, False, 0);
+      CoexMediaStatusNotify(Device, CoexMediaDisconnect);
+    end;
+    RemoveStation(Device);
   end;
   RemoveKeys(Context);
-  SetBssid(Device, NoAddress);
+  if Device^.PoweredOn then
+    SetBssid(Device, NoAddress);
   Device^.BasicRates := 0;
+  Device^.PowerSave.Authorized := False;
+  Device^.Traffic.BeaconInterval := 0;
+  Device^.PowerSave.Joined := False;
+  RecalculateIdle(Device);
 end;
 
 function Associated(Context: Pointer; const Association: TWirelessAssociation): Boolean;
@@ -334,6 +290,7 @@ var
   Width40: Boolean;
 begin
   Device := PAcLink(Context)^.Device;
+  LeaveDeep(Device);
   if (ChannelWidthOf(Association.ChannelWidth) <> Device^.Bandwidth) or
     (Association.Frequency <> Device^.Frequency) then
     TuneChannel(Device, Association.Frequency, Association.CenterFrequency, Association.ChannelWidth);
@@ -345,10 +302,20 @@ begin
     Peer.HasHt := False;
   if not Association.UseHt or not Association.UseVht then
     Peer.HasVht := False;
+  Device^.Aggregation.PeerQos := Association.UseQos;
+  Device^.Aggregation.ManagementProtection := Association.UseManagementProtection;
+  { BSS_CHANGED_BEACON_INT: coex_stat->wl_beacon_interval; the beacon
+    loss check's bss_conf.beacon_int. }
+  Device^.Coex.BeaconInterval := Association.BeaconInterval;
+  Device^.Traffic.BeaconInterval := Association.BeaconInterval;
+  Device^.Traffic.BeaconLoss := False;
   { rtw_sta_add (AUTH to ASSOC), then BSS_CHANGED_ASSOC. }
   AddStation(Device, Peer, Association.SupportedRates, Device^.Bandwidth);
   Device^.Associated := True;
   CoexConnectNotify(Device, CoexAssociateFinish);
+  DownloadStationReservedPages(Device);
+  { rtw_fw_default_port leaves LPS first. }
+  LeaveLeisure(Device);
   SetAssociated(Device, True, Association.AssociationId);
   CoexMediaStatusNotify(Device, CoexMediaConnect);
   if Association.UseQos then
@@ -356,6 +323,8 @@ begin
       Association.SupportedRates)
   else
     SetEdca(Device, nil, 0, Association.Capability, Association.SupportedRates);
+  { BSS_CHANGED_PS. }
+  RecalculateLeisure(Device);
   Say(Device, 'associated, AID ');
   DebugWriteDecimal(Association.AssociationId);
   DebugWrite(', channel ');
@@ -373,16 +342,37 @@ begin
 end;
 
 procedure PortAuthorized(Context: Pointer; Authorized: Boolean);
+var
+  Device: PAcDevice;
 begin
+  Device := PAcLink(Context)^.Device;
+  { ieee80211_powersave_allowed needs the port authorized. }
+  Device^.PowerSave.Authorized := Authorized;
+  RecalculateLeisure(Device);
 end;
 
 function SetRadio(Context: Pointer; Enabled: Boolean): Boolean;
+var
+  Device: PAcDevice;
 begin
+  Device := PAcLink(Context)^.Device;
+  { rtw_ops_stop: rtw_core_stop; the next scan or join starts it. }
+  if not Enabled and not Device^.PowerSave.Joined and not Device^.Scanning then
+  begin
+    LeaveDeep(Device);
+    ForceInactive(Device);
+  end;
   Result := Enabled;
 end;
 
 procedure SetPowerSave(Context: Pointer; Enabled: Boolean);
+var
+  Device: PAcDevice;
 begin
+  Device := PAcLink(Context)^.Device;
+  { ifmgd->powersave. }
+  Device^.PowerSave.Wanted := Enabled;
+  RecalculateLeisure(Device);
 end;
 
 procedure GetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
@@ -402,81 +392,6 @@ begin
   Info.ReceiveRate := Device^.LastReceiveRate;
 end;
 
-{ rtw_fw_c2h_cmd_handle's C2H_RA_RPT (rtw_fw_ra_report_handle and
-  rtw_fw_ra_report_iter); the receive deferred call runs it, so it only
-  stores. The other C2H commands are not used (see the notes). }
-procedure HandleC2h(Device: PAcDevice; Id: Byte; Payload: PByte; Length: Integer);
-begin
-  if (Id <> C2hRaRpt) or (Length < RaReportBytes) then
-    Exit;
-  Device^.TransmitRate := Payload[0] and RtwC2hRaRptRate;
-  if not Device^.StationAdded or (Payload[1] <> Device^.MacId) then
-    Exit;
-  Device^.ReportedRate := Payload[0] and RtwC2hRaRptRate;
-  Device^.ReportedShortGi := (Payload[0] and RtwC2hRaRptSgi) <> 0;
-  { offsetofend(rtw_c2h_ra_rpt, bw) is 7. }
-  if Length >= 7 then
-    Device^.ReportedBandwidth := Payload[6]
-  else
-    Device^.ReportedBandwidth := Device^.StationBandwidth;
-  Device^.RateReported := True;
-end;
-
-{ --- The worker -------------------------------------------------------------- }
-
-{ rtw_watch_dog_work. }
-procedure Watchdog(Device: PAcDevice);
-var
-  Busy: Boolean;
-begin
-  Busy := (Device^.TransmitCount > BusyFrames) or (Device^.ReceiveCount > BusyFrames);
-  Device^.TransmitCount := 0;
-  Device^.ReceiveCount := 0;
-  CoexWatchdog(Device, Busy);
-  if Device^.Scanning then
-    Exit;
-  { rtw_phy_dynamic_mechanism: the statistics, DIG, CCK PD, RA, power tracking. }
-  TrackStation(Device);
-  TrackPhy(Device, Device^.Associated);
-  TrackCckPd(Device, Device^.Associated);
-  TrackStationRates(Device);
-  TrackPower(Device);
-  Inc(Device^.WatchdogCount);
-end;
-
-procedure RunWorker(Context: Pointer);
-var
-  Link: PAcLink;
-  Device: PAcDevice;
-  LastWatchdog: QWord;
-  Wait: LongWord;
-begin
-  Link := PAcLink(Context);
-  Device := Link^.Device;
-  LastWatchdog := ClockNanoseconds;
-  Wait := 20;
-  repeat
-    WaitForEventWithOptions(Link^.WorkEvent, Wait, False);
-    AtomicExchange(Link^.WorkPending, 0);
-    Wait := 20;
-    AcquireMutex(WirelessLock);
-    { WorkScan only wakes the worker for the first channel. }
-    if Device^.Scanning and (StepScan(Device, Wait) = ScanEnded) then
-    begin
-      WirelessScanFinished(Link^.Wireless, False);
-      Wait := 20;
-    end;
-    if Wait = 0 then
-      Wait := 1;
-    if ClockNanoseconds - LastWatchdog >= WatchdogNanoseconds then
-    begin
-      LastWatchdog := ClockNanoseconds;
-      Watchdog(Device);
-    end;
-    ReleaseMutex(WirelessLock);
-  until False;
-end;
-
 { --- Registering ------------------------------------------------------------- }
 
 function RegisterAcAdapter(Device: PAcDevice; Description: PChar): Boolean;
@@ -494,19 +409,27 @@ begin
   if Link = nil then
     Exit;
   Device^.TransmitBuffer := AllocateKernelMemory(TransmitSlotBytes);
-  if Device^.TransmitBuffer = nil then
+  if (Device^.TransmitBuffer = nil) or not SetupAggregation(Device) then
   begin
+    if Device^.TransmitBuffer <> nil then
+      FreeKernelMemory(Device^.TransmitBuffer);
+    Device^.TransmitBuffer := nil;
     FreeKernelMemory(Link);
     Exit;
   end;
   Link^.Device := Device;
   Device^.LastSignal := -90;
+  { cfg80211's default power save (the layer's WirelessOptionPowerSave). }
+  Device^.PowerSave.Wanted := True;
   InitializeSpinLock(Device^.TransmitLock);
+  InitializeSpinLock(Device^.C2hQueue.Lock);
+  InitializeSpinLock(Device^.Reports.Lock);
   InitializeEvent(Link^.WorkEvent, EventKindSynchronization, False);
   CurrentLink := Link;
   Device^.FrameHandler := @ReceiveFrame;
-  Device^.C2hHandler := @HandleC2h;
+  Device^.C2hHandler := @ReceiveC2h;
   Device^.TransmitReadyHandler := @TransmitSpaceFreed;
+  Device^.WakeWorkerHandler := @WakeWorkerForC2h;
   FillChar(Routines, SizeOf(Routines), 0);
   Routines.StartScan := @StartScanRoutine;
   Routines.StopScan := @StopScanRoutine;
