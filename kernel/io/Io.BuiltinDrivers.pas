@@ -94,6 +94,7 @@ uses
   Drivers.Rtl8125,
   Drivers.IntelWireless,
   Drivers.RealtekWireless,
+  Drivers.RealtekWirelessAc,
   Drivers.MediatekWireless,
   Drivers.IntelLpssI2c,
   Drivers.I801Smbus,
@@ -158,6 +159,7 @@ begin
   RegisterRtl8125Driver;
   RegisterIntelWirelessDriver;
   RegisterRealtekWirelessDriver;
+  RegisterRealtekWirelessAcDriver;
   RegisterMediatekWirelessDriver;
   RegisterIntelLpssI2cDriver;
   RegisterI801SmbusDriver;
