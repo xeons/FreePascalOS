@@ -1,0 +1,264 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The MT7925's (connac3) address map as mt7925/pci.c __mt7925_reg_addr
+  lays it out: low addresses, the fixed windows (with the source's
+  inclusive end), the L1 remap window and the L2 window.
+}
+unit WirelessTest.Atheros;
+
+{ The ath10k driver's pure parts against Linux's values: the copy
+  engine tables ath10k_pci_init_config writes, the firmware and board
+  files (linux-firmware's, when present), the board name and SMBIOS
+  variant, the regulatory domain, WMI TLV commands, the WMM defaults,
+  the channel modes, and the receive header lengths. }
+
+{$mode objfpc}{$H+}
+
+interface
+
+procedure TestAtheros(const Folder: string);
+
+implementation
+
+uses
+  SysUtils,
+  Classes,
+  TestChecks,
+  Wireless.Definitions,
+  AtherosWireless.CopyEngine,
+  AtherosWireless.FirmwareFile,
+  AtherosWireless.Regulatory,
+  AtherosWireless.WmiConstants,
+  AtherosWireless.WmiCommands,
+  AtherosWireless.WmiPeerCommands,
+  AtherosWireless.Capabilities,
+  AtherosWireless.ReceiveDescriptors;
+
+function LoadFile(const Path: string; out Data: TBytes): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Data := nil;
+  Result := FileExists(Path);
+  if not Result then
+    Exit;
+  Stream := TFileStream.Create(Path, fmOpenRead);
+  try
+    SetLength(Data, Stream.Size);
+    if Stream.Size > 0 then
+      Stream.ReadBuffer(Data[0], Stream.Size);
+  finally
+    Stream.Free;
+  end;
+end;
+
+procedure TestCopyEngineTables;
+var
+  Data: array[0..ServiceMapBytes - 1] of Byte;
+  Uplink, Downlink: Byte;
+begin
+  { pci_target_ce_config_wlan's first seven, CE 5 as
+    ath10k_pci_override_ce_config makes it (out, 2048 bytes). }
+  BuildTargetPipeConfiguration(@Data[0]);
+  CheckBytes(@Data[0], TargetPipeConfigurationBytes,
+    '000000000200000020000000000100000000000000000000' +
+    '010000000100000020000000000800000000000000000000' +
+    '020000000100000040000000000800000000000000000000' +
+    '030000000200000020000000000800000000000000000000' +
+    '040000000200000000010000000100000000000000000000' +
+    '050000000200000020000000000800000000000000000000' +
+    '060000000300000020000000001000000000000000000000', 'ath10k target CE configuration');
+  BuildServiceMap(@Data[0]);
+  CheckBytes(@Data[0], 12 * 4, '040100000200000003000000040100000100000002000000' +
+    '020100000200000003000000020100000100000002000000', 'ath10k service map (voice, background)');
+  CheckBytes(@Data[15 * 12], 24, '000300000100000001000000000000000000000000000000',
+    'ath10k service map: HTT in on pipe 1 (override), then the end');
+  Check(MapServiceToPipe($0100, Uplink, Downlink) and (Uplink = 3) and (Downlink = 2), 'ath10k WMI control: pipes 3/2');
+  Check(MapServiceToPipe($0300, Uplink, Downlink) and (Uplink = 4) and (Downlink = 1), 'ath10k HTT data: pipes 4/1');
+  Check(MapServiceToPipe($0001, Uplink, Downlink) and (Uplink = 0) and (Downlink = 1), 'ath10k HTC control: pipes 0/1');
+end;
+
+procedure TestFirmware(const Folder, Path, Version: string; Feature: Integer; ExpectMfp: Boolean);
+var
+  Data: TBytes;
+  Firmware: TAtherosFirmwareFile;
+begin
+  if not LoadFile(Folder + '/ath10k/' + Path, Data) then
+  begin
+    WriteLn('skip ath10k ', Path, ' (not in ', Folder, ')');
+    Exit;
+  end;
+  Check(ParseAtherosFirmware(@Data[0], Length(Data), Firmware) = FirmwareOk, 'ath10k ' + Path + ' parses');
+  Check(StrPas(@Firmware.Version[0]) = Version, 'ath10k ' + Path + ' version ' + Version);
+  { No HTT op version (hw2.1's firmware-5): ath10k_core_init_firmware_features
+    takes TLV for a TLV WMI. }
+  Check((Firmware.WmiOpVersion = WmiOpVersionTlv) and (Firmware.HttOpVersion in [HttOpVersionUnset, HttOpVersionTlv]),
+    'ath10k ' + Path + ' is TLV (wmi op 4, htt op 3 or unset)');
+  Check((Firmware.Image <> nil) and (Firmware.ImageLength > 400000) and (Firmware.Otp <> nil) and
+    (Firmware.OtpLength > 20000), 'ath10k ' + Path + ' has its image and OTP');
+  Check(HasFeature(Firmware, Feature), 'ath10k ' + Path + ' feature ' + IntToStr(Feature));
+  Check(HasFeature(Firmware, FeatureManagementFrameProtection) = ExpectMfp, 'ath10k ' + Path + ' MFP (WPA3) ' +
+    BoolToStr(ExpectMfp, True));
+end;
+
+procedure TestBoardFiles(const Folder: string);
+var
+  Data: TBytes;
+  Identity: TAtherosBoardIdentity;
+  Name: array[0..BoardNameCapacity - 1] of Char;
+  Board: PByte;
+  BoardLength: LongWord;
+begin
+  FillChar(Identity, SizeOf(Identity), 0);
+  Identity.Vendor := $168C;
+  Identity.Device := $0042;
+  Identity.SubsystemVendor := $168C;
+  Identity.SubsystemDevice := $334F;
+  BuildAtherosBoardName(Identity, False, @Name[0], SizeOf(Name));
+  Check(StrPas(@Name[0]) = 'bus=pci,vendor=168c,device=0042,subsystem-vendor=168c,subsystem-device=334f',
+    'ath10k board name from PCI ids');
+  Identity.Variant := 'TEST';
+  BuildAtherosBoardName(Identity, True, @Name[0], SizeOf(Name));
+  Check(StrPas(@Name[0]) = 'bus=pci,vendor=168c,device=0042,subsystem-vendor=168c,subsystem-device=334f,variant=TEST',
+    'ath10k board name with the variant');
+  Identity.BmiIdsValid := True;
+  Identity.BmiChipId := 0;
+  Identity.BmiBoardId := 7;
+  Identity.Variant[0] := #0;
+  BuildAtherosBoardName(Identity, False, @Name[0], SizeOf(Name));
+  Check(StrPas(@Name[0]) = 'bus=pci,bmi-chip-id=0,bmi-board-id=7', 'ath10k board name from the OTP ids');
+  if not LoadFile(Folder + '/ath10k/QCA9377/hw1.0/board-2.bin', Data) then
+  begin
+    WriteLn('skip ath10k board-2.bin (not in ', Folder, ')');
+    Exit;
+  end;
+  Check(FindAtherosBoardData(@Data[0], Length(Data),
+    'bus=pci,vendor=168c,device=0042,subsystem-vendor=168c,subsystem-device=334f', Board, BoardLength) = FirmwareOk,
+    'ath10k QCA9377 board-2.bin has 168c:334f');
+  Check(BoardLength = 8124, 'ath10k QCA9377 board data 8124 bytes');
+  Check(FindAtherosBoardData(@Data[0], Length(Data), 'bus=pci,vendor=168c,device=0042,subsystem-vendor=ffff,' +
+    'subsystem-device=ffff', Board, BoardLength) <> FirmwareOk, 'ath10k QCA9377 board-2.bin: unknown board refused');
+end;
+
+procedure TestSmbiosVariant;
+const
+  { A type 0 structure, ath10k's type 0xF8 (length 9, enabled at 8,
+    "BDF_TEST"), the end. }
+  Table: array[0..37] of Byte = ($00, $04, $00, $00, $00, $00,
+    $F8, $09, $01, $00, $00, $00, $00, $00, $01, Ord('B'), Ord('D'), Ord('F'), Ord('_'), Ord('T'), Ord('E'),
+    Ord('S'), Ord('T'), $00, $00,
+    $7F, $04, $02, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00);
+var
+  Variant: array[0..BoardVariantCapacity - 1] of Char;
+begin
+  Check(FindAtherosBoardVariant(@Table[0], 31, @Variant[0], SizeOf(Variant)) and (StrPas(@Variant[0]) = 'TEST'),
+    'ath10k SMBIOS 0xF8 variant TEST');
+end;
+
+procedure TestRegulatory;
+var
+  Regulatory: TAtherosRegulatory;
+begin
+  Check(InitializeAtherosRegulatory($6C, Regulatory) and IsAtherosWorldDomain(Regulatory), 'ath10k 0x6C is a world domain');
+  Check(InitializeAtherosRegulatory($8000 or 840, Regulatory) and not IsAtherosWorldDomain(Regulatory) and
+    (Regulatory.Alpha2[0] = 'U') and (Regulatory.Alpha2[1] = 'S') and (Regulatory.Pair.Domain = $3A) and
+    (Regulatory.Pair.Control2Ghz = $10) and (Regulatory.Pair.Control5Ghz = $10), 'ath10k country 840: US, FCC3_FCCA');
+  Check(FindAtherosCountryByName('D', 'E') = 276, 'ath10k DE is country 276');
+end;
+
+procedure TestWmiCommands;
+var
+  Buffer: array[0..255] of Byte;
+  Count: Integer;
+begin
+  Count := BuildPdevSetParameter(@Buffer[0], PdevRfkillEnable, RfkillEnableRadioOff);
+  CheckBytes(@Buffer[0], Count, '52000C00' + '00000000' + '2E000000' + '01000000', 'ath10k pdev rfkill_enable off');
+  Count := BuildPdevSetParameter(@Buffer[0], PdevHardwareRfkillConfig, RfkillConfiguration);
+  CheckBytes(@Buffer[0], Count, '52000C00' + '00000000' + '31000000' + '50000000', 'ath10k pdev hw_rfkill_config');
+  Count := BuildStopScan(@Buffer[0], 1, 0, 0);
+  CheckBytes(@Buffer[0], Count, '4E001000' + '01A00000' + '00A00000' + '00000000' + '00000000',
+    'ath10k stop scan (requestor and scan id prefixes)');
+  Count := BuildPdevSetQuietMode(@Buffer[0], 100, 0, 10, 0);
+  CheckBytes(@Buffer[0], Count, '55001400' + '00000000' + '64000000' + '00000000' + '0A000000' + '00000000',
+    'ath10k pdev quiet mode off (thermal)');
+  Check((WmiPdevSetQuietModeCommand = $400A) and (WmiRfkillStateChangeEvent = $1E004), 'ath10k quiet mode and rfkill ids');
+end;
+
+procedure TestWmmDefaults;
+var
+  Parameters: TWmiWmmAccessCategory;
+begin
+  { ieee80211_set_wmm_default with QoS: VO, VI, BE, BK. }
+  DefaultWmmParameters(0, True, False, Parameters);
+  Check((Parameters.ContentionWindowMinimum = 3) and (Parameters.ContentionWindowMaximum = 7) and
+    (Parameters.Aifs = 2) and (Parameters.Txop = 47), 'ath10k WMM default voice 3/7/2/47');
+  DefaultWmmParameters(1, True, False, Parameters);
+  Check((Parameters.ContentionWindowMinimum = 7) and (Parameters.ContentionWindowMaximum = 15) and
+    (Parameters.Aifs = 2) and (Parameters.Txop = 94), 'ath10k WMM default video 7/15/2/94');
+  DefaultWmmParameters(2, True, False, Parameters);
+  Check((Parameters.ContentionWindowMinimum = 15) and (Parameters.ContentionWindowMaximum = 1023) and
+    (Parameters.Aifs = 3) and (Parameters.Txop = 0), 'ath10k WMM default best effort 15/1023/3/0');
+  DefaultWmmParameters(3, True, False, Parameters);
+  Check((Parameters.Aifs = 7) and (Parameters.ContentionWindowMinimum = 15), 'ath10k WMM default background aifs 7');
+  DefaultWmmParameters(0, True, True, Parameters);
+  Check((Parameters.ContentionWindowMinimum = 7) and (Parameters.ContentionWindowMaximum = 15) and
+    (Parameters.Txop = 102), 'ath10k WMM default voice on 11b 7/15/102');
+  DefaultWmmParameters(2, False, False, Parameters);
+  Check((Parameters.Aifs = 2) and (Parameters.ContentionWindowMinimum = 15) and
+    (Parameters.ContentionWindowMaximum = 1023) and (Parameters.Txop = 0), 'ath10k WMM without QoS 15/1023/2/0');
+end;
+
+procedure TestModesAndHeaders;
+const
+  QosData: array[0..1] of Byte = ($88, $01);
+  Data: array[0..1] of Byte = ($08, $01);
+  FourAddressQos: array[0..1] of Byte = ($88, $03);
+begin
+  Check(ChannelPhyMode(Band24Gigahertz, 0, False) = Mode11G, 'ath10k 2.4 GHz without HT: 11G');
+  Check(ChannelPhyMode(Band24Gigahertz, 0, True) = Mode11B, 'ath10k 2.4 GHz without OFDM: 11B');
+  Check(ChannelPhyMode(Band24Gigahertz, 20, False) = Mode11NgHt20, 'ath10k 2.4 GHz HT20');
+  Check(ChannelPhyMode(Band24Gigahertz, 40, False) = Mode11NgHt40, 'ath10k 2.4 GHz HT40');
+  Check(ChannelPhyMode(Band5Gigahertz, 0, False) = Mode11A, 'ath10k 5 GHz without HT: 11A');
+  Check(ChannelPhyMode(Band5Gigahertz, 20, False) = Mode11NaHt20, 'ath10k 5 GHz HT20');
+  Check(ChannelPhyMode(Band5Gigahertz, 40, False) = Mode11NaHt40, 'ath10k 5 GHz HT40');
+  Check(ChannelPhyMode(Band5Gigahertz, 80, False) = Mode11AcVht80, 'ath10k 5 GHz VHT80');
+  Check(Ieee80211HeaderLength(@Data[0]) = 24, 'ath10k data header 24');
+  Check(Ieee80211HeaderLength(@QosData[0]) = 26, 'ath10k QoS data header 26');
+  Check(Ieee80211HeaderLength(@FourAddressQos[0]) = 32, 'ath10k four-address QoS header 32');
+  Check((CryptoParameterLength(EncryptCcmp) = 8) and (CryptoMicLength(EncryptCcmp) = 8) and
+    (CryptoIcvLength(EncryptCcmp) = 0), 'ath10k CCMP 8/8/0');
+  Check((CryptoParameterLength(EncryptTkip) = 8) and (CryptoIcvLength(EncryptTkip) = 4), 'ath10k TKIP 8, ICV 4');
+end;
+
+procedure TestAtheros(const Folder: string);
+begin
+  TestCopyEngineTables;
+  TestFirmware(Folder, 'QCA9377/hw1.0/firmware-6.bin', 'WLAN.TF.2.1-00021-QCARMSWP-1', FeatureIgnoreOtpResult, False);
+  TestFirmware(Folder, 'QCA6174/hw3.0/firmware-6.bin', 'WLAN.RM.4.4.1-00309-', FeatureIgnoreOtpResult, True);
+  TestFirmware(Folder, 'QCA6174/hw2.1/firmware-5.bin', 'SW_RM.1.1.1-00157-QCARMSWPZ-1', FeatureIgnoreOtpResult, False);
+  TestBoardFiles(Folder);
+  TestSmbiosVariant;
+  TestRegulatory;
+  TestWmiCommands;
+  TestWmmDefaults;
+  TestModesAndHeaders;
+end;
+
+end.
