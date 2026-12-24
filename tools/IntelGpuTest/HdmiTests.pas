@@ -181,6 +181,38 @@ begin
   Check(not Info.HasCta and not Info.IsHdmi and not Info.HasAudio, 'no extension: not HDMI, no audio');
 end;
 
+{ One revision 3 CTA extension at block 1 holding the data blocks. }
+procedure MakeCtaWith(var Edid: TTestEdid; const Blocks: array of Byte);
+var
+  Base: LongInt;
+begin
+  MakeBase(Edid, 1);
+  Base := EdidBlockBytes;
+  FillChar(Edid[Base], EdidBlockBytes, 0);
+  Edid[Base] := CtaExtensionTag;
+  Edid[Base + 1] := 3;
+  Edid[Base + 2] := 4 + Length(Blocks);
+  Move(Blocks[0], Edid[Base + 4], Length(Blocks));
+  FixChecksum(Edid, 1);
+end;
+
+{ parse_cta_y420cmdb: an empty map is every format, else any bit. }
+procedure TestYcbcr420CapabilityMap;
+var
+  Edid: TTestEdid;
+  Info: TCtaSinkInfo;
+begin
+  MakeCtaWith(Edid, [(7 shl 5) or 1, $0F]);
+  ParseCtaExtensions(@Edid[0], 2, Info);
+  Check(Info.Ycbcr420 and IsHdmi2Sink(Info), 'Y420CMDB without a map: every format 4:2:0, an HDMI 2.0 sink');
+  MakeCtaWith(Edid, [(7 shl 5) or 2, $0F, $00]);
+  ParseCtaExtensions(@Edid[0], 2, Info);
+  Check(not Info.Ycbcr420, 'Y420CMDB with an empty bitmap: no 4:2:0');
+  MakeCtaWith(Edid, [(7 shl 5) or 3, $0F, $00, $02]);
+  ParseCtaExtensions(@Edid[0], 2, Info);
+  Check(Info.Ycbcr420, 'Y420CMDB with the second SVD''s bit: 4:2:0');
+end;
+
 var
   ReaderEdid: TTestEdid;
   ReaderCalls: LongInt;
@@ -363,6 +395,7 @@ procedure RunHdmiTests(const ReportFolder: string);
 begin
   TestCeaModes;
   TestCtaParsing;
+  TestYcbcr420CapabilityMap;
   TestExtensionReading;
   TestInfoframes;
   TestIntelPlan;

@@ -72,6 +72,7 @@ const
   CtaBlockExtended = 7;
   CtaExtendedVideoCapability = 0;
   CtaExtendedYcbcr420Video = 14;
+  CtaExtendedYcbcr420CapabilityMap = 15;
   CtaExtendedHdmiForumScdb = $79;
   HdmiIeeeOui = $000C03;
   HdmiForumIeeeOui = $C45DD8;
@@ -315,6 +316,26 @@ begin
   end;
 end;
 
+{ parse_cta_y420cmdb: an empty map (every format) or any bit set in
+  its first 8 bytes means 4:2:0. }
+procedure ParseYcbcr420CapabilityMap(Data: PByte; Length: LongInt; var Info: TCtaSinkInfo);
+var
+  Index: LongInt;
+  MapLength: LongInt;
+begin
+  MapLength := Length - 1;
+  if MapLength <= 0 then
+  begin
+    Info.Ycbcr420 := True;
+    Exit;
+  end;
+  if MapLength > 8 then
+    MapLength := 8;
+  for Index := 0 to MapLength - 1 do
+    if Data[2 + Index] <> 0 then
+      Info.Ycbcr420 := True;
+end;
+
 { parse_cta_y420vdb: any valid VIC there means 4:2:0. }
 procedure ParseYcbcr420Block(Data: PByte; Length: LongInt; var Info: TCtaSinkInfo);
 var
@@ -340,6 +361,8 @@ begin
   else if ((Tag = CtaBlockVendor) and (VendorOui(Data, Length) = HdmiForumIeeeOui) and (Length >= 7)) or
     ((Tag = CtaBlockExtended) and (ExtendedTag(Data, Length) = CtaExtendedHdmiForumScdb) and (Length >= 7)) then
     ParseHdmiForumScds(Data, Info)
+  else if (Tag = CtaBlockExtended) and (ExtendedTag(Data, Length) = CtaExtendedYcbcr420CapabilityMap) then
+    ParseYcbcr420CapabilityMap(Data, Length, Info)
   else if (Tag = CtaBlockExtended) and (ExtendedTag(Data, Length) = CtaExtendedYcbcr420Video) then
     ParseYcbcr420Block(Data, Length, Info)
   else if (Tag = CtaBlockExtended) and (ExtendedTag(Data, Length) = CtaExtendedVideoCapability) and
