@@ -117,6 +117,8 @@ begin
   CheckFile(Folder + 'adlp_dmc.bin');
   CheckFile(Folder + 'adlp_dmc_ver2_16.bin');
   CheckFile(Folder + 'tgl_dmc_ver2_12.bin');
+  CheckFile(Folder + 'glk_dmc_ver1_04.bin');
+  CheckFile(Folder + 'bxt_dmc_ver1_07.bin');
 end;
 
 end.

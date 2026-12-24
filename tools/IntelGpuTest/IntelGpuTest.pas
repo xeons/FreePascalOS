@@ -40,7 +40,8 @@ uses
   BindingTests,
   PowerTests,
   ModesetTests,
-  DmcTests;
+  DmcTests,
+  Gen9Tests;
 
 begin
   RunPlatformTests;
@@ -55,6 +56,7 @@ begin
   RunModesetTests;
   RunDmcTests;
   RunVbtTests;
+  RunGen9Tests(ParamStr(2));
   if Failures > 0 then
   begin
     WriteLn('INTEL GPU TEST: ', Failures, ' of ', Checks, ' checks failed');
