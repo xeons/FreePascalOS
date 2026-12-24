@@ -17,13 +17,13 @@
 }
 {
   MEI clients (Linux 7.3.7's client.c): the firmware's clients as the
-  enumeration found them, the host's clients and their connections,
-  flow control credits, reads and writes, and the control messages the
-  interrupt thread writes when the host buffer is free. Completions run
-  at once rather than from a list at the end of the thread handler;
-  their waiters need the device lock anyway, which the handler holds.
-  The DMA ring (dma_size 0 for the PCH8 configuration), virtual tags
-  and client DMA are not used.
+  enumeration found them (me_clients, the last added first), the
+  host's clients (file_list) and their connections. Connects and
+  disconnects are request blocks on the device's control lists: on
+  ctrl_wr_list until the host buffer takes them, then on ctrl_rd_list
+  until the firmware answers; the interrupt thread writes those that
+  had to wait (mei_cl_irq_connect, mei_cl_irq_disconnect,
+  mei_cl_irq_disconnect_rsp). Device lock held throughout.
 }
 unit Drivers.MeiClients;
 
@@ -44,56 +44,49 @@ procedure MeiRemoveAllMeClients(Device: PMeiDevice);
 function MeiClientHostAddress(Client: PMeiHostClient): Byte;
 function MeiClientMeId(Client: PMeiHostClient): Byte;
 function MeiClientIsFixed(Client: PMeiHostClient): Boolean;
+function MeiClientIsSingleReceiveBuffer(Client: PMeiHostClient): Boolean;
 function MeiClientIsConnected(Client: PMeiHostClient): Boolean;
 function MeiClientMtu(Client: PMeiHostClient): LongWord;
+{ mei_hbm_cl_find_by_cmd and the read handler's search of file_list. }
 function MeiFindClientByAddress(Device: PMeiDevice; MeAddress, HostAddress: Byte): PMeiHostClient;
 
+{ mei_cl_init. }
 procedure MeiInitializeClient(Client: PMeiHostClient; Device: PMeiDevice);
+{ mei_cl_link and mei_cl_unlink. }
 function MeiLinkClient(Client: PMeiHostClient): LongInt;
 procedure MeiUnlinkClient(Client: PMeiHostClient);
 function MeiAcquireHostBuffer(Device: PMeiDevice): Boolean;
 procedure MeiSetClientDisconnected(Client: PMeiHostClient);
 procedure MeiDisconnectAllClients(Device: PMeiDevice);
+{ mei_cl_wake_all. }
+procedure MeiWakeClient(Client: PMeiHostClient);
 
-{ Device lock held; these wait for the firmware. }
-function MeiConnectClient(Client: PMeiHostClient; MeClient: PMeiMeClient): LongInt;
+{ These wait for the firmware (the lock released meanwhile). }
+function MeiConnectClient(Client: PMeiHostClient; MeClient: PMeiMeClient; Owner: Pointer): LongInt;
 function MeiDisconnectClient(Client: PMeiHostClient): LongInt;
-procedure MeiConnectTimedOut(Client: PMeiHostClient);
 
-{ For Drivers.MeiTransfers: the control messages' room (mei_hbm2slots),
-  sending them, and whether another client's connect is in flight. }
+{ The room for a control message of MessageBytes (mei_hbm2slots): 0,
+  -EOVERFLOW or -EMSGSIZE. }
 function MeiHostSlotsFor(Device: PMeiDevice; MessageBytes: LongWord): LongInt;
-function MeiSendConnect(Client: PMeiHostClient): LongInt;
-function MeiSendDisconnect(Client: PMeiHostClient): LongInt;
-function MeiOtherIsConnecting(Client: PMeiHostClient): Boolean;
+{ The interrupt thread's control messages: a request that fails goes
+  to Completed. }
+function MeiIrqConnect(Client: PMeiHostClient; Request: PMeiRequest; var Completed: TMeiRequestList): LongInt;
+function MeiIrqDisconnect(Client: PMeiHostClient; Request: PMeiRequest; var Completed: TMeiRequestList): LongInt;
+function MeiIrqDisconnectAnswer(Client: PMeiHostClient; Request: PMeiRequest;
+  var Completed: TMeiRequestList): LongInt;
 
 implementation
 
 uses
   Runtime.Memory,
   Drivers.MeiHardware,
-  Drivers.MeiHbm;
+  Drivers.MeiHbm,
+  Drivers.MeiRequests;
 
-function MeiAddMeClient(Device: PMeiDevice; constref Properties: TMeiClientProperties; ClientId: Byte): LongInt;
-var
-  Existing: PMeiMeClient;
-begin
-  Existing := MeiMeClientByUuid(Device, Properties.ProtocolName);
-  if Existing <> nil then
-    MeiRemoveMeClient(Device, Existing);
-  with Device^.MeClients[ClientId] do
-  begin
-    Active := True;
-    ConnectCount := 0;
-    TransmitCredits := 0;
-    BusAdded := False;
-  end;
-  Device^.MeClients[ClientId].Properties := Properties;
-  Device^.MeClients[ClientId].ClientId := ClientId;
-  Device^.MeClientOrder[Device^.MeClientCount] := ClientId;
-  Inc(Device^.MeClientCount);
-  Result := 0;
-end;
+const
+  ConnectRequestBytes = 4;
+
+{ --- The firmware's clients ------------------------------------------------- }
 
 function MeiMeClientById(Device: PMeiDevice; ClientId: Byte): PMeiMeClient;
 begin
@@ -132,6 +125,34 @@ begin
   Device^.MeClientCount := Kept;
 end;
 
+function MeiAddMeClient(Device: PMeiDevice; constref Properties: TMeiClientProperties; ClientId: Byte): LongInt;
+var
+  Existing: PMeiMeClient;
+  Index: Integer;
+begin
+  { mei_hbm_me_cl_add: one client per uuid. }
+  Existing := MeiMeClientByUuid(Device, Properties.ProtocolName);
+  if Existing <> nil then
+    MeiRemoveMeClient(Device, Existing);
+  { The same id again (enumerated twice): its old entry goes. }
+  MeiRemoveMeClient(Device, @Device^.MeClients[ClientId]);
+  with Device^.MeClients[ClientId] do
+  begin
+    Active := True;
+    ConnectCount := 0;
+    TransmitCredits := 0;
+    BusAdded := False;
+  end;
+  Device^.MeClients[ClientId].Properties := Properties;
+  Device^.MeClients[ClientId].ClientId := ClientId;
+  { list_add: at the head. }
+  for Index := Device^.MeClientCount downto 1 do
+    Device^.MeClientOrder[Index] := Device^.MeClientOrder[Index - 1];
+  Device^.MeClientOrder[0] := ClientId;
+  Inc(Device^.MeClientCount);
+  Result := 0;
+end;
+
 procedure MeiRemoveAllMeClients(Device: PMeiDevice);
 var
   Index: Integer;
@@ -141,9 +162,16 @@ begin
   Device^.MeClientCount := 0;
 end;
 
+{ --- Host clients ------------------------------------------------------------ }
+
 function MeiClientIsFixed(Client: PMeiHostClient): Boolean;
 begin
   Result := (Client^.MeClient <> nil) and (Client^.MeClient^.Properties.FixedAddress <> 0);
+end;
+
+function MeiClientIsSingleReceiveBuffer(Client: PMeiHostClient): Boolean;
+begin
+  Result := (Client^.MeClient <> nil) and ((Client^.MeClient^.Properties.Flags and 1) <> 0);
 end;
 
 function MeiClientHostAddress(Client: PMeiHostClient): Byte;
@@ -186,7 +214,11 @@ end;
 
 procedure MeiInitializeClient(Client: PMeiHostClient; Device: PMeiDevice);
 begin
-  ZeroMemory(Client, SizeOf(TMeiHostClient) - MeiClientBufferBytes);
+  ZeroMemory(Client, SizeOf(TMeiHostClient));
+  MeiInitializeList(Client^.ReadPending);
+  MeiInitializeList(Client^.ReadCompleted);
+  Client^.WritingState := MeiWriteIdle;
+  Client^.State := MeiFileUninitialized;
   Client^.Device := Device;
 end;
 
@@ -194,6 +226,7 @@ function MeiLinkClient(Client: PMeiHostClient): LongInt;
 var
   Device: PMeiDevice;
   Id: Integer;
+  Link: ^PMeiHostClient;
 begin
   Device := Client^.Device;
   Id := 0;
@@ -211,8 +244,12 @@ begin
   end;
   Inc(Device^.OpenHandleCount);
   Client^.HostId := Id;
-  Client^.Next := Device^.HostClients;
-  Device^.HostClients := Client;
+  { list_add_tail. }
+  Client^.Next := nil;
+  Link := @Device^.HostClients;
+  while Link^ <> nil do
+    Link := @Link^^.Next;
+  Link^ := Client;
   Device^.HostClientMap[Id shr 3] := Device^.HostClientMap[Id shr 3] or (1 shl (Id and 7));
   Client^.State := MeiFileInitializing;
   Result := 0;
@@ -257,20 +294,30 @@ begin
   Result := True;
 end;
 
+procedure MeiWakeClient(Client: PMeiHostClient);
+var
+  Device: PMeiDevice;
+begin
+  Device := Client^.Device;
+  Device^.Wake(Device);
+  if Device^.ClientChanged <> nil then
+    Device^.ClientChanged(Client);
+end;
+
 procedure MeiSetClientDisconnected(Client: PMeiHostClient);
 var
+  Device: PMeiDevice;
   MeClient: PMeiMeClient;
 begin
+  Device := Client^.Device;
   if (Client^.State = MeiFileDisconnected) or (Client^.State <= MeiFileInitializing) then
     Exit;
   Client^.State := MeiFileDisconnected;
-  { The write lists, the control lists. }
-  Client^.WriteQueued := False;
-  Client^.WriteWaiting := False;
-  Client^.ControlWaiting := [];
-  Client^.ControlSent := [];
-  Client^.ReadPending := False;
-  Client^.Device^.Wake(Client^.Device);
+  MeiFreeClientTransmits(Device^.WriteList, Client, nil);
+  MeiFreeClientTransmits(Device^.WriteWaitingList, Client, nil);
+  MeiFlushClientList(Device^.ControlReadList, Client);
+  MeiFlushClientList(Device^.ControlWriteList, Client);
+  MeiWakeClient(Client);
   Client^.ReceiveCredits := 0;
   Client^.TransmitCredits := 0;
   Client^.TimerCount := 0;
@@ -309,21 +356,33 @@ begin
   Result := 0;
 end;
 
-{ --- Connecting and disconnecting -------------------------------------------- }
+{ --- Disconnecting ------------------------------------------------------------ }
 
-function MeiSendDisconnect(Client: PMeiHostClient): LongInt;
+function SendDisconnect(Client: PMeiHostClient; Request: PMeiRequest): LongInt;
+var
+  Device: PMeiDevice;
 begin
-  Result := MeiHbmDisconnectRequest(Client^.Device, Client);
+  Device := Client^.Device;
+  Result := MeiHbmDisconnectRequest(Device, Client);
   Client^.Status := Result;
   if Result <> 0 then
   begin
     Client^.State := MeiFileDisconnectReply;
     Exit;
   end;
-  Exclude(Client^.ControlWaiting, MeiControlDisconnect);
-  Include(Client^.ControlSent, MeiControlDisconnect);
+  MeiMoveToList(Request, Device^.ControlReadList);
   Client^.TimerCount := MeiConnectTicks;
-  Client^.Device^.ScheduleTimer(Client^.Device);
+  Device^.ScheduleTimer(Device);
+end;
+
+function MeiIrqDisconnect(Client: PMeiHostClient; Request: PMeiRequest; var Completed: TMeiRequestList): LongInt;
+begin
+  Result := MeiHostSlotsFor(Client^.Device, ConnectRequestBytes);
+  if Result <> 0 then
+    Exit;
+  Result := SendDisconnect(Client, Request);
+  if Result <> 0 then
+    MeiMoveToList(Request, Completed);
 end;
 
 function DisconnectArrived(Device: PMeiDevice; Context: Pointer): Boolean;
@@ -331,31 +390,36 @@ begin
   Result := PMeiHostClient(Context)^.State in [MeiFileDisconnectReply, MeiFileDisconnected];
 end;
 
+{ __mei_cl_disconnect. }
 function DisconnectNow(Client: PMeiHostClient): LongInt;
 var
   Device: PMeiDevice;
+  Request: PMeiRequest;
 begin
   Device := Client^.Device;
   Client^.State := MeiFileDisconnecting;
-  Include(Client^.ControlWaiting, MeiControlDisconnect);
-  Result := 0;
-  if MeiAcquireHostBuffer(Device) then
+  Request := MeiEnqueueControl(Client, 0, MeiOperationDisconnect, nil);
+  Result := MeiErrorNoMemory;
+  if Request <> nil then
   begin
-    Result := MeiSendDisconnect(Client);
-    if Result <> 0 then
-      MeiSay(Device, 'failed to disconnect.');
-  end;
-  if Result = 0 then
-  begin
-    MeiWaitUntil(Device, @DisconnectArrived, Client, MeiClientConnectMilliseconds);
-    Result := Client^.Status;
-    if not DisconnectArrived(Device, Client) then
-      Result := MeiErrorTimerExpired;
+    Result := 0;
+    if MeiAcquireHostBuffer(Device) then
+    begin
+      Result := SendDisconnect(Client, Request);
+      if Result <> 0 then
+        MeiSay(Device, 'failed to disconnect.');
+    end;
+    if Result = 0 then
+    begin
+      MeiWaitUntil(Device, @DisconnectArrived, Client, MeiClientConnectMilliseconds);
+      Result := Client^.Status;
+      if not DisconnectArrived(Device, Client) then
+        Result := MeiErrorTimerExpired;
+    end;
   end;
   { Disconnected on an error too. }
   MeiSetClientDisconnected(Client);
-  Exclude(Client^.ControlWaiting, MeiControlDisconnect);
-  Exclude(Client^.ControlSent, MeiControlDisconnect);
+  MeiFreeRequest(Request);
 end;
 
 function MeiDisconnectClient(Client: PMeiHostClient): LongInt;
@@ -373,33 +437,59 @@ begin
   Result := DisconnectNow(Client);
 end;
 
-function MeiOtherIsConnecting(Client: PMeiHostClient): Boolean;
-var
-  Other: PMeiHostClient;
+function MeiIrqDisconnectAnswer(Client: PMeiHostClient; Request: PMeiRequest;
+  var Completed: TMeiRequestList): LongInt;
 begin
-  Other := Client^.Device^.HostClients;
-  while Other <> nil do
+  Result := MeiHostSlotsFor(Client^.Device, ConnectRequestBytes);
+  if Result <> 0 then
+    Exit;
+  Result := MeiHbmDisconnectAnswer(Client^.Device, Client);
+  MeiMoveToList(Request, Completed);
+end;
+
+{ --- Connecting --------------------------------------------------------------- }
+
+function OtherIsConnecting(Client: PMeiHostClient): Boolean;
+var
+  Request: PMeiRequest;
+begin
+  Request := Client^.Device^.ControlReadList.First;
+  while Request <> nil do
   begin
-    if (MeiControlConnect in Other^.ControlSent) and (MeiClientMeId(Other) = MeiClientMeId(Client)) then
+    if (Request^.Operation = MeiOperationConnect) and (MeiClientMeId(Client) = MeiClientMeId(Request^.Client)) then
       Exit(True);
-    Other := Other^.Next;
+    Request := Request^.Next;
   end;
   Result := False;
 end;
 
-function MeiSendConnect(Client: PMeiHostClient): LongInt;
+function SendConnect(Client: PMeiHostClient; Request: PMeiRequest): LongInt;
+var
+  Device: PMeiDevice;
 begin
-  Result := MeiHbmConnectRequest(Client^.Device, Client);
+  Device := Client^.Device;
+  Result := MeiHbmConnectRequest(Device, Client);
   Client^.Status := Result;
   if Result <> 0 then
   begin
     Client^.State := MeiFileDisconnectReply;
     Exit;
   end;
-  Exclude(Client^.ControlWaiting, MeiControlConnect);
-  Include(Client^.ControlSent, MeiControlConnect);
+  MeiMoveToList(Request, Device^.ControlReadList);
   Client^.TimerCount := MeiConnectTicks;
-  Client^.Device^.ScheduleTimer(Client^.Device);
+  Device^.ScheduleTimer(Device);
+end;
+
+function MeiIrqConnect(Client: PMeiHostClient; Request: PMeiRequest; var Completed: TMeiRequestList): LongInt;
+begin
+  if OtherIsConnecting(Client) then
+    Exit(0);
+  Result := MeiHostSlotsFor(Client^.Device, ConnectRequestBytes);
+  if Result <> 0 then
+    Exit;
+  Result := SendConnect(Client, Request);
+  if Result <> 0 then
+    MeiMoveToList(Request, Completed);
 end;
 
 function ConnectSettled(Device: PMeiDevice; Context: Pointer): Boolean;
@@ -408,11 +498,9 @@ begin
     MeiFileDisconnectRequired, MeiFileDisconnectReply];
 end;
 
-function MeiConnectClient(Client: PMeiHostClient; MeClient: PMeiMeClient): LongInt;
-var
-  Device: PMeiDevice;
+{ mei_cl_set_connecting. }
+function SetConnecting(Client: PMeiHostClient; MeClient: PMeiMeClient): LongInt;
 begin
-  Device := Client^.Device;
   if (MeClient = nil) or not MeClient^.Active then
     Exit(MeiErrorNoEntry);
   { Only one connection to a fixed address client. }
@@ -421,58 +509,52 @@ begin
   Client^.MeClient := MeClient;
   Client^.State := MeiFileConnecting;
   Inc(MeClient^.ConnectCount);
-  if MeiClientIsFixed(Client) then
-  begin
-    Client^.State := MeiFileConnected;
-    Exit(0);
-  end;
-  Include(Client^.ControlWaiting, MeiControlConnect);
   Result := 0;
-  if not MeiOtherIsConnecting(Client) and MeiAcquireHostBuffer(Device) then
-    Result := MeiSendConnect(Client);
-  if Result = 0 then
-  begin
-    MeiWaitUntil(Device, @ConnectSettled, Client, MeiClientConnectMilliseconds);
-    if not MeiClientIsConnected(Client) then
-    begin
-      if Client^.State = MeiFileDisconnectRequired then
-      begin
-        Client^.ControlWaiting := [];
-        Client^.ControlSent := [];
-        { A failure there ends in a reset. }
-        DisconnectNow(Client);
-        Result := MeiErrorFault;
-      end
-      else
-      begin
-        { Timed out, or something went really wrong. }
-        if Client^.Status = 0 then
-          Client^.Status := MeiErrorFault;
-        Result := Client^.Status;
-      end;
-    end
-    else
-      Result := Client^.Status;
-  end;
-  Exclude(Client^.ControlWaiting, MeiControlConnect);
-  Exclude(Client^.ControlSent, MeiControlConnect);
-  if not MeiClientIsConnected(Client) then
-    MeiSetClientDisconnected(Client);
 end;
 
-procedure MeiConnectTimedOut(Client: PMeiHostClient);
+function MeiConnectClient(Client: PMeiHostClient; MeClient: PMeiMeClient; Owner: Pointer): LongInt;
 var
   Device: PMeiDevice;
+  Request: PMeiRequest;
 begin
-  { mei_connect_timeout. }
   Device := Client^.Device;
-  if (Client^.State = MeiFileConnecting) and Device^.FeatureDisconnectOnTimeout then
+  Result := SetConnecting(Client, MeClient);
+  if (Result = 0) and MeiClientIsFixed(Client) then
+    Client^.State := MeiFileConnected
+  else if Result = 0 then
   begin
-    Client^.State := MeiFileDisconnectRequired;
-    Device^.Wake(Device);
-    Exit;
+    Request := MeiEnqueueControl(Client, 0, MeiOperationConnect, Owner);
+    if Request = nil then
+      Result := MeiErrorNoMemory
+    else
+    begin
+      { The host buffer is taken last: nothing to undo. }
+      if not OtherIsConnecting(Client) and MeiAcquireHostBuffer(Device) then
+        Result := SendConnect(Client, Request);
+      if Result = 0 then
+      begin
+        MeiWaitUntil(Device, @ConnectSettled, Client, MeiClientConnectMilliseconds);
+        if not MeiClientIsConnected(Client) and (Client^.State = MeiFileDisconnectRequired) then
+        begin
+          MeiFlushClientList(Device^.ControlReadList, Client);
+          MeiFlushClientList(Device^.ControlWriteList, Client);
+          { Its failure ends in a link reset anyway. }
+          DisconnectNow(Client);
+          Result := MeiErrorFault;
+        end
+        else
+        begin
+          { Timed out, or something went really wrong. }
+          if not MeiClientIsConnected(Client) and (Client^.Status = 0) then
+            Client^.Status := MeiErrorFault;
+          Result := Client^.Status;
+        end;
+      end;
+      MeiFreeRequest(Request);
+    end;
   end;
-  Device^.ScheduleWork(Device, MeiWorkReset);
+  if not MeiClientIsConnected(Client) then
+    MeiSetClientDisconnected(Client);
 end;
 
 end.

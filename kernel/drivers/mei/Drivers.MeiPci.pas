@@ -30,8 +30,7 @@
   interrupt, resume connects it again and restarts the link; stopping
   the driver stops the link and both threads.
 
-  Left out: /dev/mei0 (its connect ioctl needs a system call
-  interface), runtime power gating (D0i3 entry when idle), the DMA
+  Left out: /dev/mei0, runtime power gating (D0i3 entry when idle), the DMA
   ring, client drivers on the bus.
 }
 unit Drivers.MeiPci;
@@ -200,6 +199,16 @@ end;
 procedure RemoveDeviceBusDevices(Device: PMeiDevice);
 begin
   { No client drivers bind on the bus. }
+end;
+
+function AllocateDeviceMemory(Device: PMeiDevice; Bytes: LongWord): Pointer;
+begin
+  Result := AllocateZeroedKernelMemory(Bytes);
+end;
+
+procedure ReleaseDeviceMemory(Device: PMeiDevice; Memory: Pointer);
+begin
+  FreeKernelMemory(Memory);
 end;
 
 function DeviceClock(Device: PMeiDevice): QWord;
@@ -464,6 +473,8 @@ begin
     RemoveBusDevices := @RemoveDeviceBusDevices;
     Clock := @DeviceClock;
     Log := @LogDevice;
+    Allocate := @AllocateDeviceMemory;
+    Release := @ReleaseDeviceMemory;
     StatusRegisterCount := MeiConfigFacts[Config].StatusCount;
     FirmwareVersionSupported := MeiConfigFacts[Config].FirmwareVersion;
     TraceSupported := MeiConfigFacts[Config].Trace;

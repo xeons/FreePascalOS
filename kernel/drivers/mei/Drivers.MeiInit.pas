@@ -41,6 +41,8 @@ function MeiResetWork(Device: PMeiDevice): Boolean;
 procedure MeiStop(Device: PMeiDevice);
 { The parts of mei_device_init the record needs. }
 procedure MeiInitializeDevice(Device: PMeiDevice);
+{ mei_write_is_idle (Linux's runtime suspend asks it). }
+function MeiWriteIsIdle(Device: PMeiDevice): Boolean;
 
 implementation
 
@@ -48,7 +50,8 @@ uses
   Runtime.Memory,
   Drivers.MeiHardware,
   Drivers.MeiHbm,
-  Drivers.MeiClients;
+  Drivers.MeiClients,
+  Drivers.MeiRequests;
 
 { Text, then the number or state name, then " fw status = " and the
   firmware status registers, as one line. }
@@ -227,10 +230,22 @@ begin
   Device^.ResetCount := 0;
   Device^.HostClients := nil;
   Device^.OpenHandleCount := 0;
+  MeiInitializeList(Device^.ControlWriteList);
+  MeiInitializeList(Device^.ControlReadList);
+  MeiInitializeList(Device^.WriteList);
+  MeiInitializeList(Device^.WriteWaitingList);
+  Device^.TransmitQueueLimit := MeiTransmitQueueLimit;
   ZeroMemory(@Device^.HostClientMap, SizeOf(Device^.HostClientMap));
   { Host client 0 is the bus messages'. }
   Device^.HostClientMap[0] := 1;
   Device^.PowerGateEvent := MeiPgEventIdle;
+end;
+
+function MeiWriteIsIdle(Device: PMeiDevice): Boolean;
+begin
+  Result := (Device^.State = MeiStateEnabled) and not Device^.PowerGateBlocked and
+    MeiListIsEmpty(Device^.ControlWriteList) and MeiListIsEmpty(Device^.WriteList) and
+    MeiListIsEmpty(Device^.WriteWaitingList);
 end;
 
 end.

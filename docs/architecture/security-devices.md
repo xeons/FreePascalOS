@@ -150,7 +150,8 @@ The units: `Drivers.MeiTypes` (values, records, the device's
 environment as routines), `Drivers.MeiHardware` (H_CSR at 4, ME_CSR_HA
 at Ch, the host window at 0, the ME window at 8, H_D0I3C at 800h; the
 circular buffers' depth and pointers, the link reset and start, D0i3),
-`Drivers.MeiHbm` (the bus messages), `Drivers.MeiClients` and
+`Drivers.MeiHbm` (the bus messages), `Drivers.MeiRequests` (request
+blocks and their lists), `Drivers.MeiClients` and
 `Drivers.MeiTransfers` (connections, flow control, reads and writes),
 `Drivers.MeiInterrupt` (the thread handler and the stall timer),
 `Drivers.MeiInit` (reset, start, restart, stop), `Drivers.MeiMkhi` (the
@@ -160,7 +161,7 @@ The start: BAR 0 mapped, bus mastering, MSI (else the line, else
 polling every 100-500 ms), then `mei_start`: the link reset (H_RST with
 H_IG; the firmware's ready interrupt; H_RST released, H_RDY and H_IG
 set), HOST_START with version 2.2, the firmware's version (2.0 on these
-TXE parts gives power gating, dynamic clients, immediate enumeration,
+parts gives power gating, dynamic clients, immediate enumeration,
 disconnect on timeout, fixed address clients and the OS version
 message; 2.2 adds the capabilities request), the enumeration, each
 client's properties, then ENABLED and the bus rescan. Up to three
@@ -187,20 +188,32 @@ the timer again a second later. Stopping the driver stops the link and
 both threads. Node properties: `mei.hbm-major`, `mei.hbm-minor`,
 `mei.d0i3`, `mei.host-buffer-depth`, `mei.interrupts`.
 
-Differences from Linux: completions run at once, not from a list after
-the handlers; a host client has one write in flight and one read
-buffer (4 KiB; a fixed address client keeps one unread message, a
-second is dropped); the control messages go out client by client
-rather than in one queue's order; an answer matching no waiting client
-is dropped (Linux's `mei_hbm_cl_res` then applies it to the list's last
-entry); a timer reset runs on the work thread; one wake event serves
-every wait (checked every 10 ms at most). Left out: /dev/mei0 (its
-connect ioctl needs a system call interface), runtime power gating
-(the device stays in D0 while driven, as Linux with runtime power
-management off), the DMA ring (none for PCH8; newer parts run
-without it, as Linux does when it cannot allocate one), virtual tags,
-client DMA, notifications, client drivers on the bus (HDCP, PAVP, NFC,
-the watchdog), the GSC and IVSC variants, sysfs.
+Requests are Linux's request blocks (`Drivers.MeiRequests`, struct
+mei_cl_cb) on its lists: control messages wait on `ctrl_wr_list` in the
+order they were asked for, across clients, and on `ctrl_rd_list` for
+their answer; writes go on `write_list` (no credit, or more than the
+host buffer holds) and `write_waiting_list` (all of it written, the
+firmware not done), up to `tx_queue_limit` (50) a client; reads wait on
+the client's `rd_pending` and finish on `rd_completed`, each of at least
+the client's mtu; a fixed address client gets a new block for each
+message. The interrupt thread moves what finishes to a list of its own
+and completes it at its end (`mei_irq_compl_handler`). An answer that
+matches no request goes to the last request's client, as
+`mei_hbm_cl_res` does. Firmware clients are listed last added first
+(`list_add`), host clients in the order they were linked. The vtag
+header (`MEI_EXT_HDR_VTAG`) goes on a write's first fragment; a read's
+vtag must match its block's (`mismatched tag`) and picks the open file.
+
+Differences from Linux: a timer reset runs on the work thread; the
+requests finished before a read error are completed too (Linux leaves
+them on the thread's list); a firmware disconnect request's answer
+block is freed when a disconnect flushes it (Linux drops it from the
+list only); one wake event serves every wait (checked every 10 ms at
+most). Left out: runtime power gating (the device stays in D0 while
+driven, as Linux with runtime power management off), the DMA ring
+(none for PCH8; newer parts run without it, as Linux does when it
+cannot allocate one), /dev/mei0, client DMA, notifications, client drivers on the
+bus (HDCP, PAVP, NFC, the watchdog), the GSC and IVSC variants, sysfs.
 
 Expected log lines on both laptops:
 
@@ -225,7 +238,7 @@ or `link layer initialization failed.`
   answers and its six tries, `TPM_RC_RETRY` after 20 and 40 ms, a
   command timed out and cancelled, the error bit, an unknown command's
   message, Shutdown(STATE), and start method 2 through the `_DSM`.
-- `make tpm-test` also runs `tools/TpmTest/TpmTisTest` (76 checks): the
+- `make tpm-test` also runs `tools/TpmTest/TpmTisTest` (78 checks): the
   FIFO over a played register file with the TIS state machine (ACCESS,
   STS with dataExpect, tpmGo, dataAvail, responseRetry, the burst
   count, the data FIFO) and a small TPM 2.0 behind it: the setup, the
@@ -233,9 +246,9 @@ or `link layer initialization failed.`
   over read again, a command never done cancelled, a zero burst count,
   a locality never granted, no access valid, the invalid status logged
   once, the iTPM probe, Infineon's retries exhausted, Winbond's, STM's
-  and Atmel's quirks, a TPM 1.2 tag, and the PCR allocation's -EFAULT
+  and Atmel's quirks (its 15 ms between polls), a TPM 1.2 tag, and the PCR allocation's -EFAULT
   after an unknown bank.
-- `make mei-test` (`tools/MeiTest`, 155 checks) plays an ME
+- `make mei-test` (`tools/MeiTest`, 238 checks) plays an ME
   (`MeiFirmware.inc`): the header and message encodings, H_CSR and
   ME_CSR_HA with the buffers' pointers (wrap, overflow, the write's
   padding, write-1-to-clear status, the quick handler), the start at
@@ -246,6 +259,12 @@ or `link layer initialization failed.`
   start and entered at the stop, and the failures (no ready: three
   resets; no answer; a version not spoken; a corrupted header; a
   message for nobody; the stall timer; a connect timeout).
+  `MeiQueueChecks.inc`: the lists' order, three writes in flight and
+  the queue limit, two clients' control messages in order, the
+  unmatched answer, the timer after a timeout, vtags written, matched
+  and dropped, a fixed address client's messages, the firmware's
+  disconnect request, no memory, the isolation exit's states, and no
+  request block left over.
 - QEMU has no ME interface; the driver is tested on the laptops.
 - No software TPM (swtpm) is installed, so QEMU has no TPM: the QEMU
   tests only show that nothing binds there.
