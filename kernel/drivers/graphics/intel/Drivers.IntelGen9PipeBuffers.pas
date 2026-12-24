@@ -105,6 +105,11 @@ begin
   Planes.CursorOn := True;
   Planes.Cursor := Planes.Primary;
   Planes.Cursor.Width := CursorWidth;
+  Planes.Timing.DisplayVersion := Gpu^.Facts.DisplayVersion;
+  Planes.Timing.Clock := Mode.Clock;
+  Planes.Timing.HorizontalTotal := Mode.Htotal;
+  Planes.Timing.VerticalTotal := Mode.Vtotal;
+  Planes.Timing.VblankStart := Mode.Vdisplay;
 end;
 
 procedure WriteGen9PipeDdb(Gpu: PIntelGpu; Pipe: LongInt; const Allocation: TGen9PipeAllocation; Arm: Boolean);
@@ -173,6 +178,8 @@ begin
     if Lit[Pipe] then
     begin
       PlanesOf(Gpu, Modes[Pipe], Planes);
+      { A firmware pipe still scaling has its first scaler's prefill. }
+      Planes.Timing.Scaled := Gpu^.Pipes[Pipe].Readout.Lit and Gpu^.Pipes[Pipe].Readout.Scaled;
       if not AllocateGen9PipeDdb(Entries[Pipe], Active, Planes, Gpu^.Gen9.Latencies, Allocations[Pipe]) then
         Result := False;
     end;

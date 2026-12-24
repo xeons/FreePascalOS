@@ -40,6 +40,7 @@ uses
   IntelTestSupport,
   Drivers.IntelGen9Watermarks,
   Drivers.IntelGen9Ddb,
+  Drivers.IntelGen9Prefill,
   Drivers.IntelGen9DdiValues,
   Drivers.IntelDpTraining,
   Drivers.IntelBroxtonPhyTables;
@@ -461,11 +462,71 @@ begin
   CheckNumber(Gen9DpBitsPerPixel(0, @Edid[0]), 24, 'a 10-bit monitor runs at 8 bits per colour here');
 end;
 
+procedure SetTiming(out Timing: TGen9PrefillTiming; DisplayVersion: LongInt; Clock, HorizontalTotal,
+  VerticalTotal, VblankStart: LongWord; Scaled: Boolean);
+begin
+  Timing.DisplayVersion := DisplayVersion;
+  Timing.Clock := Clock;
+  Timing.HorizontalTotal := HorizontalTotal;
+  Timing.VerticalTotal := VerticalTotal;
+  Timing.VblankStart := VblankStart;
+  Timing.Scaled := Scaled;
+end;
+
+{ skl_prefill.c and skl_max_wm_level_for_vblank; the expected values
+  worked out with Linux 7.3.7's formulas (16.16 lines). }
+procedure RunPrefillChecks;
+var
+  Timing: TGen9PrefillTiming;
+  Latencies: TGen9Latencies;
+  Entries: array[0..2] of TGen9DdbEntry;
+  Planes: TGen9PipePlanes;
+  Allocation: TGen9PipeAllocation;
+begin
+  SetTiming(Timing, 10, 76420, 1592, 800, 768, False);
+  CheckNumber(Gen9PrefillLines(Timing, 20), 62918, 'prefill_usecs_to_lines: 20 us of 1366x768 at 76.42 MHz');
+  { Gemini Lake: 2 pixels a clock, 79.2 MHz the least CDCLK, adjustment
+    31618/65536. }
+  CheckNumber(Gen9FullPrefill(Timing, 2), 191690, 'prefill full: delay, 20 us, 2 wm0 lines at GLK''s CDCLK');
+  SetLatencies(Latencies, [2, 6, 6, 6, 6, 6]);
+  CheckNumber(QWord(Gen9MaximumLevelForVblank(Timing, Latencies, 2)), 5, '32-line vblank: every level');
+  { Broxton 1080p, latencies up to 120 us: 288 MHz CDCLK, adjustment
+    33792/65536. }
+  SetLatencies(Latencies, [2, 6, 30, 60, 90, 120]);
+  SetTiming(Timing, 9, 148500, 2200, 1125, 1080, False);
+  CheckNumber(Gen9FullPrefill(Timing, 2), 221594, 'prefill full: Broxton 1080p');
+  CheckNumber(QWord(Gen9MaximumLevelForVblank(Timing, Latencies, 2)), 5, '45-line vblank: level 5');
+  SetTiming(Timing, 9, 148500, 2200, 1084, 1080, False);
+  CheckNumber(QWord(Gen9MaximumLevelForVblank(Timing, Latencies, 2)), 1, '4-line vblank: up to level 1 (6 us)');
+  SetTiming(Timing, 9, 148500, 2200, 1088, 1080, False);
+  CheckNumber(QWord(Gen9MaximumLevelForVblank(Timing, Latencies, 2)), 3, '8-line vblank: up to level 3 (60 us)');
+  SetTiming(Timing, 9, 148500, 2200, 1088, 1080, True);
+  CheckNumber(Gen9FullPrefill(Timing, 2), 356762, 'prefill full: the first scaler''s 4 lines');
+  CheckNumber(QWord(Gen9MaximumLevelForVblank(Timing, Latencies, 2)), 2, '8-line vblank, scaled: up to level 2');
+  SetTiming(Timing, 9, 148500, 2200, 1083, 1080, False);
+  CheckNumber(QWord(Int64(Gen9MaximumLevelForVblank(Timing, Latencies, 2))), QWord(Int64(-1)),
+    '3-line vblank: not even level 0 (-EINVAL)');
+  { The allocation: the DDB reaches level 5, the vblank only level 1. }
+  SetPlanes(Planes, 9, 148500, 2200, 1920, 1080);
+  SetTiming(Planes.Timing, 9, 148500, 2200, 1084, 1080, False);
+  Entries[0].Start := 0;
+  Entries[0].Finish := 508;
+  Check(AllocateGen9PipeDdb(Entries[0], 1, Planes, Latencies, Allocation), 'a short vblank still allocates');
+  CheckNumber(Allocation.Level, 5, 'the DDB share by every level''s blocks');
+  CheckNumber(QWord(Allocation.VblankLevel), 1, 'skl_wm_check_vblank: level 1');
+  Check(Allocation.PrimaryWatermarks.Levels[1].Enabled and not Allocation.PrimaryWatermarks.Levels[2].Enabled and
+    not Allocation.CursorWatermarks.Levels[2].Enabled and (Allocation.PrimaryWatermarks.Levels[2].Blocks <> 0),
+    'levels 2-5 off for the vblank, their blocks kept');
+  SetTiming(Planes.Timing, 9, 148500, 2200, 1083, 1080, False);
+  Check(not AllocateGen9PipeDdb(Entries[0], 1, Planes, Latencies, Allocation), 'a 3-line vblank is refused');
+end;
+
 procedure RunGen9PipeTests;
 begin
   RunLinkChecks;
   RunRateTableChecks;
   RunDdbChecks;
+  RunPrefillChecks;
   RunDdiChecks;
   RunTrainingStepChecks;
 end;

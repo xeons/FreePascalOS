@@ -64,7 +64,8 @@ unit Drivers.IntelGen9Ddb;
 interface
 
 uses
-  Drivers.IntelGen9Watermarks;
+  Drivers.IntelGen9Watermarks,
+  Drivers.IntelGen9Prefill;
 
 const
   BroxtonDbufBlocks = 512 - 4;
@@ -85,11 +86,16 @@ type
     PrimaryHeight: LongWord;
     CursorOn: Boolean;
     Cursor: TGen9PlaneGeometry;
+    { The pipe's timing for skl_wm_check_vblank (VerticalTotal 0: not
+      checked). }
+    Timing: TGen9PrefillTiming;
   end;
 
   TGen9PipeAllocation = record
-    { The highest level all planes reach (-1: the pipe does not fit). }
+    { The highest level all planes reach (-1: the pipe does not fit),
+      and the highest the vertical blank allows. }
     Level: LongInt;
+    VblankLevel: LongInt;
     Primary: TGen9DdbEntry;
     Cursor: TGen9DdbEntry;
     PrimaryWatermarks: TGen9PlaneWatermarks;
@@ -102,8 +108,8 @@ function Gen9DdbSize(const Entry: TGen9DdbEntry): LongWord;
   when it is off). }
 procedure SplitGen9Ddb(DbufBlocks: LongWord; const Widths: array of LongWord; out Entries: array of TGen9DdbEntry);
 { skl_crtc_allocate_plane_ddb for one pipe with a primary plane and a
-  cursor (ActivePipes for the cursor's share); False if not even level 0
-  fits. }
+  cursor (ActivePipes for the cursor's share), after skl_wm_check_vblank;
+  False if not even level 0 fits the DDB or the vertical blank. }
 function AllocateGen9PipeDdb(const Share: TGen9DdbEntry; ActivePipes: LongInt; const Planes: TGen9PipePlanes;
   const Latencies: TGen9Latencies; out Allocation: TGen9PipeAllocation): Boolean;
 { PLANE_BUF_CFG / CUR_BUF_CFG. }
@@ -220,9 +226,11 @@ var
   Level: LongInt;
   Blocks: LongWord;
   PrimarySize: LongWord;
+  Wm0Lines: LongWord;
 begin
   ZeroMemory(@Allocation, SizeOf(Allocation));
   Allocation.Level := -1;
+  Allocation.VblankLevel := Gen9WatermarkLevels - 1;
   Size := Gen9DdbSize(Share);
   if Size = 0 then
     Exit(False);
@@ -234,6 +242,20 @@ begin
     ComputeGen9PlaneWatermarks(Planes.Cursor, Latencies, Allocation.CursorWatermarks)
   else
     NoWatermarks(Allocation.CursorWatermarks);
+  { skl_build_pipe_wm's skl_wm_check_vblank: the levels whose prefill
+    does not fit the vertical blank are off, and without level 0 the
+    pipe is refused. }
+  if Planes.Timing.VerticalTotal <> 0 then
+  begin
+    Wm0Lines := Allocation.PrimaryWatermarks.Levels[0].Lines;
+    if Allocation.CursorWatermarks.Levels[0].Lines > Wm0Lines then
+      Wm0Lines := Allocation.CursorWatermarks.Levels[0].Lines;
+    Allocation.VblankLevel := Gen9MaximumLevelForVblank(Planes.Timing, Latencies, Wm0Lines);
+    if Allocation.VblankLevel < 0 then
+      Exit(False);
+    LimitGen9WatermarksToVblank(Allocation.PrimaryWatermarks, Allocation.VblankLevel);
+    LimitGen9WatermarksToVblank(Allocation.CursorWatermarks, Allocation.VblankLevel);
+  end;
   CursorSize := CursorAllocation(Planes, ActivePipes, Latencies);
   if CursorSize > Size then
     Exit(False);
