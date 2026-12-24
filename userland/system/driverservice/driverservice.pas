@@ -60,7 +60,8 @@ uses
   Sys.Processes,
   Sys.Jobs,
   Util.Logins,
-  Driver.Manifest;
+  Driver.Manifest,
+  DriverService.UsbAccess;
 
 const
   HostProgram = '/bin/driverhost';
@@ -355,6 +356,8 @@ var
   Channel: Int64;
 
 begin
+  if not StartUsbAccessService then
+    Log('could not make the port usbaccess: programs cannot ask for raw USB access');
   repeat
     Channel := Connect;
     Log('connected to the kernel''s relays');

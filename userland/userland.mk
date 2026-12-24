@@ -1234,11 +1234,11 @@ $(FINGERPRINT_PROGRAMS): $(wildcard userland/system/fingerprintservice/*.pas)
 # libpdf and libimage; print and scan speak its protocol and share its
 # IPP, HTTP and raster units (userland/system/printservice).
 PRINTING_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,printservice print scan)
-$(PRINTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lpdf -lfont -limage -lcompression -ldrawing
+$(PRINTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lpdf -lfont -limage -ltls -lcompression -ldrawing
 $(PRINTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/printservice -Fu$(PDF_LIBRARY_OBJECTS) \
 	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
-	-Fu$(DRAWING_LIBRARY_OBJECTS)
-$(PRINTING_PROGRAMS): $(PDF_LIBRARY) $(IMAGE_LIBRARY) $(wildcard userland/system/printservice/*.pas)
+	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS)
+$(PRINTING_PROGRAMS): $(PDF_LIBRARY) $(IMAGE_LIBRARY) $(TLS_LIBRARY) $(wildcard userland/system/printservice/*.pas)
 # The devices command and hwreport read the machine's devices and write
 # the hardware report through libdevices.
 DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport)

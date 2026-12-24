@@ -147,6 +147,7 @@ uses
   UsbSerial.Ftdi,
   UsbSerial.Cp210x,
   UsbSerial.Ch34x,
+  UsbSerial.Pl2303,
   UsbSerial.CdcAcm;
 
 const
@@ -185,6 +186,11 @@ begin
       $0403: Result := TFtdiChip.Create(Description);
       $10C4: Result := TCp210xChip.Create(Description);
       $1A86, $4348, $2184, $9986: Result := TCh34xChip.Create(Description);
+      $067B:
+        if Pl2303IsKnownProduct(Description.Product) then
+          Result := TPl2303Chip.Create(Description)
+        else
+          Result := nil;
     else
       Result := nil;
     end;

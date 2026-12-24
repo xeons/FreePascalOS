@@ -61,7 +61,7 @@ function StateOf(Relay: PRelay): LongWord;
 begin
   case Relay^.Phase of
     PhaseWaitingForService: Result := RelayStateWaitingForService;
-    PhaseRunning: Result := RelayStateRunning;
+    PhaseRunning, PhaseProgram: Result := RelayStateRunning;
     PhaseRestartDelay: Result := RelayStateRecovering;
     PhaseFailed: Result := RelayStateFailed;
     PhaseRemoved: Result := RelayStateRemoved;

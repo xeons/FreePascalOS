@@ -544,10 +544,17 @@ const
       ErrorAccessDenied;
     - ControlUsbRawAuthorize (the driver service, root): TAbiUsbRawOpen
       with ProcessId: that process may open that interface (until it
-      ends, or the device goes). }
+      ends, or the device goes);
+    - ControlUsbRawReadDescriptors (anyone, as Linux's sysfs shows
+      them): TAbiUsbRawDescriptorPiece in and out, then up to
+      GrantUsbConfigurationPieceBytes of the device's configuration
+      descriptor from Offset (the device descriptor in the record), so
+      that a program lists devices with their descriptors before it
+      opens one. }
   ControlUsbRawList = 1190;
   ControlUsbRawOpen = 1191;
   ControlUsbRawAuthorize = 1192;
+  ControlUsbRawReadDescriptors = 1193;
   UsbRawMaximumDevices = 24;
   UsbRawMaximumInterfaces = 8;
   { TAbiUsbRawInterface.Bound. }
@@ -988,6 +995,21 @@ type
     Devices: array[0..UsbRawMaximumDevices - 1] of TAbiUsbRawDevice;
   end;
 
+  TAbiUsbRawDescriptorPiece = record
+    Size: LongWord;
+    { In: where in the configuration descriptor the piece starts. }
+    Offset: LongWord;
+    { Out: the bytes that follow the record, and the descriptor's
+      length. }
+    Length: LongWord;
+    TotalLength: LongWord;
+    { In: the device ("1-2.4", TAbiUsbRawDevice.Location). }
+    Location: array[0..31] of Char;
+    { Out. }
+    DeviceDescriptor: array[0..17] of Byte;
+    Reserved: array[0..5] of Byte;
+  end;
+
   TAbiUsbRawOpen = record
     Size: LongWord;
     InterfaceNumber: LongWord;
@@ -1025,6 +1047,9 @@ type
     GrantFlags: LongWord;
   end;
   PAbiGrantUsbDescription = ^TAbiGrantUsbDescription;
+  PAbiUsbRawList = ^TAbiUsbRawList;
+  PAbiUsbRawOpen = ^TAbiUsbRawOpen;
+  PAbiUsbRawDescriptorPiece = ^TAbiUsbRawDescriptorPiece;
 
   { An isochronous packet of a DriverUsbIsochronous* transfer, in the
     ring's pool. }

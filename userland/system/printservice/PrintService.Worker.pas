@@ -63,6 +63,7 @@ type
     FUnplugged: Boolean;
     function OpenConnection(out Connection: THttpConnection; out Path: string): LongInt;
     procedure CloseConnection(Failed: Boolean);
+    function StartSecure(const Host: string): LongInt;
     function HttpExchange(const Method, Path, ContentType: string; const Body: TBytes; Timeout: LongInt;
       out Response: THttpResponse): LongInt;
     function IppCall(Request: TIppMessage; out Response: TIppMessage; out Problem: string): LongInt;
@@ -150,8 +151,34 @@ begin
   FreeAndNil(FTcpTransport);
   FTcpTransport := TTcpTransport.Create;
   Result := FTcpTransport.Connect(Parsed.Host, Parsed.Port);
+  if (Result = ErrorNone) and Parsed.Secure then
+    Result := StartSecure(Parsed.Host);
   if Result = ErrorNone then
     Connection := THttpConnection.Create(FTcpTransport, Parsed.Host + ':' + IntToStr(Parsed.Port));
+end;
+
+{ TLS to a network printer: its certificate learnt the first time and
+  kept with it (SavePrinterList), the same one asked for after. }
+function TPrinterWorker.StartSecure(const Host: string): LongInt;
+var
+  Pin: string;
+begin
+  EnterCriticalSection(PrintLock);
+  Pin := FPrinter.CertificatePin;
+  LeaveCriticalSection(PrintLock);
+  Result := FTcpTransport.StartTls(Host, Pin);
+  if Result <> ErrorNone then
+  begin
+    SetState('TLS: ' + FTcpTransport.TlsError);
+    Exit;
+  end;
+  if (Pin = '') and (FTcpTransport.PeerPin <> '') then
+  begin
+    EnterCriticalSection(PrintLock);
+    FPrinter.CertificatePin := FTcpTransport.PeerPin;
+    SavePrinterList;
+    LeaveCriticalSection(PrintLock);
+  end;
 end;
 
 procedure TPrinterWorker.CloseConnection(Failed: Boolean);

@@ -49,6 +49,11 @@ uses
 
 procedure StartRelayWorker(Relay: PRelay);
 
+var
+  { Relay.UsbRaw: a program's relay ended because the program let go of
+    its grant (the interface goes back to having no driver). }
+  ProgramRelayEnded: procedure(Relay: PRelay) = nil;
+
 implementation
 
 uses
@@ -58,6 +63,7 @@ uses
   Kernel.Events,
   Kernel.Scheduler,
   Processes.Thread,
+  Objects.Manager,
   Relay.Control,
   Relay.Lifecycle,
   Relay.Recovery,
@@ -127,6 +133,16 @@ begin
     PhaseRestartDelay:
       if Now >= Relay^.RestartAt then
         BeginHostStart(Relay);
+    PhaseProgram:
+      begin
+        { The program closed the grant's handle, or ended. }
+        if (Relay^.Grant <> nil) and (ObjectHandleCount(Relay^.Grant) <= 0) then
+        begin
+          Relay^.ProgramClosed := True;
+          Relay^.RemovalAsked := True;
+        end;
+        Exit;
+      end;
   end;
   if Relay^.HostReported then
     TakeHostReport(Relay);
@@ -180,6 +196,8 @@ begin
       CancelSleep(Relay^.Completion);
   until False;
   RemoveRelayedDevice(Relay);
+  if Relay^.ProgramClosed and Assigned(ProgramRelayEnded) then
+    ProgramRelayEnded(Relay);
   Relay^.WorkerEnded := True;
   SignalEvent(Relay^.RemovalDone);
 end;

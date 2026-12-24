@@ -27,16 +27,19 @@
 
     - the protocol: a message's bytes, answers cut across reads, the
       class descriptor (QEMU's usb-ccid's values), ATRs (T=0 only; T=1
-      with TA1, IFSC, BWI/CWI and its TCK; a wrong TCK), SetParameters'
-      data, the protocol chosen;
+      with TA1, IFSC, BWI/CWI and its TCK; a wrong TCK; TA2's specific
+      mode), SetParameters' data, the protocol chosen; PPS: the rates,
+      TA1 or a lower Di the reader allows, the request and the card's
+      answer (echoed, PPS1 left out, refusals);
     - T=0: 6Cxx (Le again) and 61xx (GET RESPONSE) on a modelled card;
     - T=1: the IFSD told, a command chained in IFSC pieces, an answer
       chained, a WTX request answered (and its BWI on the next
       XfrBlock), a block with a bad LRC asked again;
     - the driver on a TPDU reader: the registration, the slots' states,
       a card put in (NotifySlotChange), powered on (the ATR, T=1, no
-      SetParameters when the reader sets them; SetParameters when it
-      does not), APDUs, a time extension, the card taken out, an
+      SetParameters when the reader sets them; when it does not, PPS
+      and SetParameters at TA1's rate, a refused or unanswered PPS
+      powering the card on again at the default rate), APDUs, a time extension, the card taken out, an
       answer that never comes, the unplug;
     - an APDU-level reader: an answer chained (bChainParameter);
     - a character-level reader refused.
@@ -223,6 +226,7 @@ var
   Reply: TCcidAnswer;
   Descriptor: TCcidDescriptor;
   Atr: TAtr;
+  FiDi: Byte;
 begin
   Message := BuildCcidMessage(CcidXfrBlock, 0, 5, 4, 0, 0, Bytes([0, $A4, 4, 0]));
   Check(HexOf(Message) = '6F04000000000504000000A40400', 'ccid: an XfrBlock''s bytes');
@@ -252,6 +256,26 @@ begin
   Check(HexOf(Parameters) = '18100045' + '00FE00', 'ccid: SetParameters for T=1');
   Check(HexOf(AtrParameters(ParseAtr(HexBytes('3B021450')), 0)) = '1100000A00',
     'ccid: SetParameters for T=0');
+  { PPS. }
+  Check((CardBitRate($11, 4000) = 10752) and (CardBitRate($18, 4000) = 129032) and (CardBitRate($71, 4000) = 0),
+    'ccid: a card''s bit rate from Fi, Di and the clock');
+  Descriptor.DefaultClock := 4000;
+  Descriptor.MaximumDataRate := 344086;
+  Check(ChooseFiDi(Atr, Descriptor) = $18, 'ccid: TA1 taken when the reader is fast enough');
+  Descriptor.MaximumDataRate := 50000;
+  Check(ChooseFiDi(Atr, Descriptor) = $13, 'ccid: a lower Di when the reader is not');
+  Descriptor.MaximumDataRate := 9600;
+  Check(ChooseFiDi(Atr, Descriptor) = $11, 'ccid: the default rate when nothing fits');
+  Check(HexOf(BuildPpsRequest(1, $18)) = 'FF1118F6', 'ccid: a PPS request with PPS1');
+  Check(HexOf(BuildPpsRequest(1, $11)) = 'FF01FE', 'ccid: a PPS request for the protocol only');
+  Check(PpsAccepted(HexBytes('FF1118F6'), HexBytes('FF1118F6'), FiDi) and (FiDi = $18), 'ccid: PPS echoed');
+  Check(PpsAccepted(HexBytes('FF1118F6'), HexBytes('FF01FE'), FiDi) and (FiDi = $11),
+    'ccid: PPS1 left out: the default rate');
+  Check(not PpsAccepted(HexBytes('FF1118F6'), HexBytes('FF1113FD'), FiDi), 'ccid: another rate is a refusal');
+  Check(not PpsAccepted(HexBytes('FF1118F6'), HexBytes('FF1018F7'), FiDi), 'ccid: another protocol is a refusal');
+  Check(not PpsAccepted(HexBytes('FF1118F6'), HexBytes('FF1118F7'), FiDi), 'ccid: a wrong PCK is a refusal');
+  Atr := ParseAtr(HexBytes('3B951810004546504F53'));
+  Check(Atr.SpecificMode and not Atr.ImplicitParameters and (Atr.SpecificProtocol = 0), 'ccid: TA2''s specific mode');
 end;
 
 procedure TestT0;
@@ -332,6 +356,9 @@ type
     ApduLevel, Silent, Extension: Boolean;
     LastParameters: TBytes;
     LastBwi: Byte;
+    { PPS: 0 the card echoes it, 1 answers another rate, 2 mute. }
+    PpsAnswer: LongInt;
+    LastPps: TBytes;
     ChainStep: LongInt;
     procedure Reply(MessageType, Slot, Sequence, Status, Error, Third: Byte; const Data: TBytes);
   end;
@@ -417,6 +444,16 @@ begin
         LastBwi := Data[7];
         if not CardIn then
           Reply(CcidDataBlock, 0, Sequence, CcidCardAbsent or $40, CcidErrorCardMute, 0, nil)
+        else if (Length(Payload) >= 3) and (Payload[0] = $FF) then
+        begin
+          LastPps := Payload;
+          case PpsAnswer of
+            0: Reply(CcidDataBlock, 0, Sequence, CcidCardActive, 0, 0, Payload);
+            1: Reply(CcidDataBlock, 0, Sequence, CcidCardActive, 0, 0, HexBytes('FF1113FD'));
+          else
+            Reply(CcidDataBlock, 0, Sequence, CcidCardActive or $40, CcidErrorCardMute, 0, nil);
+          end;
+        end
         else if ApduLevel then
         begin
           if (Length(Payload) = 0) and (Data[8] = $10) then
@@ -600,8 +637,36 @@ begin
   Run.Model.Messages := '';
   Ask(Run, SmartcardDriverPowerOn, nil);
   Check(AnswerOf(Run.Channel, SmartcardDriverPowerOn, Message) and (Message.Status = ErrorNone) and
-    (Run.Model.Messages = '62 61 ') and (HexOf(Run.Model.LastParameters) = '11100045' + '00FE00'),
-    'ccid: SetParameters for T=1 when the reader does not set them (the default rate without its PPS)');
+    (Run.Model.Messages = '62 6F 61 ') and (HexOf(Run.Model.LastPps) = 'FF1114FA') and
+    (HexOf(Run.Model.LastParameters) = '14100045' + '00FE00'),
+    'ccid: a reader that does not negotiate: PPS (TA1 18h is past its 115200 bit/s at 4 MHz: Di 8), ' +
+    'then SetParameters at that rate');
+  { The card answers another rate: off, on again, the default rate. }
+  Ask(Run, SmartcardDriverPowerOff, nil);
+  AnswerOf(Run.Channel, SmartcardDriverPowerOff, Message);
+  Run.Model.PpsAnswer := 1;
+  Run.Model.Messages := '';
+  Ask(Run, SmartcardDriverPowerOn, nil);
+  Check(AnswerOf(Run.Channel, SmartcardDriverPowerOn, Message) and (Message.Status = ErrorNone) and
+    (Message.Value = 1) and (Run.Model.Messages = '62 6F 63 62 61 ') and
+    (HexOf(Run.Model.LastParameters) = '11100045' + '00FE00'),
+    'ccid: a PPS refused: powered on again and left at the default rate');
+  { A mute card's PPS. }
+  Ask(Run, SmartcardDriverPowerOff, nil);
+  AnswerOf(Run.Channel, SmartcardDriverPowerOff, Message);
+  Run.Model.PpsAnswer := 2;
+  Run.Model.Messages := '';
+  Ask(Run, SmartcardDriverPowerOn, nil);
+  Check(AnswerOf(Run.Channel, SmartcardDriverPowerOn, Message) and (Message.Status = ErrorNone) and
+    (Run.Model.Messages = '62 6F 63 62 61 '), 'ccid: a PPS unanswered by the card: the same');
+  { And the next power on tries PPS again. }
+  Ask(Run, SmartcardDriverPowerOff, nil);
+  AnswerOf(Run.Channel, SmartcardDriverPowerOff, Message);
+  Run.Model.PpsAnswer := 0;
+  Run.Model.Messages := '';
+  Ask(Run, SmartcardDriverPowerOn, nil);
+  Check(AnswerOf(Run.Channel, SmartcardDriverPowerOn, Message) and (Run.Model.Messages = '62 6F 61 '),
+    'ccid: PPS tried again at the next power on');
   StopCcid(Run);
   { An APDU-level reader chaining its answer. }
   StartCcid($000204BE, Run);

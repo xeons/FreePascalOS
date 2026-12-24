@@ -90,6 +90,15 @@ function UsbRelayStop(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Conte
 procedure UsbRelayForget(Device: PUsbDevice; Context: Pointer);
 { The relay bound to node NodeId, nil if none. }
 function RelayOfNode(NodeId: QWord): PRelay;
+{ A program's raw access (Relay.UsbRaw): a relay with no driver host for
+  the interface, in PhaseProgram, for process ProcessId; nil if none
+  could be made. }
+function BindUsbInterfaceForProgram(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; DriverName: PChar;
+  ProcessId: QWord): PRelay;
+{ After a program's relay ended because the program let go: its binding
+  is let go (the device's removal no longer calls it); the interface's
+  node id, 0 if none. }
+function ReleaseProgramBinding(Relay: PRelay): QWord;
 { Device queries show the user-mode part of the nodes' bindings. }
 procedure InstallUserModeBindingQueries;
 
@@ -383,6 +392,8 @@ begin
     Description.Endpoints[Index].Interval := Binding^.Info.Endpoints[Index].Interval;
   end;
   CopyText(@Description.Location[0], @Binding^.Location[0], SizeOf(Description.Location));
+  if (Binding^.Relay <> nil) and (Binding^.Relay^.ProgramProcessId <> 0) then
+    Description.GrantFlags := Description.GrantFlags or GrantUsbRawAccess;
   Description.ClaimedCount := Binding^.ClaimedCount;
   for Index := 0 to Binding^.ClaimedCount - 1 do
   begin
@@ -838,8 +849,8 @@ begin
   Result := (PtrUInt(Binding) - PtrUInt(@Bindings[0])) div SizeOf(TUsbBinding);
 end;
 
-function BindUsbInterfaceToRelay(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; DriverName: PChar;
-  ClassKind: LongWord; DualMode: Boolean): Boolean;
+function BindInterface(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; DriverName: PChar;
+  ClassKind: LongWord; DualMode: Boolean; ProgramProcessId: QWord): PRelay;
 var
   Binding: PUsbBinding;
   Setup: TRelaySetup;
@@ -850,7 +861,7 @@ var
   Indexed: PIndexedDriver;
   Relay: PRelay;
 begin
-  Result := False;
+  Result := nil;
   InterfaceIndex := (PtrUInt(UsbInterface) - PtrUInt(@Device^.Interfaces.Interfaces[0])) div SizeOf(TUsbInterfaceInfo);
   if (InterfaceIndex < 0) or (InterfaceIndex >= Device^.Interfaces.InterfaceCount) then
     Exit;
@@ -883,7 +894,8 @@ begin
   Setup.BusKind := DriverBusUsbInterface;
   Setup.ClassKind := ClassKind;
   Setup.DualMode := DualMode;
-  Setup.WaitForDriver := not DriverIsInstalled(DriverName);
+  Setup.ProgramProcessId := ProgramProcessId;
+  Setup.WaitForDriver := (ProgramProcessId = 0) and not DriverIsInstalled(DriverName);
   Setup.Usb.Context := Binding;
   Setup.Usb.Describe := @DescribeInterface;
   Setup.Usb.Control := @ControlTransfer;
@@ -922,8 +934,53 @@ begin
     Inc(Indexed^.BoundCount);
   Binding^.Relay := Relay;
   UsbAddRemovalHandler(Device, @InterfaceRemoved, Binding);
-  UsbSetInterfaceContext(Device, Binding);
-  Result := True;
+  if ProgramProcessId = 0 then
+    UsbSetInterfaceContext(Device, Binding)
+  else
+    Node^.DriverContext := Binding;
+  Result := Relay;
+end;
+
+function BindUsbInterfaceToRelay(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; DriverName: PChar;
+  ClassKind: LongWord; DualMode: Boolean): Boolean;
+begin
+  Result := BindInterface(Device, UsbInterface, DriverName, ClassKind, DualMode, 0) <> nil;
+end;
+
+function BindUsbInterfaceForProgram(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; DriverName: PChar;
+  ProcessId: QWord): PRelay;
+begin
+  Result := BindInterface(Device, UsbInterface, DriverName, DriverClassService, False, ProcessId);
+end;
+
+function ReleaseProgramBinding(Relay: PRelay): QWord;
+var
+  Index: LongInt;
+  Binding: PUsbBinding;
+  PreviousLevel: TPriorityLevel;
+  Device: PUsbDevice;
+  Gone: Boolean;
+begin
+  Result := 0;
+  MakeBindingsReady;
+  Binding := nil;
+  for Index := 0 to MaximumBindings - 1 do
+    if Bindings[Index].InUse and (Bindings[Index].Relay = Relay) then
+    begin
+      Binding := @Bindings[Index];
+      Break;
+    end;
+  if Binding = nil then
+    Exit;
+  Result := Binding^.NodeId;
+  PreviousLevel := AcquireSpinLock(BindingsLock);
+  Gone := Binding^.Gone;
+  Binding^.Gone := True;
+  Device := Binding^.Device;
+  ReleaseSpinLock(BindingsLock, PreviousLevel);
+  { Still plugged in: its removal no longer concerns the binding. }
+  if not Gone then
+    UsbRemoveHandlers(Device, Binding);
 end;
 
 function RelayOfNode(NodeId: QWord): PRelay;
@@ -948,7 +1005,7 @@ begin
   Binding.DriverMode := DeviceDriverModeUser;
   Binding.RelayId := Relay^.Id;
   case Relay^.Phase of
-    PhaseRunning: Binding.RelayState := RelayStateRunning;
+    PhaseRunning, PhaseProgram: Binding.RelayState := RelayStateRunning;
     PhaseRestartDelay: Binding.RelayState := RelayStateRecovering;
     PhaseFailed: Binding.RelayState := RelayStateFailed;
     PhaseRemoved: Binding.RelayState := RelayStateRemoved;
@@ -959,6 +1016,8 @@ begin
   end;
   Binding.Restarts := Relay^.Restarts;
   Binding.HostProcessId := Relay^.HostProcessId;
+  if Relay^.Phase = PhaseProgram then
+    Binding.HostProcessId := Relay^.ProgramProcessId;
 end;
 
 procedure InstallUserModeBindingQueries;

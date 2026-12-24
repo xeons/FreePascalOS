@@ -52,7 +52,8 @@ uses
   Ipp.Http,
   Pwg.Raster,
   Escl.Protocol,
-  Scan.Documents;
+  Scan.Documents,
+  Dnssd.Messages;
 
 type
   { Gives the bytes it holds Step at a time. }
@@ -323,6 +324,70 @@ begin
     'uri: IPP''s port and path by default');
   Check(ParsePrinterUri('http://[fe80::1]/eSCL', Uri) and (Uri.Host = 'fe80::1') and (Uri.Port = 80), 'uri: IPv6, http');
   Check(not ParsePrinterUri('lpd://printer/queue', Uri), 'uri: other schemes are refused');
+  Check(ParsePrinterUri('ipps://printer.local/ipp/print', Uri) and Uri.Secure and (Uri.Port = 631),
+    'uri: ipps on 631 over TLS');
+  Check(ParsePrinterUri('https://scanner/eSCL', Uri) and Uri.Secure and (Uri.Port = 443), 'uri: https on 443');
+  Check(ParsePrinterUri('ipp://printer', Uri) and not Uri.Secure, 'uri: ipp is not TLS');
+end;
+
+function HexBytes(const Hex: string): TBytes;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Hex) div 2);
+  for Index := 0 to High(Result) do
+    Result[Index] := StrToInt('$' + Copy(Hex, 2 * Index + 1, 2));
+end;
+
+procedure TestDnssd;
+const
+  { A printer's answer as responders give it: the PTR, then SRV, TXT, A
+    and AAAA as additional records, names compressed. }
+  Answer = '000084000000000100000004045F697070045F746370056C6F63616C00000C00010000007800110E4F6666696365205072' +
+    '696E746572C00CC027002180010000007800100000000021B7077072696E746572C016C0270010800100000078002209747874' +
+    '766572733D310C72703D6970702F7072696E740A74793D4D6F64656C2058C04A000180010000007800040A000202C04A001C80' +
+    '01000000780010FE800000000000000000000000000001';
+var
+  Query: TBytes;
+  Records: TDnssdRecords;
+  Services: TDiscoveredServices;
+  Lines: TStringArray;
+  Truncated: TBytes;
+begin
+  Query := BuildBrowseQuery($1230, ['_ipp._tcp.local']);
+  CheckBytes(@Query[0], Length(Query), '123000000001000000000000045F697070045F746370056C6F63616C00000C8001',
+    'dns-sd: a browse query asks PTR with the unicast-response bit');
+  Query := BuildBrowseQuery(1, PrinterServiceTypes);
+  Check((Length(Query) > 12) and (Query[5] = 2), 'dns-sd: one question for each service type');
+  Check(ParseDnssdResponse(HexBytes(Answer), Records) and (Length(Records) = 5), 'dns-sd: the answer''s five records');
+  Check((Records[0].RecordType = DnssdTypePtr) and (Records[0].Target = 'Office Printer._ipp._tcp.local'),
+    'dns-sd: PTR to the instance');
+  Check((Records[1].RecordType = DnssdTypeSrv) and (Records[1].Port = 8631) and (Records[1].Target = 'printer.local'),
+    'dns-sd: SRV host and port through compressed names');
+  Check((Records[4].RecordType = DnssdTypeAaaa) and (Records[4].Address = 'fe80:0:0:0:0:0:0:1'), 'dns-sd: AAAA');
+  Services := nil;
+  MergeDnssdRecords(Records, PrinterServiceTypes, Services);
+  Check((Length(Services) = 1) and (Services[0].InstanceLabel = 'Office Printer') and Services[0].HasSrv and
+    Services[0].HasTxt and (Length(Services[0].Addresses) = 2), 'dns-sd: one printer with all it needs');
+  Check(ServiceUri(Services[0]) = 'ipp://10.0.2.2:8631/ipp/print', 'dns-sd: its URI from the A record and rp');
+  Lines := DiscoveredLines(Services);
+  Check((Length(Lines) = 1) and (Lines[0] = 'Office Printer'#9'ipp://10.0.2.2:8631/ipp/print'#9'Model X'),
+    'dns-sd: the listing line');
+  Services := nil;
+  MergeDnssdRecords(Records, ScannerServiceTypes, Services);
+  Check(Length(Services) = 0, 'dns-sd: printers are not scanners');
+  Services := nil;
+  SetLength(Services, 1);
+  Services[0].ServiceType := '_uscans._tcp.local';
+  Services[0].Port := 443;
+  Services[0].Addresses := ['fe80::2'];
+  Services[0].Texts := ['rs=/eSCL'];
+  Check(ServiceUri(Services[0]) = 'https://[fe80::2]:443/eSCL', 'dns-sd: an eSCL scanner over TLS, IPv6');
+  Truncated := Copy(HexBytes(Answer), 0, 60);
+  Check(not ParseDnssdResponse(Truncated, Records), 'dns-sd: a cut answer is refused');
+  Check(not ParseDnssdResponse(Query, Records), 'dns-sd: a query is not an answer');
+  Check(InstanceLabelOf('Lab\032Printer\.2._ipp._tcp.local') = 'Lab Printer.2', 'dns-sd: escapes undone');
 end;
 
 procedure TestEscl;
@@ -415,5 +480,6 @@ begin
   TestRaster;
   TestHttp;
   TestPrinterUris;
+  TestDnssd;
   FinishChecks('Print test');
 end.

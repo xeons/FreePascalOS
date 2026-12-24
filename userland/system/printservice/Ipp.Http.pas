@@ -82,10 +82,13 @@ type
   TPrinterUri = record
     Scheme, Host, Path: string;
     Port: Word;
+    { ipps, https: over TLS. }
+    Secure: Boolean;
   end;
 
-{ ipp://host[:port]/path, http://host[:port]/path (ipps is not taken
-  yet: no TLS here); usb://location for a USB printer's. }
+{ ipp://host[:port]/path, ipps://..., http://host[:port]/path,
+  https://... (ipp and ipps on 631, http on 80, https on 443);
+  usb://location for a USB printer's. }
 function ParsePrinterUri(const Uri: string; out Parsed: TPrinterUri): Boolean;
 { The field's value ('' if absent). }
 function HttpField(const Response: THttpResponse; const Name: string): string;
@@ -299,8 +302,11 @@ begin
     HostPart := Copy(Rest, 1, Slash - 1);
     Parsed.Path := Copy(Rest, Slash, MaxInt);
   end;
+  Parsed.Secure := (Parsed.Scheme = 'ipps') or (Parsed.Scheme = 'https');
   if Parsed.Scheme = 'http' then
     Parsed.Port := 80
+  else if Parsed.Scheme = 'https' then
+    Parsed.Port := 443
   else
     Parsed.Port := 631;
   if (HostPart <> '') and (HostPart[1] = '[') then
@@ -322,7 +328,8 @@ begin
     else
       Parsed.Host := HostPart;
   end;
-  Result := (Parsed.Host <> '') and ((Parsed.Scheme = 'ipp') or (Parsed.Scheme = 'http') or (Parsed.Scheme = 'usb'));
+  Result := (Parsed.Host <> '') and ((Parsed.Scheme = 'ipp') or (Parsed.Scheme = 'ipps') or (Parsed.Scheme = 'http') or
+    (Parsed.Scheme = 'https') or (Parsed.Scheme = 'usb'));
 end;
 
 end.

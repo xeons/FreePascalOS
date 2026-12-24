@@ -211,7 +211,10 @@ type
     { No driver of its name registered by the driver service yet. }
     PhaseWaitingForDriver,
     { The device went away: the worker took the instance down and ended. }
-    PhaseRemoved
+    PhaseRemoved,
+    { A program's raw access (/dev/usb, Relay.UsbRaw): no driver host;
+      the program holds the grant, and the relay goes when it lets go. }
+    PhaseProgram
   );
 
   TOutstandingRequest = record
@@ -348,6 +351,10 @@ type
     FailureTimes: array[0..RecoveryLimit - 1] of QWord;
     RestartAt: QWord;
     HostProcessId: QWord;
+    { PhaseProgram: the program that holds the grant, and whether the
+      relay went because it let go (closed the grant or ended). }
+    ProgramProcessId: QWord;
+    ProgramClosed: Boolean;
     { Set by the driver service's thread. }
     HostReported: Boolean;
     HostReportStatus: LongInt;

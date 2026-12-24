@@ -65,7 +65,7 @@ type
   TFingerprintReader = class
   public
     Peer: TFingerprintPeer;
-    Name, Device, Firmware, Location: string;
+    Name, Device, Firmware, Location, Serial: string;
     Templates, Stages: LongInt;
     { The program whose request the reader runs; nil when idle. }
     Busy: TFingerprintPeer;
@@ -294,8 +294,11 @@ begin
       State := 'busy'
     else
       State := 'ready';
-    Result := Result + Format('%s %s firmware=%s templates=%d touches=%d %s %s'#10, [Reader.Name, Reader.Device,
+    Result := Result + Format('%s %s firmware=%s templates=%d touches=%d %s %s', [Reader.Name, Reader.Device,
       Reader.Firmware, Reader.Templates, Reader.Stages, Reader.Location, State]);
+    if Reader.Serial <> '' then
+      Result := Result + ' serial=' + Reader.Serial;
+    Result := Result + #10;
   end;
 end;
 
@@ -475,6 +478,8 @@ begin
           Peer.Reader.Firmware := Parts[1];
         if Length(Parts) > 2 then
           Peer.Reader.Location := Parts[2];
+        if Length(Parts) > 3 then
+          Peer.Reader.Serial := Parts[3];
         Peer.Reader.Templates := Message.Value;
         Peer.Reader.Stages := Message.Value2;
         FReaders.Add(Peer.Reader);

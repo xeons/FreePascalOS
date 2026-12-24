@@ -95,6 +95,9 @@ type
   TPrinter = class
   public
     Name, Uri, DeviceId, Location: string;
+    { ipps: the fingerprint its certificate had the first time
+      (Ipp.Transports), '' until then. }
+    CertificatePin: string;
     Kind: TPrinterKind;
     { USB: the driver's channel (-1 while unplugged). }
     Channel: Int64;
@@ -272,12 +275,15 @@ var
 begin
   Lines := TStringList.Create;
   try
-    Lines.Add('# The print service''s network printers: name<TAB>uri.');
+    Lines.Add('# The print service''s network printers: name<TAB>uri[<TAB>certificate pin].');
     for Index := 0 to Printers.Count - 1 do
     begin
       Printer := TPrinter(Printers[Index]);
       if not Printer.Removed and (Printer.Kind = PrinterNetwork) then
-        Lines.Add(Printer.Name + #9 + Printer.Uri);
+        if Printer.CertificatePin <> '' then
+          Lines.Add(Printer.Name + #9 + Printer.Uri + #9 + Printer.CertificatePin)
+        else
+          Lines.Add(Printer.Name + #9 + Printer.Uri);
     end;
     ForceDirectories(ExtractFileDir(PrinterListFile));
     try
@@ -311,6 +317,12 @@ begin
       Printer := TPrinter.Create;
       Printer.Name := Copy(Lines[Index], 1, Tab - 1);
       Printer.Uri := Copy(Lines[Index], Tab + 1, MaxInt);
+      Tab := Pos(#9, Printer.Uri);
+      if Tab > 0 then
+      begin
+        Printer.CertificatePin := Copy(Printer.Uri, Tab + 1, MaxInt);
+        Printer.Uri := Copy(Printer.Uri, 1, Tab - 1);
+      end;
       Printer.Kind := PrinterNetwork;
       Printers.Add(Printer);
     end;

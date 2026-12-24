@@ -55,7 +55,7 @@ type
     constructor Create;
     destructor Destroy; override;
     function Connect: Boolean;
-    { "name device firmware=... templates=N touches=N location state"
+    { "name device firmware=... templates=N touches=N location state[ serial=...]"
       lines. }
     function Readers(out Lines: TStringArray): LongInt;
     function Enroll(const UserName: string; Finger: LongInt; Progress: TFingerprintProgress): LongInt;

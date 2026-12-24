@@ -34,8 +34,11 @@
   come within 2 s, the answer within 5 s, except for a command that
   waits for a finger (a capture, waiting for the finger to lift).
 
-  At the start: the firmware's version (an "APP" firmware, not the
-  boot loader's), the sensor configuration written to its flash (which
+  At the start: the serial number (the string descriptor), which
+  libfprint's goodixmoc expects to end in "B0" (it says so and goes on,
+  and so does this driver: libfprint read for behaviour); the serial is
+  given to the service with the reader. Then the firmware's version (an
+  "APP" firmware, not the boot loader's), the sensor configuration written to its flash (which
   answers how many templates it holds), the template list (if it
   cannot be read, every template is deleted). Then the reader is
   registered with the service, which asks for:
@@ -91,6 +94,7 @@ type
     FStages, FStage: LongInt;
     FMaximumPrints: LongInt;
     FFirmware: string;
+    FSerial: string;
     FTemplateId: TBytes;
     FUserId: string;
     FEndStatus: LongInt;
@@ -106,6 +110,8 @@ type
     procedure Finish(Status: LongInt);
     procedure EndOperation;
     procedure Register;
+    procedure AskVersion;
+    procedure SerialRead(const Completion: TUsbCompletion);
     procedure Tell(Code: LongWord; Status, Value, Value2: LongInt);
     procedure Capture;
     procedure Begin_(Operation: TGoodixOperation; const Request: TFingerprintMessage);
@@ -128,6 +134,7 @@ type
     property Stages: LongInt read FStages;
     property MaximumPrints: LongInt read FMaximumPrints;
     property Firmware: string read FFirmware;
+    property Serial: string read FSerial;
     property Step: TGoodixStep read FStep;
     property Operation: TGoodixOperation read FOperation;
     property CommandsSent: LongInt read FCommandsSent;
@@ -146,6 +153,11 @@ uses
 const
   TagOut = 1;
   TagIn = 2;
+  TagDeviceDescriptor = 3;
+  TagSerial = 4;
+  DeviceDescriptorBytes = 18;
+  StringDescriptorBytes = 255;
+  LanguageEnglishUs = $0409;
   ReadBytes = 2048;
   AcknowledgeMilliseconds = 2000;
   AnswerMilliseconds = 5000;
@@ -244,8 +256,51 @@ begin
   PostRead;
   FOperation := OperationStart;
   FStep := StepVersion;
-  Send(GoodixGetVersion, GoodixDefault, Bytes([0]), False);
+  FDeadline := Now + AcknowledgeMilliseconds;
+  if not Submit(UsbControlTransfer(TagDeviceDescriptor, $80, 6, $0100, 0, nil, DeviceDescriptorBytes)) then
+    AskVersion;
   Result := ErrorNone;
+end;
+
+procedure TGoodixDriver.AskVersion;
+begin
+  if FSerial = '' then
+    Say('the reader has no serial number')
+  else if not FSerial.EndsWith('B0') then
+    Say(Format('serial %s does not end in B0, which libfprint does not support either; going on', [FSerial]));
+  Send(GoodixGetVersion, GoodixDefault, Bytes([0]), False);
+end;
+
+{ The device descriptor's iSerialNumber, then that string. }
+procedure TGoodixDriver.SerialRead(const Completion: TUsbCompletion);
+var
+  Index: LongInt;
+begin
+  if Completion.Tag = TagDeviceDescriptor then
+  begin
+    if (Completion.Status = ErrorNone) and (Completion.Moved >= DeviceDescriptorBytes) and
+       (Completion.Data[16] <> 0) and
+       Submit(UsbControlTransfer(TagSerial, $80, 6, $0300 or Completion.Data[16], LanguageEnglishUs, nil,
+         StringDescriptorBytes)) then
+      Exit;
+    AskVersion;
+    Exit;
+  end;
+  FSerial := '';
+  if (Completion.Status = ErrorNone) and (Completion.Moved >= 2) and (Completion.Data[1] = 3) then
+  begin
+    Index := 2;
+    while (Index + 1 < LongInt(Completion.Moved)) and (Index + 1 < Completion.Data[0]) do
+    begin
+      { The serial's characters are ASCII; others shown as "?". }
+      if (Completion.Data[Index + 1] = 0) and (Completion.Data[Index] in [$20..$7E]) then
+        FSerial := FSerial + Char(Completion.Data[Index])
+      else
+        FSerial := FSerial + '?';
+      Inc(Index, 2);
+    end;
+  end;
+  AskVersion;
 end;
 
 procedure TGoodixDriver.PostRead;
@@ -302,6 +357,9 @@ var
   Bad: Boolean;
 begin
   case Completion.Tag of
+    TagDeviceDescriptor, TagSerial:
+      if FOperation = OperationStart then
+        SerialRead(Completion);
     TagOut:
       if Completion.Status <> ErrorNone then
       begin
@@ -613,7 +671,7 @@ begin
   end;
   Message := NewFingerprintMessage(FingerprintDriverRegister, FMaximumPrints, LowerCase(IntToHex(
     FUsbDescription.Vendor, 4) + ':' + IntToHex(FUsbDescription.Product, 4)) + #10 + FFirmware + #10 +
-    string(PChar(@FUsbDescription.Location[0])));
+    string(PChar(@FUsbDescription.Location[0])) + #10 + FSerial);
   Message.Value2 := FStages;
   FRegistered := SendFingerprintMessage(ServiceChannel, Message) = ErrorNone;
 end;

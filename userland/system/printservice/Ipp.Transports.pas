@@ -24,9 +24,17 @@
 {
   The byte transports IPP and eSCL run over (Ipp.Http): a TCP
   connection to a network printer (ipp://host:port/path, 631 by
-  default), and IPP over USB: the HTTP stream the usb-printer driver
+  default), with TLS for ipps and https (libtls), and IPP over USB: the HTTP stream the usb-printer driver
   carries on a 7/1/4 interface's bulk endpoints, as PrintUsbData
   messages on the channel its host has to the print service.
+
+  TLS: printers' certificates are mostly their own, signed by nobody
+  the system trusts. One the system's roots vouch for (with the
+  printer's name) is taken; another is taken by its SHA-256
+  fingerprint, as CUPS does for ipps: the first connection to a printer
+  learns it (PeerPin, which the print service keeps with the printer)
+  and later ones must see the same, so a printer whose certificate
+  changed is refused until it is added again.
 }
 unit Ipp.Transports;
 
@@ -41,17 +49,35 @@ uses
   Sys.Sockets,
   Sys.InternetAddresses,
   Sys.HostNames,
+  Tls.Sessions,
+  Tls.SocketTransport,
   Ipp.Http,
   Print.Protocol;
+
+const
+  { The TLS handshake's waits. }
+  TlsHandshakeMilliseconds = 15000;
 
 type
   TTcpTransport = class(TByteTransport)
   private
     FSocket: Int64;
+    FSession: TTlsSocketSession;
+    FTlsContext: TSocketTransportContext;
+    FPeerPin: string;
+    FTlsError: string;
   public
     constructor Create;
     destructor Destroy; override;
     function Connect(const Host: string; Port: Word): LongInt;
+    { After Connect: TLS with ServerName. Pin: the fingerprint the
+      printer's certificate must have if the system's roots do not vouch
+      for it ('' takes any and learns it: PeerPin). ErrorAccessDenied
+      for a certificate refused (TlsError says why). }
+    function StartTls(const ServerName, Pin: string): LongInt;
+    { "sha256:" and the hex of the server certificate's digest. }
+    property PeerPin: string read FPeerPin;
+    property TlsError: string read FTlsError;
     function Write(const Data: TBytes): LongInt; override;
     function Read(Capacity: LongInt; TimeoutMilliseconds: LongInt; out Data: TBytes): LongInt; override;
     procedure Close; override;
@@ -71,6 +97,12 @@ type
 
 
 implementation
+
+uses
+  Crypto.Digests,
+  Tls.Connections,
+  Tls.Errors,
+  Tls.Transport;
 
 constructor TTcpTransport.Create;
 begin
@@ -109,13 +141,78 @@ begin
     Close;
 end;
 
+function CertificatePin(Session: TTlsSocketSession): string;
+var
+  Connection: PTlsConnection;
+  Digest: TDigestOutput;
+begin
+  Result := '';
+  Connection := Session.Connection;
+  if (Connection = nil) or (Length(Connection^.ServerCertificates) = 0) or
+     (Connection^.ServerCertificates[0] = nil) then
+    Exit;
+  ComputeDigest(DigestSha256, Connection^.ServerCertificates[0]^.Encoding.Data,
+    Connection^.ServerCertificates[0]^.Encoding.Length, Digest);
+  Result := 'sha256:' + LowerCase(HexText(@Digest[0], DigestSize(DigestSha256)));
+end;
+
+function TTcpTransport.StartTls(const ServerName, Pin: string): LongInt;
+var
+  Transport: TTlsTransport;
+  Status: LongInt;
+begin
+  FTlsError := '';
+  FPeerPin := '';
+  if FSocket < 0 then
+    Exit(ErrorNotConnected);
+  FreeAndNil(FSession);
+  FSession := TTlsSocketSession.Create;
+  FSession.ServerName := ServerName;
+  { Checked here, below: by the roots, else by the pin. }
+  FSession.VerifyCertificates := False;
+  FSession.ApplicationProtocol := 'http/1.1';
+  FSession.TimeoutMilliseconds := TlsHandshakeMilliseconds;
+  MakeSocketTransport(@FTlsContext, FSocket, TlsHandshakeMilliseconds, Transport);
+  Status := FSession.OpenOver(Transport);
+  if Status <> TlsErrorNone then
+  begin
+    FTlsError := FSession.DescribeError(Status);
+    FreeAndNil(FSession);
+    if Status = TlsErrorTimedOut then
+      Exit(ErrorTimedOut);
+    Exit(ErrorIo);
+  end;
+  FPeerPin := CertificatePin(FSession);
+  if FSession.IgnoredCertificateError = TlsErrorNone then
+    Exit(ErrorNone);
+  if (Pin <> '') and (Pin <> FPeerPin) then
+  begin
+    FTlsError := 'the printer''s certificate changed (' + FPeerPin + ', ' + Pin + ' was kept)';
+    FreeAndNil(FSession);
+    Exit(ErrorAccessDenied);
+  end;
+  Result := ErrorNone;
+end;
+
 function TTcpTransport.Write(const Data: TBytes): LongInt;
+var
+  Done, Moved: Int64;
 begin
   if FSocket < 0 then
     Exit(ErrorNotConnected);
   if Length(Data) = 0 then
     Exit(ErrorNone);
-  Result := SendAll(FSocket, @Data[0], Length(Data));
+  if FSession = nil then
+    Exit(SendAll(FSocket, @Data[0], Length(Data)));
+  Done := 0;
+  while Done < Length(Data) do
+  begin
+    Moved := FSession.Write(@Data[Done], Length(Data) - Done);
+    if Moved <= 0 then
+      Exit(ErrorIo);
+    Inc(Done, Moved);
+  end;
+  Result := ErrorNone;
 end;
 
 function TTcpTransport.Read(Capacity: LongInt; TimeoutMilliseconds: LongInt; out Data: TBytes): LongInt;
@@ -125,6 +222,23 @@ begin
   Data := nil;
   if FSocket < 0 then
     Exit(ErrorNotConnected);
+  if FSession <> nil then
+  begin
+    FTlsContext.TimeoutMilliseconds := TimeoutMilliseconds;
+    SetLength(Data, Capacity);
+    Received := FSession.Read(@Data[0], Capacity);
+    if Received >= 0 then
+    begin
+      SetLength(Data, Received);
+      Exit(ErrorNone);
+    end;
+    Data := nil;
+    if Received = TlsErrorTimedOut then
+      Exit(ErrorTimedOut);
+    if Received = TlsErrorClosed then
+      Exit(ErrorNone);
+    Exit(ErrorIo);
+  end;
   Ready := WaitForSocket(FSocket, SocketReadable, TimeoutMilliseconds);
   if Ready < 0 then
     Exit(LongInt(-Ready));
@@ -141,6 +255,11 @@ end;
 
 procedure TTcpTransport.Close;
 begin
+  if FSession <> nil then
+  begin
+    FSession.Close;
+    FreeAndNil(FSession);
+  end;
   if FSocket >= 0 then
     CloseSocket(FSocket);
   FSocket := -1;
