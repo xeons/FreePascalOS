@@ -38,6 +38,8 @@
 #   \_SB_.FAN0  an ACPI 4.0 fan: _FIF, _FPS of three states (given out of
 #               order), _FST from the controller, _FSL writing FANS;
 #   \_SB_.FAN1  a fan switched by its power resource PRF1 (_PR0);
+#   \_SB_.IETM  a DPTF manager: IDSP (the active policy and an unknown
+#               UUID), _TRT (one entry and a bad one), _ART, PPCC;
 #   \_TZ_.TZ02  a zone reading TMP0 from the controller, _AC0 60 C (FAN0)
 #               and _AC1 45 C (FAN1);
 #   \_SB_.PCI0  a root bridge with XHC_ (_PRW GPE 6Dh, S3, power resource
@@ -345,6 +347,24 @@ controller = scope(
         "FAN1",
         name("_HID", eisa_id("PNP0C0B")),
         name("_PR0", package(path_string("\\_SB_.PRF1"))),
+    ),
+    device(
+        "IETM",
+        name("_HID", eisa_id("INT3400")),
+        name("IDSP", package(buffer(b'\x89\xc3\x95:\xb8\xe4)F\xa5&\xc5,\x88bk\xae'), buffer(bytes(16)))),
+        name("_TRT", package(
+            package(path_string("\\_SB_.FAN0"), path_string("\\_SB_.FAN1"), integer(10), integer(50),
+                    integer(0), integer(0), integer(0), integer(0)),
+            package(path_string("\\_SB_.FAN0"), integer(1)))),
+        name("_ART", package(
+            integer(0),
+            package(path_string("\\_SB_.FAN0"), path_string("\\_SB_.FAN1"), integer(100), integer(100),
+                    integer(80), integer(60), integer(40), integer(20), integer(0xFFFFFFFF), integer(0xFFFFFFFF),
+                    integer(0xFFFFFFFF), integer(0xFFFFFFFF), integer(0xFFFFFFFF)))),
+        name("PPCC", package(
+            integer(2),
+            package(integer(0), integer(2500), integer(6000), integer(28000), integer(32000), integer(250)),
+            package(integer(1), integer(6000), integer(10000), integer(28000), integer(32000), integer(250)))),
     ),
     switched_resource("PRF1"),
     switched_resource("PRW0"),

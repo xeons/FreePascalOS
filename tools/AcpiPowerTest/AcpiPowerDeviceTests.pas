@@ -58,6 +58,7 @@ uses
   Firmware.AcpiThermal,
   Firmware.AcpiFans,
   Firmware.AcpiFanStates,
+  Firmware.DptfTables,
   Firmware.AcpiWakeDevices,
   Firmware.AcpiEmbeddedController,
   Firmware.AcpiProcessorControl,
@@ -374,6 +375,51 @@ begin
   Check(ReadAcpiCoolingSpeed(Zones[Zone].ActiveDevices[1, 0], Percent) and (Percent = 0), 'FAN1 stopped');
 end;
 
+{ --- DPTF ------------------------------------------------------------------------------- }
+
+{ Firmware.DptfTables over \_SB_.IETM. }
+procedure CheckDptfTables;
+var
+  Manager: PAmlNode;
+  Value: TAmlValue;
+  Bitmap: LongWord;
+  Thermal: TThermalRelations;
+  Active: TActiveRelations;
+  Limits: TProcessorPowerLimits;
+begin
+  Manager := LookupText(NamespaceRoot, '\_SB_.IETM');
+  Check(Manager <> nil, 'IETM is found');
+  if Manager = nil then
+    Exit;
+  Check(EvaluatePath(Manager, 'IDSP', nil, 0, Value) and ParsePlatformPolicies(Value, Bitmap), 'IDSP read');
+  ReleaseValue(Value);
+  CheckNumber(Bitmap, 1, 'IDSP: the active policy only (the zero UUID is none)');
+  Value := MakePackage(1);
+  Value.Package^.Elements[0] := MakeInteger(5);
+  Check(not ParsePlatformPolicies(Value, Bitmap), 'IDSP with an integer is invalid');
+  ReleaseValue(Value);
+  Check(EvaluatePath(Manager, '_TRT', nil, 0, Value) and ParseThermalRelations(Value, Manager, Thermal), '_TRT read');
+  ReleaseValue(Value);
+  CheckNumber(Thermal.Count, 1, '_TRT: one entry');
+  CheckNumber(Thermal.Ignored, 1, '_TRT: the short entry ignored');
+  Check(Thermal.Items[0].Source = LookupText(NamespaceRoot, '\_SB_.FAN0'), '_TRT source');
+  Check(Thermal.Items[0].Target = LookupText(NamespaceRoot, '\_SB_.FAN1'), '_TRT target');
+  CheckNumber(Thermal.Items[0].Influence, 10, '_TRT influence');
+  CheckNumber(Thermal.Items[0].SamplePeriod, 50, '_TRT sample period');
+  Check(EvaluatePath(Manager, '_ART', nil, 0, Value) and ParseActiveRelations(Value, Manager, Active), '_ART read');
+  ReleaseValue(Value);
+  CheckNumber(Active.Count, 1, '_ART: one entry after the revision');
+  CheckNumber(Active.Items[0].Weight, 100, '_ART weight');
+  CheckNumber(Active.Items[0].MaximumLevels[2], 60, '_ART _AC2 level');
+  Check(EvaluatePath(Manager, 'PPCC', nil, 0, Value) and ParseProcessorPowerLimits(Value, Limits), 'PPCC read');
+  ReleaseValue(Value);
+  CheckNumber(Limits.Count, 2, 'PPCC: two limits');
+  CheckNumber(Limits.Limits[1].MaximumMilliwatts, 10000, 'PPCC: limit 1 maximum');
+  CheckNumber(Limits.Limits[0].StepMilliwatts, 250, 'PPCC: limit 0 step');
+  Check(TripDeciKelvinIsValid(2180) and TripDeciKelvinIsValid(4480), 'trip range ends are valid');
+  Check(not TripDeciKelvinIsValid(2179) and not TripDeciKelvinIsValid(4481), 'past the trip range is invalid');
+end;
+
 { --- Processors -------------------------------------------------------------------------- }
 
 procedure CheckProcessorControl;
@@ -433,6 +479,7 @@ begin
   CheckWakeDevices;
   CheckEmbeddedController;
   CheckActiveCooling;
+  CheckDptfTables;
   CheckProcessorControl;
 end;
 

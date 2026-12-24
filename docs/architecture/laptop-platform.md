@@ -432,6 +432,23 @@ properties `fan.speed-rpm`, `fan.stateN` (Linux's
 `control:trip:speed:noise:power`). Its cooling device is `Fan` (or the
 node's name), unless a zone's `_ALx` registered it already.
 
+**Intel DPTF** (Linux's int340x_thermal). `Drivers.Int340xZones`: an
+INT340x device's zone, named by its node (SEN1, TCPU), from `_TMP` (or the
+caller's reader), with `_CRT`, `_PSV` and `_AC0`.. as trip points (2180 to
+4480 dK, else invalid) and `_HOT`, `GTSH` as properties; a show-only zone
+read every 5 s and on Notify 90h (81h/91h: trip points again).
+`Drivers.Int3403` (INT3403 and its INTC ids): a device with `_TMP`, or
+`PTYP` 03h, is a sensor zone; `PTYP` 0Bh (charger) or 0Ch (battery) with
+`PPSS` a cooling device set by `SPPC`. `Drivers.Int3400` (the manager,
+INT3400 and its INTC ids): `IDSP`'s policies, `_TRT`, `_ART`, `GDDV`'s
+size, `ODVP`, `DCFG` as properties (`Firmware.DptfTables`), Notify
+83h/88h/A0h; no `_OSC` (Linux runs it only when user space picks a
+policy) and no made-up "INT3400 Thermal" zone. `Drivers.ProcessorThermal`
+(proc_thermal, PCI 0:0.1: Gemini Lake 318Ch, Apollo Lake 5A8Ch and the
+other legacy ids): its companion's `PPCC` as `ppcc.N.*` properties
+(Notify 83h re-reads them) and a zone from `_TMP` or, without one, the
+hottest core (TjMax minus `IA32_THERM_STATUS` 22:16 on each processor).
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags

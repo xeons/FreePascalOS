@@ -228,6 +228,7 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - Intel virtual buttons ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - The tablet mode switch ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - ACPI fans ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Intel DPTF ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
 - [Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages)
   - Calls ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
   - System settings service ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))

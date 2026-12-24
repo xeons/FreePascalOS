@@ -368,7 +368,7 @@ begin
     Move(Fan^.Node^.Name, Name[0], 4);
     Name[4] := #0;
   end;
-  RegisterCoolingDevice(@Name[0], CoolingAcpiFan, @SetFanSpeed, Fan^.Node);
+  RegisterCoolingDevice(@Name[0], CoolingAcpiDevice, @SetFanSpeed, Fan^.Node);
 end;
 
 procedure SayFan(Fan: PAcpiFan);

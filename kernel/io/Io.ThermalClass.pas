@@ -244,6 +244,7 @@ var
   Name: array[0..ClassDeviceNameLength - 1] of Char;
   KindText: PChar;
   Claimed: Boolean;
+  Record_: TAbiCoolingDevice;
 begin
   if (Number < 0) or (Number >= MaximumCoolingDevices) or (CoolingDevices[Number] <> nil) then
     Exit;
@@ -253,6 +254,8 @@ begin
   AppendDecimalText(@Name[0], SizeOf(Name), LongWord(Number));
   if Kind = CoolingAcpiFan then
     KindText := 'Fan'
+  else if (Kind = CoolingAcpiDevice) and GetCoolingDevice(Number, Record_) then
+    KindText := @Record_.Name[0]
   else
     KindText := 'pwm-fan';
   CoolingDevices[Number] := RegisterClassDevice(Node, DeviceClassCoolingDevice, @Name[0], KindText,

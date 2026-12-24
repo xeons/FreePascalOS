@@ -542,11 +542,18 @@ the Raspberry Pi's clock governor below.
   hottest trip point reached until the zone is 3 degrees below it, and
   the zone's routine runs the devices of that trip point and of every
   cooler one (`Io.AcpiPower`: each device once in `Power.Cooling`,
-  running while any zone wants it; `Firmware.AcpiFans`: `_FSL` 100 or 0
-  for a fan with fine control, else its power resources' `_ON`/`_OFF`
-  and `_PS0`/`_PS3`; its speed from `_FST` or the power resource's
-  `_STA`). `CallListCoolingDevices` lists them with their zone and trip
-  point.
+  running while any zone wants it; `Firmware.AcpiFans`: an ACPI 4.0 fan
+  (`_FST`, `_FIF`, `_FPS`, `_FSL`) at its highest or lowest state, else
+  its power resources' `_ON`/`_OFF` and `_PS0`/`_PS3`; its speed from
+  `_FST` or the power resource's `_STA`). A cooling device a driver
+  registered (`CoolingAcpiDevice`: the fan driver's, a DPTF charger's) is
+  driven by the zones only if some `_ALx` lists it. `CallListCoolingDevices`
+  lists them with their zone and trip point.
+- **Show-only zones.** A zone with `ShowOnly` (the INT340x zones of Intel's
+  DPTF, `docs/architecture/laptop-platform.md`) is read and shown with its
+  trip points, and nothing acts on them: Linux binds no cooling to those
+  zones and only logs their critical temperature, leaving them to the
+  thermal daemon. Up to 16 zones.
 - **Notifications.** A Notify on a zone reaches the policy (it only
   notes it: AML is running): 0x80 reads the zone at once, 0x81 and 0x82
   read its trip points (and fans) again first.

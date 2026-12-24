@@ -75,6 +75,9 @@ uses
   Drivers.IntelVirtualButtons,
   Drivers.SocButtons,
   Drivers.AcpiFan,
+  Drivers.Int3403,
+  Drivers.Int3400,
+  Drivers.ProcessorThermal,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -152,6 +155,9 @@ begin
   RegisterIntelVirtualButtonsDriver;
   RegisterSocButtonsDriver;
   RegisterAcpiFanDriver;
+  RegisterInt3403Driver;
+  RegisterInt3400Driver;
+  RegisterProcessorThermalDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;

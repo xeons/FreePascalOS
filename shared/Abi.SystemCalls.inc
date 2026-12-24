@@ -2016,6 +2016,9 @@ const
   { TAbiCoolingDevice.Kind. }
   CoolingAcpiFan = 1;
   CoolingBoardFan = 2;
+  { An ACPI device's own cooling (a fan's driver, a DPTF charger's
+    performance states): driven by the zones whose _ALx lists it, if any. }
+  CoolingAcpiDevice = 3;
   AbiCoolingNameCapacity = 48;
   { TAbiPerformanceState.Flags. }
   PerformanceStateCurrent = $01;
