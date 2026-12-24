@@ -192,11 +192,15 @@ begin
   Info.HighCapacity := Card.HighCapacity;
   Info.FourBitBus := Card.FourBitBus;
   Info.HighSpeed := Card.HighSpeed;
-  if Host^.Ios.BusWidth = MmcBusWidth4 then
-    Width := 4
+  Info.IsMmc := Card.IsMmc;
+  Info.ExtendedCsdRevision := Card.ExtendedCsdRevision;
+  case Host^.Ios.BusWidth of
+    MmcBusWidth8: Width := 8;
+    MmcBusWidth4: Width := 4;
   else
     Width := 1;
-  SetCardHostBus(CardHost, Host^.Ios.ClockHertz, Width, Card.HighSpeed);
+  end;
+  SetCardHostBus(CardHost, Host^.Ios.ClockHertz, Width, Card.HighSpeed, Card.IsMmc);
   RegisterMemoryCard(CardHost, Info);
 end;
 
@@ -228,9 +232,15 @@ begin
     Exit;
   end;
   Disk^.BlockDevice^.MediumIdentity := CardIdentity(Card);
-  { The model: "SD card <product name>". }
-  CopyText(@Disk^.BlockDevice^.Model[0], 'SD card ', BlockDeviceModelLength);
-  if TextLength(@Disk^.BlockDevice^.Model[0]) + 6 < BlockDeviceModelLength then
+  { The model: "SD card <product name>" ("eMMC <product name>", "MMC
+    ..." for a removable one). }
+  if not Card.IsMmc then
+    CopyText(@Disk^.BlockDevice^.Model[0], 'SD card ', BlockDeviceModelLength)
+  else if (Host^.Capabilities and MmcCapNonRemovable) <> 0 then
+    CopyText(@Disk^.BlockDevice^.Model[0], 'eMMC ', BlockDeviceModelLength)
+  else
+    CopyText(@Disk^.BlockDevice^.Model[0], 'MMC ', BlockDeviceModelLength);
+  if TextLength(@Disk^.BlockDevice^.Model[0]) + 7 < BlockDeviceModelLength then
     CopyText(@Disk^.BlockDevice^.Model[0] + TextLength(@Disk^.BlockDevice^.Model[0]), @Disk^.Card.ProductName[0],
       BlockDeviceModelLength - TextLength(@Disk^.BlockDevice^.Model[0]));
   Disk^.BlockDevice^.BlockSize := SdBlockSize;

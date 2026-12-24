@@ -42,6 +42,8 @@
            host has MMC_CAP_SD_HIGHSPEED: the SD high speed timing at
            50 MHz; else 25 MHz
   The bus stays at 3.3 V signalling: UHS-I modes (1.8 V) are not used.
+  MMC and eMMC cards (the same TMmcCard, IsMmc) are Drivers.Mmc.MmcCard's;
+  which one a slot holds is Drivers.Mmc.Rescan's to find.
 }
 unit Drivers.Mmc.SdCard;
 
@@ -56,6 +58,8 @@ uses
 type
   PMmcCard = ^TMmcCard;
   TMmcCard = record
+    { An MMC or eMMC (Drivers.Mmc.MmcCard), not an SD card. }
+    IsMmc: Boolean;
     Rca: LongWord;
     { Addressed by block (SDHC, SDXC) rather than by byte (SDSC). }
     HighCapacity: Boolean;
@@ -65,18 +69,22 @@ type
     Cid: array[0..3] of LongWord;
     Csd: array[0..3] of LongWord;
     Scr: array[0..7] of Byte;
-    ProductName: array[0..5] of Char;
+    { Five characters (SD) or six (MMC). }
+    ProductName: array[0..6] of Char;
     FourBitBus: Boolean;
+    EightBitBus: Boolean;
     HighSpeed: Boolean;
+    { MMC: the extended CSD's revision (EXT_CSD_REV). }
+    ExtendedCsdRevision: Byte;
   end;
 
 { Brings up the card on the powered host (MmcPowerUp). False if it does
   not answer as an SD memory card should; Failure then names the step. }
 function MmcAttachSd(Host: PMmcHost; out Card: TMmcCard; out Failure: PChar): Boolean;
-{ "SDHC", "SDXC" or "SDSC". }
 { A CID or CSD as the card sent it, most significant byte first (16
   bytes; the last, CRC and end bit, is not kept and reads 0). }
 procedure MmcRegisterBytes(constref Words: array of LongWord; out Bytes: array of Byte);
+{ "SDHC", "SDXC", "SDSC" or "MMC". }
 function MmcCardKindText(constref Card: TMmcCard): PChar;
 
 implementation
@@ -265,7 +273,9 @@ end;
 
 function MmcCardKindText(constref Card: TMmcCard): PChar;
 begin
-  if not Card.HighCapacity then
+  if Card.IsMmc then
+    Result := 'MMC'
+  else if not Card.HighCapacity then
     Result := 'SDSC'
   else if Card.BlockCount > SdxcBlocks then
     Result := 'SDXC'

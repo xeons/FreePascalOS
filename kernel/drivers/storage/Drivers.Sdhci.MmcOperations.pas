@@ -22,10 +22,13 @@
   SDHCI's response and check bits), its bus settings the slot's power,
   clock, width and timing (sdhci_set_ios), the card detect and write
   protect switches its present state. The host's capabilities: 4-bit
-  data, SD high speed where the controller says it has it (or clocks
-  at 50 MHz without its bit, QuirkNoHighSpeedBit), non-removable
-  without card detect; f_max the base clock, the largest request the
-  bounce buffer.
+  data, SD and MMC high speed where the controller says it has it (or
+  clocks at 50 MHz without its bit, QuirkNoHighSpeedBit), non-removable
+  without card detect; f_max the base clock, f_min the base clock over
+  the largest divider (2046 from version 3.00, else 256), ocr_avail the
+  bus power's voltage window, the largest request the bounce buffer.
+  The slot's driver adds what its kind of slot has (8-bit data, the
+  reset line, non-removable: an Intel eMMC, Drivers.Sdhci.PciSlots).
 }
 unit Drivers.Sdhci.MmcOperations;
 
@@ -45,6 +48,16 @@ implementation
 
 uses
   Drivers.Sdhci.Registers;
+
+function BusLines(Width: TMmcBusWidth): Integer;
+begin
+  case Width of
+    MmcBusWidth8: Result := 8;
+    MmcBusWidth4: Result := 4;
+  else
+    Result := 1;
+  end;
+end;
 
 function ResponseFlags(ResponseType: TMmcResponseType): Word;
 begin
@@ -96,17 +109,17 @@ begin
     Result := PowerUpCard(Host);
     if Result and (Wanted.ClockHertz <> MmcIdentificationHertz) then
       Result := SetCardClock(Host, Wanted.ClockHertz);
-    if Result and (Wanted.BusWidth = MmcBusWidth4) then
-      SetFourBitBus(Host, True);
-    if Result and (Wanted.Timing = MmcTimingSdHighSpeed) then
+    if Result and (Wanted.BusWidth <> MmcBusWidth1) then
+      SetBusWidth(Host, BusLines(Wanted.BusWidth));
+    if Result and (Wanted.Timing <> MmcTimingLegacy) then
       SetHighSpeedTiming(Host, True);
     ActualHertz := Host^.ClockHertz;
     Exit;
   end;
   if Wanted.BusWidth <> Previous.BusWidth then
-    SetFourBitBus(Host, Wanted.BusWidth = MmcBusWidth4);
+    SetBusWidth(Host, BusLines(Wanted.BusWidth));
   if Wanted.Timing <> Previous.Timing then
-    SetHighSpeedTiming(Host, Wanted.Timing = MmcTimingSdHighSpeed);
+    SetHighSpeedTiming(Host, Wanted.Timing <> MmcTimingLegacy);
   if Wanted.ClockHertz <> Previous.ClockHertz then
     Result := SetCardClock(Host, Wanted.ClockHertz);
   ActualHertz := Host^.ClockHertz;
@@ -122,12 +135,21 @@ begin
   Result := CardIsWriteProtected(PSdhciHost(Context));
 end;
 
+procedure SdhciHardwareReset(Context: Pointer);
+begin
+  ResetCardByLine(PSdhciHost(Context));
+end;
+
 procedure SetUpSdhciMmcHost(Sdhci: PSdhciHost; Mmc: PMmcHost);
 begin
   Mmc^.Operations.Request := @SdhciRequest;
   Mmc^.Operations.SetIos := @SdhciSetIos;
   Mmc^.Operations.CardDetect := @SdhciCardDetect;
   Mmc^.Operations.ReadOnly := @SdhciReadOnly;
+  if (Sdhci^.Quirks.Flags and QuirkIntelHardwareReset) <> 0 then
+    Mmc^.Operations.HardwareReset := @SdhciHardwareReset
+  else
+    Mmc^.Operations.HardwareReset := nil;
   Mmc^.Context := Sdhci;
   Mmc^.Capabilities := MmcCapFourBitData;
   if ((Sdhci^.Capabilities and CapabilityHighSpeed) <> 0) or ((Sdhci^.Quirks.Flags and QuirkNoHighSpeedBit) <> 0) then
@@ -135,6 +157,15 @@ begin
   if (Sdhci^.Quirks.Flags and QuirkBrokenCardDetect) <> 0 then
     Mmc^.Capabilities := Mmc^.Capabilities or MmcCapNonRemovable;
   Mmc^.MaximumHertz := Sdhci^.BaseClockHertz;
+  if Sdhci^.Version >= SpecificationVersion300 then
+    Mmc^.MinimumHertz := Sdhci^.BaseClockHertz div 2046
+  else
+    Mmc^.MinimumHertz := Sdhci^.BaseClockHertz div 256;
+  { MMC_VDD_32_33 | MMC_VDD_33_34, or MMC_VDD_29_30 | MMC_VDD_30_31. }
+  if CardVoltageBits(Sdhci) = PowerVoltage33 then
+    Mmc^.OcrAvailable := LongWord($00300000)
+  else
+    Mmc^.OcrAvailable := LongWord($00060000);
   Mmc^.MaximumRequestBytes := SdhciBounceBytes;
 end;
 

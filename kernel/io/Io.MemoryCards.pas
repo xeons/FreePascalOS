@@ -48,6 +48,9 @@ type
     HighCapacity: Boolean;
     FourBitBus: Boolean;
     HighSpeed: Boolean;
+    { An MMC or eMMC (type "MMC", its CID laid out as MMC's). }
+    IsMmc: Boolean;
+    ExtendedCsdRevision: Byte;
   end;
 
   PCardHost = ^TCardHost;
@@ -58,12 +61,14 @@ type
     ClockHertz: LongWord;
     BusWidth: LongWord;
     HighSpeed: Boolean;
+    MmcTiming: Boolean;
     CardInfo: TMemoryCardInfo;
   end;
 
 function RegisterCardHost(Node: PDeviceNode; Driver: PChar): PCardHost;
 procedure UnregisterCardHost(Host: PCardHost);
-procedure SetCardHostBus(Host: PCardHost; ClockHertz, BusWidth: LongWord; HighSpeed: Boolean);
+procedure SetCardHostBus(Host: PCardHost; ClockHertz, BusWidth: LongWord; HighSpeed: Boolean;
+  MmcTiming: Boolean = False);
 procedure RegisterMemoryCard(Host: PCardHost; constref Info: TMemoryCardInfo);
 procedure UnregisterMemoryCard(Host: PCardHost);
 
@@ -96,7 +101,9 @@ begin
   AddTextAttribute(List, 'driver', @Copy.Driver[0]);
   AddIntegerAttribute(List, 'clock', Copy.ClockHertz);
   AddIntegerAttribute(List, 'bus_width', Copy.BusWidth);
-  if Copy.HighSpeed then
+  if Copy.HighSpeed and Copy.MmcTiming then
+    AddTextAttribute(List, 'timing', 'mmc high-speed')
+  else if Copy.HighSpeed then
     AddTextAttribute(List, 'timing', 'sd high-speed')
   else
     AddTextAttribute(List, 'timing', 'legacy');
@@ -113,8 +120,16 @@ begin
   AcquireMutex(Lock);
   Copy := PCardHost(Device^.ClassData)^;
   ReleaseMutex(Lock);
-  DecodeSdCid(Copy.CardInfo.Cid, Identity);
-  AddTextAttribute(List, 'type', 'SD');
+  if Copy.CardInfo.IsMmc then
+  begin
+    DecodeMmcCid(Copy.CardInfo.Cid, Copy.CardInfo.ExtendedCsdRevision, Identity);
+    AddTextAttribute(List, 'type', 'MMC');
+  end
+  else
+  begin
+    DecodeSdCid(Copy.CardInfo.Cid, Identity);
+    AddTextAttribute(List, 'type', 'SD');
+  end;
   AddTextAttribute(List, 'name', @Identity.Name[0]);
   Text[0] := #0;
   AppendText(@Text[0], SizeOf(Text), '0x');
@@ -132,14 +147,31 @@ begin
   AddTextAttribute(List, 'date', @Text[0]);
   AddIntegerAttribute(List, 'hwrev', Identity.HardwareRevision);
   AddIntegerAttribute(List, 'fwrev', Identity.FirmwareRevision);
+  if Copy.CardInfo.IsMmc then
+  begin
+    Text[0] := #0;
+    AppendText(@Text[0], SizeOf(Text), '0x');
+    AppendHexText(@Text[0], SizeOf(Text), Identity.ProductRevision, 1);
+    AddNamedAttribute(List, 'prv', Identity.ProductRevision, @Text[0]);
+  end;
   FormatSdRegister(Copy.CardInfo.Cid, @Text[0], SizeOf(Text));
   AddTextAttribute(List, 'cid', @Text[0]);
   FormatSdRegister(Copy.CardInfo.Csd, @Text[0], SizeOf(Text));
   AddTextAttribute(List, 'csd', @Text[0]);
-  FormatSdScr(Copy.CardInfo.Scr, @Text[0], SizeOf(Text));
-  AddTextAttribute(List, 'scr', @Text[0]);
+  if not Copy.CardInfo.IsMmc then
+  begin
+    FormatSdScr(Copy.CardInfo.Scr, @Text[0], SizeOf(Text));
+    AddTextAttribute(List, 'scr', @Text[0]);
+  end;
   AddIntegerAttribute(List, 'size', Int64(Copy.CardInfo.BlockCount));
-  if Copy.CardInfo.HighCapacity then
+  if Copy.CardInfo.IsMmc then
+  begin
+    if Copy.CardInfo.HighCapacity then
+      AddTextAttribute(List, 'capacity', 'sector addressed')
+    else
+      AddTextAttribute(List, 'capacity', 'byte addressed');
+  end
+  else if Copy.CardInfo.HighCapacity then
     AddTextAttribute(List, 'capacity', 'SDHC/SDXC')
   else
     AddTextAttribute(List, 'capacity', 'SDSC');
@@ -215,7 +247,8 @@ begin
   UnregisterClassDevice(Device);
 end;
 
-procedure SetCardHostBus(Host: PCardHost; ClockHertz, BusWidth: LongWord; HighSpeed: Boolean);
+procedure SetCardHostBus(Host: PCardHost; ClockHertz, BusWidth: LongWord; HighSpeed: Boolean;
+  MmcTiming: Boolean);
 begin
   if Host = nil then
     Exit;
@@ -223,6 +256,7 @@ begin
   Host^.ClockHertz := ClockHertz;
   Host^.BusWidth := BusWidth;
   Host^.HighSpeed := HighSpeed;
+  Host^.MmcTiming := MmcTiming;
   ReleaseMutex(Lock);
 end;
 

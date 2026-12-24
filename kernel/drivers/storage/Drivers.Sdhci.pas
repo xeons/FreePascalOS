@@ -37,17 +37,29 @@
       from the capabilities or the tree's clock).
 
   Each slot is an mmc host (Drivers.Sdhci.MmcOperations, sdhci_ops) of
-  the mmc core: the card in it is brought up by the core
-  (Drivers.Mmc.SdCard) and becomes a whole disk of 512-byte blocks
+  the mmc core: the card in it is found by the core (Drivers.Mmc.Rescan:
+  an SD card, Drivers.Mmc.SdCard, or an MMC or eMMC, Drivers.Mmc.MmcCard)
+  and becomes a whole disk of 512-byte blocks
   through the mmc block driver (Drivers.Mmc.Block; disk0, disk1, ...;
   partitions and file systems follow as for any disk). Requests run in
   the caller's thread, one at a time per slot (the host claimed);
   flushes have nothing to do (SD cards write through).
 
-  Card detect: where the slot has it, a card inserted or removed raises
-  an interrupt (or is noticed once a second without one) that wakes the
+  Intel's functions (Drivers.Sdhci.PciSlots, sdhci-pci-core.c's fixes)
+  say what their slot is: an eMMC function is non-removable with 8-bit
+  data and a reset line, an SDIO one non-removable, an SD one a card
+  slot; all take Intel's clock, power and timing fixes.
+
+  When the card is looked for (mmc_rescan): a non-removable slot once,
+  as the host starts - one line in the log if nothing answered (an eMMC
+  function with no eMMC wired to it, as on a laptop that stores to
+  NVMe), and never again. A removable slot then and on each change of
+  its card detect: a card inserted or removed raises an interrupt (or
+  is noticed by a quiet look once a second without one) that wakes the
   slot's thread: a removed card's disk fails its requests and goes away
-  (Io.DiskArrival), an inserted one is brought up and arrives.
+  (Io.DiskArrival), an inserted one is brought up and arrives; a card
+  that does not come up is reported once and left until it is taken
+  out and put in again.
 
   The PCI and ACPI drivers (sdhci, sdhci-platform) can stop and start
   again (docs/architecture/stop-and-start.md): the slot's thread ends,
@@ -109,7 +121,9 @@ uses
   Drivers.Mmc.Commands,
   Drivers.Mmc.Host,
   Drivers.Mmc.SdCard,
+  Drivers.Mmc.Rescan,
   Drivers.Mmc.Block,
+  Drivers.Sdhci.PciSlots,
   Drivers.Sdhci.Bcm2712,
   Io.MemoryCards,
   Drivers.VideoCoreMailbox,
@@ -153,6 +167,10 @@ type
     Disk: PMmcDisk;
     { Its registers' mapping. }
     RegistersBytes: QWord;
+    { What the PCI function is (Drivers.Sdhci.PciSlots). }
+    Fixes: TSdhciPciSlotFixes;
+    { The card detect as the watcher last saw it. }
+    CardWasPresent: Boolean;
     { The card watching thread: running, asked to end, ended. }
     HasWatcher: Boolean;
     WatcherStopping: Boolean;
@@ -174,6 +192,14 @@ begin
     DebugWriteHex(Slot^.Pci^.VendorId, 4);
     DebugWrite(':');
     DebugWriteHex(Slot^.Pci^.DeviceId, 4);
+    if Slot^.Fixes.Kind <> PciSlotGeneric then
+    begin
+      DebugWrite(' (');
+      DebugWrite(Slot^.Fixes.Family);
+      DebugWrite(' ');
+      DebugWrite(PciSlotKindText(Slot^.Fixes.Kind));
+      DebugWrite(')');
+    end;
   end
   else
   begin
@@ -210,7 +236,9 @@ begin
     DebugWrite('ADMA2')
   else
     DebugWrite('PIO');
-  if Disk^.Card.FourBitBus then
+  if Disk^.Card.EightBitBus then
+    DebugWrite(', 8-bit')
+  else if Disk^.Card.FourBitBus then
     DebugWrite(', 4-bit')
   else
     DebugWrite(', 1-bit');
@@ -245,32 +273,68 @@ begin
   DebugEndMessage;
 end;
 
+function SlotIsRemovable(Slot: PSdSlot): Boolean;
+begin
+  Result := (Slot^.Mmc.Capabilities and MmcCapNonRemovable) = 0;
+end;
+
+{ One line: why no card came up, each kind tried. }
+procedure ReportAttachFailure(Slot: PSdSlot; constref Failure: TMmcAttachFailure);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('sdhci');
+  DebugWrite('Slot on ');
+  WriteSlotName(Slot);
+  if SlotIsRemovable(Slot) then
+    DebugWrite(': the card did not come up (')
+  else
+    DebugWrite(': no card came up (');
+  if Failure.Power <> nil then
+  begin
+    DebugWrite('power: ');
+    DebugWrite(Failure.Power);
+  end
+  else
+  begin
+    DebugWrite('SD: ');
+    DebugWrite(Failure.Sd);
+    DebugWrite('; MMC: ');
+    DebugWrite(Failure.Mmc);
+  end;
+  if SlotIsRemovable(Slot) then
+    DebugWriteLine('); tried again when a card is put in')
+  else
+    DebugWriteLine('); a non-removable slot is not looked at again');
+  DebugEndMessage;
+end;
+
 { Brings up the card in the slot and makes it a disk (registered, not
-  announced). Caller holds the slot's lock. }
-function BringUpCard(Slot: PSdSlot): PMmcDisk;
+  announced); Quiet: an empty slot is not reported. Caller holds the
+  slot's lock. }
+function BringUpCard(Slot: PSdSlot; Quiet: Boolean): PMmcDisk;
 var
   Card: TMmcCard;
-  Failure: PChar;
+  Failure: TMmcAttachFailure;
   Register: array[0..15] of Byte;
 begin
   Result := nil;
   if not MmcCardIsPresent(@Slot^.Mmc) then
   begin
-    ReportNoCard(Slot, 'no card');
+    if not Quiet then
+      ReportNoCard(Slot, 'no card');
     Exit;
   end;
-  if not MmcPowerUp(@Slot^.Mmc) or not MmcAttachSd(@Slot^.Mmc, Card, Failure) then
+  if not MmcAttachCard(@Slot^.Mmc, Card, Failure) then
   begin
-    ReportNoCard(Slot, 'the card did not come up:');
-    ReportNoCard(Slot, Failure);
-    MmcPowerOff(@Slot^.Mmc);
+    ReportAttachFailure(Slot, Failure);
     Exit;
   end;
   MmcRegisterBytes(Card.Cid, Register);
   AddNodeRecord(DriverRecordSdCid, Slot^.Node, 'card', Card.Rca, @Register[0], SizeOf(Register));
   MmcRegisterBytes(Card.Csd, Register);
   AddNodeRecord(DriverRecordSdCsd, Slot^.Node, 'card', Card.Rca, @Register[0], SizeOf(Register));
-  AddNodeRecord(DriverRecordSdScr, Slot^.Node, 'card', Card.Rca, @Card.Scr[0], SizeOf(Card.Scr));
+  if not Card.IsMmc then
+    AddNodeRecord(DriverRecordSdScr, Slot^.Node, 'card', Card.Rca, @Card.Scr[0], SizeOf(Card.Scr));
   Result := MmcCreateDisk(@Slot^.Mmc, Card, Slot^.CardHost);
   if Result <> nil then
     ReportCard(Slot, Result);
@@ -301,17 +365,20 @@ var
   Disk: PMmcDisk;
 begin
   ClaimMmcHost(@Slot^.Mmc);
-  Disk := BringUpCard(Slot);
+  Disk := BringUpCard(Slot, True);
   Slot^.Disk := Disk;
   ReleaseMmcHost(@Slot^.Mmc);
   if Disk <> nil then
     AnnounceDiskArrival(Disk^.BlockDevice);
 end;
 
-{ The slot's thread: follows cards coming and going. }
+{ The slot's thread (a removable slot's): follows its card detect.
+  Only a change is acted on (mmc_detect_change, then mmc_rescan): a
+  card put in is looked for once, one taken out has its disk go. }
 procedure WatchSlot(Context: Pointer);
 var
   Slot: PSdSlot;
+  Present: Boolean;
 begin
   Slot := PSdSlot(Context);
   while not Slot^.WatcherStopping do
@@ -319,10 +386,14 @@ begin
     WaitForEventWithOptions(Slot^.Host.CardChanged, CardWatchMilliseconds, False);
     if Slot^.WatcherStopping then
       Break;
-    if MmcCardIsPresent(@Slot^.Mmc) = (Slot^.Disk <> nil) then
+    if MmcCardIsPresent(@Slot^.Mmc) = Slot^.CardWasPresent then
       Continue;
     SleepMilliseconds(CardSettleMilliseconds);
-    if MmcCardIsPresent(@Slot^.Mmc) then
+    Present := MmcCardIsPresent(@Slot^.Mmc);
+    if Present = Slot^.CardWasPresent then
+      Continue;
+    Slot^.CardWasPresent := Present;
+    if Present then
     begin
       if Slot^.Disk = nil then
         TakeCardIn(Slot);
@@ -369,15 +440,20 @@ begin
     Exit;
   end;
   SetUpSdhciMmcHost(@Slot^.Host, @Slot^.Mmc);
+  { The kind of slot (byt_emmc_probe_slot and the others). }
+  Slot^.Mmc.Capabilities := Slot^.Mmc.Capabilities or Slot^.Fixes.MmcCapabilities;
   Slot^.Host.UsesInterrupts := ConnectSlotInterrupt(Slot);
   ClaimMmcHost(@Slot^.Mmc);
-  Slot^.Disk := BringUpCard(Slot);
+  Slot^.CardWasPresent := MmcCardIsPresent(@Slot^.Mmc);
+  Slot^.Disk := BringUpCard(Slot, False);
   ReleaseMmcHost(@Slot^.Mmc);
   Result := Slot^.Disk <> nil;
   { After boot (a restart): its disk back, as a hot plugged disk. }
   if Result and DiskArrivalIsEnabled then
     AnnounceDiskArrival(Slot^.Disk^.BlockDevice);
-  if (Slot^.Host.Quirks.Flags and QuirkBrokenCardDetect) = 0 then
+  { A non-removable slot is looked at once (mmc_rescan's rescan_entered). }
+  Slot^.WatcherStopping := False;
+  if ((Slot^.Host.Quirks.Flags and QuirkBrokenCardDetect) = 0) and SlotIsRemovable(Slot) then
     Slot^.HasWatcher := CreateSystemThread(@WatchSlot, Slot, DefaultThreadPriority + 4, 'SdCards', False) <> nil;
 end;
 
@@ -529,6 +605,8 @@ begin
     Exit;
   end;
   GetPciFunctionDmaAttributes(Pci, Slot^.Host.Dma);
+  FindPciSlotFixes(Pci^.VendorId, Pci^.DeviceId, Slot^.Fixes);
+  Slot^.Host.Quirks.Flags := Slot^.Host.Quirks.Flags or Slot^.Fixes.QuirkFlags;
   Taken := True;
   if Node <> nil then
     Node^.DriverContext := Slot;

@@ -28,6 +28,8 @@
     SetIos     the bus as the core wants it (mmc_ios: power, clock,
                width, timing), from the one set before
     CardDetect, ReadOnly   the slot's switches
+    HardwareReset  the card's reset line (card_hw_reset; optional, used
+               with MmcCapHardwareReset)
 
   The core keeps the bus it set (Ios) and the host's limits; its
   helpers are mmc_power_up / mmc_power_off, mmc_set_clock (clamped to
@@ -47,13 +49,22 @@ uses
 const
   { Capabilities (MMC_CAP_*). }
   MmcCapFourBitData = LongWord(1) shl 0;
+  { SD and MMC high speed (MMC_CAP_SD_HIGHSPEED and MMC_CAP_MMC_HIGHSPEED,
+    which sdhci sets together). }
   MmcCapSdHighSpeed = LongWord(1) shl 1;
   { The card detect switch is not wired (MMC_CAP_NONREMOVABLE here). }
   MmcCapNonRemovable = LongWord(1) shl 2;
+  { 8-bit data (MMC_CAP_8_BIT_DATA): eMMC. }
+  MmcCapEightBitData = LongWord(1) shl 3;
+  { The card's reset line is wired (MMC_CAP_HW_RESET). }
+  MmcCapHardwareReset = LongWord(1) shl 4;
 
   MmcIdentificationHertz = 400000;
   MmcDefaultSpeedHertz = 25000000;
   MmcHighSpeedHertz = 50000000;
+  { MMC_HIGH_26_MAX_DTR, MMC_HIGH_52_MAX_DTR. }
+  MmcHigh26Hertz = 26000000;
+  MmcHigh52Hertz = 52000000;
 
 type
   { The response formats (MMC_RSP_*): R1 and R6 and R7 alike, R1b with
@@ -81,8 +92,8 @@ type
   end;
 
   TMmcPowerMode = (MmcPowerModeOff, MmcPowerModeOn);
-  TMmcBusWidth = (MmcBusWidth1, MmcBusWidth4);
-  TMmcTiming = (MmcTimingLegacy, MmcTimingSdHighSpeed);
+  TMmcBusWidth = (MmcBusWidth1, MmcBusWidth4, MmcBusWidth8);
+  TMmcTiming = (MmcTimingLegacy, MmcTimingSdHighSpeed, MmcTimingMmcHighSpeed);
 
   TMmcIos = record
     PowerMode: TMmcPowerMode;
@@ -98,6 +109,7 @@ type
     SetIos: function(Context: Pointer; constref Previous, Wanted: TMmcIos; out ActualHertz: LongWord): Boolean;
     CardDetect: function(Context: Pointer): Boolean;
     ReadOnly: function(Context: Pointer): Boolean;
+    HardwareReset: procedure(Context: Pointer);
   end;
 
   PMmcHost = ^TMmcHost;
@@ -106,6 +118,11 @@ type
     Context: Pointer;
     Capabilities: LongWord;
     MaximumHertz: LongWord;
+    { The slowest clock it makes (f_min). }
+    MinimumHertz: LongWord;
+    { The OCR's voltage windows the host powers cards at (ocr_avail):
+      MMC_VDD_32_33 | MMC_VDD_33_34 for 3.3 V. }
+    OcrAvailable: LongWord;
     { The most one request moves (max_req_size). }
     MaximumRequestBytes: LongWord;
     { The bus as set, and the clock it runs at. }
@@ -119,8 +136,12 @@ procedure InitializeMmcHost(Host: PMmcHost);
 procedure ClaimMmcHost(Host: PMmcHost);
 procedure ReleaseMmcHost(Host: PMmcHost);
 
-function MmcPowerUp(Host: PMmcHost): Boolean;
+{ mmc_power_up with f_init InitialHertz (the identification clock). }
+function MmcPowerUp(Host: PMmcHost; InitialHertz: LongWord): Boolean;
 procedure MmcPowerOff(Host: PMmcHost);
+{ mmc_hw_reset_for_init: the card's reset line pulsed, where the host
+  has one (MmcCapHardwareReset). }
+procedure MmcHardwareResetForInit(Host: PMmcHost);
 function MmcSetClock(Host: PMmcHost; Hertz: LongWord): Boolean;
 function MmcSetBusWidth(Host: PMmcHost; Width: TMmcBusWidth): Boolean;
 function MmcSetTiming(Host: PMmcHost; Timing: TMmcTiming): Boolean;
@@ -172,13 +193,13 @@ begin
   end;
 end;
 
-function MmcPowerUp(Host: PMmcHost): Boolean;
+function MmcPowerUp(Host: PMmcHost; InitialHertz: LongWord): Boolean;
 var
   Wanted: TMmcIos;
 begin
   { mmc_power_up: one bit, legacy timing, the identification clock. }
   Wanted.PowerMode := MmcPowerModeOn;
-  Wanted.ClockHertz := MmcIdentificationHertz;
+  Wanted.ClockHertz := InitialHertz;
   Wanted.BusWidth := MmcBusWidth1;
   Wanted.Timing := MmcTimingLegacy;
   Result := SetIos(Host, Wanted);
@@ -193,6 +214,12 @@ begin
   Wanted.BusWidth := MmcBusWidth1;
   Wanted.Timing := MmcTimingLegacy;
   SetIos(Host, Wanted);
+end;
+
+procedure MmcHardwareResetForInit(Host: PMmcHost);
+begin
+  if ((Host^.Capabilities and MmcCapHardwareReset) <> 0) and Assigned(Host^.Operations.HardwareReset) then
+    Host^.Operations.HardwareReset(Host^.Context);
 end;
 
 function MmcSetClock(Host: PMmcHost; Hertz: LongWord): Boolean;

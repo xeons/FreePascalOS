@@ -25,6 +25,12 @@
   The host keeps a 136-bit answer's bits 127..8 (the CRC dropped) in
   its four response words, shifted down by 8 (as Drivers.Mmc.SdCard's
   ResponseBits reads them). Plain Pascal; the host test builds it.
+
+  An MMC's (eMMC's) CID is laid out otherwise (mmc.c's mmc_decode_cid
+  for MMCA versions 2 to 4): an 8-bit OEM id, six characters of name,
+  the product revision (prv), a 32-bit serial at bits 47-16, the month
+  and the year from 1997 (16 more for extended CSD revision 5 and later
+  if that says before 2010, as mmc_decode_ext_csd adjusts it).
 }
 unit Io.MmcCardRegisters;
 
@@ -36,7 +42,9 @@ type
   TSdCardIdentity = record
     ManufacturerId: LongWord;
     OemId: LongWord;
-    Name: array[0..5] of Char;
+    Name: array[0..6] of Char;
+    { MMC only (prv). }
+    ProductRevision: LongWord;
     HardwareRevision: LongWord;
     FirmwareRevision: LongWord;
     Serial: LongWord;
@@ -46,6 +54,8 @@ type
 
 function SdResponseBits(constref Words: array of LongWord; High, Low: LongInt): LongWord;
 procedure DecodeSdCid(constref Cid: array of LongWord; out Identity: TSdCardIdentity);
+procedure DecodeMmcCid(constref Cid: array of LongWord; ExtendedCsdRevision: LongWord;
+  out Identity: TSdCardIdentity);
 { A register as 32 hex digits (Linux's "%08x%08x%08x%08x" of the
   answer's four words, its CRC byte 00). }
 procedure FormatSdRegister(constref Words: array of LongWord; Text: PChar; Capacity: LongInt);
@@ -89,11 +99,40 @@ begin
       Identity.Name[Index] := ' ';
   end;
   Identity.Name[5] := #0;
+  Identity.Name[6] := #0;
+  Identity.ProductRevision := 0;
   Identity.HardwareRevision := SdResponseBits(Cid, 63, 60);
   Identity.FirmwareRevision := SdResponseBits(Cid, 59, 56);
   Identity.Serial := SdResponseBits(Cid, 55, 24);
   Identity.Year := SdResponseBits(Cid, 19, 12) + 2000;
   Identity.Month := SdResponseBits(Cid, 11, 8);
+end;
+
+procedure DecodeMmcCid(constref Cid: array of LongWord; ExtendedCsdRevision: LongWord;
+  out Identity: TSdCardIdentity);
+var
+  Index: LongInt;
+  Value: LongWord;
+begin
+  Identity.ManufacturerId := SdResponseBits(Cid, 127, 120);
+  Identity.OemId := SdResponseBits(Cid, 111, 104);
+  for Index := 0 to 5 do
+  begin
+    Value := SdResponseBits(Cid, 103 - Index * 8, 96 - Index * 8);
+    if (Value >= 32) and (Value <= 126) then
+      Identity.Name[Index] := Char(Value)
+    else
+      Identity.Name[Index] := ' ';
+  end;
+  Identity.Name[6] := #0;
+  Identity.ProductRevision := SdResponseBits(Cid, 55, 48);
+  Identity.HardwareRevision := 0;
+  Identity.FirmwareRevision := 0;
+  Identity.Serial := SdResponseBits(Cid, 47, 16);
+  Identity.Month := SdResponseBits(Cid, 15, 12);
+  Identity.Year := SdResponseBits(Cid, 11, 8) + 1997;
+  if (ExtendedCsdRevision >= 5) and (Identity.Year < 2010) then
+    Identity.Year := Identity.Year + 16;
 end;
 
 const

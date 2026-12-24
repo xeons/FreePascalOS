@@ -78,6 +78,20 @@ const
   QuirkDmaBelow1GiB = LongWord(1) shl 6;
   { The base clock comes from the VideoCore firmware (FirmwareClockId). }
   QuirkClockFromFirmware = LongWord(1) shl 7;
+  { Intel's (sdhci-pci-core.c, sdhci_intel_byt_ops and _glk_ops): the
+    card clock stopped on its own before the divider changes
+    (sdhci_intel_set_clock); bus power written again, for up to 2 ms,
+    until it reads on (sdhci_intel_set_power: it may not take after
+    D3); high speed signalled as SDR25 in host control 2
+    (sdhci_intel_set_uhs_signaling); the eMMC's reset line in the power
+    control register (sdhci_pci_int_hw_reset). }
+  QuirkIntelClockStop = LongWord(1) shl 8;
+  QuirkIntelPowerRetry = LongWord(1) shl 9;
+  QuirkHighSpeedAsSdr25 = LongWord(1) shl 10;
+  QuirkIntelHardwareReset = LongWord(1) shl 11;
+  { 15 ms after bus power goes off (Intel's Apollo Lake and Bay Trail SD
+    slots, sdhci_intel_set_power). }
+  QuirkPowerOffDelay = LongWord(1) shl 12;
 
   OptionSdhciPio = 'sdhcipio';
 
@@ -146,7 +160,13 @@ function PowerUpCard(Host: PSdhciHost): Boolean;
 procedure PowerDownCard(Host: PSdhciHost);
 { Programs the card clock at Hertz or the fastest rate below it. }
 function SetCardClock(Host: PSdhciHost; Hertz: LongWord): Boolean;
-procedure SetFourBitBus(Host: PSdhciHost; FourBits: Boolean);
+{ 1, 4 or 8 data lines (sdhci_set_bus_width; 8 only from version
+  3.00). }
+procedure SetBusWidth(Host: PSdhciHost; Lines: Integer);
+{ Pulses the card's reset line (QuirkIntelHardwareReset). }
+procedure ResetCardByLine(Host: PSdhciHost);
+{ PowerVoltage33 or PowerVoltage30: the bus power the slot gives. }
+function CardVoltageBits(Host: PSdhciHost): Byte;
 procedure SetHighSpeedTiming(Host: PSdhciHost; HighSpeed: Boolean);
 
 { Runs a command without data. ResponseKind is CommandResponse* with
@@ -453,6 +473,40 @@ procedure PowerDownCard(Host: PSdhciHost);
 begin
   Write16(Host, SdhciClockControl, Read16(Host, SdhciClockControl) and not ClockCardEnable);
   Write8(Host, SdhciPowerControl, 0);
+  if (Host^.Quirks.Flags and QuirkPowerOffDelay) <> 0 then
+    SleepMilliseconds(15);
+end;
+
+{ sdhci_intel_set_power's tail: SDHCI_INTEL_PWR_TIMEOUT_CNT tries of
+  SDHCI_INTEL_PWR_TIMEOUT_UDELAY. }
+procedure RetryBusPower(Host: PSdhciHost);
+var
+  Try_: Integer;
+  Power: Byte;
+begin
+  for Try_ := 1 to 20 do
+  begin
+    Power := Read8(Host, SdhciPowerControl);
+    if (Power and PowerBusOn) <> 0 then
+      Exit;
+    StallMicroseconds(100);
+    Write8(Host, SdhciPowerControl, Power or PowerBusOn);
+  end;
+end;
+
+procedure ResetCardByLine(Host: PSdhciHost);
+var
+  Power: Byte;
+begin
+  if (Host^.Quirks.Flags and QuirkIntelHardwareReset) = 0 then
+    Exit;
+  Power := Read8(Host, SdhciPowerControl);
+  Write8(Host, SdhciPowerControl, Power or PowerIntelHardwareReset);
+  { At least 1 us for an eMMC; 9 as Linux gives. }
+  StallMicroseconds(9);
+  Write8(Host, SdhciPowerControl, Power and not PowerIntelHardwareReset);
+  { At least 200 us; Linux sleeps 300 to 1000. }
+  SleepMilliseconds(1);
 end;
 
 function PowerUpCard(Host: PSdhciHost): Boolean;
@@ -469,6 +523,8 @@ begin
   Voltage := CardVoltageBits(Host);
   Write8(Host, SdhciPowerControl, Voltage);
   Write8(Host, SdhciPowerControl, Voltage or PowerBusOn);
+  if (Host^.Quirks.Flags and QuirkIntelPowerRetry) <> 0 then
+    RetryBusPower(Host);
   Write8(Host, SdhciHostControl1, 0);
   Write8(Host, SdhciTimeoutControl, TimeoutLongest);
   Write32(Host, SdhciInterruptStatus, InterruptsUsed);
@@ -521,6 +577,9 @@ var
   Deadline: QWord;
 begin
   Divider := ClockDivider(Host, Hertz, Actual);
+  { The card clock first, alone: no glitch on the clock line. }
+  if (Host^.Quirks.Flags and QuirkIntelClockStop) <> 0 then
+    Write16(Host, SdhciClockControl, Read16(Host, SdhciClockControl) and not ClockCardEnable);
   Write16(Host, SdhciClockControl, 0);
   Write16(Host, SdhciClockControl, Divider or ClockInternalEnable);
   Deadline := ClockTickCount + MillisecondsToTicks(ClockStableTimeoutMilliseconds) + 1;
@@ -535,20 +594,33 @@ begin
   Result := True;
 end;
 
-procedure SetFourBitBus(Host: PSdhciHost; FourBits: Boolean);
+procedure SetBusWidth(Host: PSdhciHost; Lines: Integer);
+var
+  Control: Byte;
 begin
-  if FourBits then
-    Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) or HostControlFourBitBus)
-  else
-    Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) and not HostControlFourBitBus);
+  Control := Read8(Host, SdhciHostControl1) and not (HostControlFourBitBus or HostControlEightBitBus);
+  if (Lines = 8) and (Host^.Version >= SpecificationVersion300) then
+    Control := Control or HostControlEightBitBus
+  else if Lines >= 4 then
+    Control := Control or HostControlFourBitBus;
+  Write8(Host, SdhciHostControl1, Control);
 end;
 
 procedure SetHighSpeedTiming(Host: PSdhciHost; HighSpeed: Boolean);
+var
+  Control2: Word;
 begin
   if not HighSpeed then
     Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) and not HostControlHighSpeed)
   else if (Host^.Quirks.Flags and QuirkNoHighSpeedBit) = 0 then
     Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) or HostControlHighSpeed);
+  if ((Host^.Quirks.Flags and QuirkHighSpeedAsSdr25) <> 0) and (Host^.Version >= SpecificationVersion300) then
+  begin
+    Control2 := Read16(Host, SdhciHostControl2) and not HostControl2UhsMask;
+    if HighSpeed then
+      Control2 := Control2 or HostControl2UhsSdr25;
+    Write16(Host, SdhciHostControl2, Control2);
+  end;
 end;
 
 function CardIsInserted(Host: PSdhciHost): Boolean;

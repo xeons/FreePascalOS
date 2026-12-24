@@ -87,6 +87,8 @@ const
   { Host control 1. }
   HostControlFourBitBus = $02;
   HostControlHighSpeed = $04;
+  { SDHCI_CTRL_8BITBUS (version 3.00 and later). }
+  HostControlEightBitBus = $20;
   HostControlDmaMask = $18;
   HostControlAdma32 = $10;
 
@@ -95,6 +97,9 @@ const
   PowerVoltage33 = $0E;
   PowerVoltage30 = $0C;
   PowerVoltage18 = $0A;
+  { Intel's eMMC reset line, in the power control register
+    (sdhci_pci_int_hw_reset). }
+  PowerIntelHardwareReset = $10;
 
   { Clock control. }
   ClockInternalEnable = $0001;
@@ -139,6 +144,9 @@ const
 
   { Host control 2. }
   HostControl2SignalVoltage18 = $0008;
+  { The UHS mode select (SDHCI_CTRL_UHS_MASK) and SDR25. }
+  HostControl2UhsMask = $0007;
+  HostControl2UhsSdr25 = $0001;
   HostControl2PresetValueEnable = $8000;
 
   { Capabilities. }

@@ -30,6 +30,10 @@ on sdhci-pci and a virtio-rng device, and checks that
     present) and its commands counted;
   - the SD host is mmc0 (sdhci-pci) and its card mmc0:RRRR with the
     CID's fields;
+  - an eMMC (QEMU's emmc) on a second sdhci-pci comes up as an MMC
+    card (Drivers.Mmc.MmcCard: CMD1, the extended CSD, the bus width
+    checked by reading it again), its class device of type MMC, and its
+    disk reads;
   - virtio-rng is an entropy source whose bytes are credited, the
     processor's generator another, and the pool ready;
   - rfkill runs (no radios here).
@@ -62,9 +66,12 @@ esp_image = os.path.join(work, 'esp.img')
 subprocess.run([os.path.join(scripts, 'make-disk-image.sh'), esp, esp_image], check=True,
                stdout=subprocess.DEVNULL)
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
-for name, size in (('stick.img', 16 << 20), ('sd.img', 64 << 20)):
+EMMC_MARKER = b'EMMC-CARD-TEST\n'
+for name, size in (('stick.img', 16 << 20), ('sd.img', 64 << 20), ('emmc.img', 64 << 20)):
     with open(os.path.join(work, name), 'wb') as image:
         image.truncate(size)
+        if name == 'emmc.img':
+            image.write(EMMC_MARKER)
 subprocess.run(['python3', '-I', os.path.join(root, 'tools/AcpiPowerTest/make-table.py'),
                 os.path.join(work, 'power.aml'), '--ssdt'], check=True, stdout=subprocess.DEVNULL)
 
@@ -80,6 +87,9 @@ machine = SerialMachine(work, 'DEVICE CLASSES', [
     '-device', 'ide-cd,drive=cd,bus=ide.2',
     '-device', 'sdhci-pci', '-drive', 'if=none,id=sd,format=raw,file=' + os.path.join(work, 'sd.img'),
     '-device', 'sd-card,drive=sd',
+    # QEMU gives each card the first host with a free bus, in order.
+    '-device', 'sdhci-pci', '-drive', 'if=none,id=emmc,format=raw,file=' + os.path.join(work, 'emmc.img'),
+    '-device', 'emmc,drive=emmc',
     '-device', 'virtio-rng-pci'], memory=os.environ.get('MEMORY', '2G'))
 machine.wait_for_shell()
 check = machine.check
@@ -157,6 +167,21 @@ if cards:
     check('the card has the CID\'s fields', attribute(detail, 'manfid') is not None and
           attribute(detail, 'oemid') is not None and attribute(detail, 'cid') is not None, detail)
 
+log = machine.received.decode('utf-8', 'replace')
+emmc = re.search(r'\[sdhci\] (disk\d+): MMC card "[^"]*", 64 MiB, on [^\n]*', log)
+check('the eMMC came up as an MMC card of 64 MiB', emmc is not None,
+      '\n'.join(line for line in log.splitlines() if '[sdhci]' in line))
+mmc_cards = [identifier for identifier, _ in cards if attribute(show(identifier, 'KIND' + identifier.split('/')[1]),
+                                                                 'type') == 'MMC']
+check('its memory card is of type MMC', len(mmc_cards) == 1, text)
+if mmc_cards:
+    detail = show(mmc_cards[0], 'MMCCARD')
+    check('it has the MMC CID\'s fields and no SCR', attribute(detail, 'prv') is not None and
+          attribute(detail, 'name') is not None and attribute(detail, 'scr') is None, detail)
+if emmc:
+    text = shell('head -c 15 /dev/' + emmc.group(1), 'EMMCREAD', 30)
+    check('its disk reads', 'EMMC-CARD-TEST' in text, text)
+
 sources, text = find('Entropy source', 'SOURCES')
 rng = next((identifier for identifier, line in sources if 'virtio_rng' in line), None)
 check('virtio-rng is an entropy source', rng is not None, text)
@@ -171,5 +196,5 @@ check('rfkill runs', 'DONE 0' in text, text)
 
 machine.power_off()
 machine.finish()
-for name in ('system.img', 'esp.img', 'stick.img', 'sd.img'):
+for name in ('system.img', 'esp.img', 'stick.img', 'sd.img', 'emmc.img'):
     os.remove(os.path.join(work, name))

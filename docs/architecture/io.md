@@ -388,7 +388,7 @@ polls) for devices whose opens each have their own input.
 
 `Drivers.Sdhci` drives SD host controllers (the SD Host Controller
 Simplified Specification, versions 2.00 and 3.00) and makes the SD
-memory card in a slot a disk of 512-byte blocks.
+memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
 
 - **Finding them.** On PCI, class 08h subclass 05h (QEMU's
   `sdhci-pci`): the first slot, whose BAR the slot information register
@@ -396,6 +396,23 @@ memory card in a slot a disk of 512-byte blocks.
   Raspberry Pi 4's EMMC2 (`BRCME88C`, its SD card slot) and its Arasan
   controller (`BCM2847`; usually wired to the Wi-Fi chip, but the
   firmware can route the SD card to it), interrupts from `_CRS`.
+- **Intel's functions** (`Drivers.Sdhci.PciSlots`, sdhci-pci-core.c's
+  `pci_ids[]` and the byt/glk `sdhci_pci_fixes`): Bay Trail, Braswell,
+  Sunrise Point, Denverton, Cedar Fork, Broxton, Apollo Lake, Gemini
+  Lake, Cannon Point, Ice Lake, Elkhart Lake, Comet Lake, Jasper Lake,
+  Lakefield and Alder Lake. Each function is wired to one thing: an
+  eMMC function (e.g. 31CC Gemini Lake, 5ACC Apollo Lake;
+  `byt_emmc_probe_slot`) is non-removable, 8-bit, with a reset line
+  (`sdhci_pci_int_hw_reset`: bit 4 of power control, 9 us, then 1 ms);
+  an SDIO one (31D0, 5AD0) non-removable; an SD one (31CA, 5ACA) a card
+  slot (`byt_sd_probe_slot`; the controller's own card detect: the
+  ACPI GpioInt Linux prefers is not taken). All take Intel's
+  `sdhci_ops`: the card clock stopped alone before the divider changes,
+  bus power written again for up to 2 ms until it reads on, high speed
+  as SDR25 in host control 2; Apollo Lake's and Bay Trail's SD slots
+  wait 15 ms after power off. The slot names its kind in the log
+  (`Slot on 8086:31CC (Gemini Lake eMMC)`). Not done: LTR, DSM, tuning,
+  drive strength, CQHCI, HS200/HS400.
 - **The host** (`Drivers.Sdhci.Host`): reset, 3.3 V bus power (the card
   is powered off a moment first, so a card left at 1.8 V by whoever ran
   before comes back to 3.3 V signalling; 1.8 V UHS-I modes are not
@@ -418,9 +435,24 @@ memory card in a slot a disk of 512-byte blocks.
   SetIos, CardDetect, ReadOnly; the bus set through `mmc_ios`, power,
   clock clamped to the host's f_max, width, timing; the host claimed by
   one user at a time). `Drivers.Sdhci.MmcOperations` is SDHCI's
-  `sdhci_ops` (4-bit data, SD high speed where the controller has it,
-  non-removable without card detect, the bounce buffer as the largest
-  request). The card (`Drivers.Mmc.SdCard`, sd.c and sd_ops.c): CMD0,
+  `sdhci_ops` (4-bit data, SD and MMC high speed where the controller
+  has it, non-removable without card detect, f_min the base clock over
+  the largest divider, ocr_avail the 3.3 V window, the bounce buffer as
+  the largest request; 8-bit data and the reset line where the slot's
+  kind says). Finding the card (`Drivers.Mmc.Rescan`, core.c's
+  `mmc_rescan_try_freq`): powered up at 400 kHz, the reset line pulsed,
+  an SD card tried, then an MMC; if neither answers, powered off and
+  tried again at 300, 200 and 100 kHz (never below f_min). The MMC or
+  eMMC (`Drivers.Mmc.MmcCard`, mmc.c): CMD1 until ready (the highest
+  shared voltage window, sector mode offered), CMD0, CMD1 again, CMD2,
+  CMD3 (address 1), CMD9, CMD7, CMD8 (the extended CSD: revision, card
+  type, sector count), CMD6 switches checked by CMD13 - ERASE_GROUP_DEF,
+  the user area if a boot partition was left selected, HS_TIMING to
+  high speed (52 or 26 MHz), then the bus width 8, 4 or 1, the first
+  whose extended CSD read again matches (`mmc_compare_ext_csds`) -
+  and CMD16 for a byte addressed card; DDR, HS200/HS400, the cache and
+  power-off notification are not used. Its class device is of type
+  `MMC` with MMC's CID fields (`prv`; the year from 1997). The SD card (`Drivers.Mmc.SdCard`, sd.c and sd_ops.c): CMD0,
   CMD8 (a version 2 card answers), ACMD41 until ready (offering high
   capacity; CCS says SDHC/SDXC addressed by block, or SDSC by byte), CMD2
   (CID: the product name for the model), CMD3 (relative address), CMD9
@@ -432,11 +464,21 @@ memory card in a slot a disk of 512-byte blocks.
   most the host's largest request a command; a failed piece is tried
   once more. Flushes have nothing to do. It also puts the card in the
   mmc classes (`Io.MemoryCards`).
-- **Card detect.** Where the slot has it, insertion and removal
-  interrupts (or a look every second) wake the slot's `SdCards` thread:
-  a removed card's disk fails its requests and goes away, an inserted
-  one is brought up and arrives (`Io.DiskArrival`). The Pi's slots have
-  no usable card detect: a card is assumed present.
+- **When the card is looked for** (`mmc_rescan`). A non-removable slot
+  (an eMMC or SDIO function, or no card detect) once, as the host
+  starts: if nothing answers, one line - `Slot on 8086:31CC (Gemini
+  Lake eMMC): no card came up (SD: ...; MMC: ...); a non-removable slot
+  is not looked at again` - and nothing more (it has no `SdCards`
+  thread). Laptops that store to NVMe have such an empty eMMC function;
+  before this the slot was retried every two seconds for the whole
+  boot (an Asus E210MA, a Pentium N4200 laptop). A removable slot then
+  and on each change of its card detect: insertion and removal
+  interrupts (or a quiet look every second) wake the slot's `SdCards`
+  thread, which acts only when the detect changed: a removed card's
+  disk fails its requests and goes away, an inserted one is brought up
+  and arrives (`Io.DiskArrival`); one that does not come up is reported
+  once and left until it is taken out and put in again. The Pi's slots
+  have no usable card detect: a card is assumed present.
 - **Quirks** (`TSdhciQuirks`): `QuirkRegisters32Bit` (narrow writes
   become read-modify-writes of the 32-bit word; block size with count,
   transfer mode with command and the status word are always written
@@ -456,7 +498,9 @@ the FAT16 test partition on an `sdhci-pci` controller (SDHCI 3.00); its
 volume goes through the file system tests and is checked on the host.
 `make arm64-test` does the same with a 64 MiB SDSC card holding the
 ext4 partition (dirty journal and orphan included), once with
-`noncoherentdma`.
+`noncoherentdma`. `make device-classes-qemu-test` adds QEMU's `emmc` on
+a second `sdhci-pci`: it must come up as an MMC card of 64 MiB, of
+class type `MMC`, and its disk must read.
 
 ### Platform devices
 
