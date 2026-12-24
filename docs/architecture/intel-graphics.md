@@ -61,7 +61,7 @@ Manuals for Tiger Lake and Alder Lake.
 | `Drivers.IntelExecbuffer` | `EXECBUFFER2` | `gem/i915_gem_execbuffer.c` |
 | `Drivers.IntelDmcFirmware`, `Drivers.IntelDmc` | the DMC firmware parsed (host-tested) and loaded | `display/intel_dmc.c` |
 | `Drivers.IntelSelfTests` | the boot self tests: store-dword, blit, render batch; GT faults | `gt/intel_migrate.c`, `gen8_engine_cs.c`, `intel_gt.c` |
-| `Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`, `Drivers.IntelContextStatus`, `Drivers.IntelGtWorker` | two-port execlists, preemption, timeslices, the CSB (planner and CSB host-tested), the GT worker | `gt/intel_execlists_submission.c` |
+| `Drivers.IntelExeclists`, `Drivers.IntelExeclistPorts`, `Drivers.IntelExeclistPlanner`, `Drivers.IntelContextStatus`, `Drivers.IntelGtWorker` | two-port execlists, preemption, timeslices, the CSB (planner and CSB host-tested), the GT worker | `gt/intel_execlists_submission.c` |
 | `Drivers.IntelDefaultImage` | the recorded default context image | `gt/intel_gt.c`, `intel_lrc.c` |
 | `Drivers.IntelGtPower`, `Drivers.IntelRpsPolicy`, `Drivers.IntelForcewakeRanges` | park/unpark, RC6, host RPS and its policy, the Gen12 forcewake ranges (pure parts host-tested) | `gt/intel_rc6.c`, `intel_rps.c`, `intel_uncore.c` |
 | `Drivers.IntelBindingRanges` | address-space binding ranges (host-tested) | - |
