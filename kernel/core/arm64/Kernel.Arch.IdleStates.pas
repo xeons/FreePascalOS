@@ -59,9 +59,12 @@ function ArchDiscoverIdleStates(var States: array of TIdleState): Integer;
   the wait itself, so one that came since the caller disabled them
   ends it at once (and is taken on return). }
 procedure ArchEnterIdleState(constref State: TIdleState; ProcessorIndex: LongWord);
-{ ACPI's _CST states are x86-64's: none is taken here. }
-function ArchIdleStateFromFirmware(CStateType, Entry, Parameter, LatencyMicroseconds: LongWord;
-  out State: TIdleState): Boolean;
+{ ACPI's _CST states are x86-64's: none is taken here (False: the
+  states stay). }
+function ArchIdleStatesFromFirmware(constref Listed: array of TFirmwareIdleEntry; ListedCount: Integer;
+  var States: array of TIdleState; out Count: Integer; out PrepareProcessorsAgain: Boolean): Boolean;
+{ Nothing per processor to set for idle here. }
+procedure ArchPrepareIdleOnThisProcessor;
 { _PDC/_OSC are x86-64's: no capabilities. }
 function ArchProcessorCapabilities: LongWord;
 
@@ -274,11 +277,16 @@ begin
     EnableInterruptsAndHalt;
 end;
 
-function ArchIdleStateFromFirmware(CStateType, Entry, Parameter, LatencyMicroseconds: LongWord;
-  out State: TIdleState): Boolean;
+function ArchIdleStatesFromFirmware(constref Listed: array of TFirmwareIdleEntry; ListedCount: Integer;
+  var States: array of TIdleState; out Count: Integer; out PrepareProcessorsAgain: Boolean): Boolean;
 begin
-  ZeroMemory(@State, SizeOf(State));
+  Count := 0;
+  PrepareProcessorsAgain := False;
   Result := False;
+end;
+
+procedure ArchPrepareIdleOnThisProcessor;
+begin
 end;
 
 function ArchProcessorCapabilities: LongWord;

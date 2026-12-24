@@ -80,6 +80,7 @@ uses
   Kernel.Scheduler,
   Kernel.Clock,
   Kernel.Timers,
+  Kernel.IdleStates,
   Processes.Thread,
   Debug.Output;
 
@@ -106,6 +107,9 @@ begin
   {$ifdef CPUX86_64}
   InitializeProcessorMachineChecks;
   {$endif}
+  { The idle settings the boot processor made for itself (the model's
+    C-state MSRs), before this one first idles. }
+  PrepareIdleOnThisProcessor;
   DescribeThisProcessor(Processor^.Index);
   InitializeProcessorTimers(Processor);
   StartSchedulingOnThisProcessor(Processor^.IdleThread);

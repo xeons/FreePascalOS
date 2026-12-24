@@ -75,7 +75,12 @@ Part of the architecture notes; the index of every section is in
   lists C7 sub-states and whose package C-state limit (MSR E2h bits 0-3)
   is 8 or more (the Celeron N4020's HPET counted 11% short over a
   second); calibration then uses the ACPI PM timer and the boot
-  processor wakes the others. `hpet=force` keeps it.
+  processor wakes the others. `hpet=force` keeps it. On Bay Trail
+  (host bridge 8086:0F00, Linux's early quirk `force_disable_hpet`) it
+  is left off whatever the option: the CPU model (Silvermont 37h) is
+  checked first, then the host bridge read through configuration
+  mechanism 1 (ports CF8h/CFCh), since the PCI functions are not found
+  yet when the HPET starts.
   Suspend to RAM loses its configuration: `SaveHpetState` and
   `RestoreHpetState` (before the clock continues) keep the general
   configuration, each comparator's configuration, value and FSB route.
@@ -319,24 +324,49 @@ cannot fall between the check and the wait and leave a processor
 asleep with work to steal. The table is shared and read without a lock;
 a sequence number (odd while `SetFirmwareIdleStates` changes it) makes
 a reader take its copy again if it changed meanwhile.
-- x86-64: state 0 is HLT. Intel models with a table of their own
-  (`Kernel.Arch.IntelIdleTables`, Linux's intel_idle values) use it, and
-  `_CST` is then not read: Goldmont and Goldmont Plus (Apollo Lake,
-  Gemini Lake) have C1E, C6, C7s, C8, C9 and C10 (MWAIT 01h to 60h, C10
-  exiting in up to 10 ms), the package C6 to C10 IRTL MSRs giving the
-  latency and residency where set; only hints whose C-state CPUID leaf 5
-  lists are used. Otherwise MWAIT C-states come from CPUID leaf 5 (the
-  sub-states of each C-state; hint `(n - 1) shl 4`) with typical exit
-  latencies, or from ACPI's `_CST` once the namespace is loaded
-  (`Firmware.AcpiProcessorIdle`): functional fixed hardware entries
-  (class 2, whose address is the hint) and I/O port entries (the read of
-  the chipset's P_LVLx port enters the state, with interrupts off; the
-  next interrupt ends it). Before `_CST` every processor object is told
+- x86-64: state 0 is HLT. Deeper states follow Linux's intel_idle.
+  Intel family 6 models it lists (`Kernel.Arch.IntelIdleModels`: Nehalem
+  to Panther Lake, the Atoms from Bonnell to Crestmont, the Xeons and
+  Xeon Phi; the tables in `Kernel.Arch.IntelIdleClientTables`,
+  `...AtomTables`, `...ServerTables`, with Linux's hints, exit latencies,
+  target residencies and flags) use their table from the start; C1
+  (MWAIT 00h) is left to HLT. `Kernel.Arch.IntelIdleSelection` (pure,
+  host-tested by `make intel-idle-test`) first makes the model's
+  start-up update: Goldmont's IRTL MSRs give C6 to C10's latency and
+  residency where set; Sky Lake S/H (5Eh) drops C8 and C9 where PC10 is
+  the package limit and SGX is off; Sky Lake Xeon and Sapphire Rapids
+  take core C6 figures where the package limit stops short of PC6, and
+  Granite Rapids and Sierra/Clearwater Forest drop their PC6-only state
+  there; Ivy Town takes the table for its package count (counted again
+  when `_CST` is read). It then leaves out states marked unusable (Alder
+  Lake's C1), those whose C-state CPUID leaf 5 lists no sub-states for,
+  those past `maxcstate=` (by C-state number), and C3 and deeper (hint
+  20h and up) where the clock stops in them; for the models that check
+  against the firmware (servers, mostly: `use_acpi`), once `_CST` is read
+  a state whose hint it does not list is left out unless always enabled
+  (Granite Rapids and Sierra Forest match without the sub-state), and
+  only where every `_CST` state is entered with MWAIT; other models
+  ignore `_CST`. Models intel_idle does not list (Tiger Lake, Comet,
+  Rocket and Raptor Lake, ...), Tremont (listed without a table), AMD
+  and the rest have HLT only until ACPI's `_CST` gives the firmware's
+  states (`Firmware.AcpiProcessorIdle`): nothing is guessed from CPUID
+  leaf 5. Every processor, as it starts and as it wakes from sleep
+  (`ArchPrepareIdleOnThisProcessor`), clears the model's auto-demotion
+  enables (Nehalem's C1/C3, Lincroft's C6 in `MSR_PKG_CST_CONFIG_CONTROL`)
+  and, where the model says so, C1E promotion (`MSR_IA32_POWER_CTL` bit
+  1); Tremont does so once its `_CST` is taken (every processor then
+  through `RunOnEveryProcessor`); Bay and Cherry Trail's C6 demotion
+  policies (MSRs 668h, 669h) are cleared once at start. `_CST`'s
+  functional fixed hardware entries are class 2, whose address is the
+  hint; its I/O port entries (the read of the chipset's P_LVLx port
+  enters the state, with interrupts off; the next interrupt ends it)
+  are taken too. Before `_CST` every processor object is told
   what the kernel can do (`Firmware.AcpiProcessorControl`: `_OSC` with
   the processor UUID, else `_PDC`; Intel's capability bits for MWAIT
   C-states, P-states through the MSR, software coordination), since
   firmware loads its per-processor tables and answers only then. The
-  deep states are used where the counter is invariant, CPUID 5 states
+  firmware's deep states, and a table's C3 and deeper, are used where
+  the counter is invariant (or the clock is the HPET), CPUID 5 states
   its line size and the interrupt break (MWAIT), and not under a
   hypervisor (QEMU's emulated MWAIT does not sleep with several
   processors) unless `idle=mwait` (`idle=port` for port states). Where
