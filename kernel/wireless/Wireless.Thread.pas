@@ -46,6 +46,7 @@ uses
   Kernel.Threads,
   Processes.Thread,
   Wireless.Devices,
+  Wireless.DeviceReceive,
   Wireless.Connection,
   Debug.Output;
 

@@ -44,7 +44,8 @@ interface
 
 uses
   Wireless.Definitions,
-  Wireless.Devices;
+  Wireless.Devices,
+  Wireless.DeviceTransmit;
 
 const
   ElementMeshConfiguration = 113;
