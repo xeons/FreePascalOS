@@ -109,6 +109,7 @@ const
   ExeclistControlLoad = $1;
   ResetControlRequest = $1;
   ResetControlReady = $2;
+  ResetControlCatastrophicError = $4;
   ErrorInstruction = $1;
 
   { GDRST: the reset domains. }

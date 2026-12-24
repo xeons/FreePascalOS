@@ -98,6 +98,10 @@ type
 { RP0, RP1 and RPn from GEN6_RP_STATE_CAP and GEN10_FREQ_INFO_REC (in
   50 MHz units there, scaled by 3). }
 procedure DecodeRpsCaps(StateCap, FrequencyInfo: LongWord; out Rps: TIntelRps);
+{ Gen9 LP's from BXT_RP_STATE_CAP: RP0 bits 23:16, RP1 15:8, RPn 7:0, in
+  16.67 MHz units already (gen6_rps_get_freq_caps; RP1 is the efficient
+  frequency, there is no pcode to ask). }
+procedure DecodeGen9LowPowerRpsCaps(StateCap: LongWord; out Rps: TIntelRps);
 { MHz of a frequency in hardware units. }
 function RpsMegahertz(Value: LongInt): LongWord;
 { The soft limits a power profile gives. }
@@ -144,6 +148,17 @@ begin
   Rps.Last := -1;
   Rps.LastStep := 0;
   Rps.PowerMode := -1;
+end;
+
+procedure DecodeGen9LowPowerRpsCaps(StateCap: LongWord; out Rps: TIntelRps);
+begin
+  DecodeRpsCaps(0, 0, Rps);
+  Rps.Rp0 := LongInt((StateCap shr 16) and $FF);
+  Rps.Rp1 := LongInt((StateCap shr 8) and $FF);
+  Rps.Rpn := LongInt(StateCap and $FF);
+  Rps.MinimumSoft := Rps.Rpn;
+  Rps.MaximumSoft := Rps.Rp0;
+  Rps.Current := Rps.Rp1;
 end;
 
 function RpsMegahertz(Value: LongInt): LongWord;
