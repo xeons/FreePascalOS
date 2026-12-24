@@ -96,6 +96,7 @@ uses
   Drivers.IntelGen9State,
   Drivers.IntelGen9Clocks,
   Drivers.IntelGen9DdiValues,
+  Drivers.IntelDpTraining,
   Drivers.IntelGen9Dpll,
   Drivers.IntelHotplugPulses;
 
@@ -103,6 +104,7 @@ const
   { DP_EDP_DPCD_REV and DP_EDP_14. }
   EdpDpcdRevision = $700;
   EdpRevision14 = 3;
+  DpcdSupportedLinkRates = $010;
   MaximumGen9Width = 4096;
   MaximumGen9Height = 4096;
   PortNames: array[0..2] of PChar = ('A', 'B', 'C');
@@ -233,6 +235,7 @@ function DetectGen9Output(Gpu: PIntelGpu; Index: LongInt): Boolean;
 var
   Output: ^TIntelGen9Output;
   VddTurnedOn: Boolean;
+  RateTable: array[0..2 * MaximumDpSinkRates - 1] of Byte;
   SinkCount: Byte;
 begin
   Output := @Gpu^.Gen9.Outputs[Index];
@@ -257,6 +260,12 @@ begin
   if Output^.HasDpcd and (Output^.Kind = Gen9OutputEdp) and
      not ReadIntelDpcd(Gpu, Output^.AuxIndex, EdpDpcdRevision, @Output^.EdpRevision, 1) then
     Output^.EdpRevision := 0;
+  { intel_edp_set_sink_rates: an eDP 1.4 panel's rate table (unread:
+    the standard rates). }
+  Output^.SinkRates.Count := 0;
+  if Output^.HasDpcd and (Output^.Kind = Gen9OutputEdp) and (Output^.EdpRevision >= EdpRevision14) then
+    if ReadIntelDpcd(Gpu, Output^.AuxIndex, DpcdSupportedLinkRates, @RateTable[0], SizeOf(RateTable)) then
+      DecodeEdpSinkRates(@RateTable[0], Output^.SinkRates);
   { intel_dp_get_dpcd: the sink count, when drm_dp_read_sink_count_cap
     says the sink has one (not eDP, DPCD 1.1+, a downstream port). }
   Output^.SinkCount := -1;
@@ -310,6 +319,7 @@ function PlanGen9DpLink(Gpu: PIntelGpu; Index: LongInt; PixelClock: LongWord;
 var
   Output: ^TIntelGen9Output;
   VbtBitsPerPixel: LongWord;
+  Common: TGen9DpRates;
 begin
   Output := @Gpu^.Gen9.Outputs[Index];
   VbtBitsPerPixel := 0;
@@ -320,9 +330,9 @@ begin
   Lanes := Output^.Dpcd[2] and $1F;
   if (Output^.DpMaximumLanes <> 0) and (Output^.DpMaximumLanes < Lanes) then
     Lanes := Output^.DpMaximumLanes;
-  Result := ChooseGen9DpLink(LongWord(Output^.Dpcd[1]) * 27000, Lanes, Output^.MaximumLinkRate,
-    PixelClock, BitsPerPixel, (Output^.Kind = Gen9OutputEdp) and (Output^.EdpRevision < EdpRevision14), LinkRate,
-    Lanes);
+  Gen9CommonDpRates(LongWord(Output^.Dpcd[1]) * 27000, Output^.SinkRates, Output^.MaximumLinkRate, Common);
+  Result := ChooseGen9DpLinkFrom(Common, Lanes, PixelClock, BitsPerPixel,
+    (Output^.Kind = Gen9OutputEdp) and (Output^.EdpRevision < EdpRevision14), LinkRate, Lanes);
 end;
 
 function Gen9ModeProblem(Gpu: PIntelGpu; Index: LongInt; const Mode: TDrmModeModeinfo): PChar;

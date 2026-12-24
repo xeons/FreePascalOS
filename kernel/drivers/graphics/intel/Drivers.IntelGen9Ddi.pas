@@ -300,6 +300,7 @@ end;
 function SinkOf(const Output: TIntelGen9Output): TDpSinkCapabilities;
 var
   Interval: LongWord;
+  Index: LongInt;
 begin
   Result.MaximumLinkRate := LongWord(Output.Dpcd[1]) * 27000;
   Result.MaximumLanes := Output.Dpcd[2] and $1F;
@@ -316,6 +317,15 @@ begin
     Result.EqualizationDelay := 400
   else
     Result.EqualizationDelay := Interval * 4000;
+  { use_rate_select: an eDP 1.4 panel's rates by their index. }
+  Result.RateTableCount := Output.SinkRates.Count;
+  for Index := 0 to High(Result.RateTable) do
+    if Index < Output.SinkRates.Count then
+      Result.RateTable[Index] := Output.SinkRates.Rates[Index]
+    else
+      Result.RateTable[Index] := 0;
+  if Result.RateTableCount > 0 then
+    Result.MaximumLinkRate := Output.SinkRates.Rates[Output.SinkRates.Count - 1];
 end;
 
 { intel_dp_start_link_train with the fallbacks of
@@ -329,6 +339,7 @@ var
   Rate: LongWord;
   Lanes: LongWord;
   Coding: array[0..1] of Byte;
+  Common: TGen9DpRates;
 begin
   Context.Gpu := Gpu;
   Context.Output := @Output;
@@ -350,11 +361,15 @@ begin
   Outcome.FailedStep := nil;
   Rate := Output.LinkRate;
   Lanes := Output.Lanes;
+  { The fallbacks among the common rates up to the planned one. }
+  Gen9CommonDpRates(LongWord(Output.Dpcd[1]) * 27000, Output.SinkRates, Output.MaximumLinkRate, Common);
+  while (Common.Count > 0) and (Common.Rates[Common.Count - 1] > Rate) do
+    Dec(Common.Count);
   repeat
     if ModeFitsLink(Output.BitsPerPixel, Mode.Clock, Lanes, Rate) and (Lanes <= Sink.MaximumLanes) and
        TrainDpLinkAt(Callbacks, Sink, Rate, Lanes, Outcome) then
       Exit(True);
-  until not NextDpFallback(Rate, Lanes, Output.LinkRate);
+  until not NextGen9DpFallback(Common, Rate, Lanes);
   Result := False;
 end;
 

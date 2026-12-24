@@ -107,6 +107,12 @@ type
     Steps: array[0..23] of TGen9DdiStep;
   end;
 
+  { Link rates (kHz), lowest first. }
+  TGen9DpRates = record
+    Count: LongInt;
+    Rates: array[0..7] of LongWord;
+  end;
+
 { The DDI port width field (DDI_PORT_WIDTH: 1, 2, 4 lanes as 0, 1, 3). }
 function DdiPortWidth(Lanes: LongWord): LongWord;
 { intel_ddi_init_dp_buf_reg (without the enable bit: link training sets
@@ -143,6 +149,22 @@ function Gen9DdiRegister(Base: LongWord; Port: LongInt): LongWord;
   and most lanes, or nothing. }
 function ChooseGen9DpLink(SinkMaximumRate, SinkMaximumLanes, VbtMaximumRate, PixelClock, BitsPerPixel: LongWord;
   UseMaximum: Boolean; out LinkRate, Lanes: LongWord): Boolean;
+{ The same over Common (Gen9CommonDpRates). }
+function ChooseGen9DpLinkFrom(const Common: TGen9DpRates; SinkMaximumLanes, PixelClock, BitsPerPixel: LongWord;
+  UseMaximum: Boolean; out LinkRate, Lanes: LongWord): Boolean;
+{ intel_edp_set_sink_rates' table: DP_SUPPORTED_LINK_RATES (16 bytes, 8
+  little-endian entries in 200 kHz units) as link rates, up to the first
+  zero. }
+procedure DecodeEdpSinkRates(Data: PByte; out Table: TGen9DpRates);
+{ intel_dp_get_common_rates: bxt_rates within the sink's rates (its eDP
+  1.4 table when it has one, else the standard rates up to
+  SinkMaximumRate, or 1.62 GHz alone when that is none:
+  intel_dp_set_default_sink_rates) and the VBT's limit (0: none). }
+procedure Gen9CommonDpRates(SinkMaximumRate: LongWord; const SinkTable: TGen9DpRates; VbtMaximumRate: LongWord;
+  out Common: TGen9DpRates);
+{ intel_dp_get_link_train_fallback_values: the next common rate down at
+  the same lanes, else half the lanes at the highest common rate. }
+function NextGen9DpFallback(const Common: TGen9DpRates; var LinkRate, Lanes: LongWord): Boolean;
 { The pipe's bits per pixel for DP: 24, or (eDP: pass the VBT's eDP
   bpp, else 0) the VBT's below it (intel_dp_max_bpp), or 18 when the
   EDID says 6 bits per colour. }
@@ -155,8 +177,10 @@ uses
 
 const
   IntelTranscoderEdp = $F;
-  { bxt_source_rates within the sinks' standard rates (RBR, HBR, HBR2). }
-  Gen9StandardRates: array[0..2] of LongWord = (162000, 270000, 540000);
+  { intel_dp_set_source_rates: bxt_rates. }
+  BroxtonSourceRates: array[0..6] of LongWord = (162000, 216000, 243000, 270000, 324000, 432000, 540000);
+  { intel_dp_set_dpcd_sink_rates: dp_rates (no UHBR before DP 2.0). }
+  DpStandardSinkRates: array[0..3] of LongWord = (162000, 270000, 540000, 810000);
   StepNames: array[TGen9DdiStep] of PChar = (
     'lane optimization', 'port PLL', 'panel power on', 'signal levels', 'sink D0', 'link training',
     'transcoder clock', 'infoframes', 'MSA', 'pipe source', 'PIPE_MISC', 'transcoder timings', 'TRANSCONF',
@@ -399,16 +423,74 @@ end;
 function ChooseGen9DpLink(SinkMaximumRate, SinkMaximumLanes, VbtMaximumRate, PixelClock, BitsPerPixel: LongWord;
   UseMaximum: Boolean; out LinkRate, Lanes: LongWord): Boolean;
 var
+  NoTable: TGen9DpRates;
+  Common: TGen9DpRates;
+begin
+  NoTable.Count := 0;
+  Gen9CommonDpRates(SinkMaximumRate, NoTable, VbtMaximumRate, Common);
+  Result := ChooseGen9DpLinkFrom(Common, SinkMaximumLanes, PixelClock, BitsPerPixel, UseMaximum, LinkRate, Lanes);
+end;
+
+procedure DecodeEdpSinkRates(Data: PByte; out Table: TGen9DpRates);
+var
+  Rate: LongWord;
+begin
+  Table.Count := 0;
+  while Table.Count < Length(Table.Rates) do
+  begin
+    Rate := (LongWord(Data[Table.Count * 2]) or (LongWord(Data[Table.Count * 2 + 1]) shl 8)) * 200 div 10;
+    if Rate = 0 then
+      Break;
+    Table.Rates[Table.Count] := Rate;
+    Inc(Table.Count);
+  end;
+end;
+
+function SinkHasRate(SinkMaximumRate: LongWord; const SinkTable: TGen9DpRates; Rate: LongWord): Boolean;
+var
+  Index: LongInt;
+begin
+  if SinkTable.Count > 0 then
+  begin
+    for Index := 0 to SinkTable.Count - 1 do
+      if SinkTable.Rates[Index] = Rate then
+        Exit(True);
+    Exit(False);
+  end;
+  if SinkMaximumRate < DpStandardSinkRates[0] then
+    SinkMaximumRate := DpStandardSinkRates[0];
+  for Index := Low(DpStandardSinkRates) to High(DpStandardSinkRates) do
+    if (DpStandardSinkRates[Index] = Rate) and (Rate <= SinkMaximumRate) then
+      Exit(True);
+  Result := False;
+end;
+
+procedure Gen9CommonDpRates(SinkMaximumRate: LongWord; const SinkTable: TGen9DpRates; VbtMaximumRate: LongWord;
+  out Common: TGen9DpRates);
+var
+  Index: LongInt;
+begin
+  Common.Count := 0;
+  for Index := Low(BroxtonSourceRates) to High(BroxtonSourceRates) do
+    if SinkHasRate(SinkMaximumRate, SinkTable, BroxtonSourceRates[Index]) and
+       ((VbtMaximumRate = 0) or (BroxtonSourceRates[Index] <= VbtMaximumRate)) then
+    begin
+      Common.Rates[Common.Count] := BroxtonSourceRates[Index];
+      Inc(Common.Count);
+    end;
+end;
+
+function ChooseGen9DpLinkFrom(const Common: TGen9DpRates; SinkMaximumLanes, PixelClock, BitsPerPixel: LongWord;
+  UseMaximum: Boolean; out LinkRate, Lanes: LongWord): Boolean;
+var
   Index: LongInt;
 begin
   LinkRate := 0;
   Lanes := 0;
   if UseMaximum then
   begin
-    for Index := Low(Gen9StandardRates) to High(Gen9StandardRates) do
-      if (Gen9StandardRates[Index] <= SinkMaximumRate) and
-         ((VbtMaximumRate = 0) or (Gen9StandardRates[Index] <= VbtMaximumRate)) then
-        LinkRate := Gen9StandardRates[Index];
+    if Common.Count > 0 then
+      LinkRate := Common.Rates[Common.Count - 1];
     Lanes := 4;
     while (Lanes > 1) and (Lanes > SinkMaximumLanes) do
       Lanes := Lanes div 2;
@@ -418,23 +500,39 @@ begin
     Lanes := 0;
     Exit(False);
   end;
-  for Index := Low(Gen9StandardRates) to High(Gen9StandardRates) do
+  for Index := 0 to Common.Count - 1 do
   begin
-    if (Gen9StandardRates[Index] > SinkMaximumRate) or
-       ((VbtMaximumRate <> 0) and (Gen9StandardRates[Index] > VbtMaximumRate)) then
-      Break;
     Lanes := 1;
     while Lanes <= SinkMaximumLanes do
     begin
-      if ModeFitsLink(BitsPerPixel, PixelClock, Lanes, Gen9StandardRates[Index]) then
+      if ModeFitsLink(BitsPerPixel, PixelClock, Lanes, Common.Rates[Index]) then
       begin
-        LinkRate := Gen9StandardRates[Index];
+        LinkRate := Common.Rates[Index];
         Exit(True);
       end;
       Lanes := Lanes * 2;
     end;
   end;
   Lanes := 0;
+  Result := False;
+end;
+
+function NextGen9DpFallback(const Common: TGen9DpRates; var LinkRate, Lanes: LongWord): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := Common.Count - 1 downto 0 do
+    if Common.Rates[Index] < LinkRate then
+    begin
+      LinkRate := Common.Rates[Index];
+      Exit(True);
+    end;
+  if (Lanes > 1) and (Common.Count > 0) then
+  begin
+    Lanes := Lanes div 2;
+    LinkRate := Common.Rates[Common.Count - 1];
+    Exit(True);
+  end;
   Result := False;
 end;
 
