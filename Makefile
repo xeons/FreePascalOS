@@ -63,6 +63,7 @@
 #   make hda-codec-test    HD Audio codecs, fix-ups, paths, jacks, HDMI ports and ELD on modelled codecs (host)
 #   make display-audio-test  Intel's and AMD's display audio registers against Linux's sequences (host)
 #   make audio-resampler-test The mixer's rate converter and volume curve, measured (host)
+#   make audio-equalizer-test The output equalizer's fixed-point biquads and limiter, measured (host)
 #   make camera-test       USB video: descriptors, probe/commit, controls, frame assembly, isochronous bookkeeping (host)
 #   make acp-audio-test    The ACP 6.3 microphones' power, reset, ACPI, ring and sample decisions (host)
 #   make acpi-device-test  Walk a DSDT laid out like the Raspberry Pi 4's (made by
@@ -443,7 +444,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test print-test usb-u3-driver-test \
+.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test print-test usb-u3-driver-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -892,7 +893,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test \
+test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1097,6 +1098,13 @@ retroarch-test: esp $(SYSTEM_DISK)
 .PHONY: media-player-test
 media-player-test: esp $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The output equalizer through HD Audio recorded at 48 kHz: Flat bit for
+# bit, presets and bands at their designed levels, the Control Panel's
+# Sound page (scripts/test-audio-equalizer.py).
+.PHONY: audio-equalizer-qemu-test
+audio-equalizer-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-audio-equalizer.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # DMA remapping: the core boot test (every disk, network and sound
 # driver, xHCI) behind QEMU's Intel IOMMU and then its AMD IOMMU, virtio
@@ -1823,6 +1831,22 @@ $(AUDIO_RESAMPLER_TEST): tools/AudioResamplerTest/AudioResamplerTest.pas kernel/
 
 audio-resampler-test: $(AUDIO_RESAMPLER_TEST)
 	$(AUDIO_RESAMPLER_TEST)
+
+# The output equalizer's fixed-point biquads (Io.AudioEqualizer) against
+# their floating point design (libaudio's Audio.EqualizerDesign): every
+# preset's response within 0.1 dB, Flat bit for bit, no overflow at full
+# scale, the limiter's ceiling held.
+AUDIO_EQUALIZER_TEST := build/tools/AudioEqualizerTest
+
+$(AUDIO_EQUALIZER_TEST): tools/AudioEqualizerTest/AudioEqualizerTest.pas kernel/io/Io.AudioEqualizer.pas \
+		userland/lib/audio/Audio.EqualizerDesign.pas userland/lib/audio/Audio.EqualizerPresets.pas \
+		shared/Abi.SystemCalls.inc
+	@mkdir -p build/tools/audio-equalizer-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -Fuuserland/lib/audio -FEbuild/tools \
+		-FUbuild/tools/audio-equalizer-units $<
+
+audio-equalizer-test: $(AUDIO_EQUALIZER_TEST)
+	$(AUDIO_EQUALIZER_TEST)
 
 # USB configuration descriptors walked into interfaces, and HID report
 # descriptors and reports routed by id (Drivers.UsbDescriptors,

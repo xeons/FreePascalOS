@@ -24,7 +24,8 @@
   codec's identity and name, Linux's fix-ups (the Framework microphone
   pin, the MSI coefficient), the output and input path search, jacks
   and their presence, the speakers' automute, the microphone chosen and
-  the combo jack's headset mode (JackPolicyChecks); the HDMI codecs'
+  the combo jack's headset mode (JackPolicyChecks); Linux's Realtek
+  start-up, EAPD by verb and the headphone depop (RealtekInitChecks); the HDMI codecs'
   models and Intel's pin to port maps; ELD from a monitor's EDID
   (Graphics.Eld). The codec model is HdAudioModel.
 }
@@ -45,7 +46,8 @@ uses
   Graphics.Eld,
   HdmiStreamChecks,
   HdAudioModel,
-  JackPolicyChecks;
+  JackPolicyChecks,
+  RealtekInitChecks;
 
 { --- Checks ------------------------------------------------------------------------- }
 
@@ -293,6 +295,7 @@ begin
   TestInputChoice;
   TestHeadsetMode;
   TestHdmiStream;
+  TestRealtekStart;
   if Failures > 0 then
   begin
     WriteLn('hd audio codec test: ', Failures, ' of ', Checks, ' checks FAILED');

@@ -1374,6 +1374,12 @@ $(ARCADE_GAME_PROGRAMS): $(CONTROLS_LIBRARY) $(AUDIO_LIBRARY) $(wildcard userlan
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS)
 $(SOUND_PROGRAMS): $(AUDIO_LIBRARY)
+# equalizer: the outputs' equalizers, with the user's own presets
+# (libconfiguration).
+EQUALIZER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,equalizer)
+$(EQUALIZER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration
+$(EQUALIZER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS)
+$(EQUALIZER_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
 
 # Compiles program $* from $< (its other units in PROGRAM_FOLDER_$*) and
 # links it as $@: a /bin program or a program folder's executable.

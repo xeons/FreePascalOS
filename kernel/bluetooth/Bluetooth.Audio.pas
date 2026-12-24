@@ -72,6 +72,7 @@ uses
   Bluetooth.SbcFrames,
   Bluetooth.Sbc,
   Bluetooth.A2dpCodec,
+  Bluetooth.MediaPacing,
   Bluetooth.UserEvents,
   Debug.Output;
 
@@ -120,6 +121,10 @@ type
     PacketLength: LongWord;
     PacketsSent: QWord;
     PacketsDropped: QWord;
+    { What may wait to be sent, and the bitpool (Bluetooth.MediaPacing). }
+    Pacing: TMediaPacing;
+    { The bitpool the configuration chose (each start begins there). }
+    NegotiatedBitpool: LongInt;
   end;
 
 var
@@ -134,6 +139,8 @@ var
   SignallingHandlers: TChannelHandlers;
   MediaHandlers: TChannelHandlers;
   Samples: array[0..2 * 16 * 8 - 1] of SmallInt;
+  { Times the clock was moved on because the thread was held up. }
+  ClockResets: QWord;
   SignalBuffer: array[0..63] of Byte;
 
 { --- The output ------------------------------------------------------------------- }
@@ -266,6 +273,8 @@ end;
 
 function PrepareEncoder: Boolean;
 begin
+  if Link.State < StreamOpen then
+    Link.NegotiatedBitpool := Link.Configuration.Bitpool;
   Result := StartSbcEncoder(Link.Encoder, Link.Configuration);
   Link.FrameSamples := SbcFrameSamples(Link.Configuration);
   Link.FrameLength := SbcFrameLength(Link.Configuration);
@@ -273,14 +282,48 @@ begin
   Link.PacketLength := 0;
 end;
 
+{ The frames a media packet holds at the frame length now. }
+procedure FitFramesInPacket;
+begin
+  if Link.Media = nil then
+    Exit;
+  Link.FramesPerPacket := FramesPerPacket(Link.Media^.RemoteMtu, Link.FrameLength);
+  if Link.FramesPerPacket * Link.FrameLength + MediaHeaderLength > MaximumPacket then
+    Link.FramesPerPacket := (MaximumPacket - MediaHeaderLength) div Link.FrameLength;
+end;
+
+{ The stream (re)starts, as PipeWire's media sink starts a transport:
+  the encoder afresh at the negotiated bitpool, a new sequence from 0;
+  the timestamp goes on counting samples, as it does there. }
+procedure StreamStarted;
+begin
+  Link.State := StreamStreaming;
+  Link.Configuration.Bitpool := Link.NegotiatedBitpool;
+  PrepareEncoder;
+  FitFramesInPacket;
+  Link.Sequence := 0;
+  Link.PacketsSent := 0;
+  Link.PacketsDropped := 0;
+  ClockResets := 0;
+  StartMediaPacing(Link.Pacing, Link.Codec[2], Link.Configuration.Bitpool, UptimeMilliseconds);
+end;
+
+{ The pacing changed the bitpool: from the next frame on (a packet
+  boundary: none is half filled). }
+procedure FollowBitpool;
+begin
+  Link.Configuration.Bitpool := Link.Pacing.Bitpool;
+  Link.Encoder.Configuration.Bitpool := Link.Pacing.Bitpool;
+  Link.FrameLength := SbcFrameLength(Link.Configuration);
+  FitFramesInPacket;
+end;
+
 procedure MediaReady;
 var
   Device: PKnownDevice;
 begin
   Link.State := StreamOpen;
-  Link.FramesPerPacket := FramesPerPacket(Link.Media^.RemoteMtu, Link.FrameLength);
-  if Link.FramesPerPacket * Link.FrameLength + MediaHeaderLength > MaximumPacket then
-    Link.FramesPerPacket := (MaximumPacket - MediaHeaderLength) div Link.FrameLength;
+  FitFramesInPacket;
   WriteStreamInfo;
   Device := Link.Connection^.Device;
   if Device <> nil then
@@ -372,10 +415,7 @@ begin
       end;
     AvdtpStart:
       if Link.State = StreamStarting then
-      begin
-        Link.State := StreamStreaming;
-        Link.Timestamp := 0;
-      end;
+        StreamStarted;
     AvdtpSuspend:
       if Link.State = StreamSuspending then
         Link.State := StreamOpen;
@@ -439,10 +479,7 @@ begin
     AvdtpStart:
       begin
         if Link.State in [StreamOpen, StreamStarting] then
-        begin
-          Link.State := StreamStreaming;
-          Link.Timestamp := 0;
-        end;
+          StreamStarted;
         Answer(TransactionLabel, Signal, AvdtpAccept, nil, 0);
       end;
     AvdtpSuspend:
@@ -607,15 +644,31 @@ begin
   end;
 end;
 
+{ Media packets of ours waiting in the ACL queue. }
+function QueuedMediaPackets: LongWord;
+var
+  Fragments: LongWord;
+begin
+  { A packet is this many fragments (with L2CAP's 4-byte header). }
+  Fragments := (Link.PacketLength + 4 + AclFragmentLimit(False) - 1) div AclFragmentLimit(False);
+  if Fragments = 0 then
+    Fragments := 1;
+  Result := QueuedAclFragments(Link.Connection^.Handle) div Fragments;
+end;
+
 procedure FlushPacket;
 var
   Writer: TPacketWriter;
+  BitpoolChanged: Boolean;
 begin
   if Link.PacketFrames = 0 then
     Exit;
   StartWriter(Writer, @Link.Packet[0], MediaHeaderLength);
   PutMediaHeader(Writer, Link.Sequence, Link.Timestamp, Link.PacketFrames);
-  if (FreeAclSlots > ReservedSlots) and SendOnChannel(Link.Media, @Link.Packet[0], Link.PacketLength) then
+  { A packet that would wait behind several others is not sent (the
+    radio is not keeping up); the bitpool follows. }
+  if MediaPacketGoes(Link.Pacing, QueuedMediaPackets, UptimeMilliseconds, BitpoolChanged) and
+     (FreeAclSlots > ReservedSlots) and SendOnChannel(Link.Media, @Link.Packet[0], Link.PacketLength) then
     Inc(Link.PacketsSent)
   else
     Inc(Link.PacketsDropped);
@@ -623,6 +676,8 @@ begin
   Inc(Link.Timestamp, Link.PacketFrames * Link.FrameSamples);
   Link.PacketFrames := 0;
   Link.PacketLength := 0;
+  if BitpoolChanged then
+    FollowBitpool;
 end;
 
 procedure EncodeFrame;
@@ -641,6 +696,28 @@ begin
     FlushPacket;
 end;
 
+{ What the stream that ends went through, for a report on its sound:
+    [bluetooth] A2DP stream suspended: 812 packets, 3 not sent, bitpool 51 (lowered 1, raised 0), clock moved on 0 times }
+procedure WriteStreamSummary;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite('A2DP stream suspended: ');
+  DebugWriteDecimal(Link.PacketsSent);
+  DebugWrite(' packets, ');
+  DebugWriteDecimal(Link.Pacing.Dropped);
+  DebugWrite(' not sent, bitpool ');
+  DebugWriteDecimal(Link.Pacing.Bitpool);
+  DebugWrite(' (lowered ');
+  DebugWriteDecimal(Link.Pacing.Lowered);
+  DebugWrite(', raised ');
+  DebugWriteDecimal(Link.Pacing.Raised);
+  DebugWrite('), clock moved on ');
+  DebugWriteDecimal(ClockResets);
+  DebugWriteLine(' times');
+  DebugEndMessage;
+end;
+
 procedure DriveSignalling;
 begin
   if not LinkInUse or (Link.Signalling = nil) then
@@ -654,6 +731,7 @@ begin
   else if not Playing and (Link.State = StreamStreaming) then
   begin
     FlushPacket;
+    WriteStreamSummary;
     Link.State := StreamSuspending;
     SendCommand(AvdtpSuspend, Link.RemotePoint);
   end;
@@ -661,7 +739,9 @@ end;
 
 function ServiceBluetoothAudio: Boolean;
 var
+  Now: QWord;
   Due: QWord;
+  Readable: QWord;
   Chunk: LongWord;
   PeriodBefore: QWord;
   Streaming: Boolean;
@@ -670,16 +750,25 @@ begin
   Result := Playing;
   if not Playing or (Output = nil) then
     Exit;
-  Due := (UptimeMilliseconds - PlayStart) * (AudioOutputRate div 1000);
-  { The thread was held up for long: skip what is past. }
-  if Due > PlayedFrames + AudioOutputRate then
-    PlayedFrames := Due - AudioPeriodFrames;
+  Now := UptimeMilliseconds;
+  Due := (Now - PlayStart) * (AudioOutputRate div 1000);
+  { Held up for long (the thread, or the mixer): the time is lost, the
+    sound goes on from where it was rather than jump ahead into periods
+    the mixer has not written. }
+  if Due > PlayedFrames + AudioOutputRate div 4 then
+  begin
+    PlayStart := Now - PlayedFrames div (AudioOutputRate div 1000);
+    Due := PlayedFrames;
+    Inc(ClockResets);
+  end;
+  { Only what the mixer has written. }
+  Readable := ReadableFrames(PlayedFrames, Due, AudioFramesMixed(Output));
   Streaming := LinkInUse and (Link.State = StreamStreaming) and (Link.Media <> nil) and (Link.FrameSamples > 0);
   if Streaming then
     Chunk := Link.FrameSamples
   else
     Chunk := 128;
-  while PlayedFrames + Chunk <= Due do
+  while PlayedFrames + Chunk <= Readable do
   begin
     if Streaming then
     begin

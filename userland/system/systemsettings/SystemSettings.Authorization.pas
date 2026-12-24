@@ -95,7 +95,8 @@ begin
   if Peer.UserId = RootId then
     Exit(ErrorNone);
   case Request.Code of
-    SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetTheme, SystemRequestSetAccent,
+    SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetEqualizer, SystemRequestSetTheme,
+    SystemRequestSetAccent,
     SystemRequestSetPowerProfile, SystemRequestSetBrightness, SystemRequestSetChargeLimit,
     SystemRequestSetLidAction, SystemRequestSetKeyboardBacklight, SystemRequestSetAutoBrightness:
       Exit(ErrorNone);

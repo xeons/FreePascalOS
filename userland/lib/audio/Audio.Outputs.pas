@@ -36,12 +36,20 @@
   keeps all of it; anyone may change it, as anyone at the machine could
   turn its knobs. The system settings service remembers what is chosen
   in the system's settings and gives it to the kernel at start.
+
+  Each output also has an equalizer for each of its routes (where it
+  sounds: a laptop's speakers or its headphone jack), which the mixer
+  runs on what plays there (Audio.EqualizerDesign makes one; the
+  service keeps them, Audio.OutputEqualizers).
 }
 unit Audio.Outputs;
 
 {$mode objfpc}{$H+}
 
 interface
+
+uses
+  Abi.SystemCalls;
 
 const
   MaximumAudioOutputs = 4;
@@ -70,11 +78,19 @@ function SetAudioOutputMuted(Number: Integer; Muted: Boolean): LongInt;
 function SetDefaultAudioOutput(Number: Integer): LongInt;
 { The default output's number (0 if it cannot be asked). }
 function DefaultAudioOutput: Integer;
+{ Where output Number sounds now (AudioRoute*; AudioRouteMain if it
+  cannot be asked). }
+function AudioOutputRoute(Number: Integer): LongWord;
+{ What its hardware is (ControlAudioGetHardwareId; 0 if it says
+  nothing). }
+function AudioOutputHardwareId(Number: Integer): QWord;
+{ The equalizer the kernel has for Equalizer.Route of output Number. }
+function GetAudioOutputEqualizer(Number: Integer; var Equalizer: TAbiAudioEqualizer): LongInt;
+function SetAudioOutputEqualizer(Number: Integer; constref Equalizer: TAbiAudioEqualizer): LongInt;
 
 implementation
 
 uses
-  Abi.SystemCalls,
   Sys.Kernel,
   Sys.Errors,
   Sys.Files;
@@ -189,6 +205,55 @@ begin
   if (Answer >= 0) and (Answer < MaximumAudioOutputs) then
     Result := Integer(Answer);
   CloseFile(Handle);
+end;
+
+{ A question with no argument to output Number; Fallback if it cannot
+  be asked. }
+function AskOutput(Number: Integer; Request: LongWord; Fallback: Int64): Int64;
+var
+  Handle: Int64;
+begin
+  Result := Fallback;
+  Handle := OpenOutput(Number);
+  if Handle < 0 then
+    Exit;
+  Result := KernelControlHandle(Handle, Request, 0);
+  if Result < 0 then
+    Result := Fallback;
+  CloseFile(Handle);
+end;
+
+function AudioOutputRoute(Number: Integer): LongWord;
+begin
+  Result := LongWord(AskOutput(Number, ControlAudioGetRoute, AudioRouteMain));
+end;
+
+function AudioOutputHardwareId(Number: Integer): QWord;
+begin
+  Result := QWord(AskOutput(Number, ControlAudioGetHardwareId, 0));
+end;
+
+function EqualizerControl(Number: Integer; Request: LongWord; Equalizer: PAbiAudioEqualizer;
+  Direction: LongWord): LongInt;
+var
+  Handle: Int64;
+begin
+  Handle := OpenOutput(Number);
+  if Handle < 0 then
+    Exit(ErrorCodeOf(Handle));
+  Result := ErrorCodeOf(KernelControlHandleWithData(Handle, Request, Equalizer, SizeOf(TAbiAudioEqualizer),
+    Direction));
+  CloseFile(Handle);
+end;
+
+function GetAudioOutputEqualizer(Number: Integer; var Equalizer: TAbiAudioEqualizer): LongInt;
+begin
+  Result := EqualizerControl(Number, ControlAudioGetEqualizer, @Equalizer, ControlDataIn or ControlDataOut);
+end;
+
+function SetAudioOutputEqualizer(Number: Integer; constref Equalizer: TAbiAudioEqualizer): LongInt;
+begin
+  Result := EqualizerControl(Number, ControlAudioSetEqualizer, @Equalizer, ControlDataIn);
 end;
 
 end.

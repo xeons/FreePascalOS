@@ -289,6 +289,9 @@ function QueueAclFragment(Handle: Word; Boundary: Byte; IsLe: Boolean; Data: PBy
 { Free slots in the ACL queue (an audio stream does not queue past
   them). }
 function FreeAclSlots: LongWord;
+{ ACL fragments of Handle waiting in the queue (not yet given to the
+  controller). }
+function QueuedAclFragments(Handle: Word): LongWord;
 { The largest ACL fragment the controller takes on that kind of link. }
 function AclFragmentLimit(IsLe: Boolean): LongWord;
 { The thread: sends what the credits allow. }
@@ -637,6 +640,24 @@ begin
   if TheController = nil then
     Exit(0);
   Result := AclSlots - TheController^.AclCount;
+end;
+
+function QueuedAclFragments(Handle: Word): LongWord;
+var
+  Controller: PBluetoothController;
+  Index: LongWord;
+begin
+  Result := 0;
+  Controller := TheController;
+  if Controller = nil then
+    Exit;
+  Index := 0;
+  while Index < Controller^.AclCount do
+  begin
+    if Controller^.Acl[(Controller^.AclFirst + Index) mod AclSlots].Handle = Handle then
+      Inc(Result);
+    Inc(Index);
+  end;
 end;
 
 function AclFragmentLimit(IsLe: Boolean): LongWord;

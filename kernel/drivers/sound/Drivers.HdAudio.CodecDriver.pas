@@ -22,7 +22,9 @@
   codec's vendor id:
 
   - hda-codec-realtek: every Realtek codec (vendor 10ech), with its
-    machine's fix-ups (Drivers.HdAudio.Fixups);
+    machine's fix-ups (Drivers.HdAudio.Fixups) and Linux's start-up
+    for the codec (EAPD by verb, the headphone depop calibration:
+    Drivers.HdAudio.RealtekInit), at start and after a resume;
   - hda-codec-generic: any other codec (the fallback, as Linux's
     generic parser).
 
@@ -73,6 +75,7 @@ uses
   Drivers.HdAudio.Automute,
   Drivers.HdAudio.InputChoice,
   Drivers.HdAudio.HeadsetMode,
+  Drivers.HdAudio.RealtekInit,
   Drivers.HdAudio.Bus,
   Kernel.Mutex,
   Kernel.Scheduler,
@@ -257,6 +260,12 @@ begin
     Exit;
   end;
   SetOutputsStream(Codec^.Access, Codec^.Outputs, Codec^.Bus^.StreamTag(Direction^.Stream));
+  { For the equalizer's defaults made for a machine: the codec and the
+    board (10EC0295h, F1110006h). }
+  with Codec^.Node^.SubFunction do
+    if HasCodecIdentity then
+      SetAudioOutputHardwareId(Direction^.Output, (QWord(VendorId) shl 48) or (QWord(DeviceId) shl 32) or
+        (QWord(SubsystemVendorId) shl 16) or SubsystemId);
   Result := True;
 end;
 
@@ -378,6 +387,28 @@ end;
 
 { What Linux's jack callbacks do, in its order: the microphone
   (auto-mic or the capture source), the headset mode, the automute. }
+{ Where the sound goes now, for the equalizer: headphones when they are
+  in, else the speakers, else the line out (the first output pin's
+  role on a codec without speakers). }
+function SoundingRoute(constref Outputs: TCodecOutputs): LongWord;
+var
+  Index: LongInt;
+  HasSpeaker: Boolean;
+begin
+  HasSpeaker := False;
+  for Index := 0 to Outputs.Count - 1 do
+    if Outputs.Items[Index].Role = OutputSpeaker then
+      HasSpeaker := True;
+  if Outputs.HeadphonePresent then
+    Result := AudioRouteHeadphones
+  else if HasSpeaker then
+    Result := AudioRouteSpeaker
+  else if (Outputs.Count > 0) and (Outputs.Items[0].Role = OutputHeadphone) then
+    Result := AudioRouteHeadphones
+  else
+    Result := AudioRouteLineOut;
+end;
+
 procedure FollowJacks(Codec: PCodecDriver);
 var
   Wanted: LongWord;
@@ -396,7 +427,10 @@ begin
     UpdateRealtekHeadset(Codec^.Access, Codec^.Headset, PinJackPresent(Codec, Codec^.Headset.HeadphonePin),
       Codec^.InputPin = Codec^.Headset.MicrophonePin);
   if Codec^.HasPlayback then
+  begin
     UpdateAutomute(Codec^.Access, Codec^.Outputs);
+    SetAudioOutputRoute(Codec^.Playback.Output, SoundingRoute(Codec^.Outputs));
+  end;
   ReleaseMutex(Codec^.Lock);
   PublishPins(Codec);
 end;
@@ -482,7 +516,38 @@ begin
 end;
 
 { Waking reset the codec (the controller's handler, registered before,
-  reset the link): the fix-up and the paths again. }
+  reset the link): the fix-up, the Realtek start-up and the paths
+  again. }
+{ The first pin the board calls a headphone jack (Linux's
+  alc_get_hp_pin), 0 if none. }
+function BoardHeadphonePin(Codec: PCodecDriver): LongWord;
+var
+  Group, Nodes, Node, Configuration: LongWord;
+  Index: LongInt;
+begin
+  Result := 0;
+  Group := AudioFunctionGroup(Codec^.Access);
+  if Group = 0 then
+    Exit;
+  Nodes := CodecParameter(Codec^.Access, Group, ParameterNodeCount);
+  for Index := 0 to LongInt(SubordinateCount(Nodes)) - 1 do
+  begin
+    Node := FirstSubordinate(Nodes) + LongWord(Index);
+    if WidgetType(Codec^.Access, Node) <> WidgetTypePin then
+      Continue;
+    Configuration := EffectivePinConfiguration(Codec^.Access, Node, OverridesOf(Codec));
+    if (((Configuration shr 20) and $F) = DeviceHeadphones) and (((Configuration shr 30) and 3) <> PortNone) then
+      Exit(Node);
+  end;
+end;
+
+{ Linux's start-up for a Realtek codec, before the paths. }
+procedure StartRealtek(Codec: PCodecDriver);
+begin
+  if Codec^.Node^.SubFunction.HasCodecIdentity and (Codec^.Node^.SubFunction.VendorId = $10EC) then
+    StartRealtekCodec(Codec^.Access, Codec^.Node^.SubFunction.DeviceId, BoardHeadphonePin(Codec), @CodecDelay);
+end;
+
 procedure ResumeCodec(Context: Pointer);
 var
   Codec: PCodecDriver;
@@ -491,6 +556,7 @@ begin
   AcquireMutex(Codec^.Lock);
   if Codec^.HasFixup then
     ApplyCodecFixup(Codec^.Access, Codec^.Fixup);
+  StartRealtek(Codec);
   if Codec^.HasPlayback and FindCodecOutputs(Codec^.Access, 0, OverridesOf(Codec), Codec^.Outputs) then
     SetOutputsStream(Codec^.Access, Codec^.Outputs, Codec^.Bus^.StreamTag(Codec^.Playback.Stream));
   if Codec^.HasCapture and FindInputPathTo(Codec^.Access, Codec^.InputPin, 0, OverridesOf(Codec),
@@ -542,6 +608,7 @@ begin
     ApplyCodecFixup(Codec^.Access, Codec^.Fixup);
     SetNodeTextProperty(Node, 'fixup', Codec^.Fixup.Name);
   end;
+  StartRealtek(Codec);
   Codec^.HasPlayback := StartPlayback(Codec);
   Codec^.HasCapture := StartCapture(Codec);
   if not Codec^.HasPlayback and not Codec^.HasCapture then
