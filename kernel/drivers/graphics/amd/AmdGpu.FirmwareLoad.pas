@@ -58,6 +58,7 @@ uses
   Kernel.Threads,
   Kernel.Events,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
   Io.Firmware,
   Debug.Output,
   AmdGpu.Log;
@@ -134,6 +135,8 @@ begin
     DebugWrite(Name);
     DebugWriteLine(' did not arrive in 30 s (no system volume?)');
     AmdLogEnd;
+    { The late answer's landing place outlives the driver: the kernel's. }
+    SetKernelMemoryOwner(Arrival, LedgerOwnerKernel);
     Exit;
   end;
   if Arrival^.Data = nil then

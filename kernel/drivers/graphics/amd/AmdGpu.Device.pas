@@ -217,6 +217,13 @@ type
 
     { The PSP's state (AmdGpu.Psp). }
     Psp: Pointer;
+    { The KMS device (AmdGpu.Kms) and the display audio's state
+      (AmdGpu.AudioPorts), nil without them. }
+    Kms: Pointer;
+    Audio: Pointer;
+    { The bring-up's thread runs (AmdGpu.Probe): the driver cannot stop
+      until it is done. }
+    BringUpRunning: Boolean;
 
     Pipes: array[0..MaximumAmdDisplayPipes - 1] of TAmdPipeState;
     PipeCount: LongInt;

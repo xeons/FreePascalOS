@@ -36,6 +36,8 @@ uses
 
 { Offers the panel's backlight, if the driver can set it. }
 procedure RegisterAmdBacklight(Gpu: PAmdGpu);
+{ Withdraws it (backlight_device_unregister): ACPI's takes over. }
+procedure UnregisterAmdBacklight(Gpu: PAmdGpu);
 
 implementation
 
@@ -68,6 +70,11 @@ begin
     RegisterBacklight('amd-abm', BacklightPriorityNative, 0, BacklightLevelScale, @SetPanelLevel, Gpu)
   else
     AmdLog(Gpu, 'backlight: the panel takes no DPCD brightness and DMCUB is not running: left to ACPI');
+end;
+
+procedure UnregisterAmdBacklight(Gpu: PAmdGpu);
+begin
+  UnregisterBacklight(@SetPanelLevel, Gpu);
 end;
 
 end.
