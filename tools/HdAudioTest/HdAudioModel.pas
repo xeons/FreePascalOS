@@ -70,9 +70,9 @@ type
     VendorId: LongWord;
     Subsystem: LongWord;
     Widgets: array[0..LastWidget] of TModelWidget;
-    { Node 20h's and node 57h's coefficients. }
-    Coefficients: array[0..1, 0..255] of Word;
-    CoefficientIndex: array[0..1] of LongWord;
+    { Node 20h's, node 57h's and node 58h's coefficients. }
+    Coefficients: array[0..2, 0..255] of Word;
+    CoefficientIndex: array[0..2] of LongWord;
     GpioData: LongWord;
     Commands: Integer;
     Log: array[0..MaximumLoggedVerbs - 1] of TLoggedVerb;
@@ -186,6 +186,7 @@ begin
   case Node of
     RealtekVendorNode: Result := 0;
     $57: Result := 1;
+    $58: Result := 2;
   else
     Result := -1;
   end;
@@ -255,12 +256,13 @@ end;
 function LoggedCoefficientWrites: string;
 var
   Index: Integer;
-  CoefficientIndex: array[0..1] of LongWord;
+  CoefficientIndex: array[0..2] of LongWord;
   Bank: Integer;
 begin
   Result := '';
   CoefficientIndex[0] := 0;
   CoefficientIndex[1] := 0;
+  CoefficientIndex[2] := 0;
   for Index := 0 to Model.LogCount - 1 do
   begin
     Bank := BankOf(Model.Log[Index].Node);
