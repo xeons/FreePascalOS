@@ -38,7 +38,8 @@
 
 {
   Frames out and keys in. A frame goes as ath10k_mac_op_tx hands it to
-  HTT (htt 3.x: management frames on the HTT path too, TID 17): data in
+  HTT (htt 3.x: management frames on the HTT path too, TID 17, unless
+  the firmware wants them over WMI, AtherosWireless.WmiManagement): data in
   native wifi mode (ath10k_tx_h_nwifi: the QoS control dropped, its TID
   kept), protected management frames with the CCMP header mac80211
   inserts for IEEE80211_KEY_FLAG_GENERATE_IV_MGMT and the 8 bytes of MIC
@@ -73,6 +74,9 @@ uses
   AtherosWireless.WmiPeerCommands,
   AtherosWireless.HttMessages,
   AtherosWireless.HttTransmit,
+  AtherosWireless.FirmwareFile,
+  AtherosWireless.Wmi,
+  AtherosWireless.WmiManagement,
   AtherosWireless.Commands;
 
 const
@@ -102,6 +106,55 @@ begin
   else
     Result := False;
   end;
+end;
+
+{ ath10k_mgmt_over_wmi_tx_work for one frame: by reference from a
+  transmit slot (ath10k_wmi_mgmt_tx_send), the MIC room a protected
+  robust frame needs added; without MGMT_TX_BY_REF TLV firmware has no
+  command (ath10k_wmi_mgmt_tx's -EOPNOTSUPP). }
+function TransmitManagementOverWmi(Device: PAtherosDevice; Frame: PByte; Length: Integer): Boolean;
+var
+  Slot, Status: Integer;
+  Buffer, Command: PByte;
+  BusAddress: LongWord;
+begin
+  Result := False;
+  if not HasFeature(Device^.Firmware, FeatureManagementTransmitByReference) then
+  begin
+    ReportNumber(Device, 'failed to transmit management frame via WMI: ', ErrorNotSupported);
+    Exit;
+  end;
+  Slot := ClaimTransmitSlot(Device, Buffer, BusAddress);
+  if Slot < 0 then
+    Exit;
+  Move(Frame^, Buffer^, Length);
+  if ((Frame[1] and FrameControlProtected) <> 0) and ((Frame[0] and FrameSubtypeMask) in
+    [FrameAction, FrameDeauthentication, FrameDisassociation]) then
+  begin
+    FillChar(Buffer[Length], ManagementMicBytes, 0);
+    Inc(Length, ManagementMicBytes);
+  end;
+  Command := WmiBegin(Device);
+  Status := WmiSend(Device, WmiManagementTransmitSendCommand, BuildManagementTransmitSend(Command, Device^.VdevId,
+    Slot, BusAddress, Buffer, Length));
+  if Status <> 0 then
+  begin
+    ReportNumber(Device, 'failed to transmit management frame by ref via WMI: ', Status);
+    CompleteTransmit(Device, Slot, False);
+    Exit;
+  end;
+  Inc(Device^.TransmitFrames);
+  Result := True;
+end;
+
+{ ath10k_mac_tx_h_get_txpath, then the path. }
+function SendManagement(Device: PAtherosDevice; Frame: PByte; Length: Integer; Tail: Integer): Boolean;
+begin
+  if ManagementOverWmi(HasFeature(Device^.Firmware, FeatureHasWmiManagementTransmit),
+    HasService(Device, ServiceManagementTransmitWmi)) then
+    Result := TransmitManagementOverWmi(Device, Frame, Length)
+  else
+    Result := HttTransmitFrame(Device, Frame, Length, TransmitModeManagement, False, TidManagement, Tail);
 end;
 
 function AtherosTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
@@ -137,11 +190,10 @@ begin
     Header[6] := Byte(Number shr 32);
     Header[7] := Byte(Number shr 40);
     Move(Frame[ManagementHeaderBytes], Copy[ManagementHeaderBytes + CcmpHeaderBytes], Length - ManagementHeaderBytes);
-    Result := HttTransmitFrame(Device, @Copy[0], Length + CcmpHeaderBytes, TransmitModeManagement, False,
-      TidManagement, CcmpMicBytes);
+    Result := SendManagement(Device, @Copy[0], Length + CcmpHeaderBytes, CcmpMicBytes);
   end
   else
-    Result := HttTransmitFrame(Device, Frame, Length, TransmitModeManagement, False, TidManagement, 0);
+    Result := SendManagement(Device, Frame, Length, 0);
 end;
 
 function AtherosTransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;

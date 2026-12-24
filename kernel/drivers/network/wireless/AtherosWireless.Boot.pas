@@ -59,6 +59,8 @@ uses
 
 { ath10k_pci_qca6174_chip_reset. 0 or a negated error. }
 function ResetChip(Device: PAtherosDevice): Integer;
+{ ath10k_pci_warm_reset (hif_stop's ath10k_pci_safe_chip_reset). }
+function WarmReset(Device: PAtherosDevice): Integer;
 { ath10k_pci_hif_power_up (ASPM saved and cleared first). }
 function PowerUp(Device: PAtherosDevice): Integer;
 { ath10k_core_get_board_id_from_otp: 0, -95 (no board id: ignored), or
@@ -116,7 +118,11 @@ begin
     ReportNumber(Device, 'failed to wait for target after cold reset: ', Result);
     Exit;
   end;
-  { ath10k_pci_warm_reset. }
+  Result := WarmReset(Device);
+end;
+
+function WarmReset(Device: PAtherosDevice): Integer;
+begin
   DisableInterrupts(Device);
   WarmResetSi0(Device);
   WarmResetCpu(Device);
@@ -212,6 +218,7 @@ begin
   if Result <> 0 then
   begin
     ReportNumber(Device, 'failed to setup init config: ', Result);
+    DeinitializePipes(Device);
     Exit;
   end;
   WakeTargetCpu(Device);

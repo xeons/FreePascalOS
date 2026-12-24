@@ -85,6 +85,7 @@ uses
   Wireless.Devices,
   AtherosWireless.ReceiveDescriptors,
   AtherosWireless.HttMessages,
+  AtherosWireless.StationEvents,
   AtherosWireless.FirmwareFile;
 
 const
@@ -97,6 +98,9 @@ const
     descriptor. }
   FirstBufferPayload = HttBufferBytes - ReceiveDescriptorBytes;
   NoBuffer = $FFFF;
+  { sizeof(struct htt_rx_offload_msdu). }
+  OffloadHeaderBytes = 7;
+  FrameProtectedHigh = $40;
 
 type
   TBufferList = record
@@ -153,7 +157,9 @@ begin
       Exit;
   if Device^.RxFrame = nil then
     Device^.RxFrame := AllocateKernelMemory(MaximumReceivedFrame);
-  if Device^.RxFrame = nil then
+  if Device^.RxChain = nil then
+    Device^.RxChain := AllocateKernelMemory(MaximumReceivedFrame);
+  if (Device^.RxFrame = nil) or (Device^.RxChain = nil) then
     Exit;
   ResetHttReceive(Device);
   Result := True;
@@ -366,14 +372,17 @@ begin
 end;
 
 { ath10k_htt_rx_h_ppdu, _filter, _mpdu and _enqueue for the MSDUs of one
-  A-MSDU (List; every buffer has a descriptor). }
-procedure DeliverAmsdu(Device: PAtherosDevice; const List: TBufferList; KeepCryptoHeader: Boolean);
+  A-MSDU (List; every buffer has a descriptor). Chained: List's one MSDU
+  unchained into Device^.RxChain, ChainedLength bytes. }
+procedure DeliverAmsdu(Device: PAtherosDevice; const List: TBufferList; KeepCryptoHeader: Boolean;
+  Chained: Boolean = False; ChainedLength: LongWord = 0);
 var
   Mpdu: TAtherosMpdu;
   First, Last, Descriptor: PByte;
   Info: TWirelessReceiveInfo;
   Index: Integer;
-  OutputLength: LongWord;
+  OutputLength, PayloadLength: LongWord;
+  Payload: PByte;
 begin
   if List.Count = 0 then
     Exit;
@@ -407,8 +416,14 @@ begin
   for Index := 0 to List.Count - 1 do
   begin
     Descriptor := BufferAddress(Device, List.Buffers[Index]);
-    if not BuildReceivedFrame(Mpdu, Descriptor, Descriptor + PayloadOffset, List.Lengths[Index], Device^.RxFrame,
-      OutputLength) then
+    Payload := Descriptor + PayloadOffset;
+    PayloadLength := List.Lengths[Index];
+    if Chained then
+    begin
+      Payload := Device^.RxChain;
+      PayloadLength := ChainedLength;
+    end;
+    if not BuildReceivedFrame(Mpdu, Descriptor, Payload, PayloadLength, Device^.RxFrame, OutputLength) then
     begin
       Inc(Device^.RxDropped);
       Continue;
@@ -437,6 +452,42 @@ begin
   end;
 end;
 
+{ ath10k_htt_rx_h_unchain and ath10k_unchain_msdu: only one raw MSDU
+  with all its ring2_more_count buffers is put back together (in
+  Device^.RxChain); other chains are dropped as Linux drops them. }
+procedure DeliverChained(Device: PAtherosDevice; const List: TBufferList);
+var
+  First: PByte;
+  Index: Integer;
+  Total: LongWord;
+  Source: PByte;
+begin
+  First := BufferAddress(Device, List.Buffers[0]);
+  if (DescriptorDecapFormat(First) <> DecapRaw) or
+    (List.Count <> 1 + Integer(DescriptorChainedBuffers(First))) then
+  begin
+    Inc(Device^.RxDropped, List.Count);
+    Exit;
+  end;
+  Total := 0;
+  for Index := 0 to List.Count - 1 do
+  begin
+    if Total + List.Lengths[Index] > MaximumReceivedFrame then
+    begin
+      { pskb_expand_head's failure: the whole chain goes. }
+      Inc(Device^.RxDropped, List.Count);
+      Exit;
+    end;
+    Source := BufferAddress(Device, List.Buffers[Index]);
+    if Index = 0 then
+      Source := Source + PayloadOffset;
+    Move(Source^, Device^.RxChain[Total], List.Lengths[Index]);
+    Inc(Total, List.Lengths[Index]);
+  end;
+  Inc(Device^.RxUnchained, List.Count - 1);
+  DeliverAmsdu(Device, List, True, True, Total);
+end;
+
 { ath10k_htt_rx_handle_amsdu. }
 function HandleAmsdu(Device: PAtherosDevice): Integer;
 var
@@ -455,17 +506,52 @@ begin
   begin
     Device^.RxConfused := True;
     ReturnList(Device, List);
-    Report(Device, 'rx ring became corrupted');
+    ReportNumber(Device, 'rx ring became corrupted: ', Result);
+    QueueAtherosWork(Device, WorkRecovery);
     Exit;
   end;
-  { ath10k_htt_rx_h_unchain: only raw decap chains can be put back
-    together; chained MSDUs are dropped (see wireless-ath10k.md). }
   if Result = 0 then
     DeliverAmsdu(Device, List, True)
   else
-    Inc(Device^.RxDropped, List.Count);
+    DeliverChained(Device, List);
   ReturnList(Device, List);
   Result := 0;
+end;
+
+{ ath10k_htt_rx_h_rx_offload for one buffer: struct htt_rx_offload_msdu
+  (le16 msdu_len, le16 peer_id, vdev_id, tid, fw_desc) before a native
+  Wi-Fi frame the firmware decrypted (ath10k_htt_rx_h_rx_offload_prot
+  clears its Protected bit), no signal (RX_FLAG_NO_SIGNAL_VAL). }
+procedure DeliverOffloaded(Device: PAtherosDevice; Buffer: PByte);
+var
+  Length: LongWord;
+  Info: TWirelessReceiveInfo;
+begin
+  Length := ReadLe16(Buffer);
+  if Length > HttBufferBytes - OffloadHeaderBytes then
+  begin
+    Report(Device, 'dropping frame: offloaded rx msdu is too long!');
+    Inc(Device^.RxDropped);
+    Exit;
+  end;
+  FillChar(Info, SizeOf(Info), 0);
+  Info.Frequency := ReceiveFrequency(Device);
+  Info.SignalDbm := Device^.LastSignal;
+  if (Info.Frequency = 0) or (Length < 24) then
+  begin
+    Inc(Device^.RxDropped);
+    Exit;
+  end;
+  Move(Buffer[OffloadHeaderBytes], Device^.RxFrame^, Length);
+  if (Device^.RxFrame[1] and FrameProtectedHigh) <> 0 then
+  begin
+    Device^.RxFrame[1] := Device^.RxFrame[1] and not FrameProtectedHigh;
+    { RX_FLAG_DECRYPTED, _IV_STRIPPED, _MMIC_STRIPPED. }
+    Info.Flags := ReceiveDecrypted or ReceiveReplayChecked;
+  end;
+  Inc(Device^.RxFrames);
+  if Device^.Wireless <> nil then
+    WirelessFrameReceived(Device^.Wireless, Device^.RxFrame, Length, Info);
 end;
 
 { ath10k_htt_rx_in_ord_ind with pop_paddr32_list and extract_amsdu. }
@@ -518,13 +604,15 @@ begin
     Device^.RxConfused := True;
     ReturnList(Device, All);
     Report(Device, 'failed to pop paddr list');
+    QueueAtherosWork(Device, WorkRecovery);
     Exit;
   end;
-  { Offloaded frames (a short header instead of the descriptor) come
-    only with offloads (ARP, NS, GTK) the driver does not enable. }
+  { Offloaded frames are very different (ath10k_htt_rx_h_rx_offload):
+    all of them go that way. }
   if Offload then
   begin
-    Inc(Device^.RxDropped, All.Count);
+    for Index := 0 to All.Count - 1 do
+      DeliverOffloaded(Device, BufferAddress(Device, All.Buffers[Index]));
     ReturnList(Device, All);
     Exit;
   end;
@@ -542,6 +630,7 @@ begin
       { ath10k_htt_rx_extract_amsdu's -EAGAIN: should not happen. }
       Device^.RxConfused := True;
       Report(Device, 'failed to extract amsdu');
+      QueueAtherosWork(Device, WorkRecovery);
       Break;
     end;
     DeliverAmsdu(Device, Amsdu, False);

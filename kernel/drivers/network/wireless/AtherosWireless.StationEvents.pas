@@ -64,6 +64,10 @@ const
   WorkRfkill = $02;
   WorkScanNextBand = $04;
   WorkCrashed = $08;
+  { ath10k_core_start_recovery without a crash (the receive ring lost
+    its way); system resume's start (WoW off). }
+  WorkRecovery = $10;
+  WorkResume = $20;
 
 procedure HandleStationEvent(Device: PAtherosDevice; Id: LongWord; Body: PByte; BodyLength: Integer);
 { __ath10k_scan_finish; the scan lock (PeerLock) not held. }
@@ -89,7 +93,9 @@ uses
   Wireless.Adapters,
   Wireless.Devices,
   AtherosWireless.WmiConstants,
-  AtherosWireless.WmiEvents;
+  AtherosWireless.WmiEvents,
+  AtherosWireless.WmiManagement,
+  AtherosWireless.HttTransmit;
 
 const
   { ATH10K_DEFAULT_NOISE_FLOOR, ATH10K_MAX_5G_CHAN. }
@@ -335,12 +341,30 @@ begin
     WirelessRadioChanged(Device^.Wireless, not RadioOn);
 end;
 
+{ wmi_process_mgmt_tx_comp for each report (status 0: acknowledged).
+  The bundle's status is its status array (Linux reads the descriptor
+  ids twice there). }
+procedure CompleteManagement(Device: PAtherosDevice; const Completions: TWmiManagementCompletions);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Completions.Count - 1 do
+    CompleteTransmit(Device, Completions.DescriptorIds[Index], Completions.Statuses[Index] = 0);
+end;
+
 procedure HandleStationEvent(Device: PAtherosDevice; Id: LongWord; Body: PByte; BodyLength: Integer);
 var
   Response: TWmiVdevStartResponse;
   Address: TWmiAddressBytes;
+  Completions: TWmiManagementCompletions;
 begin
   case Id of
+    WmiManagementTransmitCompletionEvent:
+      if ParseManagementCompletion(Body, BodyLength, Completions) then
+        CompleteManagement(Device, Completions);
+    WmiManagementTransmitBundleEvent:
+      if ParseManagementBundle(Body, BodyLength, Completions) then
+        CompleteManagement(Device, Completions);
     WmiScanEvent:
       HandleScanEvent(Device, Body, BodyLength);
     WmiManagementReceiveEvent:

@@ -48,8 +48,9 @@
   are applied directly, and for a country SKU every channel is offered
   with the radar range passive, the 802.11 layer applying the country's
   rules once the driver hints the country (WirelessRegulatoryHint). The
-  power: ath10k's channels are 30 dBm, which the world domain's rules cut
-  to 20 dBm; 20 dBm is used everywhere.
+  channels' power and 40 MHz pairs come from the same rules
+  (AtherosWireless.ChannelRules): the world domains' 20 dBm in 2.4 GHz
+  and 30 dBm in 5 GHz, or the country's.
 }
 unit AtherosWireless.Channels;
 
@@ -61,9 +62,6 @@ interface
 uses
   AtherosWireless.Types,
   AtherosWireless.WmiCommands;
-
-const
-  ChannelPowerDbm = 20;
 
 { The bands of Device^.Capabilities from the regulatory domain (the
   rates and capability elements are the caller's). }
@@ -79,6 +77,8 @@ function FindChannel(Device: PAtherosDevice; Frequency: LongWord; out Channel: T
 function SetManagementRate(Device: PAtherosDevice; Band, BasicRates: LongWord): Integer;
 { ath10k_mac_txpower_setup (dBm). }
 function SetTransmitPower(Device: PAtherosDevice; PowerDbm: LongInt): Integer;
+{ The channel's max_power (dBm) as the rules give it. }
+function ChannelPowerOf(Device: PAtherosDevice; Frequency: LongWord): LongInt;
 
 implementation
 
@@ -87,7 +87,9 @@ uses
   Wireless.Definitions,
   Wireless.Adapters,
   AtherosWireless.WmiConstants,
+  Wireless.Regulatory,
   AtherosWireless.Regulatory,
+  AtherosWireless.ChannelRules,
   AtherosWireless.Wmi,
   AtherosWireless.Commands;
 
@@ -95,8 +97,6 @@ const
   Channels24: array[0..13] of Byte = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
   Channels5: array[0..26] of Byte = (36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128,
     132, 136, 140, 144, 149, 153, 157, 161, 165, 169, 173);
-  { The 40 MHz pairs' lower channels in 5 GHz. }
-  Lower40Channels5 = [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165];
   { ath10k_rates' hw_value in their order (1, 2, 5.5, 11, 6, 9, 12, 18,
     24, 36, 48, 54 Mb/s), CCK with WMI_RATE_PREAMBLE_CCK << 6. }
   RateCodes: array[0..11] of Byte = ($43, $42, $41, $40, 3, 7, 2, 6, 1, 5, 0, 4);
@@ -159,17 +159,37 @@ begin
         Exit(True);
 end;
 
-{ IEEE80211_CHAN_NO_HT40PLUS as cfg80211 leaves it: the channel 20 MHz
-  up must be there (and in 5 GHz form the 40 MHz pair's upper half). }
-function Ht40PlusAllowed(Device: PAtherosDevice; Frequency, Kind: LongWord): Boolean;
-var
-  Channel: LongWord;
+{ The rules in force for the channels: the world SKU's, else the
+  country's (a country the table lacks: ath_default_world_regdomain's). }
+procedure RulesOf(Device: PAtherosDevice; out World: Boolean; out CountryIndex: Integer);
 begin
-  Channel := FrequencyToChannel(Frequency);
-  if Kind = Band5Gigahertz then
-    Result := (Channel <= 255) and (Byte(Channel) in Lower40Channels5) and HasFrequency(Device, Frequency + 20)
-  else
-    Result := (Channel <= 9) and HasFrequency(Device, Frequency + 20);
+  World := IsAtherosWorldDomain(Device^.Regulatory);
+  CountryIndex := -1;
+  if not World then
+    CountryIndex := FindRegulatoryCountry(Device^.Regulatory.Alpha2[0], Device^.Regulatory.Alpha2[1]);
+  if CountryIndex < 0 then
+    World := True;
+end;
+
+function ChannelPowerOf(Device: PAtherosDevice; Frequency: LongWord): LongInt;
+var
+  World: Boolean;
+  CountryIndex: Integer;
+begin
+  RulesOf(Device, World, CountryIndex);
+  Result := ChannelMaximumPower(World, CountryIndex, Frequency);
+end;
+
+{ reg_process_ht_flags_channel's IEEE80211_CHAN_NO_HT40PLUS: the channel
+  20 MHz up must be there and the rules must allow 40 MHz on both. }
+function Ht40PlusAllowed(Device: PAtherosDevice; Frequency: LongWord): Boolean;
+var
+  World: Boolean;
+  CountryIndex: Integer;
+begin
+  RulesOf(Device, World, CountryIndex);
+  Result := HasFrequency(Device, Frequency + 20) and RuleAllowsHt40(World, CountryIndex, Frequency) and
+    RuleAllowsHt40(World, CountryIndex, Frequency + 20);
 end;
 
 function UpdateChannelList(Device: PAtherosDevice): Integer;
@@ -197,14 +217,14 @@ begin
       Channel^.AllowHt := True;
       Channel^.AllowVht := True;
       Channel^.AllowIbss := (Band^.ChannelFlags[Index] and BandChannelPassive) = 0;
-      Channel^.Ht40Plus := Ht40PlusAllowed(Device, Band^.Frequencies[Index], Kind);
+      Channel^.Ht40Plus := Ht40PlusAllowed(Device, Band^.Frequencies[Index]);
       Channel^.Radar := (Band^.ChannelFlags[Index] and BandChannelDfs) <> 0;
       Channel^.Passive := (Band^.ChannelFlags[Index] and BandChannelPassive) <> 0;
       Channel^.Frequency := Band^.Frequencies[Index];
       Channel^.CenterFrequency1 := Band^.Frequencies[Index];
       Channel^.MinimumPower := 0;
-      Channel^.MaximumPower := ChannelPowerDbm * 2;
-      Channel^.MaximumRegulatoryPower := ChannelPowerDbm * 2;
+      Channel^.MaximumPower := ChannelPowerOf(Device, Band^.Frequencies[Index]) * 2;
+      Channel^.MaximumRegulatoryPower := Channel^.MaximumPower;
       Channel^.MaximumAntennaGain := 0;
       if Kind = Band24Gigahertz then
         Channel^.Mode := Mode11G

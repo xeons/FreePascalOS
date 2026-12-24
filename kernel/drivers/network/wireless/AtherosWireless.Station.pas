@@ -77,6 +77,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Mutex,
   Kernel.Timers,
+  Debug.Output,
   Wireless.Definitions,
   Wireless.Elements,
   AtherosWireless.WmiConstants,
@@ -86,6 +87,7 @@ uses
   AtherosWireless.Association,
   AtherosWireless.Commands,
   AtherosWireless.Channels,
+  AtherosWireless.ChannelRules,
   AtherosWireless.CoreStart,
   AtherosWireless.Scan;
 
@@ -257,8 +259,10 @@ begin
   Status := SetVdevParameter(Device, VdevProtectionMode, Ord(Device^.UseCtsProtection));
   if Status <> 0 then
     ReportNumber(Device, 'failed to set cts protection for vdev: ', Status);
-  { BSS_CHANGED_TXPOWER: the channel's limit. }
-  Device^.TransmitPower := ChannelPowerDbm;
+  { BSS_CHANGED_TXPOWER: the channel's max_power (no access point level
+    before the association's first beacon). }
+  Device^.ChannelPower := ChannelPowerOf(Device, Join.Frequency);
+  Device^.TransmitPower := Device^.ChannelPower;
   SetTransmitPower(Device, Device^.TransmitPower);
   Status := SetVdevParameter(Device, VdevBeaconInterval, Join.BeaconInterval);
   if Status <> 0 then
@@ -362,6 +366,27 @@ begin
   end;
 end;
 
+{ ieee80211_handle_pwr_constr on the access point's beacon (its
+  elements as the scan kept them), then BSS_CHANGED_TXPOWER if the level
+  mac80211 recalculates changes. }
+procedure ApplyAccessPointPower(Device: PAtherosDevice; const Association: TWirelessAssociation);
+var
+  Level, Power: LongInt;
+  HasLevel: Boolean;
+begin
+  HasLevel := AccessPointPowerLevel(Association.BssElements, Association.BssElementsLength, Association.Capability,
+    Device^.Frequency, Level);
+  Power := ConnectionPower(Device^.ChannelPower, HasLevel, Level);
+  if Power = Device^.TransmitPower then
+    Exit;
+  SayDevice(Device, 'Limiting TX power to ');
+  DebugWriteSignedDecimal(Power);
+  DebugWrite(' dBm as advertised by the access point');
+  SayEnd;
+  Device^.TransmitPower := Power;
+  SetTransmitPower(Device, Power);
+end;
+
 { ath10k_bss_assoc. }
 function AssociateLocked(Device: PAtherosDevice; const Association: TWirelessAssociation): Boolean;
 var
@@ -438,6 +463,8 @@ begin
       ReportNumber(Device, 'failed to set dtim period for vdev: ', Status);
     ApplyErp(Device, Association);
     Result := AssociateLocked(Device, Association);
+    if Result then
+      ApplyAccessPointPower(Device, Association);
   end;
   ReleaseMutex(Device^.ConfigurationMutex);
 end;

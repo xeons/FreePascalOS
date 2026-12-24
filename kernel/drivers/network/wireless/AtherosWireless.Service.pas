@@ -72,9 +72,8 @@ function ConnectAtherosInterrupt(Device: PAtherosDevice): Integer;
 { Stops the deferred routine and the poll (the firmware failed, or the
   driver gives up). }
 procedure StopServicing(Device: PAtherosDevice);
-{ The firmware crashed: what Linux's dump work logs (the register dump
-  from hi_failure_state), every waiter released (ath10k_core_restart's
-  completions), the 802.11 layer told. Passive level. }
+{ The firmware crashed: servicing stopped, what Linux's dump work logs
+  (the register dump from hi_failure_state). Passive level. }
 procedure ReportFirmwareCrash(Device: PAtherosDevice);
 
 implementation
@@ -92,7 +91,6 @@ uses
   Io.PciMessageInterrupts,
   Io.PciLineInterrupts,
   Debug.Output,
-  Wireless.Devices,
   AtherosWireless.Registers,
   AtherosWireless.Device,
   AtherosWireless.Pipes,
@@ -202,6 +200,7 @@ begin
   InitializeEvent(Device^.ScanStarted, EventKindSynchronization, False);
   InitializeEvent(Device^.ScanCompleted, EventKindSynchronization, False);
   InitializeEvent(Device^.WorkEvent, EventKindSynchronization, False);
+  InitializeEvent(Device^.TargetSuspended, EventKindSynchronization, False);
   InitializeTimer(Device^.PollTimer);
   InitializeTimer(Device^.RefillTimer);
   InitializeTimer(Device^.ConnectionLossTimer);
@@ -283,17 +282,6 @@ begin
   end
   else
     Report(Device, 'failed to read firmware dump area');
-  { ath10k_core_restart's completions; the restart itself is not
-    ported (the adapter stays down). }
-  SignalEvent(Device^.ScanStarted);
-  SignalEvent(Device^.ScanCompleted);
-  SignalEvent(Device^.InstallKeyDone);
-  SignalEvent(Device^.VdevSetupDone);
-  SignalEvent(Device^.VdevDeleteDone);
-  SignalEvent(Device^.CreditsReturned);
-  SignalEvent(Device^.PeerMapped);
-  if Device^.Wireless <> nil then
-    WirelessFirmwareFailed(Device^.Wireless);
 end;
 
 end.

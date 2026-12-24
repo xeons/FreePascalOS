@@ -217,6 +217,15 @@ type
     Stopped: Boolean;
     Crashed: Boolean;
     Interrupts: QWord;
+    { ath10k_core_restart's states: a restart under way (a crash then
+      wedges the device, ATH10K_STATE_RESTARTED), the device given up
+      (ATH10K_STATE_WEDGED), stopped for system sleep. }
+    Restarting: Boolean;
+    Wedged: Boolean;
+    Suspended: Boolean;
+    Restarts: LongWord;
+    { ar->target_suspend: HTC's SEND_SUSPEND_COMPLETE. }
+    TargetSuspended: TEvent;
 
     { HTC (ath10k_htc: tx_lock). }
     Endpoints: array[0..HtcEndpointCount - 1] of TAtherosEndpoint;
@@ -289,6 +298,9 @@ type
     RxLock: TSpinLock;
     RxConfused: Boolean;
     RxFrame: PByte;
+    { ath10k_unchain_msdu's frame. }
+    RxChain: PByte;
+    RxUnchained: QWord;
     RxDropped: QWord;
     RxFrames: QWord;
 
@@ -356,8 +368,10 @@ type
     Band: LongWord;
     ChannelWidth: LongWord;
     CenterFrequency: LongWord;
-    { The transmit power ath10k_mac_txpower_setup gives (dBm, 0: none). }
+    { The transmit power ath10k_mac_txpower_setup gives (dBm, 0: none)
+      and the joined channel's max_power. }
     TransmitPower: LongInt;
+    ChannelPower: LongInt;
 
     { The scan (ar->scan). }
     ScanState: Integer;

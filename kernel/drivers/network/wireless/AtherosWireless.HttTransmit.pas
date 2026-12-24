@@ -72,6 +72,9 @@ function HttTransmitFrame(Device: PAtherosDevice; Frame: PByte; Length: Integer;
   NoEncrypt: Boolean; Tid: LongWord; Tail: Integer): Boolean;
 { A slot back from the target (TX_COMPL_IND, MGMT_TX_COMPL_IND). }
 procedure CompleteTransmit(Device: PAtherosDevice; MsduId: LongWord; Acknowledged: Boolean);
+{ A transmit slot (its msdu id; -1 when none is free) and its memory,
+  for a frame WMI sends by reference; CompleteTransmit frees it. }
+function ClaimTransmitSlot(Device: PAtherosDevice; out Buffer: PByte; out BusAddress: LongWord): Integer;
 
 implementation
 
@@ -200,34 +203,49 @@ begin
     HttMaximumAmsdu));
 end;
 
+{ ath10k_htt_tx_alloc_msdu_id. }
+function ClaimTransmitSlot(Device: PAtherosDevice; out Buffer: PByte; out BusAddress: LongWord): Integer;
+var
+  Index: Integer;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := -1;
+  Buffer := nil;
+  BusAddress := 0;
+  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
+  if Device^.TransmitFree > 0 then
+    for Index := 0 to TransmitSlotCount - 1 do
+      if (Result < 0) and not Device^.TransmitBusy[Index] then
+      begin
+        Result := Index;
+        Device^.TransmitBusy[Index] := True;
+        Dec(Device^.TransmitFree);
+      end;
+  if Result < 0 then
+    Device^.TransmitBlocked := True;
+  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
+  if Result >= 0 then
+  begin
+    Buffer := SlotAddress(Device, Result);
+    BusAddress := SlotBusAddress(Device, Result);
+  end;
+end;
+
 function HttTransmitFrame(Device: PAtherosDevice; Frame: PByte; Length: Integer; Mode: LongWord;
   NoEncrypt: Boolean; Tid: LongWord; Tail: Integer): Boolean;
 var
-  Slot, Index: Integer;
+  Slot: Integer;
   Buffer: PByte;
+  BusAddress: LongWord;
   Description: TTransmitDescription;
   Items: array[0..1] of TPipeItem;
   PreviousLevel: TPriorityLevel;
 begin
   if (Length <= 0) or (Length + Tail > TransmitSlotBytes - TransmitFrameOffset) or (Device^.HttEndpoint < 0) then
     Exit(False);
-  { ath10k_htt_tx_alloc_msdu_id. }
-  Slot := -1;
-  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
-  if Device^.TransmitFree > 0 then
-    for Index := 0 to TransmitSlotCount - 1 do
-      if (Slot < 0) and not Device^.TransmitBusy[Index] then
-      begin
-        Slot := Index;
-        Device^.TransmitBusy[Index] := True;
-        Dec(Device^.TransmitFree);
-      end;
-  if Slot < 0 then
-    Device^.TransmitBlocked := True;
-  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
+  Slot := ClaimTransmitSlot(Device, Buffer, BusAddress);
   if Slot < 0 then
     Exit(False);
-  Buffer := SlotAddress(Device, Slot);
   Move(Frame^, Buffer[TransmitFrameOffset], Length);
   FillChar(Description, SizeOf(Description), 0);
   { ath10k_htt_tx_32 takes the prefetch before the MIC room is added. }
