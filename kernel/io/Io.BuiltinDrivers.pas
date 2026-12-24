@@ -95,6 +95,7 @@ uses
   Drivers.IntelWireless,
   Drivers.RealtekWireless,
   Drivers.MediatekWireless,
+  Drivers.AtherosWireless,
   Drivers.IntelLpssI2c,
   Drivers.I801Smbus,
   Drivers.Xhci,
@@ -159,6 +160,7 @@ begin
   RegisterIntelWirelessDriver;
   RegisterRealtekWirelessDriver;
   RegisterMediatekWirelessDriver;
+  RegisterAtherosWirelessDriver;
   RegisterIntelLpssI2cDriver;
   RegisterI801SmbusDriver;
   RegisterXhciDriver;
