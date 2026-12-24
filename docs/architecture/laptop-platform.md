@@ -321,6 +321,42 @@ charger) SNK_READY charging; ...`, then every 5 s, a line for each port
 that changed. `CallGetPlatformState` carries each port (`TAbiUsbCPort`)
 and the chargers' power now; the Laptop page and `powerstat` show them.
 
+## ACPI-WMI
+
+**The bus** (`Drivers.AcpiWmi`, Linux's drivers/platform/wmi/core.c).
+`acpi-wmi` binds every `PNP0C14` device. Its start evaluates `_WDG`, a
+buffer of 20-byte GUID blocks (`Firmware.WmiGuidBlocks`: the GUID, the
+object id or notify id, the instance count, the flags expensive 1,
+method 2, string 4, event 8), and makes each block a function sub-node
+`acpi-wmi.block` named by its GUID, with the identifier `wmi:GUID`
+(Linux's modalias) and the properties `wmi.instance-count`, `wmi.flags`
+and `wmi.notify-id`. As `parse_wdg` and `wmi_create_device`: a block with
+no instances is left out; a method block needs `WMxx`, a data block
+`WQxx` (called without an argument for instance 0 when it is not a
+method or takes none; `WSxx` makes it settable); an event block without
+`_WED` has no event data; a GUID listed already makes the later block
+duplicated. Each block is logged:
+`[wmi] \_SB_.ATKD 97845ED0-4E6D-11DE-8A39-0800200C9A66 method NB instances 1`.
+
+**Drivers of blocks** (`Drivers.WmiBlocks`). `RegisterWmiDriver` binds
+blocks by GUID (`WmiGuidMatch`, rank vendor-device); a driver that is not
+`NoSingleton` declines a duplicated GUID (`wmi_dev_probe`). Starting
+enables the block (`wmi_device_enable`: an event block's `WExx(1)`, an
+expensive data block's `WCxx(1)`; a missing method is no error),
+stopping disables it. `WmiEvaluateMethod` calls `WMxx(instance, method
+id, input)` with a buffer, or a string for a string block;
+`WmiQueryBlock` and `WmiSetBlock` call `WQxx` and `WSxx`; the GUID calls
+(`WmiFindBlock`, `WmiHasGuid`, `WmiInstallNotifyHandler`, Linux's legacy
+`wmi_*` by GUID) see only blocks that are not duplicated. Results are
+copied out (`TWmiData`: an integer or up to 256 bytes).
+
+**Events.** A Notify of a `PNP0C14` device is only noted (AML is
+running) and the `wmi` thread woken; there, as
+`acpi_wmi_notify_handler`, the first event block of that device with the
+notify id gets `_WED(notify id)` evaluated (always, even with no one
+listening: some firmware queues its events), then its driver (once its
+probe returned) and its installed handler hear of it.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags

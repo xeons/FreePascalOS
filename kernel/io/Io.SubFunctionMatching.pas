@@ -58,6 +58,11 @@ const
   SubFunctionNameLength = DeviceRoleLength;
   { TDeviceMatch.TextKind of these rules (Io.AcpiMatching's are 1-4). }
   MatchTextSubFunction = 8;
+  { A WMI block's GUID (Text, as Linux's wmi_device_id guid_string). }
+  MatchTextWmiGuid = 9;
+  WmiGuidIdentityLength = 40;
+  { The function of an ACPI-WMI device's GUID blocks (Drivers.AcpiWmi). }
+  WmiBlockFunction = 'acpi-wmi.block';
   { Linux's HD Audio modalias "a" field for a codec on a legacy
     (HD Audio) controller. }
   HdAudioLegacyApi = 1;
@@ -76,6 +81,8 @@ type
     SubsystemVendorId: Word;
     SubsystemId: Word;
     FunctionType: Byte;
+    { A WMI block's GUID, upper case (empty for other functions). }
+    WmiGuid: array[0..WmiGuidIdentityLength - 1] of Char;
   end;
 
 { A rule naming a function sub-node's function (Bus DeviceBusSubFunction)
@@ -87,6 +94,8 @@ function SubFunctionNameMatch(Bus: LongWord; Name: PChar; Rank: LongWord; Data: 
 function HdAudioCodecMatch(VendorId, DeviceId: Word; Revision: LongWord; Data: Pointer): TDeviceMatch;
 { Every codec of a vendor. }
 function HdAudioVendorMatch(VendorId: Word; Data: Pointer): TDeviceMatch;
+{ A WMI block by its GUID (upper or lower case). }
+function WmiGuidMatch(Guid: PChar; Data: Pointer): TDeviceMatch;
 
 function SubFunctionMatchApplies(constref Match: TDeviceMatch; constref Identity: TSubFunctionIdentity): Boolean;
 function SubFunctionMatchRank(constref Match: TDeviceMatch): LongWord;
@@ -134,6 +143,37 @@ begin
   Result.VendorId := VendorId;
 end;
 
+function WmiGuidMatch(Guid: PChar; Data: Pointer): TDeviceMatch;
+begin
+  Result := BlankDeviceMatch;
+  Result.Bus := DeviceBusSubFunction;
+  Result.Text := Guid;
+  Result.TextKind := MatchTextWmiGuid;
+  Result.Data := Data;
+end;
+
+function UpperCharacter(Character: Char): Char;
+begin
+  if Character in ['a'..'z'] then
+    Result := Char(Ord(Character) - 32)
+  else
+    Result := Character;
+end;
+
+function GuidTextsEqual(First, Second: PChar): Boolean;
+var
+  Index: Integer;
+begin
+  Index := 0;
+  while (First[Index] <> #0) and (Second[Index] <> #0) do
+  begin
+    if UpperCharacter(First[Index]) <> UpperCharacter(Second[Index]) then
+      Exit(False);
+    Inc(Index);
+  end;
+  Result := First[Index] = Second[Index];
+end;
+
 function FieldApplies(Wanted: LongWord; Value: LongWord): Boolean;
 begin
   Result := (Wanted = MatchAny) or (Wanted = Value);
@@ -148,6 +188,9 @@ end;
 function SubFunctionMatchApplies(constref Match: TDeviceMatch; constref Identity: TSubFunctionIdentity): Boolean;
 begin
   Result := False;
+  if Match.TextKind = MatchTextWmiGuid then
+    Exit((Match.Text <> nil) and (Identity.WmiGuid[0] <> #0) and TextIsEqual(@Identity.Name[0], WmiBlockFunction) and
+      GuidTextsEqual(Match.Text, @Identity.WmiGuid[0]));
   if (Match.TextKind <> MatchTextSubFunction) or (Match.Text = nil) or not TextIsEqual(Match.Text, @Identity.Name[0]) then
     Exit;
   if not NamesCodec(Match) then
@@ -176,6 +219,8 @@ function SubFunctionMatchRank(constref Match: TDeviceMatch): LongWord;
 begin
   if Match.Rank <> 0 then
     Exit(Match.Rank);
+  if Match.TextKind = MatchTextWmiGuid then
+    Exit(DeviceRankVendorDevice);
   if (Match.SubsystemVendorId <> MatchAny) or (Match.SubsystemId <> MatchAny) then
     Result := DeviceRankSubsystem
   else if Match.DeviceId <> MatchAny then
@@ -214,6 +259,13 @@ end;
 procedure FormatSubFunctionRule(constref Match: TDeviceMatch; out Text: TMatchText);
 begin
   Text[0] := #0;
+  if Match.TextKind = MatchTextWmiGuid then
+  begin
+    AppendText(@Text[0], SizeOf(Text), 'wmi:');
+    if Match.Text <> nil then
+      AppendText(@Text[0], SizeOf(Text), Match.Text);
+    Exit;
+  end;
   if not NamesCodec(Match) then
   begin
     if Match.Bus = DeviceBusComposite then
@@ -286,6 +338,14 @@ begin
     end;
     Text[0] := #0;
     AppendCodecPart(Text, Identity.VendorId, Identity.DeviceId);
+    AddIdentifier(Identifiers, Capacity, Result, Text);
+  end;
+  if Identity.WmiGuid[0] <> #0 then
+  begin
+    { Linux's modalias of a WMI device. }
+    Text[0] := #0;
+    AppendText(@Text[0], SizeOf(Text), 'wmi:');
+    AppendText(@Text[0], SizeOf(Text), @Identity.WmiGuid[0]);
     AddIdentifier(Identifiers, Capacity, Result, Text);
   end;
   Text[0] := #0;
