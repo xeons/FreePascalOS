@@ -289,6 +289,7 @@ body = scope(
         "XHC0",
         name("_HID", eisa_id("PNP0D10")),
         name("_CID", package(eisa_id("PNP0D10"), string("XHCI0001"))),
+        name("_UID", string("12")),
         name("_CCA", integer(1)),
         name("_CRS", template(qword_memory(0x600000000, 0x600000FFF, 0, 0x1000), interrupts([175]))),
     ),

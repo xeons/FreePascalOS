@@ -52,6 +52,12 @@ function RouteDeviceInterrupt(Gsi: LongWord; Vector: Byte; TargetProcessorId: Lo
   (False). }
 function ReadDeviceInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
 
+{ The x86-64 I/O APIC's masking of one line, its routing kept: not done
+  on the GIC here (False); a driver that needs it reads its device by
+  polling instead. }
+function SetDeviceInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
+function DeviceInterruptsCanBeMasked: Boolean;
+
 { What the device with PCI requester id RequesterId writes, and where,
   to raise Vector on processor TargetProcessorId: a GICv2m SPI, or a
   GICv3 LPI. False without a frame or ITS, or once they are used up. }
@@ -159,6 +165,16 @@ begin
   if Gsi < FirstSharedInterrupt then
     Exit(False);
   Result := ConnectGicInterrupt(Gsi, Vector, LevelTriggered, TargetProcessorId);
+end;
+
+function SetDeviceInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
+begin
+  Result := False;
+end;
+
+function DeviceInterruptsCanBeMasked: Boolean;
+begin
+  Result := False;
 end;
 
 function ComposeMessageInterrupt(RequesterId: LongWord; Vector: Byte; TargetProcessorId: LongWord;

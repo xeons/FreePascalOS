@@ -491,18 +491,55 @@ begin
 end;
 
 const
-  MaximumLpssI2cIds = 128;
+  MaximumLpssIds = 192;
 
 var
-  LpssMatches: array[0..MaximumLpssI2cIds] of TDeviceMatch;
+  LpssMatches: array[0..MaximumLpssIds] of TDeviceMatch;
   LpssDescription: TDriverDescription;
+
+procedure AppendText(Destination: PChar; Source: PChar; Capacity: PtrUInt);
+var
+  Used: PtrUInt;
+begin
+  Used := TextLength(Destination);
+  if Used + 1 < Capacity then
+    CopyText(Destination + Used, Source, Capacity - Used);
+end;
+
+{ An HS-UART or SPI function: declined, saying what it is (the device
+  manager shows the reason). }
+function DeclineOtherFunction(Node: PDeviceNode; constref Found: TLpssOtherFunction): TDeviceStartStatus;
+const
+  ReasonLength = 160;
+var
+  Reason: array[0..ReasonLength - 1] of Char;
+  Number: TNumberText;
+begin
+  CopyText(@Reason[0], 'an LPSS ', ReasonLength);
+  if Found.FunctionType = LpssTypeUart then
+    AppendText(@Reason[0], 'HS-UART ', ReasonLength)
+  else
+    AppendText(@Reason[0], 'SPI ', ReasonLength);
+  AppendText(@Reason[0], FormatDecimal(Found.Number, Number), ReasonLength);
+  AppendText(@Reason[0], ' function of ', ReasonLength);
+  AppendText(@Reason[0], Found.Name, ReasonLength);
+  if Found.FunctionType = LpssTypeUart then
+    AppendText(@Reason[0], ': no driver drives LPSS UARTs yet (Linux: 8250_dw through intel-lpss)', ReasonLength)
+  else
+    AppendText(@Reason[0], ': no SPI controller driver yet (Linux: spi-pxa2xx through intel-lpss)', ReasonLength);
+  SetNodeReason(Node, @Reason[0]);
+  Result := DeviceStartDeclined;
+end;
 
 function StartLpssI2cDevice(Node: PDeviceNode): TDeviceStartStatus;
 var
   Pci: PPciDevice;
   Platform: TLpssI2cPlatform;
+  Other: TLpssOtherFunction;
 begin
   Pci := PciOfNode(Node);
+  if FindLpssOtherFunction(Pci^.DeviceId, Other) then
+    Exit(DeclineOtherFunction(Node, Other));
   if not FindLpssI2cPlatform(Pci^.DeviceId, Platform) then
     Exit(DeviceStartDeclined);
   if ProbeLpss(Pci, Node, Platform) then
@@ -516,11 +553,19 @@ var
   Index: Integer;
   Count: Integer;
 begin
-  Count := LpssI2cIdCount;
-  if Count > MaximumLpssI2cIds then
-    Count := MaximumLpssI2cIds;
-  for Index := 0 to Count - 1 do
-    LpssMatches[Index] := PciDeviceMatch(IntelVendorId, LpssI2cIdAt(Index), nil);
+  Count := 0;
+  for Index := 0 to LpssI2cIdCount - 1 do
+    if Count < MaximumLpssIds then
+    begin
+      LpssMatches[Count] := PciDeviceMatch(IntelVendorId, LpssI2cIdAt(Index), nil);
+      Inc(Count);
+    end;
+  for Index := 0 to LpssOtherIdCount - 1 do
+    if Count < MaximumLpssIds then
+    begin
+      LpssMatches[Count] := PciDeviceMatch(IntelVendorId, LpssOtherIdAt(Index), nil);
+      Inc(Count);
+    end;
   LpssMatches[Count] := EndOfMatches;
   RegisterPciDriver(LpssDescription, 'intel-lpss-i2c', @LpssMatches[0], DeviceServiceIoSystem, @StartLpssI2cDevice);
   { docs/architecture/stop-and-start.md }

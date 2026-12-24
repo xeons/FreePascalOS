@@ -23,7 +23,8 @@ display server's, by the user's settings.
 ACPI namespace           _CRS: I2cSerialBus (bus path, address, speed), GpioInt (controller path, pin)
   Io.PlatformDevices     binds drivers by _HID/_CID
   Drivers.AmdGpio        AMDI0030: pins, trigger, debounce, the shared interrupt
-  Drivers.IntelGpio      INT34C5, INTC1055, INTC105E, INTC1083: communities, pads, the shared interrupt
+  Drivers.IntelGpio      INT34C5, INTC1055, INTC105E, INTC1083, and INT3452, INT34D1, INT3453 by _UID:
+                         communities, pads, the shared interrupt
   Drivers.DesignWareI2c  AMDI0010: the bus (timing, FIFOs, transfers)
   Drivers.IntelLpssI2c   Intel LPSS PCI functions: reset, clock, ACPI companion, then DesignWare
   Drivers.I2cHid         PNP0C50: a thread per device
@@ -128,6 +129,28 @@ the boot log's lines in `Drivers.IntelGpioReports.pas`. Behaviour after
 Linux's pinctrl-intel; the layout tables are the hardware facts
 pinctrl-tigerlake and pinctrl-meteorlake list (Linux binds `INTC1055`
 to Tiger Lake-LP's data: Alder Lake-P's pads are laid out the same).
+Also the Broxton class SoCs' (`INT3452` Apollo Lake, `INT34D1`
+Broxton, `INT3453` Gemini Lake: Linux's pinctrl-broxton and
+pinctrl-geminilake), below.
+
+**Broxton class SoCs.** Each community is an ACPI device of its own,
+all with one `_HID` and told apart by `_UID` (Linux's
+`intel_pinctrl_probe_by_uid`; a `_UID` string of digits counts as its
+number, `Firmware.AcpiDeviceWalk`), with one memory range and its
+interrupt (on the ASUS VivoBook E210MA three of the four share GSI 14,
+the fourth has 15). Each is a controller of its own here. Their groups
+are 32 pads each (the last what is left; Linux's
+`intel_pinctrl_add_padgroups_by_size`), group N's registers the Nth,
+four `PAD_OWN` registers a group, and a GpioInt's pin is the pad's
+number in the community. `_UID` 1-4 of `INT3452` are Apollo Lake's
+north (78 pads), northwest (77), west (47) and southwest (43); 1-5 of
+`INT34D1` Broxton's north (83), northwest (72), west (42), southwest
+(31) and south (20); 1-4 of `INT3453` Gemini Lake's northwest (80),
+north (80), audio (20) and SCC (35). Apollo Lake and Broxton have
+`PAD_OWN` 0x20, `PADCFGLOCK` 0x60, `HOSTSW_OWN` 0x80, `GPI_IS` 0x100,
+`GPI_IE` 0x110; Gemini Lake has `PADCFGLOCK` 0x80 and `HOSTSW_OWN`
+0xB0. Binding clears every group's status with all ones (Linux writes
+0xFFFF, the low 16 bits only).
 
 **Communities and groups.** The controller is a few communities, one
 `_CRS` memory range each, in order (four on Alder Lake-P, five on Meteor
@@ -194,7 +217,8 @@ least 1, as Linux does).
 
 **Intel LPSS** (`kernel/drivers/i2c/Drivers.IntelLpssI2c.pas`, the ids
 and platform facts in `Drivers.IntelLpssPlatforms.pas`, host-tested).
-Intel's I2C controllers are PCI functions ("Serial IO": Tiger Lake,
+Intel's I2C controllers are PCI functions ("Serial IO": Broxton, Apollo
+Lake, Gemini Lake, Tiger Lake,
 Ice Lake, Comet/Cannon Lake, Jasper and Elkhart Lake, Alder Lake P/M/S,
 Raptor Lake-S, Meteor Lake-P, Arrow Lake-H, Lunar and Panther Lake);
 BAR0 holds the DesignWare registers at 0 and the LPSS private registers
@@ -204,8 +228,22 @@ platform data: Alder Lake-P and the other Broxton-class PCHs 133 MHz,
 SDA hold 42 ns, SDA fall 171 ns, SCL fall 208 ns (HCNT takes the SDA
 fall, LCNT the SCL fall: fast mode 100/200); Tiger Lake-LP 120 MHz,
 hold 230 ns; Cannon/Comet Lake 216 MHz; Elkhart, Lunar and Panther Lake
-100 MHz. The firmware's `SSCN`/`FMCN`/`FPCN` on the companion come first,
-as on AMD; the SDA hold is the firmware's, else the platform's, else the
+100 MHz. Broxton has the Broxton values (42 / 171 / 208 ns); Apollo Lake
+133 MHz with SDA hold 207 ns (171 / 208); Gemini Lake 133 MHz with SDA
+hold 313 ns, SDA fall 171 and SCL fall 290 ns (Linux's `bxt_i2c_info`,
+`apl_i2c_info`, `glk_i2c_info`). Those three number their functions
+alike from a base (0x0AAC Broxton A, 0x1AAC Broxton B, 0x5AAC Apollo
+Lake, 0x31AC Gemini Lake): I2C 0-7 at +0 to +0x0E, HS-UART 0-2 at +0x10
+to +0x14, SPI 0-2 at +0x16 to +0x1A, HS-UART 3 at +0x42. Their UART and
+SPI functions are matched only to be declined with a reason the device
+manager shows (`an LPSS HS-UART 0 function of Gemini Lake: no driver
+drives LPSS UARTs yet`): no driver here drives them (Linux: 8250_dw and
+spi-pxa2xx through intel-lpss, 100 MHz behind the private clock
+register's M/N divider). The firmware's `SSCN`/`FMCN`/`FPCN` on the
+companion come first, as on AMD, but only a package of exactly three
+(HCNT, LCNT, SDA hold), as Linux's `i2c_dw_acpi_params` takes them: the
+VivoBook E210MA's `FMCN` has two and is ignored, its counts computed.
+The SDA hold is the firmware's, else the platform's, else the
 controller's (receive hold at least 1, as Linux).
 
 *The ACPI companion.* A device's I2cSerialBus names the controller's
@@ -297,8 +335,16 @@ attention line, then SET_POWER on (tried twice, 60 ms to settle), RESET
 when polled), SET_POWER on again, and reads the report descriptor.
 
 **Attention.** The device's `GpioInt` (through the GPIO controller), else
-an edge interrupt of the interrupt controller's, else polling every 10
-ms. The choice is logged (`attention on GPIO pin 8 (level, active low,
+an edge interrupt of the interrupt controller's, else a level one the
+device has to itself, else polling every 10 ms. A level interrupt (the
+VivoBook E210MA's touchpad: `Interrupt (Level, ActiveLow, Exclusive)
+{60}`, a Gemini Lake pad routed straight to the I/O APIC) is Linux's
+threaded one-shot interrupt: connected with
+`ConnectPlatformExclusiveInterrupt` (no sharer let on; refused where
+lines cannot be masked, arm64), its handler masks the line at the I/O
+APIC and wakes the thread, which reads one input and unmasks it (still
+asserted, it fires again). The reset's end is waited for on it; if it
+never fires, the device is polled instead (logged). The choice is logged (`attention on GPIO pin 8 (level, active low,
 not asserted now)`, or `no attention line taken (resources: ...)`). With a GPIO line the thread reads inputs while the line stays
 asserted (at most 16 a turn), then unmasks it; it also looks every 8 ms,
 so a lost interrupt only slows it down. A polled device is read every
@@ -491,10 +537,13 @@ table.
   DesignWare counts, its transfers' spin and wait times and the missed
   interrupt rule, and the legacy IRQ programming;
 - `make intel-touchpad-test`: the LPSS platforms (51E8: 133 MHz, 42 /
-  171 / 208 ns) and their DesignWare counts, FMCN-style packages and the
-  SDA hold register; the Alder Lake-P and Meteor Lake-P layouts (GPIO
-  332 to `GPP_E12`, pad 238, every register offset and bit); interrupt
-  `PADCFG0` values; the companion's `_ADR`; ELAN's quirk;
+  171 / 208 ns; Gemini Lake 31B4: 313 / 171 / 290; Apollo Lake 5AB4:
+  207 / 171 / 208; Broxton; the UART and SPI ids) and their DesignWare
+  counts, FMCN-style packages (two elements ignored) and the SDA hold
+  register; the Alder Lake-P and Meteor Lake-P layouts (GPIO 332 to
+  `GPP_E12`, pad 238, every register offset and bit) and the Broxton
+  class communities by `_UID`; interrupt `PADCFG0` values; the
+  companion's `_ADR`; ELAN's quirk;
 - `make touchpad-gesture-test`: the engine (above);
 - `make acpi-device-test`: the connection resources (also as iasl writes
   them, and from a method `_CRS` that concatenates templates) and `_DSM`.

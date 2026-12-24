@@ -49,7 +49,11 @@ const
   MaximumInputLength = 512;
 
 type
-  THidAttention = (AttentionPolled, AttentionGpio, AttentionInterrupt);
+  { AttentionInterrupt: an edge interrupt of the interrupt controller's;
+    AttentionLevelInterrupt: a level one, the line the device's alone,
+    masked by its handler until the thread has read the device (Linux's
+    i2c-hid: a threaded one-shot interrupt). }
+  THidAttention = (AttentionPolled, AttentionGpio, AttentionInterrupt, AttentionLevelInterrupt);
 
   PI2cHidDevice = ^TI2cHidDevice;
   TI2cHidDevice = record
@@ -65,6 +69,10 @@ type
     Attended: TEvent;
     WakeCall: TDeferredCall;
     AttentionCount: QWord;
+    { AttentionLevelInterrupt: its line, and that the handler masked it
+      (the device has something; the thread takes it once). }
+    LevelGsi: LongWord;
+    LevelPending: Boolean;
     InputLength: LongWord;
     Input: array[0..MaximumInputLength - 1] of Byte;
     LastResult: TI2cResult;
@@ -106,17 +114,20 @@ function SetHidReport(Hid: PI2cHidDevice; ReportType, ReportId: Byte; Report: PB
 
 { The event and call the attention line wakes the thread through. }
 procedure InitializeHidAttention(Hid: PI2cHidDevice);
-{ Connects the attention line: the GpioInt, else an edge interrupt, else
-  none (polled); logged. }
+{ Connects the attention line: the GpioInt, else an edge interrupt or a
+  level one the device has to itself, else none (polled); logged. }
 procedure ConnectHidAttention(Hid: PI2cHidDevice);
 { Gives the attention line back (the GPIO line or the interrupt), the
   deferred call cancelled after it. }
 procedure DisconnectHidAttention(Hid: PI2cHidDevice);
 { The device holds its line asserted (always True without a GPIO line:
-  then the device is just read). }
+  then the device is just read). A level interrupt says so once for each
+  time it fired (the line stays masked until RearmHidAttention, so the
+  device is read once, as Linux reads it once an interrupt). }
 function HidAttentionAsserted(Hid: PI2cHidDevice): Boolean;
-{ After the inputs were read: a level line masked by its controller is
-  unmasked. }
+{ After the inputs were read: a level line masked by its controller (the
+  GPIO controller, or the interrupt controller for a level interrupt)
+  is unmasked. }
 procedure RearmHidAttention(Hid: PI2cHidDevice);
 
 implementation
@@ -127,6 +138,7 @@ uses
   Kernel.Clock,
   Kernel.Arch.TrapFrame,
   Io.DriverRecords,
+  Io.InterruptRouting,
   Abi.SystemCalls,
   Debug.Output;
 
@@ -277,6 +289,18 @@ begin
   HandleGpioAttention(Context);
 end;
 
+{ The line stays asserted until the device is read (by the thread):
+  masked till then. }
+procedure HandleLevelAttention(Frame: PTrapFrame; Context: Pointer);
+var
+  Hid: PI2cHidDevice;
+begin
+  Hid := PI2cHidDevice(Context);
+  SetExclusiveGlobalInterruptMasked(Hid^.LevelGsi, True);
+  Hid^.LevelPending := True;
+  HandleGpioAttention(Context);
+end;
+
 procedure ConnectHidAttention(Hid: PI2cHidDevice);
 var
   Programming: TInterruptProgramming;
@@ -286,11 +310,22 @@ begin
   if (GpioInterruptResource(Hid^.Device, 0) <> nil) and
      ConnectGpioInterrupt(Hid^.Device, 0, @HandleGpioAttention, Hid, Hid^.Line) then
     Hid^.Attention := AttentionGpio
-  { A level interrupt of the interrupt controller's would fire until the
-    thread read the input: only an edge one is used. }
-  else if PlatformInterruptProgramming(Hid^.Device, 0, Programming) and not Programming.LevelTriggered and
-     ConnectPlatformInterrupt(Hid^.Device, 0, @HandleInterruptAttention, Hid) then
-    Hid^.Attention := AttentionInterrupt;
+  else if PlatformInterruptProgramming(Hid^.Device, 0, Programming) then
+  begin
+    if not Programming.LevelTriggered then
+    begin
+      if ConnectPlatformInterrupt(Hid^.Device, 0, @HandleInterruptAttention, Hid) then
+        Hid^.Attention := AttentionInterrupt;
+    end
+    { A level one fires until the thread has read the input: masked by
+      its handler till then, so only on a line of its own. }
+    else
+    begin
+      Hid^.LevelPending := False;
+      if ConnectPlatformExclusiveInterrupt(Hid^.Device, 0, @HandleLevelAttention, Hid, Hid^.LevelGsi) then
+        Hid^.Attention := AttentionLevelInterrupt;
+    end;
+  end;
   { Read before the message is begun. }
   Asserted := (Hid^.Attention = AttentionGpio) and GpioLineIsAsserted(Hid^.Line);
   DebugBeginMessage;
@@ -318,7 +353,18 @@ begin
       begin
         DebugWrite(': attention on interrupt ');
         DebugWriteDecimal(PlatformInterruptNumber(Hid^.Device, 0));
-        DebugWriteLine('');
+        DebugWriteLine(' (edge)');
+      end;
+    AttentionLevelInterrupt:
+      begin
+        DebugWrite(': attention on interrupt ');
+        DebugWriteDecimal(PlatformInterruptNumber(Hid^.Device, 0));
+        DebugWrite(' (GSI ');
+        DebugWriteDecimal(Hid^.LevelGsi);
+        if Programming.ActiveLow then
+          DebugWriteLine(', level, active low; masked until each input is read)')
+        else
+          DebugWriteLine(', level, active high; masked until each input is read)');
       end;
   else
     if GpioInterruptResource(Hid^.Device, 0) <> nil then
@@ -344,7 +390,9 @@ begin
   case Hid^.Attention of
     AttentionGpio: DisconnectGpioInterrupt(Hid^.Line);
     AttentionInterrupt: DisconnectPlatformInterrupt(Hid^.Device, 0, @HandleInterruptAttention, Hid);
+    AttentionLevelInterrupt: DisconnectPlatformInterrupt(Hid^.Device, 0, @HandleLevelAttention, Hid);
   end;
+  Hid^.LevelPending := False;
   Hid^.Attention := AttentionPolled;
   CancelDeferredCall(Hid^.WakeCall);
 end;
@@ -354,6 +402,13 @@ function HidAttentionAsserted(Hid: PI2cHidDevice): Boolean;
 begin
   case Hid^.Attention of
     AttentionGpio: Result := GpioLineIsAsserted(Hid^.Line);
+    AttentionLevelInterrupt:
+      begin
+        { Masked while pending: the handler cannot set it again before
+          the rearm. }
+        Result := Hid^.LevelPending;
+        Hid^.LevelPending := False;
+      end;
   else
     Result := True;
   end;
@@ -361,8 +416,10 @@ end;
 
 procedure RearmHidAttention(Hid: PI2cHidDevice);
 begin
-  if Hid^.Attention = AttentionGpio then
-    UnmaskGpioLine(Hid^.Line);
+  case Hid^.Attention of
+    AttentionGpio: UnmaskGpioLine(Hid^.Line);
+    AttentionLevelInterrupt: SetExclusiveGlobalInterruptMasked(Hid^.LevelGsi, False);
+  end;
 end;
 
 procedure InitializeHidAttention(Hid: PI2cHidDevice);

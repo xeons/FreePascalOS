@@ -161,14 +161,17 @@ begin
   begin
     if Value.Kind = AmlPackage then
     begin
+      { Linux's i2c_dw_acpi_params takes a package of exactly three
+        (HCNT, LCNT, SDA hold) and ignores any other: the ASUS
+        VivoBook E210MA's FMCN has two. }
       Elements := Value.Package^.Elements;
       Count := 0;
-      while (Count < Length(Counts)) and (Count < Integer(Value.Package^.Count)) and
-            (Elements[Count].Kind = AmlInteger) do
-      begin
-        Counts[Count] := Elements[Count].Integer;
-        Inc(Count);
-      end;
+      if Integer(Value.Package^.Count) = Length(Counts) then
+        while (Count < Length(Counts)) and (Elements[Count].Kind = AmlInteger) do
+        begin
+          Counts[Count] := Elements[Count].Integer;
+          Inc(Count);
+        end;
       Result := TimingFromFirmwareValues(Counts, Count, Timing);
     end;
     ReleaseValue(Value);

@@ -21,7 +21,13 @@
   INTC1055: Tiger Lake-LP, Alder Lake-P, Raptor Lake-P; INTC105E and
   INTC1083: Meteor Lake-P): the pads an Intel laptop's touchpad says it
   has input through, all behind the controller's one shared interrupt
-  (its _CRS Interrupt; 14 on Alder Lake-P).
+  (its _CRS Interrupt; 14 on Alder Lake-P). And the Broxton class SoCs'
+  (INT3452: Apollo Lake, INT34D1: Broxton, INT3453: Gemini Lake), where
+  each community is an ACPI device of its own, its _UID saying which
+  (Linux's intel_pinctrl_probe_by_uid): each is a controller here, with
+  one community, its pins numbered as the community's pads; several
+  share one interrupt (GSI 14 on the ASUS VivoBook E210MA's Gemini
+  Lake).
 
   Its _CRS lists one memory range per community, in the order of the
   layout (Drivers.IntelGpioLayout); each community's revision register
@@ -488,11 +494,11 @@ function SocOf(Device: PPlatformDevice): PIntelGpioSoc;
 var
   Index: Integer;
 begin
-  Result := FindIntelGpioSoc(@Device^.HardwareId[0]);
+  Result := FindIntelGpioSocOfUnique(@Device^.HardwareId[0], Device^.UniqueId);
   Index := 0;
   while (Result = nil) and (Index < Device^.CompatibleIdCount) do
   begin
-    Result := FindIntelGpioSoc(@Device^.CompatibleIds[Index][0]);
+    Result := FindIntelGpioSocOfUnique(@Device^.CompatibleIds[Index][0], Device^.UniqueId);
     Inc(Index);
   end;
 end;
@@ -607,7 +613,8 @@ begin
 end;
 
 const
-  IntelGpioIds: array[0..4] of PChar = ('INT34C5', 'INTC1055', 'INTC105E', 'INTC1083', nil);
+  IntelGpioIds: array[0..7] of PChar = ('INT34C5', 'INTC1055', 'INTC105E', 'INTC1083', 'INT3452', 'INT34D1',
+    'INT3453', nil);
   IntelGpioDriver: TPlatformDriver = (Name: 'intel-gpio'; Ids: @IntelGpioIds[0]; Probe: @ProbeIntelGpio);
 
 procedure RegisterIntelGpioDriver;

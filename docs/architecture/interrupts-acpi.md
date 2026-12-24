@@ -37,6 +37,19 @@ it fired and its I/O APIC entry as it reads now (mask, Remote IRR,
 send pending, destination: `Hal.IoApic.ReadGlobalInterruptEntry`); read
 it before a log message is begun.
 
+**Exclusive lines** (`ConnectExclusiveGlobalInterrupt`,
+`ConnectPlatformExclusiveInterrupt`): a level line one handler has to
+itself and masks while a thread serves the device, Linux's
+`IRQF_ONESHOT` without `IRQF_SHARED` (an I2C HID device's line, which
+only an I2C read quiets). The connect is refused if another handler is
+on the line, and no sharer is let on while it is connected.
+`SetExclusiveGlobalInterruptMasked` sets only the entry's mask bit
+(`Hal.IoApic.SetGlobalInterruptMasked`, under the register lock with
+interrupts off, so from the handler too; the remapped entry format has
+the bit in the same place). The handler gone, the line stays masked
+until the next handler connects. Only x86-64 masks lines this way
+(`GlobalInterruptLinesCanBeMasked`); on arm64 the connect is refused.
+
 **Interrupt remapping** (`Hal.InterruptRemapping`; `Hal.IntelRemapping`
 for VT-d's DMAR, `Hal.AmdRemapping` for AMD-Vi's IVRS). Each route takes
 an entry of the IOMMU's table holding the vector and the full

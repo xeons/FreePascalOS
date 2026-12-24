@@ -107,6 +107,20 @@ function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolea
 { ConnectGlobalInterrupt, saying who connects it. }
 function ConnectOwnedGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean; Handler: TInterruptHandler;
   Context: Pointer; constref Owner: TInterruptOwner): Boolean;
+{ ConnectOwnedGlobalInterrupt for a line one handler has to itself and
+  may mask while a thread serves its device (Linux's IRQF_ONESHOT
+  without IRQF_SHARED: an I2C HID device's level line, quieted only by
+  an I2C read). False if another handler is on the line, if the line
+  cannot be masked here (GlobalInterruptLinesCanBeMasked), or as
+  ConnectGlobalInterrupt; while it is connected no other handler is
+  let on. Connected again after a disconnect, the line is unmasked. }
+function ConnectExclusiveGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean;
+  Handler: TInterruptHandler; Context: Pointer; constref Owner: TInterruptOwner): Boolean;
+{ Masks or unmasks an exclusive line (ConnectExclusiveGlobalInterrupt)
+  at the interrupt controller; from its handler too. False for any other
+  line. }
+function SetExclusiveGlobalInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
+function GlobalInterruptLinesCanBeMasked: Boolean;
 { The owner of a PCI function's interrupt (Id: bus, device, function as
   a requester id), of platform device Index's, of a named one. }
 function PciInterruptOwner(Segment: Word; RequesterId: LongWord): TInterruptOwner;
@@ -388,6 +402,11 @@ type
     { The resource ledger's owner of each handler (Kernel.LedgerOwners). }
     LedgerOwners: array[0..MaximumSharers - 1] of LongWord;
     StormWatch: TLineStormWatch;
+    { One handler has it to itself and masks it while its device is
+      served (ConnectExclusiveGlobalInterrupt). }
+    Exclusive: Boolean;
+    { Its exclusive handler left: masked until a handler comes. }
+    LeftMasked: Boolean;
   end;
 
 var
@@ -417,8 +436,19 @@ begin
   Result := RoutingOfIsaInterrupt(Irq).GlobalInterrupt;
 end;
 
+{ Handlers on Line other than the places stopped drivers left. }
+function ActiveSharers(Line: PSharedLine): Integer;
+var
+  Sharer: Integer;
+begin
+  Result := 0;
+  for Sharer := 0 to Line^.Count - 1 do
+    if Line^.Handlers[Sharer] <> @IgnoreLeftLine then
+      Inc(Result);
+end;
+
 function ConnectGlobalInterruptLocked(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean;
-  Handler: TInterruptHandler; Context: Pointer; constref Owner: TInterruptOwner): Boolean;
+  Handler: TInterruptHandler; Context: Pointer; constref Owner: TInterruptOwner; Exclusive: Boolean): Boolean;
 var
   Index: Integer;
   Sharer: Integer;
@@ -435,8 +465,12 @@ begin
       Line := @SharedLines[Index];
       if (Line^.LevelTriggered <> LevelTriggered) or (Line^.ActiveLow <> ActiveLow) then
         Exit;
+      { An exclusive line takes no sharer, and is taken only alone. }
+      if (Line^.Exclusive or Exclusive) and (ActiveSharers(Line) > 0) then
+        Exit;
       { A place a stopped driver left: the dispatcher calls it already,
         so the context goes first, then the handler. }
+      Result := False;
       for Sharer := 0 to Line^.Count - 1 do
         if Line^.Handlers[Sharer] = @IgnoreLeftLine then
         begin
@@ -444,20 +478,32 @@ begin
           Line^.Contexts[Sharer] := Context;
           FullMemoryBarrier;
           Line^.Handlers[Sharer] := Handler;
-          NoteVectorOwner(Line^.Vector, Owner);
-          Exit(True);
+          Result := True;
+          Break;
         end;
-      if Line^.Count = MaximumSharers then
-        Exit;
-      { The handler before the count, so the dispatcher never calls an
-        empty slot. }
-      Line^.Handlers[Line^.Count] := Handler;
-      Line^.Contexts[Line^.Count] := Context;
-      Line^.LedgerOwners[Line^.Count] := CurrentLedgerOwner;
-      FullMemoryBarrier;
-      Inc(Line^.Count);
+      if not Result then
+      begin
+        if Line^.Count = MaximumSharers then
+          Exit;
+        { The handler before the count, so the dispatcher never calls an
+          empty slot. }
+        Line^.Handlers[Line^.Count] := Handler;
+        Line^.Contexts[Line^.Count] := Context;
+        Line^.LedgerOwners[Line^.Count] := CurrentLedgerOwner;
+        FullMemoryBarrier;
+        Inc(Line^.Count);
+        Result := True;
+      end;
       NoteVectorOwner(Line^.Vector, Owner);
-      Exit(True);
+      Line^.Exclusive := Exclusive;
+      { Masked when an exclusive handler left: unmasked now a handler
+        is on it again. }
+      if Line^.LeftMasked then
+      begin
+        Line^.LeftMasked := False;
+        SetDeviceInterruptMasked(Gsi, False);
+      end;
+      Exit;
     end;
   if SharedLineCount = MaximumSharedLines then
     Exit;
@@ -469,6 +515,8 @@ begin
   Line^.Contexts[0] := Context;
   Line^.LedgerOwners[0] := CurrentLedgerOwner;
   Line^.Count := 1;
+  Line^.Exclusive := Exclusive;
+  Line^.LeftMasked := False;
   if not AllocateVector(@DispatchSharedLine, Line, Vector) then
     Exit;
   { The line's vector is the kernel's; each handler on it its owner's. }
@@ -494,8 +542,41 @@ var
   PreviousLevel: TPriorityLevel;
 begin
   PreviousLevel := AcquireSpinLock(RoutingLock);
-  Result := ConnectGlobalInterruptLocked(Gsi, LevelTriggered, ActiveLow, Handler, Context, Owner);
+  Result := ConnectGlobalInterruptLocked(Gsi, LevelTriggered, ActiveLow, Handler, Context, Owner, False);
   ReleaseSpinLock(RoutingLock, PreviousLevel);
+end;
+
+function GlobalInterruptLinesCanBeMasked: Boolean;
+begin
+  Result := Available and DeviceInterruptsCanBeMasked;
+end;
+
+function ConnectExclusiveGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean;
+  Handler: TInterruptHandler; Context: Pointer; constref Owner: TInterruptOwner): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if not GlobalInterruptLinesCanBeMasked then
+    Exit(False);
+  PreviousLevel := AcquireSpinLock(RoutingLock);
+  Result := ConnectGlobalInterruptLocked(Gsi, LevelTriggered, ActiveLow, Handler, Context, Owner, True);
+  ReleaseSpinLock(RoutingLock, PreviousLevel);
+end;
+
+{ No lock (it runs in the line's handler): a connected line's entry
+  stays where it is, and only its handler masks an exclusive one. }
+function SetExclusiveGlobalInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 0 to SharedLineCount - 1 do
+    if SharedLines[Index].Gsi = Gsi then
+    begin
+      if SharedLines[Index].Exclusive then
+        Result := SetDeviceInterruptMasked(Gsi, Masked);
+      Exit;
+    end;
 end;
 
 function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean; Handler: TInterruptHandler;
@@ -541,6 +622,14 @@ begin
           FullMemoryBarrier;
           Line^.LedgerOwners[Sharer] := LedgerOwnerKernel;
           Vector := Line^.Vector;
+          { Nobody quiets the device now: an exclusive line is masked
+            until its next handler connects (and unmasks it). }
+          if Line^.Exclusive then
+          begin
+            SetDeviceInterruptMasked(Gsi, True);
+            Line^.Exclusive := False;
+            Line^.LeftMasked := True;
+          end;
           Break;
         end;
       Break;
