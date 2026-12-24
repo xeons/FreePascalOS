@@ -141,13 +141,13 @@ begin
       PutWord(Builder, 1);
     end;
   EndBlock(Builder, Block);
-  { LFP backlight: entries of 6 bytes. }
+  { LFP backlight: entries of 6 bytes; entry 2 a PWM (type 2), active low. }
   Block := BeginBlock(Builder, 43);
   PutByte(Builder, 6);
   for Index := 0 to 15 do
   begin
     if Index = 2 then
-      PutByte(Builder, $04)
+      PutByte(Builder, $06)
     else
       PutByte(Builder, 0);
     if Index = 2 then
@@ -225,7 +225,8 @@ begin
     (Vbt.PowerSequence.PowerDownDelay = 501) and (Vbt.PowerSequence.PowerCycleDelay = 5000),
     'the panel''s power sequence (entry 2)');
   Check(Vbt.Backlight.Valid and Vbt.Backlight.ActiveLow and (Vbt.Backlight.PwmFrequencyHertz = 200) and
-    (Vbt.Backlight.MinimumBrightness = 10), 'the panel''s backlight');
+    (Vbt.Backlight.MinimumBrightness = 0), 'the panel''s backlight (BDB 234 on: the minimum is brightness_min_level''s, ' +
+    'which this block leaves out, so 0 as in Linux''s zero-padded copy)');
   Check(Vbt.PanelTimings.Valid and (Vbt.PanelTimings.ClockKilohertz = 368140) and
     (Vbt.PanelTimings.HorizontalActive = 1920) and (Vbt.PanelTimings.VerticalBlank = 136) and
     (Vbt.PanelTimings.WidthMillimetres = 382) and Vbt.PanelTimings.PositiveHorizontalSync and

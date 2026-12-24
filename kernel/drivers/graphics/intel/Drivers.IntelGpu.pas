@@ -124,6 +124,8 @@ uses
   Drivers.IntelPipeUnscale,
   Drivers.IntelGen8Interrupts,
   Drivers.IntelBroxtonPhy,
+  Drivers.IntelPanelPower,
+  Drivers.IntelGen9Backlight,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -199,6 +201,7 @@ begin
   Gpu^.RpsAllowed := OptionIsOn('intel.rps', True);
   Gpu^.ForcewakeHeldForGood := OptionIs('intel.forcewake', 'hold');
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
+  Gpu^.BacklightAllowed := OptionIsOn('intel.backlight', True);
   { The mode changes of Drivers.IntelModeset program display 12/13's
     combo PHYs and PLLs; Gen9 LP's DPIO PHYs and port PLLs are
     Drivers.IntelGen9Modeset's (docs/architecture/intel-graphics-gen9.md). }
@@ -341,6 +344,33 @@ begin
   end;
 end;
 
+function HasEdpChild(Gpu: PIntelGpu): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  for Index := 0 to Gpu^.Vbt.ChildCount - 1 do
+    if Gpu^.Vbt.Children[Index].IsEdp and (Gpu^.Vbt.Children[Index].Port = 0) then
+      Exit(True);
+end;
+
+{ Gen9 LP's eDP panel: its power sequencer's delays (intel_pps_init) and
+  its PWM backlight (intel_backlight_setup), whatever drives the
+  modes. }
+procedure StartGen9Panel(Gpu: PIntelGpu);
+begin
+  InitializeMutex(Gpu^.Gen9.Lock);
+  Gpu^.Gen9.Panel.Sequencer := -1;
+  Gpu^.Gen9.Backlight.Pipe := -1;
+  if not HasEdpChild(Gpu) then
+    Exit;
+  InitIntelPanelPower(Gpu);
+  if Gpu^.BacklightAllowed then
+    SetupIntelGen9Backlight(Gpu)
+  else
+    Log('intel.backlight=off: the firmware''s (ACPI) backlight control stays');
+end;
+
 { Up to the readout; False (logged) if the GPU is not as expected. }
 function BringUp(Gpu: PIntelGpu): Boolean;
 var
@@ -367,7 +397,10 @@ begin
   if Gpu^.DmcAllowed then
     LoadIntelDmc(Gpu);
   if Gpu^.Facts.IsGen9LowPower then
+  begin
     EnableGen9HotplugDetection(Gpu);
+    StartGen9Panel(Gpu);
+  end;
   if ReadFirmwareDisplay(Gpu) = 0 then
   begin
     Log('the firmware lit no pipe: the display is left to it');
@@ -451,6 +484,8 @@ begin
   { The display codec's audio ports (its composite,
     Drivers.HdAudio.HdmiCodec): monitors' ELDs, the AUD_* sequence. }
   StartIntelDisplayAudio(Gpu);
+  if Gpu^.Facts.IsGen9LowPower then
+    RegisterIntelGen9Backlight(Gpu);
   { The first commit moves the plane: the log on the disk first. }
   FlushBootLogFile(BootLogFlushMilliseconds);
   Result := StartDisplayEmulation(@Gpu^.Graphics) > 0;

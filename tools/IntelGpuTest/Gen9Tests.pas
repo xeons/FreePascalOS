@@ -274,25 +274,65 @@ begin
   { color_depth, 16 fast link parameters, sdrrs_msa_timing_delay,
     edp_s3d_feature, edp_t3_optimization, then edp_vswing_preemph:
     panel 2's nibble 0 (the low swing table). }
-  for Field := 1 to 44 do
+  PutLongWord(Builder, LongWord(1) shl 4);
+  for Index := 0 to 15 do
+    if Index = 2 then
+    begin
+      { 2.7 GHz on two lanes, swing level 1, no pre-emphasis. }
+      PutByte(Builder, $11);
+      PutByte(Builder, $10);
+    end
+    else
+      PutWord(Builder, 0);
+  for Field := 1 to 8 do
     PutByte(Builder, 0);
   PutLongWord(Builder, $11111011);
   PutLongWord(Builder, $11111111);
+  { fast_link_training, dpcd_600h_write_required, then pwm_delays:
+    panel 2's 10 ms and 10 ms. }
+  PutWord(Builder, 0);
+  PutWord(Builder, 0);
+  for Index := 0 to 15 do
+    if Index = 2 then
+    begin
+      PutWord(Builder, 100);
+      PutWord(Builder, 100);
+    end
+    else
+      PutLongWord(Builder, 0);
   EndBlock(Builder, Block);
-  { LFP backlight: 6-byte entries; entry 2 active high at 1 kHz. }
+  { LFP backlight: 6-byte entries; entry 2 a PWM, active high at 1 kHz,
+  minimum 10; level[] 200; backlight_control: entry 2 PWM on
+  controller 1. }
   Block := BeginBlock(Builder, 43);
   PutByte(Builder, 6);
   for Index := 0 to 15 do
   begin
-    PutByte(Builder, 0);
     if Index = 2 then
-      PutWord(Builder, 1000)
+    begin
+      PutByte(Builder, 2);
+      PutWord(Builder, 1000);
+      PutByte(Builder, 10);
+    end
     else
+    begin
+      PutByte(Builder, 0);
       PutWord(Builder, 200);
-    PutByte(Builder, 0);
+      PutByte(Builder, 0);
+    end;
     PutByte(Builder, 0);
     PutByte(Builder, 0);
   end;
+  for Index := 0 to 15 do
+    if Index = 2 then
+      PutByte(Builder, 200)
+    else
+      PutByte(Builder, 0);
+  for Index := 0 to 15 do
+    if Index = 2 then
+      PutByte(Builder, $12)
+    else
+      PutByte(Builder, 0);
   EndBlock(Builder, Block);
   SetWord(Builder, 24, Builder.Length);
   SetWord(Builder, BdbStart + 20, Builder.Length - BdbStart);
@@ -321,8 +361,10 @@ begin
   CheckNumber(Vbt.PowerSequence.BacklightOffDelay, 2000, Name + ': T9 200 ms');
   CheckNumber(Vbt.PowerSequence.PowerDownDelay, 500, Name + ': T10 50 ms');
   CheckNumber(Vbt.PowerSequence.PowerCycleDelay, 5000, Name + ': T11+T12 500 ms');
-  Check(Vbt.Backlight.Valid and (Vbt.Backlight.PwmFrequencyHertz = 1000) and not Vbt.Backlight.ActiveLow,
-    Name + ': panel 2''s backlight, 1 kHz PWM, active high');
+  Check(Vbt.Backlight.Valid and Vbt.Backlight.Present and (Vbt.Backlight.PwmFrequencyHertz = 1000) and
+    not Vbt.Backlight.ActiveLow, Name + ': panel 2''s backlight, a 1 kHz PWM, active high');
+  CheckNumber(Vbt.EdpPanel.PwmOnToBacklightEnable, 100, Name + ': pwm_delays 10 ms on');
+  CheckNumber(Vbt.EdpPanel.BacklightDisableToPwmOff, 100, Name + ': pwm_delays 10 ms off');
 end;
 
 procedure RunSyntheticVbtChecks;
@@ -335,6 +377,16 @@ begin
   CheckGen9Vbt(Vbt, 'the Gemini Lake VBT made here');
   Check(not Vbt.Children[2].HotplugInverted, 'its port C is not inverted');
   Check(Vbt.EdpLowSwing, 'its panel 2 asks for the low voltage swing');
+  CheckNumber(Vbt.Backlight.Controller, 1, 'its backlight on controller 1 (backlight_control, BDB 191 on)');
+  CheckNumber(Vbt.Backlight.MinimumBrightness, 10, 'its backlight minimum (the entry''s, before BDB 234)');
+  CheckNumber(Vbt.Backlight.BrightnessLevel, 200, 'its backlight level (level[], before BDB 234)');
+  CheckNumber(Vbt.EdpPanel.BitsPerPixel, 24, 'its panel''s 24 bpp (color_depth)');
+  Check((Vbt.EdpPanel.FastLinkRate = 270000) and (Vbt.EdpPanel.FastLinkLanes = 2) and
+    (Vbt.EdpPanel.FastLinkSwing = 1) and (Vbt.EdpPanel.FastLinkPreEmphasis = 0),
+    'its fast link parameters: 2.7 GHz, 2 lanes, swing 1, pre-emphasis 0');
+  Builder.Data[BdbVersionOffset] := 190;
+  ParseIntelVbt(@Builder.Data[0], Builder.Length, 10, Vbt);
+  CheckNumber(Vbt.Backlight.Controller, 0, 'controller 0 before BDB 191');
   Builder.Data[BdbVersionOffset] := 195;
   ParseIntelVbt(@Builder.Data[0], Builder.Length, 10, Vbt);
   Check(Vbt.Valid and not Vbt.Children[0].HotplugInverted, 'hpd_invert is ignored before BDB 196');
@@ -354,6 +406,10 @@ begin
   CheckGen9Vbt(Vbt, 'the Asus E210MA''s VBT');
   Check(Vbt.Children[2].HotplugInverted, 'the Asus inverts port C too');
   Check(not Vbt.EdpLowSwing, 'the Asus panel keeps the normal swing (its nibble is 1)');
+  Check((Vbt.Backlight.Controller = 0) and (Vbt.Backlight.MinimumBrightness = 0) and
+    (Vbt.Backlight.BrightnessLevel = 180), 'the Asus backlight: controller 0, minimum 0, level 180');
+  CheckNumber(Vbt.EdpPanel.BitsPerPixel, 18, 'the Asus panel''s 18 bpp');
+  CheckNumber(Vbt.EdpPanel.FastLinkRate, 162000, 'the Asus fast link rate (code 0)');
 end;
 
 procedure RunGen9Tests(const VbtPath: string);

@@ -45,7 +45,8 @@ uses
   Drivers.IntelGtTopology,
   Drivers.IntelEngineTypes,
   Drivers.IntelVmBindings,
-  Drivers.IntelDisplayRegisters;
+  Drivers.IntelDisplayRegisters,
+  Drivers.IntelGen9State;
 
 const
   { The GPU addresses kept for the GuC at the GGTT's top (Linux's
@@ -169,6 +170,8 @@ type
     DmcAllowed: Boolean;
     GtAllowed: Boolean;
     DumpRegisters: Boolean;
+    { intel.backlight (Gen9 LP's BXT PWM backlight as the system's). }
+    BacklightAllowed: Boolean;
     EnginesAllowed: Boolean;
     SelfTestsAllowed: Boolean;
     ExeclistPairsAllowed: Boolean;
@@ -210,6 +213,8 @@ type
     { Broxton / Gemini Lake: the resistor calibration (GRC) the PHYs
       without the resistor copied (display->state.bxt_phy_grc). }
     BroxtonPhyGrc: LongWord;
+    { Gen9 LP's mode setting, panel power and backlight. }
+    Gen9: TIntelGen9Display;
     { Forcewake holds (Drivers.IntelForcewake). }
     ForcewakeLock: TMutex;
     ForcewakeHolds: array[TIntelForcewakeDomain] of LongInt;
