@@ -60,6 +60,7 @@ uses
   Processes.ObjectCalls,
   Processes.MappedFiles,
   Processes.VirtualMemory,
+  Processes.DeviceMappings,
   FileSystem.Files,
   Objects.Sections;
 
@@ -164,6 +165,9 @@ begin
   OpenFile := ReferenceDeviceFile(Handle);
   if OpenFile = nil then
     Exit(MapSection(Handle, Offset, Length));
+  { The driver's answer and the mapping together, before any redirection
+    of the device's memory (Processes.DeviceMappings). }
+  BeginDeviceMapping;
   Error := QueryDeviceMapping(OpenFile, Offset, Length, Physical, WriteCombining, Uncached, Pages);
   CacheMapping := 0;
   if WriteCombining then
@@ -178,6 +182,7 @@ begin
   else if Error = ErrorNone then
     Error := MapDeviceIntoAddressSpace(CurrentProcess^.AddressSpace, Physical, Length,
       (OpenFile^.OpenFlags and OpenWrite) <> 0, WriteCombining, Start);
+  EndDeviceMapping;
   DereferenceObject(OpenFile);
   if Error <> ErrorNone then
     Exit(Failure(Error));

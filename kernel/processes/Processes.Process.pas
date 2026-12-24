@@ -284,6 +284,7 @@ uses
   Kernel.Clock,
   Kernel.Threads,
   Memory.Arch.PageTables,
+  Processes.DeviceMappings,
   Kernel.Panic;
 
 var
@@ -368,6 +369,7 @@ procedure InitializeProcessManager;
 begin
   NextId := 0;
   InitializeSharedLock(RegistryLock);
+  InitializeDeviceMappings;
   InitializeListHead(RunningProcesses);
   RegisterObjectType(ProcessObjectType, 'Process', SizeOf(TProcess), @DeleteProcess);
 

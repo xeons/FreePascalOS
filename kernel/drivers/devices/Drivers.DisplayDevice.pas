@@ -56,6 +56,14 @@
   page the program maps (at DisplayCursorImageOffset) and is told the
   cursor's image, place and visibility (the adapter's UpdateCursor).
   Closing the display hides the cursor.
+
+  A display outlives its driver (Drivers.DisplayHolds): while the driver
+  stops it is held, what its opener mapped shows a page nobody sees,
+  and the same node's next driver takes it back as it registers its
+  display - same device, same opener, the mode set again. The opener
+  finds out from ControlDisplayGetCapabilities, which answers
+  ErrorNoDevice from the driver's stop until it maps the framebuffer
+  again; mapping it fails until there is a driver.
 }
 unit Drivers.DisplayDevice;
 
@@ -140,50 +148,24 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Memory.Layout,
-  Kernel.Options,
   Io.Manager,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
   Debug.Output,
   Debug.FramebufferConsole,
-  Drivers.Edid,
-  Drivers.DisplayModes;
+  Drivers.DisplayRecords,
+  Drivers.DisplaySettings,
+  Drivers.DisplayHolds;
 
 const
   OwnerOnly = $180; { rw------- }
-  MinimumDpi = 48;
-  MaximumDpi = 960;
-  ScaleStepPercent = 25;
-  MaximumDisplays = 8;
-
-type
-  PDisplay = ^TDisplay;
-  TDisplay = record
-    Number: LongInt;
-    Adapter: TDisplayAdapter;
-    Modes: TDisplayModeList;
-    Dpi: LongWord;
-    ScalePercent: LongWord;
-    WidthMillimetres: LongWord;
-    HeightMillimetres: LongWord;
-    { The dpi kernel option at the boot mode's width (0: not given). }
-    OptionDpi: LongWord;
-    BootWidth: LongWord;
-    { The mode when it was opened, given back on closing. }
-    OpenedWidth: LongWord;
-    OpenedHeight: LongWord;
-    IsOpen: Boolean;
-    Cursor: TDisplayCursor;
-    { Moves the device was told of since the display was opened. }
-    CursorMoves: QWord;
-  end;
 
 var
   DisplayDriver: PDriverObject;
-  Displays: array[0..MaximumDisplays - 1] of PDisplay;
-  RegisteredCount: LongInt;
 
 function DisplayCount: LongInt;
 begin
-  Result := RegisteredCount;
+  Result := RegisteredDisplayCount;
 end;
 
 function DisplayOfDevice(Device: PDeviceObject): PDisplay;
@@ -191,102 +173,27 @@ begin
   Result := PDisplay(Device^.Extension);
 end;
 
-{ --- DPI ------------------------------------------------------------------ }
-
-procedure ChoosePhysicalSize(Display: PDisplay);
-var
-  Size: TEdidSize;
-begin
-  if not Display^.Adapter.HasEdid or not ParseEdid(@Display^.Adapter.Edid[0], Size) then
-    Exit;
-  Display^.WidthMillimetres := Size.WidthMillimetres;
-  Display^.HeightMillimetres := Size.HeightMillimetres;
-end;
-
-procedure ChooseDpi(Display: PDisplay);
-var
-  Width: QWord;
-begin
-  Width := Display^.Adapter.Width;
-  Display^.Dpi := DisplayBaseDpi;
-  if Display^.OptionDpi > 0 then
-    Display^.Dpi := LongWord((QWord(Display^.OptionDpi) * Width + Display^.BootWidth div 2) div Display^.BootWidth)
-  else if Display^.WidthMillimetres > 0 then
-    { Pixels per millimetre times 25.4, rounded. }
-    Display^.Dpi := LongWord((Width * 254 + QWord(Display^.WidthMillimetres) * 5) div
-      (QWord(Display^.WidthMillimetres) * 10));
-  if (Display^.Dpi < MinimumDpi) or (Display^.Dpi > MaximumDpi) then
-    Display^.Dpi := DisplayBaseDpi;
-  Display^.ScalePercent := (Display^.Dpi * 100 + DisplayBaseDpi * ScaleStepPercent div 2) div
-    (DisplayBaseDpi * ScaleStepPercent) * ScaleStepPercent;
-  if Display^.ScalePercent < 100 then
-    Display^.ScalePercent := 100;
-end;
-
-procedure ReadDpiOption(Display: PDisplay);
-var
-  Number: QWord;
-begin
-  Display^.BootWidth := Display^.Adapter.Width;
-  if (Display^.Number = 0) and GetKernelOptionNumber('dpi', Number) and (Number >= MinimumDpi) and
-     (Number <= MaximumDpi) then
-    Display^.OptionDpi := LongWord(Number);
-end;
-
-{ --- Modes ------------------------------------------------------------------ }
-
-procedure ListModes(Display: PDisplay);
-var
-  Limits: TDisplayModeLimits;
-begin
-  Limits.MaximumWidth := Display^.Adapter.MaximumWidth;
-  Limits.MaximumHeight := Display^.Adapter.MaximumHeight;
-  Limits.FramebufferBytes := Display^.Adapter.FramebufferBytes;
-  BeginModeList(Display^.Modes, Limits);
-  if Display^.Adapter.SetMode <> nil then
-  begin
-    if Display^.Adapter.HasEdid then
-      AddEdidModes(@Display^.Adapter.Edid[0], Display^.Modes);
-    AddCommonDisplayModes(Display^.Modes);
-  end;
-  AddCurrentDisplayMode(Display^.Modes, Display^.Adapter.Width, Display^.Adapter.Height);
-  SortDisplayModes(Display^.Modes);
-end;
-
-function SetMode(Display: PDisplay; Width, Height: LongWord): LongInt;
-var
-  Pitch: QWord;
-begin
-  if (Width = Display^.Adapter.Width) and (Height = Display^.Adapter.Height) then
-    Exit(ErrorNone);
-  if Display^.Adapter.SetMode = nil then
-    Exit(ErrorUnsupported);
-  if not DisplayModeIsListed(Display^.Modes, Width, Height) then
-    Exit(ErrorInvalidArgument);
-  if not Display^.Adapter.SetMode(@Display^.Adapter, Width, Height, Pitch) then
-    Exit(ErrorIo);
-  Display^.Adapter.Width := Width;
-  Display^.Adapter.Height := Height;
-  Display^.Adapter.Pitch := Pitch;
-  ChooseDpi(Display);
-  Result := ErrorNone;
-end;
-
-procedure GiveBackOpenedMode(Display: PDisplay);
-begin
-  if Display <> nil then
-    SetMode(Display, Display^.OpenedWidth, Display^.OpenedHeight);
-end;
 
 { The console takes the screen back (a program closed it, or a panic):
   it draws at the boot mode. }
 procedure RestoreConsoleMode;
 begin
-  if (RegisteredCount > 0) and Displays[0]^.IsOpen then
+  if (RegisteredDisplayCount > 0) and Displays[0]^.IsOpen then
     GiveBackOpenedMode(Displays[0]);
 end;
 
 { --- Flushing and the cursor ------------------------------------------------ }
+
+{ What a call needing the driver answers while there is none: nothing
+  to do while it is held (the cursor kept for the next driver), no
+  device once it is gone. }
+function DetachedAnswer(Display: PDisplay): LongInt;
+begin
+  if Display^.State = DisplayHeld then
+    Result := ErrorNone
+  else
+    Result := ErrorNoDevice;
+end;
 
 function UnpackWord(Value: QWord; Shift: LongWord): LongWord;
 begin
@@ -296,6 +203,7 @@ end;
 { The rectangle in the argument, cut to the mode. }
 function FlushRectangle(Display: PDisplay; Argument: QWord): LongInt;
 var
+  Flushed: Boolean;
   X: LongWord;
   Y: LongWord;
   Width: LongWord;
@@ -313,7 +221,13 @@ begin
     Width := Display^.Adapter.Width - X;
   if Height > Display^.Adapter.Height - Y then
     Height := Display^.Adapter.Height - Y;
-  if not Display^.Adapter.Flush(@Display^.Adapter, X, Y, Width, Height) then
+  { Without a driver there is nothing to show it on: held, the next
+    driver is shown the whole screen when it comes; failing, it fails. }
+  if not EnterDisplayDriver(Display) then
+    Exit(DetachedAnswer(Display));
+  Flushed := Display^.Adapter.Flush(@Display^.Adapter, X, Y, Width, Height);
+  LeaveDisplayDriver(Display);
+  if not Flushed then
     Exit(ErrorIo);
   Result := ErrorNone;
 end;
@@ -324,8 +238,14 @@ begin
 end;
 
 function TellCursor(Display: PDisplay; ImageChanged: Boolean): LongInt;
+var
+  Told: Boolean;
 begin
-  if not Display^.Adapter.UpdateCursor(@Display^.Adapter, Display^.Cursor, ImageChanged) then
+  if not EnterDisplayDriver(Display) then
+    Exit(DetachedAnswer(Display));
+  Told := Display^.Adapter.UpdateCursor(@Display^.Adapter, Display^.Cursor, ImageChanged);
+  LeaveDisplayDriver(Display);
+  if not Told then
     Exit(ErrorIo);
   Result := ErrorNone;
 end;
@@ -416,6 +336,10 @@ var
 begin
   Display := DisplayOfDevice(Device);
   HideCursor(Display);
+  { The mode the next driver sets is the one it had before it was opened. }
+  Display^.HeldWidth := Display^.OpenedWidth;
+  Display^.HeldHeight := Display^.OpenedHeight;
+  Display^.MappingLost := False;
   if Display^.Number = 0 then
   begin
     { Resuming sets the boot mode again (RestoreConsoleMode). }
@@ -467,7 +391,11 @@ begin
       Result := SetMode(Display, LongWord(Request.ControlArgument and $FFFFFFFF),
         LongWord(Request.ControlArgument shr 32));
     ControlDisplayGetCapabilities:
-      Request.Information := Display^.Adapter.Capabilities;
+      { How the opener learns its display's driver went (see above). }
+      if DisplayIsDetached(Display) or Display^.MappingLost then
+        Result := ErrorNoDevice
+      else
+        Request.Information := Display^.Adapter.Capabilities;
     ControlDisplayFlush:
       Result := FlushRectangle(Display, Request.ControlArgument);
     ControlDisplaySetCursorImage:
@@ -479,7 +407,9 @@ begin
     ControlDisplayGetCursorState:
       Request.Information := CursorState(Display);
     ControlDisplayGetGraphicsOutput:
-      if Display^.Adapter.GraphicsConnectorId = 0 then
+      if DisplayIsDetached(Display) then
+        Result := ErrorNoDevice
+      else if Display^.Adapter.GraphicsConnectorId = 0 then
         Result := ErrorUnsupported
       else
         Request.Information := PackPair(LongWord(Display^.Adapter.GraphicsMinor),
@@ -496,6 +426,9 @@ var
   Offset: QWord;
 begin
   Display := DisplayOfDevice(Device);
+  { Memory of a driver that went would be no one's (or the next one's). }
+  if DisplayIsDetached(Display) then
+    Exit(ErrorNoDevice);
   if Request.Offset >= DisplayCursorImageOffset then
   begin
     { The cursor's image page. }
@@ -513,6 +446,8 @@ begin
   Request.MapPhysical := Display^.Adapter.FramebufferPhysical + Request.Offset;
   { Video memory has its writes combined; ordinary memory is cached. }
   Request.MapWriteCombining := (Display^.Adapter.Capabilities and DisplayCapabilityMemoryFramebuffer) = 0;
+  if Request.Offset = 0 then
+    Display^.MappingLost := False;
   Result := ErrorNone;
 end;
 
@@ -530,19 +465,6 @@ begin
   DisplayDriver := CreateDriver('display', Dispatch);
 end;
 
-{ "display", then "display1", "display2"... }
-procedure MakeDeviceName(Number: LongInt; var Name: array of Char);
-var
-  Digits: TNumberText;
-  Used: PtrUInt;
-begin
-  CopyText(@Name[0], 'display', Length(Name));
-  if Number = 0 then
-    Exit;
-  Used := TextLength(@Name[0]);
-  CopyText(@Name[Used], FormatDecimal(Number, Digits), PtrUInt(Length(Name)) - Used);
-end;
-
 function DriverNameOf(const Adapter: TDisplayAdapter): PChar;
 begin
   Result := Adapter.DriverName;
@@ -555,7 +477,7 @@ var
   Display: PDisplay;
 begin
   ZeroMemory(@Description, SizeOf(Description));
-  Result := (Number >= 0) and (Number < RegisteredCount);
+  Result := (Number >= 0) and (Number < RegisteredDisplayCount);
   if not Result then
     Exit;
   Display := Displays[Number];
@@ -614,25 +536,41 @@ var
   Name: array[0..15] of Char;
 begin
   Result := False;
-  if (RegisteredCount = MaximumDisplays) or (Adapter.FramebufferPhysical = 0) or (Adapter.Width = 0) or
+  if (Adapter.FramebufferPhysical = 0) or (Adapter.Width = 0) or
      ((Adapter.FramebufferPhysical and PageOffsetMask) <> 0) then
+    Exit;
+  { A driver started again on the node of a held display: it takes that
+    one back. }
+  Display := DetachedDisplayOfCurrentOwner;
+  if Display <> nil then
+  begin
+    ReattachDisplay(Display, Adapter);
+    Exit(True);
+  end;
+  if RegisteredDisplayCount = MaximumDisplays then
     Exit;
   if DisplayDriver = nil then
     CreateDisplayDriver;
-  MakeDeviceName(RegisteredCount, Name);
+  DisplayDeviceName(RegisteredDisplayCount, Name);
   Device := CreateDevice(DisplayDriver, @Name[0], DeviceKindCharacter, OwnerOnly, SizeOf(TDisplay));
   if Device = nil then
     Exit;
+  { The device is the display layer's for good; the node's ledger has
+    the display while its driver drives it. }
+  LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Device), LedgerOwnerKernel);
   Device^.IsExclusive := True;
   Display := DisplayOfDevice(Device);
-  Display^.Number := RegisteredCount;
+  Display^.Number := RegisteredDisplayCount;
   Display^.Adapter := Adapter;
+  Display^.OwnerNode := CurrentLedgerOwner;
+  Display^.State := DisplayAttached;
   ReadDpiOption(Display);
   ChoosePhysicalSize(Display);
   ChooseDpi(Display);
   ListModes(Display);
-  Displays[RegisteredCount] := Display;
-  Inc(RegisteredCount);
+  LedgerTake(DeviceLedgerDisplay, PtrUInt(Display), 0, @Name[0]);
+  Displays[RegisteredDisplayCount] := Display;
+  Inc(RegisteredDisplayCount);
   if Display^.Number = 0 then
     SetConsoleModeRestorer(@RestoreConsoleMode);
   LogDisplay(Display, @Name[0]);
