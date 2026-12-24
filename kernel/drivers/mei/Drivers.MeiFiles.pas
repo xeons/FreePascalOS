@@ -87,9 +87,16 @@ function MeiFileWrite(Client: PMeiHostClient; Owner: Pointer; Data: PByte; Lengt
   error. }
 function MeiFileControl(Client: PMeiHostClient; Owner: Pointer; Code: LongWord; Data: Pointer;
   Length: LongWord): LongInt;
+{ mei_read after its wait: -ENODEV if the client is no longer
+  connected (even with a message there), else as MeiFileRead. }
+function MeiFileReadAgain(Client: PMeiHostClient; Owner: Pointer; Buffer: PByte; Length: LongWord;
+  var Offset: LongWord): LongInt;
 { mei_poll's EPOLLIN (or EPOLLERR): a message for Owner, or the client
   is not connected. }
 function MeiFileReadable(Client: PMeiHostClient; Owner: Pointer): Boolean;
+{ mei_poll's EPOLLOUT (or EPOLLERR): fewer than tx_queue_limit writes
+  queued, or the client is not connected. }
+function MeiFileWritable(Client: PMeiHostClient): Boolean;
 { mei_poll's read start: a read asked for when none is there. }
 procedure MeiFileArmRead(Client: PMeiHostClient; Owner: Pointer);
 
@@ -174,6 +181,16 @@ begin
   end;
   MeiDeleteCompletedRead(Request);
   Offset := 0;
+end;
+
+function MeiFileReadAgain(Client: PMeiHostClient; Owner: Pointer; Buffer: PByte; Length: LongWord;
+  var Offset: LongWord): LongInt;
+begin
+  if Client^.Device^.State <> MeiStateEnabled then
+    Exit(MeiErrorNoDevice);
+  if not MeiClientIsConnected(Client) then
+    Exit(MeiErrorNoDevice);
+  Result := MeiFileRead(Client, Owner, Buffer, Length, Offset);
 end;
 
 { mei_cl_vtag_by_fp. }
@@ -355,8 +372,17 @@ begin
           Exit(MeiErrorInvalid);
         Result := ConnectVtag(Client, Owner, Uuid, Vtag, PMeiClientAnswer(Data));
       end;
-    { Notifications are left out (see above). }
-    MeiIoctlNotifySet, MeiIoctlNotifyGet:
+    { Notifications are left out (see above). The request's value is
+      checked first, as mei_ioctl_client_notify_request does. }
+    MeiIoctlNotifySet:
+      begin
+        if (Data = nil) or (Length < 4) then
+          Exit(MeiErrorFault);
+        if PLongWord(Data)^ > 1 then
+          Exit(MeiErrorInvalid);
+        Result := MeiErrorNotSupported;
+      end;
+    MeiIoctlNotifyGet:
       Result := MeiErrorNotSupported;
   else
     Result := MeiErrorNoIoctl;
@@ -368,6 +394,13 @@ begin
   if (Client^.Device^.State <> MeiStateEnabled) or not MeiClientIsConnected(Client) then
     Exit(True);
   Result := MeiCompletedRead(Client, Owner) <> nil;
+end;
+
+function MeiFileWritable(Client: PMeiHostClient): Boolean;
+begin
+  if (Client^.Device^.State <> MeiStateEnabled) or not MeiClientIsConnected(Client) then
+    Exit(True);
+  Result := Client^.TransmitQueued < Client^.Device^.TransmitQueueLimit;
 end;
 
 procedure MeiFileArmRead(Client: PMeiHostClient; Owner: Pointer);

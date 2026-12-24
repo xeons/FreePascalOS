@@ -27,9 +27,12 @@
   poll cannot ask the driver: each open's ready event is set while a
   message waits for it, or while it is not connected (EPOLLERR), and a
   read is kept asked for after the connect and after each message
-  taken (mei_poll's mei_cl_read_start). Writes are always ready (Linux:
-  while fewer than tx_queue_limit are queued). O_NONBLOCK does not
-  reach device drivers here, so reads and writes wait.
+  taken (mei_poll's mei_cl_read_start); its writable event while fewer
+  than tx_queue_limit writes are queued (or it is not connected).
+  ControlSetNonBlocking (CallControlHandle) makes a read with no
+  message and a write with the queue full fail with ErrorWouldBlock
+  (O_NONBLOCK's -EAGAIN); the C library keeps O_NONBLOCK to itself for
+  device handles, so open and fcntl do not send it yet.
 
   The device stays when the card goes: its opens are taken off the
   card and answer ENODEV.
@@ -83,6 +86,9 @@ type
     Reads: TRequestQueue;
     Writes: TRequestQueue;
     Ready: TEvent;
+    Writable: TEvent;
+    { ControlSetNonBlocking: no waiting (O_NONBLOCK). }
+    NonBlocking: Boolean;
     { Taken off the card that went. }
     Detached: Boolean;
   end;
@@ -138,6 +144,10 @@ begin
     SignalEvent(Open^.Ready)
   else
     ResetEvent(Open^.Ready);
+  if Open^.Detached or MeiFileWritable(@Open^.Client) then
+    SignalEvent(Open^.Writable)
+  else
+    ResetEvent(Open^.Writable);
 end;
 
 procedure Finish(Request: PIoRequest; Status: LongInt);
@@ -172,7 +182,8 @@ begin
     Request := TakeQueuedRequest(Open^.Reads);
     if Request = nil then
       Break;
-    Status := MeiFileRead(@Open^.Client, Open, Request^.Buffer, LongWord(Request^.Length), Open^.Offset);
+    { mei_read after wait_event_interruptible. }
+    Status := MeiFileReadAgain(@Open^.Client, Open, Request^.Buffer, LongWord(Request^.Length), Open^.Offset);
     if Status = MeiErrorTryAgain then
     begin
       if not QueueRequestAtFront(Open^.Reads, Request^) then
@@ -233,6 +244,7 @@ begin
     InitializeRequestQueue(Open^.Reads);
     InitializeRequestQueue(Open^.Writes);
     InitializeEvent(Open^.Ready, EventKindNotification, False);
+    InitializeEvent(Open^.Writable, EventKindNotification, False);
     AcquireMutex(Record_^.Lock);
     Open^.Next := Record_^.Opens;
     Record_^.Opens := Open;
@@ -240,6 +252,7 @@ begin
     UpdateReady(Open);
     Request.OpenFile^.Context := Open;
     Request.OpenFile^.ReadyEvent := @Open^.Ready;
+    Request.OpenFile^.WritableEvent := @Open^.Writable;
   end;
   Leave(Record_, Mei);
   if Result <> 0 then
@@ -289,6 +302,7 @@ begin
   end;
   ForgetOpen(Open^.CharDevice, Open);
   Request.OpenFile^.ReadyEvent := nil;
+  Request.OpenFile^.WritableEvent := nil;
   Request.OpenFile^.Context := nil;
   FreeKernelMemory(Open);
   Result := ErrorNone;
@@ -314,7 +328,9 @@ begin
     Status := MeiFileRead(@Open^.Client, Open, Request.Buffer, LongWord(Request.Length), Open^.Offset)
   else
     Status := MeiFileWrite(@Open^.Client, Open, Request.Buffer, LongWord(Request.Length));
-  if Status = MeiErrorTryAgain then
+  if (Status = MeiErrorTryAgain) and Open^.NonBlocking then
+    Result := ErrorWouldBlock
+  else if Status = MeiErrorTryAgain then
   begin
     if Reading then
     begin
@@ -359,6 +375,12 @@ var
 begin
   Open := OpenOf(Request);
   Request.Information := 0;
+  { fcntl's O_NONBLOCK, whatever the card's state. }
+  if Request.ControlCode = ControlSetNonBlocking then
+  begin
+    Open^.NonBlocking := Request.ControlArgument <> 0;
+    Exit(ErrorNone);
+  end;
   if Open^.Detached then
     Exit(ErrorNoDevice);
   Mei := Enter(Open^.CharDevice);
@@ -492,6 +514,7 @@ begin
     FailQueue(Open^.Reads, ErrorNoDevice);
     FailQueue(Open^.Writes, ErrorNoDevice);
     SignalEvent(Open^.Ready);
+    SignalEvent(Open^.Writable);
     Open := Open^.Next;
   end;
   ReleaseMutex(Record_^.Lock);

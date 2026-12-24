@@ -254,6 +254,9 @@ type
       their own input (a graphics node's events); nil: the device's
       ReadyEvent. }
     ReadyEvent: Pointer;
+    { The same for writing (an open with a queue of its own, /dev/meiN);
+      nil: the device's WritableEvent. }
+    WritableEvent: Pointer;
     { The /dev directory itself: Device is nil and ReadDirectoryIndex is
       the next device to list. }
     IsDirectory: Boolean;

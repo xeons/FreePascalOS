@@ -245,12 +245,28 @@ the queues and unlinks. Waiting reads and writes are requests kept on
 the open and finished when the interrupt thread says the client
 changed; they can be cancelled.
 
+A read woken by the disconnect answers ENODEV even if a message is
+there, as `mei_read` after its wait. An open is writable while fewer
+than `tx_queue_limit` writes are queued (`mei_poll`'s EPOLLOUT): the
+open's own writable event (`TDeviceFile.WritableEvent`, which
+`Processes.HandleReadiness` and `Processes.WaitCalls` take before the
+device's). `ControlSetNonBlocking` (`CallControlHandle`, as on the
+event descriptors and serial ports) makes a read with no message
+waiting and a write with the queue full fail with ErrorWouldBlock
+(`O_NONBLOCK`'s -EAGAIN). `IOCTL_MEI_NOTIFY_SET` checks its value
+(EINVAL unless 0 or 1) before answering EOPNOTSUPP.
+
 Differences: poll cannot ask the driver, so a read is kept asked for
 (a flow control credit given) from the connect on and after each
 message taken, as Linux's `mei_poll` does when it is called; an open
-is ready to read while a message waits or while it is not connected
-(EPOLLERR); writes are always ready. `O_NONBLOCK` does not reach
-device drivers here, so reads wait. The vtag map holds the open's own
+is ready to read and write while it is not connected (Linux: EPOLLERR
+alone). `O_NONBLOCK` itself does not reach the driver yet: the C
+library keeps it in its descriptor table and sends
+`ControlSetNonBlocking` only for event descriptors (`set_status_flags`
+in `files.cpp`), and the open flags have no non-blocking bit, so
+until the C library sends it for device handles too, `open(O_NONBLOCK)`
+and `fcntl` leave /dev/meiN blocking. Notifications (`hbm_f_ev_supported`,
+which HBM 2.0 has) are not implemented. The vtag map holds the open's own
 file: Linux lets a second file with another vtag share a connected
 host client; here it connects on its own. No fsync (`mei_fsync`),
 fasync or sysfs.
@@ -288,7 +304,7 @@ or `link layer initialization failed.`
   once, the iTPM probe, Infineon's retries exhausted, Winbond's, STM's
   and Atmel's quirks (its 15 ms between polls), a TPM 1.2 tag, and the PCR allocation's -EFAULT
   after an unknown bank.
-- `make mei-test` (`tools/MeiTest`, 297 checks) plays an ME
+- `make mei-test` (`tools/MeiTest`, 308 checks) plays an ME
   (`MeiFirmware.inc`): the header and message encodings, H_CSR and
   ME_CSR_HA with the buffers' pointers (wrap, overflow, the write's
   padding, write-1-to-clear status, the quick handler), the start at

@@ -81,8 +81,14 @@ begin
   Move(Uuid, Data, 16);
   CheckNumber(MeiFileControl(@Host, @Owner, MeiIoctlConnectClient, @Data[0], 16), MeiErrorBusy,
     'connected already: -EBUSY');
+  FillChar(Data, 4, 0);
   CheckNumber(MeiFileControl(@Host, @Owner, MeiIoctlNotifySet, @Data[0], 4), MeiErrorNotSupported,
     'notifications: -EOPNOTSUPP');
+  Data[0] := 2;
+  CheckNumber(MeiFileControl(@Host, @Owner, MeiIoctlNotifySet, @Data[0], 4), MeiErrorInvalid,
+    'a notify request other than 0 or 1: -EINVAL first');
+  CheckNumber(MeiFileControl(@Host, @Owner, MeiIoctlNotifySet, @Data[0], 2), MeiErrorFault,
+    'a short notify request: -EFAULT');
   CheckNumber(MeiFileControl(@Host, @Owner, $C0044899, @Data[0], 4), MeiErrorNoIoctl, 'unknown: -ENOIOCTLCMD');
   CheckNumber(MeiFileRelease(@Host, @Owner), 0, 'release');
   Check(Host.State = MeiFileUninitialized, 'unlinked');
@@ -149,6 +155,7 @@ begin
   Check(not MeiFileReadable(@Host, @Owner), 'poll: not readable yet');
   CheckNumber(MeiFileWrite(@Host, @Owner, @Data[0], 0), 0, 'a write of 0 bytes');
   CheckNumber(MeiFileWrite(@Host, @Owner, @Data[0], 600), MeiErrorFileTooBig, 'over the mtu: -EFBIG');
+  Me.GrantCredits := True;
   Data[0] := 7; Data[1] := 8; Data[2] := 9;
   CheckNumber(MeiFileWrite(@Host, @Owner, @Data[0], 3), 3, 'write');
   Pump;
@@ -161,9 +168,33 @@ begin
   Check((Answer[0] = 9) and (Answer[1] = 7), 'the echo''s bytes');
   CheckNumber(Offset, 0, 'the offset back to 0');
   CheckNumber(MeiListCount(Host.ReadCompleted), 0, 'the message freed');
+  Check(MeiFileWritable(@Host), 'poll: writable');
   Device.TransmitQueueLimit := 0;
+  Check(not MeiFileWritable(@Host), 'poll: not writable with the queue full');
   CheckNumber(MeiFileWrite(@Host, @Owner, @Data[0], 3), MeiErrorTryAgain, 'the queue full: it waits');
   Device.TransmitQueueLimit := MeiTransmitQueueLimit;
+  { A read woken by the disconnect: -ENODEV, even with a message there.
+    The firmware grants a write credit back after each message. }
+  Data[0] := 5; Data[1] := 6;
+  MeiFileRead(@Host, @Owner, @Answer[0], 8, Offset);
+  MeiFileWrite(@Host, @Owner, @Data[0], 2);
+  Pump;
+  CheckNumber(MeiListCount(Host.ReadCompleted), 1, 'a message waits');
+  CheckNumber(MeiFileReadAgain(@Host, @Owner, @Answer[0], 8, Offset), 2, 'a read after waiting takes it');
+  MeiFileRead(@Host, @Owner, @Answer[0], 8, Offset);
+  MeiFileWrite(@Host, @Owner, @Data[0], 2);
+  Pump;
+  CheckNumber(MeiListCount(Host.ReadCompleted), 1, 'another waits');
+  MeiSetClientDisconnected(@Host);
+  CheckNumber(MeiFileReadAgain(@Host, @Owner, @Answer[0], 8, Offset), MeiErrorNoDevice,
+    'disconnected while waiting: -ENODEV');
+  Check(MeiFileWritable(@Host), 'poll: not connected is writable (EPOLLERR)');
+  MeiFileRelease(@Host, @Owner);
+  CheckNumber(LiveBlocks, 0, 'no request block left after a disconnect with a message');
+  MeiFileOpen(@Device, @Host, @Owner);
+  Move(Uuid, Data, 16);
+  CheckNumber(MeiFileControl(@Host, @Owner, MeiIoctlConnectClient, @Data[0], 16), 0, 'connect again');
+  Pump;
   MeiFileArmRead(@Host, @Owner);
   CheckNumber(Host.ReceiveCredits, 1, 'poll''s read start');
   MeiFileRelease(@Host, @Owner);

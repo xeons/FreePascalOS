@@ -113,7 +113,11 @@ begin
   if OpenFile^.IsDirectory then
     Exit(nil);
   if ((OpenFile^.OpenFlags and OpenRead) = 0) and ((OpenFile^.OpenFlags and OpenWrite) <> 0) then
-    Result := PEvent(OpenFile^.Device^.WritableEvent)
+  begin
+    Result := PEvent(OpenFile^.WritableEvent);
+    if Result = nil then
+      Result := PEvent(OpenFile^.Device^.WritableEvent);
+  end
   else if OpenFile^.ReadyEvent <> nil then
     Result := PEvent(OpenFile^.ReadyEvent)
   else

@@ -95,7 +95,11 @@ begin
       ForReading := PEvent(OpenFile^.Device^.ReadyEvent);
   end;
   if (OpenFile^.OpenFlags and OpenWrite) <> 0 then
-    ForWriting := PEvent(OpenFile^.Device^.WritableEvent);
+  begin
+    ForWriting := PEvent(OpenFile^.WritableEvent);
+    if ForWriting = nil then
+      ForWriting := PEvent(OpenFile^.Device^.WritableEvent);
+  end;
 end;
 
 function DeviceReadiness(OpenFile: PDeviceFile): LongWord;
