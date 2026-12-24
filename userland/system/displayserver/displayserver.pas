@@ -90,6 +90,7 @@ uses
   Windowing.Protocol,
   Windowing.ThemeSettings,
   Server.Screen,
+  Server.ScreenPresence,
   Server.Cursor,
   Server.Composer,
   Server.PointerPresenting,
@@ -220,13 +221,14 @@ begin
     NoteWaitBegins;
     Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(
       SettingsWaitTime, ResponsivenessWaitTime), TitleButtonFadeWaitTime), TouchpadWaitTime),
-      SurfaceReleaseWaitTime));
+      SoonerWaitTime(SurfaceReleaseWaitTime, ScreenPresenceWaitTime)));
     NoteWaitEnds;
     if (Ready >= 0) and (Ready < Count) then
       ServeReadyHandles(Slice(Handles, Count), LongInt(Ready), ClientsEnd, Count)
     else if Ready = -ErrorInterrupted then
       Break;
     StepTouchpadTimers;
+    FollowScreenPresence;
     DeliverSettingsChanges;
     CheckClientsResponding;
     TellShellAboutWindows;
