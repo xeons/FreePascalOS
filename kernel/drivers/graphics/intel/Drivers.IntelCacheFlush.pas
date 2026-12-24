@@ -86,6 +86,9 @@ begin
     Exit;
   Line := PtrUInt(Address) and not PtrUInt(CacheLineBytes - 1);
   Last := PtrUInt(Address) + Length - 1;
+  { drm_clflush_virt_range: CLFLUSH is ordered only by a full fence, so
+    the stores before it are fenced first, and the flushes after. }
+  FenceMemory;
   while Line <= Last do
   begin
     FlushLine(Pointer(Line));

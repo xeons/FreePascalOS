@@ -365,8 +365,8 @@ levels NONE/LLC/L3_LLC/WT map to PAT indices 0-3 (`LEGACY_CACHELEVEL`;
 Gen12 `TGL_CACHELEVEL` 3/0/0/2), PPGTT entries get PWT|PCD for NONE (the
 private PAT's entry 3, uncached), PCD for WT, the PAT bit (entry 4,
 snooped) otherwise (`gen8_pte_encode`), scratch pages uncached. Objects
-start at LLC (snooped) when the platform has an LLC or snoops, as
-`i915_gem_object_create_shmem`; SET_CACHING NONE/CACHED/DISPLAY and
+start at LLC with an LLC and at NONE (uncached) without one, as
+`i915_gem_object_create_shmem` (snooping is only by SET_CACHING); SET_CACHING NONE/CACHED/DISPLAY and
 GET_CACHING follow `i915_gem_set_caching_ioctl`. Each buffer carries its
 read and write domains, coherency and `cache_dirty`; SET_DOMAIN and
 SW_FINISH, the execbuffer's moves to the GPU (`eb_move_to_gpu`, then
@@ -375,7 +375,9 @@ read domains to GPU, a written object to RENDER) and the scanout pin
 `i915_gem_clflush_object` would, with the sfence/mfence and the GGTT
 write flush (a posting read of RING_TAIL 2030h). MMAP_OFFSET's GTT/WC/
 WB/UC kinds get their own fake offsets (WC and UC need PAT, FIXED is
-ENODEV for system memory); the dumb map is WC without an LLC. Gen12
+ENODEV for system memory after the handle's lookup); a GTT map of a
+snooped object without an LLC is refused (EFAULT, `vm_fault_gtt`'s
+SIGBUS); the dumb map is WC without an LLC. Gen12
 keeps its cached scanout and flip-time flushes.
 
 ### The GT

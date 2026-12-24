@@ -202,8 +202,16 @@ procedure PrepareIntelObjectForGpu(var State: TIntelCacheState; var Actions: TIn
 { _i915_vma_move_to_active's domains. }
 procedure MoveIntelObjectToGpu(var State: TIntelCacheState; Write: Boolean);
 { i915_gem_mmap_offset_ioctl's type: 0 or an Abi error (ENODEV without
-  the aperture or PAT, ENODEV for FIXED on system memory, EINVAL). }
+  the aperture or PAT, EINVAL). }
 function IntelMapTypeOf(Flags: QWord; HasAperture, PatEnabled: Boolean; out MapType: TIntelMapType): LongInt;
+{ __assign_mmap_offset for a system memory object, after the handle was
+  looked up: ENODEV for FIXED (only objects with their own mmap_offset,
+  discrete memory, take it). }
+function IntelMapOffsetAssignable(MapType: TIntelMapType): LongInt;
+{ vm_fault_gtt: snoopable pages are not coherent through the GTT, so
+  without an LLC only an uncached (NONE) object maps there; EFAULT
+  (SIGBUS in Linux) otherwise. }
+function IntelGttMapAllowed(const State: TIntelCacheState; const Platform: TIntelCachePlatform): LongInt;
 { i915_gem_object_mmap's page protection: WC and GTT write-combining, UC
   uncached, WB cached. }
 function IntelMapCachingOf(MapType: TIntelMapType): TIntelMapCaching;
@@ -541,16 +549,28 @@ begin
           Exit(ErrorNoDevice);
         MapType := IntelMapUncached;
       end;
-    { __assign_mmap_offset: FIXED is for objects with their own
-      mmap_offset (discrete memory); system memory objects refuse it. }
+    { Refused after the lookup (IntelMapOffsetAssignable). }
     I915MmapOffsetFixed:
-      begin
-        MapType := IntelMapFixed;
-        Result := ErrorNoDevice;
-      end;
+      MapType := IntelMapFixed;
   else
     Result := ErrorInvalidArgument;
   end;
+end;
+
+function IntelMapOffsetAssignable(MapType: TIntelMapType): LongInt;
+begin
+  if MapType = IntelMapFixed then
+    Result := ErrorNoDevice
+  else
+    Result := ErrorNone;
+end;
+
+function IntelGttMapAllowed(const State: TIntelCacheState; const Platform: TIntelCachePlatform): LongInt;
+begin
+  if IntelObjectHasCacheLevel(State, Platform, IntelCacheNone) or Platform.HasLlc then
+    Result := ErrorNone
+  else
+    Result := ErrorBadAddress;
 end;
 
 function IntelMapCachingOf(MapType: TIntelMapType): TIntelMapCaching;

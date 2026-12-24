@@ -239,11 +239,30 @@ begin
   Check(IntelMapCachingOf(MapType) = IntelMapCachingWriteBack, 'WB maps cached');
   IntelMapTypeOf(I915MmapOffsetUc, True, True, MapType);
   Check(IntelMapCachingOf(MapType) = IntelMapCachingUncached, 'UC maps uncached');
-  CheckNumber(IntelMapTypeOf(I915MmapOffsetFixed, True, True, MapType), ErrorNoDevice,
-    'FIXED is for discrete memory');
+  { i915_gem_mmap_offset_ioctl takes FIXED; __assign_mmap_offset refuses
+    it after the lookup (a bad handle is ENOENT first). }
+  CheckNumber(IntelMapTypeOf(I915MmapOffsetFixed, True, True, MapType), ErrorNone, 'FIXED is a known type');
+  CheckNumber(IntelMapOffsetAssignable(MapType), ErrorNoDevice, 'FIXED is for discrete memory');
+  IntelMapTypeOf(I915MmapOffsetWb, True, True, MapType);
+  CheckNumber(IntelMapOffsetAssignable(MapType), ErrorNone, 'WB is assigned on system memory');
   CheckNumber(IntelMapTypeOf(5, True, True, MapType), ErrorInvalidArgument, 'an unknown type');
   CheckNumber(IntelMapTypeOf(QWord(1) shl 32 or 1, True, True, MapType), ErrorInvalidArgument,
     'high flag bits are not ignored');
+end;
+
+{ vm_fault_gtt: !(has_cache_level(NONE) || HAS_LLC) is -EFAULT. }
+procedure TestGttMapSnoop;
+var
+  State: TIntelCacheState;
+  Actions: TIntelCacheActions;
+begin
+  InitializeIntelCacheState(State, Gen9, Actions);
+  CheckNumber(IntelGttMapAllowed(State, Gen9), ErrorNone, 'GTT map: an uncached object without an LLC');
+  SetIntelCacheLevel(State, Gen9, IntelCacheLlc);
+  CheckNumber(IntelGttMapAllowed(State, Gen9), ErrorBadAddress, 'GTT map: a snooped object without an LLC is EFAULT');
+  InitializeIntelCacheState(State, Gen12, Actions);
+  SetIntelCacheLevel(State, Gen12, IntelCacheLlc);
+  CheckNumber(IntelGttMapAllowed(State, Gen12), ErrorNone, 'GTT map: any level with an LLC');
 end;
 
 procedure RunCacheTests;
@@ -255,6 +274,7 @@ begin
   TestDomains;
   TestScanoutAndCaching;
   TestMapTypes;
+  TestGttMapSnoop;
 end;
 
 end.

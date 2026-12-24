@@ -228,6 +228,14 @@ begin
       it, which is not offered. }
     if (TIntelMapType(Kind - 1) = IntelMapGtt) and (Intel^.Tiling <> I915TilingNone) then
       Exit(ErrorInvalidArgument);
+    if TIntelMapType(Kind - 1) = IntelMapGtt then
+    begin
+      AcquireMutex(Intel^.Lock);
+      Result := IntelGttMapAllowed(Intel^.Cache, Gpu^.CachePlatform);
+      ReleaseMutex(Intel^.Lock);
+      if Result <> ErrorNone then
+        Exit;
+    end;
     Caching := IntelMapCachingOf(TIntelMapType(Kind - 1));
   end;
   WriteCombining := Caching = IntelMapCachingWriteCombining;
@@ -253,10 +261,14 @@ begin
   Buffer := LookupBufferHandle(File_, Request^.Handle);
   if Buffer = nil then
     Exit(ErrorNotFound);
-  Request^.Offset := BufferMapOffsetOfKind(Buffer, LongWord(Ord(MapType)) + 1);
+  Result := IntelMapOffsetAssignable(MapType);
+  if Result = ErrorNone then
+  begin
+    Request^.Offset := BufferMapOffsetOfKind(Buffer, LongWord(Ord(MapType)) + 1);
+    if Request^.Offset = 0 then
+      Result := ErrorOutOfMemory;
+  end;
   DereferenceBufferObject(Buffer);
-  if Request^.Offset = 0 then
-    Exit(ErrorOutOfMemory);
 end;
 
 { The buffer of a handle and its Intel record (Buffer referenced; nil
