@@ -417,6 +417,21 @@ changed (and once at start). It needs the GPIO controller's driver: on the
 Acer that is `INT3452` (Apollo Lake), which has none yet, so it logs "the
 tablet_mode GPIO could not be connected" there.
 
+**ACPI fans** (`Drivers.AcpiFan`, `Firmware.AcpiFanStates`; Linux's
+fan_core.c, fan_attr.c, fan_hwmon.c): `PNP0C0B` and Intel's `INT3404`,
+`INTC1044`, ... A fan with `_FST`, `_FIF`, `_FPS` and `_FSL` is an ACPI 4.0
+fan: `_FIF` (fine grain control, step size 1-9) and `_FPS` (states sorted
+by speed) must parse, and a speed in percent is the lowest state at or
+above it given to `_FSL` (`Firmware.AcpiFans.SetAcpiFanPercent`, which the
+thermal zones' `_ALx` use too: their "on" is the highest state, "off" the
+lowest). Any other fan is on or off by its power resources (D0, D3cold). A
+fan with `_FST` has the hardware monitor `acpi_fan` (fan1 rpm, power1 for
+states that give power), Notify 80h re-reading `_FST`, the Microsoft fan
+extensions' trip points when its `_DSM` has functions 1 and 2, and the
+properties `fan.speed-rpm`, `fan.stateN` (Linux's
+`control:trip:speed:noise:power`). Its cooling device is `Fan` (or the
+node's name), unless a zone's `_ALx` registered it already.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags

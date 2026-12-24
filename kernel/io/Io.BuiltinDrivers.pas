@@ -74,6 +74,7 @@ uses
   Drivers.AcerWireless,
   Drivers.IntelVirtualButtons,
   Drivers.SocButtons,
+  Drivers.AcpiFan,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -150,6 +151,7 @@ begin
   RegisterAcerWirelessDriver;
   RegisterIntelVirtualButtonsDriver;
   RegisterSocButtonsDriver;
+  RegisterAcpiFanDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;

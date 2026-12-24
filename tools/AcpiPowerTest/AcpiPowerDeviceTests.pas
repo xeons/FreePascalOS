@@ -57,6 +57,7 @@ uses
   Firmware.AcpiDeviceWalk,
   Firmware.AcpiThermal,
   Firmware.AcpiFans,
+  Firmware.AcpiFanStates,
   Firmware.AcpiWakeDevices,
   Firmware.AcpiEmbeddedController,
   Firmware.AcpiProcessorControl,
@@ -278,6 +279,62 @@ end;
 
 { --- Active cooling ----------------------------------------------------------------------- }
 
+{ Firmware.AcpiFanStates over FAN0's objects and made-up ones. }
+procedure CheckFanStates(Fan: PAmlNode);
+var
+  Value: TAmlValue;
+  Information: TAcpiFanInformation;
+  States: TAcpiFanStates;
+  Status: TAcpiFanStatus;
+  State: LongWord;
+  Control: QWord;
+begin
+  Check(EvaluatePath(Fan, '_FIF', nil, 0, Value) and ParseFanInformation(Value, Information), '_FIF read');
+  ReleaseValue(Value);
+  Check(not Information.FineGrain, '_FIF: no fine grain control');
+  CheckNumber(Information.StepSize, 1, '_FIF: step size 0 taken as 1');
+  Check(EvaluatePath(Fan, '_FPS', nil, 0, Value) and ParseFanStates(Value, States), '_FPS read');
+  ReleaseValue(Value);
+  CheckNumber(States.Count, 3, '_FPS: three states');
+  CheckNumber(States.States[0].Speed, 0, '_FPS sorted: the stopped state first');
+  CheckNumber(States.States[1].Control, 50, '_FPS sorted: control 50 second');
+  CheckNumber(States.States[2].Speed, 5000, '_FPS sorted: 5000 rpm last');
+  Check(not FanValueIsGiven(States.States[0].Power), 'FFFFFFFFh power is not given');
+  CheckNumber(FanMaximumState(Information, States), 2, 'the maximum state of three _FPS states');
+  ControllerMemory[$20] := 50;
+  ControllerMemory[$21] := $C4;
+  ControllerMemory[$22] := $09;
+  Check(EvaluatePath(Fan, '_FST', nil, 0, Value) and ParseFanStatus(Value, Status), '_FST read');
+  ReleaseValue(Value);
+  CheckNumber(Status.Control, 50, '_FST control');
+  CheckNumber(Status.Speed, 2500, '_FST speed');
+  Check(FanStateOfControl(Information, States, Status.Control, State) and (State = 1), '_FST is state 1');
+  Check(not FanStateOfControl(Information, States, 77, State), 'control 77 is no state');
+  Check(FanStateControl(Information, States, 2, Control) and (Control = 100), 'state 2 is _FSL 100');
+  Check(not FanStateControl(Information, States, 3, Control), 'no state 3');
+  { Fine grain control with step 3: 33 states, the last made up to 100. }
+  Information.FineGrain := True;
+  Information.StepSize := 3;
+  CheckNumber(FanMaximumState(Information, States), 33, 'fine grain: 100 / 3 states');
+  Check(FanStateControl(Information, States, 33, Control) and (Control = 100), 'fine grain: the last step 100');
+  Check(FanStateControl(Information, States, 10, Control) and (Control = 30), 'fine grain: state 10 is 30');
+  Check(FanStateOfControl(Information, States, 31, State) and (State = 10), 'fine grain: control 31 is state 10');
+  CheckNumber(FanStateForPercent(33, 50), 17, '50 % of 33 states');
+  CheckNumber(FanStateForPercent(2, 100), 2, '100 % is the last state');
+  Value := MakePackage(4);
+  Value.Package^.Elements[0] := MakeInteger(0);
+  Value.Package^.Elements[1] := MakeInteger(1);
+  Value.Package^.Elements[2] := MakeInteger(12);
+  Value.Package^.Elements[3] := MakeInteger(0);
+  Check(ParseFanInformation(Value, Information) and (Information.StepSize = 9), 'step size 12 taken as 9');
+  ReleaseValue(Value);
+  Value := MakePackage(2);
+  Value.Package^.Elements[0] := MakeInteger(0);
+  Value.Package^.Elements[1] := MakeInteger(1);
+  Check(not ParseFanStatus(Value, Status), 'a _FST of two elements is refused');
+  ReleaseValue(Value);
+end;
+
 procedure CheckActiveCooling;
 var
   Zones: array[0..7] of TAcpiThermalZone;
@@ -305,6 +362,11 @@ begin
   CheckNumber(ControllerMemory[$20], 100, 'FAN0 at full speed through _FSL');
   Check(SetAcpiCoolingDevice(Zones[Zone].ActiveDevices[0, 0], False), 'FAN0 off');
   CheckNumber(ControllerMemory[$20], 0, 'FAN0 stopped');
+  Check(IsAcpi4Fan(Zones[Zone].ActiveDevices[0, 0]), 'FAN0 is an ACPI 4.0 fan');
+  Check(SetAcpiFanPercent(Zones[Zone].ActiveDevices[0, 0], 40), 'FAN0 at 40 %');
+  CheckNumber(ControllerMemory[$20], 50, 'FAN0 at the state above 40 % (control 50)');
+  Check(SetAcpiFanPercent(Zones[Zone].ActiveDevices[0, 0], 0), 'FAN0 at 0 %');
+  CheckFanStates(Zones[Zone].ActiveDevices[0, 0]);
   Check(SetAcpiCoolingDevice(Zones[Zone].ActiveDevices[1, 0], True), 'FAN1 on');
   CheckNumber(NamedInteger('\_SB_.PRF1.STAT'), 1, 'FAN1''s power resource on');
   Check(ReadAcpiCoolingSpeed(Zones[Zone].ActiveDevices[1, 0], Percent) and (Percent = 100), 'FAN1 runs');

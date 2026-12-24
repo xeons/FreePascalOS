@@ -35,7 +35,8 @@
 #   \_SB_.EC0_  an embedded controller (ports 62h and 66h, GPE 17h): _REG
 #               (ECAV), a region with TMP0 at 10h, FANS at 20h, FSPD (16
 #               bits) at 21h, and a query method _Q42 (QHIT);
-#   \_SB_.FAN0  a fan with _FSL (writes FANS in the controller);
+#   \_SB_.FAN0  an ACPI 4.0 fan: _FIF, _FPS of three states (given out of
+#               order), _FST from the controller, _FSL writing FANS;
 #   \_SB_.FAN1  a fan switched by its power resource PRF1 (_PR0);
 #   \_TZ_.TZ02  a zone reading TMP0 from the controller, _AC0 60 C (FAN0)
 #               and _AC1 45 C (FAN1);
@@ -327,6 +328,17 @@ controller = scope(
     device(
         "FAN0",
         name("_HID", eisa_id("PNP0C0B")),
+        method_returning("_FIF", package(integer(0), integer(0), integer(0), integer(0))),
+        method_returning("_FPS", package(
+            integer(0),
+            package(integer(100), integer(0xFFFFFFFF), integer(5000), integer(500), integer(3000)),
+            package(integer(0), integer(0xFFFFFFFF), integer(0), integer(0), integer(0xFFFFFFFF)),
+            package(integer(50), integer(0xFFFFFFFF), integer(2500), integer(300), integer(1200)))),
+        name("TFST", package(integer(0), integer(0), integer(0))),
+        method("_FST", 0,
+               store(path_string("\\_SB_.EC0_.FANS"), b"\x88" + name_segment("TFST") + integer(1) + b"\x00"),
+               store(path_string("\\_SB_.EC0_.FSPD"), b"\x88" + name_segment("TFST") + integer(2) + b"\x00"),
+               return_value(name_segment("TFST"))),
         method("_FSL", 1, store(argument(0), path_string("\\_SB_.EC0_.FANS"))),
     ),
     device(
