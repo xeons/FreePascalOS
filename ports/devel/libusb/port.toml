@@ -1,0 +1,56 @@
+[port]
+name = "libusb"
+version = "1.0.29"
+revision = 0
+summary = "C library for USB device access from programs"
+description = """
+libusb lets a program talk to a USB device itself: list the devices and
+their descriptors, claim an interface, and move data by control, bulk
+and interrupt transfers, synchronously or asynchronously, with hotplug
+callbacks. This port installs the static and shared libraries, the
+header and the pkg-config file, and libusbtest, which lists devices,
+sends control transfers, asks an MTP device for its information by bulk
+transfers and watches for a device coming and going.
+"""
+homepage = "https://libusb.info"
+license = "LGPL-2.1-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["devel"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+The back end (files/freepascalos_usb.c) goes through /dev/usb
+(docs/architecture/driver-framework-user-mode-u3.md, "Raw access"):
+devices and descriptors come from its list; each interface is opened as
+a USB interface grant with its own bus ring, the one user-mode driver
+hosts use, so the kernel checks every transfer as it checks a driver's.
+libusb_open opens the first interface no driver has, for control
+transfers; a program that is not root is authorized by the driver
+service's rules in /etc/drivers/usb-access. Interfaces a driver has are
+busy: drivers are never detached for a program. Transfers longer than
+4 KiB go as pieces of one pool slot each. Hotplug: the device list is
+read every half second. Not supported: isochronous transfers, bulk
+streams, choosing a configuration, resetting a device.
+"""
+
+[[sources]]
+url = "https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.tar.bz2"
+sha256 = "5977fc950f8d1395ccea9bd48c06b3f808fd3c2c961b44b0c2e6e29fc3a70a85"
+size = 645381
+extract_dir = "libusb-1.0.29"
+
+[dependencies]
+host = ["make"]
+provides = ["libusb-1.0"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["make -j${JOBS} -f ${FILES}/Makefile.freepascalos SOURCE=${SOURCE} FILES=${FILES} PREFIX=${PREFIX}"]
+install = ["make -f ${FILES}/Makefile.freepascalos SOURCE=${SOURCE} FILES=${FILES} PREFIX=${PREFIX} DESTDIR=${STAGE} install"]
+
+[test]
+system = ["libusbtest list"]

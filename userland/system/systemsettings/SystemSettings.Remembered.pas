@@ -27,6 +27,9 @@
     Sound/N/Volume        output N's volume, 0-100
     Sound/N/Muted         whether output N is muted
     Sound/DefaultOutput   the default output's number
+    Sound/Equalizer/IDENTITY/ROUTE/Text, .../Preset
+                          an output's equalizer on a route, by what the
+                          output is (SystemSettings.Equalizers)
     Appearance/Theme      the theme's key (contour, contour-dark, sunrise, classic)
     Appearance/Accent     the accent: a preset's name (blue) or #rrggbb
     Power/Profile         the power profile: performance, balanced or
@@ -88,6 +91,7 @@ uses
   Audio.Outputs,
   SystemSettings.Platform,
   SystemSettings.Clock,
+  SystemSettings.Equalizers,
   SystemSettings.Report;
 
 const
@@ -226,6 +230,7 @@ begin
     here on. }
   ApplyHardwareClock(Store);
   ApplyOutputs(Store);
+  ApplyEqualizers;
   ApplyPowerProfile(Store);
   ApplyPerformanceLimits(Store);
   ApplyWritePolicies(Store);

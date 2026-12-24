@@ -13,7 +13,8 @@ where building it changed the design.
 | U0 | built | [U0 as built](driver-framework-user-mode-u0.md) |
 | U1 | built | [U1 as built](driver-framework-user-mode-u1.md) |
 | **U2** | built: host tests and QEMU tests pass; streams through rings run on QEMU's xHCI (isochronous OUT, usb-audio); the camera streams from the relay's virtual UVC camera at the full rate in both modes, also while crashing every 2 s; real webcams untested | `kernel/relay` (`Relay.UsbStreams`, `Relay.CameraClass`, `Relay.VirtualCamera`, `Relay.VirtualCameraModel`, changes in `Relay.UsbDevices`, `Relay.BusRing`, `Relay.UsbPolicy`, `Relay.Grants`), `kernel/drivers/usb` (`Drivers.UvcModes`, `Drivers.UsbFunctionInterfaces`, `Drivers.UsbVideo*` as usb-video), `kernel/io/Io.Cameras.pas`, `Io.CameraBuffers.pas`, `userland/lib/driver` (`Driver.UsbBus`, `Driver.GrantUsbBus`, `Driver.UsbReplay`), `userland/lib/drivers/{usb-video,usbisotest}` |
-| U3 to U6 | not started | |
+| U3 | built but raw access: [U3 as built](driver-framework-user-mode-u3.md) | |
+| U4 to U6 | not started | |
 
 ## What exists
 
@@ -37,7 +38,11 @@ where building it changed the design.
   (`Drivers.UsbFunctionInterfaces`, pure: the interface association
   descriptor that holds it, else the UVC or UAC header's
   `baInterfaceNr` list), and the device manager binds nothing else to
-  them. The grant's description says which
+  them. A claimed interface's node is started with the claiming
+  driver's name but has no relay and no driver choice of its own
+  (`UsbInterfaceNodeIsClaimed`): the rematch after the index
+  (`Relay.Rematching`) skips it, since it goes and comes with its
+  owner. The grant's description says which
   (`TAbiGrantUsbDescription.Claimed`) and how long the configuration
   descriptor is. The policy (`CheckUsbControlOfFunction`) lets the
   driver send class and vendor requests and the reading standard
@@ -332,6 +337,19 @@ host of its own):
   When that fails the program sees `ErrorIo` on its wait and starts
   again; the design's "generation" event for camera clients is not
   needed for this.
+- **A claimed interface is never looked at on its own.** The rematch
+  took a function's streaming interface for a node bound in the other
+  mode (a dual-mode driver in user mode, no relay of its own) and
+  restarted it alone; nothing matches a streaming interface, so it was
+  left without a driver, and the code after the restart read its
+  driver through nil (a panic on the Framework 16, its camera module
+  0BDA:5634 bound at boot before the index). QEMU missed it because
+  the virtual camera is a relay without a USB node. Now the rematch
+  skips claimed interfaces, and `usbisotest` has a built-in half
+  (`Drivers.UsbIsoTestBinding`, driver.test=usb) that binds QEMU's USB
+  audio device at boot to a relay waiting for the package, the
+  function's streaming interface claimed: `make usb-camera-test` walks
+  the laptop's path through the rematch.
 - **The configuration descriptor comes from the grant, whole.** A
   `GET_DESCRIPTOR` through a ring slot moves at most 4 KiB, which many
   webcams pass (dozens of MJPEG and H.264 frame descriptors); the bus

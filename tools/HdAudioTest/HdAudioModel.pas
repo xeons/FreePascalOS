@@ -70,9 +70,9 @@ type
     VendorId: LongWord;
     Subsystem: LongWord;
     Widgets: array[0..LastWidget] of TModelWidget;
-    { Node 20h's and node 57h's coefficients. }
-    Coefficients: array[0..1, 0..255] of Word;
-    CoefficientIndex: array[0..1] of LongWord;
+    { Node 20h's, node 57h's and node 58h's coefficients. }
+    Coefficients: array[0..2, 0..255] of Word;
+    CoefficientIndex: array[0..2] of LongWord;
     GpioData: LongWord;
     Commands: Integer;
     Log: array[0..MaximumLoggedVerbs - 1] of TLoggedVerb;
@@ -180,12 +180,17 @@ begin
   Inc(Model.LogCount);
 end;
 
+const
+  { The four-bit verb that reads the coefficient index back. }
+  ModelVerbGetCoefficientIndex = $D;
+
 { Which coefficient bank a node's are (-1: none). }
 function BankOf(Node: LongWord): Integer;
 begin
   case Node of
     RealtekVendorNode: Result := 0;
     $57: Result := 1;
+    $58: Result := 2;
   else
     Result := -1;
   end;
@@ -205,13 +210,13 @@ begin
   Result := True;
   Node := (Command shr 20) and $FF;
   Short := (Command shr 16) and $F;
-  { Four-bit verbs: 2 (format), 3 (amplifier), 4, 5, C (coefficients). }
+  { Four-bit verbs: 2 (format), 3 (amplifier), 4, 5, C, D (coefficients). }
   if Short in [VerbSetFormat, VerbSetAmplifier, VerbSetProcessingCoefficient, VerbSetCoefficientIndex,
-     VerbGetProcessingCoefficient] then
+     VerbGetProcessingCoefficient, ModelVerbGetCoefficientIndex] then
   begin
     Payload := Command and $FFFF;
     Bank := BankOf(Node);
-    if Short <> VerbGetProcessingCoefficient then
+    if not (Short in [VerbGetProcessingCoefficient, ModelVerbGetCoefficientIndex]) then
       LogVerb(Node, Short, Payload);
     case Short of
       VerbSetFormat: if Node <= LastWidget then Model.Widgets[Node].Format := Payload;
@@ -219,6 +224,8 @@ begin
       VerbSetCoefficientIndex: if Bank >= 0 then Model.CoefficientIndex[Bank] := Payload and $FF;
       VerbGetProcessingCoefficient: if Bank >= 0 then
         Response := Model.Coefficients[Bank, Model.CoefficientIndex[Bank]];
+      ModelVerbGetCoefficientIndex: if Bank >= 0 then
+        Response := Model.CoefficientIndex[Bank];
       VerbSetProcessingCoefficient: if Bank >= 0 then
         Model.Coefficients[Bank, Model.CoefficientIndex[Bank]] := Word(Payload);
     end;
@@ -255,12 +262,13 @@ end;
 function LoggedCoefficientWrites: string;
 var
   Index: Integer;
-  CoefficientIndex: array[0..1] of LongWord;
+  CoefficientIndex: array[0..2] of LongWord;
   Bank: Integer;
 begin
   Result := '';
   CoefficientIndex[0] := 0;
   CoefficientIndex[1] := 0;
+  CoefficientIndex[2] := 0;
   for Index := 0 to Model.LogCount - 1 do
   begin
     Bank := BankOf(Model.Log[Index].Node);

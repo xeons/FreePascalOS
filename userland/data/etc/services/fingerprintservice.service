@@ -1,0 +1,10 @@
+# The fingerprint service: readers registered by their drivers
+# (goodix-fingerprint), enrolment and verification for the fingerprint
+# command and login, who enrolled which template in /etc/fingerprints.
+description   = Fingerprint readers
+program       = /bin/fingerprintservice
+modes         = text graphical
+restart       = always
+restart-limit = 5
+restart-delay = 1
+stop-timeout  = 5

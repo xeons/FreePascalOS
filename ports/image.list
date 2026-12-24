@@ -15,6 +15,9 @@ binutils
 # OpenGL and OpenGL ES (Mesa, software rendering) with their tests and
 # demonstrations. Skipped without the C toolchain.
 gldemos
+# libusb over /dev/usb, with libusbtest (usb-u3-driver-test's raw
+# section). Skipped without the C toolchain.
+libusb
 # libdrm's check on the graphics devices (docs/Graphics.md; libdrm, the
 # library Mesa's drivers use, is linked into it). Skipped without the C
 # toolchain.

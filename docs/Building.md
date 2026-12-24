@@ -297,7 +297,7 @@ for a 4 GB stick. It boots on UEFI PCs from about 2012 on.
    `boot-latest.log` is the newest), flushed every second, so a boot
    that hangs leaves its log for the next. The hardware report (the menu
    choice, or `su -c hwreport`) goes into
-   `FreePascalOS/reports/report-DATE-TIME/` on the FAT partition: PCI
+   `FreePascalOS/reports/report-DATE-TIME-MACHINE/` on the FAT partition: PCI
    devices, ACPI tables, video BIOS, EDID, memory map, processor, display
    path and the kernel log.
 

@@ -89,6 +89,8 @@ const
   TestClassRequestDeadline = 4000;
   { The light and gamepad classes' (a light set, a rumble written). }
   DeviceClassRequestDeadline = 2000;
+  { A serial port's transmit write (a piece the other end may hold back). }
+  SerialTransmitDeadline = 15000;
   { How long a removal waits for the driver's answer to SurpriseRemoved. }
   SurpriseRemovedDeadline = 1000;
   RecoveryWindowMilliseconds = 600000;
@@ -183,6 +185,15 @@ type
     { The controller's DMA attributes (the stream pool's pages are mapped
       with them); nil for a device that does no DMA (a virtual one). }
     Dma: function(Context: Pointer): PDmaAttributes;
+    { 1.3 (nil in a backend without them: bulk IN reads are carried out
+      one at a time). Starts reading the bulk IN endpoint over and over,
+      as StartReports does; HoldReports, called by Handler inside it,
+      stops it after that transfer, ReleaseReports (never inside it)
+      starts it again. }
+    StartBulkReads: function(Context: Pointer; Endpoint: Byte; Handler: TRelayReportHandler;
+      HandlerContext: Pointer): LongInt;
+    HoldReports: procedure(Context: Pointer; Endpoint: Byte);
+    ReleaseReports: procedure(Context: Pointer; Endpoint: Byte);
   end;
   PRelayUsbBackend = ^TRelayUsbBackend;
 
@@ -245,7 +256,10 @@ type
     { No driver of its name registered by the driver service yet. }
     PhaseWaitingForDriver,
     { The device went away: the worker took the instance down and ended. }
-    PhaseRemoved
+    PhaseRemoved,
+    { A program's raw access (/dev/usb, Relay.UsbRaw): no driver host;
+      the program holds the grant, and the relay goes when it lets go. }
+    PhaseProgram
   );
 
   TOutstandingRequest = record
@@ -387,6 +401,10 @@ type
     FailureTimes: array[0..RecoveryLimit - 1] of QWord;
     RestartAt: QWord;
     HostProcessId: QWord;
+    { PhaseProgram: the program that holds the grant, and whether the
+      relay went because it let go (closed the grant or ended). }
+    ProgramProcessId: QWord;
+    ProgramClosed: Boolean;
     { Set by the driver service's thread. }
     HostReported: Boolean;
     HostReportStatus: LongInt;

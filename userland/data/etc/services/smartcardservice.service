@@ -1,0 +1,10 @@
+# The smart card service: CCID readers registered by usb-ccid, shared
+# among programs (connect, transmit, disconnect, wait for a card) for
+# the smartcard command and the programs of Smartcard.Client.
+description   = Smart card readers
+program       = /bin/smartcardservice
+modes         = text graphical
+restart       = always
+restart-limit = 5
+restart-delay = 1
+stop-timeout  = 5

@@ -205,6 +205,13 @@ const
     outright (ErrorNotPermitted); one that did not go through is
     ErrorIo. The Device Manager's actions. Administrators only. }
   SystemRequestDeviceAction = 34;
+  { Output: the output's number; PlatformValue: the route (AudioRoute*);
+    Text: the equalizer in Audio.EqualizerDesign's text form ("on -3
+    limit hp:100:0:0.71 ..."); FullName: the preset's name ("" for one
+    made by hand). Given to the kernel and remembered for the output's
+    hardware and route (Sound/Equalizer/IDENTITY/ROUTE). Anyone, as the
+    volume. }
+  SystemRequestSetEqualizer = 35;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;

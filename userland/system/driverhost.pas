@@ -73,11 +73,13 @@ var
   Driver: TDriver;
   Host: TDriverHost;
   Path: string;
+  ServiceChannel: Int64 = -1;
 
 begin
-  if (ParamCount <> 2) or not TryStrToInt64(ParamStr(1), Channel) or (Channel < 0) then
+  if (ParamCount < 2) or (ParamCount > 3) or not TryStrToInt64(ParamStr(1), Channel) or (Channel < 0) or
+     ((ParamCount = 3) and (not TryStrToInt64(ParamStr(3), ServiceChannel) or (ServiceChannel < 0))) then
   begin
-    WriteLn(StdErr, 'usage: driverhost <channel handle> <driver library>');
+    WriteLn(StdErr, 'usage: driverhost <channel handle> <driver library> [<service channel handle>]');
     Halt(2);
   end;
   LibraryName := ParamStr(2);
@@ -110,6 +112,7 @@ begin
     Halt(1);
   end;
   Driver := CreateDriver();
+  Driver.ServiceChannel := ServiceChannel;
   if RestrictThisProcess(RestrictAllFiles) <> ErrorNone then
   begin
     WriteLn(StdErr, 'driverhost: could not give up files');

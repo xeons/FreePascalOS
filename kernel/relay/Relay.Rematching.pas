@@ -34,10 +34,14 @@
       vendor and product over the HID driver's class) is rebound by
       phase 3's rebind (Io.DeviceStopping): only that interface's
       driver stops, the device stays configured;
-    - a started node bound by a dual-mode driver in the other mode than
-      the one the index settled on (the built-in default at boot, the
+    - a started node (a USB interface or a function sub-node) bound by
+      a dual-mode driver in the other mode than the one the index
+      settled on (the built-in default at boot, the
       manifest or /etc/drivers/modes after it) is restarted: its
       driver's probe binds it again in the mode chosen.
+
+  An interface claimed along with another (a function's streaming
+  interface) is never looked at on its own: it goes with its owner.
 
   Every USB interface driver can stop (the USB group of phase 3). A
   USB interface whose driver still could not (a late driver that set
@@ -74,6 +78,7 @@ uses
   Io.DeviceStopping,
   Drivers.Xhci,
   Drivers.UsbBus,
+  Drivers.UsbInterfaces,
   Relay.Index,
   Relay.UsbDevices,
   Debug.Output;
@@ -97,13 +102,20 @@ begin
 end;
 
 { Node is bound by a dual-mode driver in the mode the index no longer
-  has for it. }
+  has for it: a USB interface, or a function sub-node a transport made
+  (a HID sensor hub's collections, i2c-hid's: hid-sensor-hub, bound when
+  i2c-hid started, before the index). A claimed interface
+  (UsbInterfaceNodeIsClaimed) has no relay of its own even in user
+  mode: it is never asked about. }
 function BoundInOtherMode(Node: PDeviceNode): Boolean;
 var
   Indexed: PIndexedDriver;
 begin
   Result := False;
-  if (Node^.State <> DeviceStateStarted) or (Node^.Driver = nil) or (Node^.Bus <> DeviceBusUsb) then
+  if (Node^.State <> DeviceStateStarted) or (Node^.Driver = nil) or
+     not (Node^.Bus in [DeviceBusUsb, DeviceBusSubFunction]) then
+    Exit;
+  if (Node^.Bus = DeviceBusUsb) and UsbInterfaceNodeIsClaimed(Node) then
     Exit;
   Indexed := FindIndexedDriver(Node^.Driver^.Name);
   if (Indexed = nil) or ((Indexed^.Flags and DriverIndexDualMode) = 0) then
@@ -152,6 +164,12 @@ var
   Bound: PDriverDescription;
   BoundName: PChar;
 begin
+  { A claimed interface goes with the interface whose driver claimed
+    it (that one is looked at, and a restart or rebind of it lets go of
+    this one and claims it again): on its own it would be restarted
+    without the function it belongs to, and left without a driver. }
+  if (Node^.Bus = DeviceBusUsb) and UsbInterfaceNodeIsClaimed(Node) then
+    Exit;
   Better := NewDriverOutranking(Node);
   if Better <> nil then
   begin

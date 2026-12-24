@@ -138,7 +138,15 @@ whose plug type (CTIA or OMTP) is found by the coefficients'
 measurement, the coefficient tables of `alc_headset_mode_*` written to
 nodes 20h and 57h, the headphone pin muted around each switch. The jack
 thread drives all three in Linux's order (input, headset mode,
-automute). Each stream is a
+automute). Before its paths, a Realtek codec gets Linux's start-up
+(`Drivers.HdAudio.RealtekInit`, at start and after a resume):
+`alc_fill_eapd_coef`'s coefficient that hands the EAPD amplifier
+lines to the verb (ALC295: 67h's top nibble 3, 36h bit 13 and 10h
+bit 9 cleared), the ALC225 family's headphone depop calibration
+(`alc285_hp_init`, coefficients 58h, up to a second) with a plugged
+headphone powered up low then high (`alc225_init`), and EAPD on for
+pins 0Fh, 10h, 14h, 15h and 17h that have the line
+(`alc_auto_setup_eapd`). Each stream is a
 buffer descriptor list with an entry per period, each interrupting when
 done (by MSI; otherwise a timer polls the positions;
 `Drivers.HdAudio.Streams`). The output's volume and the input's gain
@@ -550,6 +558,62 @@ listener (left-handed space: X right, Y up, Z forward):
 - `ApplySpatial` puts the result on a voice: the output matrix, the
   frequency ratio and the filter.
 
+### The output equalizer
+
+Every output has an equalizer per route (`AudioRouteMain`, speaker,
+headphones, line out), run by the mixer on the mixed period before the
+software volume (`Io.AudioEqualizer`): up to ten biquads (direct form
+I, Q28 coefficients, samples with 12 fraction bits, error feedback),
+a preamp (Q24, up to +12 dB) and a limiter linked across the channels
+(instant attack, release about 40 ms) that keeps boosts from clipping.
+An equalizer that is off is skipped, so Flat is bit for bit what the
+mixer made. The HD Audio codec driver tells the output which route
+sounds now (from the jacks: headphones when plugged, else the speakers
+or line outs) and the codec's identity (vendor, device, subsystem),
+and the mixer takes the route's settings when they or the route
+change, keeping the filters' history only when the bands stay.
+
+ABI: `ControlAudioGetEqualizer` and `ControlAudioSetEqualizer`
+(`TAbiAudioEqualizer`: route, flags (enabled, limiter), band count,
+preamp, limiter ceiling, the bands' coefficients), `ControlAudioGetRoute`
+and `ControlAudioGetHardwareId`. The kernel takes coefficients, not
+frequencies: `Audio.EqualizerDesign` (userland) designs them from
+bands (Robert Bristow-Johnson's cookbook: peaking, low and high
+shelf, low and high pass), draws the response and reads and writes the
+text form, `on -3 limit hp:100:0:0.71 ls:250:5:0.71 ...` (on or off,
+preamp in dB, `limit`, then KIND:HZ:DB:Q).
+
+Presets (`Audio.EqualizerPresets`): Flat, Laptop speakers, Framework 16
+speakers, Bass boost, Treble boost, Voice and Loudness. Framework 16
+speakers is the equalizer of Framework's EasyEffects preset for the
+laptop (github.com/FrameworkComputer/linux-docs,
+`easy-effects/fw16-easy-effects.json`): a 100 Hz high pass, a +5 dB
+low shelf at 250 Hz, +1.5 dB at 2.5 kHz and a +5 dB high shelf at
+5 kHz, with a -3 dB preamp and the limiter; its compressor, bass
+enhancer and stereo widening are not translated. It is the default for
+the Framework 16's speakers (output identity `hdaudio-10ec0295f1110006`,
+the speaker route), Flat for anything else.
+
+The system settings service keeps the equalizers
+(`SystemRequestSetEqualizer`; any user may set them) by output
+identity and route, `Sound/Equalizer/IDENTITY/ROUTE` with `Text` and
+`Preset`, and gives them to the outputs at start and to outputs that
+appear later (checked every 3 s). The user's own presets are a user
+setting list, `Equalizer/Presets`, entries `NAME|TEXT`
+(`Configuration.EqualizerPresets`).
+
+The Control Panel's Sound page has the equalizer at its top
+(`ControlPanel.SoundEqualizer`): on, the route it applies to (the one
+playing now marked), the preset, a graph of the response with a
+handle per band (`ControlPanel.EqualizerGraph`: drag for frequency and
+gain, the wheel for Q, a double-click adds a band, Delete removes one,
+arrows move the chosen one), the band's kind, the preamp and the
+limiter, and a name to save the bands as a preset. Changes are heard
+at once; Apply keeps them through the service, closing the page
+without it puts the old ones back. The taskbar's volume pop-up has an
+Equalizer... button that opens the page. The `equalizer` command
+lists presets and shows, sets or draws an output's equalizer.
+
 ### Programs and tests
 
 The programs are `tone` (plays a tone, or writes it as a WAV file, in
@@ -558,8 +622,8 @@ formats streams take), `record` (records an input into a WAV file),
 `soundinfo` (a WAV file's format, length, peak and frequency), `mixer`
 (an output's volume and mute, `-l` the outputs, `-D N` the default
 output, `-r` keeping the change through the system settings service),
-`voicetest` (the engine's tests) and `effecttest`
-(the effects' and 3D audio's). The tests record what QEMU's HD Audio device plays (its
+`voicetest` (the engine's tests), `effecttest`
+(the effects' and 3D audio's) and `equalizer` (above). The tests record what QEMU's HD Audio device plays (its
 `wav` audio backend). coretest plays a 1000 Hz tone, a 440 Hz WAV file,
 600 and 1500 Hz from two programs at once, then 800, 2000 and 300 Hz at
 22.05, 96 and 11.025 kHz as u8, float mono and s24 six-channel samples,
@@ -590,3 +654,17 @@ out of its band, the reverb's answer, decay and width), tails after
 stopping, and the 3D calculations: panning in stereo, 5.1 and 7.1,
 distance, curves, cones, emitter channels, the inner radius, Doppler,
 and a voice placed and moving to one side.
+
+`make audio-equalizer-test` (tools/AudioEqualizerTest, host) runs the
+kernel's equalizer on tones and checks every preset against its
+design at -12 and -60 dBFS (within 0.01 dB), the band edges, Flat and
+off bit for bit, the settings' validation, overload without overflow,
+the limiter's ceiling and recovery and silence staying silent.
+`make audio-equalizer-qemu-test` (scripts/test-audio-equalizer.py)
+records QEMU's HD Audio at 48 kHz: Flat bit for bit, Bass boost and
+bands set by hand within 0.003 dB of their design at six tones, the
+output's identity and route, and the Control Panel's graph with a band
+dragged and applied (screenshots in
+`build/amd64/audio-equalizer-test`). `make hda-codec-test` checks the
+Realtek start-up on the model ALC295 (the coefficients written, the
+depop's order and delays, EAPD pins).

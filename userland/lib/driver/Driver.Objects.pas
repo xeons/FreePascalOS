@@ -41,8 +41,16 @@
 
   A bus with transfers of its own (a USB interface: Driver.UsbBus) has
   its completions taken in ServeBus, after the requests, each turn of
-  the host. SurpriseRemoved says the device is gone: nothing more
-  reaches it, the host ends after it.
+  the host.
+
+  A driver of a user-mode class service (DriverClassService: a printer,
+  scanner, fingerprint or smart card reader) gets the channel the
+  driver service connected to the service's port for it
+  (ServiceChannel, -1 if none): the host waits on ServiceWaitHandle too
+  and calls ServeService each turn.
+
+  SurpriseRemoved says the device is gone: nothing more reaches it, the
+  host ends after it.
 }
 unit Driver.Objects;
 
@@ -86,7 +94,9 @@ type
     FCheckFlags: LongWord;
     { Set by the driver when it has a new restart record to save. }
     FRecordChanged: Boolean;
+    FServiceChannel: Int64;
   public
+    constructor Create;
     function Name: string; virtual; abstract;
     function Version: string; virtual; abstract;
     { The device is the driver's (Bus); RestartRecord is what its last
@@ -109,6 +119,11 @@ type
     function InterruptAt(Index: LongInt): TDeviceInterrupt; virtual;
     procedure ServeBus; virtual;
     procedure SurpriseRemoved; virtual;
+    { A handle the host waits on besides its own (-1: none; by default
+      the service channel), and the driver's turn at it. }
+    function ServiceWaitHandle: Int64; virtual;
+    procedure ServeService; virtual;
+    property ServiceChannel: Int64 read FServiceChannel write FServiceChannel;
     procedure Complete(const Request: TDriverRequest; Status: LongInt; Value: Int64);
     property Completer: TRequestCompleter read FCompleter write FCompleter;
     property Bus: TDeviceBus read FBus;
@@ -119,6 +134,21 @@ type
   TDriverClass = class of TDriver;
 
 implementation
+
+constructor TDriver.Create;
+begin
+  inherited Create;
+  FServiceChannel := -1;
+end;
+
+function TDriver.ServiceWaitHandle: Int64;
+begin
+  Result := FServiceChannel;
+end;
+
+procedure TDriver.ServeService;
+begin
+end;
 
 procedure TRequestCompleter.CompleteWithTime(const Request: TDriverRequest; Status: LongInt; Value: Int64;
   ReportTime: QWord);

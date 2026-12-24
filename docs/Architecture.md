@@ -716,6 +716,7 @@ Audio drivers, HDMI audio, voice engine, effects, sound programs
     - `/dev/audio`, the default output ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
   - [The voice engine](architecture/sound.md#the-voice-engine)
   - [Effects and 3D audio](architecture/sound.md#effects-and-3d-audio)
+  - [The output equalizer](architecture/sound.md#the-output-equalizer)
   - [Programs and tests](architecture/sound.md#programs-and-tests)
 
 ### [Media and video decoders](architecture/media.md)
@@ -1451,6 +1452,8 @@ The USB image, boot options and logs for real machines
   - Which graphics drivers start ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Intel graphics on real hardware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The hardware report ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - Room on the stick ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - Time limit ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Graphics firmware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Touchpads on I2C ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
 
@@ -1812,9 +1815,19 @@ user-mode drivers stage U2 as built: USB stream pools, isochronous transfers thr
 - [What to try on the laptops](architecture/driver-framework-user-mode-u2.md#what-to-try-on-the-laptops)
 - [Design corrections from U2](architecture/driver-framework-user-mode-u2.md#design-corrections-from-u2)
 
+### [Driver framework: user-mode drivers, U3 as built](architecture/driver-framework-user-mode-u3.md)
+
+user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x, PL2303), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI, ipps, DNS-SD discovery, kept across its restart) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid (PPS) with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u3.md#what-exists)
+- [Raw access: /dev/usb, lsusb and libusb](architecture/driver-framework-user-mode-u3.md#raw-access-devusb-lsusb-and-libusb)
+- [Tests and measurements](architecture/driver-framework-user-mode-u3.md#tests-and-measurements)
+- [What to try on real hardware](architecture/driver-framework-user-mode-u3.md#what-to-try-on-real-hardware)
+- [Design corrections from U3](architecture/driver-framework-user-mode-u3.md#design-corrections-from-u3)
+
 ### [Driver framework: user-mode drivers, U4 as built](architecture/driver-framework-user-mode-u4.md)
 
-user-mode drivers stage U4 as built: protocol 1.3, I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design
+user-mode drivers stage U4 as built: protocol 1.4, I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design
 
 - [What exists](architecture/driver-framework-user-mode-u4.md#what-exists)
 - [Tests](architecture/driver-framework-user-mode-u4.md#tests)

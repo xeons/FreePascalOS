@@ -508,11 +508,12 @@ $(FONT_LIBRARY): $(DRAWING_LIBRARY) $(wildcard userland/lib/font/*.pas)
 		$(FONT_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ldrawing -lsystem
 
 # libconfiguration: settings, the user's over the system's, in files.
-$(CONFIGURATION_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/configuration/*.pas)
+$(CONFIGURATION_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/configuration/*.pas) \
+		userland/system/printservice/Print.Client.pas userland/system/printservice/Print.Protocol.pas
 	@rm -rf $(CONFIGURATION_LIBRARY_OBJECTS)
 	@mkdir -p $(CONFIGURATION_LIBRARY_OBJECTS)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/configuration \
-		-FU$(CONFIGURATION_LIBRARY_OBJECTS) userland/lib/configuration/Configuration.Contents.pas
+		-Fuuserland/system/printservice -FU$(CONFIGURATION_LIBRARY_OBJECTS) userland/lib/configuration/Configuration.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libconfiguration.so -o $@ \
 		$(CONFIGURATION_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
 
@@ -633,11 +634,22 @@ $(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
 # Drivers.QmkVia), and its manifest, driver.toml, copied beside it as
 # <name>.toml (installed as /lib/drivers/<name>/driver.toml).
 DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fukernel/drivers/hid
+# The print service's protocol, which the USB printer driver speaks.
+DRIVER_EXTRA_UNITS_usb-printer := -Fuuserland/system/printservice
+$(USER_DRIVER_OUTPUT)/usb-printer.so: $(wildcard userland/system/printservice/Print.Protocol.pas)
+# The smart card service's messages, which the CCID reader driver
+# speaks.
+DRIVER_EXTRA_UNITS_usb-ccid := -Fuuserland/system/smartcardservice
+$(USER_DRIVER_OUTPUT)/usb-ccid.so: $(wildcard userland/system/smartcardservice/Smartcard.Messages.pas)
+# The fingerprint service's messages, which the Goodix reader's driver
+# speaks.
+DRIVER_EXTRA_UNITS_goodix-fingerprint := -Fuuserland/system/fingerprintservice
+$(USER_DRIVER_OUTPUT)/goodix-fingerprint.so: $(wildcard userland/system/fingerprintservice/Fingerprint.Messages.pas)
 $(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas) $$(wildcard userland/lib/drivers/$$*/driver.toml)
 	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
 	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(DRIVER_LIBRARY_OBJECTS) \
-		$(DRIVER_SHARED_UNITS) \
+		$(DRIVER_SHARED_UNITS) $(DRIVER_EXTRA_UNITS_$*) \
 		-Fuuserland/lib/drivers/$* -FU$(USER_BUILD_DIRECTORY)/drivers/$* -FE$(USER_BUILD_DIRECTORY)/drivers/$* \
 		$(firstword $(wildcard userland/lib/drivers/$*/library.pas) userland/lib/drivers/$*/$*.pas)
 	@if [ -f userland/lib/drivers/$*/driver.toml ]; then cp userland/lib/drivers/$*/driver.toml $(USER_DRIVER_OUTPUT)/$*.toml; fi
@@ -1207,6 +1219,26 @@ $(LOGGING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lconfiguration
 $(LOGGING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(LOGGING_PROGRAMS): $(LOGGING_LIBRARY) $(CONFIGURATION_LIBRARY)
+# Smart cards: the smart card service and the smartcard command share
+# its messages and client (userland/system/smartcardservice).
+SMARTCARD_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,smartcardservice smartcard)
+$(SMARTCARD_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/smartcardservice
+$(SMARTCARD_PROGRAMS): $(wildcard userland/system/smartcardservice/*.pas)
+# Fingerprints: the fingerprint service, the fingerprint command and
+# login (which verifies a user with fingers enrolled) share its messages
+# and client (userland/system/fingerprintservice).
+FINGERPRINT_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,fingerprintservice fingerprint login)
+$(FINGERPRINT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/fingerprintservice
+$(FINGERPRINT_PROGRAMS): $(wildcard userland/system/fingerprintservice/*.pas)
+# Printing and scanning: the print service renders documents through
+# libpdf and libimage; print and scan speak its protocol and share its
+# IPP, HTTP and raster units (userland/system/printservice).
+PRINTING_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,printservice print scan)
+$(PRINTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lpdf -lfont -limage -ltls -lcompression -ldrawing
+$(PRINTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/printservice -Fu$(PDF_LIBRARY_OBJECTS) \
+	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS)
+$(PRINTING_PROGRAMS): $(PDF_LIBRARY) $(IMAGE_LIBRARY) $(TLS_LIBRARY) $(wildcard userland/system/printservice/*.pas)
 # The devices command and hwreport read the machine's devices and write
 # the hardware report through libdevices.
 DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport)
@@ -1342,6 +1374,12 @@ $(ARCADE_GAME_PROGRAMS): $(CONTROLS_LIBRARY) $(AUDIO_LIBRARY) $(wildcard userlan
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS)
 $(SOUND_PROGRAMS): $(AUDIO_LIBRARY)
+# equalizer: the outputs' equalizers, with the user's own presets
+# (libconfiguration).
+EQUALIZER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,equalizer)
+$(EQUALIZER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration
+$(EQUALIZER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS)
+$(EQUALIZER_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
 
 # Compiles program $* from $< (its other units in PROGRAM_FOLDER_$*) and
 # links it as $@: a /bin program or a program folder's executable.

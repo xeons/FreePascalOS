@@ -500,7 +500,7 @@ begin
   FExitCode := 0;
   while not FEnding do
   begin
-    SetLength(Handles, 3 + FDriver.InterruptCount);
+    SetLength(Handles, 4 + FDriver.InterruptCount);
     Count := 0;
     Handles[Count] := FChannel;
     Inc(Count);
@@ -518,6 +518,11 @@ begin
       Inc(Count);
       if not FBus.PrepareToSleep then
         Timeout := 0;
+    end;
+    if FDriver.ServiceWaitHandle >= 0 then
+    begin
+      Handles[Count] := FDriver.ServiceWaitHandle;
+      Inc(Count);
     end;
     for Index := 0 to FDriver.InterruptCount - 1 do
     begin
@@ -544,6 +549,7 @@ begin
     ServeRequests;
     if FBus <> nil then
       FDriver.ServeBus;
+    FDriver.ServeService;
     Now := HostUptime;
     if (FDriver.NextTimer <> 0) and (FDriver.NextTimer <= Now) then
       FDriver.TimerDue(Now);

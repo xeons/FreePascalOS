@@ -61,7 +61,8 @@ uses
   Driver.I2cReplay,
   Driver.HidBus,
   Driver.GrantHidBus,
-  Driver.Manifest;
+  Driver.Manifest,
+  Driver.UsbAccessRules;
 
 implementation
 

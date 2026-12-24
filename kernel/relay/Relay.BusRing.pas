@@ -29,6 +29,12 @@
       them one after the other through the interface's backend, with
       the data copied between the pool and a bounce page, and completes
       each;
+    - bulk IN reads in the ring's pool (1.3), where the backend can
+      (StartBulkReads): as interrupt IN reads, the endpoint read over
+      and over from the first read on, but nothing dropped: once
+      BulkHoldAt transfers wait for reads (or while no instance has the
+      ring) the endpoint is held, the device keeping its data, and
+      released when reads have taken them;
     - interrupt IN reads: starts the endpoint's reports the first time
       (they then run for the device's life) and keeps the read waiting.
       Each report completes the oldest waiting read of its endpoint at
@@ -125,6 +131,10 @@ const
   MaximumPending = DriverRingEntries;
   QueuedReportLimit = 16;
   QueuedReportBytes = 1024;
+  { A bulk stream is held once this many transfers wait, and released
+    when no more than BulkReleaseAt do. }
+  BulkHoldAt = QueuedReportLimit - 2;
+  BulkReleaseAt = QueuedReportLimit div 2;
   PoolPages = DriverRingPoolBytes div 4096;
   BusThreadPriority = 14;
   TickMilliseconds = 50;
@@ -134,7 +144,9 @@ type
   TPendingRead = record
     InUse: Boolean;
     Endpoint: Byte;
-    { The read's operation and code, as its completion carries them. }
+    { The read's operation (DriverUsbInterruptIn, DriverUsbBulkIn, or a
+      bus backend's report operation) and code, as its completion
+      carries them. }
     Operation: Word;
     Code: QWord;
     RequestId: QWord;
@@ -186,6 +198,10 @@ type
     Transfers: QWord;
     TransfersFailed: QWord;
     ReportsDropped: QWord;
+    { IN endpoints read over and over as bulk streams, and those held
+      (bit: endpoint number). }
+    BulkEndpoints: LongWord;
+    HeldEndpoints: LongWord;
   end;
 
 function RingOf(Relay: PRelay): PRelayBusRing;
@@ -374,6 +390,44 @@ end;
 
 { --- Reports (dispatch level) -------------------------------------------- }
 
+function EndpointBit(Endpoint: Byte): LongWord;
+begin
+  Result := LongWord(1) shl (Endpoint and $F);
+end;
+
+{ Inside the endpoint's report handler: no next read until released. }
+procedure HoldBulkLocked(Ring: PRelayBusRing; Endpoint: Byte);
+begin
+  if (Ring^.HeldEndpoints and EndpointBit(Endpoint)) <> 0 then
+    Exit;
+  Ring^.HeldEndpoints := Ring^.HeldEndpoints or EndpointBit(Endpoint);
+  if Assigned(Ring^.Relay^.Usb.HoldReports) then
+    Ring^.Relay^.Usb.HoldReports(Ring^.Relay^.Usb.Context, Endpoint);
+end;
+
+{ The held bulk endpoints that may run again (their bits cleared);
+  released by the caller once the lock is let go. }
+function ReleasableLocked(Ring: PRelayBusRing; All: Boolean): LongWord;
+begin
+  Result := 0;
+  if (Ring^.HeldEndpoints <> 0) and (All or (Ring^.QueuedCount <= BulkReleaseAt)) then
+  begin
+    Result := Ring^.HeldEndpoints;
+    Ring^.HeldEndpoints := 0;
+  end;
+end;
+
+procedure ReleaseEndpoints(Ring: PRelayBusRing; Endpoints: LongWord);
+var
+  Number: LongInt;
+begin
+  if (Endpoints = 0) or not Assigned(Ring^.Relay^.Usb.ReleaseReports) then
+    Exit;
+  for Number := 1 to 15 do
+    if (Endpoints and (LongWord(1) shl Number)) <> 0 then
+      Ring^.Relay^.Usb.ReleaseReports(Ring^.Relay^.Usb.Context, Byte($80 or Number));
+end;
+
 procedure KeepReportLocked(Ring: PRelayBusRing; Endpoint: Byte; Data: PByte; Length: LongWord; Time: QWord);
 var
   Slot: LongWord;
@@ -395,6 +449,9 @@ begin
   Ring^.Queued[Slot].Time := Time;
   CopyMemory(@Ring^.Queued[Slot].Data[0], Data, Length);
   Inc(Ring^.QueuedCount);
+  { A bulk stream loses nothing: the device keeps the rest. }
+  if ((Ring^.BulkEndpoints and EndpointBit(Endpoint)) <> 0) and (Ring^.QueuedCount >= BulkHoldAt) then
+    HoldBulkLocked(Ring, Endpoint);
 end;
 
 procedure TakeReport(Context: Pointer; Endpoint: Byte; Data: PByte; Length: LongWord);
@@ -409,7 +466,10 @@ begin
   Time := ClockNanoseconds div 1000;
   Signal := False;
   PreviousLevel := AcquireSpinLock(Ring^.Lock);
-  if Ring^.IsOpen and not Ring^.IsGone then
+  if not Ring^.IsOpen and not Ring^.IsGone and ((Ring^.BulkEndpoints and EndpointBit(Endpoint)) <> 0) then
+    { Between instances: the device keeps what comes next. }
+    HoldBulkLocked(Ring, Endpoint)
+  else if Ring^.IsOpen and not Ring^.IsGone then
   begin
     Index := OldestReadLocked(Ring, Endpoint);
     if Index >= 0 then
@@ -448,20 +508,28 @@ begin
     SignalHost(Ring);
 end;
 
-procedure StartEndpointReports(Ring: PRelayBusRing; Endpoint: Byte);
+procedure StartEndpointReports(Ring: PRelayBusRing; Endpoint: Byte; IsBulk: Boolean);
 var
   Relay: PRelay;
   Bit: LongWord;
   Status: LongInt;
+  PreviousLevel: TPriorityLevel;
 begin
   Relay := Ring^.Relay;
   Bit := LongWord(1) shl (Endpoint and $F);
   if (Relay^.ReportsStarted and Bit) <> 0 then
     Exit;
-  if Relay^.BusKind = DriverBusUsbInterface then
-    Status := Relay^.Usb.StartReports(Relay^.Usb.Context, Endpoint, @TakeReport, Ring)
+  if Relay^.BusKind <> DriverBusUsbInterface then
+    Status := Relay^.BusBackend.StartReports(Relay^.BusBackend.Context, @TakeReport, Ring)
+  else if IsBulk then
+  begin
+    PreviousLevel := AcquireSpinLock(Ring^.Lock);
+    Ring^.BulkEndpoints := Ring^.BulkEndpoints or Bit;
+    ReleaseSpinLock(Ring^.Lock, PreviousLevel);
+    Status := Relay^.Usb.StartBulkReads(Relay^.Usb.Context, Endpoint, @TakeReport, Ring);
+  end
   else
-    Status := Relay^.BusBackend.StartReports(Relay^.BusBackend.Context, @TakeReport, Ring);
+    Status := Relay^.Usb.StartReports(Relay^.Usb.Context, Endpoint, @TakeReport, Ring);
   if Status = ErrorNone then
     Relay^.ReportsStarted := Relay^.ReportsStarted or Bit;
 end;
@@ -503,12 +571,14 @@ var
   Kept: LongInt;
   Signal: Boolean;
   Endpoint: Byte;
+  Releasable: LongWord;
 begin
   if Ring^.Relay^.BusKind = DriverBusUsbInterface then
     Endpoint := Byte(Entry.Code)
   else
     Endpoint := 0;
-  StartEndpointReports(Ring, Endpoint);
+  Releasable := 0;
+  StartEndpointReports(Ring, Endpoint, Entry.Operation = DriverUsbBulkIn);
   Signal := False;
   PreviousLevel := AcquireSpinLock(Ring^.Lock);
   Index := -1;
@@ -545,8 +615,10 @@ begin
       Signal := CompleteReadLocked(Ring, LongWord(Index), @Ring^.Queued[Slot].Data[0], Ring^.Queued[Slot].Length, 0);
       DropKeptLocked(Ring, LongWord(Kept));
     end;
+    Releasable := ReleasableLocked(Ring, False);
   end;
   ReleaseSpinLock(Ring^.Lock, PreviousLevel);
+  ReleaseEndpoints(Ring, Releasable);
   if Index < 0 then
     Complete(Ring, Completion(Entry, ErrorBusy, 0))
   else if Signal then
@@ -747,7 +819,8 @@ begin
     TakeIsochronousTransfer(Ring^.Relay, Entry)
   else if Entry.Operation = DriverUsbSetInterface then
     TakeSetInterface(Ring^.Relay, Entry)
-  else if Entry.Operation = DriverUsbInterruptIn then
+  else if (Entry.Operation = DriverUsbInterruptIn) or
+          ((Entry.Operation = DriverUsbBulkIn) and Assigned(Ring^.Relay^.Usb.StartBulkReads)) then
   begin
     if CheckUsbTransfer(Ring^.Description, Entry.Operation, Byte(Entry.Code), Entry.BufferLength) <> ErrorNone then
       Complete(Ring, Completion(Entry, ErrorInvalidArgument, 0))
@@ -895,6 +968,7 @@ var
   PreviousOwner: TLedgerOwner;
   PreviousLevel: TPriorityLevel;
   BounceBytes: LongWord;
+  Releasable: LongWord;
 begin
   FillMemory(@Ring, SizeOf(Ring), 0);
   State := RingOf(Relay);
@@ -951,7 +1025,9 @@ begin
   State^.QueuedHead := 0;
   State^.Stopping := False;
   State^.IsOpen := True;
+  Releasable := ReleasableLocked(State, True);
   ReleaseSpinLock(State^.Lock, PreviousLevel);
+  ReleaseEndpoints(State, Releasable);
   ResetEvent(State^.ThreadEnded);
   State^.ThreadRunning := True;
   PreviousOwner := EnterLedgerOwner(TLedgerOwner(Relay^.NodeId));

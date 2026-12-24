@@ -83,6 +83,7 @@ implementation
 
 uses
   Io.AcpiPlatformDrivers,
+  Io.DriverRecords,
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
@@ -250,6 +251,7 @@ function BringUpCard(Slot: PSdSlot): PMmcDisk;
 var
   Card: TMmcCard;
   Failure: PChar;
+  Register: array[0..15] of Byte;
 begin
   Result := nil;
   if not MmcCardIsPresent(@Slot^.Mmc) then
@@ -264,6 +266,11 @@ begin
     MmcPowerOff(@Slot^.Mmc);
     Exit;
   end;
+  MmcRegisterBytes(Card.Cid, Register);
+  AddNodeRecord(DriverRecordSdCid, Slot^.Node, 'card', Card.Rca, @Register[0], SizeOf(Register));
+  MmcRegisterBytes(Card.Csd, Register);
+  AddNodeRecord(DriverRecordSdCsd, Slot^.Node, 'card', Card.Rca, @Register[0], SizeOf(Register));
+  AddNodeRecord(DriverRecordSdScr, Slot^.Node, 'card', Card.Rca, @Card.Scr[0], SizeOf(Card.Scr));
   Result := MmcCreateDisk(@Slot^.Mmc, Card, Slot^.CardHost);
   if Result <> nil then
     ReportCard(Slot, Result);

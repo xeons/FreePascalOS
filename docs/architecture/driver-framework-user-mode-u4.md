@@ -1,6 +1,6 @@
 # Driver framework: user-mode drivers, U4 as built
 
-<!-- summary: user-mode drivers stage U4 as built: protocol 1.3, I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design -->
+<!-- summary: user-mode drivers stage U4 as built: protocol 1.4, I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design -->
 
 Status: **built** (stage U4 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
@@ -17,9 +17,9 @@ design.
 
 ## What exists
 
-- **Protocol 1.3** (`shared/Abi.Drivers.inc`): the bus kinds
+- **Protocol 1.4** (`shared/Abi.Drivers.inc`): the bus kinds
   `DriverBusI2cDevice` and `DriverBusHidCollection`, grant calls
-  1180 to 1191 (the bus ring of a non-USB grant, I2C and GPIO
+  1180 to 1189, 1194 and 1195 (the bus ring of a non-USB grant, I2C and GPIO
   descriptions, GPIO read, write and direction, ACPI evaluation,
   notifications, power, the HID description and report descriptor),
   ring operations `DriverI2cTransfer` and `DriverI2cSmbus`, HID get and

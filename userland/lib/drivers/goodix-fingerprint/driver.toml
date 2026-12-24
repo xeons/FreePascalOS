@@ -1,0 +1,32 @@
+# The Goodix match-on-chip fingerprint readers (the Framework 16's
+# 27c6:609c and the rest of libfprint's goodixmoc list) in user mode,
+# registered with the fingerprint service (fingerprintservice), which
+# keeps who enrolled which template
+# (docs/architecture/driver-framework-user-mode-u3.md, "Fingerprints").
+name = "goodix-fingerprint"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "libfprint-1.94.9 libfprint/drivers/goodixmoc (read for behaviour)"
+mode = ["user"]
+protocol = "1"
+host = "per-device"
+memory-limit = "16M"
+
+# Goodix's vendor interfaces; a product not in libfprint's goodixmoc
+# list (GoodixKnownProduct: 5840, 6014, 6092, 6094, 609a, 609c, 60a2,
+# 60a4, 60bc, 60c2, 6304, 631c, 633c, 634c, 6384, 639c, 63ac, 63bc,
+# 63cc, 6496, 650a, 650c, 6512, 6582, 6584, 658c, 6592, 6594, 659a,
+# 659c, 689a, 6a94) is refused at the start.
+[[match]]
+bus = "usb"
+id = ["usb:v27C6"]
+class = "FF/*/*"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["service"]
+
+[service]
+port = "fingerprint"

@@ -10,7 +10,7 @@ version = "1.0.0"
 license = "GPL-3.0-or-later"
 reference = "Linux 7.3 drivers/hid/hid-sensor-hub.c, drivers/iio/light/hid-sensor-als.c"
 mode = ["user", "kernel"]
-protocol = "1.3"
+protocol = "1.4"
 host = "per-device"
 memory-limit = "16M"
 

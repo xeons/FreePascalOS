@@ -26,7 +26,8 @@
   kernel log (fixtures/framework-16-kernel.log, its PCI, USB and I2C
   lines only) read the way a boot log from another machine is; and the
   device manager's records laid over the made-up machine
-  (DevicesTest.Manager).
+  (DevicesTest.Manager); and the hardware report's decoders, writer and
+  driver coverage summary (DevicesTest.Report).
 
   DevicesTest FIXTURES_FOLDER SCRATCH_FOLDER
 }
@@ -52,7 +53,8 @@ uses
   Devices.LogNodes,
   Devices.UsbDescriptors,
   DevicesTest.Records,
-  DevicesTest.Manager;
+  DevicesTest.Manager,
+  DevicesTest.Report;
 
 function ReadRecording(const Folder: string; Tree: TDeviceTree): Boolean;
 var
@@ -123,6 +125,7 @@ begin
   try
     Check(ReadRecording(Folder, Tree), 'the recording reads');
     Check(not Tree.ReadAsRoot, 'not read as root');
+    CheckDriverCoverage(Tree);
     { PCI }
     Check(Tree.Find('pci/0000:01:00.0') <> nil, 'the NVMe drive is a node');
     Check(ParentOf(Tree, 'pci/0000:01:00.0') = 'pci/0000:00:1c.0', 'the NVMe drive is behind its root port');
@@ -443,6 +446,8 @@ begin
   end;
   CheckPlaceholders;
   CheckDescriptors;
+  CheckReportDecoders;
+  CheckReportWriter(ParamStr(2));
   CheckSynthetic(ParamStr(2));
   CheckDeviceManager(ParamStr(2));
   CheckFramework(ParamStr(1));

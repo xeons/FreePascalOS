@@ -1237,6 +1237,11 @@ way of a libfprint port over the libusb back end, or a native driver:
 open question 8); CCID smart card readers; raw access for
 applications and the libusb port.
 
+Built but for raw access and libusb, with the corrections U3 made
+(class service drivers; a native fingerprint driver, settling open
+question 8; the native print service instead of CUPS): see
+[user-mode drivers: U3 as built](driver-framework-user-mode-u3.md).
+
 **U4. I2C, GPIO, ACPI and HID-sensor grants.** The HID sensor drivers
 (`Drivers.HidSensors`, `Drivers.HidAmbientLight`) move; NFC and other
 I2C peripherals become possible. The touchpad stays where it is.

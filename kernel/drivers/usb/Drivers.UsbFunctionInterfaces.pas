@@ -26,8 +26,11 @@
       interface. The interface association descriptor that holds it
       (USB 3.2, 9.6.4) if there is one; else the class-specific header
       of a video control interface (UVC 1.5, 3.7.2: baInterfaceNr) or of
-      an audio control interface (UAC 1.0, 4.3.2: baInterfaceNr); else
-      the control interface alone.
+      an audio control interface (UAC 1.0, 4.3.2: baInterfaceNr), or the
+      union functional descriptor of a communications interface (CDC
+      1.2, 5.2.3.2: bControlInterface and bSubordinateInterface0..,
+      a CDC ACM serial port's data interface); else the control
+      interface alone.
     - FindUsbSettingEndpoints: the endpoints of one alternate setting of
       an interface, wMaxPacketSize as it is (bits 11-12: a high speed
       endpoint's extra transactions); False if the setting is not
@@ -81,7 +84,9 @@ const
   DescriptorInterfaceAssociation = 11;
   DescriptorClassInterface = $24;
   ClassAudio = $01;
+  ClassCommunications = $02;
   ClassVideo = $0E;
+  UnionSubtype = $06;
   SubclassControl = $01;
   HeaderSubtype = $01;
 
@@ -152,11 +157,21 @@ begin
     if (Descriptor[1] = DescriptorInterface) and (Size >= 9) then
     begin
       InControl := (Descriptor[2] = ControlInterface) and (Descriptor[3] = 0) and
-        (Descriptor[6] = SubclassControl) and ((Descriptor[5] = ClassVideo) or (Descriptor[5] = ClassAudio));
+        (((Descriptor[6] = SubclassControl) and ((Descriptor[5] = ClassVideo) or (Descriptor[5] = ClassAudio))) or
+         (Descriptor[5] = ClassCommunications));
       ControlClass := Descriptor[5];
     end
-    else if InControl and (Descriptor[1] = DescriptorClassInterface) and (Size >= 3) and
-            (Descriptor[2] = HeaderSubtype) then
+    else if InControl and (ControlClass = ClassCommunications) and (Descriptor[1] = DescriptorClassInterface) and
+            (Size >= 5) and (Descriptor[2] = UnionSubtype) then
+    begin
+      { The union names the control interface and its subordinates. }
+      if Descriptor[3] = ControlInterface then
+        for Index := 4 to Size - 1 do
+          AddNumber(Interfaces, Descriptor[Index]);
+      Exit;
+    end
+    else if InControl and (ControlClass <> ClassCommunications) and (Descriptor[1] = DescriptorClassInterface) and
+            (Size >= 3) and (Descriptor[2] = HeaderSubtype) then
     begin
       { UVC: bInCollection at 11, the list at 12; UAC 1: at 7 and 8. }
       if ControlClass = ClassVideo then

@@ -18,7 +18,7 @@
 
 {
   The grant calls of an I2C device's and a HID collection's grant (U4,
-  ControlGrant* 1180-1191) besides the ring and the interrupts: the
+  ControlGrant* 1180-1189, 1194 and 1195) besides the ring and the interrupts: the
   records are copied in and out here and checked for size; what they
   reach is the relay's TRelayPlatformAccess (Relay.I2cDevices,
   Relay.HidCollections), whose routines keep to the grant's policy

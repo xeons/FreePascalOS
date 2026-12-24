@@ -361,7 +361,7 @@ laptop):
    usb-image`, write `build/amd64/usb.img` to the stick (README), Secure
    Boot off.
 2. Boot "Write a hardware report" once: the report folder
-   (`FreePascalOS/reports/report-DATE-TIME`) gets, besides what it had,
+   (`FreePascalOS/reports/report-DATE-TIME-MACHINE`) gets, besides what it had,
    `amdgpu-discovery-BUS-DEV.FN.bin` (the IP discovery binary, read
    through `MM_INDEX`/`MM_DATA` only) and `amdgpu-registers-BUS-DEV.FN.txt`
    (the registers the driver reads first: memory size, the PSP's

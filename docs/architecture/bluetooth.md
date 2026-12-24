@@ -574,19 +574,51 @@ moving) until a sink streams.
   channel, 16 blocks, 8 subbands, loudness allocation, the bitpool
   the sink allows up to 53 (high quality, 328 kbit/s).
 - The media: the output's ring is read at the clock's pace (1024
-  frames a period), encoded (`Bluetooth.Sbc`, 128-sample frames) and
-  sent as RTP packets (version 2, payload type 96, sequence, timestamp
-  in samples) with the SBC header (frame count), as many frames as the
-  channel's MTU takes (at most 15). When the ACL queue is short of room
-  (8 slots or fewer), a packet is dropped rather than letting the sound
-  fall behind.
+  frames a period), never past what the mixer has written
+  (`AudioFramesMixed`), encoded (`Bluetooth.Sbc`, 128-sample frames)
+  and sent as RTP packets (version 2, payload type 96, sequence,
+  timestamp in samples) with the SBC header (frame count), as many
+  frames as the channel's MTU takes (at most 15). A service thread held
+  up for more than 250 ms moves its clock on (counted) rather than
+  catching up through periods the mixer has not written yet, which
+  would play stale sound.
+- Pacing (`Bluetooth.MediaPacing`, pure), as PipeWire's media sink
+  (spa/plugins/bluez5/media-sink.c): at most four media packets wait
+  in the ACL queue; past that a packet is dropped and the bitpool
+  goes down by 2, at most every half second, to no lower than the
+  sink's minimum or 12; each second with nothing waiting it goes back
+  up by 1 to the negotiated one. A smaller bitpool makes smaller
+  frames, so a link that cannot carry 328 kbit/s (interference, a
+  busy radio) loses quality instead of chunks of sound.
+- Each Start (the sink's or ours) restarts the encoder at the
+  negotiated bitpool, the RTP sequence at 0 and the pacing; the RTP
+  timestamp keeps counting from the last stream, as PipeWire's does
+  (it was reset to 0 while the sequence went on, so a sink saw the
+  stream go backwards; with the stale periods and the unpaced queue
+  above, one of the likely causes of the distortion heard on a
+  Soundcore speaker the second time a file played, not yet confirmed
+  on it). On Suspend one line sums the stream up:
 - While a device streams, the Bluetooth service makes the Bluetooth
   output the default one (`ControlAudioSetDefaultOutput`) and gives the
   default back when it stops.
 
 ```
 [bluetooth] A2DP 'WH-1000XM4': SBC 48000 Hz joint stereo, 16 blocks, 8 subbands, bitpool 53, 119-byte frames, 7 a packet
+[bluetooth] A2DP stream suspended: 4120 packets, 3 not sent, bitpool 51 (lowered 2, raised 1), clock moved on 0 times
 ```
+
+Connecting to a BR/EDR device the user picked (`Bluetooth.Profiles`,
+with the decision in `Bluetooth.ConnectRules`, pure, as Linux's
+`hci_connect_acl` and `hci_conn_complete_evt`): a link to its address
+that is up is used (also one filed only under its address, as an
+incoming link from a device not known yet is); a device whose
+Connection Request we accepted less than 10 s ago is waited for
+instead of paged; otherwise Create Connection pages it. When the
+controller still answers "ACL connection already exists" (0Bh, a
+request of the device's crossing ours), the link is used if it is up,
+or its Connection Complete is waited for within the attempt's 20 s,
+rather than failing the attempt (before, the service reported "pairing
+failed: error 0Bh").
 
 The SBC encoder: polyphase analysis filter (the specification's
 prototype filter, fixed point), scale factors, bit allocation
@@ -669,6 +701,8 @@ on): HCI command and event packets, ACL reassembly, L2CAP signalling
 (commands, configuration options), SDP (requests, a HID record, our
 record whole and in 16-byte parts with continuation states),
 advertising and EIR data, the A2DP codec choice and media header, the
+A2DP pacing (drops past four waiting packets, the bitpool's steps and
+limits, the ring read no further than mixed) and the connect rules, the
 SMP functions against the specification's sample data (c1, s1, f4, f5,
 f6, g2, ah), the Intel version parsing and firmware names for both
 laptops, the Secure Send fragmenting of the real firmware files when

@@ -37,8 +37,11 @@
     memory-limit = "32M"     the host's limit (K, M, G)
     test = true              a test driver: taken only with
                              driver.test=usb (an I2C one: driver.test=i2c)
-    [publishes] classes      "keyboard-light", "gamepad", "camera",
-                             "sensor", "nvmem", "test"
+    [publishes] classes      "keyboard-light", "gamepad", "camera", "serial",
+                             "service" (a user-mode class service's
+                             driver), "sensor", "nvmem", "test"
+    [service] port = "NAME"  the class service's port the driver service
+                             connects the host to (DriverClassService)
     [[match]]                each a table of conditions, all to hold:
       bus = "usb"
       id = ["usb:v045Ep028E", "usb:v32AC"]   any of them (vendor and
@@ -98,6 +101,8 @@ type
     MatchTexts: array of TAbiDriverMatchText;
     AcpiMethods: array of string;
     AcpiFunctions: array of TAbiDriverAcpiFunctions;
+    { [service] port: the class service's port ('' none). }
+    ServicePort: string;
   end;
 
 { Raises EManifest on what it cannot read. }
@@ -128,6 +133,10 @@ begin
     Result := DriverClassSensor
   else if Name = 'nvmem' then
     Result := DriverClassNvmem
+  else if Name = 'serial' then
+    Result := DriverClassSerial
+  else if Name = 'service' then
+    Result := DriverClassService
   else
     Result := 0;
 end;
@@ -141,6 +150,8 @@ begin
     DriverClassCamera: Result := 'camera';
     DriverClassSensor: Result := 'sensor';
     DriverClassNvmem: Result := 'nvmem';
+    DriverClassSerial: Result := 'serial';
+    DriverClassService: Result := 'service';
   else
     Result := 'unknown';
   end;
@@ -558,6 +569,11 @@ begin
       end
       else if Section = 'grant' then
         SetGrantKey(Result, LineIndex + 1, Key, Value)
+      else if Section = 'service' then
+      begin
+        if Key = 'port' then
+          Result.ServicePort := Unquote(LineIndex + 1, Value);
+      end
       else if Section = '' then
       begin
         if Key = 'name' then

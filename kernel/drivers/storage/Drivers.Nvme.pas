@@ -97,6 +97,7 @@ uses
   Io.Manager,
   Io.BlockDevice,
   Io.DiskArrival,
+  Io.DriverRecords,
   Io.DeviceQueueRules,
   Io.DeviceQueues,
   Io.PciLineInterrupts,
@@ -146,6 +147,8 @@ const
   IdentifyCriticalTemperatureOffset = 268;
   AdminSetFeatures = $09;
   FeatureNumberOfQueues = $07;
+  { What an identify command writes. }
+  IdentifyBytes = 4096;
   IdentifyNamespace = 0;
   IdentifyController = 1;
   IdentifyActiveNamespaces = 2;
@@ -848,6 +851,8 @@ begin
   Result := False;
   if not Identify(Controller, IdentifyNamespace, NamespaceId) then
     Exit;
+  AddNodeRecord(DriverRecordNvmeNamespace, Controller^.Node, 'namespace', NamespaceId, Controller^.ScratchPage,
+    IdentifyBytes);
   Namespace := PNvmeNamespace(AllocateZeroedKernelMemory(SizeOf(TNvmeNamespace)));
   if Namespace = nil then
     Exit;
@@ -1112,6 +1117,7 @@ begin
     Exit;
   end;
   ReadControllerIdentity(Controller);
+  AddNodeRecord(DriverRecordNvmeController, Node, nil, -1, Controller^.ScratchPage, IdentifyBytes);
   if not CreateIoQueues(Controller) then
   begin
     ShutDownController(Controller);

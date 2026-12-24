@@ -330,10 +330,10 @@ def run_user_mode(table):
 
     hub = node_of(machine, 'hid-sensor-hub', 'TREE2')
     machine.check('the virtual sensor hub\'s node is bound to hid-sensor-hub', hub is not None)
-    if not machine.wait_for('hid-sensor-hub runs in process', 20) and hub:
-        # Bound at boot in kernel mode (before the index), it is moved by
-        # a restart (see the U4 note: rematching restarts only USB nodes).
-        machine.run("devices restart --yes '" + hub + "'", 'HUBRESTART', 40)
+    # Bound at boot in kernel mode (i2c-hid's sub-node is there before the
+    # index), it is restarted in user mode once the index is complete.
+    machine.check('the hub bound in kernel mode at boot is restarted in user mode',
+                  'hid-sensor-hub runs in the other mode now: restarted' in machine.text())
     machine.check('hid-sensor-hub runs', machine.wait_for('hid-sensor-hub runs in process', 60))
     machine.collect(2)
     log = driver_log(machine, 'hid-sensor-hub:', 'LOG4')

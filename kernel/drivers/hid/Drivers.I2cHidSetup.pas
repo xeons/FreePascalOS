@@ -81,6 +81,8 @@ implementation
 uses
   Runtime.Memory,
   Runtime.Text,
+  Io.DriverRecords,
+  Abi.SystemCalls,
   Kernel.Events,
   Kernel.Threads,
   Kernel.Scheduler,
@@ -443,6 +445,7 @@ begin
     else
     begin
       WriteHexLines(Hid, 'report descriptor', Descriptor, Length);
+      AddDriverRecord(DriverRecordI2cHidReportDescriptor, @Hid^.Device^.Path[0], nil, Descriptor, Length);
       ParseHidDescription(Descriptor, Length, Consumers.Description);
       TableBuilt := BuildHidFieldTable(Descriptor, Length, Table^);
       if TableBuilt and FindTouchpadLayout(Table^, Layout^) then

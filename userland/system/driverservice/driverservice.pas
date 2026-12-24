@@ -30,6 +30,12 @@
 
   and answers DriverServiceHostStarted with the host's process id (the
   relay binds the device grant to that process), or with the error.
+  A package whose manifest names a class service's port ([service]
+  port: the printing, scanning, fingerprint or smart card service) has
+  the service connected for it: the host can't connect to ports
+  itself, so the service's channel is passed to it with the control
+  channel (tried for ServiceConnectMilliseconds; without it the host
+  starts with none, and its driver says so).
   It reaps hosts that ended and logs how; restarting one is the
   relay's decision, which asks for a new host. If the kernel's channel
   breaks it connects again.
@@ -54,13 +60,16 @@ uses
   Sys.Processes,
   Sys.Jobs,
   Util.Logins,
-  Driver.Manifest;
+  Driver.Manifest,
+  DriverService.UsbAccess;
 
 const
   HostProgram = '/bin/driverhost';
   HostUser = 'driver';
   ReconnectMilliseconds = 500;
   ReapMilliseconds = 1000;
+  ServiceConnectMilliseconds = 3000;
+  ServiceConnectStepMilliseconds = 100;
   PackageFolder = '/lib/drivers/';
   ModesFile = '/etc/drivers/modes';
 
@@ -190,15 +199,43 @@ begin
   end;
 end;
 
+{ The class service's port its package names ('' none). }
+function ServicePortOf(const LibraryName: string): string;
+begin
+  Result := '';
+  try
+    Result := LoadDriverManifest(PackageFolder + LibraryName + '/driver.toml').ServicePort;
+  except
+    Result := '';
+  end;
+end;
+
+function ConnectService(const Port: string): Int64;
+var
+  Waited: LongInt;
+begin
+  Waited := 0;
+  repeat
+    Result := ConnectPort(PChar(Port));
+    if Result >= 0 then
+      Exit;
+    SleepMilliseconds(ServiceConnectStepMilliseconds);
+    Inc(Waited, ServiceConnectStepMilliseconds);
+  until Waited >= ServiceConnectMilliseconds;
+  Log(Format('the service port %s did not answer', [Port]));
+end;
+
 function StartHost(const Request: TAbiDriverServiceMessage; HostChannel: Int64; out ProcessId: Int64): LongInt;
 var
   Account: TLoginAccount;
   Options: TProcessOptions;
-  Arguments: array[0..3] of PChar;
-  ChannelText, LibraryText: string;
+  Arguments: array[0..4] of PChar;
+  ChannelText, LibraryText, ServiceText: string;
   Environment: array[0..2] of PChar;
-  Passed: array[0..0] of Int64;
+  Passed: array[0..1] of Int64;
   Host: THost;
+  ServicePort: string;
+  ServiceChannel: Int64;
 begin
   ProcessId := 0;
   if not FindLoginAccount(HostUser, Account) then
@@ -224,6 +261,18 @@ begin
   Arguments[1] := PChar(ChannelText);
   Arguments[2] := PChar(LibraryText);
   Arguments[3] := nil;
+  ServiceChannel := -1;
+  ServicePort := ServicePortOf(LibraryText);
+  if ServicePort <> '' then
+    ServiceChannel := ConnectService(ServicePort);
+  if ServiceChannel >= 0 then
+  begin
+    Passed[1] := ServiceChannel;
+    Options.PassedHandleCount := 2;
+    ServiceText := IntToStr(ServiceChannel);
+    Arguments[3] := PChar(ServiceText);
+    Arguments[4] := nil;
+  end;
   Host := Default(THost);
   Host.Job := CreateJob;
   if Host.Job < 0 then
@@ -231,6 +280,9 @@ begin
   if Request.MemoryLimit > 0 then
     SetJobCommitLimit(Host.Job, Request.MemoryLimit);
   Host.Process := StartProgram(HostProgram, @Arguments[0], Options);
+  { The host has its own copy of the service's channel now. }
+  if ServiceChannel >= 0 then
+    CloseHandle(ServiceChannel);
   if Host.Process < 0 then
   begin
     CloseHandle(Host.Job);
@@ -304,6 +356,8 @@ var
   Channel: Int64;
 
 begin
+  if not StartUsbAccessService then
+    Log('could not make the port usbaccess: programs cannot ask for raw USB access');
   repeat
     Channel := Connect;
     Log('connected to the kernel''s relays');

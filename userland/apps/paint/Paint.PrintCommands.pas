@@ -192,6 +192,8 @@ var
   Pdf: TBytes;
   Order: TPageNumbers;
   Path, Title: string;
+  Destination: TPrinterInfo;
+  Problem: string;
 begin
   ReadPrintChoices(Setup, Layout);
   Job := DefaultPrintJobSettings(Setup);
@@ -208,6 +210,18 @@ begin
     Pdf := Printer.WritePdf(Order, Name);
   finally
     Printer.Free;
+  end;
+  { A print service printer takes the PDF document (the copies are in
+    it, PagesToPrint's). }
+  if not Job.PrintToFile and FindPrinter(Job.PrinterName, Destination) and
+     (Destination.Output = OutputPrintService) then
+  begin
+    if SendToPrintService(Destination.Name, ExtractFileName(Name), Pdf, 1, Problem) then
+      Say('printed to ' + Destination.Name + ' ' + IntToStr(Length(Order)))
+    else
+      ShowMessageBox('Paint', 'The pages could not be printed on ' + Destination.Name + ': ' + Problem + '.', MessageOk,
+        SignError, Owner);
+    Exit;
   end;
   if Job.PrintToFile then
     Title := 'Print to File'

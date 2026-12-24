@@ -205,12 +205,28 @@ and logs the outputs' DPCD and EDID at boot. The checklist for a laptop:
    output; `tools/IntelGpuTest/data/vbt.bin` is where the VBT goes for
    `make intel-gpu-test`.
 
-**The hardware report** (`hwreport`, `userland/commands/hwreport`).
+**The hardware report** (`hwreport`, `userland/commands/hwreport`;
+how to make one: [docs/hardware-reports.md](../hardware-reports.md)).
 `hwreport` (as root: `su -c hwreport`) writes a folder on the boot volume
 - the FAT volume with `FreePascalOS/kernel.elf`, on the system volume's
-disk if there are several - `FreePascalOS/reports/report-DATE-TIME/`
-(`-o DIRECTORY` elsewhere; `/var/log/hwreport` without a boot volume)
-with `report.txt` and the binary files it names:
+disk if there are several -
+`FreePascalOS/reports/report-YYYYMMDD-HHNNSS-MACHINE/` (MACHINE: SMBIOS
+type 1's maker and product, letters and digits with `-` between, at most
+48 characters - only the maker's first word when both make more than 40 -
+`HardwareReport.Writer.MachineFolderText`; `-2`, `-3` after
+it when the name is taken, so a report never overwrites another and one
+stick collects several machines' reports; `-o DIRECTORY` elsewhere;
+`/var/log/hwreport` without a boot volume) with `report.txt` and the
+files it names. `report.txt` starts with the **driver coverage summary**
+(`HardwareReport.Coverage`, from libdevices' tree: `/dev/devices` and the
+hardware data, the tree `devices report` shows): the counts, then the
+devices without a driver, the ones whose driver failed, waits or is
+disabled, then every node - PCI functions, USB devices and interfaces,
+ACPI devices (`_HID`/`_CID`, those `_STA` shows present), I2C and HID
+devices, platform and sub-function nodes (HD Audio codecs), class
+devices - with its ids, its driver and its state, problem code and
+reason. Then the **index**: every file with its size and what it is, the
+total, and the files left out for room. Then the sections:
 
 - the system, the kernel options, the machine from SMBIOS (firmware
   vendor, version and date; system and board maker, product, version;
@@ -248,14 +264,87 @@ with `report.txt` and the binary files it names:
   configuration space as a hex dump; a graphics device also gets its
   chip family by device ID and whether the firmware files of
   `scripts/gpu-firmware.list` for it are in `/lib/firmware`;
+- the platform devices (ACPI or device tree) with their properties and
+  resources: memory, I/O, interrupts, and the I2C, SPI and GPIO
+  connections of the ACPI `_CRS` (`DescribePlatformResources`);
+- USB (`HardwareReport.Usb`, `HardwareReport.UsbText`): the tree per
+  controller (root ports, hubs, ports, ids, class, speed, the
+  interfaces' drivers) and per device `usb/usb-PLACE.txt` laid out as
+  `lsusb -v` (device, every configuration, interfaces and alternate
+  settings, endpoints, interface associations, HID and SuperSpeed
+  companion descriptors, other class descriptors in hex, BOS
+  capabilities, the hub descriptor, the strings) and `usb/usb-PLACE.bin`
+  (the descriptors as sent: device, configurations, BOS, hub). The
+  configuration the kernel kept is read from the hardware data; the
+  others, BOS, the hub descriptor, the strings and HID report
+  descriptors are asked of the device now (`HardwareDataUsbDescriptor`:
+  GET_DESCRIPTOR only, `Drivers.UsbReport.ReadUsbDescriptorNow`, under
+  the controller's port lock and the device's transfer lock, timed out
+  like any control transfer). Mass storage devices are not asked: the
+  report is being written to one;
+- HD Audio (`HardwareReport.HdAudio`, `HardwareReport.CodecText`): every
+  codec dumped by the kernel now (`HardwareDataHdAudioCodec`,
+  `Drivers.HdAudio.CodecDump`: only "get" verbs and parameters, under the
+  controller's command lock; a Realtek codec's 128 processing
+  coefficients through node 20h, the index put back) and laid out as
+  Linux's `/proc/asound/card*/codec#*` in `hdaudio/codec-SEG-BB-DD.F-ADDR.txt`
+  (ids, the function group's PCM, amplifiers, power and GPIOs; per node
+  its type and capabilities, amplifier capabilities and values,
+  converter stream and format, pin capabilities, default configuration
+  decoded, pin control, EAPD, sense, an HDMI or DP pin's ELD, power
+  states, connections with the selected one starred), the answers in
+  `.bin`;
+- input devices: each HID report descriptor (USB HID interfaces, I2C HID
+  devices) saved in `hid/` (`.bin`, and `.txt` decoded item by item,
+  `HardwareReport.HidText`) with what it is (keyboard, mouse or pointer,
+  touchpad, touchscreen, pen, consumer or system control, sensor,
+  vendor-defined; report ids; a contact count maximum), an I2C HID
+  device's HID descriptor decoded, and the tree's input devices;
+- storage (`HardwareReport.DriverRecords`): what the drivers kept when
+  they started (`Io.DriverRecords`, `HardwareDataDriverRecord`): an NVMe
+  controller's and namespaces' identify data, a SATA disk's or ATAPI
+  drive's IDENTIFY, an SD card's CID, CSD and SCR, decoded (model,
+  serial, firmware, size) and saved in `storage/`; the firmware files
+  drivers asked for, found (with their size) or missing;
+- Wi-Fi and Bluetooth chips (ids, driver, firmware), Thunderbolt and USB4,
+  the TPM (ACPI TPM2 or TCPA table, TPM devices), batteries, AC adapters
+  and the embedded controller (with SMBIOS's portable battery), the
+  SMBus controllers (nothing probes the SMBus: no SMBus device is
+  listed, and no write is made to it), and the class devices (hardware
+  monitors, thermal zones, power supplies...) with their attributes;
+- `devices.txt` and `devices.json`: the device tree as `devices report`
+  writes it, identifiers kept;
 - the boot logs of the 5 boots before (`boot-logs/`: after a boot that
-  hung, the next one's report brings its log) and this boot's kernel
-  log (also `kernel.log`).
+  hung, the next one's report brings its log; of a log over 2 MiB its
+  last 2 MiB) and this boot's kernel log (also `kernel.log`).
+
+Each section is in a `try` of its own (`HardwareReport.Run.WritePart`): a
+section that fails is noted under "What could not be found out" and the
+report goes on.
+
+**Room on the stick.** The stick's FAT partition is 256 MiB and holds the
+boot files too (about 10 MiB). A report in QEMU is about 0.5 MiB; on a
+laptop, with its ACPI tables, video BIOS images and boot logs, a few
+MiB. A report keeps to a budget (`HardwareReport.Destination.ReportBudget`):
+48 MiB, or the volume's free space less 4 MiB when that is smaller, of
+which 2 MiB are kept for `report.txt`; no single file over 8 MiB. A file
+that does not fit is not written and named in the index ("Not
+written"); `report.txt` then starts with a note that room ran out, and
+the screen says so. At the end the screen shows where the report went,
+its size and the room left for more.
+
+**Time limit.** With `--power-off` (or `--time-limit=SECONDS`) a thread
+waits 300 seconds: if the report is not done by then (a device that
+hangs a query), it writes what the report has so far into `report.txt`
+with a note of where it stopped, and powers the machine off.
 
 With `--power-off` it turns the machine off 20 seconds after writing; the
 boot mode `report` (the `hwreport` service, `modes = report`) runs it so,
 and nothing else starts. `--no-rom` leaves the expansion ROMs alone,
-`--no-amdgpu` the AMD GPUs' registers.
+`--no-amdgpu` the AMD GPUs' registers. `make hwreport-qemu-test`
+(`scripts/test-hwreport.py`) boots a stick image in QEMU in `mode=report`
+twice, the second time with the stick nearly full, and checks the
+folders, the files, the power off and the note.
 
 It reads everything through one system call, `CallReadHardwareData`
 (277; `Abi.HardwareData.inc`; `Sys.HardwareData` in libsystem): (Kind,
@@ -273,9 +362,10 @@ pages go back), and the displays
 (`Drivers.DisplayDevice.DescribeDisplay`), and an AMD GPU's discovery
 binary and register text (`AmdGpu.Report`: the register BAR mapped for
 the reading, the binary read once per function and kept, so reading it in
-pieces is consistent). The kernel log, the memory
-map, the firmware's framebuffer and the displays anyone may read; the
-rest root only.
+pieces is consistent), the live codec dumps and USB descriptors (read
+whole in one call: they are made at each read), and the drivers'
+records. The kernel log, the memory map, the firmware's framebuffer and
+the displays anyone may read; the rest root only.
 
 Nothing is changed by reading. A BAR's size is found by writing ones to
 it with the device's decoding off, which would make a framebuffer in use
