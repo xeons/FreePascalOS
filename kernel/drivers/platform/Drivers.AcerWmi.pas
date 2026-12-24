@@ -323,8 +323,10 @@ begin
   Result := True;
 end;
 
-{ wmid3_set_function_mode with function 1, all devices FFFFh. }
-procedure SetFunctionMode(Acer: PAcerWmi; Status, Mask: Byte; What: PChar);
+{ wmid3_set_function_mode with function 1, all devices FFFFh: False
+  when the call fails or answers other than a 4-byte buffer; an error
+  in the answer is only reported. }
+function SetFunctionMode(Acer: PAcerWmi; Status, Mask: Byte; What: PChar): Boolean;
 var
   Input: array[0..7] of Byte;
   Output: TWmiData;
@@ -337,18 +339,23 @@ begin
   Input[4] := $FF;
   Input[5] := Status;
   Input[6] := Mask;
-  if not Call(Acer^.Wmid3, 1, @Input[0], SizeOf(Input), Output) or (Output.Kind <> WmiDataBuffer) or
-     (Output.Length <> 4) then
+  Result := Call(Acer^.Wmid3, 1, @Input[0], SizeOf(Input), Output) and (Output.Kind = WmiDataBuffer);
+  if Result and (Output.Length <> 4) then
   begin
-    DebugWrite('[acer-wmi] Cannot enable ');
-    DebugWriteLine(What);
-    Exit;
+    SayAcer('Unknown buffer length ', Output.Length, True);
+    Result := False;
   end;
-  if (Output.Bytes[0] <> 0) or (Output.Bytes[1] <> 0) then
+  if Result and ((Output.Bytes[0] <> 0) or (Output.Bytes[1] <> 0)) then
   begin
+    DebugBeginMessage;
     DebugWrite('[acer-wmi] Enabling ');
     DebugWrite(What);
-    DebugWriteLine(' failed');
+    DebugWrite(' failed: 0x');
+    DebugWriteHex(Output.Bytes[0], 1);
+    DebugWrite(' - 0x');
+    DebugWriteHex(Output.Bytes[1], 1);
+    DebugWriteLine('');
+    DebugEndMessage;
   end;
 end;
 
@@ -363,12 +370,15 @@ begin
       NoteRadioSwitchSoft(Acer^.Radios[Index].Switch, (States and RadioDevices[Index]) = 0);
 end;
 
+{ acer_rfkill_update: WLAN and Bluetooth. Linux asks for 3G with the
+  device bit (40h) where the capability (10h) is wanted, which no
+  interface answers, so 3G is not read there and is not here. }
 procedure UpdateRadios(Acer: PAcerWmi);
 var
   Index: Integer;
   On: Boolean;
 begin
-  for Index := 0 to RadioCount - 1 do
+  for Index := 0 to 1 do
     if (Acer^.Radios[Index].Switch <> nil) and GetRadio(Acer, Index, On) then
       NoteRadioSwitchSoft(Acer^.Radios[Index].Switch, not On);
 end;
@@ -497,8 +507,14 @@ begin
   if Acer^.Version2 then
   begin
     Acer^.Capability := Acer^.Capability or CapabilitySetFunctionMode;
-    SetFunctionMode(Acer, $10, $10, 'RF Button Driver');
-    SetFunctionMode(Acer, $01, $01, 'Launch Manager mode');
+    if not SetFunctionMode(Acer, $10, $10, 'RF Button') then
+      DebugWriteLine('[acer-wmi] Cannot enable RF Button Driver');
+    if not SetFunctionMode(Acer, $01, $01, 'Launch Manager') then
+    begin
+      DebugWriteLine('[acer-wmi] Cannot enable Launch Manager mode');
+      FreeKernelMemory(Acer);
+      Exit;
+    end;
   end;
   InitializePlatformKeys(Acer^.Keys, 'Acer WMI hotkeys');
   InitializeRadios(Acer);
