@@ -26,14 +26,16 @@
   (Drivers.RtsxUsb.Chip), reads the card status once, and sets up its
   two hosts: the SD host as an mmc host (Drivers.RtsxUsb.SdHost: a card
   host "mmcN" in the mmc classes, its light "mmcN::" with trigger
-  "mmcN") and the Memory Stick host (Drivers.RtsxUsb.MsHost), which no
-  Memory Stick layer uses yet. An SD card in the slot is brought up by
-  the mmc core (Drivers.Mmc.Rescan) and becomes a disk there and then.
+  "mmcN") and the Memory Stick host (Drivers.RtsxUsb.MsHost) with its
+  slot (Drivers.RtsxUsb.MsSlot: the Memory Stick core, a Memory Stick
+  PRO becomes a disk). An SD card in the slot is brought up by the mmc
+  core (Drivers.Mmc.Rescan, UHS-I where the card has it) and becomes a
+  disk there and then.
 
   The card detect is polled (Linux's MMC_CAP_NEEDS_POLL: once a second)
   by the reader's "SdCards" thread: a card put in is brought up and
-  arrives (Io.DiskArrival), one taken out has its disk go. A Memory
-  Stick put in is reported once.
+  arrives (Io.DiskArrival), one taken out has its disk go; the Memory
+  Stick slot is looked at in the same round.
 
   After waking (the device set up again, as reset_resume) the chip is
   reset and the card brought up again in place; the same card (its CID)
@@ -87,6 +89,7 @@ uses
   Drivers.RtsxUsb.SdCommands,
   Drivers.RtsxUsb.SdHost,
   Drivers.RtsxUsb.MsHost,
+  Drivers.RtsxUsb.MsSlot,
   Debug.Output;
 
 const
@@ -103,6 +106,7 @@ type
     Chip: TRtsxUsbChip;
     Sd: TRtsxSdHost;
     Ms: TRtsxMsHost;
+    MsSlot: TRtsxMsSlot;
     Mmc: TMmcHost;
     Node: PDeviceNode;
     CardHost: PCardHost;
@@ -113,7 +117,6 @@ type
       request that read them before; freed at the removal). }
     Retired: array[0..RetiredDiskCapacity - 1] of PMmcDisk;
     CardWasPresent: Boolean;
-    MsWasPresent: Boolean;
     { Set after waking: the chip and card set up again. }
     NeedsReset: Boolean;
     HasWatcher: Boolean;
@@ -166,11 +169,18 @@ begin
     DebugWrite(', 4-bit')
   else
     DebugWrite(', 1-bit');
-  if Disk^.Card.HighSpeed then
+  if Disk^.Card.Timing >= MmcTimingUhsSdr12 then
+  begin
+    DebugWrite(' ');
+    DebugWrite(MmcTimingText(Disk^.Card.Timing));
+  end
+  else if Disk^.Card.HighSpeed then
     DebugWrite(' high speed');
   DebugWrite(' at ');
   DebugWriteDecimal(Reader^.Mmc.ActualHertz div 1000000);
   DebugWrite(' MHz');
+  if Reader^.Mmc.Signal180 then
+    DebugWrite(', 1.8 V');
   if Disk^.BlockDevice^.WriteProtected then
     DebugWrite(', write protected');
   DebugWriteLine('');
@@ -252,6 +262,7 @@ begin
   ClaimMmcHost(@Reader^.Mmc);
   Disk := Reader^.Disk;
   Reader^.Disk := nil;
+  Reader^.Sd.CardInUse := False;
   MmcDiskIsGone(Disk);
   MmcPowerOff(@Reader^.Mmc);
   ReleaseMmcHost(@Reader^.Mmc);
@@ -273,6 +284,7 @@ begin
   ClaimMmcHost(@Reader^.Mmc);
   Disk := BringUpCard(Reader, True);
   Reader^.Disk := Disk;
+  Reader^.Sd.CardInUse := Disk <> nil;
   ReleaseMmcHost(@Reader^.Mmc);
   if Disk <> nil then
     AnnounceDiskArrival(Disk^.BlockDevice);
@@ -285,18 +297,23 @@ var
   Card: TMmcCard;
   Failure: TMmcAttachFailure;
   Same: Boolean;
+  Status: Word;
 begin
   AcquireMutex(Reader^.Chip.Lock);
   ResetChip(@Reader^.Chip);
   Reader^.Chip.CurrentClock := 0;
   Reader^.Sd.PowerMode := RtsxPowerOff;
+  GetCardStatus(@Reader^.Chip, Status);
   ReleaseMutex(Reader^.Chip.Lock);
+  RestartMsSlot(@Reader^.MsSlot);
   if Reader^.Disk = nil then
     Exit;
   ClaimMmcHost(@Reader^.Mmc);
   Reader^.Mmc.Ios.PowerMode := MmcPowerModeOff;
+  Reader^.Sd.CardInUse := False;
   Same := MmcCardIsPresent(@Reader^.Mmc) and MmcAttachCard(@Reader^.Mmc, Card, Failure) and
     MemoryIsEqual(@Card.Cid[0], @Reader^.Disk^.Card.Cid[0], SizeOf(Card.Cid));
+  Reader^.Sd.CardInUse := Same;
   if Same then
     Reader^.Disk^.Card := Card;
   ReleaseMmcHost(@Reader^.Mmc);
@@ -312,7 +329,6 @@ procedure WatchReader(Context: Pointer);
 var
   Reader: PRtsxUsbReader;
   Present: Boolean;
-  MsPresent: Boolean;
 begin
   Reader := PRtsxUsbReader(Context);
   while not Reader^.WatcherStopping do
@@ -326,12 +342,8 @@ begin
       SetUpAgain(Reader);
     end;
     Present := MmcCardIsPresent(@Reader^.Mmc);
-    MsPresent := Reader^.Chip.CardStatusValid and ((Reader^.Chip.CardStatus and StatusMsCard) <> 0);
-    if MsPresent and not Reader^.MsWasPresent then
-      Report(Reader, 'a Memory Stick is in the slot: its host is ready, no Memory Stick layer reads it yet');
-    Reader^.MsWasPresent := MsPresent;
-    if PollMsCardChange(@Reader^.Ms) then
-      Report(Reader, 'the Memory Stick slot changed');
+    { The card status just read has the stick's bit too. }
+    WatchMsSlot(@Reader^.MsSlot);
     if Present = Reader^.CardWasPresent then
       Continue;
     SleepMilliseconds(CardSettleMilliseconds);
@@ -376,7 +388,9 @@ begin
   DebugWrite(', SD host ');
   if Reader^.CardHost <> nil then
     DebugWrite(@Reader^.CardHost^.Host^.Name[0]);
-  DebugWrite(', Memory Stick host (no Memory Stick layer)');
+  DebugWrite(', Memory Stick host');
+  if Reader^.Chip.PollByControl then
+    DebugWrite(', status by endpoint 0');
   DebugWriteLine('');
   DebugEndMessage;
 end;
@@ -451,6 +465,7 @@ begin
   Reader^.Ms.Eject := True;
   EndWatcher(Reader);
   TakeCardAway(Reader, True);
+  FreeMsSlot(@Reader^.MsSlot, True);
   if Reader^.Light <> nil then
     UnregisterLight(Reader^.Light);
   Reader^.Light := nil;
@@ -499,6 +514,8 @@ begin
   SetUpSdHost(Reader);
   Reader^.Ms.Chip := @Reader^.Chip;
   SetUpRtsxMsHost(@Reader^.Ms);
+  Reader^.MsSlot.Chip := @Reader^.Chip;
+  Reader^.MsSlot.Ms := @Reader^.Ms;
   ReportFound(Reader);
   UsbAddResumeHandler(Usb, @ResumeReader, Reader);
   UsbAddRemovalHandler(Usb, @RemoveReader, Reader);
@@ -506,9 +523,11 @@ begin
   ClaimMmcHost(@Reader^.Mmc);
   Reader^.CardWasPresent := MmcCardIsPresent(@Reader^.Mmc);
   Reader^.Disk := BringUpCard(Reader, False);
+  Reader^.Sd.CardInUse := Reader^.Disk <> nil;
   ReleaseMmcHost(@Reader^.Mmc);
   if (Reader^.Disk <> nil) and DiskArrivalIsEnabled then
     AnnounceDiskArrival(Reader^.Disk^.BlockDevice);
+  StartMsSlot(@Reader^.MsSlot, DiskArrivalIsEnabled);
   Reader^.HasWatcher := CreateSystemThread(@WatchReader, Reader, DefaultThreadPriority + 4, 'SdCards', False) <> nil;
 end;
 
@@ -520,9 +539,9 @@ var
   Reader: PRtsxUsbReader;
 begin
   Reader := PRtsxUsbReader(Context);
-  Reader^.Ms.Eject := True;
   if not EndWatcher(Reader) then
     Exit(False);
+  StopMsSlot(@Reader^.MsSlot);
   { The card powered off (mmc_remove_host), then requests refused. }
   ClaimMmcHost(@Reader^.Mmc);
   MmcDiskIsGone(Reader^.Disk);
@@ -541,6 +560,7 @@ var
 begin
   Reader := PRtsxUsbReader(Context);
   FreeReaderParts(Reader);
+  FreeMsSlot(@Reader^.MsSlot, False);
   if Reader^.HasWatcher then
     { Its thread did not end: the record stays, the kernel's. }
     SetKernelMemoryOwner(Reader, LedgerOwnerKernel)

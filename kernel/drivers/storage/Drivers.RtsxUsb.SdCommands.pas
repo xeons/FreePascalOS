@@ -24,8 +24,11 @@
     command, SD_CFG2 its response type, SD_TRANSFER started in
     SD_TM_CMD_RSP mode and checked for end and idle; the response read
     back from SD_CMD0-4 (an R2's 16 bytes from the ping-pong buffer)
-    with SD_STAT1 for its CRC7 error; R1b given 3 s (busy_timeout's
-    default). CMD11 forces the clock to toggle first;
+    with SD_STAT1 for its CRC7 error; R1b given the command's
+    busy_timeout, 3 s without one. CMD11 forces the clock to toggle
+    first. Its error as Linux gives it: the USB transfer's (a timeout
+    ETIMEDOUT, else EIO), SD_TRANSFER_ERR EIO, the start bits or CRC7
+    EILSEQ;
   - blocks of 512 bytes (sd_rw_multi): the command first, then the
     block count, the ring buffer, the DMA count (MC_DMA_TC0-3) and
     direction, SD_TRANSFER in SD_TM_AUTO_READ_3 or _WRITE_3; the data on
@@ -74,11 +77,18 @@ type
     PowerMode: TRtsxPowerMode;
     { MS_OCP_NOW and MS_OCP_EVER as the last card detect read them. }
     OcpStatus: Word;
+    { A request timed out with no card set up (suppress_cd): the card
+      counts as gone until its card detect goes low. }
+    SuppressCardDetect: Boolean;
+    { The last failed command's error (cmd->error). }
+    LastError: TMmcError;
+    { A card is set up on the host (mmc->card), the reader's to say. }
+    CardInUse: Boolean;
   end;
 
-{ sd_send_cmd_get_rsp. }
+{ sd_send_cmd_get_rsp (BusyTimeout: R1b's, 0 the default). }
 function SdSendCommand(Host: PRtsxSdHost; Opcode: Byte; Argument: LongWord; ResponseType: TMmcResponseType;
-  out Response: array of LongWord): Boolean;
+  BusyTimeout: LongWord; out Response: array of LongWord): Boolean;
 { sd_rw_multi (the command sent already). }
 function SdTransferBlocks(Host: PRtsxSdHost; IsRead: Boolean; BlockCount: LongWord; Buffer: PByte): Boolean;
 { sd_normal_rw: the command with one block of BlockSize bytes. }
@@ -141,8 +151,17 @@ begin
   AddChipCommand(Chip, CommandWrite, RegisterSdCmd4, $FF, Byte(Argument));
 end;
 
+{ The error of a failed USB transfer. }
+function TransportError(Chip: PRtsxUsbChip): TMmcError;
+begin
+  if Chip^.LastTimedOut then
+    Result := MmcErrorTimedOut
+  else
+    Result := MmcErrorIo;
+end;
+
 function SdSendCommand(Host: PRtsxSdHost; Opcode: Byte; Argument: LongWord; ResponseType: TMmcResponseType;
-  out Response: array of LongWord): Boolean;
+  BusyTimeout: LongWord; out Response: array of LongWord): Boolean;
 var
   Chip: PRtsxUsbChip;
   Code: Byte;
@@ -156,10 +175,18 @@ begin
   Code := ResponseTypeCode(ResponseType);
   Timeout := 100;
   if Code = SdResponseTypeR1b then
-    Timeout := BusyTimeoutMilliseconds;
+  begin
+    Timeout := BusyTimeout;
+    if Timeout = 0 then
+      Timeout := BusyTimeoutMilliseconds;
+  end;
+  Host^.LastError := MmcErrorNone;
   if Opcode = SdSwitchVoltage then
     if not WriteChipRegister(Chip, RegisterSdBusStat, SdClockToggleEnable or SdClockForceStop, SdClockToggleEnable) then
+    begin
+      Host^.LastError := TransportError(Chip);
       Exit(False);
+    end;
   BeginCommands(Chip);
   AddCommandBytes(Chip, Opcode, Argument);
   AddChipCommand(Chip, CommandWrite, RegisterSdCfg2, $FF, Code);
@@ -177,14 +204,25 @@ begin
       AddChipCommand(Chip, CommandRead, Address, 0, 0);
   AddChipCommand(Chip, CommandRead, RegisterSdStat1, 0, 0);
   if not SendCommands(Chip, ModeCommandsResponse, 100) then
-    Exit(False);
-  if not GetResponse(Chip, SdResponseLength(Code), Timeout) or
-     ((Chip^.Response[0] and SdTransferError) <> 0) then
   begin
+    Host^.LastError := TransportError(Chip);
+    Exit(False);
+  end;
+  if not GetResponse(Chip, SdResponseLength(Code), Timeout) then
+  begin
+    Host^.LastError := TransportError(Chip);
+    ClearSdError(Host);
+    Exit(False);
+  end;
+  if (Chip^.Response[0] and SdTransferError) <> 0 then
+  begin
+    Host^.LastError := MmcErrorIo;
     ClearSdError(Host);
     Exit(False);
   end;
   Result := ParseSdResponse(@Chip^.Response[0], Code, Response) = SdResponseOk;
+  if not Result then
+    Host^.LastError := MmcErrorIllegalSequence;
 end;
 
 function SdTransferBlocks(Host: PRtsxSdHost; IsRead: Boolean; BlockCount: LongWord; Buffer: PByte): Boolean;
@@ -232,18 +270,28 @@ begin
   AddChipCommand(Chip, CommandWrite, RegisterSdCfg2, $FF, Config2);
   AddChipCommand(Chip, CommandWrite, RegisterSdTransfer, $FF, TransferMode or SdTransferStart);
   AddChipCommand(Chip, CommandCheck, RegisterSdTransfer, SdTransferEnd, SdTransferEnd);
+  Host^.LastError := MmcErrorNone;
   if not SendCommands(Chip, Flag, 100) then
+  begin
+    Host^.LastError := TransportError(Chip);
     Exit(False);
+  end;
   if not TransferChipData(Chip, IsRead, Buffer, DataLength, 10000) then
   begin
+    Host^.LastError := TransportError(Chip);
     ClearSdError(Host);
     Exit(False);
   end;
   Result := GetResponse(Chip, 1, 2000);
-  { Linux returns the end status's transfer error unchecked (and its
-    caller drops sd_rw_multi's result); here it fails the request. }
-  if Result and ((Chip^.Response[0] and SdTransferError) <> 0) then
+  if not Result then
+    Host^.LastError := TransportError(Chip)
+  else if (Chip^.Response[0] and SdTransferError) <> 0 then
   begin
+    { Linux (7.3.7) neither looks at the end status's transfer error nor
+      at what sd_rw_multi returns, so a failed transfer counts as done:
+      here it fails the request (EIO), as the card's data is not what
+      was asked for. }
+    Host^.LastError := MmcErrorIo;
     ClearSdError(Host);
     Result := False;
   end;
@@ -282,23 +330,40 @@ begin
   if Command <> nil then
     for Address := RegisterSdCmd1 to RegisterSdCmd4 do
       AddChipCommand(Chip, CommandRead, Address, 0, 0);
+  Host^.LastError := MmcErrorNone;
   if not SendCommands(Chip, ModeCommandsResponse, TimeoutMilliseconds) then
+  begin
+    Host^.LastError := TransportError(Chip);
     Exit(False);
+  end;
   if Command <> nil then
     Result := GetResponse(Chip, 5, TimeoutMilliseconds)
   else
     Result := GetResponse(Chip, 1, TimeoutMilliseconds);
-  if not Result or ((Chip^.Response[0] and SdTransferError) <> 0) then
+  if not Result then
+  begin
+    Host^.LastError := TransportError(Chip);
     Exit(False);
+  end;
+  if (Chip^.Response[0] and SdTransferError) <> 0 then
+  begin
+    Host^.LastError := MmcErrorIo;
+    Exit(False);
+  end;
   if Command <> nil then
     Command^.Response[0] := BigEndian32(@Chip^.Response[1]);
   if (Buffer = nil) or (ByteCount = 0) then
     Exit(True);
   { The even part, then an odd last byte. }
   if not ReadPingPongBuffer(Chip, Buffer, ByteCount - (ByteCount mod 2)) then
+  begin
+    Host^.LastError := TransportError(Chip);
     Exit(False);
+  end;
   if (ByteCount mod 2) <> 0 then
     Result := ReadChipRegister(Chip, PingPongBuffer2 + ByteCount, Buffer[ByteCount - 1]);
+  if not Result then
+    Host^.LastError := TransportError(Chip);
 end;
 
 { sd_write_data with the command (SD_TM_AUTO_WRITE_2). }
@@ -309,9 +374,13 @@ var
   Address: Word;
 begin
   Chip := Host^.Chip;
+  Host^.LastError := MmcErrorNone;
   if (Buffer <> nil) and (ByteCount <> 0) then
     if not WritePingPongBuffer(Chip, Buffer, ByteCount) then
+    begin
+      Host^.LastError := TransportError(Chip);
       Exit(False);
+    end;
   BeginCommands(Chip);
   AddCommandBytes(Chip, Command.Opcode, Command.Argument);
   AddChipCommand(Chip, CommandWrite, RegisterSdByteCountLow, $FF, Byte(ByteCount));
@@ -325,10 +394,12 @@ begin
   AddChipCommand(Chip, CommandCheck, RegisterSdTransfer, SdTransferEnd, SdTransferEnd);
   for Address := RegisterSdCmd1 to RegisterSdCmd4 do
     AddChipCommand(Chip, CommandRead, Address, 0, 0);
-  if not SendCommands(Chip, ModeCommandsResponse, TimeoutMilliseconds) then
+  if not SendCommands(Chip, ModeCommandsResponse, TimeoutMilliseconds) or
+     not GetResponse(Chip, 5, TimeoutMilliseconds) then
+  begin
+    Host^.LastError := TransportError(Chip);
     Exit(False);
-  if not GetResponse(Chip, 5, TimeoutMilliseconds) then
-    Exit(False);
+  end;
   Command.Response[0] := BigEndian32(@Chip^.Response[1]);
   Result := True;
 end;

@@ -50,6 +50,7 @@ const
   SdhciHostControl2 = $3E;
   SdhciCapabilities = $40;
   SdhciCapabilities1 = $44;
+  SdhciMaximumCurrent = $48;
   SdhciAdmaErrorStatus = $54;
   SdhciAdmaAddress = $58;
   SdhciAdmaAddressHigh = $5C;
@@ -83,6 +84,8 @@ const
   PresentCardInserted = LongWord(1) shl 16;
   PresentCardStable = LongWord(1) shl 17;
   PresentWriteEnabled = LongWord(1) shl 19;
+  { DAT[0]'s level (SDHCI_DATA_0_LVL_MASK). }
+  PresentData0Level = LongWord(1) shl 20;
 
   { Host control 1. }
   HostControlFourBitBus = $02;
@@ -144,9 +147,18 @@ const
 
   { Host control 2. }
   HostControl2SignalVoltage18 = $0008;
-  { The UHS mode select (SDHCI_CTRL_UHS_MASK) and SDR25. }
+  { The UHS mode select (SDHCI_CTRL_UHS_MASK, _SDR12 .. _DDR50). }
   HostControl2UhsMask = $0007;
+  HostControl2UhsSdr12 = $0000;
   HostControl2UhsSdr25 = $0001;
+  HostControl2UhsSdr50 = $0002;
+  HostControl2UhsSdr104 = $0003;
+  HostControl2UhsDdr50 = $0004;
+  { Driver strength (SDHCI_CTRL_DRV_TYPE_MASK; B is 0). }
+  HostControl2DriverTypeMask = $0030;
+  HostControl2DriverTypeB = $0000;
+  HostControl2ExecuteTuning = $0040;
+  HostControl2TunedClock = $0080;
   HostControl2PresetValueEnable = $8000;
 
   { Capabilities. }
@@ -156,6 +168,30 @@ const
   CapabilityVoltage33 = LongWord(1) shl 24;
   CapabilityVoltage30 = LongWord(1) shl 25;
   CapabilityVoltage18 = LongWord(1) shl 26;
+
+  { Capabilities 1 (version 3.00 and later). }
+  Capability1Sdr50 = LongWord($00000001);
+  Capability1Sdr104 = LongWord($00000002);
+  Capability1Ddr50 = LongWord($00000004);
+  Capability1DriverTypeA = LongWord($00000010);
+  Capability1DriverTypeC = LongWord($00000020);
+  Capability1DriverTypeD = LongWord($00000040);
+  { SDHCI_RETUNING_TIMER_COUNT_MASK (bits 11-8), SDHCI_USE_SDR50_TUNING,
+    SDHCI_RETUNING_MODE_MASK (bits 15-14). }
+  Capability1RetuningTimerShift = 8;
+  Capability1RetuningTimerMask = $F;
+  Capability1Sdr50Tuning = LongWord($00002000);
+  Capability1RetuningModeShift = 14;
+  Capability1RetuningModeMask = $3;
+  { SDHCI_TUNING_MODE_1: re-tuning by the timer. }
+  TuningMode1 = 0;
+
+  { Maximum current (SDHCI_MAX_CURRENT_330/300/180_MASK, in units of
+    SDHCI_MAX_CURRENT_MULTIPLIER mA). }
+  MaximumCurrent330Shift = 0;
+  MaximumCurrent300Shift = 8;
+  MaximumCurrent180Shift = 16;
+  MaximumCurrentMultiplier = 4;
 
   { Host version: the specification version in the low byte. }
   SpecificationVersion200 = 1;

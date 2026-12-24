@@ -118,6 +118,7 @@ uses
   Drivers.Sdhci.Registers,
   Drivers.Sdhci.Host,
   Drivers.Sdhci.MmcOperations,
+  Drivers.Sdhci.IntelDsm,
   Drivers.Mmc.Commands,
   Drivers.Mmc.Host,
   Drivers.Mmc.SdCard,
@@ -242,7 +243,12 @@ begin
     DebugWrite(', 4-bit')
   else
     DebugWrite(', 1-bit');
-  if Disk^.Card.HighSpeed then
+  if Disk^.Card.Timing >= MmcTimingUhsSdr12 then
+  begin
+    DebugWrite(' ');
+    DebugWrite(MmcTimingText(Disk^.Card.Timing));
+  end
+  else if Disk^.Card.HighSpeed then
     DebugWrite(' high speed');
   DebugWrite(' at ');
   DebugWriteDecimal(Host^.ClockHertz div 1000000);
@@ -607,6 +613,9 @@ begin
   GetPciFunctionDmaAttributes(Pci, Slot^.Host.Dma);
   FindPciSlotFixes(Pci^.VendorId, Pci^.DeviceId, Slot^.Fixes);
   Slot^.Host.Quirks.Flags := Slot^.Host.Quirks.Flags or Slot^.Fixes.QuirkFlags;
+  { Intel's slots: their _DSM for the signal voltage (intel_dsm_init). }
+  if Slot^.Fixes.Kind <> PciSlotGeneric then
+    FindIntelDsm(@Slot^.Host, Pci^.Segment, Pci^.Bus, Pci^.Device, Pci^.FunctionNumber);
   Taken := True;
   if Node <> nil then
     Node^.DriverContext := Slot;
@@ -668,6 +677,9 @@ begin
   end;
   Slot^.Host.Dma := Device^.Dma;
   SetPlatformQuirks(Device, Slot, Slot^.Host.Quirks);
+  { No control of these slots' IO line supply here (Linux's vqmmc
+    regulator): no 1.8 V signalling, no UHS-I. }
+  Slot^.Host.Quirks.Flags := Slot^.Host.Quirks.Flags or QuirkNoOneEightVolt;
   ListSlot(Slot);
   if StartSlot(Slot) then
     Inc(PlatformCardsFound);

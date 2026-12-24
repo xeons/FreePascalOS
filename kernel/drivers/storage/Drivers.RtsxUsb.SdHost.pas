@@ -21,10 +21,13 @@
   drivers/mmc/host/rtsx_usb_sdmmc.c, rtsx_usb_sdmmc_ops):
 
   - Request (sdmmc_request): refused without a card or after an over
-    current; no data: the command alone; 512-byte blocks (not MMC's
-    extended CSD) or CMD18/CMD25: the command, the blocks, then CMD12
-    and the FIFO flushed; else the short transfer. A failed request
-    looks at the card detect again (sdmmc_get_cd).
+    current (ENOMEDIUM); no data: the command alone; 512-byte blocks
+    (not MMC's extended CSD) or CMD18/CMD25: the command, the blocks,
+    then CMD12 and the FIFO flushed; else the short transfer. A failed
+    request looks at the card detect again (sdmmc_get_cd); one that
+    timed out while no card is set up (mmc->card) has the card counted
+    as absent until it is taken out (suppress_cd), so a card that does
+    not answer is not brought up again and again.
   - SetIos (sdmmc_set_ios): the power mode (power up: card select, share
     mode, the SD clock, the pull controls of the package, partial power,
     0.8-1 ms, full power with the SSC powered down, 20 ms, the SSC on,
@@ -39,14 +42,16 @@
   - CardDetect (sdmmc_get_cd): the card status's SD bit; its OCP bits
     kept, cleared (OCPCTL) when there is no card. ReadOnly: its write
     protect bit.
-  - SwitchSignalVoltage, CardBusy, ExecuteTuning: for UHS-I, which the
-    core does not use yet.
+  - SwitchSignalVoltage, CardBusy, ExecuteTuning: UHS-I's 1.8 V switch
+    (sdmmc_switch_voltage), the DAT lines (sdmmc_card_busy) and the RX
+    phase tuning (sdmmc_execute_tuning: none in DDR50).
   - The light "mmcN::" (rtsx_usb_led_control): CARD_GPIO, not while the
     card is powered off.
 
   The limits are rtsx_usb_init_host's: 250 kHz to 208 MHz, 3.2-3.4 V and
-  1.65-1.95 V, 4-bit data, SD and MMC high speed, requests of up to
-  512 KiB.
+  1.65-1.95 V, 4-bit data, SD and MMC high speed, UHS-I SDR12, SDR25
+  and SDR50 (not SDR104 or DDR50), a full power cycle, 400 mA at 3.3 V
+  and 800 mA at 1.8 V, requests of up to 512 KiB.
 }
 unit Drivers.RtsxUsb.SdHost;
 
@@ -93,7 +98,9 @@ begin
   if GetCardStatus(Chip, Status) then
   begin
     Host^.OcpStatus := (Status shr 4) and $03;
-    if (Status and StatusSdCard) <> 0 then
+    if (Status and StatusSdCard) = 0 then
+      Host^.SuppressCardDetect := False
+    else if not Host^.SuppressCardDetect then
     begin
       Host^.CardExist := True;
       Exit(True);
@@ -150,17 +157,26 @@ var
   StopType: TMmcResponseType;
 begin
   Data := Command.Data;
-  if not SdSendCommand(Host, Command.Opcode, Command.Argument, Command.ResponseType, Command.Response) then
+  if not SdSendCommand(Host, Command.Opcode, Command.Argument, Command.ResponseType, Command.BusyTimeoutMilliseconds,
+    Command.Response) then
+  begin
+    Command.Error := Host^.LastError;
     Exit(False);
+  end;
   Result := SdTransferBlocks(Host, Data^.IsRead, Data^.BlockCount, Data^.Buffer);
+  if not Result then
+    Command.Error := Host^.LastError;
   if IsMultipleBlockOpcode(Command.Opcode) then
   begin
     if Data^.IsRead then
       StopType := MmcResponseR1
     else
       StopType := MmcResponseR1b;
-    if not SdSendCommand(Host, MmcStopTransmission, 0, StopType, Stop) then
+    if not SdSendCommand(Host, MmcStopTransmission, 0, StopType, 0, Stop) and Result then
+    begin
+      Command.Error := Host^.LastError;
       Result := False;
+    end;
     WriteChipRegister(Host^.Chip, RegisterMcFifoControl, FifoFlush, FifoFlush);
   end;
 end;
@@ -171,6 +187,7 @@ var
   DataSize: LongWord;
 begin
   Host := PRtsxSdHost(Context);
+  Command.Error := MmcErrorNoMedium;
   if Host^.HostRemoval then
     Exit(False);
   Result := False;
@@ -181,17 +198,25 @@ begin
     if Command.Data <> nil then
       DataSize := Command.Data^.BlockCount * Command.Data^.BlockSize;
     if DataSize = 0 then
-      Result := SdSendCommand(Host, Command.Opcode, Command.Argument, Command.ResponseType, Command.Response)
+      Result := SdSendCommand(Host, Command.Opcode, Command.Argument, Command.ResponseType,
+        Command.BusyTimeoutMilliseconds, Command.Response)
     else if (((DataSize mod SdBlockSize) = 0) and (Command.Opcode <> MmcSendExtendedCsd)) or
             IsMultipleBlockOpcode(Command.Opcode) then
       Result := RunBlockRequest(Host, Command)
     else
       Result := SdTransferShort(Host, Command);
+    if Result then
+      Command.Error := MmcErrorNone
+    else if (DataSize = 0) or (Command.Error = MmcErrorNoMedium) then
+      Command.Error := Host^.LastError;
     ReleaseMutex(Host^.Chip^.Lock);
   end;
+  if Result then
+    Exit;
   { The card's presence looked at again: a removal is seen sooner. }
-  if not Result then
-    RtsxCardDetect(Host);
+  if not Host^.CardInUse and (Command.Error = MmcErrorTimedOut) then
+    Host^.SuppressCardDetect := True;
+  RtsxCardDetect(Host);
 end;
 
 { --- The bus ----------------------------------------------------------------- }
@@ -476,12 +501,13 @@ begin
   Result := Read and ((Status and Mask) <> Mask);
 end;
 
-{ sdmmc_execute_tuning: none for DDR50. }
-function RtsxExecuteTuning(Context: Pointer; Opcode: Byte): Boolean;
+{ sdmmc_execute_tuning: none for DDR50; no re-tuning timer. }
+function RtsxExecuteTuning(Context: Pointer; Opcode: Byte; out RetunePeriodSeconds: LongWord): Boolean;
 var
   Host: PRtsxSdHost;
 begin
   Host := PRtsxSdHost(Context);
+  RetunePeriodSeconds := 0;
   if Host^.HostRemoval then
     Exit(False);
   AcquireMutex(Host^.Chip^.Lock);
@@ -512,6 +538,8 @@ procedure SetUpRtsxSdMmcHost(Host: PRtsxSdHost; Mmc: PMmcHost);
 begin
   Host^.PowerMode := RtsxPowerOff;
   Host^.OcpStatus := 0;
+  Host^.SuppressCardDetect := False;
+  Host^.CardInUse := False;
   Mmc^.Operations.Request := @RtsxRequest;
   Mmc^.Operations.SetIos := @RtsxSetIos;
   Mmc^.Operations.CardDetect := @RtsxCardDetect;
@@ -521,7 +549,11 @@ begin
   Mmc^.Operations.CardBusy := @RtsxCardBusy;
   Mmc^.Operations.ExecuteTuning := @RtsxExecuteTuning;
   Mmc^.Context := Host;
-  Mmc^.Capabilities := MmcCapFourBitData or MmcCapSdHighSpeed;
+  Mmc^.Capabilities := MmcCapFourBitData or MmcCapSdHighSpeed or MmcCapUhsSdr12 or MmcCapUhsSdr25 or
+    MmcCapUhsSdr50 or MmcCapFullPowerCycle;
+  Mmc^.MaximumCurrent330 := 400;
+  Mmc^.MaximumCurrent300 := 0;
+  Mmc^.MaximumCurrent180 := 800;
   Mmc^.MinimumHertz := 250000;
   Mmc^.MaximumHertz := 208000000;
   { MMC_VDD_32_33 | MMC_VDD_33_34 | MMC_VDD_165_195. }

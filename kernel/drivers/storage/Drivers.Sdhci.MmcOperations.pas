@@ -29,6 +29,10 @@
   bus power's voltage window, the largest request the bounce buffer.
   The slot's driver adds what its kind of slot has (8-bit data, the
   reset line, non-removable: an Intel eMMC, Drivers.Sdhci.PciSlots).
+  UHS-I (capabilities, signal voltage, card busy, timings, tuning) is
+  Drivers.Sdhci.Uhs's. A failed command's error as sdhci_cmd_irq and
+  sdhci_data_irq give it: a timeout ETIMEDOUT, a CRC, end bit or index
+  error EILSEQ, the rest EIO.
 }
 unit Drivers.Sdhci.MmcOperations;
 
@@ -47,7 +51,9 @@ procedure SetUpSdhciMmcHost(Sdhci: PSdhciHost; Mmc: PMmcHost);
 implementation
 
 uses
-  Drivers.Sdhci.Registers;
+  Drivers.Sdhci.Registers,
+  Drivers.Sdhci.Uhs,
+  Drivers.Sdhci.IntelDsm;
 
 function BusLines(Width: TMmcBusWidth): Integer;
 begin
@@ -75,6 +81,17 @@ begin
   end;
 end;
 
+function ErrorOfStatus(Status: LongWord): TMmcError;
+begin
+  if (Status and (ErrorCommandTimeout or ErrorDataTimeout)) <> 0 then
+    Result := MmcErrorTimedOut
+  else if (Status and (ErrorCommandCrc or ErrorCommandEndBit or ErrorCommandIndex or ErrorDataCrc or
+          ErrorDataEndBit)) <> 0 then
+    Result := MmcErrorIllegalSequence
+  else
+    Result := MmcErrorIo;
+end;
+
 function SdhciRequest(Context: Pointer; var Command: TMmcCommand): Boolean;
 var
   Host: PSdhciHost;
@@ -88,6 +105,8 @@ begin
     Result := RunCommand(Host, Command.Opcode, Command.Argument, ResponseFlags(Command.ResponseType));
   for Index := 0 to 3 do
     Command.Response[Index] := Host^.Response[Index];
+  if not Result then
+    Command.Error := ErrorOfStatus(Host^.LastError);
 end;
 
 function SdhciSetIos(Context: Pointer; constref Previous, Wanted: TMmcIos; out ActualHertz: LongWord): Boolean;
@@ -107,21 +126,25 @@ begin
     { Bus power, 3.3 V signalling, one bit, legacy timing, the
       identification clock. }
     Result := PowerUpCard(Host);
+    Host^.Timing := Ord(MmcTimingLegacy);
+    { mmc_set_initial_signal_voltage: Intel's _DSM hears of 3.3 V. }
+    NotifyIntelSignalVoltage(Host, False);
     if Result and (Wanted.ClockHertz <> MmcIdentificationHertz) then
       Result := SetCardClock(Host, Wanted.ClockHertz);
     if Result and (Wanted.BusWidth <> MmcBusWidth1) then
       SetBusWidth(Host, BusLines(Wanted.BusWidth));
     if Result and (Wanted.Timing <> MmcTimingLegacy) then
-      SetHighSpeedTiming(Host, True);
+      SetSdhciTiming(Host, Wanted.Timing);
     ActualHertz := Host^.ClockHertz;
     Exit;
   end;
   if Wanted.BusWidth <> Previous.BusWidth then
     SetBusWidth(Host, BusLines(Wanted.BusWidth));
-  if Wanted.Timing <> Previous.Timing then
-    SetHighSpeedTiming(Host, Wanted.Timing <> MmcTimingLegacy);
+  { The clock before the timing (sdhci_set_ios's order). }
   if Wanted.ClockHertz <> Previous.ClockHertz then
     Result := SetCardClock(Host, Wanted.ClockHertz);
+  if Wanted.Timing <> Previous.Timing then
+    SetSdhciTiming(Host, Wanted.Timing);
   ActualHertz := Host^.ClockHertz;
 end;
 
@@ -171,6 +194,7 @@ begin
   else
     Mmc^.OcrAvailable := LongWord($00060000);
   Mmc^.MaximumRequestBytes := SdhciBounceBytes;
+  SetUpSdhciUhs(Sdhci, Mmc);
 end;
 
 end.

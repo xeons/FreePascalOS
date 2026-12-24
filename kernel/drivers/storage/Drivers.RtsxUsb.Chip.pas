@@ -27,7 +27,9 @@
   on bulk IN (82). Single registers also go by vendor request on
   endpoint 0 (the error clearing, the LED). The interrupt endpoint (83)
   is not used: Linux polls the card status (CARD_EXIST and OCPSTAT, a
-  batch on the bulk pipe: polling_pipe=1).
+  batch on the bulk pipe: polling_pipe=1; with the kernel option
+  "rtsx_usb.polling_pipe=0" the vendor request RTSX_USB_REQ_POLL on
+  endpoint 0, 2 bytes, 100 ms).
 
   A transfer is given at least 600 ms (rtsx_usb_transfer_data); a batch
   that fails has the chip's state machine errors cleared (SFSM_ED).
@@ -85,6 +87,10 @@ type
     CardStatusValid: Boolean;
     { The device was unplugged or the driver stopped: nothing is sent. }
     IsGone: Boolean;
+    { The last bulk transfer timed out (usb_bulk_msg's -ETIMEDOUT). }
+    LastTimedOut: Boolean;
+    { polling_pipe=0: the card status by endpoint 0. }
+    PollByControl: Boolean;
     Lock: TMutex;
   end;
 
@@ -133,6 +139,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Kernel.Options,
   Kernel.Scheduler;
 
 const
@@ -155,8 +162,10 @@ function BulkTransfer(Chip: PRtsxUsbChip; IsRead: Boolean; Buffer: PByte; Length
   TimeoutMilliseconds: LongWord; out Transferred: LongWord): Boolean;
 var
   Endpoint: Byte;
+  Status: TUsbTransferStatus;
 begin
   Transferred := 0;
+  Chip^.LastTimedOut := False;
   if Chip^.IsGone or Chip^.Usb^.IsGone then
     Exit(False);
   if TimeoutMilliseconds < MinimumTransferMilliseconds then
@@ -165,7 +174,9 @@ begin
     Endpoint := Chip^.BulkIn
   else
     Endpoint := Chip^.BulkOut;
-  Result := UsbBulkTransfer(Chip^.Usb, Endpoint, Buffer, Length, Transferred, TimeoutMilliseconds) = UsbTransferDone;
+  Status := UsbBulkTransfer(Chip^.Usb, Endpoint, Buffer, Length, Transferred, TimeoutMilliseconds);
+  Chip^.LastTimedOut := Status = UsbTransferTimedOut;
+  Result := Status = UsbTransferDone;
 end;
 
 function TransferChipData(Chip: PRtsxUsbChip; IsRead: Boolean; Buffer: PByte; Length: LongWord;
@@ -285,8 +296,24 @@ begin
 end;
 
 function GetCardStatus(Chip: PRtsxUsbChip; out Status: Word): Boolean;
+var
+  Raw: array[0..1] of Byte;
 begin
   Status := 0;
+  if Chip^.PollByControl then
+  begin
+    Raw[0] := 0;
+    Raw[1] := 0;
+    if Chip^.IsGone or Chip^.Usb^.IsGone then
+      Exit(False);
+    Result := UsbControlTransfer(Chip^.Usb, VendorDeviceIn, RequestPoll, 0, 0, @Raw[0], 2);
+    if not Result then
+      Exit;
+    Status := Word(Raw[0]) or (Word(Raw[1]) shl 8);
+    Chip^.CardStatus := Status;
+    Chip^.CardStatusValid := True;
+    Exit;
+  end;
   BeginCommands(Chip);
   AddChipCommand(Chip, CommandRead, RegisterCardExist, 0, 0);
   AddChipCommand(Chip, CommandRead, RegisterOcpStatus, 0, 0);
@@ -433,7 +460,10 @@ end;
 function InitializeChip(Chip: PRtsxUsbChip): Boolean;
 var
   Value: Byte;
+  Pipe: QWord;
 begin
+  { The module parameter polling_pipe (1, the bulk pipe, by default). }
+  Chip^.PollByControl := GetKernelOptionNumber('rtsx_usb.polling_pipe', Pipe) and (Pipe = 0);
   ClearStateMachineError(Chip);
   if not WriteChipRegister(Chip, RegisterFpdControl, SscPowerMask, SscPowerOn) then
     Exit(False);

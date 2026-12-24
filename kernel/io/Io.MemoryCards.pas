@@ -62,6 +62,10 @@ type
     BusWidth: LongWord;
     HighSpeed: Boolean;
     MmcTiming: Boolean;
+    { A UHS-I timing's debugfs name ("sd uhs SDR50"; nil: the above)
+      and 1.8 V signalling. }
+    UhsTiming: PChar;
+    Signal180: Boolean;
     CardInfo: TMemoryCardInfo;
   end;
 
@@ -69,6 +73,9 @@ function RegisterCardHost(Node: PDeviceNode; Driver: PChar): PCardHost;
 procedure UnregisterCardHost(Host: PCardHost);
 procedure SetCardHostBus(Host: PCardHost; ClockHertz, BusWidth: LongWord; HighSpeed: Boolean;
   MmcTiming: Boolean = False);
+{ UHS-I's timing name (mmc_ios_show's "sd uhs SDR12" .. "sd uhs DDR50";
+  nil for the others) and signalling, set after SetCardHostBus. }
+procedure SetCardHostSignalling(Host: PCardHost; UhsTiming: PChar; Signal180: Boolean);
 procedure RegisterMemoryCard(Host: PCardHost; constref Info: TMemoryCardInfo);
 procedure UnregisterMemoryCard(Host: PCardHost);
 
@@ -101,13 +108,18 @@ begin
   AddTextAttribute(List, 'driver', @Copy.Driver[0]);
   AddIntegerAttribute(List, 'clock', Copy.ClockHertz);
   AddIntegerAttribute(List, 'bus_width', Copy.BusWidth);
-  if Copy.HighSpeed and Copy.MmcTiming then
+  if Copy.UhsTiming <> nil then
+    AddTextAttribute(List, 'timing', Copy.UhsTiming)
+  else if Copy.HighSpeed and Copy.MmcTiming then
     AddTextAttribute(List, 'timing', 'mmc high-speed')
   else if Copy.HighSpeed then
     AddTextAttribute(List, 'timing', 'sd high-speed')
   else
     AddTextAttribute(List, 'timing', 'legacy');
-  AddTextAttribute(List, 'signal_voltage', '3.30 V');
+  if Copy.Signal180 then
+    AddTextAttribute(List, 'signal_voltage', '1.80 V')
+  else
+    AddTextAttribute(List, 'signal_voltage', '3.30 V');
   AddIntegerAttribute(List, 'card_present', Ord(Copy.Card <> nil));
 end;
 
@@ -257,6 +269,18 @@ begin
   Host^.BusWidth := BusWidth;
   Host^.HighSpeed := HighSpeed;
   Host^.MmcTiming := MmcTiming;
+  Host^.UhsTiming := nil;
+  Host^.Signal180 := False;
+  ReleaseMutex(Lock);
+end;
+
+procedure SetCardHostSignalling(Host: PCardHost; UhsTiming: PChar; Signal180: Boolean);
+begin
+  if Host = nil then
+    Exit;
+  AcquireMutex(Lock);
+  Host^.UhsTiming := UhsTiming;
+  Host^.Signal180 := Signal180;
   ReleaseMutex(Lock);
 end;
 
