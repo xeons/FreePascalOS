@@ -97,6 +97,47 @@ def check_unit(path):
     return problems
 
 
+def check_vector_stubs(root):
+    """Every amd64 vector the kernel registers a handler for, or programs
+    into the local APIC, needs an entry stub in
+    Kernel.Arch.DeviceInterruptStubs: without one its gate is empty and the
+    first interrupt is a general protection fault (vector 0xC0, corrected
+    machine checks, had none and crashed an Apollo Lake laptop; QEMU never
+    raises it)."""
+    stubs_path = os.path.join(root, 'kernel/core/amd64/Kernel.Arch.DeviceInterruptStubs.pas')
+    with open(stubs_path, encoding='utf-8', errors='replace') as stream:
+        stubs = stream.read()
+    stub_cases = set(re.findall(r'^\s*(\w+)(?:\s*\+\s*\d+)?\s*:\s*Result\s*:=\s*@InterruptStub', stubs, re.M))
+    aliases = {}
+    for path in ('hal/amd64/Hal.Platform.pas', 'hal/amd64/Hal.InterruptVectors.pas'):
+        full = os.path.join(root, path)
+        if os.path.exists(full):
+            with open(full, encoding='utf-8', errors='replace') as stream:
+                text = stream.read()
+                for name, value in re.findall(r'^\s*(\w+)\s*=\s*(\w+)\s*;', text, re.M):
+                    aliases[name] = value
+                # The HAL's vector functions (HalClockInterruptVector and
+                # the others): "Result := <constant>;" in their bodies.
+                for name, value in re.findall(r'^function\s+(Hal\w*Vector)\s*:\s*Byte;\s*begin\s*Result\s*:=\s*(\w+)\s*;',
+                                              text, re.M):
+                    aliases[name] = value
+    listing = subprocess.run(['git', '-C', root, 'ls-files', 'kernel', 'hal'], capture_output=True, text=True, check=True)
+    problems = []
+    for name in listing.stdout.split():
+        if not name.endswith('.pas') or '/arm64/' in name:
+            continue
+        with open(os.path.join(root, name), encoding='utf-8', errors='replace') as stream:
+            text = stream.read()
+        for vector in re.findall(r'(?:RegisterInterruptHandler|LocalApicSet\w*Vector|ConnectApicVector)\s*\(\s*([A-Z]\w*Vector)\b', text):
+            resolved = vector
+            while resolved not in stub_cases and resolved in aliases and aliases[resolved] != resolved:
+                resolved = aliases[resolved]
+            if resolved not in stub_cases:
+                problems.append(f'{os.path.join(root, name)}: vector {vector} gets a handler but has no entry stub '
+                                f'in Kernel.Arch.DeviceInterruptStubs (its gate would be empty)')
+    return problems
+
+
 def main():
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     listing = subprocess.run(['git', '-C', root, 'ls-files', 'kernel'], capture_output=True, text=True, check=True)
@@ -104,12 +145,13 @@ def main():
     problems = []
     for unit in units:
         problems += check_unit(unit)
+    problems += check_vector_stubs(root)
     for problem in problems:
         print(os.path.relpath(problem.split(':')[0], root) + ':' + problem.split(':', 1)[1])
     if problems:
-        print(f'interrupt-handler-check: {len(problems)} problem(s); queue a deferred call instead')
+        print(f'interrupt-handler-check: {len(problems)} problem(s)')
         return 1
-    print(f'interrupt-handler-check: {len(units)} kernel units, no forbidden calls in interrupt handlers')
+    print(f'interrupt-handler-check: {len(units)} kernel units, no forbidden calls in interrupt handlers, every handled vector has an entry stub')
     return 0
 
 

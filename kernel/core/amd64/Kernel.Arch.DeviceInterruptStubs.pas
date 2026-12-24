@@ -172,6 +172,20 @@ asm
   jmp CommonInterruptEntry
 end;
 
+procedure InterruptStubMachineCheckThreshold; assembler; nostackframe;
+asm
+  push qword 0
+  push dword MachineCheckThresholdVector
+  jmp CommonInterruptEntry
+end;
+
+procedure InterruptStubMachineCheckDeferred; assembler; nostackframe;
+asm
+  push qword 0
+  push dword MachineCheckDeferredVector
+  jmp CommonInterruptEntry
+end;
+
 procedure InterruptStubPlatformTimer; assembler; nostackframe;
 asm
   push qword 0
@@ -220,6 +234,8 @@ begin
     DeviceInterruptVectorFirst + 13: Result := @InterruptStubDevice13;
     DeviceInterruptVectorFirst + 14: Result := @InterruptStubDevice14;
     DeviceInterruptVectorFirst + 15: Result := @InterruptStubDevice15;
+    MachineCheckThresholdVector: Result := @InterruptStubMachineCheckThreshold;
+    MachineCheckDeferredVector: Result := @InterruptStubMachineCheckDeferred;
     ClockInterruptVector: Result := @InterruptStubClock;
     PlatformTimerInterruptVector: Result := @InterruptStubPlatformTimer;
     InterProcessorInterruptVector: Result := @InterruptStubInterProcessor;
