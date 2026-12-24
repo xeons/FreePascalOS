@@ -716,6 +716,7 @@ Audio drivers, HDMI audio, voice engine, effects, sound programs
     - `/dev/audio`, the default output ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
   - [The voice engine](architecture/sound.md#the-voice-engine)
   - [Effects and 3D audio](architecture/sound.md#effects-and-3d-audio)
+  - [The output equalizer](architecture/sound.md#the-output-equalizer)
   - [Programs and tests](architecture/sound.md#programs-and-tests)
 
 ### [Media and video decoders](architecture/media.md)
