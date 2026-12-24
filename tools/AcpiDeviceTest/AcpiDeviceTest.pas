@@ -259,6 +259,7 @@ begin
     Check(string(PChar(@HardwareId[0])) = 'PNP0D10', 'xHCI EISA hardware id');
     CheckNumber(CompatibleIdCount, 2, 'xHCI compatible ids (a package)');
     Check(string(PChar(@CompatibleIds[1][0])) = 'XHCI0001', 'xHCI second compatible id');
+    CheckNumber(UniqueId, 12, 'xHCI _UID "12": a string of digits is its number');
     Check(HasCoherency and Coherent, 'xHCI _CCA 1');
     Check(not HasDma, 'xHCI has no _DMA');
     CheckNumber(Resources.MemoryCount, 1, 'xHCI memory ranges');

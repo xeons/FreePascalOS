@@ -223,6 +223,7 @@ var
   Payload: PByte;
   PayloadLength: LongWord;
   Waited: QWord;
+  Attended: Boolean;
 begin
   if not SetHidPower(Hid, HidI2cPowerOn) then
     SayFailure(Hid, 'power on');
@@ -241,16 +242,37 @@ begin
   begin
     Deadline := ResetMilliseconds;
     Waited := 0;
+    Attended := False;
     repeat
       WaitForEventWithOptions(Hid^.Attended, 10, False);
       ResetEvent(Hid^.Attended);
       Inc(Waited, 10);
-      if ReadHidInput(Hid) and
+      { A level interrupt's device is read when it fired (Linux waits
+        for the reset's interrupt), and the line unmasked after. }
+      if Hid^.Attention = AttentionLevelInterrupt then
+      begin
+        if not HidAttentionAsserted(Hid) then
+          Continue;
+        Attended := True;
+        if ReadHidInput(Hid) and
+           (DecodeInput(@Hid^.Input[0], Hid^.InputLength, Payload, PayloadLength) = HidI2cInputReset) then
+          Break;
+        RearmHidAttention(Hid);
+      end
+      else if ReadHidInput(Hid) and
          (DecodeInput(@Hid^.Input[0], Hid^.InputLength, Payload, PayloadLength) = HidI2cInputReset) then
         Break;
     until Waited >= Deadline;
     RearmHidAttention(Hid);
-    if Waited >= Deadline then
+    if (Hid^.Attention = AttentionLevelInterrupt) and not Attended then
+    begin
+      { The line never fired: read by polling instead (the reset's
+        answer read now). }
+      DisconnectHidAttention(Hid);
+      Say(Hid, 'its level interrupt did not fire for the reset: read every 10 ms instead');
+      ReadHidInput(Hid);
+    end
+    else if Waited >= Deadline then
       Say(Hid, 'the device did not say its reset finished within a second; going on');
   end;
   if not HidI2cPowerOnAfterReset(Hid^.Descriptor.VendorId) then

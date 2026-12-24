@@ -55,6 +55,14 @@ function DeviceInterruptIsFree(Gsi: LongWord): Boolean;
   if there is none. }
 function ReadDeviceInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
 
+{ Masks or unmasks global system interrupt Gsi at its I/O APIC, its
+  routing kept (a level line whose device is served by a thread: Linux's
+  one-shot interrupts); callable from an interrupt handler. False if it
+  cannot be (no I/O APIC serves it). }
+function SetDeviceInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
+{ Whether SetDeviceInterruptMasked works here at all. }
+function DeviceInterruptsCanBeMasked: Boolean;
+
 { After a device interrupt's end at the local APIC: level triggered
   lines remapped by an AMD IOMMU (whose messages reach the local APIC as
   edge triggered, so it broadcasts no end of interrupt) get theirs at
@@ -253,6 +261,16 @@ begin
   end;
   Result := RouteGlobalInterrupt(Gsi, Vector, Byte(ReachableApicId(TargetProcessorId)), ActiveLow,
     LevelTriggered);
+end;
+
+function SetDeviceInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
+begin
+  Result := Available and not InputIsKept(Gsi) and SetGlobalInterruptMasked(Gsi, Masked);
+end;
+
+function DeviceInterruptsCanBeMasked: Boolean;
+begin
+  Result := Available;
 end;
 
 procedure EndRemappedLevelInterrupt;

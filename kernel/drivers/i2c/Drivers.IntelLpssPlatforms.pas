@@ -33,6 +33,12 @@
   The clocks and line timings are the platform facts Linux's
   intel-lpss-pci gives each id (read for the data, not translated):
 
+    Broxton (A and B steppings)                133 MHz, SDA hold 42 ns,
+                                                SDA fall 171 ns, SCL fall 208 ns
+    Apollo Lake                                 133 MHz, SDA hold 207 ns,
+                                                SDA fall 171 ns, SCL fall 208 ns
+    Gemini Lake                                 133 MHz, SDA hold 313 ns,
+                                                SDA fall 171 ns, SCL fall 290 ns
     Tiger Lake-LP (Sunrise Point class)        120 MHz, SDA hold 230 ns
     Cannon Lake, Comet Lake                     216 MHz, SDA hold 230 ns
     Ice Lake, Tiger Lake-H, Jasper Lake, Alder Lake (P, M, S), Raptor
@@ -40,6 +46,15 @@
                                                 133 MHz, SDA hold 42 ns,
                                                 SDA fall 171 ns, SCL fall 208 ns
     Elkhart Lake, Lunar Lake, Panther Lake      100 MHz, the Broxton class's lines
+
+  Broxton, Apollo Lake and Gemini Lake number their functions alike:
+  I2C 0-7 (base id + 0 ... + 0x0E, even ids), HS-UART 0-2 (+ 0x10,
+  + 0x12, + 0x14), SPI 0-2 (+ 0x16, + 0x18, + 0x1A) and HS-UART 3
+  (+ 0x42), for the bases 0x0AAC (Broxton A), 0x1AAC (Broxton B),
+  0x5AAC (Apollo Lake) and 0x31AC (Gemini Lake). Their UART and SPI
+  functions (100 MHz in Linux) are known here by name only
+  (FindLpssOtherFunction), for the device manager's reason: no driver
+  here drives an LPSS UART or SPI function yet.
 
   Raptor Lake-P laptops have the Alder Lake-P PCH ids. The firmware's
   SSCN/FMCN/FPCN counts, when the controller's ACPI companion has them,
@@ -81,7 +96,19 @@ const
   LpssTypeSpi = 2;
 
 type
-  TLpssFamily = (LpssSunrisePointClass, LpssCannonLakeClass, LpssBroxtonClass, LpssElkhartLakeClass);
+  TLpssFamily = (LpssSunrisePointClass, LpssCannonLakeClass, LpssBroxtonClass, LpssElkhartLakeClass,
+    LpssApolloLakeClass, LpssGeminiLakeClass);
+
+  { An LPSS function no driver here drives (an HS-UART or SPI one). }
+  TLpssOtherFunction = record
+    { LpssTypeUart or LpssTypeSpi }
+    FunctionType: LongWord;
+    { Its number among the SoC's functions of that type (HS-UART 0-3, SPI 0-2). }
+    Number: LongWord;
+    { The SoC ("Gemini Lake"). }
+    Name: PChar;
+    ClockKilohertz: LongWord;
+  end;
 
   TLpssI2cPlatform = record
     Family: TLpssFamily;
@@ -100,6 +127,11 @@ function FindLpssI2cPlatform(DeviceId: Word; out Platform: TLpssI2cPlatform): Bo
 { The device ids one by one, for the driver's match table. }
 function LpssI2cIdCount: Integer;
 function LpssI2cIdAt(Index: Integer): Word;
+{ An HS-UART or SPI function of the Broxton class SoCs; False for any
+  other id. }
+function FindLpssOtherFunction(DeviceId: Word; out Found: TLpssOtherFunction): Boolean;
+function LpssOtherIdCount: Integer;
+function LpssOtherIdAt(Index: Integer): Word;
 { The function type CAPS says (LpssTypeI2c, ...). }
 function LpssFunctionType(Capabilities: LongWord): LongWord;
 function LpssHasDma(Capabilities: LongWord): Boolean;
@@ -130,9 +162,47 @@ const
     (ClockKilohertz: 120000; SdaHoldNanoseconds: 230; SdaFallNanoseconds: 0; SclFallNanoseconds: 0),
     (ClockKilohertz: 216000; SdaHoldNanoseconds: 230; SdaFallNanoseconds: 0; SclFallNanoseconds: 0),
     (ClockKilohertz: 133000; SdaHoldNanoseconds: 42; SdaFallNanoseconds: 171; SclFallNanoseconds: 208),
-    (ClockKilohertz: 100000; SdaHoldNanoseconds: 42; SdaFallNanoseconds: 171; SclFallNanoseconds: 208));
+    (ClockKilohertz: 100000; SdaHoldNanoseconds: 42; SdaFallNanoseconds: 171; SclFallNanoseconds: 208),
+    (ClockKilohertz: 133000; SdaHoldNanoseconds: 207; SdaFallNanoseconds: 171; SclFallNanoseconds: 208),
+    (ClockKilohertz: 133000; SdaHoldNanoseconds: 313; SdaFallNanoseconds: 171; SclFallNanoseconds: 290));
 
-  LpssI2cIds: array[0..106] of TLpssId = (
+  LpssI2cIds: array[0..138] of TLpssId = (
+    { Broxton A stepping }
+    (DeviceId: $0AAC; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $0AAE; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $0AB0; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $0AB2; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $0AB4; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $0AB6; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $0AB8; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $0ABA; Family: LpssBroxtonClass; Name: 'Broxton'),
+    { Broxton B stepping }
+    (DeviceId: $1AAC; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $1AAE; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $1AB0; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $1AB2; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $1AB4; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $1AB6; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $1AB8; Family: LpssBroxtonClass; Name: 'Broxton'),
+    (DeviceId: $1ABA; Family: LpssBroxtonClass; Name: 'Broxton'),
+    { Apollo Lake }
+    (DeviceId: $5AAC; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    (DeviceId: $5AAE; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    (DeviceId: $5AB0; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    (DeviceId: $5AB2; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    (DeviceId: $5AB4; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    (DeviceId: $5AB6; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    (DeviceId: $5AB8; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    (DeviceId: $5ABA; Family: LpssApolloLakeClass; Name: 'Apollo Lake'),
+    { Gemini Lake }
+    (DeviceId: $31AC; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
+    (DeviceId: $31AE; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
+    (DeviceId: $31B0; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
+    (DeviceId: $31B2; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
+    (DeviceId: $31B4; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
+    (DeviceId: $31B6; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
+    (DeviceId: $31B8; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
+    (DeviceId: $31BA; Family: LpssGeminiLakeClass; Name: 'Gemini Lake'),
     { Tiger Lake-LP }
     (DeviceId: $A0C5; Family: LpssSunrisePointClass; Name: 'Tiger Lake-LP'),
     (DeviceId: $A0C6; Family: LpssSunrisePointClass; Name: 'Tiger Lake-LP'),
@@ -254,6 +324,59 @@ const
     (DeviceId: $E451; Family: LpssElkhartLakeClass; Name: 'Panther Lake-P'),
     (DeviceId: $E478; Family: LpssElkhartLakeClass; Name: 'Panther Lake-P'),
     (DeviceId: $E479; Family: LpssElkhartLakeClass; Name: 'Panther Lake-P'));
+
+type
+  TLpssSocBase = record
+    Base: Word;
+    Name: PChar;
+  end;
+
+const
+  { The Broxton class SoCs' first I2C id; their UART and SPI functions
+    follow it (OtherOffsets). }
+  OtherSocBases: array[0..3] of TLpssSocBase = (
+    (Base: $0AAC; Name: 'Broxton'),
+    (Base: $1AAC; Name: 'Broxton'),
+    (Base: $5AAC; Name: 'Apollo Lake'),
+    (Base: $31AC; Name: 'Gemini Lake'));
+
+  OtherFunctionsPerSoc = 7;
+  OtherOffsets: array[0..OtherFunctionsPerSoc - 1] of Word = ($10, $12, $14, $42, $16, $18, $1A);
+  OtherTypes: array[0..OtherFunctionsPerSoc - 1] of LongWord = (LpssTypeUart, LpssTypeUart, LpssTypeUart,
+    LpssTypeUart, LpssTypeSpi, LpssTypeSpi, LpssTypeSpi);
+  OtherNumbers: array[0..OtherFunctionsPerSoc - 1] of LongWord = (0, 1, 2, 3, 0, 1, 2);
+  { Linux's bxt_uart_info and bxt_spi_info. }
+  OtherClockKilohertz = 100000;
+
+function FindLpssOtherFunction(DeviceId: Word; out Found: TLpssOtherFunction): Boolean;
+var
+  Soc: Integer;
+  Index: Integer;
+begin
+  ZeroMemory(@Found, SizeOf(Found));
+  for Soc := Low(OtherSocBases) to High(OtherSocBases) do
+    for Index := Low(OtherOffsets) to High(OtherOffsets) do
+      if OtherSocBases[Soc].Base + OtherOffsets[Index] = DeviceId then
+      begin
+        Found.FunctionType := OtherTypes[Index];
+        Found.Number := OtherNumbers[Index];
+        Found.Name := OtherSocBases[Soc].Name;
+        Found.ClockKilohertz := OtherClockKilohertz;
+        Exit(True);
+      end;
+  Result := False;
+end;
+
+function LpssOtherIdCount: Integer;
+begin
+  Result := Length(OtherSocBases) * OtherFunctionsPerSoc;
+end;
+
+function LpssOtherIdAt(Index: Integer): Word;
+begin
+  Result := OtherSocBases[Low(OtherSocBases) + Index div OtherFunctionsPerSoc].Base +
+    OtherOffsets[Index mod OtherFunctionsPerSoc];
+end;
 
 function LpssI2cIdCount: Integer;
 begin

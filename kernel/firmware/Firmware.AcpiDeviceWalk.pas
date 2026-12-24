@@ -174,6 +174,43 @@ begin
   ReleaseValue(Value);
 end;
 
+{ _UID: an integer, or a string of decimal digits as that number (Linux
+  compares _UID as text, so "1" and 1 are the same there too); 0 for
+  anything else. }
+function ChildUniqueId(Node: PAmlNode): QWord;
+const
+  MaximumDigits = 19;
+var
+  Value: TAmlValue;
+  Text: PChar;
+  Length: LongWord;
+  Index: LongWord;
+begin
+  Result := 0;
+  if not EvaluateChild(Node, '_UID', Value) then
+    Exit;
+  if Value.Kind = AmlInteger then
+    Result := Value.Integer
+  else if Value.Kind = AmlString then
+  begin
+    Text := PChar(ValueData(Value));
+    Length := ValueLength(Value);
+    while (Length > 0) and (Text[Length - 1] = #0) do
+      Dec(Length);
+    if (Length > 0) and (Length <= MaximumDigits) then
+      for Index := 0 to Length - 1 do
+      begin
+        if (Text[Index] < '0') or (Text[Index] > '9') then
+        begin
+          Result := 0;
+          Break;
+        end;
+        Result := Result * 10 + QWord(Ord(Text[Index]) - Ord('0'));
+      end;
+  end;
+  ReleaseValue(Value);
+end;
+
 { An id value (EISA integer or string) as text; False if it is neither. }
 function IdText(constref Value: TAmlValue; var Text: TAcpiIdText): Boolean;
 var
@@ -427,7 +464,7 @@ var
 begin
   BuildPath(Node, Device.Path);
   ReadCompatibleIds(Node, Device);
-  Device.UniqueId := ChildInteger(Node, '_UID', 0);
+  Device.UniqueId := ChildUniqueId(Node);
   ReadResources(Node, '_CRS', Device.Resources);
   ReadCoherency(Node, Device);
   ReadDmaRanges(Node, Device);

@@ -181,6 +181,14 @@ function MapPlatformMemoryWriteBack(Device: PPlatformDevice; Index: Integer; out
 { Connects interrupt Index of the device's _CRS. }
 function ConnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
+{ Connects interrupt Index (a global system interrupt, not one another
+  controller numbers) as a line its handler has to itself and may mask
+  while a thread serves the device (Io.InterruptRouting's
+  ConnectExclusiveGlobalInterrupt); Gsi is its line, for
+  SetExclusiveGlobalInterruptMasked. DisconnectPlatformInterrupt gives
+  it back. }
+function ConnectPlatformExclusiveInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
+  Context: Pointer; out Gsi: LongWord): Boolean;
 { Disconnects what ConnectPlatformInterrupt connected (Handler and
   Context as given then); False if it was not connected. }
 function DisconnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
@@ -418,6 +426,20 @@ begin
     Exit(Device^.InterruptConnect(Device^.InterruptController, Device, Index, Handler, Context));
   PlatformInterruptProgramming(Device, Index, Programming);
   Result := ConnectOwnedGlobalInterrupt(Programming.GlobalInterrupt, Programming.LevelTriggered,
+    Programming.ActiveLow, Handler, Context, PlatformInterruptOwner(PlatformDeviceIndex(Device)));
+end;
+
+function ConnectPlatformExclusiveInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
+  Context: Pointer; out Gsi: LongWord): Boolean;
+var
+  Programming: TInterruptProgramming;
+begin
+  Gsi := 0;
+  if (Index < 0) or (Index >= Device^.Resources.InterruptCount) or Assigned(Device^.InterruptConnect) then
+    Exit(False);
+  PlatformInterruptProgramming(Device, Index, Programming);
+  Gsi := Programming.GlobalInterrupt;
+  Result := ConnectExclusiveGlobalInterrupt(Programming.GlobalInterrupt, Programming.LevelTriggered,
     Programming.ActiveLow, Handler, Context, PlatformInterruptOwner(PlatformDeviceIndex(Device)));
 end;
 

@@ -230,6 +230,7 @@ Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
 
 - [Device interrupts](architecture/interrupts-acpi.md#device-interrupts)
   - Platform devices' interrupts ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
+  - Exclusive lines ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
   - Interrupt remapping ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
 - [The ACPI namespace and its AML](architecture/interrupts-acpi.md#the-acpi-namespace-and-its-aml)
 - [ACPI events, sleep states and shutting down](architecture/interrupts-acpi.md#acpi-events-sleep-states-and-shutting-down)
@@ -2201,6 +2202,7 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel 
   - Connecting a pin ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
   - The interrupt ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
 - [Intel GPIO](architecture/touchpad.md#intel-gpio)
+  - Broxton class SoCs ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
   - Communities and groups ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
   - ACPI numbers ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
   - Binding ([in Intel GPIO](architecture/touchpad.md#intel-gpio))

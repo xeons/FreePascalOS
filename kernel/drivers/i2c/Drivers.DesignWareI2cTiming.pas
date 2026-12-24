@@ -70,7 +70,8 @@ procedure ComputeTiming(Mode: TI2cSpeedMode; ClockKilohertz, FallNanoseconds: Lo
 procedure ComputeTimingWithFalls(Mode: TI2cSpeedMode; ClockKilohertz, SdaFallNanoseconds,
   SclFallNanoseconds: LongWord; out Timing: TDesignWareTiming);
 { The firmware's SSCN/FMCN/FPCN package (Values: its integers, Count of
-  them) into Timing's counts and hold; False (Timing kept) unless it has
+  them) into Timing's counts and hold; False (Timing kept) unless it is
+  three integers (Linux's i2c_dw_acpi_params: package.count == 3) with
   usable HCNT and LCNT. }
 function TimingFromFirmwareValues(const Values: array of QWord; Count: Integer;
   var Timing: TDesignWareTiming): Boolean;
@@ -141,13 +142,13 @@ function TimingFromFirmwareValues(const Values: array of QWord; Count: Integer;
   var Timing: TDesignWareTiming): Boolean;
 begin
   Result := False;
-  if (Count < 2) or (Length(Values) < 2) then
+  if (Count <> 3) or (Length(Values) < 3) then
     Exit;
   if (Values[0] = 0) or (Values[1] = 0) or (Values[0] > $FFFF) or (Values[1] > $FFFF) then
     Exit;
   Timing.HighCount := Word(Values[0]);
   Timing.LowCount := Word(Values[1]);
-  if (Count >= 3) and (Length(Values) >= 3) and (Values[2] <= $FFFF) then
+  if Values[2] <= $FFFF then
     Timing.SdaHold := Word(Values[2]);
   Result := True;
 end;
