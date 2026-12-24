@@ -1,6 +1,6 @@
 # The Intel driver on Gen9 LP
 
-<!-- summary: Broxton/Apollo Lake and Gemini Lake: display takeover, DMC, audio, CDCLK; the GT still to do -->
+<!-- summary: Broxton/Apollo Lake and Gemini Lake: takeover, panel power and backlight, mode setting and hotplug, DMC, audio, CDCLK; the GT still to do -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md). The driver itself, its
@@ -80,6 +80,18 @@ notice, as the Gen12 units do.
 | `Drivers.IntelGen9Dpll` | the port PLLs' dividers and register values (pure, host-tested) | `intel_dpll_mgr.c`, `intel_dpll.c` |
 | `Drivers.IntelBroxtonPhyTables` | the DDI PHYs' layout and register addresses, the swing tables (pure, host-tested) | `intel_dpio_phy.c`, `bxt_dpio_phy_regs.h`, `intel_ddi_buf_trans.c` |
 | `Drivers.IntelBroxtonPhy` | PHY power-up, voltage swing, lane optimization, the port PLLs | `intel_dpio_phy.c`, `intel_dpll_mgr.c` |
+| `Drivers.IntelVbtPanel` | the VBT's eDP block (power sequence, bpp, fast link, low swing, `pwm_delays`) and backlight block | `intel_bios.c` |
+| `Drivers.IntelPanelPowerTimings` | the panel power delays and register values (pure, host-tested) | `intel_pps.c` |
+| `Drivers.IntelPanelPower` | the BXT panel power sequencer: VDD, power on/off, backlight enable | `intel_pps.c` |
+| `Drivers.IntelGen9BacklightLevels` | the PWM period, minimum, level maths (pure, host-tested) | `intel_backlight.c` |
+| `Drivers.IntelGen9Backlight` | the BXT PWM backlight as the system's | `intel_backlight.c` |
+| `Drivers.IntelGen9Ddb` | DDB split and plane allocation, WM_LINETIME (pure, host-tested) | `skl_watermark.c` |
+| `Drivers.IntelGen9DdiValues` | DDI register values, step order, DP link choice (pure, host-tested) | `intel_ddi.c`, `intel_display.c`, `intel_dp.c` |
+| `Drivers.IntelGen9Ddi` | lighting and darkening a port and its pipe, link training's source side | `intel_ddi.c`, `intel_display.c` |
+| `Drivers.IntelGen9Outputs` | outputs from the VBT, detection, modes, the hotplug thread | `intel_dp.c`, `intel_hdmi.c`, `intel_hotplug.c` |
+| `Drivers.IntelGen9PipeBuffers` | the DDB shares and watermarks written, shrinking pipes first | `skl_watermark.c`, `skl_universal_plane.c` |
+| `Drivers.IntelGen9Modeset` | the KMS commit on a pipe: CDCLK, link, enable/disable | `intel_display.c`, `intel_cdclk.c` |
+| `Drivers.IntelGen9State` | the Gen9 display state the units share | |
 
 Changed for Gen9: `Drivers.IntelGpu` (stolen base, options, the GT
 skipped), `Drivers.IntelInterrupts` (Gen8 dispatch), `Drivers.IntelPowerWells`,
@@ -90,35 +102,147 @@ field, the plane format), `Drivers.IntelPlanes`, `Drivers.IntelDiagnostics`,
 
 ### Display takeover
 
-As on Gen12 the firmware's modes are kept and flipped: `intel.modeset=on`
-is refused on Gen9 LP (the mode-set path is Gen12's PLLs and DDI
-buffers). The readout finds the eDP transcoder by its input pipe, else
-the pipe's own transcoder. The Asus firmware scales an 800x600 frame
-buffer to the 1366x768 panel with a pipe scaler; `PrepareIntelPipeUnscale`
-computes display 10 watermarks for the panel's width (pcode's
-latencies, IPC as the firmware set it, the plane's existing DDB share)
-and the first flip, inside the vblank evasion, writes PIPESRC,
-PLANE_SIZE, detaches the scalers (two on pipes A and B, one on C) and
-writes PLANE_WM 0-7 and the transition watermark. If the DDB share is too
-small for level 0 the pipe is not taken over and the firmware's frame
-buffer stays.
+With `intel.modeset=off` (the default) the firmware's modes are kept and
+flipped, as on Gen12. The readout finds the eDP transcoder by its input
+pipe, else the pipe's own transcoder. The Asus firmware scales an
+800x600 frame buffer to the 1366x768 panel with a pipe scaler;
+`PrepareIntelPipeUnscale` computes display 10 watermarks for the panel's
+width (pcode's latencies, IPC as the firmware set it, the plane's
+existing DDB share) and the first flip, inside the vblank evasion,
+writes PIPESRC, PLANE_SIZE, detaches the scalers (two on pipes A and B,
+one on C) and writes PLANE_WM 0-7 and the transition watermark. If the
+DDB share is too small for level 0 the pipe is not taken over and the
+firmware's frame buffer stays.
+
+### Panel power and backlight
+
+Whatever drives the modes, an eDP child on port A gets its panel power
+sequencer and backlight at bring-up (`StartGen9Panel`). The sequencer
+(two on BXT/GLK, C7200h + 100h each, no PP_DIVISOR or port select) is the
+VBT's backlight controller when the backlight is a PWM, else the one with
+the panel on, then with VDD forced, then 0 (`pps_initial_setup`). The
+delays are the larger of the registers' and the VBT's, or the eDP 1.3
+limits when both are 0 (T1+T3 210, T8/T9 50, T10 500, T11+T12 510 ms);
+PP_ON/PP_OFF get the power up/down delays with 1 for the backlight ones
+(the driver waits those itself), BXT_POWER_CYCLE_DELAY the power cycle in
+100 ms + 1. Power on, off, VDD and the backlight enable bit follow
+`intel_pps.c` (PP_STATUS polled every 10 ms up to 5 s, the power cycle
+and backlight delays from timestamps).
+
+The backlight is the BXT PWM (`BXT_BLC_PWM_CTL/FREQ/DUTY` at C8250h,
+controller 1 at C8350h through `UTIL_PIN_CTL`): the period is
+BXT_BLC_PWM_FREQ's, else 19.2 MHz over the VBT's frequency (200 Hz when
+0), the minimum the VBT's (at most 64/255) scaled to the period. It is
+registered with `Io.Backlight` as `intel-bxt-pwm` at native priority,
+ahead of ACPI's video output, so the brightness keys and settings reach
+it; the system's level 0-1000 is a duty between the minimum and the
+period; 0 (blanked) turns the PWM off as `bxt_disable_backlight` and the
+next level on again as `bxt_enable_backlight`. `intel.backlight=off`
+keeps ACPI's. A VBT whose backlight entry is not a PWM (type 2) leaves
+the backlight to ACPI, as Linux leaves it unregistered.
+
+### CDCLK
+
+`Gen9PipeMinimumCdclk` is `intel_crtc_min_cdclk` for an unscaled pipe:
+the pixel rate over 1 pixel a clock (Broxton) or 2 (Gemini Lake), with
+audio at least 2 x 96 MHz and, for DP at HBR2 on four lanes, 432 MHz
+(WA #1144, Broxton) or 316.8 MHz (WA #1145, Gemini Lake). The lowest
+table entry at least that is chosen (`bxt_calc_cdclk`). `SetGen9Cdclk`
+is `bxt_set_cdclk`: pcode's 80000000h request, the DE PLL off and on at
+`DIV_ROUND_CLOSEST(vco, 19.2 MHz)` when the VCO changes, CDCLK_CTL (synced
+to a pipe's vblank only for a divider change on a named pipe), pcode's
+voltage level, read back. Gemini Lake has one VCO (633.6 MHz); on
+Broxton only 624 MHz needs the other (1248 MHz), which a mode set does
+only with every other pipe dark. CDCLK is raised, never lowered.
+
+### Watermarks and the DDB
+
+`Drivers.IntelGen9Ddb` is `skl_crtc_allocate_ddb` and
+`skl_crtc_allocate_plane_ddb` for a pipe with a primary plane and a
+cursor: the DBUF (508 blocks Broxton, 1020 Gemini Lake, one slice) is
+split among the active pipes by width; the cursor takes the end of its
+pipe's share (32 blocks alone, 8 with other pipes, or what a 256-wide
+ARGB cursor needs at the highest level that fits); the primary takes
+its blocks at the highest level whose planes all fit plus the rest
+(it is the only plane with a data rate); levels above are turned off
+when they do not fit and get the level below's blocks and lines
+(`skl_need_wm_copy_wa`), the transition watermark dropped likewise.
+`WM_LINETIME` is the line time in 1/8 us, halved with IPC (WA #1135).
 
 ### Mode setting
 
-Written and host-tested so far, not yet used by a mode change: the DDI
-PHYs (Broxton: PHY0 with ports B and C on two channels, PHY1 with port A
-and the calibration resistor; Gemini Lake: PHY0 B, PHY1 A, PHY2 C), their
-power-up as `bxt_dpio_phy_init` (punit power bit, the reserved bit
-polled, IREF offsets E4h, power gating, PHY1's GRC copied, the 20 us
-reset delay on Gemini Lake, COMMON_RESET_DIS), the voltage swing
-(margin, scale, de-emphasis per lane, the group registers around it) and
-lane latency optimization; the port PLLs on the 100 MHz reference: DP
-rates from `bxt_dp_clk_val`, HDMI by `chv_find_best_dpll` with
-`intel_limits_bxt`, the coefficients by VCO range and the lane stagger
-by port clock, enabled and read back as Linux does. The swing table is
-HDMI's (entry from the VBT's `hdmi_level_shifter_value`, default 9), eDP's
-low swing when the VBT's `edp_vswing_preemph` nibble for the panel is 0,
-else DP's. On the takeover each lit port logs its PHY and PLL.
+`intel.modeset=on` turns on the Gen9 LP path (`StartGen9Modeset`): power
+well 2 and Gemini Lake's AUX and DDI IO wells requested, the PHYs of the
+VBT's ports initialized if dark, pcode's latencies read, the firmware's
+lit outputs recorded (their PLL, link and DDI_BUF_CTL), every output
+detected. A lit pipe whose plane cannot be flipped as it is (tiled,
+another format, scaled without the unscale) is darkened then, for the
+first commit to light afresh (`pipe A darkened for a fresh mode set:
+...`). KMS gets a CRTC, primary and cursor plane per pipe and a
+connector per output; an output the firmware lit can have only its pipe,
+the others any pipe the firmware left dark. The emulation's first commit
+shows the firmware's mode unchanged (it is the connector's first mode),
+so the boot does no mode set.
+
+A commit's CRTC change goes through `ApplyGen9Crtc` (the Gen9 lock held):
+a lit pipe that goes dark, changes output or mode is darkened first
+(planes, then `hsw_crtc_disable`'s order: eDP backlight enable bit and
+its delay, the PWM, transcoder off and waited, DDI function off,
+scalers detached, DP sink D3, transcoder clock off, DDI buffer off and
+its idle wait, eDP VDD on and panel off, the port PLL off) and the other
+pipes get its DDB share. A pipe to light gets its link (DP: 24 bpp, the
+VBT's bpp for eDP if lower, 18 for a 6-bit EDID; the lowest of
+RBR/HBR/HBR2 the sink and the VBT's `dp_max_link_rate` allow, then the
+fewest lanes up to the sink's and the VBT's `dp_max_lane_count`; an eDP
+panel before eDP 1.4 (DPCD 700h below 3) the highest rate and most lanes,
+as Linux's `use_max_params`; HDMI: 8 bpc, four lanes, DVI signalling), CDCLK raised if needed, the DDB shared out
+again (lit pipes that shrink are written first, armed by their PLANE_SURF
+and a vblank waited, then those that grow), then `EnableGen9Output` runs
+`Gen9EnableSteps`' list: lane optimization, the port PLL, eDP panel
+power, signal levels (DP entry 0, HDMI the VBT's level shift), sink D0
+(three tries), link training (DOWNSPREAD_CTRL 0 and 8b/10b, then
+`Drivers.IntelDpTraining` whose source side here disables a running
+buffer, reprograms the PLL for a fallback rate, writes DDI_BUF_CTL and
+DP_TP_CTL with TPS1 and waits for the buffer, and on each adjust request
+sets every lane's Broxton swing entry; idle then normal pattern at the
+end, port A not waiting for idle as on Linux; the equalization pattern
+is the highest both ends have at any rate, as `intel_dp_training_pattern`:
+TPS3 from DPCD 1.2, TPS4 from 1.4 on Gemini Lake), TRANS_CLK_SEL (not eDP),
+TRANS_MSA_MISC, PIPESRC, PIPE_MISC (6 bpc dithered), M1/N1 and timings,
+TRANS_MULT, the frame start delay, TRANSCONF, WM_LINETIME, the DDI
+function, the transcoder on, for HDMI the signal levels and DDI buffer,
+for eDP the PWM then the panel's backlight enable. Last the plane's DDB
+share, watermarks and PLANE_SIZE are written; the commit then shows the
+plane. A failed step darkens the port again and the commit reports it.
+
+### Outputs and hotplug
+
+An output per VBT child on ports A-C (eDP, DP or HDMI, its AUX channel,
+GMBUS pin, lane reversal, level shift and DP rate limit). eDP is always
+connected (DPCD and EDID read with VDD forced for the read when the
+panel is off; the firmware's EDID if AUX gives none); DP is connected
+when the DPCD answers, HDMI when the EDID reads over GMBUS. The modes:
+the firmware's (for a lit output) first, the EDID's detailed timings,
+its established and standard sizes as CVT reduced-blanking timings, for
+an eDP panel without EDID the VBT's panel timing, and 1024x768 if nothing
+else; each kept only if the port can make it (`Gen9ModeProblem`: no
+interlace, at most 4096x4096; HDMI from 25 MHz up to 300 (Broxton) or
+340 MHz (Gemini Lake), the VBT's `hdmi_max_data_rate` (the Asus VBT says
+297 MHz for port B) and 165 MHz for a monitor whose EDID has no
+extension (not HDMI: single-link DVI), not 223.3-240 MHz, within the
+PLL's dividers, as `hdmi_port_clock_valid`; DP within a link; CDCLK
+within the platform's).
+
+A thread polls GEN8_DE_PORT_ISR's live hotplug bits (3 + port, inverted
+in hardware as the VBT says) every 250 ms. A change on a DP or HDMI port
+detects it again (the Gen9 lock held), publishes the connector's status,
+modes and EDID under the device's Lock, and calls the display
+emulation's `ChangeEmulatedConnector`: a new monitor gets a display
+device of its own (its preferred mode), one that was unplugged has its
+CRTC turned off by a commit (the output stays registered and dark; the
+display device layer cannot drop a display) and lit again at its size
+when a monitor comes back. With a userland KMS master the emulation does
+not commit; the master sees the connector's new state when it asks.
 
 ### DMC, audio, hotplug
 
@@ -138,17 +262,38 @@ Asus E210MA (Gemini Lake, eDP 1366x768, firmware frame buffer 800x600):
 
     [intel] Gemini Lake (device 3185, revision ..), graphics 9, display 10, GT0, south bridge ...
     [intel] power wells (main): firmware 0x..., driver 0x..., now 0x...
+    [intel] eDP panel power: sequencer 0 (the VBT's), power up 200 ms, backlight on 12 / off 200 ms, power down 50 ms, power cycle 500 ms (PP_ON 0x07D00001, PP_OFF 0x01F40001)
+    [intel] backlight: BXT PWM controller 0, period 19200 (the firmware's; the VBT says 1000 Hz), minimum 0, duty N, on
+    [backlight] using intel-bxt-pwm (19201 levels ...)   (instead of acpi-video)
     [intel] port A: PHY1 on, PLL at 270000 kHz   (the eDP link's rate, whatever the firmware trained)
     [intel] pipe A: the firmware scales 800x600 to 1366x768; the first commit shows the mode unscaled (watermark levels 0-N)
     [intel] the Gen9 GT is not driven yet: no render node
     [intel] 1 pipe(s) taken over, vblanks by MSI
     [intel] display audio: 1 port(s), pipe B HDMI on DDI 1 (ELD, N formats)   (with HDMI plugged at boot)
 
+With `intel.modeset=on` also:
+
+    [intel] Gen9 output 0: eDP on port A, AUX 0
+    [intel] Gen9 output 1: HDMI on port B, GMBUS pin 1, level shift 8
+    [intel] Gen9 output 2: DP on port C, AUX 2
+    [intel] Gen9 LP mode setting on: 3 outputs, CDCLK 79200 kHz, DBUF 1020 blocks
+    [intel] hotplug: HDMI on port B connected, EDID read
+    [intel] pipe B lit: 1920x1080 at 148500 kHz on port B (HDMI, 24 bpp), CDCLK 316800 kHz, DDB 424-1020
+    [intel] hotplug: HDMI on port B disconnected
+    [intel] pipe B darkened
+
+(the period and CDCLK are what the firmware left; the HDMI port's GMBUS
+pin and level shift are the VBT's.) A failed light-up says
+`pipe B not lit: link training` (or the step that failed).
+
 With `intel.dmc=on`: `i915/glk_dmc_ver1_04.bin: DMC 1.4, 2072 dwords;
 loading` and `the main DMC is loaded (display C states stay off)`.
 Acer (Apollo Lake, 1920x1080 frame buffer): `Broxton (Apollo Lake) (device
 5A84, ...), graphics 9, display 9`, then the same without the unscale line when the firmware's mode is unscaled; the DMC line names
-`i915/bxt_dmc_ver1_07.bin: DMC 1.7, 1967 dwords`. If the takeover goes
+`i915/bxt_dmc_ver1_07.bin: DMC 1.7, 1967 dwords`; the panel power and
+backlight lines carry its VBT's delays and frequency, and with
+`intel.modeset=on` `DBUF 508 blocks` and a DP or HDMI pipe's line with
+`CDCLK 288000 kHz` or more (one pixel a clock). If the takeover goes
 wrong, `intel.display=off` leaves the firmware's frame buffer as the
 console (`intel.display=off: the display is left to the firmware`).
 
@@ -162,18 +307,50 @@ HDMI on B, DisplayPort on C, `hpd_invert`, panel type 2, the eDP power
 sequence, a 1 kHz backlight), the Asus E210MA's real VBT when
 `INTEL_ASUS_VBT` names a hardware report's copy (it is skipped
 otherwise: firmware is never kept in the tree), and linux-firmware's glk
-and bxt DMC files when the download is there. QEMU cannot emulate an Intel GPU;
+and bxt DMC files when the download is there. `Gen9PanelTests.pas`: the
+panel power plan (the Asus VBT's 200/12/200/50/500 ms and PP_ON
+07D00001h, PP_OFF 01F40001h, cycle field 6; the registers' larger
+delays; the eDP limits and their 600 ms cycle), the sequencer choice,
+the PWM period (19200 at 1 kHz, 96000 at the 200 Hz default), the VBT
+minimum (clamped to 64), levels to duty and back, the CDCLK a mode needs
+(1366x768 on Gemini Lake 79.2 MHz, audio 316.8, the HBR2 x4
+workarounds, Broxton's 288/576/624 MHz and VCOs). `Gen9PipeTests.pas`:
+the DDB split and allocation for 1366x768 on Gemini Lake (988 + 32
+blocks, level 5) and 1920x1080 on Broxton (476 + 32, two pipes 254 each
+with a 30-block cursor, a 120-block share holding level 3 with level 4
+copied), WM_LINETIME, every DDI register value, the enable and disable
+step order for eDP, DP and HDMI, the DP link choice, and a scripted sink
+stepping swing/pre-emphasis requests through Broxton entries 0, 4, 5, 8,
+9 (pre-emphasis capped at swing 3). QEMU cannot emulate an Intel GPU;
 the QEMU graphics tests only show nothing else broke.
 
 ### Differences from Linux kept on purpose
 
-- The DDB split the firmware made is kept; Linux reallocates it
-  (`skl_allocate_plane_ddb`). IPC stays as the firmware set it; Linux
-  turns it on for Broxton and Gemini Lake.
-- CDCLK is raised for audio and not lowered when the codec lets power
-  go (`glk_force_audio_cdclk(false)`).
-- Modes other than the firmware's, hotplug-driven mode sets, and
-  suspend/resume are not done on Gen9 LP (driver suspend is off there).
+- Without `intel.modeset=on` the firmware's DDB split is kept; Linux
+  reallocates it. IPC stays as the firmware set it; Linux turns it on.
+- CDCLK is raised and never lowered (also after audio lets go,
+  `glk_force_audio_cdclk(false)`). A CDCLK on Broxton's other VCO is
+  refused while another pipe is lit (Linux re-sets every pipe).
+- DP: only the standard rates (no eDP 1.4 rate table, `LINK_RATE_SET`),
+  no MST, no PSR, no DSC, no FEC; at most 8 bits per colour (Linux takes
+  10 for a 10-bit monitor); link training falls back inside the commit
+  (Linux re-runs the mode set); no sink count or downstream port checks.
+- HDMI: no AVI or other infoframes, so the port signals DVI (no audio on
+  a newly lit HDMI pipe; Linux sends HDMI with infoframes to an HDMI
+  sink); no scrambling, so Gemini Lake stops at 340 MHz (Linux 594); no
+  DP++ dual mode adapter handling. Only the EDID's first block is read.
+- CDCLK counts audio's minimum for every DP and HDMI pipe (Linux only
+  for pipes with audio): a CDCLK at least as high as Linux's.
+- Pipe gamma and CSC are not loaded: the planes bypass them (Linux's
+  default with no LUT set is the same picture).
+- Watermarks and buffers are written for the primary plane and cursor;
+  the other two universal planes stay as reset (off).
+- VDD for an eDP read is turned off at once (Linux delays it); the VBT's
+  `pwm_delays` are parsed and not used, as in Linux.
+- Hotplug is polled every 250 ms from the live ISR bits (Linux takes the
+  interrupt); an output lit on one pipe cannot move to another in one
+  commit; display audio ports are the ones the firmware lit.
+- Suspend/resume is not done on Gen9 LP (driver suspend is off there).
 - The DSI transcoders (MIPI A/C) are not read: neither laptop has DSI.
 
 ### Status of Gen9 LP and what is left
@@ -181,16 +358,15 @@ the QEMU graphics tests only show nothing else broke.
 Built, host-tested where pure, not yet run on the hardware: platform
 recognition, stolen memory, Gen8 interrupts, power wells and DC states,
 the takeover with flips (and the unscale), the DMC, display audio with
-CDCLK, hotplug detection. Still to do, in order:
+CDCLK, hotplug detection, the eDP panel power sequencer and BXT PWM
+backlight, and `intel.modeset=on`'s mode setting and hotplug. Still to
+do, in order:
 
-1. Mode setting, the rest: eDP panel power sequencing (`intel_pps.c`,
-   Broxton's PPS registers and the VBT's delays), the BXT backlight
-   (`BXT_BLC_PWM_*` at C8250h, the VBT's PWM frequency and its
-   `pwm_delays`), CDCLK changes across VCOs (every pipe off), the DDI
-   enable sequence using the PHY and PLL units (power domains for the
-   port's DDI IO and AUX, DDI_BUF_CTL, TRANS_DDI_FUNC_CTL, DP link
-   training with the BXT swing levels, HDMI), then HDMI/DP hotplug mode
-   sets.
+1. On the laptops: boot with `intel.modeset=on`, plug and unplug HDMI
+   and DP (USB-C on the Acer if it has DP alt mode through a VBT port),
+   check the brightness keys; fix what the hardware says. Then HDMI
+   infoframes and audio on hotplugged pipes, eDP rate tables, CDCLK
+   lowering, suspend/resume of the Gen9 display.
 2. The GT: Gen9 forcewake (FORCEWAKE_RENDER_GEN9 A278h, MEDIA A270h,
    BLITTER A188h and the Gen9 ranges), Gen8 ELSP execlists and their
    CSB, the Gen9 context image layout and descriptor, the BXT/GLK
