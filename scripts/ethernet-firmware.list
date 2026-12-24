@@ -1,0 +1,25 @@
+# The Ethernet firmware the Realtek RTL8168/8111, RTL8125 and RTL8126
+# drivers (kernel/drivers/network) load, from linux-firmware
+# (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git),
+# its r8169 entry, under LICENSE.r8169. rtl_nic/ also holds the r8152
+# entry's USB Ethernet files (rtl8153*, rtl8156*), which no driver here
+# loads, so the patterns name the r8169 families only. Like the
+# other firmware lists it is not in this repository:
+# scripts/fetch-gpu-firmware.sh downloads it into
+# ~/Downloads/sources/linux-firmware (make ethernet-firmware), and
+# scripts/make-system-disk.sh copies what is there into /lib/firmware on
+# the system disk, with the licence and a WHENCE.ethernet.
+#
+# One pattern a line, then the licence file.
+
+rtl_nic/rtl8105e-*.fw                       LICENSE.r8169
+rtl_nic/rtl8106e-*.fw                       LICENSE.r8169
+rtl_nic/rtl8107e-*.fw                       LICENSE.r8169
+rtl_nic/rtl8125*.fw                         LICENSE.r8169
+rtl_nic/rtl8126*.fw                         LICENSE.r8169
+rtl_nic/rtl8127*.fw                         LICENSE.r8169
+rtl_nic/rtl8168*.fw                         LICENSE.r8169
+rtl_nic/rtl8261*.bin                        LICENSE.r8169
+rtl_nic/rtl8402-*.fw                        LICENSE.r8169
+rtl_nic/rtl8411-*.fw                        LICENSE.r8169
+rtl_nic/rtl9151a-*.fw                       LICENSE.r8169

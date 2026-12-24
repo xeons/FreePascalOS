@@ -167,13 +167,16 @@ such as `session-test/`).
 
 ```
 make gpu-firmware     # AMD (Navi 22, Navi 48) and Intel (Alder Lake-P, Tiger Lake) graphics
-make wifi-firmware    # the Intel, Realtek and MediaTek Wi-Fi firmware (and the graphics list)
+make wifi-firmware    # the Intel, Realtek, MediaTek and Qualcomm Wi-Fi firmware
+make bluetooth-firmware  # Intel's Bluetooth firmware
+make ethernet-firmware   # Realtek's rtl_nic Ethernet firmware
 ```
 
-Both download from linux-firmware into `~/Downloads/sources/linux-firmware`,
-never into the repository; `make system-disk` and `make usb-image` then
-put the files, with their licences, in `/lib/firmware`. The Realtek
-Ethernet firmware is in the repository (`firmware/`).
+Each runs the same download, which takes every list in `scripts/`, from
+linux-firmware into `~/Downloads/sources/linux-firmware`, never into the
+repository; `make system-disk` and `make usb-image` then put the files,
+with their licences, in `/lib/firmware`. No firmware is in the
+repository, as in Linux's own tree.
 
 ### PDF CMaps and filter lists
 
