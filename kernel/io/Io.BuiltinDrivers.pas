@@ -73,6 +73,7 @@ uses
   Drivers.WmiBinaryMof,
   Drivers.AcerWireless,
   Drivers.IntelVirtualButtons,
+  Drivers.SocButtons,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -148,6 +149,7 @@ begin
   RegisterWmiBinaryMofDriver;
   RegisterAcerWirelessDriver;
   RegisterIntelVirtualButtonsDriver;
+  RegisterSocButtonsDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;

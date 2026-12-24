@@ -408,6 +408,15 @@ C8h/C9h rotate lock) and the switch map (CCh tablet, CDh laptop; the dock
 codes ignored). Not done: the wake-up mode around suspend and `VGBS` after
 resume.
 
+**The tablet mode switch** (`Drivers.SocButtons`, soc_button_array.c's
+`soc_button_INT33D3` with gpio-keys): `INT33D3` and `ID9001` are one
+switch, `tablet_mode`, from GPIO 0 (active high, 50 ms debounce). Its
+interrupt only queues a deferred call; the `soc-buttons` thread waits out
+the debounce, reads the line and reports `InputSwitchTabletMode` when it
+changed (and once at start). It needs the GPIO controller's driver: on the
+Acer that is `INT3452` (Apollo Lake), which has none yet, so it logs "the
+tablet_mode GPIO could not be connected" there.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags
