@@ -269,7 +269,12 @@ begin
   if Output^.HasDpcd then
     Output^.HasEdid := ReadIntelEdidOverAux(Gpu, Output^.AuxIndex, 0, @Output^.Edid[0]) and ValidEdid(Output^.Edid);
   ReadExtensions(Gpu, Output);
-  if VddTurnedOn then
+  { VDD off again; also VDD the firmware left forced, which Linux takes
+    over at init (pps_vdd_init, with an AUX power reference) and turns
+    off once init is done (intel_pps_init_late, edp_panel_vdd_work): kept
+    forced, it would hold the panel's VDD up for good. }
+  if VddTurnedOn or ((Output^.Kind = Gen9OutputEdp) and (Gpu^.Gen9.Panel.Sequencer >= 0) and
+     IntelPanelHasVdd(Gpu)) then
     IntelPanelVddOff(Gpu);
   { eDP: the panel is always there (the firmware's EDID stands in). }
   if (Output^.Kind = Gen9OutputEdp) and not Output^.HasEdid and Gpu^.HasFirmwareEdid then
