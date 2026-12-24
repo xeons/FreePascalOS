@@ -122,6 +122,7 @@ uses
   Drivers.IntelSuspend,
   Drivers.IntelDmc,
   Drivers.IntelPipeUnscale,
+  Drivers.IntelGen8Interrupts,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -364,6 +365,8 @@ begin
     Exit;
   if Gpu^.DmcAllowed then
     LoadIntelDmc(Gpu);
+  if Gpu^.Facts.IsGen9LowPower then
+    EnableGen9HotplugDetection(Gpu);
   if ReadFirmwareDisplay(Gpu) = 0 then
   begin
     Log('the firmware lit no pipe: the display is left to it');

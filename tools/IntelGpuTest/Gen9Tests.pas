@@ -26,7 +26,8 @@
   out: eDP on A, HDMI on B, DisplayPort on C), and the real VBT of an
   Asus E210MA (Gemini Lake) from a hardware report when its path (the
   test's second argument, make's INTEL_ASUS_VBT) is there; firmware is
-  never kept in the tree. Both are checked for their outputs, panel type, eDP power sequence and backlight.
+  never kept in the tree. Both are checked for their outputs and hotplug
+  inversion, panel type, eDP power sequence and backlight.
 }
 unit Gen9Tests;
 
@@ -51,6 +52,9 @@ uses
 
 const
   Gen9ChildBytes = 38;
+  { The BDB's version word, after the 48-byte VBT header and the BDB's
+    16-byte signature. }
+  BdbVersionOffset = 48 + 16;
 
 procedure RunPlatformChecks;
 const
@@ -297,6 +301,8 @@ begin
     (Vbt.Children[1].DdcPin = 1), Name + ' output 2: HDMI on port B, GMBUS pin 1 (BXT''s DDI B)');
   Check(Vbt.Children[2].IsDisplayPort and (Vbt.Children[2].Port = 2) and (Vbt.Children[2].AuxChannel = $20) and
     (Vbt.Children[2].DdcPin = 2), Name + ' output 3: DisplayPort on port C, AUX C, GMBUS pin 2');
+  Check(Vbt.Children[0].HotplugInverted and Vbt.Children[1].HotplugInverted,
+    Name + ': hpd_invert on ports A and B');
   CheckNumber(Vbt.PanelType, 2, Name + ': panel type 2');
   Check(Vbt.PowerSequence.Valid, Name + ': its eDP power sequence');
   CheckNumber(Vbt.PowerSequence.PowerUpToAux, 2000, Name + ': T1+T3 200 ms');
@@ -316,6 +322,10 @@ begin
   BuildGen9Vbt(Builder);
   ParseIntelVbt(@Builder.Data[0], Builder.Length, 10, Vbt);
   CheckGen9Vbt(Vbt, 'the Gemini Lake VBT made here');
+  Check(not Vbt.Children[2].HotplugInverted, 'its port C is not inverted');
+  Builder.Data[BdbVersionOffset] := 195;
+  ParseIntelVbt(@Builder.Data[0], Builder.Length, 10, Vbt);
+  Check(Vbt.Valid and not Vbt.Children[0].HotplugInverted, 'hpd_invert is ignored before BDB 196');
 end;
 
 procedure RunAsusVbtChecks(const Path: string);
@@ -330,6 +340,7 @@ begin
   end;
   ParseIntelVbt(@Data[0], Length(Data), 10, Vbt);
   CheckGen9Vbt(Vbt, 'the Asus E210MA''s VBT');
+  Check(Vbt.Children[2].HotplugInverted, 'the Asus inverts port C too');
 end;
 
 procedure RunGen9Tests(const VbtPath: string);

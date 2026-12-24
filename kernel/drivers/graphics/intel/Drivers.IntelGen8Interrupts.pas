@@ -107,11 +107,18 @@ procedure EnableGen8VideoInterrupts(Gpu: PIntelGpu; Bits: LongWord; Video0, Vide
 procedure SetGen8PmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 procedure SetGen8PmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
 
+{ bxt_hpd_detection_setup: PCH_PORT_HOTPLUG's detection on for the
+  ports A to C that have an output in the VBT (all three without a VBT),
+  inverted where the VBT says so; GEN8_DE_PORT_ISR's hotplug bits then
+  show what is connected. Broxton and Gemini Lake only. }
+procedure EnableGen9HotplugDetection(Gpu: PIntelGpu);
+
 implementation
 
 uses
   Runtime.Atomic,
-  Drivers.IntelMmio;
+  Drivers.IntelMmio,
+  Drivers.IntelVbt;
 
 const
   Gen8GtInterruptStatus = $44300;
@@ -130,6 +137,12 @@ const
   HighHalfShift = 16;
   HalfMask = $FFFF;
   AllMasked = LongWord($FFFFFFFF);
+  { PCH_PORT_HOTPLUG (SHOTPLUG_CTL): PORTx_HOTPLUG_ENABLE and
+    BXT_DDIx_HPD_INVERT of ports A, B and C. }
+  PortHotplugControl = $C4030;
+  HotplugPorts = 3;
+  HotplugEnable: array[0..HotplugPorts - 1] of LongWord = (1 shl 28, 1 shl 4, 1 shl 12);
+  HotplugInvert: array[0..HotplugPorts - 1] of LongWord = (1 shl 27, 1 shl 3, 1 shl 11);
 
 function BankRegister(Base: LongWord; Bank: LongInt): LongWord;
 begin
@@ -240,6 +253,35 @@ end;
 procedure SetGen8PmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
 begin
   IntelWrite32(Gpu^.Mmio, BankRegister(Gen8GtInterruptMask, PmBank), not (Unmasked and HalfMask));
+end;
+
+procedure EnableGen9HotplugDetection(Gpu: PIntelGpu);
+var
+  Port: LongInt;
+  Child: PIntelVbtChild;
+  Mask: LongWord;
+  Enables: LongWord;
+begin
+  Mask := 0;
+  Enables := 0;
+  for Port := 0 to HotplugPorts - 1 do
+  begin
+    Mask := Mask or HotplugEnable[Port] or HotplugInvert[Port];
+    { intel_hpd_hotplug_enables: one per encoder, and an encoder per
+      VBT output (or per port when the VBT is missing). }
+    Child := nil;
+    if Gpu^.Vbt.Valid then
+    begin
+      Child := FindVbtChildOfPort(Gpu^.Vbt, Port);
+      if Child = nil then
+        Continue;
+    end;
+    Enables := Enables or HotplugEnable[Port];
+    if (Child <> nil) and Child^.HotplugInverted then
+      Enables := Enables or HotplugInvert[Port];
+  end;
+  IntelWrite32(Gpu^.Mmio, PortHotplugControl,
+    (IntelRead32(Gpu^.Mmio, PortHotplugControl) and not Mask) or Enables);
 end;
 
 end.
