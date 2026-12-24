@@ -100,10 +100,16 @@ type
     Kind: LongWord;
     Routines: TDisplayAudioRoutines;
     Context: Pointer;
+    { Calls in the provider's routines now; the unregister waits for
+      none (the gate Withdrawn closes). }
+    Calls: Int64;
+    Withdrawn: PtrUInt;
   end;
 
 procedure RegisterDisplayAudioProvider(Pci: PPciDevice; Device: PGraphicsDevice; Kind: LongWord;
   constref Routines: TDisplayAudioRoutines; Context: Pointer);
+{ When this returns no routine of the provider is running or will be
+  called (the codec's ports read as none until a provider comes back). }
 procedure UnregisterDisplayAudioProvider(Pci: PPciDevice);
 { The provider of the GPU at Pci, nil if its display driver has none
   (or has not started). }
@@ -126,7 +132,12 @@ implementation
 uses
   Abi.Graphics,
   Runtime.Memory,
-  Kernel.Mutex;
+  Runtime.Atomic,
+  Kernel.Mutex,
+  Kernel.Scheduler;
+
+const
+  WithdrawWaitMilliseconds = 1;
 
 var
   Providers: array[0..MaximumDisplayAudioProviders - 1] of TDisplayAudioProvider;
@@ -156,7 +167,10 @@ begin
       Providers[Index].Kind := Kind;
       Providers[Index].Routines := Routines;
       Providers[Index].Context := Context;
+      Providers[Index].Calls := 0;
       Providers[Index].Pci := Pci;
+      FullMemoryBarrier;
+      AtomicExchange(Providers[Index].Withdrawn, 0);
       Break;
     end;
   ReleaseMutex(ProviderLock);
@@ -170,8 +184,38 @@ begin
   AcquireMutex(ProviderLock);
   for Index := 0 to MaximumDisplayAudioProviders - 1 do
     if Providers[Index].Pci = Pci then
-      ZeroMemory(@Providers[Index], SizeOf(Providers[Index]));
+    begin
+      AtomicExchange(Providers[Index].Withdrawn, 1);
+      FullMemoryBarrier;
+      while AtomicLoad(PtrUInt(Providers[Index].Calls)) <> 0 do
+        SleepMilliseconds(WithdrawWaitMilliseconds);
+      ZeroMemory(@Providers[Index].Routines, SizeOf(Providers[Index].Routines));
+      Providers[Index].Context := nil;
+      Providers[Index].Device := nil;
+      Providers[Index].Pci := nil;
+    end;
   ReleaseMutex(ProviderLock);
+end;
+
+{ The gate: False (no call) once the provider is withdrawn. }
+function EnterProvider(Provider: PDisplayAudioProvider): Boolean;
+begin
+  Result := False;
+  if Provider = nil then
+    Exit;
+  AtomicIncrement(Provider^.Calls);
+  FullMemoryBarrier;
+  if (AtomicLoad(Provider^.Withdrawn) <> 0) or (Provider^.Pci = nil) then
+  begin
+    AtomicDecrement(Provider^.Calls);
+    Exit;
+  end;
+  Result := True;
+end;
+
+procedure LeaveProvider(Provider: PDisplayAudioProvider);
+begin
+  AtomicDecrement(Provider^.Calls);
 end;
 
 function FindDisplayAudioProvider(Pci: PPciDevice): PDisplayAudioProvider;
@@ -195,8 +239,11 @@ end;
 function DisplayAudioPortCount(Provider: PDisplayAudioProvider): LongInt;
 begin
   Result := 0;
-  if (Provider <> nil) and Assigned(Provider^.Routines.PortCount) then
+  if not EnterProvider(Provider) then
+    Exit;
+  if Assigned(Provider^.Routines.PortCount) then
     Result := Provider^.Routines.PortCount(Provider^.Context);
+  LeaveProvider(Provider);
 end;
 
 function ReadDisplayAudioPort(Provider: PDisplayAudioProvider; Index: LongInt; out Port: TDisplayAudioPort): Boolean;
@@ -204,32 +251,50 @@ begin
   ZeroMemory(@Port, SizeOf(Port));
   Port.CodecPort := -1;
   Port.Connector := -1;
-  Result := (Provider <> nil) and Assigned(Provider^.Routines.ReadPort) and
-    Provider^.Routines.ReadPort(Provider^.Context, Index, Port);
+  Result := False;
+  if not EnterProvider(Provider) then
+    Exit;
+  Result := Assigned(Provider^.Routines.ReadPort) and Provider^.Routines.ReadPort(Provider^.Context, Index, Port);
+  LeaveProvider(Provider);
 end;
 
 function PowerUpDisplayAudio(Provider: PDisplayAudioProvider): PChar;
 begin
+  Result := 'the display driver is gone';
+  if not EnterProvider(Provider) then
+    Exit;
   Result := nil;
-  if (Provider <> nil) and Assigned(Provider^.Routines.PowerUp) then
+  if Assigned(Provider^.Routines.PowerUp) then
     Result := Provider^.Routines.PowerUp(Provider^.Context);
+  LeaveProvider(Provider);
 end;
 
 function EnableDisplayAudioPort(Provider: PDisplayAudioProvider; Index: LongInt; Rate, Channels: LongWord): Boolean;
 begin
-  Result := (Provider <> nil) and Assigned(Provider^.Routines.EnablePort) and
+  Result := False;
+  if not EnterProvider(Provider) then
+    Exit;
+  Result := Assigned(Provider^.Routines.EnablePort) and
     Provider^.Routines.EnablePort(Provider^.Context, Index, Rate, Channels);
+  LeaveProvider(Provider);
 end;
 
 procedure DisableDisplayAudioPort(Provider: PDisplayAudioProvider; Index: LongInt);
 begin
-  if (Provider <> nil) and Assigned(Provider^.Routines.DisablePort) then
+  if not EnterProvider(Provider) then
+    Exit;
+  if Assigned(Provider^.Routines.DisablePort) then
     Provider^.Routines.DisablePort(Provider^.Context, Index);
+  LeaveProvider(Provider);
 end;
 
 function PollDisplayAudio(Provider: PDisplayAudioProvider): Boolean;
 begin
-  Result := (Provider <> nil) and Assigned(Provider^.Routines.Poll) and Provider^.Routines.Poll(Provider^.Context);
+  Result := False;
+  if not EnterProvider(Provider) then
+    Exit;
+  Result := Assigned(Provider^.Routines.Poll) and Provider^.Routines.Poll(Provider^.Context);
+  LeaveProvider(Provider);
 end;
 
 function ConnectorEld(Device: PGraphicsDevice; Connector: LongInt; DisplayPort: Boolean; out Eld: TEld): Boolean;
