@@ -139,6 +139,68 @@ again (or not), and describe their users for the impact.
   `GenerateDiskNameForMedium`): a parked disk is given back only to
   the same medium. An SD card changed while its driver was stopped is
   a new disk, and the parked one fails when the start settles.
+- **Displays** (`Drivers.DisplayHolds`): see "The display hold" below.
+
+### The display hold
+
+A display outlives its driver as Linux's DRM device outlives its
+driver after `drm_dev_unplug`. Two layers take part: the display
+devices (`/dev/display`, `/dev/displayN`: `Drivers.DisplayDevice`,
+`Drivers.DisplayRecords`, `Drivers.DisplaySettings`) and the graphics
+devices (`/dev/dri/cardN`, `renderD`: `Graphics.Devices`,
+`Graphics.DeviceUnplug`).
+
+- **The records are the kernel's.** A display and its device file,
+  and a graphics minor and its two nodes, are handed to the kernel
+  when made; the node's ledger has a `DeviceLedgerDisplay` entry while
+  its driver drives it. A driver of the same node that registers a
+  display (or a graphics device) again gets the held one back: same
+  number, same `/dev` entries, open files kept.
+- **A gate on every call** (`drm_dev_enter`/`drm_dev_exit`): calls into
+  a display adapter pass `EnterDisplayDriver`/`LeaveDisplayDriver`,
+  calls through a graphics node `EnterNode`/`LeaveNode`. The hold
+  closes the gate and waits for the calls inside.
+- **The hold** (class hold, before `StopDevice`): each display of the
+  node is held (a restart or rebind: flushes and cursor moves answer
+  success and do nothing) or failing (an unbind: they answer
+  `ErrorNoDevice`). Its mode is remembered. Programs' mappings of its
+  framebuffer and cursor page are pointed at a stand-in page
+  (`Processes.DeviceMappings.RedirectDeviceMappings`, after
+  `unmap_mapping_range` and TTM's dummy page), so a program writing to
+  its mapped framebuffer goes on without a fault. The capability query
+  then answers `ErrorNoDevice` until the program maps the display
+  again, which is how a program sees that its display went.
+- **The console** draws into its shadow only while display 0 has no
+  driver (`SetConsoleDisplayLost`); the next driver redraws it. Bochs
+  leaves the screen black meanwhile (Linux's fbcon has no fallback
+  either); Intel's stop puts the planes back on the firmware's
+  framebuffer, where the console draws again.
+- **The graphics device's unplug** (`UnplugGraphicsDevice`, from the
+  driver's stop while it can still commit): the nodes' gate closed and
+  drained; every open file let go of as if closed (framebuffers,
+  master, handles, buffers, sync objects) and left a husk answering
+  `ErrorNoDevice`; the display emulation's outputs dropped
+  (`drm_client_dev_unregister`); one commit turning everything off
+  (`drm_atomic_helper_shutdown`; a driver may show the firmware's
+  framebuffer instead); vblank timers and the commit thread ended; the
+  power handler dropped; aperture mappings redirected; the KMS objects,
+  properties and blobs freed; the operations replaced by empty ones.
+  The device record stays while a buffer is shared elsewhere
+  (`GraphicsDeviceIsIdle`).
+- **Coming back** (`ReattachDisplay`): the new adapter's modes are
+  listed and the remembered mode is set again; the display server
+  (`Server.ScreenPresence`, a capability probe every 500 ms) maps the
+  display again into a fresh copy, sets its mode back and redraws.
+- **The audio and backlight around a display**: providers of HDMI/DP
+  audio (`Graphics.DisplayAudio`) pass a gate that
+  `UnregisterDisplayAudioProvider` closes and drains; a backlight
+  backend is withdrawn with `UnregisterBacklight`
+  (`backlight_device_unregister`), which waits for the backlight's
+  thread and gives the system the best one left (ACPI's).
+- **Not covered:** a program driving one card through two KMS displays
+  is reconnected as two separate displays; a dma-buf exported from a
+  device that goes keeps the device record as the kernel's until it is
+  closed.
 
 ### Device actions
 
@@ -286,6 +348,10 @@ them.
 | mei_me | `mei_me_remove`: power handler dropped, `mei_stop`, interrupts off and disconnected, workers ended, the character device removed | the card | stopped before this pass |
 | rtsx_usb, memstick | per USB interface (`SetUsbInterfaceDriverStop`), the Memory Stick slot stopped (`StopMsSlot`) | the slot and the reader | stopped before this pass |
 | wmi, asus-wmi, acer-wmi, intel-vbtn, soc-button-array, acpi-fan, int3400, int3403, proc_thermal | as their Linux removes: notify handlers removed, input devices and cooling devices unregistered | their records | stopped before this pass; acpi-fan and intel-vbtn in the rebind test |
+| bochs | as `bochs_pci_remove`: the display held (class hold), the picture blanked through the VGA attribute controller (`bochs_hw_blank`) | the registers' mapping, the slot and its power handler | started again on the console's node it takes the console's display back in the mode the device has |
+| virtio-gpu | as `virtio_gpu_remove`: the queues released (commands dropped, waiters woken), the graphics device unplugged, the cursor timers cancelled, the device reset | the resources, the queues and their pages, the mappings, the record (kept as the kernel's while a buffer is shared) | the display server sees its display go and come back |
+| amdgpu | as `amdgpu_pci_remove` as far as the driver goes: refused while the bring-up thread runs; the backlight and the display audio's provider withdrawn, the KMS device unplugged (its shutdown commit shows the GOP's framebuffer on every pipe), the PSP's ring destroyed (`GFX_CTRL_CMD_ID_DESTROY_RINGS`) | the KMS record, the PSP state and secure OS file, DMCUB's ring mapping, the VRAM window, the registers, the BIOS copy, IP discovery | stage 3 (interrupts) is not written, so there is none to free; the secure OS keeps running; not run on hardware yet |
+| intel-gpu (display 9 to 13) | as `i915_driver_remove`: refused while the GT start runs; the Gen9 LP backlight and the display audio's provider withdrawn; the unplug's shutdown commit puts every pipe's plane 1 back on the firmware's framebuffer (a divergence: the pipes stay lit, as `intel.modeset=off` could not light them again); engines waited for, schedulers finished (`FinishGraphicsScheduler`), RC6/RPS off; the hotplug, power-well and GT worker threads ended; the interrupt disconnected | the engines' kernel contexts, status pages, indirect batches and default images, the GGTT's mapping and scratch page, the registers' mapping, the record | `DriverFlagScansOutAfterStop`: the fence leaves bus mastering and the IOMMU on, as the display engine still reads the firmware's framebuffer; started again when the console's display waits for it; a pipe the firmware scaled shows its framebuffer unscaled at the top left; not run on hardware yet |
 
 #### USB
 
@@ -383,12 +449,6 @@ phase 3 converts drivers one by one)", or its own reason:
   functions at boot and nothing scans an ECAM host again), and the
   firmware's interface and clocks (raspberrypi-firmware,
   raspberrypi-clk).
-- **The displays** (bochs, virtio-gpu, amdgpu, intel-gpu with the Gen9
-  path): the display layer (`Drivers.DisplayDevice`) has no unregister
-  or class hold: programs map a display's framebuffer and the console
-  draws on it. Each refuses with "a display: the display layer cannot
-  let go of one yet (no display hold)" until a display hold exists
-  (as the network adapter's: the display kept, its driver gone).
 - No Realtek card reader driver exists yet.
 
 ### PCI hot plug removal
@@ -472,7 +532,14 @@ block devices are never taken away.
   rebind, unbind (the adapter failed, connect refused) and bind, then
   3 cycles with 0 leaks; `platform` (with `driver.test=gpio`) does the
   same for gpio-sim, acpi-fan and intel-vbtn; `pci` for QEMU's
-  i6300esb. The real Wi-Fi chips, TPM (no swtpm on the host), MEI,
+  i6300esb. `display` (bochs as the console's display, a second
+  `virtio-gpu-pci` at 1024x768): bochs restarted, rebound, unbound and
+  bound with the console checked by screendump (text shown, black
+  while unbound, "its driver is back"); then with the display server
+  running (classic theme, a `wintest` window on each display) bochs
+  and virtio-gpu each restarted, rebound, unbound and bound, the
+  desktop and window pixels checked by screendump, the server alive
+  and logging its display back; each cycled 3 times with 0 leaks. The real Wi-Fi chips, TPM (no swtpm on the host), MEI,
   rtsx_usb, the r8168/r8125 and the GPUs are not in QEMU.
 - `make wireless-test` (host) and `make wireless-qemu-test` (QEMU,
   wifisim) were run after the wireless drivers' stops: their running
@@ -665,4 +732,11 @@ block devices are never taken away.
   notify thread was created by the first driver installing a notify
   handler, as that node: intel-vbtn's removal left "1 thread". It is
   made as the kernel now (`Io.AcpiDeviceNotify`).
-
+- **A graphics device's properties are records of their own.** The
+  first virtio-gpu restart left 25 records: the unplug freed the KMS
+  objects' ids but not the standard properties (`NewProperty`), one
+  record each.
+- **A console-only driver must be startable again.** Intel's start
+  declined outside the console step ("only takes the firmware's
+  console over"); it is now started again when the console's display
+  waits for its driver (`ConsoleDisplayAwaitsDriver`), as bochs's.
