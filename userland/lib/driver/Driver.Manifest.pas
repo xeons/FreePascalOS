@@ -164,6 +164,8 @@ var
   Inner: string;
   Parts: TStringArray;
   Index: LongInt;
+  Start: LongInt;
+  InString: Boolean;
 begin
   Result := nil;
   if (Length(Value) < 2) or (Value[1] <> '[') or (Value[Length(Value)] <> ']') then
@@ -171,7 +173,21 @@ begin
   Inner := Trim(Copy(Value, 2, Length(Value) - 2));
   if Inner = '' then
     Exit;
-  Parts := Inner.Split([',']);
+  { Split at commas outside strings ("atmel,24c02" is one). }
+  Parts := nil;
+  Start := 1;
+  InString := False;
+  for Index := 1 to Length(Inner) do
+    if Inner[Index] = '"' then
+      InString := not InString
+    else if (Inner[Index] = ',') and not InString then
+    begin
+      SetLength(Parts, Length(Parts) + 1);
+      Parts[High(Parts)] := Copy(Inner, Start, Index - Start);
+      Start := Index + 1;
+    end;
+  SetLength(Parts, Length(Parts) + 1);
+  Parts[High(Parts)] := Copy(Inner, Start, Length(Inner) - Start + 1);
   SetLength(Result, Length(Parts));
   for Index := 0 to High(Parts) do
     Result[Index] := Unquote(Line, Trim(Parts[Index]));
