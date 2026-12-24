@@ -121,6 +121,7 @@ uses
   Drivers.IntelModeset,
   Drivers.IntelSuspend,
   Drivers.IntelDmc,
+  Drivers.IntelPipeUnscale,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -196,6 +197,14 @@ begin
   Gpu^.RpsAllowed := OptionIsOn('intel.rps', True);
   Gpu^.ForcewakeHeldForGood := OptionIs('intel.forcewake', 'hold');
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
+  { The mode changes of Drivers.IntelModeset program display 12/13's
+    combo PHYs and PLLs; Gen9 LP's DPIO PHYs and port PLLs are
+    Drivers.IntelGen9Modeset's (docs/architecture/intel-graphics-gen9.md). }
+  if Gpu^.ModesetAllowed and Gpu^.Facts.IsGen9LowPower then
+  begin
+    Log('intel.modeset=on is for display 12 and 13; Gen9 LP keeps the firmware''s modes');
+    Gpu^.ModesetAllowed := False;
+  end;
 end;
 
 { The Intel display controller the driver knows, and its index. }
@@ -226,8 +235,12 @@ end;
 
 procedure ReadStolenMemory(Gpu: PIntelGpu);
 begin
-  DecodeIntelStolenMemory(PciRead16(Gpu^.Pci, IntelConfigGraphicsControl),
-    PciRead32(Gpu^.Pci, IntelConfigStolenBaseLow), PciRead32(Gpu^.Pci, IntelConfigStolenBaseHigh), Gpu^.Stolen);
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    DecodeIntelStolenMemory(PciRead16(Gpu^.Pci, IntelConfigGraphicsControl),
+      PciRead32(Gpu^.Pci, IntelConfigGen9StolenBase), 0, Gpu^.Stolen)
+  else
+    DecodeIntelStolenMemory(PciRead16(Gpu^.Pci, IntelConfigGraphicsControl),
+      PciRead32(Gpu^.Pci, IntelConfigStolenBaseLow), PciRead32(Gpu^.Pci, IntelConfigStolenBaseHigh), Gpu^.Stolen);
 end;
 
 procedure ReadVbt(Gpu: PIntelGpu);
@@ -357,7 +370,10 @@ begin
     Exit;
   end;
   for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
     LogPipeReadout(Gpu, Pipe);
+    PrepareIntelPipeUnscale(Gpu, Pipe);
+  end;
   KeepFirmwareFramebuffer(Gpu);
   Result := True;
 end;
@@ -394,11 +410,20 @@ begin
     Exit;
   end;
   ConnectIntelInterrupts(Gpu, @HandleIntelPipeEvents, @HandleIntelEngineEvents);
-  if Gpu^.GtAllowed then
+  if Gpu^.GtAllowed and (Gpu^.Facts.GraphicsVersion < 11) then
+    Log('the Gen9 GT is not driven yet: no render node')
+  else if Gpu^.GtAllowed then
     IdentifyIntelGt(Gpu)
   else
     Log('intel.gt=off: no render node');
   SetOperations(Gpu^.InterruptsConnected);
+  { Drivers.IntelSuspend replays display 12/13's PLLs and combo PHYs;
+    Gen9 LP has neither, so it is not suspended by the driver yet. }
+  if Gpu^.Facts.DisplayVersion < 11 then
+  begin
+    Operations.Suspend := nil;
+    Operations.Resume := nil;
+  end;
   DescribeDevice(Gpu);
   PrepareGraphicsDevice(@Gpu^.Graphics);
   Gpu^.Graphics.Kms.MaximumWidth := MaximumFramebufferWidth;

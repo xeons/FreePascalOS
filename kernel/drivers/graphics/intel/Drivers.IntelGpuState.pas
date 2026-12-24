@@ -83,6 +83,9 @@ type
   { What the firmware left lit on a pipe, read back. }
   TIntelPipeReadout = record
     Lit: Boolean;
+    { The transcoder feeding the port (the pipe's own, or
+      IntelTranscoderEdp on display 9 to 11). }
+    Transcoder: LongInt;
     { The DDI port feeding it (port A = 0) and how (DdiMode*), bits per
       colour, DP lanes. }
     Port: LongInt;
@@ -98,8 +101,15 @@ type
     SourceWidth: LongWord;
     SourceHeight: LongWord;
     Scaled: Boolean;
+    { Display 9/10: the first commit shows the mode unscaled
+      (Drivers.IntelPipeUnscale), with these plane 1 watermarks. }
+    Unscale: Boolean;
+    UnscaledWatermarks: array[0..7] of LongWord;
+    UnscaledTransition: LongWord;
     { Plane 1 as the firmware left it. }
     PlaneControl: LongWord;
+    { PLANE_CTL's format as display 11's five bits (27:23) read it. }
+    PlaneFormat: LongWord;
     PlaneColorControl: LongWord;
     PlaneSurface: LongWord;
     PlaneStrideBytes: LongWord;

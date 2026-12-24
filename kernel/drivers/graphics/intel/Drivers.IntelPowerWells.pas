@@ -55,6 +55,8 @@ uses
 
 const
   RequestBits = LongWord($AAAAAAAA);
+  { SKL_PW_CTL_IDX_PW_2. }
+  Gen9PowerWell2Index = 15;
   WellWaitMicroseconds = 20000;
 
 type
@@ -115,11 +117,14 @@ var
   State: LongWord;
   Driver: LongWord;
 begin
-  { ICL_PW_CTL_IDX_PW_2 is 1, PW_3 2: request bit 2n+1, state bit 2n. }
+  { ICL_PW_CTL_IDX_PW_2 is 1, PW_3 2; before display 11 the audio codec
+    sits behind SKL_PW_CTL_IDX_PW_2, 15: request bit 2n+1, state bit 2n. }
   if Gpu^.Facts.DisplayVersion >= 13 then
     WellIndex := 1
+  else if Gpu^.Facts.DisplayVersion >= 11 then
+    WellIndex := 2
   else
-    WellIndex := 2;
+    WellIndex := Gen9PowerWell2Index;
   Request := LongWord(1) shl (2 * WellIndex + 1);
   State := LongWord(1) shl (2 * WellIndex);
   Driver := IntelRead32(Gpu^.Mmio, PowerWellDriverRequests);
@@ -131,10 +136,19 @@ end;
 function KeepFirmwarePowerWells(Gpu: PIntelGpu): Boolean;
 var
   Index: LongInt;
+  LastPair: LongInt;
   DcStates: LongWord;
+  DcMask: LongWord;
 begin
   Result := True;
-  for Index := Low(WellPairs) to High(WellPairs) do
+  { Before display 11 every well (power wells 1 and 2, GLK's AUX and DDI
+    IO wells) is in the one pair (HSW_PWR_WELL_CTL1/2); the AUX and DDI
+    pairs are display 11's. }
+  if Gpu^.Facts.DisplayVersion >= 11 then
+    LastPair := High(WellPairs)
+  else
+    LastPair := Low(WellPairs);
+  for Index := Low(WellPairs) to LastPair do
     if not KeepPair(Gpu, WellPairs[Index]) then
     begin
       DebugBeginMessage;
@@ -145,10 +159,15 @@ begin
       DebugEndMessage;
       Result := False;
     end;
+  { gen9_dc_mask: Gen9 LP has DC5 and DC9 (no DC6). }
+  if Gpu^.Facts.IsGen9LowPower then
+    DcMask := DcStateEnableUpToDc5 or DcStateEnableDc9
+  else
+    DcMask := DcStateEnableMask;
   DcStates := IntelRead32(Gpu^.Mmio, DcStateEnable);
-  if (DcStates and DcStateEnableMask) <> 0 then
+  if (DcStates and DcMask) <> 0 then
   begin
-    IntelWrite32(Gpu^.Mmio, DcStateEnable, DcStates and not LongWord(DcStateEnableMask));
+    IntelWrite32(Gpu^.Mmio, DcStateEnable, DcStates and not DcMask);
     DebugBeginMessage;
     DebugWriteTag('intel');
     DebugWriteLine('display C states (DC5/DC6) the firmware allowed are turned off');
