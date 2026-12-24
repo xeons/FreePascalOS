@@ -41,6 +41,8 @@ uses
   Drivers.MeiInterrupt,
   Drivers.MeiInit,
   Drivers.MeiMkhi,
+  Drivers.MeiRequests,
+  Drivers.MeiFiles,
   Drivers.MeiPciIds;
 
 {$I MeiFirmware.inc}
@@ -53,6 +55,10 @@ var
   PendingWork: set of TMeiWork;
   TimerArmed: Integer;
   Client: TMeiHostClient;
+  { Request blocks allocated and not yet released. }
+  LiveBlocks: Integer;
+  FailAllocations: Boolean;
+  ChangedClients: Integer;
 
 procedure Check(Condition: Boolean; const Name: string);
 begin
@@ -117,6 +123,25 @@ begin
   Result := Now;
 end;
 
+function TestAllocate(Device: PMeiDevice; Bytes: LongWord): Pointer;
+begin
+  if FailAllocations then
+    Exit(nil);
+  Result := AllocMem(Bytes);
+  Inc(LiveBlocks);
+end;
+
+procedure TestRelease(Device: PMeiDevice; Memory: Pointer);
+begin
+  FreeMem(Memory);
+  Dec(LiveBlocks);
+end;
+
+procedure TestClientChanged(Client: PMeiHostClient);
+begin
+  Inc(ChangedClients);
+end;
+
 procedure TestLog(Device: PMeiDevice; Text: PChar; Kind: TMeiLogKind; Number: Int64);
 begin
   case Kind of
@@ -175,6 +200,11 @@ begin
   Device.RemoveBusDevices := @TestLock;
   Device.Clock := @TestClock;
   Device.Log := @TestLog;
+  Device.Allocate := @TestAllocate;
+  Device.Release := @TestRelease;
+  Device.ClientChanged := @TestClientChanged;
+  FailAllocations := False;
+  ChangedClients := 0;
   Device.StatusRegisterCount := 6;
   for Index := 0 to 5 do
     Device.StatusRegisters[Index] := MeiStatusRegisterOffset(Index);
@@ -193,6 +223,8 @@ begin
 end;
 
 {$I MeiChecks.inc}
+{$I MeiQueueChecks.inc}
+{$I MeiFileChecks.inc}
 
 begin
   Lines := TStringList.Create;
@@ -208,6 +240,8 @@ begin
   CheckStop;
   CheckD0i3;
   CheckFailures;
+  CheckQueues;
+  CheckFiles;
   Lines.Free;
   if Failures = 0 then
     WriteLn('MeiTest: all ', Checks, ' checks passed')

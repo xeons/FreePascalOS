@@ -51,7 +51,8 @@ implementation
 uses
   Runtime.Memory,
   Drivers.MeiHardware,
-  Drivers.MeiClients;
+  Drivers.MeiClients,
+  Drivers.MeiRequests;
 
 function WriteBusMessage(Device: PMeiDevice; Data: PByte; Length: LongWord): LongInt;
 var
@@ -391,25 +392,32 @@ begin
 end;
 
 { mei_hbm_cl_res: the answer to a connect or disconnect a client waits
-  for. }
-procedure ClientAnswer(Device: PMeiDevice; Message: PByte; Control: TMeiControl);
+  for, found on ctrl_rd_list. As in Linux, without a match the answer
+  goes to the client of the list's last request (whatever it is for). }
+procedure ClientAnswer(Device: PMeiDevice; Message: PByte; Operation: TMeiOperation);
 var
   Client: PMeiHostClient;
+  Request, Next: PMeiRequest;
   Status: Byte;
 begin
-  Client := Device^.HostClients;
-  while Client <> nil do
+  Client := nil;
+  Request := Device^.ControlReadList.First;
+  while Request <> nil do
   begin
-    if (Control in Client^.ControlSent) and (MeiClientMeId(Client) = Message[1]) and
+    Next := Request^.Next;
+    Client := Request^.Client;
+    if (Request^.Operation = Operation) and (MeiClientMeId(Client) = Message[1]) and
       (MeiClientHostAddress(Client) = Message[2]) then
+    begin
+      MeiTakeOffList(Request);
       Break;
-    Client := Client^.Next;
+    end;
+    Request := Next;
   end;
   if Client = nil then
     Exit;
-  Exclude(Client^.ControlSent, Control);
   Status := Message[3];
-  if Control = MeiControlConnect then
+  if Operation = MeiOperationConnect then
   begin
     { mei_hbm_cl_connect_res. }
     if Status = HbmStatusSuccess then
@@ -419,7 +427,8 @@ begin
       Client^.State := MeiFileDisconnectReply;
       if Status = HbmStatusClientNotFound then
       begin
-        MeiRemoveMeClient(Device, Client^.MeClient);
+        if Client^.MeClient <> nil then
+          MeiRemoveMeClient(Device, Client^.MeClient);
         if Device^.State = MeiStateEnabled then
           Device^.ScheduleWork(Device, MeiWorkRescan);
       end;
@@ -434,12 +443,13 @@ begin
   end
   else
   begin
+    { mei_hbm_cl_disconnect_res. }
     if Status = HbmStatusSuccess then
       Client^.State := MeiFileDisconnectReply;
     Client^.Status := 0;
   end;
   Client^.TimerCount := 0;
-  Device^.Wake(Device);
+  MeiWakeClient(Client);
 end;
 
 procedure FlowControlCredit(Device: PMeiDevice; Message: PByte);
@@ -491,17 +501,21 @@ begin
   end;
 end;
 
-procedure FirmwareDisconnectRequest(Device: PMeiDevice; Message: PByte);
+{ mei_hbm_fw_disconnect_req: the answer is written by the interrupt
+  thread (a DISCONNECT_RSP request on ctrl_wr_list). }
+function FirmwareDisconnectRequest(Device: PMeiDevice; Message: PByte): LongInt;
 var
   Client: PMeiHostClient;
 begin
+  Result := 0;
   Client := MeiFindClientByAddress(Device, Message[1], Message[2]);
   if Client = nil then
     Exit;
   MeiSay(Device, 'fw disconnect request received');
   Client^.State := MeiFileDisconnecting;
   Client^.TimerCount := 0;
-  Include(Client^.ControlWaiting, MeiControlDisconnectAnswer);
+  if MeiEnqueueControl(Client, 0, MeiOperationDisconnectAnswer, nil) = nil then
+    Result := MeiErrorNoMemory;
 end;
 
 function MeiHbmDispatch(Device: PMeiDevice; Header: LongWord): LongInt;
@@ -523,8 +537,8 @@ begin
     HbmHostStartAnswer: Result := StartAnswer(Device, Message);
     HbmCapabilitiesAnswer: Result := CapabilitiesAnswer(Device, Message);
     HbmDmaSetupAnswer: Result := DmaSetupAnswer(Device, Message);
-    HbmConnectAnswer: ClientAnswer(Device, Message, MeiControlConnect);
-    HbmDisconnectAnswer: ClientAnswer(Device, Message, MeiControlDisconnect);
+    HbmConnectAnswer: ClientAnswer(Device, Message, MeiOperationConnect);
+    HbmDisconnectAnswer: ClientAnswer(Device, Message, MeiOperationDisconnect);
     HbmFlowControl: FlowControlCredit(Device, Message);
     HbmIsolationEntryAnswer:
       begin
@@ -534,13 +548,20 @@ begin
       end;
     HbmIsolationExitRequest:
       begin
-        if Device^.PowerGateState <> MeiPowerGateOn then
+        { mei_hbm_pg_exit_res. Isolation is never entered here (no
+          runtime power management), so the firmware's own exit (from
+          IDLE, which Linux answers with a runtime resume) cannot come. }
+        if (Device^.PowerGateState <> MeiPowerGateOn) or
+          not (Device^.PowerGateEvent in [MeiPgEventWait, MeiPgEventIdle]) then
         begin
           MeiSay(Device, 'hbm: pg exit response: state mismatch');
           Result := MeiErrorProtocol;
         end
         else
+        begin
           Device^.PowerGateEvent := MeiPgEventReceived;
+          Device^.Wake(Device);
+        end;
       end;
     HbmPropertiesAnswer: Result := PropertiesAnswer(Device, Message);
     HbmEnumerateAnswer: Result := EnumerateAnswer(Device, Message);
@@ -558,7 +579,7 @@ begin
         { The reset is forced. }
         Result := MeiErrorProtocol;
       end;
-    HbmDisconnectRequest: FirmwareDisconnectRequest(Device, Message);
+    HbmDisconnectRequest: Result := FirmwareDisconnectRequest(Device, Message);
     HbmMeStopRequest:
       begin
         Device^.HbmState := HbmStopped;

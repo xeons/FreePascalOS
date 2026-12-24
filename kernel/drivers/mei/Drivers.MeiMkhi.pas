@@ -54,8 +54,6 @@ procedure MkhiVersionRequest(out Request: array of Byte);
 function MkhiDecodeVersion(Device: PMeiDevice; Answer: PByte; Received: LongInt): Boolean;
 procedure MkhiOsVersionRequest(out Request: array of Byte);
 
-{ __mei_cl_recv for a blocking caller: the bytes read, or an error. }
-function MeiReceive(Client: PMeiHostClient; Buffer: PByte; Length: LongWord; TimeoutMilliseconds: LongWord): LongInt;
 { mei_cl_bus_rescan's fixups; Client is a scratch host client. Takes
   the device lock. }
 procedure MeiRescanBus(Device: PMeiDevice; Client: PMeiHostClient);
@@ -65,6 +63,7 @@ implementation
 uses
   Runtime.Memory,
   Drivers.MeiClients,
+  Drivers.MeiRequests,
   Drivers.MeiTransfers;
 
 procedure MkhiVersionRequest(out Request: array of Byte);
@@ -115,43 +114,6 @@ begin
   Result := True;
 end;
 
-function ReadArrived(Device: PMeiDevice; Context: Pointer): Boolean;
-begin
-  Result := PMeiHostClient(Context)^.ReadCompleted or not MeiClientIsConnected(PMeiHostClient(Context));
-end;
-
-function MeiReceive(Client: PMeiHostClient; Buffer: PByte; Length: LongWord; TimeoutMilliseconds: LongWord): LongInt;
-var
-  Device: PMeiDevice;
-begin
-  Device := Client^.Device;
-  if not (Device^.State in [MeiStateEnabled, MeiStatePoweringDown]) then
-    Exit(MeiErrorNoDevice);
-  if not Client^.ReadCompleted then
-  begin
-    Result := MeiStartRead(Client);
-    if (Result <> 0) and (Result <> MeiErrorBusy) then
-      Exit;
-    if not MeiWaitUntil(Device, @ReadArrived, Client, TimeoutMilliseconds) then
-      Exit(MeiErrorTimerExpired);
-    if not MeiClientIsConnected(Client) then
-      Exit(MeiErrorNoDevice);
-    if not Client^.ReadCompleted then
-      Exit(0);
-  end;
-  Result := Client^.ReadStatus;
-  if Result = 0 then
-  begin
-    if Length > Client^.ReadLength then
-      Length := Client^.ReadLength;
-    CopyMemory(Buffer, @Client^.ReadBuffer[0], Length);
-    Result := Length;
-  end;
-  Client^.ReadCompleted := False;
-  Client^.ReadStatus := 0;
-  Client^.ReadLength := 0;
-end;
-
 procedure SayVersion(Device: PMeiDevice; Index: Integer);
 var
   Line: array[0..79] of Char;
@@ -186,7 +148,7 @@ var
 begin
   Device := Client^.Device;
   MkhiVersionRequest(Request);
-  Result := MeiWriteClient(Client, @Request[0], 4, False, MkhiSendMilliseconds);
+  Result := MeiSend(Client, @Request[0], 4, 0, False, True, MkhiSendMilliseconds);
   if Result < 0 then
   begin
     MeiSayNumber(Device, 'Could not send ReqFWVersion cmd ret = ', Result);
@@ -209,7 +171,7 @@ var
   Request: array[0..MkhiOsVersionBytes - 1] of Byte;
 begin
   MkhiOsVersionRequest(Request);
-  Result := MeiWriteClient(Client, @Request[0], MkhiOsVersionBytes, True, MkhiSendMilliseconds);
+  Result := MeiSend(Client, @Request[0], MkhiOsVersionBytes, 0, True, True, MkhiSendMilliseconds);
 end;
 
 { mei_mkhi_fix, with mei_cldev_enable and mei_cldev_disable. }
@@ -229,7 +191,7 @@ begin
     MeiUnlinkClient(Client);
     Exit;
   end;
-  Status := MeiConnectClient(Client, MeClient);
+  Status := MeiConnectClient(Client, MeClient, nil);
   if Status < 0 then
   begin
     MeiUnlinkClient(Client);
@@ -249,6 +211,7 @@ begin
   end;
   if MeiClientIsConnected(Client) then
     MeiDisconnectClient(Client);
+  MeiFlushQueues(Client, nil);
   MeiUnlinkClient(Client);
 end;
 

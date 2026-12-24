@@ -24,7 +24,8 @@
   worker with the device lock held, after the quick handler turned the
   device's interrupts off; they go on again at its end. A reset the
   timer asks for runs on the driver's other worker (reset_work), as
-  waiting for the firmware there needs this thread.
+  waiting for the firmware there needs this thread. The requests that
+  finish on the way are completed at the end (mei_irq_compl_handler).
 }
 unit Drivers.MeiInterrupt;
 
@@ -46,6 +47,7 @@ uses
   Drivers.MeiHardware,
   Drivers.MeiHbm,
   Drivers.MeiClients,
+  Drivers.MeiRequests,
   Drivers.MeiTransfers;
 
 function HeaderIsValid(Header: LongWord): LongInt;
@@ -72,13 +74,17 @@ begin
   MeiReadSlots(Device, nil, Length);
 end;
 
-{ mei_cl_irq_read_msg. }
-procedure ReadClientMessage(Client: PMeiHostClient; Header: LongWord);
+{ mei_cl_irq_read_msg: into the client's first pending read (a fixed
+  address client gets a new one for each message), which goes to
+  Completed with the message's last fragment or on an error. }
+procedure ReadClientMessage(Client: PMeiHostClient; Header: LongWord; var Completed: TMeiRequestList);
 var
   Device: PMeiDevice;
-  Length, ExtendedLength, Capacity, Offset, Limit: LongWord;
+  Length, ExtendedLength, Offset, Limit: LongWord;
   Meta: PByte;
-  HasVtag, HasGsc, HasBuffer: Boolean;
+  HasVtag, HasGsc: Boolean;
+  Vtag: Byte;
+  Request: PMeiRequest;
   Status: LongInt;
 begin
   Device := Client^.Device;
@@ -91,9 +97,8 @@ begin
     ExtendedLength := 4 + LongWord(Meta[1]) * 4;
     Dec(Length, ExtendedLength);
   end;
-  Status := 0;
-  HasBuffer := Client^.ReadPending;
-  if not HasBuffer then
+  Request := Client^.ReadPending.First;
+  if Request = nil then
   begin
     if not MeiClientIsFixed(Client) then
     begin
@@ -101,32 +106,34 @@ begin
       DiscardMessage(Device, Header, Length);
       Exit;
     end;
-    { A fixed address client's message needs no read asked for; one
-      message is kept until taken. }
-    if Client^.ReadCompleted then
+    Request := MeiAllocateRequest(Client, MeiClientMtu(Client), MeiOperationRead, Client^.Owner);
+    if Request = nil then
     begin
       DiscardMessage(Device, Header, Length);
       Exit;
     end;
-    Client^.ReadPending := True;
-    Client^.ReadLength := 0;
-    Client^.ReadStatus := 0;
-    HasBuffer := True;
+    MeiMoveToList(Request, Client^.ReadPending);
   end;
+  Status := 0;
+  HasVtag := False;
+  Vtag := 0;
   if Meta <> nil then
   begin
-    HasVtag := False;
     HasGsc := False;
     Offset := 4;
     Limit := 4 + LongWord(Meta[1]) * 4;
     while Offset < Limit do
     begin
       case Meta[Offset] of
-        MeiExtendedVtag: HasVtag := True;
+        MeiExtendedVtag:
+          begin
+            HasVtag := True;
+            Vtag := Meta[Offset + 2];
+          end;
         MeiExtendedGsc: HasGsc := True;
       else
         MeiSay(Device, 'unknown extended header');
-        Status := MeiErrorProtocol;
+        Request^.Status := MeiErrorProtocol;
       end;
       if Meta[Offset + 1] = 0 then
         Break;
@@ -134,36 +141,46 @@ begin
     end;
     if not HasVtag and not HasGsc then
       Status := MeiErrorProtocol;
-    { No GSC header is asked for by a host interface. }
-    if HasGsc then
+    { No host interface here takes the GSC header (no GSC device). }
+    if (Status = 0) and HasGsc then
     begin
       MeiSay(Device, 'gsc extended header is not supported');
       Status := MeiErrorProtocol;
     end;
   end;
+  if (Status = 0) and HasVtag then
+  begin
+    if (Request^.Vtag <> 0) and (Request^.Vtag <> Vtag) then
+    begin
+      MeiSayNumber(Device, 'mismatched tag: ', Vtag);
+      Status := MeiErrorProtocol;
+    end
+    else
+      Request^.Vtag := Vtag;
+  end;
   if (Status = 0) and not MeiClientIsConnected(Client) then
     Status := MeiErrorNoDevice;
+  { A DMA ring message: the ring is never set up here. }
   if (Status = 0) and ((Header and MeiHeaderDmaRing) <> 0) then
     Status := MeiErrorProtocol;
-  Capacity := MeiClientMtu(Client);
-  if Capacity > MeiClientBufferBytes then
-    Capacity := MeiClientBufferBytes;
-  if (Status = 0) and (Client^.ReadLength + Length > Capacity) then
+  if (Status = 0) and (Request^.Index + Length < Request^.Index) then
+  begin
+    MeiSayNumber(Device, 'message is too big len ', Length);
+    Status := MeiErrorMessageSize;
+  end;
+  if (Status = 0) and (Request^.Size < Request^.Index + Length) then
     Status := MeiErrorMessageSize;
   if Status <> 0 then
   begin
-    if HasBuffer then
-    begin
-      Client^.ReadStatus := Status;
-      MeiCompleteRead(Client);
-    end;
+    Request^.Status := Status;
+    MeiMoveToList(Request, Completed);
     DiscardMessage(Device, Header, Length);
     Exit;
   end;
-  MeiReadSlots(Device, @Client^.ReadBuffer[Client^.ReadLength], Length);
-  Inc(Client^.ReadLength, Length);
+  MeiReadSlots(Device, Request^.Data + Request^.Index, Length);
+  Inc(Request^.Index, Length);
   if (Header and MeiHeaderComplete) <> 0 then
-    MeiCompleteRead(Client);
+    MeiMoveToList(Request, Completed);
 end;
 
 procedure ClearReadHeader(Device: PMeiDevice);
@@ -173,7 +190,7 @@ begin
 end;
 
 { mei_irq_read_handler. }
-function ReadMessage(Device: PMeiDevice; var Slots: LongInt): LongInt;
+function ReadMessage(Device: PMeiDevice; var Slots: LongInt; var Completed: TMeiRequestList): LongInt;
 var
   Header, Left, ExtendedSize: LongWord;
   HeaderEnd, Index: Integer;
@@ -251,7 +268,7 @@ begin
   begin
     Client := MeiFindClientByAddress(Device, MeiHeaderMe(Header), MeiHeaderHost(Header));
     if Client <> nil then
-      ReadClientMessage(Client, Header)
+      ReadClientMessage(Client, Header, Completed)
     else if (MeiHeaderHost(Header) = 0) or (Device^.State = MeiStatePowerDown) then
       { A fixed address client nobody connected, or a client cleaned
         away while powering down: dropped quietly. }
@@ -281,7 +298,9 @@ procedure MeiThreadHandler(Device: PMeiDevice);
 var
   HostStatus: LongWord;
   Slots, Status: LongInt;
+  Completed: TMeiRequestList;
 begin
+  MeiInitializeList(Completed);
   HostStatus := MeiHostStatusRead(Device);
   MeiClearInterruptsWith(Device, HostStatus);
   { The firmware wants a reset. }
@@ -318,7 +337,7 @@ begin
   Slots := MeiCountFullReadSlots(Device);
   while Slots > 0 do
   begin
-    Status := ReadMessage(Device, Slots);
+    Status := ReadMessage(Device, Slots, Completed);
     { The firmware's write may not all be there yet: the next interrupt
       reads the rest. }
     if Status = MeiErrorNoData then
@@ -328,6 +347,9 @@ begin
       MeiSayNumber(Device, 'mei_irq_read_handler ret = ', Status);
       if not (Device^.State in [MeiStateResetting, MeiStateDisabled, MeiStatePoweringDown, MeiStatePowerDown]) then
         ScheduleReset(Device);
+      { Linux leaves the requests finished so far on its stack list;
+        they are completed here, or nothing would free them. }
+      MeiCompleteList(Completed);
       MeiEnableInterrupts(Device);
       Exit;
     end;
@@ -336,10 +358,26 @@ begin
   { During the power gating handshake only its own answer is written. }
   if not (Device^.PowerGateEvent in [MeiPgEventWait, MeiPgEventReceived]) then
   begin
-    MeiWriteControls(Device);
+    MeiWriteControls(Device, Completed);
     Device^.HostBufferReady := MeiHostBufferIsEmpty(Device);
   end;
+  MeiCompleteList(Completed);
   MeiEnableInterrupts(Device);
+end;
+
+{ mei_connect_timeout. }
+procedure ConnectTimedOut(Client: PMeiHostClient);
+var
+  Device: PMeiDevice;
+begin
+  Device := Client^.Device;
+  if (Client^.State = MeiFileConnecting) and Device^.FeatureDisconnectOnTimeout then
+  begin
+    Client^.State := MeiFileDisconnectRequired;
+    MeiWakeClient(Client);
+    Exit;
+  end;
+  ScheduleReset(Device);
 end;
 
 function MeiTimer(Device: PMeiDevice): Boolean;
@@ -370,8 +408,9 @@ begin
       if Client^.TimerCount = 0 then
       begin
         MeiSay(Device, 'timer: connect/disconnect timeout.');
-        MeiConnectTimedOut(Client);
-        Exit(False);
+        ConnectTimedOut(Client);
+        { Again if an earlier client still counts down. }
+        Exit(Result and (Device^.State <> MeiStateDisabled));
       end;
       Result := True;
     end;

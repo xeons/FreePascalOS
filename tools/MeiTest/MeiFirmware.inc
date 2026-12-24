@@ -60,6 +60,11 @@ type
     StopSeen: Boolean;
     ResetCount: Integer;
     Unsupported: Boolean;
+    { A flow control credit back after each client message; the first
+      byte of each, in order. }
+    GrantCredits: Boolean;
+    ClientBytes: array[0..63] of Byte;
+    ClientByteCount: Integer;
   end;
 
 var
@@ -181,6 +186,19 @@ var
   Reply: array[0..63] of Byte;
 begin
   FillChar(Reply, SizeOf(Reply), 0);
+  if (MeiHeaderMe(Header) <> MkhiAddress) and (Me.ClientByteCount <= High(Me.ClientBytes)) then
+  begin
+    Me.ClientBytes[Me.ClientByteCount] := Data[0];
+    Inc(Me.ClientByteCount);
+  end;
+  if Me.GrantCredits and (MeiHeaderMe(Header) <> MkhiAddress) then
+  begin
+    Reply[0] := HbmFlowControl;
+    Reply[1] := MeiHeaderMe(Header);
+    Reply[2] := MeiHeaderHost(Header);
+    Answer(0, 0, Reply, 8);
+    Reply[0] := 0; Reply[1] := 0; Reply[2] := 0;
+  end;
   if (MeiHeaderMe(Header) = MkhiAddress) and (Length = 4) and (Data[0] = $FF) and (Data[1] = $02) then
   begin
     Reply[0] := $FF;

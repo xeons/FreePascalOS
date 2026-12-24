@@ -53,7 +53,8 @@
 
   Register access and time are the caller's routines, so the TPM host
   test runs this over a played register file. Linux sleeps 100-500 us
-  between some polls (usleep_range); here the caller's pause is 1 ms.
+  between status polls (usleep_range; Atmel 14.7-15 ms); here the
+  caller's pause is 1 ms (Atmel 15 ms).
 }
 unit Drivers.TpmTis;
 
@@ -143,7 +144,9 @@ type
     StatusValidRetry: Boolean;
     SettleAfterRelinquish: Boolean;
     TimeoutA, TimeoutB, TimeoutC, TimeoutD: LongWord;
-    { Linux's usleep_range bounds (Atmel's longer), kept for the log. }
+    { Linux's usleep_range bounds between status polls and send retries
+      (priv->timeout_min, timeout_max: Atmel's longer); the pause is the
+      minimum rounded up to whole milliseconds (TisPollMilliseconds). }
     PollMinimumMicroseconds, PollMaximumMicroseconds: LongWord;
   end;
 
@@ -151,12 +154,15 @@ type
 procedure GetTisOperations(out Operations: TTpmTransportOperations);
 { tpm_tis_core_init up to tpm_chip_bootstrap: Tis's routines and
   ItpmWorkaround (the itpm option or an INTC0102 device) set; Scratch a
-  transport over Tis for tpm2_probe. 0, or an error (the interrupt
-  enable's global bit cleared; the caller logs "init failed"). }
+  transport over Tis for tpm2_probe. 0, or an error (the
+  caller logs "init failed", then calls RemoveTpmTis, as out_err). }
 function SetUpTpmTis(var Tis: TTpmTis; var Scratch: TTpmTransport): LongInt;
 { tpm_tis_remove: the global interrupt enable cleared. }
 procedure RemoveTpmTis(var Tis: TTpmTis);
 function TisRegister(Locality: LongInt; Offset: LongWord): LongWord;
+{ The pause between status polls (wait_for_tpm_stat) and between send
+  retries (tpm_tis_send_main): 1 ms, Atmel's 15 ms. }
+function TisPollMilliseconds(constref Tis: TTpmTis): LongWord;
 
 implementation
 
@@ -166,6 +172,13 @@ uses
 function TisRegister(Locality: LongInt; Offset: LongWord): LongWord;
 begin
   Result := Offset or (LongWord(Locality) shl TisLocalityShift);
+end;
+
+function TisPollMilliseconds(constref Tis: TTpmTis): LongWord;
+begin
+  Result := (Tis.PollMinimumMicroseconds + 999) div 1000;
+  if Result = 0 then
+    Result := 1;
 end;
 
 procedure Note(var Tis: TTpmTis; Text: PChar);
@@ -275,7 +288,7 @@ begin
     Exit(0);
   Stop := Tis.Clock() + Milliseconds;
   repeat
-    Tis.Pause(1);
+    Tis.Pause(TisPollMilliseconds(Tis));
     if (ReadStatus(Tis) and Mask) = Mask then
       Exit(0);
   until Tis.Clock() >= Stop;
@@ -476,11 +489,11 @@ begin
       MakeReady(Tis^);
       Exit;
     end;
-    Tis^.Pause(1);
+    Tis^.Pause(TisPollMilliseconds(Tis^));
   end;
   if (Result = TpmErrorTryAgain) or (Result = TpmErrorIo) then
   begin
-    NoteNumber(Tis^, 'Exhausted tpm_tis_send_data retries:', TisRetries);
+    Note(Tis^, 'Exhausted 50 tpm_tis_send_data retries');
     MakeReady(Tis^);
     Exit;
   end;
@@ -596,9 +609,10 @@ begin
 end;
 
 { The failures of tpm_tis_core_init's first part: tpm_tis_remove. }
+{ tpm_tis_core_init's out_err: the caller logs "init failed" and then
+  removes (RemoveTpmTis), as Linux does in that order. }
 function Failed(var Tis: TTpmTis; Status: LongInt): LongInt;
 begin
-  RemoveTpmTis(Tis);
   Result := Status;
 end;
 

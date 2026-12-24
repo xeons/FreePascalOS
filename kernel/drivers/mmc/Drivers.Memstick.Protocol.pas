@@ -220,6 +220,10 @@ begin
      ((Id.CardClass = MemstickClassFlash) or (Id.CardClass = MemstickClassRom) or
       (Id.CardClass = MemstickClassReadOnly) or (Id.CardClass = MemstickClassWriteProtected)) then
     Result := MemstickCardLegacy;
+  { msb_id_tbl's last entry: the Duo (type, category and class 00h). }
+  if (Id.CardType = MemstickTypeDuo) and (Id.Category = MemstickCategoryStorageDuo) and
+     (Id.CardClass = MemstickClassDuo) then
+    Result := MemstickCardLegacy;
 end;
 
 procedure EncodeMsproParameter(System: Byte; PageCount: Word; PageAddress: LongWord; Bytes: PByte);

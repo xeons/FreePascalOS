@@ -26,10 +26,15 @@
   Linux runs on its workqueue (reset_work, bus_rescan_work) and the
   2 s stall timer. Errors are negative Linux errno values.
 
-  The state Linux keeps on lists of request blocks is kept per host
-  client here: at most one control message waiting to be written, one
-  waiting for its answer, one read and one write. The in-kernel users
-  (the MKHI client's version query) send one message at a time.
+  Requests are Linux's request blocks (struct mei_cl_cb) on its lists:
+  the device's control messages to write (ctrl_wr_list) and those
+  waiting for their answer (ctrl_rd_list), the writes to send
+  (write_list) and those the firmware has not taken yet
+  (write_waiting_list), and each client's pending and completed reads
+  (rd_pending, rd_completed). The interrupt thread moves the finished
+  ones to a list of its own and completes them at its end
+  (mei_irq_compl_handler). Memory comes from the device's Allocate and
+  Release routines.
 }
 unit Drivers.MeiTypes;
 
@@ -210,9 +215,14 @@ const
   MeiReadBufferBytes = 128 * MeiSlotBytes;
   MeiClientsMaximum = 256;
   MeiOpenHandlesMaximum = MeiClientsMaximum - 1;
-  { The longest message the in-kernel clients take. }
-  MeiClientBufferBytes = 4096;
   MeiFirmwareVersionBlocks = 3;
+  { MEI_TX_QUEUE_LIMIT_DEFAULT: writes a client may have queued. }
+  MeiTransmitQueueLimit = 50;
+  { MEI_LINK_RESET_WAIT_TIMEOUT_MSEC: a connect caught in a link reset
+    waits this long for it to end (mei_ioctl_connect_client). }
+  MeiLinkResetWaitMilliseconds = 500;
+  { The vtag extended header (struct mei_ext_hdr_vtag): one slot. }
+  MeiVtagHeaderSlots = 1;
 
 type
   TMeiDeviceState = (MeiStateUninitialized, MeiStateInitializing, MeiStateInitClients, MeiStateEnabled,
@@ -225,10 +235,10 @@ type
   TMeiClientState = (MeiFileUninitialized, MeiFileInitializing, MeiFileConnecting, MeiFileConnected,
     MeiFileDisconnecting, MeiFileDisconnectReply, MeiFileDisconnectRequired, MeiFileDisconnected);
   TMeiWritingState = (MeiWriteIdle, MeiWriting, MeiWriteComplete);
-  { The control messages a client waits to write (ctrl_wr_list) or for
-    the answer to (ctrl_rd_list). }
-  TMeiControl = (MeiControlConnect, MeiControlDisconnect, MeiControlRead, MeiControlDisconnectAnswer);
-  TMeiControls = set of TMeiControl;
+  { enum mei_cb_file_ops: what a request block is for (notifications
+    and client DMA are never asked for here). }
+  TMeiOperation = (MeiOperationRead, MeiOperationWrite, MeiOperationConnect, MeiOperationDisconnect,
+    MeiOperationDisconnectAnswer);
   TMeiWork = (MeiWorkReset, MeiWorkRescan);
   TMeiLogKind = (MeiLogText, MeiLogDecimal, MeiLogHex);
 
@@ -259,6 +269,35 @@ type
 
   PMeiDevice = ^TMeiDevice;
   PMeiHostClient = ^TMeiHostClient;
+  PMeiRequest = ^TMeiRequest;
+  PMeiRequestList = ^TMeiRequestList;
+
+  { A list_head of request blocks, oldest first. }
+  TMeiRequestList = record
+    First, Last: PMeiRequest;
+  end;
+
+  { struct mei_cl_cb. }
+  TMeiRequest = record
+    Next, Previous: PMeiRequest;
+    { The list it is on; nil when on none (list_del_init). }
+    List: PMeiRequestList;
+    Client: PMeiHostClient;
+    Operation: TMeiOperation;
+    { The open file it belongs to (cb->fp); nil for the kernel's. }
+    Owner: Pointer;
+    { buf.data and buf.size (rounded up to a slot when allocated), and
+      how far it was written or filled (buf_idx). }
+    Data: PByte;
+    Size: LongWord;
+    Index: LongWord;
+    Status: LongInt;
+    Vtag: Byte;
+    Internal: Boolean;
+    Blocking: Boolean;
+  end;
+
+  { struct mei_cl. }
   TMeiHostClient = record
     Next: PMeiHostClient;
     Device: PMeiDevice;
@@ -270,21 +309,20 @@ type
     TransmitCredits: LongInt;
     ReceiveCredits: LongInt;
     WritingState: TMeiWritingState;
-    ControlWaiting: TMeiControls;
-    ControlSent: TMeiControls;
-    { The read: pending (flow control sent), filling, completed. }
-    ReadPending: Boolean;
-    ReadCompleted: Boolean;
-    ReadStatus: LongInt;
-    ReadLength: LongWord;
-    ReadBuffer: array[0..MeiClientBufferBytes - 1] of Byte;
-    { The write: its data stays the caller's until it completes. }
-    WriteQueued: Boolean;
-    WriteWaiting: Boolean;
-    WriteData: PByte;
-    WriteLength: LongWord;
-    WriteOffset: LongWord;
-    WriteInternal: Boolean;
+    { Writes on the write lists (tx_cb_queued). }
+    TransmitQueued: LongInt;
+    ReadPending: TMeiRequestList;
+    ReadCompleted: TMeiRequestList;
+    { The open file (cl->fp). }
+    Owner: Pointer;
+    { The vtag map, of one open file here: its vtag and whether it waits
+      for a read (struct mei_cl_vtag). }
+    HasVtag: Boolean;
+    Vtag: Byte;
+    VtagOwner: Pointer;
+    VtagPendingRead: Boolean;
+    { The /dev/mei open's own state. }
+    Context: Pointer;
   end;
 
   TMeiRegisterRead = function(Context: Pointer; Offset: LongWord): LongWord;
@@ -299,6 +337,9 @@ type
   TMeiClockRoutine = function(Device: PMeiDevice): QWord;
   TMeiLogRoutine = procedure(Device: PMeiDevice; Text: PChar; Kind: TMeiLogKind; Number: Int64);
   TMeiCondition = function(Device: PMeiDevice; Context: Pointer): Boolean;
+  TMeiAllocateRoutine = function(Device: PMeiDevice; Bytes: LongWord): Pointer;
+  TMeiReleaseRoutine = procedure(Device: PMeiDevice; Memory: Pointer);
+  TMeiClientRoutine = procedure(Client: PMeiHostClient);
 
   TMeiFirmwareVersion = record
     Platform: Byte;
@@ -329,6 +370,12 @@ type
     RemoveBusDevices: TMeiDeviceRoutine;
     Clock: TMeiClockRoutine;
     Log: TMeiLogRoutine;
+    { Zeroed memory for request blocks, and its release. }
+    Allocate: TMeiAllocateRoutine;
+    Release: TMeiReleaseRoutine;
+    { A client's reads, writes or connection changed (its rx_wait,
+      tx_wait and wait woken); may be nil. }
+    ClientChanged: TMeiClientRoutine;
 
     { The configuration (struct mei_cfg). }
     StatusRegisterCount: Integer;
@@ -364,11 +411,17 @@ type
     ClientMap: array[0..31] of Byte;
     HostClientMap: array[0..31] of Byte;
     MeClients: array[0..MeiClientsMaximum - 1] of TMeiMeClient;
-    { The order clients were added in (me_clients' list). }
+    { me_clients' list: the last added first (list_add). }
     MeClientOrder: array[0..MeiClientsMaximum - 1] of Byte;
     MeClientCount: Integer;
+    { file_list, in the order clients were linked. }
     HostClients: PMeiHostClient;
     OpenHandleCount: Integer;
+    ControlWriteList: TMeiRequestList;
+    ControlReadList: TMeiRequestList;
+    WriteList: TMeiRequestList;
+    WriteWaitingList: TMeiRequestList;
+    TransmitQueueLimit: LongInt;
 
     FirmwareVersions: array[0..MeiFirmwareVersionBlocks - 1] of TMeiFirmwareVersion;
     FirmwareVersionReceived: Boolean;

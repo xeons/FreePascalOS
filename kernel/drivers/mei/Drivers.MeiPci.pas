@@ -28,10 +28,11 @@
   A second worker runs reset_work and bus_rescan_work, which wait for
   the first. Suspend stops the link (mei_stop) and frees the
   interrupt, resume connects it again and restarts the link; stopping
-  the driver stops the link and both threads.
+  the driver stops the link and both threads. /dev/meiN
+  (Drivers.MeiCharDevice) is made once the link is up (mei_register)
+  and taken away after the stop (mei_deregister).
 
-  Left out: /dev/mei0 (its connect ioctl needs a system call
-  interface), runtime power gating (D0i3 entry when idle), the DMA
+  Left out: runtime power gating (D0i3 entry when idle), the DMA
   ring, client drivers on the bus.
 }
 unit Drivers.MeiPci;
@@ -70,6 +71,7 @@ uses
   Drivers.MeiInterrupt,
   Drivers.MeiInit,
   Drivers.MeiMkhi,
+  Drivers.MeiCharDevice,
   Debug.Output;
 
 const
@@ -106,6 +108,7 @@ type
     WorkWorkerEnded: TEvent;
     Workers: Integer;
     BusClient: TMeiHostClient;
+    CharDevice: PMeiCharDevice;
   end;
 
 { --- The device's environment ---------------------------------------------- }
@@ -200,6 +203,16 @@ end;
 procedure RemoveDeviceBusDevices(Device: PMeiDevice);
 begin
   { No client drivers bind on the bus. }
+end;
+
+function AllocateDeviceMemory(Device: PMeiDevice; Bytes: LongWord): Pointer;
+begin
+  Result := AllocateZeroedKernelMemory(Bytes);
+end;
+
+procedure ReleaseDeviceMemory(Device: PMeiDevice; Memory: Pointer);
+begin
+  FreeKernelMemory(Memory);
 end;
 
 function DeviceClock(Device: PMeiDevice): QWord;
@@ -464,6 +477,8 @@ begin
     RemoveBusDevices := @RemoveDeviceBusDevices;
     Clock := @DeviceClock;
     Log := @LogDevice;
+    Allocate := @AllocateDeviceMemory;
+    Release := @ReleaseDeviceMemory;
     StatusRegisterCount := MeiConfigFacts[Config].StatusCount;
     FirmwareVersionSupported := MeiConfigFacts[Config].FirmwareVersion;
     TraceSupported := MeiConfigFacts[Config].Trace;
@@ -587,6 +602,7 @@ begin
     Exit;
   end;
   Node^.DriverContext := Card;
+  Card^.CharDevice := MeiCreateCharDevice(@Card^.Mei);
   PublishProperties(Card);
   SayStarted(Card);
   RegisterPowerHandler('mei_me', PowerStageDevices, @SuspendMei, @ResumeMei, Card);
@@ -604,6 +620,8 @@ begin
   MeiDisableInterrupts(@Card^.Mei);
   DisconnectInterrupt(Card);
   StopWorkers(Card);
+  MeiRemoveCharDevice(Card^.CharDevice);
+  Card^.CharDevice := nil;
   Result := True;
 end;
 
