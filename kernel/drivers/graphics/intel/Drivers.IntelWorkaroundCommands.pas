@@ -15,9 +15,10 @@
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-  The context workarounds are Linux's gen12_ctx_workarounds_init
-  (drivers/gpu/drm/i915/gt/intel_workarounds.c), written as
-  intel_engine_emit_ctx_wa writes them:
+  The context workarounds are Linux's gen12_ctx_workarounds_init,
+  gen9_ctx_workarounds_init, bxt_ctx_workarounds_init and
+  glk_ctx_workarounds_init (drivers/gpu/drm/i915/gt/intel_workarounds.c),
+  written as intel_engine_emit_ctx_wa writes them:
 
   Copyright 2014-2018 Intel Corporation
 
@@ -47,7 +48,9 @@
   context's first job: a context starts from the engine's power-on state
   (restore inhibited), so it inherits none. Masked registers get their
   bits with the mask; the others get only the bits set, as Linux writes
-  them. Pure: tested on the host.
+  them. Gen9's list (all masked registers, merged and sorted as Linux
+  keeps it) is fenced by a full flush before and after (EMIT_BARRIER).
+  Pure: tested on the host.
 }
 unit Drivers.IntelWorkaroundCommands;
 
@@ -62,12 +65,43 @@ const
   HizChicken = $7018;
   Gen11CommonSliceChicken3 = $7304;
 
-procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass);
+procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass; Broxton: Boolean = False);
+
+const
+  Gen9ContextWorkaroundCount = 9;
+  { (offset, value) of Gemini Lake's list; Broxton's GEN8_ROW_CHICKEN
+    also has STALL_DOP_GATING_DISABLE. }
+  Gen9ContextWorkarounds: array[0..Gen9ContextWorkaroundCount * 2 - 1] of LongWord = (
+    { GEN8_CS_CHICKEN1: WaDisable3DMidCmdPreemption,
+      WaDisableGPGPUMidCmdPreemption (command level). }
+    $2580, $00070004,
+    { GEN9_WM_CHICKEN3: WaClearHIZ_WM_CHICKEN3. }
+    $5588, $02000200,
+    { CACHE_MODE_1: Wa4x4STCOptimizationDisable,
+      WaDisablePartialResolveInVc. }
+    $7004, $00420042,
+    { COMMON_SLICE_CHICKEN2: WaToEnableHwFixForPushConstHWBug. }
+    $7014, $01000100,
+    { HDC_CHICKEN0: WaForceContextSaveRestoreNonCoherent,
+      WaForceEnableNonCoherent. }
+    $7300, $80308030,
+    { HALF_SLICE_CHICKEN2: WaDisableSTUnitPowerOptimization. }
+    $E180, $20002000,
+    { GEN9_HALF_SLICE_CHICKEN5: WaCcsTlbPrefetchDisable. }
+    $E188, $00080000,
+    { GEN9_HALF_SLICE_CHICKEN7: WaEnableYV12BugFixInHalfSliceChicken7,
+      WaEnableSamplerGPGPUPreemptionSupport. }
+    $E194, $00140014,
+    { GEN8_ROW_CHICKEN: WaClearFlowControlGpgpuContextSave,
+      WaDisablePartialInstShootdown. }
+    $E4F0, $81008100);
+  BroxtonRowChicken = $81208120;
 
 implementation
 
 uses
-  Drivers.IntelEngineRegisters;
+  Drivers.IntelEngineRegisters,
+  Drivers.IntelGen8RingCommands;
 
 const
   Gen12DisableCpsAwareColorPipe = 1 shl 9;
@@ -93,12 +127,32 @@ begin
   EmitDword(Writer, Value);
 end;
 
-procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass);
+procedure EmitGen9ContextWorkarounds(var Writer: TRingWriter; Broxton: Boolean);
+var
+  Index: LongInt;
+begin
+  EmitGen8Flush(Writer, IntelRenderClass, True);
+  EmitDword(Writer, MiLoadRegisterImmediate(Gen9ContextWorkaroundCount));
+  for Index := 0 to Gen9ContextWorkaroundCount - 1 do
+    if Broxton and (Gen9ContextWorkarounds[Index * 2] = $E4F0) then
+      EmitRegister(Writer, Gen9ContextWorkarounds[Index * 2], BroxtonRowChicken)
+    else
+      EmitRegister(Writer, Gen9ContextWorkarounds[Index * 2], Gen9ContextWorkarounds[Index * 2 + 1]);
+  EmitDword(Writer, MiNoop);
+  EmitGen8Flush(Writer, IntelRenderClass, True);
+end;
+
+procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass; Broxton: Boolean);
 const
   Registers = 6;
 begin
   if EngineClass <> IntelRenderClass then
     Exit;
+  if Writer.Gen9 then
+  begin
+    EmitGen9ContextWorkarounds(Writer, Broxton);
+    Exit;
+  end;
   EmitDword(Writer, MiLoadRegisterImmediate(Registers));
   EmitRegister(Writer, Gen11CommonSliceChicken3, Masked(Gen12DisableCpsAwareColorPipe));
   EmitRegister(Writer, Gen8CsChicken1, (PreemptGpgpuLevelMask shl 16) or PreemptGpgpuThreadGroupLevel);

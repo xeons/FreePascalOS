@@ -137,7 +137,8 @@ uses
   Drivers.IntelHardwareContexts,
   Drivers.IntelEngines,
   Drivers.IntelGtPower,
-  Drivers.IntelWorkaroundCommands;
+  Drivers.IntelWorkaroundCommands,
+  Drivers.IntelPlatforms;
 
 const
   TimesliceMilliseconds = 1;
@@ -727,7 +728,7 @@ begin
   { A context's first job starts with its context workarounds (unless
     its image brought them). }
   if not Context^.WorkaroundsWritten then
-    EmitContextWorkarounds(Writer, Engine^.EngineClass);
+    EmitContextWorkarounds(Writer, Engine^.EngineClass, Gpu^.Facts.Platform = IntelPlatformBroxton);
   for Index := 1 to Count do
     EmitDword(Writer, Commands[Index - 1]);
   EmitBreadcrumb(Writer, Engine^.EngineClass, Context^.BreadcrumbAddress, Seqno,

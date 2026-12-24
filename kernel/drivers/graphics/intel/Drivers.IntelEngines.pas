@@ -93,7 +93,8 @@ uses
   Drivers.IntelGtTopology,
   Drivers.IntelCacheFlush,
   Drivers.IntelGen8Interrupts,
-  Drivers.IntelGen9ContextBatch;
+  Drivers.IntelGen9ContextBatch,
+  Drivers.IntelGen9Workarounds;
 
 const
   EngineInterrupts = GtRenderUserInterrupt or GtContextSwitchInterrupt;
@@ -230,6 +231,10 @@ procedure RestartIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine);
 var
   Status: LongWord;
 begin
+  { execlists_resume: Gen9's MOCS tables are the engine's own, written
+    first; then enable_execlists. }
+  if Engine^.Gen9 then
+    ProgramGen9EngineMocs(Gpu, Engine);
   WriteEngine(Gpu, Engine, RingStatusPageMask, $FFFFFFFF);
   if Engine^.Gen9 then
     WriteEngine(Gpu, Engine, RingModeGen7, MaskedBitEnable(GfxRunListEnable))
