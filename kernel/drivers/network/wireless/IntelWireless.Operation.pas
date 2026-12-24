@@ -196,6 +196,10 @@ type
     WorkEvent: TEvent;
     WorkPending: PtrUInt;
     WorkerStarted: Boolean;
+    { A driver's stop: the worker ends at WorkerStopping and says so
+      with WorkerEnded, as the kernel's. }
+    WorkerStopping: Boolean;
+    WorkerEnded: TEvent;
     NotifiedCountry: array[0..1] of Char;
     NotifiedSource: Byte;
     { The platform's country (ACPI WRDD), #0 when it names none. }

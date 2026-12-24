@@ -82,6 +82,9 @@ const
 procedure StartIntelWorker(Device: PIntelDevice);
 { Marks work and wakes the worker; any level. }
 procedure QueueIntelWork(Device: PIntelDevice; Work: PtrUInt);
+{ A driver's stop: the worker ends (cancel_work_sync); False if it did
+  not within the time. Passive level, the wireless lock not held. }
+function StopIntelWorker(Device: PIntelDevice): Boolean;
 
 implementation
 
@@ -91,6 +94,8 @@ uses
   Kernel.Mutex,
   Processes.Thread,
   Kernel.Clock,
+  Kernel.Threads,
+  Kernel.LedgerOwners,
   Debug.Output,
   Wireless.Devices,
   IntelWireless.RestartPolicy,
@@ -151,6 +156,8 @@ begin
   Device := PIntelDevice(Context);
   repeat
     WaitForEventWithOptions(Device^.WorkEvent, 1000, False);
+    if Device^.WorkerStopping then
+      Break;
     Work := AtomicExchange(Device^.WorkPending, 0);
     if Work = 0 then
       Continue;
@@ -172,7 +179,9 @@ begin
     else if ((Work and WorkScan) <> 0) and (Device^.Wireless <> nil) then
       WirelessScanFinished(Device^.Wireless, True);
     ReleaseMutex(WirelessLock);
-  until False;
+  until Device^.WorkerStopping;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Device^.WorkerEnded);
 end;
 
 procedure StartIntelWorker(Device: PIntelDevice);
@@ -180,6 +189,7 @@ begin
   if Device^.WorkerStarted then
     Exit;
   InitializeEvent(Device^.WorkEvent, EventKindSynchronization, False);
+  InitializeEvent(Device^.WorkerEnded, EventKindNotification, False);
   Device^.WorkerStarted := CreateSystemThread(@RunWorker, Device, WorkerPriority, 'iwlwifi-work', False,
     WorkerStackBytes) <> nil;
 end;
@@ -190,6 +200,21 @@ begin
     Exit;
   AtomicOr(Device^.WorkPending, Work);
   SignalEvent(Device^.WorkEvent);
+end;
+
+const
+  WorkerEndMilliseconds = 5000;
+
+function StopIntelWorker(Device: PIntelDevice): Boolean;
+begin
+  Result := True;
+  if not Device^.WorkerStarted then
+    Exit;
+  Device^.WorkerStopping := True;
+  SignalEvent(Device^.WorkEvent);
+  Result := WaitForEventWithOptions(Device^.WorkerEnded, WorkerEndMilliseconds, False) = WaitSignaled;
+  if Result then
+    Device^.WorkerStarted := False;
 end;
 
 end.
