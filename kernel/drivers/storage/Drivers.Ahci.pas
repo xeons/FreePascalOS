@@ -45,6 +45,8 @@ implementation
 
 uses
   Io.PowerManagement,
+  Io.DriverRecords,
+  Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
   Memory.Layout,
@@ -199,6 +201,7 @@ begin
     Exit;
 
   Identify := PWord(BounceBufferStart(Port));
+  AddNodeRecord(DriverRecordAtaIdentify, Port^.Node, 'port', Port^.PortNumber, Identify, 512);
 
   if (Identify[WordCommandSetsSupported] and CommandSetLba48) = 0 then
     Exit; { only LBA48 capable disks are supported }
@@ -272,6 +275,7 @@ begin
   if not ExecuteCommand(Port, AtaCommandIdentifyPacketDevice, 0, 0, 512, False) then
     Exit;
   Identify := PWord(BounceBufferStart(Port));
+  AddNodeRecord(DriverRecordAtapiIdentify, Port^.Node, 'port', Port^.PortNumber, Identify, 512);
   DecodeAtaString(Identify, 27, 20, @Device^.Model[0], BlockDeviceModelLength);
 
   { The drive in the SCSI class (its INQUIRY), then the medium's size:

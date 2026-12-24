@@ -76,6 +76,8 @@ uses
   Drivers.HdAudio.Bus,
   Drivers.HdAudio.CodecDriver,
   Drivers.HdAudio.HdmiCodec,
+  Drivers.HdAudio.CodecDump,
+  Drivers.HdAudio.CodecReport,
   Debug.Output,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -145,6 +147,41 @@ begin
   AcquireMutex(Controller^.CommandLock);
   Result := SendImmediateCommand(Controller^.Registers, Command, Response);
   ReleaseMutex(Controller^.CommandLock);
+end;
+
+{ A Realtek coefficient read for the codec dump: the vendor widget's
+  index read, set, the coefficient read and the index put back, under
+  one hold of the command lock so no driver's coefficient access comes
+  between them. }
+function ControllerReadCoefficient(Context: Pointer; Address, Node, Index: LongWord; out Value: LongWord): Boolean;
+var
+  Controller: PHdAudioController;
+  Base: LongWord;
+  Saved: LongWord;
+  Ignored: LongWord;
+begin
+  Controller := PHdAudioController(Context);
+  Base := (Address shl 28) or ((Node and $FF) shl 20);
+  Value := 0;
+  Saved := 0;
+  AcquireMutex(Controller^.CommandLock);
+  Result := SendImmediateCommand(Controller^.Registers, Base or (ShortVerbGetCoefficientIndex shl 16), Saved);
+  if Result then
+  begin
+    Result := SendImmediateCommand(Controller^.Registers,
+        Base or (ShortVerbSetCoefficientIndex shl 16) or (Index and $FFFF), Ignored) and
+      SendImmediateCommand(Controller^.Registers, Base or (ShortVerbGetCoefficient shl 16), Value);
+    SendImmediateCommand(Controller^.Registers, Base or (ShortVerbSetCoefficientIndex shl 16) or (Saved and $FFFF),
+      Ignored);
+  end;
+  ReleaseMutex(Controller^.CommandLock);
+end;
+
+procedure DumpControllerCodec(Controller: Pointer; Address: LongWord; var Sink: THdAudioDumpSink);
+begin
+  if Address >= MaximumCodecs then
+    Exit;
+  DumpCodec(PHdAudioController(Controller)^.Buses[Address].Access, @ControllerReadCoefficient, Controller, Sink);
 end;
 
 { --- Periods done ------------------------------------------------------------ }
@@ -467,6 +504,8 @@ begin
   RegisterPowerHandler('HD Audio', PowerStageDevices, nil, @ResumeController, Controller);
   DescribeController(Controller);
   CreateCodecNodes(Controller);
+  AddReportedController(Controller, Pci^.Segment, Pci^.Bus, Pci^.Device, Pci^.FunctionNumber, Controller^.CodecMask,
+    @DumpControllerCodec);
   Result := True;
 end;
 
@@ -485,6 +524,8 @@ var
   Index: LongInt;
 begin
   Controller := PHdAudioController(Node^.DriverContext);
+  { A codec dump of the hardware report ends first. }
+  RemoveReportedController(Controller);
   Controller^.InterruptEnables := 0;
   if Controller^.Registers <> nil then
     Write32(Controller^.Registers, RegisterInterruptControl, 0);
@@ -512,6 +553,7 @@ begin
   Controller := PHdAudioController(Node^.DriverContext);
   if Controller = nil then
     Exit;
+  RemoveReportedController(Controller);
   for Index := 0 to MaximumStreams - 1 do
     FreeDmaBuffer(Controller^.Slots[Index].Stream.List);
   if Controller^.Registers <> nil then
@@ -536,6 +578,7 @@ end;
 
 procedure RegisterHdAudioDriver;
 begin
+  InitializeCodecReports;
   HdAudioMatches[0] := PciClassMatch(MatchAny, (LongWord(PciClassMultimedia) shl 16) or
     (LongWord(PciSubclassAudio) shl 8), $FFFF00, nil);
   HdAudioMatches[1] := EndOfMatches;

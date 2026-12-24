@@ -28,8 +28,13 @@
   The devices are visited under each controller's port lock
   (VisitUsbDevices), so a device read is whole; a device plugged in or
   out between two reads moves the numbers, which Generation shows.
-  Nothing is sent to a device: everything comes from what the kernel
-  kept when it set the device up.
+  Nothing is sent to a device for those: everything comes from what the
+  kernel kept when it set the device up. The hardware report's
+  descriptor reads (HardwareDataUsbDescriptor, ReadUsbDescriptorNow)
+  are the exception: a GET_DESCRIPTOR, and only that, sent to the
+  device under its controller's port lock (so the device stays while
+  it is asked), on the default pipe its drivers share (its transfer
+  lock keeps their requests apart).
 }
 unit Drivers.UsbReport;
 
@@ -47,6 +52,13 @@ function DescribeUsbDevice(Index: Integer; out Item: TAbiUsbDevice): Boolean;
   kernel memory (FreeKernelMemory it). nil past the last device or for
   a device without one. }
 function CopyUsbConfiguration(Index: Integer; out Length: LongWord): PByte;
+{ The GET_DESCRIPTOR Request names (HardwareDataUsbDescriptor's index)
+  sent now; the descriptor in Buffer (UsbDescriptorMaximumBytes of
+  kernel memory), Length bytes asked for (what the device sent short
+  of that reads as zeros). ErrorNone, ErrorNotFound (no such device),
+  ErrorInvalidArgument (a request that is not one of the allowed
+  ones) or ErrorIo (the device refused or did not answer). }
+function ReadUsbDescriptorNow(Request: QWord; Buffer: PByte; out Length: LongWord): LongInt;
 
 implementation
 
@@ -68,6 +80,31 @@ type
     WantConfiguration: Boolean;
   end;
   PSearch = ^TSearch;
+
+  TDescriptorRead = record
+    Wanted: Integer;
+    Seen: Integer;
+    RequestType: Byte;
+    Value: Word;
+    Index: Word;
+    Length: Word;
+    Buffer: PByte;
+    Status: LongInt;
+  end;
+  PDescriptorRead = ^TDescriptorRead;
+
+const
+  RequestGetDescriptor = 6;
+  DirectionIn = $80;
+  DescriptorDevice = 1;
+  DescriptorConfiguration = 2;
+  DescriptorString = 3;
+  DescriptorBos = 15;
+  DescriptorHid = $21;
+  DescriptorHidReport = $22;
+  DescriptorHub = $29;
+  DescriptorSuperSpeedHub = $2A;
+  DefaultLength = 255;
 
 procedure CopyName(Name: PChar; var Destination: array of Char);
 var
@@ -188,6 +225,73 @@ begin
   VisitUsbDevices(@VisitDevice, @Search);
   Length := Search.ConfigurationLength;
   Result := Search.Configuration;
+end;
+
+{ Which requests the report may send: the standard descriptors of a
+  device, a HID interface's class descriptors, a hub's. }
+function RequestAllowed(Recipient, DescriptorType: Byte): Boolean;
+begin
+  case Recipient of
+    UsbDescriptorFromDevice:
+      Result := DescriptorType in [DescriptorDevice, DescriptorConfiguration, DescriptorString, DescriptorBos];
+    UsbDescriptorFromInterface:
+      Result := DescriptorType in [DescriptorHid, DescriptorHidReport];
+    UsbDescriptorFromHubClass:
+      Result := DescriptorType in [DescriptorHub, DescriptorSuperSpeedHub];
+  else
+    Result := False;
+  end;
+end;
+
+function VisitForDescriptor(Device: PUsbDevice; ControllerNumber: LongWord; ControllerPci: PPciDevice;
+  Context: Pointer): Boolean;
+var
+  Read: PDescriptorRead;
+begin
+  Read := PDescriptorRead(Context);
+  if Read^.Seen <> Read^.Wanted then
+  begin
+    Inc(Read^.Seen);
+    Exit(True);
+  end;
+  Result := False;
+  if Device^.IsGone then
+    Exit;
+  FillMemory(Read^.Buffer, Read^.Length, 0);
+  if UsbControlTransfer(Device, Read^.RequestType, RequestGetDescriptor, Read^.Value, Read^.Index, Read^.Buffer,
+     Read^.Length) then
+    Read^.Status := ErrorNone
+  else
+    Read^.Status := ErrorIo;
+end;
+
+function ReadUsbDescriptorNow(Request: QWord; Buffer: PByte; out Length: LongWord): LongInt;
+var
+  Read: TDescriptorRead;
+  Recipient: Byte;
+  DescriptorType: Byte;
+begin
+  Length := 0;
+  DescriptorType := Byte(Request shr 8);
+  Recipient := Byte(Request shr 24);
+  if not RequestAllowed(Recipient, DescriptorType) then
+    Exit(ErrorInvalidArgument);
+  ZeroMemory(@Read, SizeOf(Read));
+  Read.Wanted := Integer(Request and $FF);
+  Read.RequestType := DirectionIn or Recipient;
+  Read.Value := (Word(DescriptorType) shl 8) or Byte(Request shr 16);
+  Read.Index := Word(Request shr 32);
+  Read.Length := Word(Request shr 48);
+  if Read.Length = 0 then
+    Read.Length := DefaultLength;
+  if Read.Length > UsbDescriptorMaximumBytes then
+    Read.Length := UsbDescriptorMaximumBytes;
+  Read.Buffer := Buffer;
+  Read.Status := ErrorNotFound;
+  VisitUsbDevices(@VisitForDescriptor, @Read);
+  if Read.Status = ErrorNone then
+    Length := Read.Length;
+  Result := Read.Status;
 end;
 
 end.

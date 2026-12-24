@@ -110,6 +110,8 @@ uses
   Io.DeviceNodes,
   Io.DeviceEvents,
   Io.ResourceLedger,
+  Io.TextBuffers,
+  Io.DriverRecords,
   Debug.Output;
 
 const
@@ -340,6 +342,40 @@ begin
     PostDeviceEvent(Node, DeviceEventFirmwareAnswered, nil, 'no firmware file found');
 end;
 
+{ The request and its answer for the hardware report (Io.DriverRecords):
+  the names asked for, a line each, then what came of it. }
+procedure KeepRequestRecord(Node: PDeviceNode; constref Request: TFirmwareRequest; Data: PByte; Size: QWord;
+  NameIndex: LongInt; HadVolume: Boolean);
+const
+  NewLine: array[0..1] of Char = (#10, #0);
+var
+  Text: array[0..1023] of Char;
+  Index: LongInt;
+begin
+  Text[0] := #0;
+  for Index := 0 to Request.NameCount - 1 do
+  begin
+    AppendText(@Text[0], SizeOf(Text), Request.Names[Index]);
+    AppendText(@Text[0], SizeOf(Text), @NewLine[0]);
+  end;
+  if Data <> nil then
+  begin
+    AppendText(@Text[0], SizeOf(Text), 'found: ');
+    AppendText(@Text[0], SizeOf(Text), Request.Names[NameIndex]);
+    AppendText(@Text[0], SizeOf(Text), ' (');
+    AppendDecimalText(@Text[0], SizeOf(Text), Size);
+    AppendText(@Text[0], SizeOf(Text), ' bytes)');
+  end
+  else if not HadVolume then
+    AppendText(@Text[0], SizeOf(Text), 'missing: there was no system volume')
+  else if (Request.Flags and FirmwareOptional) <> 0 then
+    AppendText(@Text[0], SizeOf(Text), 'missing (optional)')
+  else
+    AppendText(@Text[0], SizeOf(Text), 'missing');
+  AppendText(@Text[0], SizeOf(Text), @NewLine[0]);
+  AddNodeRecord(DriverRecordFirmwareRequest, Node, nil, -1, @Text[0], LongWord(TextLength(@Text[0])));
+end;
+
 procedure Deliver(constref Request: TFirmwareRequest);
 var
   Data: PByte;
@@ -347,10 +383,12 @@ var
   NameIndex: LongInt;
   PreviousOwner: LongWord;
   Node: PDeviceNode;
+  HadVolume: Boolean;
 begin
   PreviousOwner := EnterLedgerOwner(Request.Owner);
   Node := FindDeviceNode(Request.Owner);
-  if not SelectSystemVolume then
+  HadVolume := SelectSystemVolume;
+  if not HadVolume then
   begin
     Report(Request.Names[0], 'not loaded, there is no system volume');
     Data := nil;
@@ -374,6 +412,7 @@ begin
     SetKernelMemoryLedgerKind(Data, DeviceLedgerFirmware);
   end;
   RecordOnNode(Node, Request, Data, Size, NameIndex);
+  KeepRequestRecord(Node, Request, Data, Size, NameIndex, HadVolume);
   if Assigned(Request.Chosen) then
     Request.Chosen(Request.Context, Data, Size, NameIndex)
   else

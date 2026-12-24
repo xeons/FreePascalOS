@@ -74,6 +74,9 @@ type
   not answer as an SD memory card should; Failure then names the step. }
 function MmcAttachSd(Host: PMmcHost; out Card: TMmcCard; out Failure: PChar): Boolean;
 { "SDHC", "SDXC" or "SDSC". }
+{ A CID or CSD as the card sent it, most significant byte first (16
+  bytes; the last, CRC and end bit, is not kept and reads 0). }
+procedure MmcRegisterBytes(constref Words: array of LongWord; out Bytes: array of Byte);
 function MmcCardKindText(constref Card: TMmcCard): PChar;
 
 implementation
@@ -247,6 +250,17 @@ begin
   ChooseSpeed(Host, Card);
   Failure := 'no blocks';
   Result := Card.BlockCount > 0;
+end;
+
+procedure MmcRegisterBytes(constref Words: array of LongWord; out Bytes: array of Byte);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Bytes) do
+    Bytes[Index] := 0;
+  for Index := 0 to 14 do
+    if Index <= High(Bytes) then
+      Bytes[Index] := Byte(ResponseBits(Words, 127 - Index * 8, 120 - Index * 8));
 end;
 
 function MmcCardKindText(constref Card: TMmcCard): PChar;
