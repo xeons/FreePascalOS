@@ -505,7 +505,7 @@ begin
   CheckNumber(Gen9FullPrefill(Timing, 2), 356762, 'prefill full: the first scaler''s 4 lines');
   CheckNumber(QWord(Gen9MaximumLevelForVblank(Timing, Latencies, 2)), 2, '8-line vblank, scaled: up to level 2');
   SetTiming(Timing, 9, 148500, 2200, 1083, 1080, False);
-  CheckNumber(QWord(Int64(Gen9MaximumLevelForVblank(Timing, Latencies, 2))), QWord(Int64(-1)),
+  Check(Gen9MaximumLevelForVblank(Timing, Latencies, 2) = -1,
     '3-line vblank: not even level 0 (-EINVAL)');
   { The allocation: the DDB reaches level 5, the vblank only level 1. }
   SetPlanes(Planes, 9, 148500, 2200, 1920, 1080);
@@ -518,8 +518,14 @@ begin
   Check(Allocation.PrimaryWatermarks.Levels[1].Enabled and not Allocation.PrimaryWatermarks.Levels[2].Enabled and
     not Allocation.CursorWatermarks.Levels[2].Enabled and (Allocation.PrimaryWatermarks.Levels[2].Blocks <> 0),
     'levels 2-5 off for the vblank, their blocks kept');
+  { Broxton has no level 0 lines (skl_wm_has_lines), so 3 lines still
+    hold level 1: the delay and 20 us are 154010/65536 lines, 6 us
+    26542 more. }
   SetTiming(Planes.Timing, 9, 148500, 2200, 1083, 1080, False);
-  Check(not AllocateGen9PipeDdb(Entries[0], 1, Planes, Latencies, Allocation), 'a 3-line vblank is refused');
+  Check(AllocateGen9PipeDdb(Entries[0], 1, Planes, Latencies, Allocation) and (Allocation.VblankLevel = 1),
+    'a 3-line vblank holds level 1 without wm0 lines');
+  SetTiming(Planes.Timing, 9, 148500, 2200, 1082, 1080, False);
+  Check(not AllocateGen9PipeDdb(Entries[0], 1, Planes, Latencies, Allocation), 'a 2-line vblank is refused');
 end;
 
 { intel_sanitize_crtc's planes (num_sprites) and background colour. }

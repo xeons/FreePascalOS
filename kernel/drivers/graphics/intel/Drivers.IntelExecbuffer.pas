@@ -258,7 +258,7 @@ begin
     if Result <> ErrorNone then
       Exit;
     { An object given twice is refused. }
-    for Other := 1 to Data^.BufferCount - 1 do
+    for Other := 1 to Data^.BufferCount - 1 do { unsigned-loop: BufferCount was just raised to at least 1 }
       if Data^.Buffers[Other - 1] = Buffer then
         Exit(ErrorInvalidArgument);
     if ((Entry.Flags and ExecObjectPinned) = 0) or (Entry.RelocationCount <> 0) then

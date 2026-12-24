@@ -176,7 +176,7 @@ begin
     'getparam: HUC_STATUS on Gen9 is EOPNOTSUPP (HuC disabled)');
   CheckNumber(Fixed(I915ParamPxpStatus, 9, True, Value), ErrorNoDevice, 'getparam: PXP_STATUS is ENODEV');
   CheckNumber(Fixed(I915ParamHasContextFreqHint, 9, True, Value), ErrorNone, 'getparam: CONTEXT_FREQ_HINT answers');
-  CheckNumber(QWord(Int64(Value)), QWord(Int64(-22)), 'getparam: CONTEXT_FREQ_HINT is -EINVAL without GuC');
+  Check(Value = -22, 'getparam: CONTEXT_FREQ_HINT is -EINVAL without GuC');
   CheckNumber(Fixed(I915ParamIrqActive, 9, True, Value), ErrorNoDevice, 'getparam: IRQ_ACTIVE is ENODEV');
   CheckNumber(Fixed(I915ParamHasExecConstants, 9, True, Value), ErrorNoDevice, 'getparam: HAS_EXEC_CONSTANTS is ENODEV');
   Fixed(I915ParamHasRelaxedDelta, 9, True, Value);
@@ -185,7 +185,7 @@ begin
   CheckNumber(Value, 0, 'getparam: HAS_OVERLAY is 0');
   Fixed(I915ParamHasSecureBatches, 9, True, Value);
   CheckNumber(Value, 0, 'getparam: HAS_SECURE_BATCHES is 0 after Gen5');
-  CheckNumber(Fixed(I915ParamChipsetId, 9, True, Value), QWord(Int64(-1)), 'getparam: CHIPSET_ID is the hardware''s');
+  Check(Fixed(I915ParamChipsetId, 9, True, Value) = -1, 'getparam: CHIPSET_ID is the hardware''s');
 end;
 
 procedure RunUapiTests;

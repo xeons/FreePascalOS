@@ -43,7 +43,7 @@
 }
 {
   intel_sanitize_crtc for the Gen9 LP pipes the firmware left lit
-  (docs/architecture/intel-graphics-gen9.md, "Taking over"): every
+  (docs/architecture/intel-graphics-gen9.md, "Display takeover"): every
   sprite plane it left on is turned off with its watermarks and DDB
   share cleared (what the first commit gives a plane that is off), a
   cursor it left on is turned off, and the background colour is made
