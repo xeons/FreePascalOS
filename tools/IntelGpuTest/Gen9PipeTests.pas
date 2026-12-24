@@ -41,6 +41,7 @@ uses
   Drivers.IntelGen9Watermarks,
   Drivers.IntelGen9Ddb,
   Drivers.IntelGen9Prefill,
+  Drivers.IntelGen9Sprites,
   Drivers.IntelGen9DdiValues,
   Drivers.IntelDpTraining,
   Drivers.IntelBroxtonPhyTables;
@@ -521,12 +522,24 @@ begin
   Check(not AllocateGen9PipeDdb(Entries[0], 1, Planes, Latencies, Allocation), 'a 3-line vblank is refused');
 end;
 
+{ intel_sanitize_crtc's planes (num_sprites) and background colour. }
+procedure RunSanitizeChecks;
+begin
+  CheckNumber(QWord(Gen9SpriteCount(9, 0)), 2, 'Broxton pipe A: two sprites (the topmost plane kept back)');
+  CheckNumber(QWord(Gen9SpriteCount(9, 1)), 2, 'Broxton pipe B: two sprites');
+  CheckNumber(QWord(Gen9SpriteCount(9, 2)), 1, 'Broxton pipe C: one sprite');
+  CheckNumber(QWord(Gen9SpriteCount(10, 2)), 3, 'Gemini Lake: three sprites on every pipe');
+  CheckNumber(Gen9SanitizedBottomColor($C0FFFFFF), $C0000000, 'SKL_BOTTOM_COLOR: black, gamma and CSC kept');
+  CheckNumber(Gen9SanitizedBottomColor($3FF00000), 0, 'SKL_BOTTOM_COLOR: the firmware''s colour dropped');
+end;
+
 procedure RunGen9PipeTests;
 begin
   RunLinkChecks;
   RunRateTableChecks;
   RunDdbChecks;
   RunPrefillChecks;
+  RunSanitizeChecks;
   RunDdiChecks;
   RunTrainingStepChecks;
 end;

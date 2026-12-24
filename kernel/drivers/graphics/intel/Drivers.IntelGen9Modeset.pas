@@ -99,6 +99,7 @@ uses
   Drivers.IntelGen9DdiValues,
   Drivers.IntelGen9Ddi,
   Drivers.IntelGen9PipeBuffers,
+  Drivers.IntelGen9Sanitize,
   Drivers.IntelGen9Outputs,
   Drivers.IntelGen9PowerMap,
   Drivers.IntelGen9Power,
@@ -215,6 +216,7 @@ begin
   MarkFirmwareOutputs(Gpu);
   Gpu^.Gen9.LatenciesRead := ReadLatencies(Gpu, Gpu^.Gen9.Latencies);
   DarkenRefusedPipes(Gpu);
+  SanitizeGen9FirmwarePipes(Gpu);
   for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
     DetectGen9Output(Gpu, Index);
   Gpu^.Gen9.Enabled := True;
