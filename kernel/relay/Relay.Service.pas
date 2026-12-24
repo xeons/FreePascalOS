@@ -68,9 +68,8 @@ uses
   Memory.KernelHeap,
   Relay.Registry,
   Relay.Index,
-  Relay.UsbDevices,
+  Relay.Buses,
   Relay.I2cDevices,
-  Relay.Rematching,
   Debug.Output;
 
 type
@@ -170,7 +169,10 @@ begin
   if (Driver <> nil) and (Driver^.MatchCount > 0) and (Driver^.Matches[0].Bus = DeviceBusI2c) then
     RegisterUserModeI2cDriver(Driver)
   else if Driver <> nil then
-    RegisterUserModeDriver(Driver)
+  begin
+    if Assigned(RelayUsbBus.RegisterUserModeDriver) then
+      RelayUsbBus.RegisterUserModeDriver(Driver);
+  end
   else
   begin
     Entry^.Name[DriverNameLength - 1] := #0;
@@ -224,7 +226,8 @@ begin
         MarkIndexComplete;
         WakeAllRelays;
         { The devices matched before the index was: again. }
-        AskForRematching;
+        if Assigned(RelayUsbBus.AskForRematching) then
+          RelayUsbBus.AskForRematching();
       end;
     end;
     FreeMessage(Message);
@@ -294,7 +297,8 @@ procedure StartRelayService;
 begin
   InitializeMutex(ServiceLock);
   ServiceChannel := nil;
-  StartRematching;
+  if Assigned(RelayUsbBus.StartRematching) then
+    RelayUsbBus.StartRematching();
   if CreatePort(DriverServicePortName, 0, 0, ServicePort) <> ErrorNone then
   begin
     ServicePort := nil;

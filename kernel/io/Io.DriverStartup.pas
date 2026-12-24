@@ -62,7 +62,10 @@ type
       (the old way), after the other drivers of their kinds. }
     DriverStageIoSystemStarted,
     { With the kernel's threads (Kernel.Startup): drivers' own threads. }
-    DriverStageThreads);
+    DriverStageThreads,
+    { After the self tests, with the relay's test device: the tests'
+      virtual devices, when the options ask for them. }
+    DriverStageTestDevices);
 
   TDriverStartupRoutine = procedure;
 

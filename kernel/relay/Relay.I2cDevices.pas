@@ -95,7 +95,7 @@ uses
   Relay.Interrupts,
   Relay.I2cPolicy,
   Relay.AcpiGrant,
-  Relay.UsbDevices,
+  Relay.Buses,
   Relay.HidCollections,
   Debug.Output;
 
@@ -178,7 +178,7 @@ begin
     Exit;
   InitializeSpinLock(BindingsLock);
   InitializeMutex(DescriptionLock);
-  OtherRelayOfNode := @RelayOfI2cNode;
+  AddRelayNodeLookup(@RelayOfI2cNode);
   BindingsReady := True;
 end;
 

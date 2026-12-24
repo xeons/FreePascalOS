@@ -158,6 +158,8 @@ uses
   Drivers.HdAudio.CodecReport,
   AmdGpu.Report,
   Bluetooth.HidHost,
+  Relay.UsbDevices,
+  Relay.VirtualUsb,
   Io.DriverStartup;
 
 { Start routines whose results the start-up never looked at. }
@@ -249,6 +251,9 @@ begin
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartSdhciPlatformControllers);
   { A thread per xHCI controller (each ends with its driver's stop). }
   RegisterDriverStartup(DriverStageThreads, @StartUsbPortWatchers);
+  { The virtual USB devices of the user-mode USB drivers' tests
+    (driver.test=usb-virtual). }
+  RegisterDriverStartup(DriverStageTestDevices, @StartVirtualUsbDevicesIfAsked);
 end;
 
 procedure RegisterBuiltinDrivers;
@@ -268,6 +273,8 @@ begin
   RegisterAmdGpuReports;
   { The Bluetooth stack's HID profile (Bluetooth.ProfileDrivers). }
   RegisterBluetoothHidProfile;
+  { The USB bus's side of the user-mode driver relay (Relay.Buses). }
+  RegisterRelayUsbBackend;
   { With the platform's devices (a device tree's). The mailbox's
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;

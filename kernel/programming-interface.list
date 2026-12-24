@@ -41,12 +41,12 @@ Memory.PhysicalPages: AllocateZeroedPhysicalPage AllocateZeroedPhysicalPageBelow
 [subject synchronization]
 Kernel.SpinLock: InitializeSpinLock AcquireSpinLock ReleaseSpinLock AcquireSpinLockAtLevel AcquireSpinLockAtCurrentLevel ReleaseSpinLockAtCurrentLevel TryAcquireSpinLockAtCurrentLevel
 Kernel.Mutex: InitializeMutex AcquireMutex TryAcquireMutex ReleaseMutex
-Kernel.Events: InitializeEvent SignalEvent SignalEventWithBoost ResetEvent EventIsSignaled WaitForEvent WaitForEventWithOptions AcquireEventLock ReleaseEventLock SignalEventLocked ResetEventLocked
+Kernel.Events: InitializeEvent SignalEvent SignalEventWithBoost ResetEvent EventIsSignaled WaitForEvent WaitForEventWithOptions WaitForAnyEvent AcquireEventLock ReleaseEventLock SignalEventLocked ResetEventLocked
 Kernel.PriorityLevel
 
 [subject threads, timers and deferred work]
 Kernel.Threads:
-Processes.Thread: CreateSystemThread
+Processes.Thread: CreateSystemThread CurrentProcess
 Kernel.Scheduler: SleepMilliseconds SleepAlertable YieldExecution
 Kernel.Timers: InitializeTimer SetTimer CancelTimer
 Kernel.DeferredCalls: InitializeDeferredCall QueueDeferredCall CancelDeferredCall
@@ -115,6 +115,9 @@ Io.UsbMatching
 Io.I2cBuses
 Io.GpioControllers
 Io.HidFunctions
+# A USB function's interfaces and alternate settings from its
+# configuration descriptor (the relay's streams use it too).
+Drivers.UsbFunctionInterfaces
 Io.PlatformDevices
 Io.PlatformConnections
 Io.PlatformProperties
@@ -291,9 +294,23 @@ Io.HardwareReports: RegisterUsbReports RegisterUsb4Reports RegisterCodecReports 
 
 [subject user-mode drivers]
 Relay.Index
-Relay.UsbDevices
 Relay.HidCollections
 Relay.Admin: SetGpioSimulatorPull
+# What a bus's side of the relay (USB's: interfaces bound to relays,
+# raw access, rematching, the tests' virtual devices) builds on: the
+# relay's records, making a relay, its bus ring and grants, the worker's
+# end of a program's relay, the USB request policy, the buses' table.
+Relay.Types:
+Relay.Registry:
+Relay.Devices: BlankRelaySetup CreateRelayFromSetup
+Relay.BusRing: MarkBusGone
+Relay.Grants: CreateDeviceGrant
+Relay.Worker: ProgramRelayEnded
+Relay.UsbPolicy: UsbIntervalBytes
+Io.DeviceStopping: NodeCanStop RunDeviceAction
+Processes.Handles: InsertHandle
+Processes.Process:
+Relay.Buses: RegisterRelayUsbBus AddRelayNodeLookup RelayOfNode
 
 [library usb-core]
 # The USB host stack the USB function drivers outside kernel/drivers/usb

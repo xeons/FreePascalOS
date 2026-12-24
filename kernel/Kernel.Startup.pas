@@ -182,7 +182,6 @@ uses
   SystemVersion,
   Relay.Devices,
   Relay.TestDevice,
-  Relay.VirtualUsb,
   Relay.VirtualHidSensor;
 
 const
@@ -590,7 +589,7 @@ begin
     devices of the user-mode USB drivers' tests (driver.test=usb-virtual),
     the virtual HID sensor hub (driver.test=hid-virtual). }
   StartRelayTestDeviceIfAsked;
-  StartVirtualUsbDevicesIfAsked;
+  RunDriverStartup(DriverStageTestDevices);
   StartVirtualHidSensorIfAsked;
   { Start-up is done with the boot information (Context): its pages go
     back to the allocator. }

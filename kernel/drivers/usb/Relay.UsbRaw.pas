@@ -75,7 +75,8 @@ uses
   Relay.Grants,
   Relay.Worker,
   Relay.UsbDevices,
-  Debug.Output;
+  Debug.Output,
+  Relay.Buses;
 
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }

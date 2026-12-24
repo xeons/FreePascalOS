@@ -101,8 +101,8 @@ uses
   Relay.Service,
   Relay.Trace,
   Relay.Worker,
-  Relay.UsbDevices,
-  Relay.UsbRaw,
+  Relay.Buses,
+  Io.DeviceQueries,
   Debug.Output;
 
 const
@@ -113,10 +113,15 @@ begin
   InitializeDeviceGrants;
   InitializeInterruptObjects;
   InitializeDriverIndex;
-  InstallUserModeBindingQueries;
+  { The USB bus's side (Relay.Buses): the Device Manager's binding
+    queries now, /dev/usb with the admin device. }
+  if Assigned(RelayUsbBus.InstallBindingQueries) then
+    RelayUsbBus.InstallBindingQueries();
+  DescribeUserModeBinding := @DescribeRelayBinding;
   StartRelayService;
   CreateRelayAdminDevice;
-  CreateUsbRawDevice;
+  if Assigned(RelayUsbBus.CreateRawDevice) then
+    RelayUsbBus.CreateRawDevice();
 end;
 
 procedure NoDescription(Context: Pointer; var Description: TAbiGrantDescription);

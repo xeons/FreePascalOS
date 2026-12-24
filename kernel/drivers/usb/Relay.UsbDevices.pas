@@ -88,8 +88,9 @@ function UsbRelayStop(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Conte
   Reason: TDeviceStopReason): Boolean;
 { Its removal: bindings stay in their table (nothing to free). }
 procedure UsbRelayForget(Device: PUsbDevice; Context: Pointer);
-{ The relay bound to node NodeId, nil if none. }
-function RelayOfNode(NodeId: QWord): PRelay;
+{ The relay bound to USB node NodeId, nil if none (Relay.Buses.RelayOfNode
+  asks every bus). }
+function UsbRelayOfNode(NodeId: QWord): PRelay;
 { A program's raw access (Relay.UsbRaw): a relay with no driver host for
   the interface, in PhaseProgram, for process ProcessId; nil if none
   could be made. }
@@ -99,13 +100,13 @@ function BindUsbInterfaceForProgram(Device: PUsbDevice; UsbInterface: PUsbInterf
   is let go (the device's removal no longer calls it); the interface's
   node id, 0 if none. }
 function ReleaseProgramBinding(Relay: PRelay): QWord;
-{ Device queries show the user-mode part of the nodes' bindings. }
+{ The bindings' table made ready before the Device Manager's queries
+  (Relay.Buses.DescribeRelayBinding) can look at it. }
 procedure InstallUserModeBindingQueries;
-
-var
-  { The relays of other buses' nodes (Relay.I2cDevices, Relay.HidCollections
-    install it), asked by RelayOfNode after the USB bindings. }
-  OtherRelayOfNode: function(NodeId: QWord): PRelay = nil;
+{ Io.BuiltinDrivers: the USB bus's side of the relay (Relay.Buses): the
+  binding queries, raw access, user-mode only drivers, rematching, and
+  the USB nodes' relays. }
+procedure RegisterRelayUsbBackend;
 
 implementation
 
@@ -118,7 +119,6 @@ uses
   Kernel.Mutex,
   Io.DeviceMatching,
   Io.UsbMatching,
-  Io.DeviceQueries,
   Io.TextBuffers,
   Drivers.UsbInterfaces,
   Drivers.UsbFunctionInterfaces,
@@ -128,7 +128,10 @@ uses
   Relay.Devices,
   Relay.Registry,
   Relay.BusRing,
-  Debug.Output;
+  Debug.Output,
+  Relay.Buses,
+  Relay.UsbRaw,
+  Relay.Rematching;
 
 const
   MaximumBindings = RelayMaximumRelays;
@@ -988,7 +991,7 @@ begin
     UsbRemoveHandlers(Device, Binding);
 end;
 
-function RelayOfNode(NodeId: QWord): PRelay;
+function UsbRelayOfNode(NodeId: QWord): PRelay;
 var
   Index: LongInt;
 begin
@@ -998,40 +1001,11 @@ begin
        (Bindings[Index].Relay <> nil) then
       Exit(Bindings[Index].Relay);
   Result := nil;
-  if Assigned(OtherRelayOfNode) then
-    Result := OtherRelayOfNode(NodeId);
-end;
-
-procedure DescribeBinding(NodeId: QWord; var Binding: TAbiDeviceBinding);
-var
-  Relay: PRelay;
-begin
-  Relay := RelayOfNode(NodeId);
-  if Relay = nil then
-    Exit;
-  Binding.DriverMode := DeviceDriverModeUser;
-  Binding.RelayId := Relay^.Id;
-  case Relay^.Phase of
-    PhaseRunning, PhaseProgram: Binding.RelayState := RelayStateRunning;
-    PhaseRestartDelay: Binding.RelayState := RelayStateRecovering;
-    PhaseFailed: Binding.RelayState := RelayStateFailed;
-    PhaseRemoved: Binding.RelayState := RelayStateRemoved;
-    PhaseWaitingForDriver: Binding.RelayState := RelayStateWaitingForDriver;
-    PhaseWaitingForService: Binding.RelayState := RelayStateWaitingForService;
-  else
-    Binding.RelayState := RelayStateStarting;
-  end;
-  Binding.Restarts := Relay^.Restarts;
-  Binding.HostProcessId := Relay^.HostProcessId;
-  Binding.GrantKinds := Relay^.GrantKinds;
-  if Relay^.Phase = PhaseProgram then
-    Binding.HostProcessId := Relay^.ProgramProcessId;
 end;
 
 procedure InstallUserModeBindingQueries;
 begin
   MakeBindingsReady;
-  DescribeUserModeBinding := @DescribeBinding;
 end;
 
 { --- User-mode only drivers ----------------------------------------------------- }
@@ -1092,6 +1066,19 @@ begin
     end;
   end;
   ReleaseMutex(DescriptionLock);
+end;
+
+procedure RegisterRelayUsbBackend;
+var
+  Operations: TRelayUsbOperations;
+begin
+  Operations.InstallBindingQueries := @InstallUserModeBindingQueries;
+  Operations.CreateRawDevice := @CreateUsbRawDevice;
+  Operations.RegisterUserModeDriver := @RegisterUserModeDriver;
+  Operations.StartRematching := @StartRematching;
+  Operations.AskForRematching := @AskForRematching;
+  RegisterRelayUsbBus(Operations);
+  AddRelayNodeLookup(@UsbRelayOfNode);
 end;
 
 end.

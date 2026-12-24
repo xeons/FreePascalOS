@@ -81,7 +81,8 @@ uses
   Drivers.UsbInterfaces,
   Relay.Index,
   Relay.UsbDevices,
-  Debug.Output;
+  Debug.Output,
+  Relay.Buses;
 
 const
   RematchThreadPriority = 10;
