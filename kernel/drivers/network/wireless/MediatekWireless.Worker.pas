@@ -81,6 +81,10 @@ const
 procedure StartMediatekWorker(Adapter: PMediatekAdapter);
 { Marks work and wakes the worker; any level. }
 procedure QueueMediatekWork(Adapter: PMediatekAdapter; Work: PtrUInt);
+{ A driver's stop: the worker ends (cancel_delayed_work_sync of
+  ps_work, cancel_work_sync of wake_work); False if it did not in time.
+  Passive level, the wireless lock not held. }
+function StopMediatekWorker(Adapter: PMediatekAdapter): Boolean;
 
 implementation
 
@@ -89,6 +93,8 @@ uses
   Kernel.Events,
   Kernel.Mutex,
   Processes.Thread,
+  Kernel.Threads,
+  Kernel.LedgerOwners,
   Wireless.Devices,
   MediatekWireless.BlockAck,
   MediatekWireless.PowerManagement;
@@ -109,6 +115,8 @@ begin
   Wait := IdleTickMilliseconds;
   repeat
     WaitForEventWithOptions(Adapter^.WorkEvent, Wait, False);
+    if Adapter^.WorkerStopping then
+      Break;
     Work := AtomicExchange(Adapter^.WorkPending, 0);
     if (Work and WorkWake) <> 0 then
       CheckMediatekIdle(Adapter, True);
@@ -126,7 +134,9 @@ begin
       Wait := IdleTickMilliseconds;
     if (Work and WorkWake) = 0 then
       CheckMediatekIdle(Adapter, False);
-  until False;
+  until Adapter^.WorkerStopping;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Adapter^.WorkerEnded);
 end;
 
 procedure StartMediatekWorker(Adapter: PMediatekAdapter);
@@ -134,6 +144,7 @@ begin
   if Adapter^.WorkerStarted then
     Exit;
   InitializeEvent(Adapter^.WorkEvent, EventKindSynchronization, False);
+  InitializeEvent(Adapter^.WorkerEnded, EventKindNotification, False);
   Adapter^.WorkerStarted := CreateSystemThread(@RunWorker, Adapter, WorkerPriority, 'mt76-work', False,
     WorkerStackBytes) <> nil;
 end;
@@ -144,6 +155,21 @@ begin
     Exit;
   AtomicOr(Adapter^.WorkPending, Work);
   SignalEvent(Adapter^.WorkEvent);
+end;
+
+const
+  WorkerEndMilliseconds = 5000;
+
+function StopMediatekWorker(Adapter: PMediatekAdapter): Boolean;
+begin
+  Result := True;
+  if not Adapter^.WorkerStarted then
+    Exit;
+  Adapter^.WorkerStopping := True;
+  SignalEvent(Adapter^.WorkEvent);
+  Result := WaitForEventWithOptions(Adapter^.WorkerEnded, WorkerEndMilliseconds, False) = WaitSignaled;
+  if Result then
+    Adapter^.WorkerStarted := False;
 end;
 
 end.

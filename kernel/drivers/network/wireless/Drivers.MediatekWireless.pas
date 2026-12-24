@@ -88,6 +88,16 @@
     mt7921.wowlan=on|magic|disconnect
                          Wake-on-WLAN through suspend to RAM (off by
                          default: the connection ends at suspend).
+
+  Stopping (restart, rebind, unbind) follows mt7921_pci_remove's
+  mt7921e_unregister_device: the bring-up waited for (cancel_work_sync
+  of init_work; a firmware request still held is withdrawn),
+  mt76_unregister_device (the adapter leaves the 802.11 layer), the
+  worker ended (ps_work, wake_work), the chip taken back from the
+  firmware (__mt792x_mcu_drv_pmctrl), mt792x_dma_cleanup's WFDMA stop,
+  mt792x_wfsys_reset, then devm_free_irq. The removal frees the rings,
+  the tokens, the reorder pool and the firmware files and unmaps BAR 0
+  (MediatekWireless.Teardown).
 }
 unit Drivers.MediatekWireless;
 
@@ -124,7 +134,12 @@ uses
   MediatekWireless.PowerManagement,
   MediatekWireless.Suspend,
   MediatekWireless.AccessPoint,
+  MediatekWireless.Teardown,
   Io.PowerManagement,
+  Kernel.Threads,
+  Kernel.Mutex,
+  Kernel.LedgerOwners,
+  Wireless.AdapterRemoval,
   Debug.Output,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -192,11 +207,13 @@ begin
   end;
 end;
 
-procedure BringUp(Context: Pointer);
+procedure RunBringUp(Context: Pointer);
 var
   Adapter: PMediatekAdapter;
 begin
   Adapter := PMediatekAdapter(Context);
+  if Adapter^.Stopping then
+    Exit;
   if not BringUpAdapter(Adapter) then
   begin
     Adapter^.Failed := True;
@@ -209,9 +226,19 @@ begin
     Report(Adapter, 'stopped before registering (mt7921.stage)');
     Exit;
   end;
+  if Adapter^.Stopping then
+    Exit;
   StartMediatekWorker(Adapter);
   RegisterAdapter(Adapter);
   RegisterPowerHandler('mt76', PowerStageDevices, @SuspendMediatekAdapter, @ResumeMediatekAdapter, Adapter);
+end;
+
+{ The bring-up thread: it ends as the kernel's before it says so. }
+procedure BringUp(Context: Pointer);
+begin
+  RunBringUp(Context);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(PMediatekAdapter(Context)^.BringUpEnded);
 end;
 
 procedure RamArrived(Context: Pointer; Data: PByte; Size: QWord);
@@ -220,12 +247,20 @@ var
   Firmware: TMediatekFirmware;
 begin
   Adapter := PMediatekAdapter(Context);
+  if Adapter^.Stopping then
+  begin
+    if Data <> nil then
+      ReleaseFirmware(Data);
+    SignalEvent(Adapter^.BringUpEnded);
+    Exit;
+  end;
   if Data = nil then
   begin
     SayDevice(@Adapter^.Device, 'no RAM code found (');
     DebugWrite(Adapter^.Device.Model^.RamFile);
     DebugWrite('; make wifi-firmware, then make system-disk)');
     SayEnd;
+    SignalEvent(Adapter^.BringUpEnded);
     Exit;
   end;
   SayDevice(@Adapter^.Device, 'RAM code ');
@@ -234,6 +269,7 @@ begin
     DebugWrite(Firmware.Problem);
     SayEnd;
     FreeKernelMemory(Data);
+    SignalEvent(Adapter^.BringUpEnded);
     Exit;
   end;
   DebugWrite(@Firmware.Version[0]);
@@ -256,10 +292,14 @@ begin
       Report(Adapter, 'stage one only for the MT7925 (connac3 is not translated yet)')
     else if Adapter^.Stage <= StageDma then
       Report(Adapter, 'stopped after the WFDMA (mt7921.stage)');
+    SignalEvent(Adapter^.BringUpEnded);
     Exit;
   end;
   if CreateSystemThread(@BringUp, Adapter, 12, 'mt76', False) = nil then
-    BringUp(Adapter);
+  begin
+    RunBringUp(Adapter);
+    SignalEvent(Adapter^.BringUpEnded);
+  end;
 end;
 
 procedure PatchArrived(Context: Pointer; Data: PByte; Size: QWord);
@@ -268,6 +308,13 @@ var
   Firmware: TMediatekFirmware;
 begin
   Adapter := PMediatekAdapter(Context);
+  if Adapter^.Stopping then
+  begin
+    if Data <> nil then
+      ReleaseFirmware(Data);
+    SignalEvent(Adapter^.BringUpEnded);
+    Exit;
+  end;
   if Data = nil then
   begin
     SayDevice(@Adapter^.Device, 'no ROM patch found (');
@@ -335,7 +382,7 @@ begin
   Result := True;
 end;
 
-function StartAdapter(Pci: PPciDevice; Model: PMediatekModel): Boolean;
+function StartAdapter(Node: PDeviceNode; Pci: PPciDevice; Model: PMediatekModel): Boolean;
 var
   Adapter: PMediatekAdapter;
   Device: PMediatekDevice;
@@ -345,6 +392,8 @@ begin
   if Adapter = nil then
     Exit;
   Device := @Adapter^.Device;
+  InitializeEvent(Adapter^.BringUpEnded, EventKindNotification, False);
+  Node^.DriverContext := Adapter;
   if not OpenDevice(Device, Pci, Model) then
   begin
     DebugBeginMessage;
@@ -392,6 +441,7 @@ begin
     if Adapter^.Stage <= StageProbe then
     begin
       Report(Adapter, 'stopped after the probe (mt7921.stage)');
+      SignalEvent(Adapter^.BringUpEnded);
       Exit(True);
     end;
     if not ResetWfsys(Device) then
@@ -418,7 +468,10 @@ begin
     SayEnd;
   end
   else if not ProbeConnac3(Adapter) then
+  begin
+    SignalEvent(Adapter^.BringUpEnded);
     Exit(True);
+  end;
   RequestFirmware(Model^.PatchFile, @PatchArrived, Adapter);
   Result := True;
 end;
@@ -443,10 +496,71 @@ begin
     SetNodeReason(Node, 'left alone (mt7921.disable)');
     Exit(DeviceStartDeclined);
   end;
-  if StartAdapter(Pci, PMediatekModel(Node^.Match^.Data)) then
+  if StartAdapter(Node, Pci, PMediatekModel(Node^.Match^.Data)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
+end;
+
+{ --- Stopping ---------------------------------------------------------------------- }
+
+const
+  BringUpWaitMilliseconds = 10000;
+
+function StopMediatekWirelessDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Adapter: PMediatekAdapter;
+  Device: PMediatekDevice;
+begin
+  Result := True;
+  Adapter := PMediatekAdapter(Node^.DriverContext);
+  if Adapter = nil then
+    Exit;
+  Device := @Adapter^.Device;
+  Adapter^.Stopping := True;
+  { cancel_work_sync(&dev->init_work). }
+  if not EventIsSignaled(Adapter^.BringUpEnded) and (WithdrawFirmwareRequests(Adapter) = 0) and
+    (WaitForEventWithOptions(Adapter^.BringUpEnded, BringUpWaitMilliseconds, False) <> WaitSignaled) then
+  begin
+    Report(Adapter, 'the bring-up did not end; not stopped');
+    Exit(False);
+  end;
+  { mt76_unregister_device. }
+  if Adapter^.Wireless <> nil then
+    UnregisterWirelessAdapter(Adapter^.Wireless);
+  { cancel_delayed_work_sync(&pm->ps_work), cancel_work_sync(&pm->wake_work). }
+  if not StopMediatekWorker(Adapter) then
+  begin
+    Report(Adapter, 'the worker did not end; not stopped');
+    Exit(False);
+  end;
+  UnregisterPowerHandlersWith(Adapter);
+  { __mt792x_mcu_drv_pmctrl: the chip the driver's again. }
+  AcquireMutex(WirelessLock);
+  WakeMediatekAdapter(Adapter);
+  Adapter^.Running := False;
+  ReleaseMutex(WirelessLock);
+  if Device^.RingsAllocated then
+  begin
+    { mt792x_dma_cleanup's WFDMA stop, mt792x_wfsys_reset. }
+    StopDma(Device);
+    ResetWfsys(Device);
+  end;
+  { devm_free_irq. }
+  DisconnectDeviceInterrupt(Device);
+  Report(Adapter, 'stopped');
+end;
+
+procedure RemoveMediatekWirelessDevice(Node: PDeviceNode);
+var
+  Adapter: PMediatekAdapter;
+begin
+  Adapter := PMediatekAdapter(Node^.DriverContext);
+  if Adapter = nil then
+    Exit;
+  FreeMediatekAdapter(Adapter);
+  Node^.DriverContext := nil;
+  FreeKernelMemory(Adapter);
 end;
 
 procedure RegisterMediatekWirelessDriver;
@@ -465,6 +579,8 @@ begin
   MediatekWirelessMatches[Count] := EndOfMatches;
   RegisterPciDriver(MediatekWirelessDescription, 'mt7921', @MediatekWirelessMatches[0], DeviceServiceIoSystem,
     @StartMediatekWirelessDevice);
+  MediatekWirelessDescription.StopDevice := @StopMediatekWirelessDevice;
+  MediatekWirelessDescription.RemoveDevice := @RemoveMediatekWirelessDevice;
 end;
 
 end.

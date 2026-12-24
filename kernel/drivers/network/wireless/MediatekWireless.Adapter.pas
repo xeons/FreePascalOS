@@ -202,6 +202,14 @@ type
     WorkerStarted: Boolean;
     WorkEvent: TEvent;
     WorkPending: PtrUInt;
+    { A driver's stop: the worker ends at WorkerStopping and says so with
+      WorkerEnded, as the kernel's; no more firmware asked for or
+      bring-up started at Stopping, and BringUpEnded is signalled when
+      the firmware's answers and the bring-up after them are done. }
+    WorkerStopping: Boolean;
+    WorkerEnded: TEvent;
+    Stopping: Boolean;
+    BringUpEnded: TEvent;
 
     { Block-ack sessions (MediatekWireless.BlockAck): the reorder state
       per TID, its frames, and the action frames waiting for the worker,
