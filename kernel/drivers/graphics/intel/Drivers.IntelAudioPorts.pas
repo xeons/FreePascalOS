@@ -76,6 +76,12 @@ const
   Gen9HotplugDdiAShift = 3;
   { intel_audio_min_cdclk: twice the 96 MHz BCLK. }
   Gen9AudioMinimumCdclk = 2 * 96000;
+  { Display WA #1144 (Broxton) and #1145 (Gemini Lake): DP audio at
+    HBR2 (port clock 540000) or faster on four lanes; the rate read back
+    from the link M/N may round a little under, hence the 0.1%. }
+  Hbr2LinkRate = 540000 - 540;
+  BroxtonDpAudioMinimumCdclk = 432000;
+  GeminiLakeDpAudioMinimumCdclk = 316800;
   DisplayEngineHotplugIsr = $44470;
   FirstTypeCPort = 3;
   EdidBlockBytes = 128;
@@ -198,17 +204,38 @@ begin
     ((IntelRead32(Gpu^.Mmio, PipeRegister(TranscoderConfiguration, Transcoder)) and TranscoderEnable) <> 0);
 end;
 
-{ Gen9 LP: CDCLK at least twice BCLK, raised by the CD2X divider on the
-  port's running pipe when the firmware left it lower (Gemini Lake's
-  glk_force_audio_cdclk, intel_audio_min_cdclk). nil when it is. }
+{ Gen9 LP: CDCLK at least intel_audio_min_cdclk for the audio ports
+  (twice the 96 MHz BCLK; for DisplayPort at HBR2 or faster on four
+  lanes, Display WA #1145's 316.8 MHz on Gemini Lake and WA #1144's 432
+  MHz on Broxton), raised by the CD2X divider on the first port's running
+  pipe when the firmware left it lower (glk_force_audio_cdclk). nil when
+  it is. }
 function Gen9AudioCdclk(State: PIntelAudioState): PChar;
 var
+  Gpu: PIntelGpu;
   Pipe: LongInt;
+  Index: LongInt;
+  Minimum: LongWord;
+  Readout: ^TIntelPipeReadout;
 begin
+  Gpu := State^.Gpu;
   Pipe := -1;
-  if State^.Count > 0 then
-    Pipe := State^.Ports[0].Pipe;
-  Result := RaiseGen9Cdclk(State^.Gpu, Gen9AudioMinimumCdclk, Pipe);
+  Minimum := Gen9AudioMinimumCdclk;
+  for Index := 0 to State^.Count - 1 do
+  begin
+    if Pipe < 0 then
+      Pipe := State^.Ports[Index].Pipe;
+    Readout := @Gpu^.Pipes[State^.Ports[Index].Pipe].Readout;
+    if State^.Ports[Index].DisplayPort and (Readout^.LaneCount = 4) and
+       (CurrentLinkRate(Gpu, State^.Ports[Index].Pipe, Readout^.Transcoder) >= Hbr2LinkRate) then
+    begin
+      if (Gpu^.Facts.DisplayVersion = 10) and (Minimum < GeminiLakeDpAudioMinimumCdclk) then
+        Minimum := GeminiLakeDpAudioMinimumCdclk
+      else if (Gpu^.Facts.DisplayVersion = 9) and (Minimum < BroxtonDpAudioMinimumCdclk) then
+        Minimum := BroxtonDpAudioMinimumCdclk;
+    end;
+  end;
+  Result := RaiseGen9Cdclk(Gpu, Minimum, Pipe);
 end;
 
 function MonitorThere(Gpu: PIntelGpu; constref Port: TIntelAudioPort): Boolean;
