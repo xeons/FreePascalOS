@@ -454,7 +454,10 @@ begin
     PadRing(Context);
   State := PRegisterState(ContextRegisterState(Context));
   State^[ContextRingTail] := Context^.Tail;
-  Result := ContextDescriptor(Context^.State.Address, Context^.Id, Engine^.EngineClass, Engine^.Instance);
+  if Engine^.Gen9 then
+    Result := Gen9ContextDescriptor(Context^.State.Address, Context^.Id)
+  else
+    Result := ContextDescriptor(Context^.State.Address, Context^.Id, Engine^.EngineClass, Engine^.Instance);
   { The first time, the image is read whole (intel_lrc.c's lrc_update_regs). }
   if Context^.SubmittedTail < 0 then
     Result := Result or ContextDescriptorForceRestore;

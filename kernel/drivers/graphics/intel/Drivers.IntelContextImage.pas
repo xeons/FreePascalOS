@@ -53,7 +53,13 @@
   loading an empty image), the ring's start, head, tail and control, the
   PML4 of the context's address space, RING_MI_MODE without STOP_RING.
   The engine writes the whole image back each time it switches away.
-  Pure: tested on the host.
+
+  Gen9's image (gen9_xcs_offsets, gen9_rcs_offsets) has the same first
+  registers but RING_MI_MODE at dword 54h and RING_BB_OFFSET at 64h, no
+  CS_MMIO bit in its commands, a context control that also clears the
+  save inhibit and RS context bits, the render engine's indirect context
+  batch (the workaround batch of Drivers.IntelGen9ContextBatch), and a
+  descriptor without engine class and instance. Pure: tested on the host.
 }
 unit Drivers.IntelContextImage;
 
@@ -62,7 +68,8 @@ unit Drivers.IntelContextImage;
 interface
 
 uses
-  Drivers.IntelRingCommands;
+  Drivers.IntelRingCommands,
+  Drivers.IntelEngineRegisters;
 
 const
   RegisterStateDwords = 1024;
@@ -73,14 +80,20 @@ type
 
 { Lays the register state out for an engine of EngineClass at EngineBase
   (everything else zero). }
-procedure LayOutRegisterState(var State: TRegisterState; EngineClass: TIntelEngineClass; EngineBase: LongWord);
+procedure LayOutRegisterState(var State: TRegisterState; EngineClass: TIntelEngineClass; EngineBase: LongWord;
+  Gen9: Boolean = False);
 { The first values: restore inhibited (a new context), the ring, the
   address space's PML4, the stop bit cleared. }
 procedure InitializeRegisterState(var State: TRegisterState; RingAddress, RingBytes: LongWord; Pml4: QWord;
-  RestoreInhibit: Boolean);
-{ The render context's power clock state (RPCS): Gen12's one slice kept
-  powered, as intel_sseu_make_rpcs asks. }
-procedure SetRenderPowerClockState(var State: TRegisterState);
+  RestoreInhibit: Boolean; Gen9: Boolean = False);
+{ The render context's power clock state (RPCS), as intel_sseu_make_rpcs
+  asks: Gen12's one slice kept powered, or Gen9's value
+  (Drivers.IntelGtTopology). }
+procedure SetRenderPowerClockState(var State: TRegisterState; Value: LongWord = Gen12RenderPowerClockState);
+{ Gen9's render engine: the indirect context batch at GGTT Address,
+  Bytes long (a multiple of 64), run at the default offset
+  (lrc_setup_indirect_ctx). }
+procedure SetIndirectContextBatch(var State: TRegisterState; Address, Bytes: LongWord);
 { The ring's head and tail for a submission. }
 procedure SetRingPointers(var State: TRegisterState; Head, Tail: LongWord);
 { The descriptor of a context whose state is at GGTT address
@@ -89,6 +102,9 @@ function ContextDescriptor(StateAddress: LongWord; ContextId: LongWord; EngineCl
   EngineInstance: LongWord): QWord;
 { Linux's hardware class number of an engine class. }
 function HardwareClassOf(EngineClass: TIntelEngineClass): LongWord;
+{ Gen9's descriptor (lrc_descriptor; the context id at bit 37 as
+  __execlists_schedule_in gives it, no engine class or instance). }
+function Gen9ContextDescriptor(StateAddress: LongWord; ContextId: LongWord): QWord;
 { Whether a register state looks saved by the engine after a context
   ended at RingTail: an MI_LOAD_REGISTER_IMM first, RING_START's offset
   in place, RING_HEAD where the ring ends (Drivers.IntelDefaultImage). }
@@ -97,8 +113,7 @@ function SavedImageIsValid(State: PLongWord; EngineBase, RingTail: LongWord): Bo
 implementation
 
 uses
-  Runtime.Memory,
-  Drivers.IntelEngineRegisters;
+  Runtime.Memory;
 
 const
   NopBit = $80;
@@ -121,7 +136,23 @@ const
     $83, $10, $83, $11, $83, $12, $83, $13, $83, $14, $83, $15, $83, $16, $83, $17, $83, $18, $83, $19, $83,
     $1A, $83, $1B, $83, $1C, $83, $1D, $83, $1E, $83, $1F, $1A, $21, $81, $00);
 
-procedure LayOut(var State: TRegisterState; const Table: array of Byte; EngineBase: LongWord);
+  Gen9OtherOffsets: array[0..121] of Byte = (
+    $81, $4E, $81, $11, $0D, $0C, $0E, $0F, $5A, $50, $44, $47, $45, $46, $70, $71, $72, $83, $49, $81, $6A,
+    $81, $23, $81, $22, $81, $21, $81, $20, $81, $1F, $81, $1E, $81, $1D, $81, $1C, $8D, $41, $81, $00, $8D,
+    $6C, $0A, $27, $30, $5E, $5F, $81, $56, $5C, $54, $55, $56, $82, $07, $83, $00, $83, $01, $83, $02, $83,
+    $03, $83, $04, $83, $05, $83, $06, $83, $07, $83, $08, $83, $09, $83, $0A, $83, $0B, $83, $0C, $83, $0D,
+    $83, $0E, $83, $0F, $83, $10, $83, $11, $83, $12, $83, $13, $83, $14, $83, $15, $83, $16, $83, $17, $83,
+    $18, $83, $19, $83, $1A, $83, $1B, $83, $1C, $83, $1D, $83, $1E, $83, $1F, $1A, $00);
+
+  Gen9RenderOffsets: array[0..120] of Byte = (
+    $81, $4E, $81, $11, $0D, $0C, $0E, $0F, $5A, $50, $44, $47, $45, $46, $70, $71, $72, $83, $49, $81, $6A,
+    $81, $23, $81, $22, $81, $21, $81, $20, $81, $1F, $81, $1E, $81, $1D, $81, $1C, $8D, $01, $32, $8D, $6C,
+    $0A, $27, $30, $5E, $5F, $81, $56, $5C, $54, $55, $56, $82, $07, $83, $00, $83, $01, $83, $02, $83, $03,
+    $83, $04, $83, $05, $83, $06, $83, $07, $83, $08, $83, $09, $83, $0A, $83, $0B, $83, $0C, $83, $0D, $83,
+    $0E, $83, $0F, $83, $10, $83, $11, $83, $12, $83, $13, $83, $14, $83, $15, $83, $16, $83, $17, $83, $18,
+    $83, $19, $83, $1A, $83, $1B, $83, $1C, $83, $1D, $83, $1E, $83, $1F, $1A, $00);
+
+procedure LayOut(var State: TRegisterState; const Table: array of Byte; EngineBase: LongWord; Gen9: Boolean);
 var
   Position: LongWord;
   Index: LongInt;
@@ -143,7 +174,10 @@ begin
     Count := Table[Index] and CountMask;
     Flags := Table[Index] shr 6;
     Inc(Index);
-    State[Position] := MiLoadRegisterImmediate(Count) or MiLriCsMmio;
+    { set_offsets: MI_LRI_LRM_CS_MMIO from Gen11 on. }
+    State[Position] := MiLoadRegisterImmediate(Count);
+    if not Gen9 then
+      State[Position] := State[Position] or MiLriCsMmio;
     if (Flags and 1) <> 0 then
       State[Position] := State[Position] or MiLriForcePosted;
     Inc(Position);
@@ -162,31 +196,54 @@ begin
   end;
   { Closed as set_offsets closes an image it lays out itself. }
   if Position <= High(State) then
-    State[Position] := ContextImageEnd;
+  begin
+    { BIT(0) from Gen11 on. }
+    if Gen9 then
+      State[Position] := MiBatchBufferEnd
+    else
+      State[Position] := ContextImageEnd;
+  end;
 end;
 
-procedure LayOutRegisterState(var State: TRegisterState; EngineClass: TIntelEngineClass; EngineBase: LongWord);
+procedure LayOutRegisterState(var State: TRegisterState; EngineClass: TIntelEngineClass; EngineBase: LongWord;
+  Gen9: Boolean);
 begin
   ZeroMemory(@State, SizeOf(State));
-  if EngineClass = IntelRenderClass then
-    LayOut(State, Gen12RenderOffsets, EngineBase)
+  if Gen9 and (EngineClass = IntelRenderClass) then
+    LayOut(State, Gen9RenderOffsets, EngineBase, True)
+  else if Gen9 then
+    LayOut(State, Gen9OtherOffsets, EngineBase, True)
+  else if EngineClass = IntelRenderClass then
+    LayOut(State, Gen12RenderOffsets, EngineBase, False)
   else
-    LayOut(State, Gen12OtherOffsets, EngineBase);
+    LayOut(State, Gen12OtherOffsets, EngineBase, False);
 end;
 
 procedure InitializeRegisterState(var State: TRegisterState; RingAddress, RingBytes: LongWord; Pml4: QWord;
-  RestoreInhibit: Boolean);
+  RestoreInhibit: Boolean; Gen9: Boolean);
 var
   Control: LongWord;
+  MiMode: LongWord;
+  BatchOffset: LongWord;
 begin
-  { Masked: synchronous switches inhibited, restore inhibit as asked. }
+  { Masked: synchronous switches inhibited, restore inhibit as asked;
+    below Gen11 the save inhibit and RS context bits cleared too. }
   Control := (ContextControlInhibitSyncSwitch shl 16) or ContextControlInhibitSyncSwitch or
     (ContextControlRestoreInhibit shl 16);
   if RestoreInhibit then
     Control := Control or ContextControlRestoreInhibit;
+  if Gen9 then
+    Control := Control or ((ContextControlSaveInhibit or ContextControlRsContextEnable) shl 16);
+  MiMode := ContextMiMode;
+  BatchOffset := ContextBatchOffset;
+  if Gen9 then
+  begin
+    MiMode := Gen9ContextMiMode;
+    BatchOffset := Gen9ContextBatchOffset;
+  end;
   State[ContextControl] := Control;
   State[ContextTimestamp] := 0;
-  State[ContextBatchOffset + 1] := 0;
+  State[BatchOffset + 1] := 0;
   State[ContextRingStart] := RingAddress;
   State[ContextRingHead] := 0;
   State[ContextRingTail] := 0;
@@ -194,12 +251,20 @@ begin
   State[ContextRingControl] := (RingBytes - 4096) or RingValid;
   State[ContextPdp0High] := LongWord(Pml4 shr 32);
   State[ContextPdp0Low] := LongWord(Pml4);
-  State[ContextMiMode + 1] := (State[ContextMiMode + 1] and not LongWord(StopRing)) or (StopRing shl 16);
+  State[MiMode + 1] := (State[MiMode + 1] and not LongWord(StopRing)) or (StopRing shl 16);
 end;
 
-procedure SetRenderPowerClockState(var State: TRegisterState);
+procedure SetRenderPowerClockState(var State: TRegisterState; Value: LongWord);
 begin
-  State[ContextRenderPowerClockState] := Gen12RenderPowerClockState;
+  State[ContextRenderPowerClockState] := Value;
+end;
+
+procedure SetIndirectContextBatch(var State: TRegisterState; Address, Bytes: LongWord);
+const
+  CachelineBytes = 64;
+begin
+  State[Gen9ContextIndirectPointer + 1] := Address or (Bytes div CachelineBytes);
+  State[Gen9ContextIndirectOffset + 1] := Gen9IndirectContextOffsetDefault shl 6;
 end;
 
 procedure SetRingPointers(var State: TRegisterState; Head, Tail: LongWord);
@@ -227,6 +292,15 @@ begin
   else
     Result := 3;
   end;
+end;
+
+function Gen9ContextDescriptor(StateAddress: LongWord; ContextId: LongWord): QWord;
+var
+  Low: LongWord;
+begin
+  Low := (StateAddress and $FFFFF000) or (ContextLegacy64Bit shl ContextDescriptorAddressingShift) or
+    ContextDescriptorValid or ContextDescriptorPrivilege;
+  Result := (QWord((ContextId and $7FF) shl ContextIdShift) shl 32) or Low;
 end;
 
 function ContextDescriptor(StateAddress: LongWord; ContextId: LongWord; EngineClass: TIntelEngineClass;

@@ -90,7 +90,10 @@ uses
   Drivers.IntelContextStatus,
   Drivers.IntelGgttObjects,
   Drivers.IntelGtIdentity,
-  Drivers.IntelGen8Interrupts;
+  Drivers.IntelGtTopology,
+  Drivers.IntelCacheFlush,
+  Drivers.IntelGen8Interrupts,
+  Drivers.IntelGen9ContextBatch;
 
 const
   EngineInterrupts = GtRenderUserInterrupt or GtContextSwitchInterrupt;
@@ -260,6 +263,33 @@ begin
   Engine^.Paused := False;
 end;
 
+{ lrc_init_wa_ctx for Gen9's render engine: the indirect context batch
+  in a GGTT page, the L3 workaround's scratch in the next (Linux keeps it
+  in the GT's scratch page); and the power clock state its contexts ask
+  for. Without the batch the engine runs on, as Linux's does. }
+procedure CreateIndirectContextBatch(Gpu: PIntelGpu; Engine: PIntelEngine);
+const
+  BatchPages = 2;
+var
+  Batch: PLongWord;
+begin
+  Engine^.RenderPowerClockState := Gen9RenderPowerClockState(Gpu^.Topology);
+  Engine^.IndirectContextBytes := 0;
+  if not CreateGgttObject(Gpu, BatchPages * 4096, Engine^.IndirectContextBatch) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('intel');
+    DebugWrite(Engine^.Name);
+    DebugWriteLine(': no room for the context switch workaround batch: going on without it');
+    DebugEndMessage;
+    Exit;
+  end;
+  Batch := GgttObjectAddress(Engine^.IndirectContextBatch);
+  Engine^.IndirectContextBytes := BuildGen9IndirectContextBatch(Batch,
+    Engine^.IndirectContextBatch.Address + 4096 + Gen9CoherentL3ScratchOffset, Gpu^.Topology.HasPooledEu);
+  FlushCacheRange(Batch, BatchPages * 4096);
+end;
+
 function StartIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
 begin
   Result := False;
@@ -284,6 +314,8 @@ begin
     DebugEndMessage;
     Exit;
   end;
+  if Engine^.Gen9 and (Engine^.EngineClass = IntelRenderClass) then
+    CreateIndirectContextBatch(Gpu, Engine);
   RestartIntelEngine(Gpu, Engine);
   Engine^.Started := True;
   Result := True;

@@ -156,6 +156,12 @@ type
     InterruptShift: LongWord;
     CsbEntries: LongWord;
     CsbWriteIndex: LongWord;
+    { Gen9's render engine: the indirect context batch (a page, the
+      L3 workaround's scratch in the next) and its length; the power
+      clock state its contexts ask for. }
+    IndirectContextBatch: TIntelGgttObject;
+    IndirectContextBytes: LongWord;
+    RenderPowerClockState: LongWord;
     StatusPage: TIntelGgttObject;
     { Execlists, under Lock (dispatch level): the CSB's next entry, the
       ports, the contexts with unfinished work, the next order given, the

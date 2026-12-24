@@ -47,8 +47,11 @@
   GPU reads through the LLC. What nothing maps points at scratch tables
   and, at the bottom, a zeroed scratch page shared by every address
   space, so a stray access reads zeros instead of faulting. Tables are
-  made as mappings need them and freed with the address space. Mapping
-  and unmapping take the address space's mutex (passive level).
+  made as mappings need them and freed with the address space. Every
+  table write is written back from the CPU caches (Linux clflushes after
+  each, gen8_ppgtt.c and intel_gtt.c): a GT without an LLC (Gen9 LP)
+  does not snoop its page walks. Mapping and unmapping take the address
+  space's mutex (passive level).
 }
 unit Drivers.IntelPpgtt;
 
@@ -92,7 +95,8 @@ uses
   Runtime.Atomic,
   Memory.PhysicalPages,
   Memory.KernelHeap,
-  Drivers.IntelGttEntries;
+  Drivers.IntelGttEntries,
+  Drivers.IntelCacheFlush;
 
 const
   Levels = 4;
@@ -126,6 +130,14 @@ begin
     FillTable(TableOf(Result), EncodePpgttEntry(Scratch[0], IntelPatWriteBack, False))
   else
     FillTable(TableOf(Result), EncodePageDirectoryEntry(Scratch[Level]));
+  FlushCacheRange(TableOf(Result), GttPageSize);
+end;
+
+{ Entries First to Last (inclusive) of a table written back. }
+procedure FlushEntries(Table: TPhysicalAddress; First, Last: LongWord);
+begin
+  if (Table <> 0) and (Last >= First) then
+    FlushCacheRange(@TableOf(Table)[First], QWord(Last - First + 1) * SizeOf(QWord));
 end;
 
 function InitializePpgttScratch: Boolean;
@@ -138,6 +150,7 @@ begin
   Scratch[0] := AllocateZeroedPhysicalPage(PageUsageGeneral);
   if Scratch[0] = 0 then
     Exit;
+  FlushCacheRange(TableOf(Scratch[0]), GttPageSize);
   for Level := 1 to Levels - 1 do
   begin
     Scratch[Level] := NewTable(Level - 1);
@@ -225,6 +238,7 @@ begin
         Exit(0);
       Inc(Ppgtt^.TablePages);
       Entries[Index] := EncodePageDirectoryEntry(Child);
+      FlushCacheRange(@Entries[Index], SizeOf(QWord));
     end;
     Table := Child;
   end;
@@ -237,6 +251,8 @@ var
   Done: QWord;
   Table: TPhysicalAddress;
   Current: QWord;
+  First: LongWord;
+  Index: LongWord;
 begin
   Result := (Address and (GttPageSize - 1)) = 0;
   if not Result or (Address + PageCount * GttPageSize > AddressLimit) then
@@ -244,19 +260,29 @@ begin
   AcquireMutex(Ppgtt^.Lock);
   Done := 0;
   Table := 0;
+  First := 0;
+  Index := 0;
   while Done < PageCount do
   begin
     Current := Address + Done * GttPageSize;
     if (Table = 0) or (PpgttTableIndex(Current, 0) = 0) then
+    begin
+      if Table <> 0 then
+        FlushEntries(Table, First, Index);
       Table := PageTableOf(Ppgtt, Current, True);
+      First := PpgttTableIndex(Current, 0);
+    end;
     if Table = 0 then
     begin
       Result := False;
       Break;
     end;
-    TableOf(Table)[PpgttTableIndex(Current, 0)] := EncodePpgttEntry(Pages[Done], Pat, ReadOnly);
+    Index := PpgttTableIndex(Current, 0);
+    TableOf(Table)[Index] := EncodePpgttEntry(Pages[Done], Pat, ReadOnly);
     Inc(Done);
   end;
+  if Table <> 0 then
+    FlushEntries(Table, First, Index);
   ReleaseMutex(Ppgtt^.Lock);
 end;
 
@@ -265,6 +291,7 @@ var
   Done: QWord;
   Table: TPhysicalAddress;
   Current: QWord;
+  Index: LongWord;
 begin
   AcquireMutex(Ppgtt^.Lock);
   Done := 0;
@@ -275,7 +302,11 @@ begin
     if (Table = 0) or (PpgttTableIndex(Current, 0) = 0) then
       Table := PageTableOf(Ppgtt, Current, False);
     if Table <> 0 then
-      TableOf(Table)[PpgttTableIndex(Current, 0)] := EncodePpgttEntry(Scratch[0], IntelPatWriteBack, False);
+    begin
+      Index := PpgttTableIndex(Current, 0);
+      TableOf(Table)[Index] := EncodePpgttEntry(Scratch[0], IntelPatWriteBack, False);
+      FlushEntries(Table, Index, Index);
+    end;
     Inc(Done);
   end;
   ReleaseMutex(Ppgtt^.Lock);

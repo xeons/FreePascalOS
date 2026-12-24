@@ -147,16 +147,21 @@ begin
   if Engine^.DefaultImage <> nil then
   begin
     CopyMemory(GgttObjectAddress(Result^.State), Engine^.DefaultImage, QWord(Engine^.ContextPages) * GttPageSize);
-    InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, False);
+    InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, False, Engine^.Gen9);
     Result^.FromDefaultImage := True;
     Result^.WorkaroundsWritten := True;
   end
   else
   begin
-    LayOutRegisterState(State^, Engine^.EngineClass, Engine^.Base);
-    InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, True);
+    LayOutRegisterState(State^, Engine^.EngineClass, Engine^.Base, Engine^.Gen9);
+    InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, True, Engine^.Gen9);
   end;
-  if Engine^.EngineClass = IntelRenderClass then
+  { init_wa_bb_regs. }
+  if Engine^.IndirectContextBytes <> 0 then
+    SetIndirectContextBatch(State^, Engine^.IndirectContextBatch.Address, Engine^.IndirectContextBytes);
+  if (Engine^.EngineClass = IntelRenderClass) and Engine^.Gen9 then
+    SetRenderPowerClockState(State^, Engine^.RenderPowerClockState)
+  else if Engine^.EngineClass = IntelRenderClass then
     SetRenderPowerClockState(State^);
 end;
 

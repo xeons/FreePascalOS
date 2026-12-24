@@ -219,6 +219,13 @@ const
   { Gen12: RING_MI_MODE's pair, and the batch offset's. }
   ContextMiMode = $60;
   ContextBatchOffset = $70;
+  { Gen9 (lrc_ring_mi_mode, lrc_ring_bb_offset, lrc_ring_indirect_ptr
+    and _offset; GEN9_CTX_RCS_INDIRECT_CTX_OFFSET_DEFAULT). }
+  Gen9ContextMiMode = $54;
+  Gen9ContextBatchOffset = $64;
+  Gen9ContextIndirectPointer = $1A;
+  Gen9ContextIndirectOffset = $1C;
+  Gen9IndirectContextOffsetDefault = $26;
 
   { RPCS (intel_sseu_make_rpcs): enabled, the slice count given (Gen11+
     at bit 12); Gen12's single slice. }
@@ -231,6 +238,8 @@ const
   ContextImageEnd = MiBatchBufferEnd or 1;
 
   ContextControlRestoreInhibit = $1;
+  ContextControlRsContextEnable = $2;
+  ContextControlSaveInhibit = $4;
   ContextControlInhibitSyncSwitch = $8;
 
   { The descriptor's low dword. }
