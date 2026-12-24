@@ -91,7 +91,6 @@ uses
   Runtime.Memory,
   Abi.SystemCalls,
   Memory.Layout,
-  Memory.Arch.PageTables,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
   Kernel.Mutex,
@@ -295,7 +294,6 @@ function DescribeBuffer(Port: PAhciPort; Buffer: PByte; ByteCount: QWord; out Se
   out SegmentCount: Integer): Boolean;
 var
   Address: QWord;
-  Physical: TPhysicalAddress;
   BusAddress: QWord;
   Chunk: QWord;
 begin
@@ -309,8 +307,7 @@ begin
     Chunk := PageSize - (Address and (PageSize - 1));
     if Chunk > ByteCount then
       Chunk := ByteCount;
-    if not TranslateVirtualAddress(Address, Physical) or
-       not TranslateDmaAddress(Port^.Dma, Physical, Chunk, BusAddress) then
+    if not TranslateDmaVirtualAddress(Port^.Dma, Address, Chunk, BusAddress) then
       Exit(False);
     if (SegmentCount > 0) and
        (Segments[SegmentCount - 1].BusAddress + Segments[SegmentCount - 1].Length = BusAddress) then
