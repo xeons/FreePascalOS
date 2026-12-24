@@ -29,7 +29,8 @@
   LINUX_FIRMWARE), the standard initialization's plan and the setup and
   open against a made-up controller (stubs/ stands in for the kernel
   units the controller needs), L2CAP signalling, SDP data elements, AVDTP and the
-  SBC encoder (round trip through a small decoder). With SBC_OUTPUT the
+  SBC encoder (round trip through a small decoder), the A2DP source's
+  pacing and the rules for connecting to a device that has a link. With SBC_OUTPUT the
   encoded stream is written there for scripts/check-sbc.sh.
 }
 program BluetoothTest;
@@ -48,7 +49,8 @@ uses
   BluetoothTest.Open,
   BluetoothTest.Sco,
   BluetoothTest.Sbc,
-  BluetoothTest.Protocols;
+  BluetoothTest.Protocols,
+  BluetoothTest.Pacing;
 
 var
   FirmwareDirectory: string = '';
@@ -71,5 +73,7 @@ begin
   TestVoiceLinks;
   TestSbc(SbcOutput);
   TestProtocols;
+  TestMediaPacing;
+  TestConnectRules;
   FinishChecks('Bluetooth');
 end.

@@ -169,6 +169,10 @@ procedure FreeAudioPeriod(IsDma: Boolean; Address: PByte; Physical, DeviceAddres
 { For the driver, at dispatch level or below: the hardware went on (it
   interrupted). }
 procedure AudioPeriodsElapsed(Output: PAudioOutput);
+{ For a driver that reads the ring itself as its clock goes (Bluetooth):
+  how many frames the mixer has written since the output started (it
+  must not read past them: the ring holds older sound there). }
+function AudioFramesMixed(Output: PAudioOutput): QWord;
 { How many outputs registered (they do while the system starts). }
 function AudioOutputCount: Integer;
 { The mixer: a system thread runs this, if there are outputs; it never
@@ -324,6 +328,12 @@ begin
   ReleaseSpinLock(State^.Lock, PreviousLevel);
   SignalEvent(State^.PeriodDone);
   SignalEvent(MixerWake);
+end;
+
+function AudioFramesMixed(Output: PAudioOutput): QWord;
+begin
+  { Written by the mixer only; a 64-bit read is whole. }
+  Result := StateOf(Output)^.Mixed * AudioPeriodFrames;
 end;
 
 { Takes the route's equalizer into the one the mixer runs, if it or the

@@ -110,6 +110,7 @@ begin
   if Length < 11 then
     Exit;
   Move(Parameters[3], Address[0], 6);
+  ForgetIncomingLink(Address);
   if Parameters[0] <> HciSuccess then
   begin
     LinkAttemptFailed(Address, Parameters[0]);
@@ -161,6 +162,7 @@ begin
     { Stay peripheral: devices that want to be central get their way. }
     Reply[6] := 1;
     QueueCommand(OpAcceptConnectionRequest, @Reply[0], 7);
+    NoteIncomingLink(Address);
     if Device = nil then
     begin
       Device := FindOrAddKnownDevice(Address, BluetoothAddressBrEdr);
