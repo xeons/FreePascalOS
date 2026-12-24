@@ -702,8 +702,7 @@ the QEMU graphics tests only show nothing else broke.
   once the codec is set up (no `glk_force_audio_cdclk(false)`: the codec
   has no put-power here). A CDCLK on Broxton's other VCO is refused while
   another pipe is lit (Linux re-sets every pipe).
-- DP: only the standard rates (no eDP 1.4 rate table, `LINK_RATE_SET`),
-  no MST, no PSR, no DSC, no FEC; at most 8 bits per colour (Linux takes
+- DP: no MST, no PSR, no DSC, no FEC; at most 8 bits per colour (Linux takes
   10 for a 10-bit monitor); link training falls back inside the commit
   (Linux re-runs the mode set); no sink count or downstream port checks.
 - HDMI: 8 bits per colour only (Linux takes 12 for a deep colour sink),
@@ -722,8 +721,12 @@ the QEMU graphics tests only show nothing else broke.
   default with no LUT set is the same picture).
 - Watermarks and buffers are written for the primary plane and cursor;
   the other two universal planes stay as reset (off).
-- VDD for an eDP read is turned off at once (Linux delays it); the VBT's
-  `pwm_delays` are parsed and not used, as in Linux.
+- VDD for an eDP read is turned off at once (Linux delays it by five
+  power cycles), and VDD the firmware left forced is turned off after
+  the probe (Linux after init); VDD holds no AUX power reference of its
+  own, because ours is forced only inside a probe (whose AUX transfers
+  hold AUX A) or a pipe's disable (whose crtc domains hold it). The
+  VBT's `pwm_delays` are parsed and not used, as in Linux.
 - Hotplug: a DP link that lost its training is logged, not retrained
   (Linux's `intel_dp_retrain_link` re-sets the pipe); automated test
   requests, CP_IRQ (HDCP), CEC, PSR, HDMI link status and DP tunnelling
@@ -758,6 +761,54 @@ the QEMU graphics tests only show nothing else broke.
   reconfiguration from user space, no RC6 residency counters, no
   waitboost or RPS interrupts beyond the Gen12 path's host-driven policy.
 
+### Second comparison with Linux 7.3.7
+
+A second reviewer compared commits d73dd8de..36de5e93 with Linux
+7.3.7's i915, area by area, for register offsets and bits, values,
+order, waits and error paths. Tables were compared by script where
+they are tables: the Gen9 forcewake ranges (32 of 32 the same), the
+gen9 context image offsets of the render and other engines (the same;
+positions of MI_MODE 54h, BB_OFFSET 64h, the indirect context pointer
+1Ah and offset 1Ch, RPCS 42h and PDP0 30h/32h computed from Linux's
+lists), and the rest by hand from Linux's defines.
+
+The same as Linux: the Broxton PHY (`_bxt_dpio_phy_init`, uninit,
+`bxt_dpio_phy_is_enabled`, signal levels, lane optimization, the swing
+tables), the port PLLs (`bxt_dp_clk_val`, `chv_find_best_dpll`,
+`bxt_ddi_set_dpll_hw_state`, enable and disable), the power well lists
+and domains, the DC states (`gen9_write_dc_state`, DC5/DC9 asserts,
+DBUF, the PCH handshake, display clock gating), the display core
+init/uninit and suspend/resume flow, the panel power sequencer (delays,
+power cycle, waits), CDCLK (tables, VCO, voltage, pcode 17h), pcode,
+the engine reset (`gen8_engine_reset_prepare`, GDRST), the execlists
+enable order, the workarounds (engine, GT, context LRIs, whitelist,
+GTT), MOCS, L3CC and the private PAT, the PPGTT PDE/PTE encodings, the
+DDI buffer and DP_TP_CTL values, TRANS_DDI_FUNC_CTL, the DDI enable and
+disable order for DP and HDMI, link training (TPS3/TPS4, the channel
+EQ delay, no LTTPR on Broxton and Gemini Lake), BXT hotplug
+(PCH_PORT_HOTPLUG enables, inverts, long pulses), and RC6 (`gen9_rc6_enable`,
+`bxt_check_bios_rc6_setup`, park/unpark, the context corruption check).
+
+Fixed by this comparison:
+
+- The PPGTT scratch page is read-only before Gen11
+  (`gen8_init_scratch` with `has_read_only`); a half-built scratch chain
+  is completed on the next try.
+- VDD the firmware left forced is turned off after the eDP probe
+  (`pps_vdd_init`, `intel_pps_init_late`).
+- eDP 1.4 rate tables: `DP_SUPPORTED_LINK_RATES` read at detection,
+  the link set by `LANE_COUNT_SET` and `LINK_RATE_SET`, Broxton's
+  intermediate rates (2.16, 2.43, 3.24, 4.32 GHz), 1.62 GHz when the
+  DPCD gives no rate, and fallbacks among the common rates.
+
+Not covered by this comparison (judged by the authors only): the
+caching rules' domain tracking against `i915_gem_domain.c`, the
+execlists CSB handling, the indirect context batch and golden render
+state contents, GT topology and RPCS, watermarks and DDB, HDMI
+infoframes and scrambling, the backlight, the DMC loader, display
+audio, the takeover, GETPARAM and the other uAPI, and the Gen9
+suspend unit beyond the display core flow.
+
 ### Status of Gen9 LP and what is left
 
 Built, host-tested where pure, not yet run on the hardware: platform
@@ -774,8 +825,7 @@ state, the self tests, GETPARAM). Still to do, in order:
    check the brightness keys, an HDMI TV (infoframes, audio, limited
    range) and a 4K60 HDMI 2.0 monitor on the Asus (scrambling), suspend
    and resume a few times (the log lines in "Display power wells, DC
-   states and suspend"); fix what the hardware says. Then eDP rate
-   tables.
+   states and suspend"); fix what the hardware says.
 2. The GT on the laptops: boot, check the log lines above, then run
    Mesa iris and ANV (glxgears/vkcube-class tests) and fix what the
    hardware says.
