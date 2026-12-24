@@ -114,6 +114,11 @@ function ReadHardwareRandom(out Value: QWord): Boolean;
 { A number straight from the entropy source (RDSEED), for seeding a
   generator; False if it failed or is not there. }
 function ReadHardwareSeed(out Value: QWord): Boolean;
+{ Stops the kernel using RDRAND, or RDSEED, for good (on every
+  processor): a processor's errata or a failed sanity check said it
+  cannot be trusted (Kernel.Arch.ProcessorFixes). Takes no lock. }
+procedure WithdrawHardwareRandom;
+procedure WithdrawHardwareSeed;
 
 function ReadStackPointer: QWord;
 function ReadFramePointer: QWord;
@@ -447,6 +452,16 @@ function ReadHardwareSeed(out Value: QWord): Boolean;
 begin
   Value := 0;
   Result := HardwareSeedIsAvailable and SeedInstruction(@Value);
+end;
+
+procedure WithdrawHardwareRandom;
+begin
+  RdrandAnswer := FeatureAbsent;
+end;
+
+procedure WithdrawHardwareSeed;
+begin
+  RdseedAnswer := FeatureAbsent;
 end;
 
 procedure InvalidateTlbEntry(VirtualAddress: QWord); assembler; nostackframe;

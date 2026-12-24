@@ -47,6 +47,7 @@ uses
   Kernel.Arch.PriorityLevel,
   Kernel.Processors,
   Kernel.Arch.TimeStampAdjust,
+  Kernel.Arch.ProcessorFixes,
   Debug.Output;
 
 const
@@ -110,6 +111,10 @@ begin
   ArchKeepPriorityLevelInProcessorBlocks;
   MarkProcessorBlocksReady;
   InitializeInterruptTable;
+  { The model's errata fixes and the RDRAND check: before the random
+    generator is seeded (InitializeRandom), and after the interrupt
+    table, which recovers a missing register's #GP. }
+  ApplyBootProcessorFixes;
   { Before the clock starts (InitializeHal). }
   SettleBootTimeStampAdjust;
 end;

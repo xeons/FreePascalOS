@@ -695,6 +695,59 @@ replaces it.
   halts instead of joining. On AArch64, a processor that starts or
   wakes first turns on a GICv3's system register interface, since its
   priority level lives in ICC_PMR_EL1.
+- **Processor errata fixes** (`Kernel.Arch.ProcessorFixes`), on every
+  processor as it starts (right after its interrupt table) and again
+  when it wakes from suspend to RAM, as Linux's `identify_cpu` runs
+  `init_amd` and `x86_init_rdrand` per processor. AMD's
+  (`Kernel.Arch.AmdZenFixes`, decided by `Kernel.Arch.AmdZenModels`
+  from family, model, stepping and the boot processor's microcode
+  revision, MSR 8Bh; `make amd-zen-fixes-test`), from Linux 7.3.7's
+  `arch/x86/kernel/cpu/amd.c`:
+  - Zen 1: MSR_AMD64_FP_CFG (C001_1028h) bit 9 (FPDSS); X86_BUG_DIV0:
+    every way back to user mode (interrupt and system call return, the
+    first entry of a thread, fork's child) divides 0 by 1 first
+    (`ArchClearDividerOnUserReturn`), so a program's division by zero
+    cannot see the kernel's last quotient (SMT stays on: Linux too only
+    advises turning it off).
+  - Zen 2, not under a hypervisor: MSR_ZEN2_SPECTRAL_CHICKEN
+    (C001_10E3h) bit 1, MSR_ZEN4_BP_CFG (C001_102Eh) bit 33, and with
+    AVX Zenbleed's chicken bit MSR_AMD64_DE_CFG (C001_1029h) bit 9 set
+    while the microcode is older than `amd_zenbleed_microcode`'s entry
+    for the model (an unlisted model counts as older), cleared
+    otherwise. Cyan Skillfish (model 47h stepping 0): RDSEED hidden
+    (MSR_AMD64_CPUID_FN_7, C001_1002h, bit 18) and not used.
+  - Zen 4, not under a hypervisor: MSR_ZEN4_BP_CFG bit 5 (the shared
+    BTB fix; the Framework 16's Phoenix, family 19h model 74h).
+  - Zen 5 with microcode older than `zen5_rdseed_microcode`'s (or
+    unlisted): RDSEED hidden and not used.
+  - Families 15h and 16h (Bulldozer, Jaguar), whose firmware may not
+    restore RDRAND after waking: RDRAND hidden (MSR_AMD64_CPUID_FN_1,
+    C001_1004h, bit 62) on every processor, also after waking, so
+    programs see none either, unless `rdrand=force`; under a hypervisor
+    without the register it stays.
+  Left out, as they change nothing here: erratum 1386 (XSAVES; the
+  kernel saves with XSAVE), erratum 1054 and the IRPERF enable (the
+  kernel does not read the instructions retired counter, C000_00E9h), erratum 1076's CPB
+  bit, Zen 2's INVLPGB and Zen 5's TLBI (no INVLPGB), Zen 3's BTC_NO and
+  TSA's VERW_CLEAR (no speculation mitigations chosen from them; TSA
+  and `init_amd`'s LFENCE, TCE and AutoIBRS settings are outside the
+  Zen functions), Zen
+  4's VMSAVE/VMLOAD (no hypervisor), and Zenbleed's recheck after a
+  late microcode load (none is loaded). Every register goes through the
+  safe accessors (`Kernel.Arch.ModelSpecificAccess`, like Linux's
+  `msr_set_bit`): a #GP inside `ModelSpecificAccess.s` is recovered by
+  the exception handler as a failed access, so a hypervisor lacking one
+  (KVM raises it; QEMU's emulator ignores writes) costs nothing. Then,
+  on any vendor, Linux's RDRAND sanity check
+  (`Kernel.Arch.HardwareRandomSamples`): eight reads, each must succeed
+  and at least five must differ from the one before, or the kernel
+  stops using RDRAND and RDSEED on every processor. The boot
+  processor's start-up writes one `[cpu]` line with what was done; the
+  wake path writes nothing. `make topology-test`, `suspend-idle-test`
+  and `clock-sources-test` take `QEMU_CPU` (`EPYC`, `EPYC-Rome`,
+  `EPYC-Genoa`, `EPYC-Turin`; with `ACCEL=kvm` add
+  `vendor=AuthenticAMD`, and `-hypervisor` for the gated fixes) to run
+  on an AMD model.
 - **Publishing a block.** A new block is in the table before the count
   of started processors is raised (release store; `ProcessorTotal` is
   an acquire load), and set up before `IsOnline`: AArch64 orders

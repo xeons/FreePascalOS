@@ -31,8 +31,9 @@
   The new processor arrives at the entry point in 64-bit mode on its idle
   thread's stack, where InitializeThisSecondaryProcessor gives it the
   kernel's page table, its own descriptor tables and block, the shared
-  interrupt table, the boot processor's memory type settings (PAT), its
-  system call registers and its interrupt controller and clock.
+  interrupt table, its model's errata fixes (Kernel.Arch.ProcessorFixes),
+  the boot processor's memory type settings (PAT), its system call
+  registers and its interrupt controller and clock.
 }
 unit Kernel.Arch.ProcessorStartup;
 
@@ -77,6 +78,7 @@ uses
   Kernel.Arch.SystemCallEntry,
   Kernel.Arch.MemoryTypeRanges,
   Kernel.Arch.TimeStampAdjust,
+  Kernel.Arch.ProcessorFixes,
   Hal.Platform,
   Debug.Output;
 
@@ -222,6 +224,9 @@ begin
   { After the segment registers were reloaded (which clears GS). }
   ArchSetProcessorBlock(Processor);
   LoadInterruptTableOnThisProcessor;
+  { The model's errata fixes and the RDRAND check (after the interrupt
+    table: a missing register's #GP is recovered through it). }
+  ApplySecondaryProcessorFixes(Processor^.Index);
   WriteModelSpecificRegister(MsrPageAttributeTable, BootPageAttributes);
   SynchronizeMemoryTypes(Processor);
   EnableSystemCallsOnThisProcessor;
@@ -242,6 +247,9 @@ begin
   ReloadDescriptorTables(Processor^.DescriptorTables);
   ArchSetProcessorBlock(Processor);
   LoadInterruptTableOnThisProcessor;
+  { Sleep reset the errata fixes' registers (and some firmware leaves
+    RDRAND broken after waking). }
+  ReapplyProcessorFixesAfterWake;
   WriteModelSpecificRegister(MsrPageAttributeTable, BootPageAttributes);
   SynchronizeMemoryTypes(Processor);
   EnableSystemCallsOnThisProcessor;

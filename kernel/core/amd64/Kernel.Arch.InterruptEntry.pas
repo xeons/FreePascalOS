@@ -65,6 +65,10 @@ const
 
 var
   SmapEnabled: Byte; external name 'ArchSmapEnabled';
+  { 1 on AMD Zen 1 (X86_BUG_DIV0, Kernel.Arch.AmdZenFixes): a division
+    of 0 by 1 before returning to user mode, so a program's division by
+    zero cannot see the kernel's last quotient. }
+  ClearDividerOnUserReturn: Byte; external name 'ArchClearDividerOnUserReturn';
 
 procedure CommonInterruptEntry; assembler; nostackframe;
 asm
@@ -157,6 +161,17 @@ asm
   db $0F, $01, $CA { clac }
 @UserMemoryClosed:
   call DispatchInterrupt
+
+  { Stack: fifteen registers, vector, error code, RIP, CS (+144). }
+  cmp byte ptr [rip + ClearDividerOnUserReturn], 0
+  je @DividerCleared
+  test byte ptr [rsp + 144], 3
+  jz @DividerCleared
+  xor eax, eax
+  xor edx, edx
+  mov ecx, 1
+  div ecx
+@DividerCleared:
 
   pop r15
   pop r14
