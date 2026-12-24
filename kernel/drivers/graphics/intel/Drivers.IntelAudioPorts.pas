@@ -50,6 +50,9 @@ uses
 
 { Finds the ports and registers the provider (after the KMS objects). }
 procedure StartIntelDisplayAudio(Gpu: PIntelGpu);
+{ i915_audio_component_cleanup: the provider withdrawn, its state
+  freed; the codec's ports read as none until the driver is back. }
+procedure StopIntelDisplayAudio(Gpu: PIntelGpu);
 
 implementation
 
@@ -591,8 +594,18 @@ begin
   Routines.EnablePort := @EnablePort;
   Routines.DisablePort := @DisablePort;
   Routines.Poll := @Poll;
+  Gpu^.AudioState := State;
   RegisterDisplayAudioProvider(Gpu^.Pci, @Gpu^.Graphics, DisplayAudioIntel, Routines, State);
   DescribePorts(State);
+end;
+
+procedure StopIntelDisplayAudio(Gpu: PIntelGpu);
+begin
+  if Gpu^.AudioState = nil then
+    Exit;
+  UnregisterDisplayAudioProvider(Gpu^.Pci);
+  FreeKernelMemory(Gpu^.AudioState);
+  Gpu^.AudioState := nil;
 end;
 
 end.

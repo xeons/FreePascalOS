@@ -201,6 +201,7 @@ type
     Preemptions: QWord;
     Timeslices: QWord;
     Scheduler: TGraphicsScheduler;
+    SchedulerStarted: Boolean;
     { The kernel's own context on it (the self tests, the default image's
       recording). }
     KernelContext: PIntelHardwareContext;

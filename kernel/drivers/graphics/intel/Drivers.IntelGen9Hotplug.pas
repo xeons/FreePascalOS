@@ -106,6 +106,7 @@ procedure UnblockGen9Hotplug(Gpu: PIntelGpu);
 implementation
 
 uses
+  Kernel.LedgerOwners,
   Runtime.Atomic,
   Kernel.Clock,
   Kernel.Events,
@@ -352,6 +353,8 @@ begin
         else if (RetryAt[Port] - Now) div NanosecondsPerMillisecond + 1 < Timeout then
           Timeout := (RetryAt[Port] - Now) div NanosecondsPerMillisecond + 1;
     WaitForEventWithOptions(Gpu^.Gen9.HotplugWakeup, Timeout, False);
+    if Gpu^.ThreadsStopping then
+      Break;
     if Gpu^.Gen9.HotplugBlocked then
       Continue;
     if Gpu^.Gen9.HotplugResync then
@@ -392,7 +395,9 @@ begin
       Gpu^.Gen9.HotplugLive := (Gpu^.Gen9.HotplugLive and not (LongWord(1) shl Index)) or (Live shl Index);
     end;
     First := False;
-  until False;
+  until Gpu^.ThreadsStopping;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Gpu^.Gen9.HotplugEnded);
 end;
 
 procedure StartGen9Hotplug(Gpu: PIntelGpu);
@@ -402,6 +407,7 @@ begin
   if Gpu^.Gen9.HotplugThreadStarted then
     Exit;
   InitializeEvent(Gpu^.Gen9.HotplugWakeup, EventKindSynchronization, False);
+  InitializeEvent(Gpu^.Gen9.HotplugEnded, EventKindNotification, False);
   Gpu^.Gen9.HotplugLive := 0;
   for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
     if (Gpu^.Gen9.Outputs[Index].Kind <> Gen9OutputEdp) and Gpu^.Gen9.Outputs[Index].Connected then

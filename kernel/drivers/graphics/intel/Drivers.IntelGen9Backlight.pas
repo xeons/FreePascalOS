@@ -68,6 +68,9 @@ uses
 function SetupIntelGen9Backlight(Gpu: PIntelGpu): Boolean;
 { Offers it to Io.Backlight (after SetupIntelGen9Backlight). }
 procedure RegisterIntelGen9Backlight(Gpu: PIntelGpu);
+{ Withdraws it from the system's (intel_backlight_device_unregister):
+  ACPI's takes over. The PWM is left as it is. }
+procedure UnregisterIntelGen9Backlight(Gpu: PIntelGpu);
 { bxt_enable_backlight on Pipe at the level kept, and
   bxt_disable_backlight; the Gen9 lock is held. }
 procedure EnableIntelGen9Backlight(Gpu: PIntelGpu; Pipe: LongInt);
@@ -242,6 +245,11 @@ begin
     Level := BacklightLevelOfDuty(Backlight^.Level, Backlight^.Minimum, Backlight^.Maximum);
   RegisterBacklight('intel-bxt-pwm', BacklightPriorityNative, Backlight^.Maximum - Backlight^.Minimum + 1, Level,
     @SetSystemLevel, Gpu);
+end;
+
+procedure UnregisterIntelGen9Backlight(Gpu: PIntelGpu);
+begin
+  UnregisterBacklight(@SetSystemLevel, Gpu);
 end;
 
 end.

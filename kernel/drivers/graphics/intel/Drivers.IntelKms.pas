@@ -479,6 +479,23 @@ var
 begin
   Gpu := IntelGpuOf(Device);
   Shown := True;
+  { The stop's shutdown commit (Drivers.IntelGpuStop): the pipes stay
+    lit (the next driver takes the firmware's display over again) and
+    show the firmware's framebuffer, the console's. }
+  if Gpu^.ShowFirmwarePlanes then
+  begin
+    for Pipe := 0 to MaximumIntelPipes - 1 do
+    begin
+      IntelPipe := @Gpu^.Pipes[Pipe];
+      if IntelPipe^.Crtc < 0 then
+        Continue;
+      if IntelPipe^.CursorOn then
+        HideCursorPlane(Gpu, Pipe);
+      ShowFirmwarePlane(Gpu, Pipe);
+      IntelPipe^.ShownFramebuffer := nil;
+    end;
+    Exit(ErrorNone);
+  end;
   for Pipe := 0 to MaximumIntelPipes - 1 do
   begin
     IntelPipe := @Gpu^.Pipes[Pipe];

@@ -174,6 +174,7 @@ type
     { The CDCLK display audio forced (glk_force_audio_cdclk; 0: none). }
     AudioCdclkMinimum: LongWord;
     HotplugThreadStarted: Boolean;
+    HotplugEnded: TEvent;
     { intel_encoder_block_all_hpds while suspended; a resync makes the
       hotplug thread compare every live line with what it saw last. }
     HotplugBlocked: Boolean;
@@ -185,6 +186,7 @@ type
     PowerReady: Boolean;
     PowerWakeup: TEvent;
     PowerThreadStarted: Boolean;
+    PowerEnded: TEvent;
     { ClockNanoseconds when the delayed puts are due (0: none). }
     AsyncPutDue: QWord;
     { The domains each lit pipe holds; audio's and the awake GT's. }

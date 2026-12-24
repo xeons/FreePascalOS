@@ -45,6 +45,7 @@ function StartIntelGtWorker(Gpu: PIntelGpu; Housekeeping: TIntelGtHousekeeping):
 implementation
 
 uses
+  Kernel.LedgerOwners,
   Kernel.Events,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
@@ -96,17 +97,22 @@ begin
   while True do
   begin
     WaitForEventWithOptions(Gpu^.WorkerWakeup, PeriodMilliseconds, False);
+    if Gpu^.ThreadsStopping then
+      Break;
     for Index := 0 to MaximumIntelEngines - 1 do
       ServeEngine(Gpu, @Gpu^.Engines[Index]);
     if Assigned(HousekeepingRoutine) then
       HousekeepingRoutine(Gpu);
   end;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Gpu^.WorkerEnded);
 end;
 
 function StartIntelGtWorker(Gpu: PIntelGpu; Housekeeping: TIntelGtHousekeeping): Boolean;
 begin
   HousekeepingRoutine := Housekeeping;
   InitializeEvent(Gpu^.WorkerWakeup, EventKindSynchronization, False);
+  InitializeEvent(Gpu^.WorkerEnded, EventKindNotification, False);
   Result := CreateSystemThread(@RunWorker, Gpu, WorkerPriority, 'IntelGtWorker', False) <> nil;
   Gpu^.WorkerRunning := Result;
   if not Result then

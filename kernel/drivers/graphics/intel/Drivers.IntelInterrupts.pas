@@ -95,6 +95,9 @@ procedure ReenableIntelInterrupts(Gpu: PIntelGpu);
   LP (gen8_irq_reset) the pipes powered, the display port, misc and
   PCU sources too. }
 procedure QuietIntelInterrupts(Gpu: PIntelGpu);
+{ intel_irq_uninstall: quieted, the vector disconnected (the handler has
+  returned when this does), the deferred call cancelled. Passive level. }
+procedure DisconnectIntelInterrupts(Gpu: PIntelGpu);
 { gen8_irq_power_well_post_enable / _pre_disable: the interrupt
   registers of the pipes in PipeMask (bit = pipe), which a power well
   holds, written again after it came on and reset before it goes off.
@@ -519,6 +522,16 @@ begin
   if not HasGen8Interrupts(Gpu) then
     IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
   Gpu^.InterruptsConnected := True;
+end;
+
+procedure DisconnectIntelInterrupts(Gpu: PIntelGpu);
+begin
+  QuietIntelInterrupts(Gpu);
+  if not Gpu^.InterruptsConnected then
+    Exit;
+  DisconnectPciMessageInterrupt(Gpu^.Pci, @HandleIntelInterrupt, Gpu);
+  CancelDeferredCall(Gpu^.InterruptCall);
+  Gpu^.InterruptsConnected := False;
 end;
 
 end.

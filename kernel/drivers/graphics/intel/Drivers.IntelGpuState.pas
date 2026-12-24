@@ -145,6 +145,10 @@ type
     ShownFramebuffer: PKmsFramebuffer;
     ShownSourceX: LongWord;
     ShownSourceY: LongWord;
+    { Plane 1's size as the firmware left it (the unscale makes the
+      readout's the mode's): what the stop shows its framebuffer at. }
+    FirmwarePlaneWidth: LongWord;
+    FirmwarePlaneHeight: LongWord;
     PlaneOn: Boolean;
     CursorOn: Boolean;
     { Vblank interrupts wanted. }
@@ -190,6 +194,17 @@ type
       passive level (resets asked for by timers, contexts let go). }
     WorkerWakeup: TEvent;
     WorkerRunning: Boolean;
+    WorkerEnded: TEvent;
+    { The driver stops (Drivers.IntelGpuStop): its threads end (each
+      signals its Ended event), and commits show the firmware's
+      framebuffer on every pipe instead of turning planes off. }
+    ThreadsStopping: Boolean;
+    ShowFirmwarePlanes: Boolean;
+    { The GT start's thread runs: the driver cannot stop until it is
+      done. }
+    GtStartRunning: Boolean;
+    { The display audio's state (Drivers.IntelAudioPorts), nil if none. }
+    AudioState: Pointer;
     { Interrupts: what the handler saw (atomic bit sets), for the
       deferred call; the pipe interrupts unmasked. }
     InterruptsConnected: Boolean;
