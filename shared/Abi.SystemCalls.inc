@@ -2844,6 +2844,9 @@ const
   ErrorNoDevice = 19;
   { Nobody answered at the address (an I2C device's, Linux's ENXIO). }
   ErrorNoSuchAddress = 6;
+  { Too much for one request (a TPM command over 4096 bytes, Linux's
+    E2BIG). }
+  ErrorArgumentListTooLong = 7;
   { A device answered against its protocol (an SMBus block count out of
     range, Linux's EPROTO). }
   ErrorProtocol = 71;

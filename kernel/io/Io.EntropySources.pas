@@ -19,7 +19,7 @@
 {
   The entropy source class (Linux's drivers/char/hw_random/core.c):
   each hardware random number generator a driver has (virtio-rng,
-  iproc-rng200, the processor's own) registers with a quality (bits of
+  iproc-rng200, a TPM's tpm-rng-N, the processor's own) registers with a quality (bits of
   entropy per 1024 bits it gives, 1024 by default, rng_quality) and a
   read routine; the best (highest quality) is the current one unless
   root chose one (rng_current; "none" for none), and the "hwrng"
