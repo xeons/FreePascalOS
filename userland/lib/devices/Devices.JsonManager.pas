@@ -93,6 +93,7 @@ begin
       Binding.PutString('relayState', Node.RelayState);
       Binding.PutInteger('hostProcess', Int64(Node.HostProcessId));
       Binding.PutInteger('restarts', Node.DriverRestarts);
+      Binding.PutString('grants', Node.GrantKinds);
     end;
   end;
   Items := Binding.PutArray('candidates');
@@ -154,6 +155,7 @@ begin
     Node.RelayState := Binding.GetString('relayState');
     Node.HostProcessId := QWord(Binding.GetInteger('hostProcess'));
     Node.DriverRestarts := LongWord(Binding.GetInteger('restarts'));
+    Node.GrantKinds := Binding.GetString('grants');
     Items := Binding.GetArray('candidates');
     if Items <> nil then
     begin

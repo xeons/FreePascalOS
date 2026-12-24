@@ -138,6 +138,8 @@ begin
       Text := 'no host process now';
     Lines.Add(Format('%s%s runs in user mode: %s, %s, restarted %d times (drivers list).', [Indent, Node.Driver,
       Node.RelayState, Text, Node.DriverRestarts]));
+    if Node.GrantKinds <> '' then
+      Lines.Add(Format('%sIts grant reaches: %s.', [Indent, Node.GrantKinds]));
   end;
   if Length(Node.Candidates) = 0 then
     Exit;

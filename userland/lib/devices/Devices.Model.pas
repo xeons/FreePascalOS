@@ -309,6 +309,8 @@ type
     RelayState: string;
     HostProcessId: QWord;
     DriverRestarts: LongWord;
+    { What its grant reaches ("I2C, GPIO, ACPI"), '' if not said. }
+    GrantKinds: string;
     { Every driver whose rules matched, best first. }
     Candidates: TDeviceCandidates;
     Links: TDeviceLinks;

@@ -95,6 +95,29 @@ begin
   end;
 end;
 
+function GrantKindsText(Kinds: LongWord): string;
+
+  procedure Add(Bit: LongWord; const Name: string);
+  begin
+    if (Kinds and Bit) <> 0 then
+    begin
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + Name;
+    end;
+  end;
+
+begin
+  Result := '';
+  Add(DriverGrantRegisters, 'registers');
+  Add(DriverGrantInterrupts, 'interrupts');
+  Add(DriverGrantUsb, 'USB');
+  Add(DriverGrantI2c, 'I2C');
+  Add(DriverGrantGpio, 'GPIO');
+  Add(DriverGrantAcpi, 'ACPI');
+  Add(DriverGrantHid, 'HID');
+end;
+
 procedure List;
 var
   Relay: TAbiRelayList;
@@ -125,7 +148,19 @@ begin
     if Status^.BusKind = DriverBusUsbInterface then
       WriteLn(Format('   USB interface (node %d)%s: %d transfers, %d failed, %d reports dropped',
         [Status^.NodeId, BoolToStr(Status^.DualMode <> 0, ', dual mode', ''), Status^.Transfers,
-        Status^.TransfersFailed, Status^.ReportsDropped]));
+        Status^.TransfersFailed, Status^.ReportsDropped]))
+    else if Status^.BusKind = DriverBusI2cDevice then
+      WriteLn(Format('   I2C device (node %d)%s: %d transfers, %d failed; %d GPIO calls, %d ACPI evaluations, ' +
+        '%d ACPI refused, %d notifications; %d refused',
+        [Status^.NodeId, BoolToStr(Status^.DualMode <> 0, ', dual mode', ''), Status^.Transfers,
+        Status^.TransfersFailed, Status^.GpioCalls, Status^.AcpiEvaluations, Status^.AcpiRefused,
+        Status^.Notifications, Status^.Refused]))
+    else if Status^.BusKind = DriverBusHidCollection then
+      WriteLn(Format('   HID collection (node %d)%s: %d operations, %d failed, %d reports dropped; %d refused',
+        [Status^.NodeId, BoolToStr(Status^.DualMode <> 0, ', dual mode', ''), Status^.Transfers,
+        Status^.TransfersFailed, Status^.ReportsDropped, Status^.Refused]));
+    if Status^.GrantKinds <> 0 then
+      WriteLn('   grants: ', GrantKindsText(Status^.GrantKinds));
     WriteLn(Format('   requests %d submitted, %d completed, %d cancelled, %d abandoned, %d replayed, ' +
       '%d past deadline; %d violations, %d interrupts',
       [Status^.Submitted, Status^.Completed, Status^.Cancelled, Status^.Abandoned, Status^.Replayed,

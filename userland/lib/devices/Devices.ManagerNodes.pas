@@ -376,6 +376,29 @@ begin
       end;
 end;
 
+function GrantKindsText(Kinds: LongWord): string;
+
+  procedure Add(Bit: LongWord; const Name: string);
+  begin
+    if (Kinds and Bit) <> 0 then
+    begin
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + Name;
+    end;
+  end;
+
+begin
+  Result := '';
+  Add(DriverGrantRegisters, 'registers');
+  Add(DriverGrantInterrupts, 'interrupts');
+  Add(DriverGrantUsb, 'USB');
+  Add(DriverGrantI2c, 'I2C');
+  Add(DriverGrantGpio, 'GPIO');
+  Add(DriverGrantAcpi, 'ACPI');
+  Add(DriverGrantHid, 'HID');
+end;
+
 function RelayStateText(State: LongWord): string;
 begin
   case State of
@@ -407,6 +430,7 @@ begin
     Node.RelayState := RelayStateText(Binding.RelayState);
     Node.HostProcessId := Binding.HostProcessId;
     Node.DriverRestarts := Binding.Restarts;
+    Node.GrantKinds := GrantKindsText(Binding.GrantKinds);
   end;
   Count := Binding.CandidateCount;
   if Count > Length(Binding.Candidates) then
