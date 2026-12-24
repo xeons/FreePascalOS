@@ -15,33 +15,40 @@
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
-
 {
-  acer-wmi: Acer's WMI hotkeys and radios, as Linux 7.3.7's acer-wmi.c
-  does them on its WMID interfaces, for a model with no DMI quirk
-  (quirk_unknown). The interface: WMID_GUID1 (6AF4F258-...) without
-  AMW0_GUID1 is WMID, WMID_GUID3 (61EF69EA-...) makes it WMID v2.
-  Capabilities: SMBIOS's OEM type AAh (the communication button's
-  bitmap: WLAN bit 0, 3G bit 6, Bluetooth bit 11, the RF button bit 14
-  taken out; its key number), else WMID_GUID2's block (95764E09-...: 07h
-  WLAN, 40h 3G, 10h Bluetooth); without either the driver does not
-  load. With WMID_GUID3: the RF button on (app status 10h), then Launch
-  Manager mode (app status 01h), function 1 of WMID_GUID3 method 1. The
-  radios acer-wireless, acer-bluetooth and acer-threeg (WMID: methods 1,
-  2, 10 to get and 4, 5, 11 to set on WMID_GUID1; v2: Get and Set Device
-  Status, methods 2 and 1 of WMID_GUID3, by the device bits), and the
-  hotkey events of ACERWMID_EVENT_GUID (676AA15E-...): an 8-byte buffer,
-  function 1 (a key: acer_wmi_keymap; the WLAN and Bluetooth keys
-  report the radios' states; the touchpad toggle reports on or off by
-  bit 1), 4 (backlight) and 8 (AC) ignored. Without the event GUID the
-  radios are read every second (acer_rfkill_update).
-  Left out, with reasons: the AMW0 and AMW0 v2 interfaces (machines from
-  before WMID: not on these laptops), the mail LED, the vendor
-  backlight (ACPI video drives the panel), the accelerometer and
-  keyboard dock (no such parts), the Predator/Nitro gaming features
-  (turbo, fans, LEDs, platform profile, hwmon), EC raw mode (a module
-  option, off by default), and the blacklist and AMW0 whitelist (they
-  only matter with AMW0_GUID1).
+  acer-wmi: Acer's WMI hotkeys, radios and mail LED, as Linux 7.3.7's
+  acer-wmi.c (acer_wmi_init, acer_platform_probe) does them, on all four
+  of its interfaces: AMW0 (AMW0_GUID1 alone: Drivers.AcerWmiAmw0), AMW0
+  v2 (AMW0_GUID1 with WMID_GUID1), WMID (WMID_GUID1 alone) and WMID v2
+  (WMID_GUID3: Drivers.AcerWmiWmid). The model tables are
+  Drivers.AcerWmiQuirks': the blacklist stops it ("Blacklisted hardware
+  detected - not loading"), AMW0_GUID1 needs an Acer, Gateway or Packard
+  Bell machine or a quirk. Capabilities: SMBIOS's OEM type AAh, else
+  WMID_GUID2's block (with WMID_GUID2 the brightness too), AMW0's own
+  probing, the mail LED (AMW0_find_mailled), the quirks, the brightness
+  taken out again (the ACPI video or native backlight drives the panel:
+  acpi_video_get_backlight_type is never vendor here), the function mode
+  with WMID_GUID3, then a forced set (the Switch 10 models: only the
+  keyboard dock). With WMID_GUID3 and the function mode: the RF button
+  on (app status 10h), then Launch Manager mode (01h), without which the
+  driver does not load. With ACERWMID_EVENT_GUID: the hotkeys "Acer WMI
+  hotkeys" (failing to install its handler fails the driver), the
+  keyboard dock's first state. Then the mail LED acer-wmi::mail, the
+  radios acer-wireless, acer-bluetooth and acer-threeg (get_u32 and
+  set_u32 by interface: AMW0 v2 sets WLAN and Bluetooth through WMID and
+  then AMW0), read every second when there are no events
+  (acer_rfkill_update; quirk 3's WLAN as a hardware block). Events: an
+  8-byte buffer: function 1 a key (acer_wmi_keymap; the WLAN and
+  Bluetooth keys report the radios' states, the touchpad toggle on or
+  off by bit 1), 4 backlight (acpi-video's), 5 the keyboard dock (with
+  that capability), 7 the gaming turbo key (nothing without the gaming
+  capabilities), 8 AC; others "Unknown function number - f - k".
+  Suspend turns the mail LED off and keeps its state, resume sets it
+  again (acer_suspend, acer_resume); removal turns it off.
+  Left out, with reasons: the Predator/Nitro gaming features (turbo,
+  fans, LEDs, platform profile, hwmon: not these laptops), the BST0001
+  accelerometer (not on these machines), EC raw mode and the module
+  options (off by default), the vendor backlight (see above).
 }
 unit Drivers.AcerWmi;
 
@@ -58,49 +65,36 @@ uses
   Runtime.Memory,
   Kernel.Mutex,
   Kernel.Events,
-  Kernel.Scheduler,
   Memory.KernelHeap,
   Processes.Thread,
-  Firmware.SmbiosStrings,
-  Firmware.ReportTables,
+  Firmware.SystemIdentity,
   Io.DeviceNodes,
   Io.RadioSwitches,
   Io.SparseKeymaps,
   Io.PlatformKeys,
+  Io.Lights,
+  Io.PowerManagement,
   Drivers.WmiBlocks,
   Drivers.AcerWmiKeys,
+  Drivers.AcerWmiQuirks,
+  Drivers.AcerWmiAmw0,
+  Drivers.AcerWmiWmid,
   Debug.Output;
 
 const
-  Amw0Guid1 = '67C3371D-95A3-4C37-BB61-DD47B491DAAB';
-  WmidGuid1 = '6AF4F258-B401-42FD-BE91-3D4AC2D7C0D3';
-  WmidGuid2 = '95764E09-FB56-4E83-B31A-37761F60994A';
-  WmidGuid3 = '61EF69EA-865C-4BC3-A502-A0DEBA0CB531';
   EventGuid = '676AA15E-6A47-4D9F-A2CC-1E6D18D14026';
-
-  CapabilityWireless = $02;
-  CapabilityBluetooth = $04;
-  CapabilityThreeG = $10;
-  CapabilitySetFunctionMode = $20;
-
-  DeviceWireless = $0001;
-  DeviceTouchpad = $0002;
-  DeviceThreeG = $0040;
-  DeviceBluetooth = $0800;
-  DeviceRfButton = $4000;
 
   HotkeyEvent = 1;
   BacklightEvent = 4;
+  AccelerometerOrDockEvent = 5;
+  GamingTurboKeyEvent = 7;
   AcEvent = 8;
 
   RadioCount = 3;
-  RadioCapabilities: array[0..RadioCount - 1] of LongWord = (CapabilityWireless, CapabilityBluetooth,
-    CapabilityThreeG);
+  RadioCapabilities: array[0..RadioCount - 1] of LongWord = (AcerCapWireless, AcerCapBluetooth, AcerCapThreeG);
   RadioNames: array[0..RadioCount - 1] of PChar = ('acer-wireless', 'acer-bluetooth', 'acer-threeg');
   RadioTypes: array[0..RadioCount - 1] of LongWord = (RadioTypeWlan, RadioTypeBluetooth, RadioTypeWwan);
-  GetMethods: array[0..RadioCount - 1] of LongWord = (1, 2, 10);
-  SetMethods: array[0..RadioCount - 1] of LongWord = (4, 5, 11);
-  RadioDevices: array[0..RadioCount - 1] of Word = (DeviceWireless, DeviceBluetooth, DeviceThreeG);
+  RadioDevices: array[0..RadioCount - 1] of Word = (AcerDeviceWireless, AcerDeviceBluetooth, AcerDeviceThreeG);
 
 type
   PAcerWmi = ^TAcerWmi;
@@ -113,16 +107,13 @@ type
 
   TAcerWmi = record
     Node: PDeviceNode;
-    Wmid: PWmiBlock;
-    Wmid3: PWmiBlock;
-    Version2: Boolean;
-    Capability: LongWord;
-    FunctionBitmap: Word;
-    KeyNumber: Byte;
+    State: TAcerInterface;
     Radios: array[0..RadioCount - 1] of TAcerRadio;
     RadiosReady: Boolean;
     Events: Boolean;
     Keys: TPlatformKeys;
+    MailLight: PLight;
+    SavedMailLed: LongWord;
     Stopping: Boolean;
     PollWake: TEvent;
     PollEnded: TEvent;
@@ -134,232 +125,110 @@ var
   CallLock: TMutex;
   CallLockReady: Boolean;
 
-procedure SayAcer(Text: PChar; Value: LongWord; HasValue: Boolean);
+function HasCap(Acer: PAcerWmi; Capability: LongWord): Boolean;
 begin
-  DebugBeginMessage;
-  DebugWriteTag('acer-wmi');
-  DebugWrite(Text);
-  if HasValue then
-  begin
-    DebugWrite('0x');
-    DebugWriteHex(Value, 1);
-  end;
-  DebugWriteLine('');
-  DebugEndMessage;
+  Result := (Acer^.State.Capability and Capability) <> 0;
 end;
 
-{ --- Calls ---------------------------------------------------------------------- }
+{ --- get_u32 and set_u32 ------------------------------------------------------------- }
 
-function Call(Block: PWmiBlock; MethodId: LongWord; Input: PByte; Length: LongWord; out Output: TWmiData): Boolean;
+function GetValue(Acer: PAcerWmi; Capability: LongWord; out Value: LongWord): Boolean;
 begin
+  Value := 0;
+  Result := False;
   AcquireMutex(CallLock);
-  Result := WmiEvaluateMethod(Block, 0, MethodId, Input, Length, Output);
+  case Acer^.State.Kind of
+    AcerInterfaceAmw0: Result := GetAmw0Value(@Acer^.State, Capability, Value);
+    AcerInterfaceAmw0Version2:
+      if Capability = AcerCapMailLed then
+        Result := GetAmw0Value(@Acer^.State, Capability, Value)
+      else
+        Result := GetWmidValue(@Acer^.State, Capability, Value);
+    AcerInterfaceWmid: Result := GetWmidValue(@Acer^.State, Capability, Value);
+    AcerInterfaceWmidVersion2:
+      if (Capability and (AcerCapWireless or AcerCapBluetooth or AcerCapThreeG)) <> 0 then
+        Result := GetWmidVersion2Value(@Acer^.State, Capability, Value)
+      else if WmiHasGuid(AcerWmidGuid2) then
+        Result := GetWmidValue(@Acer^.State, Capability, Value);
+  end;
   ReleaseMutex(CallLock);
 end;
 
-{ WMI_execute_u32: a buffer of 4 or 8 bytes or an integer; anything else 0. }
-function ExecuteValue(Acer: PAcerWmi; MethodId, Input: LongWord; out Value: LongWord): Boolean;
-var
-  Output: TWmiData;
-  Bytes: array[0..3] of Byte;
+function SetValueLocked(Acer: PAcerWmi; Capability, Value: LongWord): Boolean;
 begin
-  Value := 0;
-  Bytes[0] := Byte(Input);
-  Bytes[1] := Byte(Input shr 8);
-  Bytes[2] := Byte(Input shr 16);
-  Bytes[3] := Byte(Input shr 24);
-  Result := Call(Acer^.Wmid, MethodId, @Bytes[0], 4, Output);
-  if not Result then
+  Result := False;
+  if not HasCap(Acer, Capability) then
     Exit;
-  if (Output.Kind = WmiDataBuffer) and ((Output.Length = 4) or (Output.Length = 8)) then
-    Value := LongWord(Output.Bytes[0]) or (LongWord(Output.Bytes[1]) shl 8) or
-      (LongWord(Output.Bytes[2]) shl 16) or (LongWord(Output.Bytes[3]) shl 24)
-  else if Output.Kind = WmiDataInteger then
-    Value := LongWord(Output.Integer);
-end;
-
-{ Get Device Status (method 2 of WMID_GUID3): the 8-byte answer's
-  devices; False on a failed call, a wrong answer or an error code. }
-function GetDeviceStatus(Acer: PAcerWmi; Devices: Word; out Status: Word): Boolean;
-var
-  Input: array[0..3] of Byte;
-  Output: TWmiData;
-begin
-  Status := 0;
-  Input[0] := 1;
-  Input[1] := Acer^.KeyNumber;
-  Input[2] := Byte(Devices);
-  Input[3] := Byte(Devices shr 8);
-  Result := Call(Acer^.Wmid3, 2, @Input[0], SizeOf(Input), Output) and (Output.Kind = WmiDataBuffer);
-  if not Result then
-    Exit;
-  if Output.Length <> 8 then
-  begin
-    SayAcer('Unknown buffer length ', Output.Length, True);
-    Exit(False);
+  case Acer^.State.Kind of
+    AcerInterfaceAmw0: Result := SetAmw0Value(@Acer^.State, Capability, Value);
+    AcerInterfaceAmw0Version2:
+      if Capability = AcerCapMailLed then
+        Result := SetAmw0Value(@Acer^.State, Capability, Value)
+      { Some models' WMID methods do not toggle properly: AMW0 after. }
+      else if (Capability = AcerCapWireless) or (Capability = AcerCapBluetooth) then
+        Result := SetWmidValue(@Acer^.State, Capability, Value) and SetAmw0Value(@Acer^.State, Capability, Value)
+      else
+        Result := SetWmidValue(@Acer^.State, Capability, Value);
+    AcerInterfaceWmid: Result := SetWmidValue(@Acer^.State, Capability, Value);
+    AcerInterfaceWmidVersion2:
+      if (Capability and (AcerCapWireless or AcerCapBluetooth or AcerCapThreeG)) <> 0 then
+        Result := SetWmidVersion2Value(@Acer^.State, Capability, Value)
+      else if WmiHasGuid(AcerWmidGuid2) then
+        Result := SetWmidValue(@Acer^.State, Capability, Value);
   end;
-  if (Output.Bytes[0] <> 0) or (Output.Bytes[1] <> 0) then
-  begin
-    SayAcer('Get Device Status failed: ', LongWord(Output.Bytes[0]) shl 8 or Output.Bytes[1], True);
-    Exit(False);
-  end;
-  Status := Word(Output.Bytes[2]) or (Word(Output.Bytes[3]) shl 8);
 end;
 
-{ wmid3_set_device_status: the current devices, Device set or cleared. }
-function SetDeviceStatus(Acer: PAcerWmi; Device: Word; On: Boolean): Boolean;
-var
-  Current: Word;
-  Input: array[0..4] of Byte;
-  Output: TWmiData;
+function SetValue(Acer: PAcerWmi; Capability, Value: LongWord): Boolean;
 begin
-  Result := GetDeviceStatus(Acer, Acer^.FunctionBitmap, Current);
-  if not Result then
-    Exit;
-  if On then
-    Current := Current or Device
-  else
-    Current := Current and not Device;
-  Input[0] := 2;
-  Input[1] := Acer^.KeyNumber;
-  Input[2] := Byte(Current);
-  Input[3] := Byte(Current shr 8);
-  Input[4] := 0;
-  Result := Call(Acer^.Wmid3, 1, @Input[0], SizeOf(Input), Output) and (Output.Kind = WmiDataBuffer) and
-    (Output.Length = 4);
-  if Result and ((Output.Bytes[0] <> 0) or (Output.Bytes[1] <> 0)) then
-    SayAcer('Set Device Status failed: ', LongWord(Output.Bytes[0]) shl 8 or Output.Bytes[1], True);
+  AcquireMutex(CallLock);
+  Result := SetValueLocked(Acer, Capability, Value);
+  ReleaseMutex(CallLock);
 end;
 
-function GetRadio(Acer: PAcerWmi; Index: Integer; out On: Boolean): Boolean;
+{ --- The mail LED ---------------------------------------------------------------------- }
+
+function SetMailLight(Context: Pointer; Brightness: LongWord): Boolean;
+begin
+  SetValue(PAcerWmi(Context), AcerCapMailLed, Ord(Brightness <> 0));
+  Result := True;
+end;
+
+procedure SuspendAcer(Context: Pointer);
 var
+  Acer: PAcerWmi;
   Value: LongWord;
-  Status: Word;
 begin
-  On := False;
-  if Acer^.Version2 then
+  Acer := PAcerWmi(Context);
+  if HasCap(Acer, AcerCapMailLed) then
   begin
-    Result := GetDeviceStatus(Acer, RadioDevices[Index], Status);
-    On := (Status and RadioDevices[Index]) <> 0;
-  end
-  else
-  begin
-    Result := ExecuteValue(Acer, GetMethods[Index], 0, Value);
-    On := Byte(Value) <> 0;
+    GetValue(Acer, AcerCapMailLed, Value);
+    SetValue(Acer, AcerCapMailLed, 0);
+    Acer^.SavedMailLed := Value;
   end;
 end;
+
+procedure ResumeAcer(Context: Pointer);
+var
+  Acer: PAcerWmi;
+begin
+  Acer := PAcerWmi(Context);
+  if HasCap(Acer, AcerCapMailLed) then
+    SetValue(Acer, AcerCapMailLed, Acer^.SavedMailLed);
+end;
+
+{ --- Radios ------------------------------------------------------------------------------ }
 
 function SetRadio(Context: Pointer; Blocked: Boolean): LongInt;
 var
   Radio: PAcerRadio;
-  Value: LongWord;
-  Done: Boolean;
 begin
   Radio := PAcerRadio(Context);
   Result := 0;
   if not Radio^.Acer^.RadiosReady then
     Exit;
-  if Radio^.Acer^.Version2 then
-    Done := SetDeviceStatus(Radio^.Acer, RadioDevices[Radio^.Index], not Blocked)
-  else
-    Done := ExecuteValue(Radio^.Acer, SetMethods[Radio^.Index], Ord(not Blocked), Value);
-  if not Done then
+  if not SetValue(Radio^.Acer, RadioCapabilities[Radio^.Index], Ord(not Blocked)) then
     Result := -19;
 end;
-
-{ --- Finding what it has ------------------------------------------------------------- }
-
-{ type_aa_dmi_decode: SMBIOS's OEM type AAh. }
-function ReadTypeAa(Acer: PAcerWmi): Boolean;
-var
-  Header: TAbiSmbiosTables;
-  Table: PByte;
-  Low, High, Key: Byte;
-begin
-  Result := False;
-  Table := ReportedSmbiosTable(Header);
-  if (Table = nil) or not FindSmbiosByte(Table, Header.TableLength, $AA, 4, Low) or
-     not FindSmbiosByte(Table, Header.TableLength, $AA, 5, High) then
-    Exit;
-  Result := True;
-  Acer^.FunctionBitmap := Word(Low) or (Word(High) shl 8);
-  SayAcer('Function bitmap for Communication Button: ', Acer^.FunctionBitmap, True);
-  if (Acer^.FunctionBitmap and DeviceWireless) <> 0 then
-    Acer^.Capability := Acer^.Capability or CapabilityWireless;
-  if (Acer^.FunctionBitmap and DeviceThreeG) <> 0 then
-    Acer^.Capability := Acer^.Capability or CapabilityThreeG;
-  if (Acer^.FunctionBitmap and DeviceBluetooth) <> 0 then
-    Acer^.Capability := Acer^.Capability or CapabilityBluetooth;
-  Acer^.FunctionBitmap := Acer^.FunctionBitmap and not DeviceRfButton;
-  if FindSmbiosByte(Table, Header.TableLength, $AA, 14, Key) then
-    Acer^.KeyNumber := Key;
-end;
-
-{ WMID_set_capabilities. }
-function ReadDeviceBlock(Acer: PAcerWmi): Boolean;
-var
-  Block: PWmiBlock;
-  Data: TWmiData;
-  Devices: LongWord;
-begin
-  Result := False;
-  Block := WmiFindBlock(WmidGuid2);
-  if (Block = nil) or not WmiQueryBlock(Block, 0, Data) then
-    Exit;
-  if (Data.Kind = WmiDataBuffer) and ((Data.Length = 4) or (Data.Length = 8)) then
-    Devices := LongWord(Data.Bytes[0]) or (LongWord(Data.Bytes[1]) shl 8) or (LongWord(Data.Bytes[2]) shl 16) or
-      (LongWord(Data.Bytes[3]) shl 24)
-  else if Data.Kind = WmiDataInteger then
-    Devices := LongWord(Data.Integer)
-  else
-    Exit;
-  SayAcer('Function bitmap for Communication Device: ', Devices, True);
-  if (Devices and $07) <> 0 then
-    Acer^.Capability := Acer^.Capability or CapabilityWireless;
-  if (Devices and $40) <> 0 then
-    Acer^.Capability := Acer^.Capability or CapabilityThreeG;
-  if (Devices and $10) <> 0 then
-    Acer^.Capability := Acer^.Capability or CapabilityBluetooth;
-  Result := True;
-end;
-
-{ wmid3_set_function_mode with function 1, all devices FFFFh: False
-  when the call fails or answers other than a 4-byte buffer; an error
-  in the answer is only reported. }
-function SetFunctionMode(Acer: PAcerWmi; Status, Mask: Byte; What: PChar): Boolean;
-var
-  Input: array[0..7] of Byte;
-  Output: TWmiData;
-begin
-  ZeroMemory(@Input[0], SizeOf(Input));
-  Input[0] := 1;
-  Input[1] := $FF;
-  Input[2] := $FF;
-  Input[3] := $FF;
-  Input[4] := $FF;
-  Input[5] := Status;
-  Input[6] := Mask;
-  Result := Call(Acer^.Wmid3, 1, @Input[0], SizeOf(Input), Output) and (Output.Kind = WmiDataBuffer);
-  if Result and (Output.Length <> 4) then
-  begin
-    SayAcer('Unknown buffer length ', Output.Length, True);
-    Result := False;
-  end;
-  if Result and ((Output.Bytes[0] <> 0) or (Output.Bytes[1] <> 0)) then
-  begin
-    DebugBeginMessage;
-    DebugWrite('[acer-wmi] Enabling ');
-    DebugWrite(What);
-    DebugWrite(' failed: 0x');
-    DebugWriteHex(Output.Bytes[0], 1);
-    DebugWrite(' - 0x');
-    DebugWriteHex(Output.Bytes[1], 1);
-    DebugWriteLine('');
-    DebugEndMessage;
-  end;
-end;
-
-{ --- Radios and events ---------------------------------------------------------------- }
 
 procedure NoteRadioStates(Acer: PAcerWmi; States: Word);
 var
@@ -375,12 +244,22 @@ end;
   interface answers, so 3G is not read there and is not here. }
 procedure UpdateRadios(Acer: PAcerWmi);
 var
-  Index: Integer;
-  On: Boolean;
+  Value: LongWord;
 begin
-  for Index := 0 to 1 do
-    if (Acer^.Radios[Index].Switch <> nil) and GetRadio(Acer, Index, On) then
-      NoteRadioSwitchSoft(Acer^.Radios[Index].Switch, not On);
+  if (Acer^.Radios[0].Switch <> nil) and GetValue(Acer, AcerCapWireless, Value) then
+  begin
+    if Acer^.State.Quirks.Wireless = 3 then
+    begin
+      if Value = 0 then
+        SetRadioSwitchHardBlocked(Acer^.Radios[0].Switch, HardBlockSignal)
+      else
+        SetRadioSwitchHardBlocked(Acer^.Radios[0].Switch, 0);
+    end
+    else
+      NoteRadioSwitchSoft(Acer^.Radios[0].Switch, Value = 0);
+  end;
+  if (Acer^.Radios[1].Switch <> nil) and GetValue(Acer, AcerCapBluetooth, Value) then
+    NoteRadioSwitchSoft(Acer^.Radios[1].Switch, Value = 0);
 end;
 
 procedure RunRadioPoll(Context: Pointer);
@@ -400,152 +279,218 @@ end;
 procedure InitializeRadios(Acer: PAcerWmi);
 var
   Index: Integer;
-  On, Blocked: Boolean;
+  Value: LongWord;
+  Blocked: Boolean;
 begin
   for Index := 0 to RadioCount - 1 do
   begin
-    if (Acer^.Capability and RadioCapabilities[Index]) = 0 then
+    if not HasCap(Acer, RadioCapabilities[Index]) then
       Continue;
     Acer^.Radios[Index].Acer := Acer;
     Acer^.Radios[Index].Index := Index;
     Blocked := False;
-    if GetRadio(Acer, Index, On) then
-      Blocked := not On;
+    if GetValue(Acer, RadioCapabilities[Index], Value) then
+      Blocked := Value = 0;
     Acer^.Radios[Index].Switch := RegisterRadioSwitch(Acer^.Node, RadioNames[Index], RadioTypes[Index], False,
       @SetRadio, @Acer^.Radios[Index], Blocked);
   end;
   Acer^.RadiosReady := True;
-end;
-
-procedure NoteAcerEvent(Block: PWmiBlock; constref Data: TWmiData; Context: Pointer);
-var
-  Acer: PAcerWmi;
-  Key: PSparseKey;
-  Code: LongWord;
-  States: Word;
-begin
-  Acer := PAcerWmi(Context);
-  if Data.Kind <> WmiDataBuffer then
-  begin
-    SayAcer('Unknown response received ', Ord(Data.Kind), True);
-    Exit;
-  end;
-  if Data.Length <> 8 then
-  begin
-    SayAcer('Unknown buffer length ', Data.Length, True);
-    Exit;
-  end;
-  case Data.Bytes[0] of
-    HotkeyEvent:
-      begin
-        States := Word(Data.Bytes[2]) or (Word(Data.Bytes[3]) shl 8);
-        Key := FindSparseKey(@AcerWmiKeymap[0], Data.Bytes[1]);
-        if Key = nil then
-        begin
-          SayAcer('Unknown key number - ', Data.Bytes[1], True);
-          Exit;
-        end;
-        Code := Data.Bytes[1];
-        case Key^.LinuxCode of
-          LinuxKeyWlan, LinuxKeyBluetooth: NoteRadioStates(Acer, States);
-          LinuxKeyTouchpadToggle:
-            if (States and DeviceTouchpad) <> 0 then
-              Code := LinuxKeyTouchpadOn
-            else
-              Code := LinuxKeyTouchpadOff;
-        end;
-        ReportSparseKeyEvent(Acer^.Keys, @AcerWmiKeymap[0], Code, 1, True);
-      end;
-    BacklightEvent, AcEvent: ;
-  else
-    SayAcer('Unknown function number - ', Data.Bytes[0], True);
-  end;
-end;
-
-{ --- The driver ------------------------------------------------------------------------ }
-
-function ProbeAcer(Block: PWmiBlock; out Context: Pointer): Boolean;
-var
-  Acer: PAcerWmi;
-begin
-  Context := nil;
-  Result := False;
-  if Instance <> nil then
-    Exit;
-  if WmiHasGuid(Amw0Guid1) then
-  begin
-    DebugWriteLine('[acer-wmi] AMW0 interface: not supported here');
-    Exit;
-  end;
-  if not CallLockReady then
-  begin
-    InitializeMutex(CallLock);
-    CallLockReady := True;
-  end;
-  Acer := AllocateZeroedKernelMemory(SizeOf(TAcerWmi));
-  if Acer = nil then
-    Exit;
-  DebugWriteLine('[acer-wmi] Acer Laptop ACPI-WMI Extras');
-  Acer^.Node := Block^.Node;
-  Acer^.Wmid := WmiFindBlock(WmidGuid1);
-  Acer^.Wmid3 := WmiFindBlock(WmidGuid3);
-  Acer^.Version2 := Acer^.Wmid3 <> nil;
-  if (Acer^.Wmid = nil) and not Acer^.Version2 then
-  begin
-    FreeKernelMemory(Acer);
-    Exit;
-  end;
-  if not ReadTypeAa(Acer) and not ReadDeviceBlock(Acer) then
-  begin
-    if WmiHasGuid(WmidGuid2) then
-      DebugWriteLine('[acer-wmi] Unable to detect available WMID devices')
-    else
-      DebugWriteLine('[acer-wmi] No WMID device detection method found');
-    FreeKernelMemory(Acer);
-    Exit;
-  end;
-  if Acer^.Version2 then
-  begin
-    Acer^.Capability := Acer^.Capability or CapabilitySetFunctionMode;
-    if not SetFunctionMode(Acer, $10, $10, 'RF Button') then
-      DebugWriteLine('[acer-wmi] Cannot enable RF Button Driver');
-    if not SetFunctionMode(Acer, $01, $01, 'Launch Manager') then
-    begin
-      DebugWriteLine('[acer-wmi] Cannot enable Launch Manager mode');
-      FreeKernelMemory(Acer);
-      Exit;
-    end;
-  end;
-  InitializePlatformKeys(Acer^.Keys, 'Acer WMI hotkeys');
-  InitializeRadios(Acer);
-  Acer^.Events := WmiInstallNotifyHandler(EventGuid, @NoteAcerEvent, Acer);
-  if not Acer^.Events and (Acer^.Capability and (CapabilityWireless or CapabilityBluetooth or CapabilityThreeG) <> 0)
-    then
+  if not Acer^.Events and HasCap(Acer, AcerCapWireless or AcerCapBluetooth or AcerCapThreeG) then
   begin
     InitializeEvent(Acer^.PollWake, EventKindSynchronization, False);
     InitializeEvent(Acer^.PollEnded, EventKindNotification, False);
     Acer^.Polling := CreateSystemThread(@RunRadioPoll, Acer, 18, 'acer-rfkill', False, 128 * 1024) <> nil;
   end;
-  if Acer^.Node <> nil then
+end;
+
+{ --- Events ------------------------------------------------------------------------------ }
+
+procedure WarnEvent(Text: PChar; First, Second: LongWord; Count: Integer);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('acer-wmi');
+  DebugWrite(Text);
+  DebugWriteDecimal(First);
+  if Count >= 2 then
   begin
-    SetNodeIntegerProperty(Acer^.Node, 'acer.capability', Acer^.Capability);
-    SetNodeIntegerProperty(Acer^.Node, 'acer.wmid-v2', Ord(Acer^.Version2));
+    DebugWrite(' - ');
+    DebugWriteDecimal(Second);
   end;
-  SayAcer('capabilities ', Acer^.Capability, True);
-  Instance := Acer;
-  Context := Acer;
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+procedure NoteHotkey(Acer: PAcerWmi; constref Data: TWmiData);
+var
+  Key: PSparseKey;
+  Code: LongWord;
+  States: Word;
+begin
+  States := Word(Data.Bytes[2]) or (Word(Data.Bytes[3]) shl 8);
+  Key := FindSparseKey(@AcerWmiKeymap[0], Data.Bytes[1]);
+  if Key = nil then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('acer-wmi');
+    DebugWrite('Unknown key number - 0x');
+    DebugWriteHex(Data.Bytes[1], 1);
+    DebugWriteLine('');
+    DebugEndMessage;
+    Exit;
+  end;
+  Code := Data.Bytes[1];
+  case Key^.LinuxCode of
+    LinuxKeyWlan, LinuxKeyBluetooth: NoteRadioStates(Acer, States);
+    LinuxKeyTouchpadToggle:
+      if (States and AcerDeviceTouchpad) <> 0 then
+        Code := LinuxKeyTouchpadOn
+      else
+        Code := LinuxKeyTouchpadOff;
+  end;
+  ReportSparseKeyEvent(Acer^.Keys, @AcerWmiKeymap[0], Code, 1, True);
+end;
+
+procedure NoteAcerEvent(Block: PWmiBlock; constref Data: TWmiData; Context: Pointer);
+var
+  Acer: PAcerWmi;
+begin
+  Acer := PAcerWmi(Context);
+  if Data.Kind = WmiDataNone then
+    Exit;
+  if Data.Kind <> WmiDataBuffer then
+  begin
+    WarnEvent('Unknown response received ', Ord(Data.Kind), 0, 1);
+    Exit;
+  end;
+  if Data.Length <> 8 then
+  begin
+    WarnEvent('Unknown buffer length ', Data.Length, 0, 1);
+    Exit;
+  end;
+  case Data.Bytes[0] of
+    HotkeyEvent: NoteHotkey(Acer, Data);
+    { acpi-video's. }
+    BacklightEvent: ;
+    { acer_gsensor_event has no accelerometer here; the dock's state is
+      byte 6 (kbd_dock_state). }
+    AccelerometerOrDockEvent:
+      if HasCap(Acer, AcerCapKeyboardDock) then
+        ReportPlatformSwitch(Acer^.Keys, InputSwitchTabletMode, Ord(KeyboardDockIsTablet(Data.Bytes[6])));
+    { The turbo key (4) and the mode key (5) do something only with the
+      gaming capabilities, which are not driven. }
+    GamingTurboKeyEvent: ;
+    AcEvent: ;
+  else
+    WarnEvent('Unknown function number - ', Data.Bytes[0], Data.Bytes[1], 2);
+  end;
+end;
+
+{ --- The driver ------------------------------------------------------------------------ }
+
+{ acer_wmi_init up to the platform device: False to not load. }
+function DetectInterface(Acer: PAcerWmi): Boolean;
+var
+  Identity: TSystemIdentity;
+  Name: PChar;
+  HasAmw0, HasWmid, HasWmid3, HasWmid2: Boolean;
+begin
+  Result := False;
+  Acer^.State.MaxBrightness := $F;
+  ReadSystemIdentity(Identity);
+  Name := AcerBlacklistMatch(Identity);
+  if Name <> nil then
+  begin
+    DebugWriteLine('[acer-wmi] Blacklisted hardware detected - not loading');
+    Exit;
+  end;
+  FindAcerQuirks(Identity, @Acer^.State);
+  if Acer^.State.ForcedName <> nil then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('acer-wmi');
+    DebugWrite('Found ');
+    DebugWrite(Acer^.State.ForcedName);
+    DebugWrite(', set force_caps to 0x');
+    DebugWriteHex(LongWord(Acer^.State.ForcedCaps), 1);
+    DebugWriteLine('');
+    DebugEndMessage;
+  end;
+  HasAmw0 := WmiHasGuid(AcerAmw0Guid1);
+  HasWmid := WmiHasGuid(AcerWmidGuid1);
+  HasWmid2 := WmiHasGuid(AcerWmidGuid2);
+  HasWmid3 := WmiHasGuid(AcerWmidGuid3);
+  if HasAmw0 and not AcerAmw0Whitelisted(Identity) and not Acer^.State.QuirksKnown then
+  begin
+    DebugWriteLine('[acer-wmi] Unsupported machine has AMW0_GUID1, unable to load');
+    Exit;
+  end;
+  if HasAmw0 and HasWmid then
+    Acer^.State.Kind := AcerInterfaceAmw0Version2;
+  if not HasAmw0 and HasWmid then
+    Acer^.State.Kind := AcerInterfaceWmid;
+  if HasWmid3 then
+    Acer^.State.Kind := AcerInterfaceWmidVersion2;
+  if Acer^.State.Kind <> AcerInterfaceNone then
+    ReadTypeAa(@Acer^.State);
+  if HasWmid2 and (Acer^.State.Kind <> AcerInterfaceNone) then
+  begin
+    if not Acer^.State.HasTypeAa and not SetWmidCapabilities(@Acer^.State) then
+    begin
+      DebugWriteLine('[acer-wmi] Unable to detect available WMID devices');
+      Exit;
+    end;
+    { WMID always provides brightness methods. }
+    Acer^.State.Capability := Acer^.State.Capability or AcerCapBrightness;
+  end
+  else if not HasWmid2 and (Acer^.State.Kind <> AcerInterfaceNone) and not Acer^.State.HasTypeAa and
+    (Acer^.State.ForcedCaps = AcerNoForcedCaps) then
+  begin
+    DebugWriteLine('[acer-wmi] No WMID device detection method found');
+    Exit;
+  end;
+  if HasAmw0 and not HasWmid then
+  begin
+    Acer^.State.Kind := AcerInterfaceAmw0;
+    if not SetAmw0Capabilities(@Acer^.State) then
+    begin
+      DebugWriteLine('[acer-wmi] Unable to detect available AMW0 devices');
+      Exit;
+    end;
+  end;
+  if HasAmw0 then
+    FindAmw0MailLed(@Acer^.State);
+  if Acer^.State.Kind = AcerInterfaceNone then
+  begin
+    DebugWriteLine('[acer-wmi] No or unsupported WMI interface, unable to load');
+    Exit;
+  end;
+  ApplyAcerQuirks(@Acer^.State);
+  { acpi_video_get_backlight_type is not vendor: the panel is ACPI
+    video's or the GPU's. }
+  Acer^.State.Capability := Acer^.State.Capability and not AcerCapBrightness;
+  if HasWmid3 then
+    Acer^.State.Capability := Acer^.State.Capability or AcerCapSetFunctionMode;
+  if Acer^.State.ForcedCaps <> AcerNoForcedCaps then
+    Acer^.State.Capability := LongWord(Acer^.State.ForcedCaps);
+  if HasWmid3 and HasCap(Acer, AcerCapSetFunctionMode) then
+  begin
+    if not SetFunctionMode($10, $10, 'RF Button') then
+      DebugWriteLine('[acer-wmi] Cannot enable RF Button Driver');
+    if not SetFunctionMode($01, $01, 'Launch Manager') then
+    begin
+      DebugWriteLine('[acer-wmi] Cannot enable Launch Manager mode');
+      Exit;
+    end;
+  end;
   Result := True;
 end;
 
-procedure RemoveAcer(Block: PWmiBlock; Context: Pointer);
+procedure StopAcer(Acer: PAcerWmi);
 var
-  Acer: PAcerWmi;
   Index: Integer;
 begin
-  Acer := PAcerWmi(Context);
-  if Acer = nil then
-    Exit;
   Acer^.Stopping := True;
+  UnregisterPowerHandlersWith(Acer);
   if Acer^.Polling then
   begin
     SignalEvent(Acer^.PollWake);
@@ -556,13 +501,92 @@ begin
   for Index := 0 to RadioCount - 1 do
     if Acer^.Radios[Index].Switch <> nil then
       UnregisterRadioSwitch(Acer^.Radios[Index].Switch);
+  if Acer^.MailLight <> nil then
+  begin
+    { acer_led_exit. }
+    SetValue(Acer, AcerCapMailLed, 0);
+    UnregisterLight(Acer^.MailLight);
+  end;
+end;
+
+function ProbeAcer(Block: PWmiBlock; out Context: Pointer): Boolean;
+var
+  Acer: PAcerWmi;
+  Tablet: Boolean;
+begin
+  Context := nil;
+  Result := False;
+  if Instance <> nil then
+    Exit;
+  if not CallLockReady then
+  begin
+    InitializeMutex(CallLock);
+    CallLockReady := True;
+  end;
+  Acer := AllocateZeroedKernelMemory(SizeOf(TAcerWmi));
+  if Acer = nil then
+    Exit;
+  DebugWriteLine('[acer-wmi] Acer Laptop ACPI-WMI Extras');
+  Acer^.Node := Block^.Node;
+  if not DetectInterface(Acer) then
+  begin
+    FreeKernelMemory(Acer);
+    Exit;
+  end;
+  InitializePlatformKeys(Acer^.Keys, 'Acer WMI hotkeys');
+  if WmiHasGuid(EventGuid) then
+  begin
+    Acer^.Events := WmiInstallNotifyHandler(EventGuid, @NoteAcerEvent, Acer);
+    if not Acer^.Events then
+    begin
+      FreeKernelMemory(Acer);
+      Exit;
+    end;
+    if HasCap(Acer, AcerCapKeyboardDock) and ReadKeyboardDockState(Tablet) then
+      ReportPlatformSwitch(Acer^.Keys, InputSwitchTabletMode, Ord(Tablet));
+  end;
+  if HasCap(Acer, AcerCapMailLed) then
+    Acer^.MailLight := RegisterLight(Acer^.Node, 'acer-wmi::mail', 1, 0, nil, @SetMailLight, Acer);
+  InitializeRadios(Acer);
+  RegisterPowerHandler('acer-wmi', PowerStageDevices, @SuspendAcer, @ResumeAcer, Acer);
+  if Acer^.Node <> nil then
+  begin
+    SetNodeIntegerProperty(Acer^.Node, 'acer.capability', Acer^.State.Capability);
+    SetNodeIntegerProperty(Acer^.Node, 'acer.interface', Ord(Acer^.State.Kind));
+  end;
+  DebugBeginMessage;
+  DebugWriteTag('acer-wmi');
+  DebugWrite('interface ');
+  DebugWriteDecimal(Ord(Acer^.State.Kind));
+  DebugWrite(', capabilities 0x');
+  DebugWriteHex(Acer^.State.Capability, 1);
+  if Acer^.State.QuirkName <> nil then
+  begin
+    DebugWrite(', quirks of ');
+    DebugWrite(Acer^.State.QuirkName);
+  end;
+  DebugWriteLine('');
+  DebugEndMessage;
+  Instance := Acer;
+  Context := Acer;
+  Result := True;
+end;
+
+procedure RemoveAcer(Block: PWmiBlock; Context: Pointer);
+var
+  Acer: PAcerWmi;
+begin
+  Acer := PAcerWmi(Context);
+  if Acer = nil then
+    Exit;
+  StopAcer(Acer);
   if Instance = Acer then
     Instance := nil;
   FreeKernelMemory(Acer);
 end;
 
 const
-  AcerGuids: array[0..2] of PChar = (WmidGuid1, WmidGuid3, nil);
+  AcerGuids: array[0..3] of PChar = (AcerWmidGuid1, AcerWmidGuid3, AcerAmw0Guid1, nil);
   AcerDriver: TWmiDriver = (Name: 'acer-wmi'; Guids: @AcerGuids[0]; Probe: @ProbeAcer; Remove: @RemoveAcer;
     Notify: nil; NoSingleton: False);
 

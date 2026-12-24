@@ -20,18 +20,23 @@
   The thermal zone of an INT340x device (INT3403 sensors, the processor's
   thermal device), as Linux 7.3.7's int340x_thermal_zone.c makes it:
   named by the node's own name (acpi_device_bid: SEN1, TCPU), read from
-  _TMP in tenths of a kelvin (or the caller's reader), with _CRT, _HOT,
-  _PSV and _AC0.._AC9 (up to the first missing one) as trip points, each
-  in 2180..4480 dK or invalid (thermal_lib.c), and GTSH as their
-  hysteresis. Linux binds no cooling device to these zones, polls none
-  (they are read on the device's Notify) and only logs a critical
-  temperature (int340x_thermal_critical): the thermal daemon in user
-  space acts on them. Here they are ShowOnly zones of Power.ThermalZones:
-  read every 5 s and on Notify 90h, shown with their trip points, acted
-  on by nothing. Left out: the PATC auxiliary trip points (written with
-  PATx by the daemon; Power.ThermalZones has one passive trip) and LPAT
-  conversion (no LPAT on these machines' INT340x devices); _HOT and GTSH
-  are kept as the node's properties.
+  _TMP in tenths of a kelvin (deci_kelvin_to_millicelsius: t * 100 -
+  273150), or through the device's LPAT table (Firmware.AcpiLpat: the
+  table's value times 10, a negative one an error), or by the caller's
+  reader. Its trip points, in Linux's order: PATC auxiliary ones first
+  (passive, THERMAL_TEMP_INVALID until written; a write runs PATx with
+  millicelsius_to_deci_kelvin), then _CRT, _HOT, _PSV and _AC0.._AC9 (up
+  to the first missing one): each one there when its object gives an
+  integer, its temperature invalid outside 2180..4480 dK
+  (thermal_lib.c's acpi_trip_temp); GTSH times 100 the hysteresis of
+  every one. Notify 81h reads them again as int340x_update_one_trip
+  does (an auxiliary trip point, being passive, takes _PSV's value).
+  Linux binds no cooling device to these zones, polls none (they are
+  read on the device's Notify) and only logs a critical temperature
+  (int340x_thermal_critical): the thermal daemon in user space acts on
+  them. Here they are ShowOnly zones of Power.ThermalZones: read every
+  5 s and on Notify 90h, shown with their trip points, acted on by
+  nothing.
 }
 unit Drivers.Int340xZones;
 
@@ -40,6 +45,7 @@ unit Drivers.Int340xZones;
 interface
 
 uses
+  Firmware.AcpiLpat,
   Power.ThermalZones;
 
 type
@@ -54,6 +60,8 @@ type
     Context: Pointer;
     Name: array[0..7] of Char;
     Registered: Boolean;
+    HasLpat: Boolean;
+    Lpat: TAcpiLpatTable;
   end;
 
 { The zone of AmlNode (a PAmlNode) for DeviceNode (a PDeviceNode); nil
@@ -64,8 +72,12 @@ procedure RemoveInt340xZone(Zone: PInt340xZone);
 procedure UpdateInt340xZone(Zone: PInt340xZone);
 { Notify 81h or 91h: the trip points read again, then the zone. }
 procedure UpdateInt340xTrips(Zone: PInt340xZone);
-{ Linux's deci_kelvin_to_millicelsius. }
+{ Linux's deci_kelvin_to_millicelsius and millicelsius_to_deci_kelvin. }
 function Int340xMilliCelsius(DeciKelvin: QWord): LongInt;
+function Int340xDeciKelvin(MilliCelsius: LongInt): LongInt;
+{ Linux's THERMAL_TEMP_INVALID. }
+const
+  Int340xInvalidTemperature = -274000;
 
 implementation
 
@@ -89,10 +101,23 @@ const
 
 function Int340xMilliCelsius(DeciKelvin: QWord): LongInt;
 begin
-  Result := (LongInt(DeciKelvin) - 2732) * 100;
+  Result := LongInt(Int64(DeciKelvin) * 100 - 273150);
 end;
 
-{ acpi_trip_temp: NoTripPoint when missing or out of range. }
+function Int340xDeciKelvin(MilliCelsius: LongInt): LongInt;
+var
+  MilliKelvin: Int64;
+begin
+  { DIV_ROUND_CLOSEST by 100. }
+  MilliKelvin := Int64(MilliCelsius) + 273150;
+  if MilliKelvin >= 0 then
+    Result := LongInt((MilliKelvin + 50) div 100)
+  else
+    Result := LongInt((MilliKelvin - 50) div 100);
+end;
+
+{ thermal_acpi_*_trip_temp: Present when the object gives an integer;
+  then the temperature, or THERMAL_TEMP_INVALID outside the range. }
 function TripMilliCelsius(Node: PAmlNode; Name: PChar; out Present: Boolean): LongInt;
 var
   Value: TAmlValue;
@@ -102,9 +127,15 @@ begin
   Present := EvaluatePath(Node, Name, nil, 0, Value);
   if not Present then
     Exit;
-  if ValueToInteger(Value, True, Number) and TripDeciKelvinIsValid(Number) then
-    Result := Int340xMilliCelsius(Number);
+  { A predefined name: ACPICA's repair makes an integer of a buffer. }
+  Present := ValueToInteger(Value, True, Number);
   ReleaseValue(Value);
+  if not Present then
+    Exit;
+  if TripDeciKelvinIsValid(Number) then
+    Result := Int340xMilliCelsius(Number)
+  else
+    Result := Int340xInvalidTemperature;
 end;
 
 { Interpreter's lock held. }
@@ -115,10 +146,14 @@ var
   Level: Integer;
   Name: array[0..4] of Char;
   Temperature: LongInt;
+  Passive: LongInt;
+  PassivePresent: Boolean;
 begin
   Node := PAmlNode(PInt340xZone(Zone^.Context)^.AmlNode);
   Zone^.CriticalMilliCelsius := TripMilliCelsius(Node, '_CRT', Present);
-  Zone^.PassiveMilliCelsius := TripMilliCelsius(Node, '_PSV', Present);
+  Zone^.HotMilliCelsius := TripMilliCelsius(Node, '_HOT', Zone^.HasHot);
+  Passive := TripMilliCelsius(Node, '_PSV', PassivePresent);
+  Zone^.PassiveMilliCelsius := Passive;
   Zone^.ActiveCount := 0;
   Name := '_AC0';
   for Level := 0 to MaximumActiveTrips - 1 do
@@ -132,11 +167,77 @@ begin
   end;
 end;
 
+{ Notify 81h (int340x_update_one_trip): every trip point by its type,
+  an auxiliary one as a passive one; one that is gone becomes invalid. }
+procedure UpdateTrips(Zone: PThermalZone);
+var
+  Node: PAmlNode;
+  Present: Boolean;
+  Level: Integer;
+  Name: array[0..4] of Char;
+  Temperature: LongInt;
+  Count: Integer;
+begin
+  Node := PAmlNode(PInt340xZone(Zone^.Context)^.AmlNode);
+  Temperature := TripMilliCelsius(Node, '_PSV', Present);
+  if not Present then
+    Temperature := Int340xInvalidTemperature;
+  for Level := 0 to Zone^.AuxiliaryCount - 1 do
+    Zone^.AuxiliaryMilliCelsius[Level] := Temperature;
+  if Zone^.PassiveMilliCelsius <> NoTripPoint then
+    Zone^.PassiveMilliCelsius := Temperature;
+  if Zone^.CriticalMilliCelsius <> NoTripPoint then
+  begin
+    Zone^.CriticalMilliCelsius := TripMilliCelsius(Node, '_CRT', Present);
+    if not Present then
+      Zone^.CriticalMilliCelsius := Int340xInvalidTemperature;
+  end;
+  if Zone^.HasHot then
+  begin
+    Zone^.HotMilliCelsius := TripMilliCelsius(Node, '_HOT', Present);
+    if not Present then
+      Zone^.HotMilliCelsius := Int340xInvalidTemperature;
+  end;
+  Count := Zone^.ActiveCount;
+  Name := '_AC0';
+  for Level := 0 to Count - 1 do
+  begin
+    Name[3] := Char(Ord('0') + Level);
+    Zone^.ActiveMilliCelsius[Level] := TripMilliCelsius(Node, @Name[0], Present);
+    if not Present then
+      Zone^.ActiveMilliCelsius[Level] := Int340xInvalidTemperature;
+  end;
+end;
+
 procedure RereadTrips(Zone: PThermalZone);
 begin
   LockAmlInterpreter;
-  ReadTrips(Zone);
+  UpdateTrips(Zone);
   UnlockAmlInterpreter;
+end;
+
+{ int340x_thermal_set_trip_temp: PATx with the temperature in tenths of
+  a kelvin. }
+function WriteAuxiliaryTrip(Zone: PThermalZone; Index: Integer; MilliCelsius: LongInt): LongInt;
+var
+  Name: array[0..4] of Char;
+  Argument, Ignored: TAmlValue;
+  Done: Boolean;
+begin
+  if (Index < 0) or (Index > 9) then
+    Exit(ErrorInvalidArgument);
+  Name := 'PAT0';
+  Name[3] := Char(Ord('0') + Index);
+  Argument := MakeInteger(QWord(Int64(Int340xDeciKelvin(MilliCelsius))));
+  LockAmlInterpreter;
+  Done := EvaluatePath(PAmlNode(PInt340xZone(Zone^.Context)^.AmlNode), @Name[0], @Argument, 1, Ignored);
+  if Done then
+    ReleaseValue(Ignored);
+  UnlockAmlInterpreter;
+  if Done then
+    Result := 0
+  else
+    Result := ErrorIo;
 end;
 
 function ReadZone(Zone: PThermalZone; out MilliCelsius: LongInt): Boolean;
@@ -144,6 +245,7 @@ var
   Own: PInt340xZone;
   Value: TAmlValue;
   Number: QWord;
+  Converted: LongInt;
 begin
   Own := PInt340xZone(Zone^.Context);
   if Assigned(Own^.Reader) then
@@ -157,25 +259,67 @@ begin
     ReleaseValue(Value);
   end;
   UnlockAmlInterpreter;
-  if Result then
-    MilliCelsius := Int340xMilliCelsius(Number);
+  if not Result then
+    Exit;
+  if Own^.HasLpat then
+  begin
+    { acpi_lpat_raw_to_temp of (int)tmp; a negative value is an error. }
+    Result := AcpiLpatRawToTemperature(Own^.Lpat, LongInt(Number), Converted) and (Converted >= 0);
+    if Result then
+      MilliCelsius := Converted * 10;
+    Exit;
+  end;
+  MilliCelsius := Int340xMilliCelsius(Number);
 end;
 
-procedure KeepExtraTrips(Own: PInt340xZone);
-var
-  Present: Boolean;
-  Hot: LongInt;
-  Hysteresis: QWord;
+procedure KeepExtraTrips(Own: PInt340xZone; constref Zone: TThermalZone);
 begin
   if Own^.DeviceNode = nil then
     Exit;
-  LockAmlInterpreter;
-  Hot := TripMilliCelsius(PAmlNode(Own^.AmlNode), '_HOT', Present);
-  Hysteresis := EvaluateInteger(PAmlNode(Own^.AmlNode), 'GTSH', 0) * 100;
-  UnlockAmlInterpreter;
-  if Present and (Hot <> NoTripPoint) then
-    SetNodeIntegerProperty(PDeviceNode(Own^.DeviceNode), 'thermal.hot-millicelsius', Hot);
-  SetNodeIntegerProperty(PDeviceNode(Own^.DeviceNode), 'thermal.hysteresis-millicelsius', Int64(Hysteresis));
+  if Zone.HasHot then
+    SetNodeIntegerProperty(PDeviceNode(Own^.DeviceNode), 'thermal.hot-millicelsius', Zone.HotMilliCelsius);
+  SetNodeIntegerProperty(PDeviceNode(Own^.DeviceNode), 'thermal.hysteresis-millicelsius',
+    Zone.HysteresisMilliCelsius);
+  SetNodeIntegerProperty(PDeviceNode(Own^.DeviceNode), 'thermal.auxiliary-trips', Zone.AuxiliaryCount);
+  SetNodeIntegerProperty(PDeviceNode(Own^.DeviceNode), 'thermal.lpat', Ord(Own^.HasLpat));
+end;
+
+{ Interpreter's lock held. }
+procedure ReadZoneSetup(Own: PInt340xZone; var Zone: TThermalZone);
+var
+  Node: PAmlNode;
+  Value: TAmlValue;
+  Count: QWord;
+  Index: Integer;
+begin
+  Node := PAmlNode(Own^.AmlNode);
+  Count := 0;
+  if EvaluatePath(Node, 'PATC', nil, 0, Value) then
+  begin
+    if not ValueToInteger(Value, False, Count) then
+      Count := 0;
+    ReleaseValue(Value);
+  end;
+  if Count > MaximumAuxiliaryTrips then
+    Count := MaximumAuxiliaryTrips;
+  Zone.AuxiliaryCount := Integer(Count);
+  for Index := 0 to Zone.AuxiliaryCount - 1 do
+    Zone.AuxiliaryMilliCelsius[Index] := Int340xInvalidTemperature;
+  Zone.WriteAuxiliary := @WriteAuxiliaryTrip;
+  ReadTrips(@Zone);
+  Zone.HasHysteresis := True;
+  Zone.HysteresisMilliCelsius := 0;
+  if EvaluatePath(Node, 'GTSH', nil, 0, Value) then
+  begin
+    if ValueToInteger(Value, False, Count) then
+      Zone.HysteresisMilliCelsius := LongInt(Count * 100);
+    ReleaseValue(Value);
+  end;
+  if EvaluatePath(Node, 'LPAT', nil, 0, Value) then
+  begin
+    Own^.HasLpat := ParseAcpiLpat(Value, Own^.Lpat);
+    ReleaseValue(Value);
+  end;
 end;
 
 function AddInt340xZone(AmlNode, DeviceNode: Pointer; Reader: TInt340xReader; Context: Pointer): PInt340xZone;
@@ -206,7 +350,7 @@ begin
   Zone.Context := Own;
   { The record handed over: its trip points filled in with Own as context. }
   LockAmlInterpreter;
-  ReadTrips(@Zone);
+  ReadZoneSetup(Own, Zone);
   UnlockAmlInterpreter;
   if not RegisterThermalZone(Zone) then
   begin
@@ -217,7 +361,7 @@ begin
     Exit;
   end;
   Own^.Registered := True;
-  KeepExtraTrips(Own);
+  KeepExtraTrips(Own, Zone);
   Result := Own;
 end;
 
@@ -242,10 +386,7 @@ end;
 procedure UpdateInt340xTrips(Zone: PInt340xZone);
 begin
   if (Zone <> nil) and Zone^.Registered then
-  begin
-    KeepExtraTrips(Zone);
     NotifyThermalZone(Zone, TripsChanged);
-  end;
 end;
 
 end.

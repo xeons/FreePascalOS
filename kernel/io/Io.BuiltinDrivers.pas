@@ -72,6 +72,7 @@ uses
   Drivers.AsusWmi,
   Drivers.WmiBinaryMof,
   Drivers.AcerWireless,
+  Drivers.TpmCrbAcpi,
   Drivers.IntelVirtualButtons,
   Drivers.SocButtons,
   Drivers.AcpiFan,
@@ -153,6 +154,7 @@ begin
   RegisterAsusWmiDriver;
   RegisterWmiBinaryMofDriver;
   RegisterAcerWirelessDriver;
+  RegisterTpmCrbDriver;
   RegisterIntelVirtualButtonsDriver;
   RegisterSocButtonsDriver;
   RegisterAcpiFanDriver;

@@ -223,6 +223,7 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - Events ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Platform keys ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Asus notebooks ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - ACPI video brightness keys ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Device notify handlers ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - The Acer wireless button ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
   - Intel virtual buttons ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
@@ -236,6 +237,17 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - Control Panel ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
 - [Logs on a real machine](architecture/laptop-platform.md#logs-on-a-real-machine)
 - [Tests](architecture/laptop-platform.md#tests)
+
+### [Security devices](architecture/security-devices.md)
+
+the TPM 2.0 (command response buffer, commands, /dev/tpm0, random numbers), what is left out
+
+- [The TPM](architecture/security-devices.md#the-tpm)
+  - Finding it ([in The TPM](architecture/security-devices.md#the-tpm))
+  - The command response buffer ([in The TPM](architecture/security-devices.md#the-tpm))
+  - Commands ([in The TPM](architecture/security-devices.md#the-tpm))
+  - The chip ([in The TPM](architecture/security-devices.md#the-tpm))
+- [Tests](architecture/security-devices.md#tests)
 
 ### [Device interrupts and ACPI](architecture/interrupts-acpi.md)
 

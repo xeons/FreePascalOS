@@ -347,8 +347,14 @@ stopping disables it. `WmiEvaluateMethod` calls `WMxx(instance, method
 id, input)` with a buffer, or a string for a string block;
 `WmiQueryBlock` and `WmiSetBlock` call `WQxx` and `WSxx`; the GUID calls
 (`WmiFindBlock`, `WmiHasGuid`, `WmiInstallNotifyHandler`, Linux's legacy
-`wmi_*` by GUID) see only blocks that are not duplicated. Results are
-copied out (`TWmiData`: an integer or up to 256 bytes).
+`wmi_*` by GUID) see only blocks that are not duplicated;
+`WmiQueryBlockByGuid` and `WmiSetBlockByGuid` enable the block around the
+call as `wmi_query_block` and `wmi_set_block` do ("Failed to enable
+device"). A method of a block is any object of that name in the device
+(`acpi_has_method`). Results are copied out (`TWmiData`: an integer or up
+to 256 bytes; `WmiUnmarshalledLength` gives the length
+`wmi_unmarshal_acpi_object` would: 4 for an integer, a string's UTF-16
+form). `wmi-bmof` takes any object its block gives.
 
 **Events.** A Notify of a `PNP0C14` device is only noted (AML is
 running) and the `wmi` thread woken; there, as
@@ -366,7 +372,7 @@ and released. Linux keys become key codes: the set 1 codes the system has
 `KEY_RFKILL` (airplane mode) its own, any other `KeyCodeLinuxInput` (400h)
 plus the Linux code (`KeyCodeTouchpadToggle`, `KeyCodeKeyboardLightUp`,
 `KeyCodeMicrophoneMute`, `KeyCodeDisplaySwitch`, ...); `SW_TABLET_MODE` is
-the switch `InputSwitchTabletMode`. Each driver has an input source, and
+the switch `InputSwitchTabletMode`, `SW_DOCK` `InputSwitchDock`. Each driver has an input source, and
 each press is logged: `[input] asus-nb-wmi key 0x88 KEY_RFKILL`.
 
 **Asus notebooks** (`Drivers.AsusWmi`, `Drivers.AsusWmiKeys`; Linux's
@@ -382,11 +388,31 @@ switches `asus-wlan`, `asus-bluetooth` (and WiMAX, WWAN, GPS, UWB) for the
 radios DSTS shows, WLAN set through `WLAN_LED` when the user bit is set
 (unless an ATK4001/ATK4002 device has them); `DEVS BACKLIGHT 2`; the Fn
 lock on when present and not disabled by the BIOS (toggled by 4Eh); the
-battery's `charge_control_end_threshold` (`RSOC`, 100 at start) on every
-battery. Events: `_WED`'s integer masked to FFFFh, the key filter, then
-`asus_nb_wmi_keymap` (81 entries). The E210MA's `ATKD` answers DSTS for
-WLAN and Bluetooth (`30001h`), the CPU fan, `RSOC` and the Fn lock; it has
-no keyboard light, throttle policy or fan boost.
+battery's `charge_control_end_threshold` (`RSOC`, 100 at start: "Failed to
+reset battery charge threshold", "Error in battery charge threshold
+reset") on the first battery only, named `BAT0`, `BAT1`, `BATC` or `BATT`
+(`asus_wmi_battery_add`; a power supply extension's `Accepts` filter).
+Resume sends the keyboard light's level and the Fn lock again
+(`asus_hotk_resume`). Events: `_WED`'s integer masked to FFFFh, the key
+filter (`asus_nb_wmi_key_filter`: the brightness keys 2Eh/2Fh are dropped
+while ACPI video reports them, the volume keys 30h-32h once the PS/2
+keyboard sent E0 20, E0 2E or E0 30 itself, which the i8042 filter notes
+as `atkbd_reports_vol_keys`), then `asus_nb_wmi_keymap` (81 entries). The
+E210MA's `ATKD` answers DSTS for WLAN and Bluetooth (`30001h`), the CPU
+fan, `RSOC` and the Fn lock (its DSDT knows only the ids 00010011h,
+00010013h, 00110013h, 00120057h, 00100023h, 00010003h and 00050011h); it
+has no keyboard light, throttle policy or fan boost, and is in no
+`asus_quirks` entry.
+
+**ACPI video brightness keys** (`Io.AcpiVideoKeys`, acpi_video.c's
+`acpi_video_device_notify`). The outputs with `_BCL` and `_BCM`
+(`Firmware.AcpiLaptopDevices`) get a device notify handler when the
+platform thread starts; Notify 85h-89h is `KEY_BRIGHTNESS_CYCLE`,
+`KEY_BRIGHTNESSUP`, `KEY_BRIGHTNESSDOWN`, `KEY_BRIGHTNESS_ZERO`,
+`KEY_DISPLAY_OFF`, pressed and released, from the input source
+"Video Bus". `AcpiVideoHandlesBrightnessKeys` is
+`acpi_video_handles_brightness_key_presses`. On the E210MA, `_Q0E`/`_Q0F`
+notify `GFX0.DD1F` with 86h/87h, so its brightness keys come this way.
 
 **Device notify handlers** (`Io.AcpiDeviceNotify`, Linux's
 `acpi_dev_install_notify_handler`). A driver installs a routine for its
@@ -405,17 +431,25 @@ chassis 31, 32, `Firmware.SystemIdentity`) or a listed model, never on a
 dual-accelerometer one. Notify codes: even pressed, odd released, through
 the button map (C0h power, C2h/C3h the Windows key, C4h/C6h volume,
 C8h/C9h rotate lock) and the switch map (CCh tablet, CDh laptop; the dock
-codes ignored). Not done: the wake-up mode around suspend and `VGBS` after
-resume.
+codes ignored); `VGBS` bit 80h is `SW_DOCK`. Between suspend and resume it
+is in wake-up mode: an event asks the idle loop to wake
+(`pm_wakeup_hard_event`; the embedded controller's GPE that carries these
+Notifies stays enabled in suspend to idle) and a key is not reported;
+resume reads `VGBS` again.
 
 **The tablet mode switch** (`Drivers.SocButtons`, soc_button_array.c's
 `soc_button_INT33D3` with gpio-keys): `INT33D3` and `ID9001` are one
-switch, `tablet_mode`, from GPIO 0 (active high, 50 ms debounce). Its
-interrupt only queues a deferred call; the `soc-buttons` thread waits out
-the debounce, reads the line and reports `InputSwitchTabletMode` when it
-changed (and once at start). It needs the GPIO controller's driver: on the
-Acer that is `INT3452` (Apollo Lake), which has none yet, so it logs "the
-tablet_mode GPIO could not be connected" there.
+switch, `tablet_mode`, from ACPI GPIO 0 (the first `GpioInt` or `GpioIo`
+resource: `gpiod_get_index` counts both; `ConnectGpioResourceEdges`),
+active high on the raw level, its interrupt on both edges (gpio-keys'
+`IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING`), 50 ms debounce asked of the
+controller and waited out. Its interrupt only queues a deferred call; the
+`soc-buttons` thread waits out the debounce, reads the line and reports
+`InputSwitchTabletMode` when it changed (and once at start). On the
+`dmi_use_low_level_irq` models (Acer SW5-012, SW5-017, One S1003, Lenovo
+60073 version 1051) it is not driven ("Only EV_KEY allowed for IRQ
+buttons", as gpio-keys refuses there). The Apollo Lake (`INT3452`) and
+Gemini Lake (`INT3453`) pads are `Drivers.IntelGpio`'s.
 
 **ACPI fans** (`Drivers.AcpiFan`, `Firmware.AcpiFanStates`; Linux's
 fan_core.c, fan_attr.c, fan_hwmon.c): `PNP0C0B` and Intel's `INT3404`,
@@ -430,37 +464,74 @@ states that give power), Notify 80h re-reading `_FST`, the Microsoft fan
 extensions' trip points when its `_DSM` has functions 1 and 2, and the
 properties `fan.speed-rpm`, `fan.stateN` (Linux's
 `control:trip:speed:noise:power`). Its cooling device is `Fan` (or the
-node's name), unless a zone's `_ALx` registered it already.
+node's name), unless a zone's `_ALx` registered it already; stopping the
+driver unregisters it (`UnregisterCoolingDevice`). A fan that is not ACPI
+4.0 has its power state brought up to date at start and resume
+(`acpi_device_update_power`: with `_PR0` all on, `_PS0`); resume starts
+the trip notifications again; a Notify handler that cannot be installed
+fails the probe.
 
 **Intel DPTF** (Linux's int340x_thermal). `Drivers.Int340xZones`: an
-INT340x device's zone, named by its node (SEN1, TCPU), from `_TMP` (or the
-caller's reader), with `_CRT`, `_PSV` and `_AC0`.. as trip points (2180 to
-4480 dK, else invalid) and `_HOT`, `GTSH` as properties; a show-only zone
-read every 5 s and on Notify 90h (81h/91h: trip points again).
+INT340x device's zone, named by its node (SEN1, TCPU), from `_TMP` in dK
+(t * 100 - 273150 m°C), through `LPAT` (`Firmware.AcpiLpat`) when the
+device has one, or the caller's reader. Trip points in Linux's order:
+`PATC` auxiliary ones (passive, invalid until written through
+`trip_point_N_temp`, which runs `PATx` in dK), `_CRT`, `_HOT`, `_PSV`,
+`_AC0`..: each there when its object gives an integer, its temperature
+-274000 (`THERMAL_TEMP_INVALID`) outside 2180..4480 dK; `GTSH` times 100
+the hysteresis of all. A show-only zone read every 5 s and on Notify 90h
+(81h/91h: trip points again, the auxiliary ones taking `_PSV`'s value as
+`int340x_update_one_trip` does). The E210MA's SSDT1 has `PATC` 2 with
+`PAT0`/`PAT1` on its sensors.
 `Drivers.Int3403` (INT3403 and its INTC ids): a device with `_TMP`, or
 `PTYP` 03h, is a sensor zone; `PTYP` 0Bh (charger) or 0Ch (battery) with
-`PPSS` a cooling device set by `SPPC`. `Drivers.Int3400` (the manager,
-INT3400 and its INTC ids): `IDSP`'s policies, `_TRT`, `_ART`, `GDDV`'s
-size, `ODVP`, `DCFG` as properties (`Firmware.DptfTables`), Notify
+`PPSS` a cooling device set by `SPPC` (unregistered when it stops). A
+sensor whose Notify handler cannot be installed is not driven.
+`Drivers.Int3400` (the manager, INT3400 and its INTC ids): `IDSP`'s
+policies, `_TRT`, `_ART`, `GDDV`'s size, `ODVP`, `DCFG` as properties
+(`Firmware.DptfTables`), `int3400.available-uuids` and
+`int3400.current-uuid` ("INVALID" until user space picks one), Notify
 83h/88h/A0h; no `_OSC` (Linux runs it only when user space picks a
 policy) and no made-up "INT3400 Thermal" zone. `Drivers.ProcessorThermal`
 (proc_thermal, PCI 0:0.1: Gemini Lake 318Ch, Apollo Lake 5A8Ch and the
 other legacy ids): its companion's `PPCC` as `ppcc.N.*` properties
-(Notify 83h re-reads them) and a zone from `_TMP` or, without one, the
-hottest core (TjMax minus `IA32_THERM_STATUS` 22:16 on each processor).
+(Notify 83h and resume re-read them), `tcc_offset_degree_celsius`
+(`IA32_TEMPERATURE_TARGET` bits 24 up; kept over suspend and written back
+unless locked) and a zone from `_TMP` or, without one, the hottest core
+(TjMax minus `IA32_THERM_STATUS`'s readout on each processor; the masks of
+intel_tcc.c by model). Neither 318Ch nor 5A8Ch has IOSF DTS or MMIO
+features in Linux's table (IOSF DTS is Braswell's only).
 
-**Acer notebooks** (`Drivers.AcerWmi`, `Drivers.AcerWmiKeys`; acer-wmi.c's
-WMID interfaces, no DMI quirk). Bound to `WMID_GUID1` (6AF4F258-...) or
-`WMID_GUID3` (61EF69EA-..., WMID v2); with `AMW0_GUID1` it declines (the
-AMW0 interfaces of older machines are not done). Capabilities come from
-SMBIOS type AAh (the communication button's bitmap and key number) or
-`WMID_GUID2`'s block; with `WMID_GUID3` the RF button and Launch Manager
-mode are turned on. Radio switches `acer-wireless`, `acer-bluetooth`,
-`acer-threeg` (WMID methods 1/2/10 and 4/5/11, or v2's Get/Set Device
-Status); hotkeys of `ACERWMID_EVENT_GUID` (an 8-byte buffer: function 1 is
-a key through `acer_wmi_keymap`, the radio keys report the radios'
-states, the touchpad toggle on or off); without the event GUID the radios
-are read every second.
+**Acer notebooks** (`Drivers.AcerWmi` with `Drivers.AcerWmiQuirks`,
+`Drivers.AcerWmiAmw0`, `Drivers.AcerWmiWmid`, `Drivers.AcerWmiKeys`;
+acer-wmi.c's `acer_wmi_init` and all four interfaces). Bound to
+`WMID_GUID1` (6AF4F258-...), `WMID_GUID3` (61EF69EA-...) or `AMW0_GUID1`
+(67C3371D-...). The blacklist (Aspire One AOA110/AOA150) stops it; with
+`AMW0_GUID1` the vendor must be Acer, Gateway or Packard Bell or a quirk
+must match. The quirk tables are Linux's (`acer_quirks`: Aspire
+1360/1520 brightness -1, the mail LED models, the Predator/Nitro gaming
+ones; `non_acer_quirks`: the Amilo, Medion and Lenovo wireless quirks; the
+Switch 10 models' forced `ACER_CAP_KBD_DOCK`). The interface: AMW0 alone,
+AMW0 v2 (with `WMID_GUID1`), WMID, WMID v2 (`WMID_GUID3`). Capabilities
+come from SMBIOS type AAh (the communication button's bitmap and key
+number) or `WMID_GUID2`'s block (queried with the block enabled; without
+20h the brightness has 9 steps), AMW0's register calls (`wmab_execute`:
+EAX 9610h with EBX A235h/0234h, the mail LED by EAX 86h) and the quirks;
+the brightness is taken away again (ACPI video or the GPU drives the
+panel). With `WMID_GUID3` the RF button and Launch Manager mode are
+turned on (the driver does not load without the latter). AMW0 reads the
+embedded controller (mail LED 0Ah bit 7, WLAN by quirk 7Bh/71h/78h or 0Ah
+bit 2, Bluetooth 0Ah bit 4) and writes through EAX 9610h; AMW0 v2 sets
+WLAN and Bluetooth through WMID and then AMW0. The mail LED is the light
+`acer-wmi::mail` (off over suspend and on removal). Radio switches
+`acer-wireless`, `acer-bluetooth`, `acer-threeg`; hotkeys of
+`ACERWMID_EVENT_GUID` (an 8-byte buffer: function 1 is a key through
+`acer_wmi_keymap`, the radio keys report the radios' states, the touchpad
+toggle on or off; 5 the keyboard dock with that capability; 4, 7 and 8
+nothing; others "Unknown function number - f - k"); failing to install
+its handler fails the driver; without the event GUID the radios are read
+every second (quirk 3's WLAN as a hardware block). Left out: the
+Predator/Nitro gaming features, the BST0001 accelerometer, EC raw mode.
 
 ## Calls, settings and pages
 
@@ -562,6 +633,9 @@ lines to look for on the Framework Laptop 16:
   interrupts-acpi.md).
 - `make acpi-power-test`: the lid's `_LID`, the adapter's `_PSR`, the LCD
   output's `_BCL`/`_BCM`/`_BQC` and the controller's `FRMWC004` from a
-  hand-assembled table.
+  hand-assembled table; `LPAT` conversion both ways (interpolation,
+  truncation toward zero, readings outside the table, malformed tables),
+  asus-nb-wmi's key filter (ACPI video brightness, PS/2 volume keys), the
+  Acer keymap entries the event handler uses, and `SW_DOCK`.
 - `scripts/test-input.py`: on QEMU no platform part is found, no
   controller probed, the power button still shuts down.

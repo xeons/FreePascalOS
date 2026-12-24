@@ -2844,6 +2844,9 @@ const
   ErrorNoDevice = 19;
   { Nobody answered at the address (an I2C device's, Linux's ENXIO). }
   ErrorNoSuchAddress = 6;
+  { Too much for one request (a TPM command over 4096 bytes, Linux's
+    E2BIG). }
+  ErrorArgumentListTooLong = 7;
   { A device answered against its protocol (an SMBus block count out of
     range, Linux's EPROTO). }
   ErrorProtocol = 71;
@@ -4460,6 +4463,8 @@ const
   InputSwitchAdapter = 1;
   { Value 1: a convertible folded into a tablet (Linux's SW_TABLET_MODE). }
   InputSwitchTabletMode = 2;
+  { Value 1: docked (Linux's SW_DOCK). }
+  InputSwitchDock = 3;
 
   KeyCodeExtended = $100;
   { A keyboard's media and system keys (USB HID consumer and system

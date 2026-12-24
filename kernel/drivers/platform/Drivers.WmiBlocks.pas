@@ -117,6 +117,20 @@ function WmiEvaluateMethod(Block: PWmiBlock; Instance: Byte; MethodId: LongWord;
   InputLength: LongWord; out Output: TWmiData): Boolean;
 function WmiQueryBlock(Block: PWmiBlock; Instance: Byte; out Output: TWmiData): Boolean;
 function WmiSetBlock(Block: PWmiBlock; Instance: Byte; Input: PByte; InputLength: LongWord): Boolean;
+{ Linux's deprecated calls by GUID (wmi_evaluate_method, wmi_query_block,
+  wmi_set_block): the block with Guid that is not duplicated; the query
+  and the set enable the block around the call (wmi_device_enable:
+  WCxx(1) and WCxx(0) for an expensive data block). False without such
+  a block or when the call failed. }
+function WmiEvaluateMethodByGuid(Guid: PChar; Instance: Byte; MethodId: LongWord; Input: PByte;
+  InputLength: LongWord; out Output: TWmiData): Boolean;
+function WmiQueryBlockByGuid(Guid: PChar; Instance: Byte; out Output: TWmiData): Boolean;
+function WmiSetBlockByGuid(Guid: PChar; Instance: Byte; Input: PByte; InputLength: LongWord): Boolean;
+{ The length of Data as wmi_unmarshal_acpi_object gives it (an integer
+  4 bytes, a string its UTF-16 form with the length word and the
+  terminating zero, a buffer its bytes); a package's is not known here
+  (-1). }
+function WmiUnmarshalledLength(constref Data: TWmiData): Int64;
 { The block with Guid that is not duplicated, nil if none. }
 function WmiFindBlock(Guid: PChar): PWmiBlock;
 function WmiHasGuid(Guid: PChar): Boolean;
@@ -404,6 +418,64 @@ begin
       Exit(Blocks[Index]);
 end;
 
+function WmiEvaluateMethodByGuid(Guid: PChar; Instance: Byte; MethodId: LongWord; Input: PByte;
+  InputLength: LongWord; out Output: TWmiData): Boolean;
+begin
+  Result := WmiEvaluateMethod(WmiFindBlock(Guid), Instance, MethodId, Input, InputLength, Output);
+end;
+
+procedure WarnEnable(Block: PWmiBlock; Enable: Boolean);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('wmi');
+  DebugWrite(@Block^.GuidText[0]);
+  if Enable then
+    DebugWriteLine(': Failed to enable device')
+  else
+    DebugWriteLine(': Failed to disable device');
+  DebugEndMessage;
+end;
+
+function WmiQueryBlockByGuid(Guid: PChar; Instance: Byte; out Output: TWmiData): Boolean;
+var
+  Block: PWmiBlock;
+begin
+  ZeroMemory(@Output, SizeOf(Output));
+  Block := WmiFindBlock(Guid);
+  if Block = nil then
+    Exit(False);
+  if not EnableWmiBlock(Block, True) then
+    WarnEnable(Block, True);
+  Result := WmiQueryBlock(Block, Instance, Output);
+  if not EnableWmiBlock(Block, False) then
+    WarnEnable(Block, False);
+end;
+
+function WmiSetBlockByGuid(Guid: PChar; Instance: Byte; Input: PByte; InputLength: LongWord): Boolean;
+var
+  Block: PWmiBlock;
+begin
+  Block := WmiFindBlock(Guid);
+  if Block = nil then
+    Exit(False);
+  if not EnableWmiBlock(Block, True) then
+    WarnEnable(Block, True);
+  Result := WmiSetBlock(Block, Instance, Input, InputLength);
+  if not EnableWmiBlock(Block, False) then
+    WarnEnable(Block, False);
+end;
+
+function WmiUnmarshalledLength(constref Data: TWmiData): Int64;
+begin
+  case Data.Kind of
+    WmiDataInteger: Result := 4;
+    WmiDataString: Result := 2 + (Int64(Data.Length) + 1) * 2;
+    WmiDataBuffer: Result := Data.Length;
+  else
+    Result := -1;
+  end;
+end;
+
 function WmiHasGuid(Guid: PChar): Boolean;
 begin
   Result := WmiFindBlock(Guid) <> nil;
@@ -436,7 +508,7 @@ begin
   end;
   ReleaseMutex(NotifyLock);
   if Result and not EnableWmiBlock(Block, True) then
-    DebugWriteLine('[wmi] failed to enable the block of an installed handler');
+    WarnEnable(Block, True);
 end;
 
 procedure WmiRemoveNotifyHandler(Guid: PChar);
@@ -453,7 +525,8 @@ begin
     Block^.Handler := nil;
     Block^.HandlerContext := nil;
     ReleaseMutex(NotifyLock);
-    EnableWmiBlock(Block, False);
+    if not EnableWmiBlock(Block, False) then
+      WarnEnable(Block, False);
     Exit;
   end;
   ReleaseMutex(NotifyLock);

@@ -67,6 +67,10 @@ procedure StopPs2Keyboard;
 function RestartPs2Keyboard: Boolean;
 { The input class hold's routine: every key held released. }
 procedure ReleasePs2Keys(Context: Pointer);
+{ The keyboard sent a volume key itself (E0 20, E0 2E or E0 30, pressed
+  or released): asus-nb-wmi's i8042 filter notes it (atkbd_reports_vol_keys)
+  and leaves its own volume events out from then on. }
+function Ps2KeyboardReportsVolumeKeys: Boolean;
 
 implementation
 
@@ -120,6 +124,8 @@ var
   { Its driver stopped (an administrator's action): no command is sent,
     a resume leaves the port off. }
   KeyboardStopped: Boolean;
+  { Written at interrupt level: one byte, read anywhere. }
+  VolumeKeysSeen: Boolean;
 
 procedure SendToKeyboard(Value: Byte);
 begin
@@ -287,6 +293,10 @@ begin
   end;
   Extended := ExtendedPrefix;
   ExtendedPrefix := False;
+  if Extended then
+    case ScanCode and not ScanCodeReleased of
+      $20, $2E, $30: VolumeKeysSeen := True;
+    end;
   { Suspended to idle, a key press wakes the machine. }
   if (ScanCode and ScanCodeReleased) = 0 then
     RequestIdleWake(IdleWakeKeyboard, ScanCode);
@@ -322,6 +332,11 @@ begin
   InitializeInputDevice(KeyboardInput^);
   InitializeKeyboardState(Keyboard, KeyboardInput);
   Result := True;
+end;
+
+function Ps2KeyboardReportsVolumeKeys: Boolean;
+begin
+  Result := VolumeKeysSeen;
 end;
 
 function Ps2KeyboardKeyCount: QWord;

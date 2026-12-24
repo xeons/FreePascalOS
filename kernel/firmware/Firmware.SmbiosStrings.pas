@@ -39,6 +39,8 @@ const
   SmbiosManufacturerField = 4;
   { Type 1's product name (DMI_PRODUCT_NAME). }
   SmbiosProductNameField = 5;
+  { Type 1's version string. }
+  SmbiosProductVersionField = 6;
   { Type 3, the enclosure: its type byte (DMI_CHASSIS_TYPE, the low 7
     bits; 31 convertible, 32 detachable). }
   SmbiosTypeChassis = 3;

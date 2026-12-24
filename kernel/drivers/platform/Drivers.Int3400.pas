@@ -31,7 +31,11 @@
   it would show a temperature no sensor read. What is found is the
   node's properties: int3400.policies (the bitmap), int3400.policy-N
   (the names), int3400.trt, int3400.art, int3400.gddv-bytes,
-  int3400.odvpN, int3400.production-mode.
+  int3400.odvpN, int3400.production-mode, and the uuids group's two
+  files as Linux shows them before user space chooses a policy:
+  int3400.available-uuids (the IDSP ones by name, the UUIDs being each
+  int3400.policy-name's; "UNKNOWN" for none) and
+  int3400.current-uuid ("INVALID").
 }
 unit Drivers.Int3400;
 
@@ -222,9 +226,24 @@ procedure PublishPolicies(Manager: PManager);
 var
   Index: Integer;
   Name: array[0..31] of Char;
+  Text: array[0..63] of Char;
 begin
   if Manager^.DeviceNode = nil then
     Exit;
+  { uuids/available_uuids and uuids/current_uuid as Linux shows them
+    before user space chose one (current_uuid_index -1, os_uuid_mask 0). }
+  Text[0] := #0;
+  for Index := 0 to Int3400UuidCount - 1 do
+    if (Manager^.Policies and (LongWord(1) shl Index)) <> 0 then
+    begin
+      if Text[0] <> #0 then
+        AppendText(@Text[0], SizeOf(Text), ',');
+      AppendText(@Text[0], SizeOf(Text), Int3400UuidNames[Index]);
+    end;
+  if Manager^.Policies = 0 then
+    AppendText(@Text[0], SizeOf(Text), 'UNKNOWN');
+  SetNodeTextProperty(Manager^.DeviceNode, 'int3400.available-uuids', @Text[0]);
+  SetNodeTextProperty(Manager^.DeviceNode, 'int3400.current-uuid', 'INVALID');
   SetNodeIntegerProperty(Manager^.DeviceNode, 'int3400.policies', Manager^.Policies);
   SetNodeIntegerProperty(Manager^.DeviceNode, 'int3400.trt', Manager^.ThermalCount);
   SetNodeIntegerProperty(Manager^.DeviceNode, 'int3400.art', Manager^.ActiveCount);

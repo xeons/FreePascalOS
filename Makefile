@@ -418,6 +418,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/bus \
 	kernel/drivers/iommu \
 	kernel/drivers/platform \
+	kernel/drivers/tpm \
 	kernel/drivers/hwmon \
 	kernel/drivers/graphics \
 	kernel/drivers/graphics/intel \
@@ -448,7 +449,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
+.PHONY: interrupt-handler-check tpm-test intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -1470,6 +1471,19 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
 	$(LAPTOP_PLATFORM_TEST)
 
+# The TPM's commands, answers and command response buffer against a
+# played device (docs/architecture/security-devices.md).
+TPM_TEST := build/tools/TpmTest
+
+$(TPM_TEST): tools/TpmTest/TpmTest.pas kernel/firmware/Firmware.TpmCommands.pas \
+		kernel/drivers/tpm/Drivers.TpmTransport.pas kernel/drivers/tpm/Drivers.TpmCrb.pas
+	@mkdir -p build/tools/tpm-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fukernel/drivers/tpm -FEbuild/tools -FUbuild/tools/tpm-units \
+		tools/TpmTest/TpmTest.pas
+
+tpm-test: $(TPM_TEST)
+	$(TPM_TEST)
+
 HPET_TEST := build/tools/HpetTest
 
 $(HPET_TEST): tools/HpetTest/HpetTest.pas hal/amd64/Hal.HpetTable.pas hal/amd64/Hal.HpetMath.pas \
@@ -1667,9 +1681,13 @@ ACPI_POWER_TEST := build/tools/AcpiPowerTest
 ACPI_POWER_TABLE := build/tools/acpi-power-test.aml
 
 $(ACPI_POWER_TEST): tools/AcpiPowerTest/AcpiPowerTest.pas tools/AcpiPowerTest/AcpiPowerDeviceTests.pas \
-		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas shared/BacklightLevels.pas $(AML_TEST_SOURCES)
+		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas tools/AcpiPowerTest/AcpiPlatformDriverTests.pas \
+		kernel/firmware/Firmware.AcpiLpat.pas kernel/io/Io.SparseKeymaps.pas \
+		kernel/drivers/platform/Drivers.AsusWmiKeys.pas kernel/drivers/platform/Drivers.AcerWmiKeys.pas \
+		shared/BacklightLevels.pas $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/acpi-power-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units \
+		-Fukernel/io -Fukernel/drivers/platform $<
 
 $(ACPI_POWER_TABLE): tools/AcpiPowerTest/make-table.py
 	@mkdir -p build/tools

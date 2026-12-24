@@ -49,10 +49,17 @@
   toggle (C4h, C5h, C7h), the Fn lock (4Eh), fan mode keys (99h, AEh:
   nothing without fan boost or a throttle policy), keystone (B4h),
   else asus_nb_wmi_keymap (Drivers.AsusWmiKeys), pressed and released.
-  Left out (absent on the E210MA, DSTS says unsupported): throttle
-  thermal policy and fan boost, fan curves, the GPU MUX and dGPU,
-  screenpad, TUF RGB, the tablet switch, the PCI hotplug of
-  hotplug_wireless, the i8042 filter, the ROG tunables.
+  The brightness keys (2Eh-2Fh, 20h-2Fh range of the keymap) are left
+  out while the ACPI video outputs report them (Io.AcpiVideoKeys), the
+  volume keys (30h-32h) once the PS/2 keyboard sent them itself (the
+  i8042 filter's atkbd_reports_vol_keys). The charge threshold extends
+  only BAT0, BAT1, BATC or BATT. Resume sends the keyboard light and the
+  Fn lock again (asus_hotk_resume).
+  Left out (absent on the E210MA, whose ATKD answers only for the ids
+  00010011h, 00010013h, 00110013h, 00120057h, 00100023h, 00010003h and
+  00050011h): throttle thermal policy and fan boost, fan curves, the
+  GPU MUX and dGPU, screenpad, TUF RGB, the tablet switch, the PCI
+  hotplug of hotplug_wireless, the ROG tunables.
 }
 unit Drivers.AsusWmi;
 
@@ -68,6 +75,7 @@ implementation
 uses
   Abi.SystemCalls,
   Runtime.Memory,
+  Runtime.Text,
   Kernel.Mutex,
   Memory.KernelHeap,
   Firmware.AmlValues,
@@ -83,6 +91,9 @@ uses
   Io.PowerSupplyProperties,
   Io.PowerSupplies,
   Io.PlatformKeys,
+  Io.AcpiVideoKeys,
+  Io.PowerManagement,
+  Drivers.Ps2Keyboard,
   Drivers.WmiBlocks,
   Drivers.AsusWmiKeys,
   Debug.Output;
@@ -413,6 +424,14 @@ begin
   Asus^.ChargeEndThreshold := LongInt(Value);
 end;
 
+{ asus_wmi_battery_add: the WMI method names no battery, so only the
+  first one's names are taken (BAT0, BAT1, BATC, BATT). }
+function AcceptsBattery(Extension: PPowerSupplyExtension; SupplyName: PChar): Boolean;
+begin
+  Result := (SupplyName <> nil) and (TextIsEqual(SupplyName, 'BAT0') or TextIsEqual(SupplyName, 'BAT1') or
+    TextIsEqual(SupplyName, 'BATC') or TextIsEqual(SupplyName, 'BATT'));
+end;
+
 procedure InitializeBattery(Asus: PAsusWmi);
 var
   Answer: LongWord;
@@ -420,9 +439,14 @@ begin
   if not DeviceIsPresent(Asus, AsusDeviceBatteryChargeLimit) then
     Exit;
   Asus^.ChargeEndThreshold := 100;
-  if (SetDeviceState(Asus, AsusDeviceBatteryChargeLimit, 100, Answer) <> 0) or (Answer <> 1) then
+  if SetDeviceState(Asus, AsusDeviceBatteryChargeLimit, 100, Answer) <> 0 then
   begin
     DebugWriteLine('[asus-wmi] Failed to reset battery charge threshold');
+    Exit;
+  end;
+  if Answer <> 1 then
+  begin
+    DebugWriteLine('[asus-wmi] Error in battery charge threshold reset');
     Exit;
   end;
   Asus^.BatteryLimit := True;
@@ -431,6 +455,7 @@ begin
   Asus^.Extension.Read := @ReadChargeLimit;
   Asus^.Extension.Setter := @SetChargeLimit;
   Asus^.Extension.Context := Asus;
+  Asus^.Extension.Accepts := @AcceptsBattery;
   RegisterPowerSupplyExtension(@Asus^.Extension);
   DebugWriteLine('[asus-wmi] battery charge threshold 100% (charge_control_end_threshold)');
 end;
@@ -446,7 +471,7 @@ end;
 
 procedure HandleEventCode(Asus: PAsusWmi; Code: LongInt);
 begin
-  Code := FilterAsusEventCode(LongWord(Code), False);
+  Code := FilterAsusEventCode(LongWord(Code), AcpiVideoHandlesBrightnessKeys, Ps2KeyboardReportsVolumeKeys);
   if Code < 0 then
     Exit;
   case AsusEventActionOf(LongWord(Code)) of
@@ -489,10 +514,25 @@ end;
 
 { --- The driver ------------------------------------------------------------------------- }
 
+{ asus_hotk_resume (and restore): the keyboard light's level and the Fn
+  lock sent again (the tablet switch is not driven). }
+procedure ResumeAsus(Context: Pointer);
+var
+  Asus: PAsusWmi;
+  Value: LongWord;
+begin
+  Asus := PAsusWmi(Context);
+  if Asus^.KeyboardLight then
+    SetDeviceState(Asus, AsusDeviceKeyboardBacklight, $80 or (LongWord(Asus^.KeyboardLevel) and $7F), Value);
+  if Asus^.FnLockPresent then
+    UpdateFnLock(Asus);
+end;
+
 procedure ReleaseAsus(Asus: PAsusWmi);
 var
   Index: Integer;
 begin
+  UnregisterPowerHandlersWith(Asus);
   if Asus^.BatteryLimit then
     UnregisterPowerSupplyExtension(@Asus^.Extension);
   for Index := 0 to RadioCount - 1 do
@@ -550,6 +590,7 @@ begin
     DebugWriteLine('[asus-wmi] Fn lock on');
   end;
   InitializeBattery(Asus);
+  RegisterPowerHandler('asus-nb-wmi', PowerStageDevices, nil, @ResumeAsus, Asus);
   if Asus^.Node <> nil then
   begin
     SetNodeIntegerProperty(Asus^.Node, 'asus.fn-lock', Ord(Asus^.FnLockPresent));

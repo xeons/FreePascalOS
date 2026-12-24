@@ -97,6 +97,7 @@ uses
   Io.AcpiEvents,
   Io.AcpiSleep,
   Io.Backlight,
+  Io.AcpiVideoKeys,
   Io.InputEvents,
   Drivers.ChromeEcCommands,
   Drivers.FrameworkEc,
@@ -477,6 +478,7 @@ begin
     SayNode('lid', 'lid switch ', Devices.Lid);
   if Devices.AdapterCount > 0 then
     SayNode('ac', 'AC adapter ', Devices.Adapters[0]);
+  StartAcpiVideoKeys(PPointer(@Devices.Backlights[0]), Devices.BacklightCount);
   if HasBacklight then
   begin
     WriteBacklightFound(HasCurrent);

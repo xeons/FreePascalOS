@@ -61,6 +61,10 @@ procedure RegisterPowerHandler(Name: PChar; Stage: Integer; Suspend, Resume: TPo
 { Drops Owner's handlers (a driver's removal: Io.DeviceStopping). How
   many there were. }
 function UnregisterPowerHandlersOf(Owner: LongWord): Integer;
+{ Drops the handlers with Context (a driver letting go of one of its
+  instances before its node's removal). How many there were. Passive
+  level, not from a handler. }
+function UnregisterPowerHandlersWith(Context: Pointer): Integer;
 
 { For Io.DeviceSleep: the handlers in registration order. }
 function PowerHandlerCount: Integer;
@@ -171,6 +175,29 @@ begin
   Kept := 0;
   for Index := 0 to HandlerCount - 1 do
     if Handlers[Index].Owner = Owner then
+      Inc(Result)
+    else
+    begin
+      Handlers[Kept] := Handlers[Index];
+      Inc(Kept);
+    end;
+  HandlerCount := Kept;
+  ReleaseMutex(HandlerLock);
+end;
+
+function UnregisterPowerHandlersWith(Context: Pointer): Integer;
+var
+  Index: Integer;
+  Kept: Integer;
+begin
+  Result := 0;
+  if Context = nil then
+    Exit;
+  EnsureHandlerLock;
+  AcquireMutex(HandlerLock);
+  Kept := 0;
+  for Index := 0 to HandlerCount - 1 do
+    if Handlers[Index].Context = Context then
       Inc(Result)
     else
     begin

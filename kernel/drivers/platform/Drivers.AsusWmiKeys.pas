@@ -181,10 +181,12 @@ type
   TAsusEventAction = (AsusEventIgnore, AsusEventKeyboardUp, AsusEventKeyboardDown, AsusEventKeyboardToggle,
     AsusEventFnLockToggle, AsusEventFanMode, AsusEventKeystone, AsusEventKey);
 
-{ asus_nb_wmi_key_filter with no quirk (key_wlan_event 0) and atkbd
-  not reporting the volume keys: the brightness keys are ignored when
-  the ACPI video driver reports them (VideoHandlesBrightness). }
-function FilterAsusEventCode(Code: LongWord; VideoHandlesBrightness: Boolean): LongInt;
+{ asus_nb_wmi_key_filter with no quirk (key_wlan_event 0): the
+  brightness keys are ignored when the ACPI video driver reports them
+  (VideoHandlesBrightness), the volume keys (30h up, 31h down, 32h mute)
+  when the keyboard sent them itself (KeyboardReportsVolume). -1:
+  ignored. }
+function FilterAsusEventCode(Code: LongWord; VideoHandlesBrightness, KeyboardReportsVolume: Boolean): LongInt;
 function AsusEventActionOf(Code: LongWord): TAsusEventAction;
 { kbd_led_update_all and do_kbd_led_set: a level below 0 sets nothing
   (-1), one above AsusKeyboardMaximumLevel is clamped to it. }
@@ -195,10 +197,16 @@ function AsusSimpleState(Value: LongWord): LongInt;
 
 implementation
 
-function FilterAsusEventCode(Code: LongWord; VideoHandlesBrightness: Boolean): LongInt;
+const
+  AsusWmiVolumeUp = $30;
+  AsusWmiVolumeMute = $32;
+
+function FilterAsusEventCode(Code: LongWord; VideoHandlesBrightness, KeyboardReportsVolume: Boolean): LongInt;
 begin
   Result := LongInt(Code);
   if ((Code = AsusWmiBrightnessDown) or (Code = AsusWmiBrightnessUp)) and VideoHandlesBrightness then
+    Result := -1;
+  if (Code >= AsusWmiVolumeUp) and (Code <= AsusWmiVolumeMute) and KeyboardReportsVolume then
     Result := -1;
 end;
 

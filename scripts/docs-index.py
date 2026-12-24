@@ -32,7 +32,7 @@ SIZE_LIMIT_LINES = 1500
 # Reading order; topic files not listed here follow in alphabetical order.
 ORDER = [
     'toolchain', 'boot', 'kernel-memory', 'scheduling',
-    'clock-power-processors', 'laptop-platform', 'interrupts-acpi', 'io', 'usb4-thunderbolt', 'file-systems', 'disks-partitioning', 'installer',
+    'clock-power-processors', 'laptop-platform', 'security-devices', 'interrupts-acpi', 'io', 'usb4-thunderbolt', 'file-systems', 'disks-partitioning', 'installer',
     'processes', 'process-control', 'services-settings', 'userland',
     'c-library', 'terminals', 'keyboard-layouts', 'display', '../Graphics', 'amd-graphics', 'amd-laptop-graphics',
     'intel-graphics', 'controls',

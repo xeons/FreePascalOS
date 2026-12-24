@@ -20,17 +20,24 @@
   soc_button_array for INT33D3 and ID9001, as Linux 7.3.7's
   drivers/input/misc/soc_button_array.c (soc_button_INT33D3) with the
   gpio-keys button it makes: one switch, "tablet_mode", SW_TABLET_MODE
-  from the device's GPIO 0, active high, not a wake source, 50 ms of
-  debounce. Without a GPIO the device is not this driver's ("no GPIO
-  attached"). The line's interrupt (both edges, as the resource gives)
-  only queues a deferred call that wakes the device's thread; the
-  thread waits out the debounce, reads the line and reports the switch
-  when it changed, and reports it once at start (gpio_keys_open).
+  from the device's ACPI GPIO 0 (the first GpioInt or GpioIo resource:
+  gpiod_get_index counts both), active high on the raw level (the GPIO
+  is taken by number, without the resource's polarity), not a wake
+  source, 50 ms of debounce. Without any GPIO resource the device is
+  not this driver's ("no GPIO attached"). The line's interrupt (both
+  edges, as gpio-keys asks for a GPIO button) only queues a deferred
+  call that wakes the device's thread; the thread waits out the
+  debounce, reads the line and reports the switch when it changed, and
+  reports it once at start (gpio_keys_open). On the models of
+  dmi_use_low_level_irq (Acer SW5-012, SW5-017, One S1003, Lenovo
+  60073 1051) the button becomes an interrupt-only one, which gpio-keys
+  refuses for a switch ("Only EV_KEY allowed for IRQ buttons"): the
+  device is not driven there, as on Linux. dmi_invalid_acpi_index only
+  names a PNP0C40 button's index (1), not this switch's.
+  The GPIO controller of the Apollo Lake (INT3452) and Gemini Lake
+  (INT3453) pads is Drivers.IntelGpio's.
   Left out: PNP0C40, ACPI0011 and the Surface devices (none on these
-  machines), the low-level-interrupt DMI list and the invalid-index
-  list (buttons, not this switch). Linux counts the GPIO index over
-  GpioInt and GpioIo together; here it is the first GpioInt (the
-  switch needs its interrupt).
+  machines).
 }
 unit Drivers.SocButtons;
 
@@ -54,10 +61,19 @@ uses
   Io.AcpiPlatformDrivers,
   Io.GpioControllers,
   Io.PlatformKeys,
+  Firmware.SystemIdentity,
   Debug.Output;
 
 const
   DebounceMilliseconds = 50;
+  { The pin's debounce asked of the controller, in hundredths of a
+    millisecond (gpiod_set_debounce of debounce_interval * 1000 us). }
+  DebounceHundredths = DebounceMilliseconds * 100;
+  TabletModeIndex = 0;
+  LowLevelModelCount = 4;
+  LowLevelVendors: array[0..LowLevelModelCount - 1] of PChar = ('Acer', 'Acer', 'Acer', 'LENOVO');
+  LowLevelProducts: array[0..LowLevelModelCount - 1] of PChar = ('Aspire SW5-012', 'SW5-017', 'One S1003', '60073');
+  LowLevelVersions: array[0..LowLevelModelCount - 1] of PChar = (nil, nil, nil, '1051');
   ThreadPriority = 18;
   ThreadStackSize = 64 * 1024;
 
@@ -89,7 +105,7 @@ procedure ReportTabletState(Buttons: PSocButtons; Always: Boolean);
 var
   State: LongInt;
 begin
-  { active_low false: asserted is tablet mode. }
+  { active_low false on the raw level: high is tablet mode. }
   State := Ord(GpioLineIsAsserted(Buttons^.Line));
   if not Always and (State = Buttons^.State) then
     Exit;
@@ -116,14 +132,36 @@ begin
   SignalEvent(Buttons^.Ended);
 end;
 
+{ dmi_use_low_level_irq. }
+function UsesLowLevelInterrupt: Boolean;
+var
+  Identity: TSystemIdentity;
+  Index: Integer;
+begin
+  Result := False;
+  if not ReadSystemIdentity(Identity) then
+    Exit;
+  for Index := 0 to LowLevelModelCount - 1 do
+    if SystemMatches(Identity, LowLevelVendors[Index], LowLevelProducts[Index], LowLevelVersions[Index], False) then
+      Exit(True);
+end;
+
 function ProbeSocButtons(Device: PPlatformDevice): Boolean;
 var
   Buttons: PSocButtons;
 begin
   Result := False;
-  if GpioInterruptResource(Device, 0) = nil then
+  { gpiod_count. }
+  if Device^.Resources.GpioCount = 0 then
   begin
     DebugWriteLine('[soc-button-array] no GPIO attached, ignoring...');
+    Exit;
+  end;
+  if TabletModeIndex >= Device^.Resources.GpioCount then
+    Exit;
+  if UsesLowLevelInterrupt then
+  begin
+    DebugWriteLine('[gpio-keys] Only EV_KEY allowed for IRQ buttons.');
     Exit;
   end;
   Buttons := AllocateZeroedKernelMemory(SizeOf(TSocButtons));
@@ -135,7 +173,8 @@ begin
   InitializeEvent(Buttons^.Ended, EventKindNotification, False);
   InitializeDeferredCall(Buttons^.Changed, @WakeSocButtons, Buttons);
   InitializePlatformKeys(Buttons^.Keys, 'gpio-keys tablet_mode');
-  if not ConnectGpioInterrupt(Device, 0, @HandleTabletLine, Buttons, Buttons^.Line) then
+  if not ConnectGpioResourceEdges(Device, TabletModeIndex, DebounceHundredths, @HandleTabletLine, Buttons,
+    Buttons^.Line) then
   begin
     DebugWriteLine('[soc-button-array] the tablet_mode GPIO could not be connected');
     FreeKernelMemory(Buttons);

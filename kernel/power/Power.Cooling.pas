@@ -36,6 +36,8 @@ uses
 const
   MaximumCoolingDevices = 16;
   NoCoolingZone = High(LongWord);
+  { The kind of a slot whose device was unregistered. }
+  CoolingFreeSlot = 0;
 
 type
   { Runs the device at Percent (0 stops it); False if that failed.
@@ -45,6 +47,11 @@ type
 { Adds a device; returns its number, or -1 if there are too many. }
 function RegisterCoolingDevice(Name: PChar; Kind: LongWord; Routine: TCoolingSpeedRoutine;
   Context: Pointer): Integer;
+{ Takes device Number away (its driver stops: Linux's
+  thermal_cooling_device_unregister). Its number is free for the next
+  registration; until then the slot reads as kind CoolingFreeSlot and
+  does nothing. Passive level. }
+procedure UnregisterCoolingDevice(Number: Integer);
 { Runs device Number at Percent for zone Zone's active level Level; only
   when that changes something. Returns whether it runs now. }
 function SetCoolingDeviceSpeed(Number: Integer; Percent: LongWord; Zone, Level: LongWord): Boolean;
@@ -73,6 +80,7 @@ type
     Routine: TCoolingSpeedRoutine;
     Context: Pointer;
     Driven: Boolean;
+    Free: Boolean;
   end;
 
 var
@@ -84,12 +92,20 @@ function RegisterCoolingDevice(Name: PChar; Kind: LongWord; Routine: TCoolingSpe
   Context: Pointer): Integer;
 var
   PreviousLevel: TPriorityLevel;
+  Index: Integer;
 begin
   PreviousLevel := AcquireSpinLock(Lock);
   Result := -1;
-  if DeviceTotal < MaximumCoolingDevices then
+  for Index := DeviceTotal - 1 downto 0 do
+    if Devices[Index].Free then
+      Result := Index;
+  if (Result < 0) and (DeviceTotal < MaximumCoolingDevices) then
   begin
     Result := DeviceTotal;
+    Inc(DeviceTotal);
+  end;
+  if Result >= 0 then
+  begin
     ZeroMemory(@Devices[Result], SizeOf(TCoolingDevice));
     CopyText(@Devices[Result].Record_.Name[0], Name, AbiCoolingNameCapacity);
     Devices[Result].Record_.Kind := Kind;
@@ -97,12 +113,28 @@ begin
     Devices[Result].Record_.ActiveLevel := NoCoolingZone;
     Devices[Result].Routine := Routine;
     Devices[Result].Context := Context;
-    Inc(DeviceTotal);
   end;
   ReleaseSpinLock(Lock, PreviousLevel);
   { Its class device, cooling_deviceN. }
   if Result >= 0 then
     PublishCoolingDevice(Result, Kind, nil);
+end;
+
+procedure UnregisterCoolingDevice(Number: Integer);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Number < 0) or (Number >= DeviceTotal) or Devices[Number].Free then
+    Exit;
+  { The class device first: its attributes read the slot. }
+  WithdrawCoolingDevice(Number);
+  PreviousLevel := AcquireSpinLock(Lock);
+  ZeroMemory(@Devices[Number], SizeOf(TCoolingDevice));
+  Devices[Number].Record_.Kind := CoolingFreeSlot;
+  Devices[Number].Record_.ThermalZone := NoCoolingZone;
+  Devices[Number].Record_.ActiveLevel := NoCoolingZone;
+  Devices[Number].Free := True;
+  ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
 procedure WriteChange(Number: Integer; Percent: LongWord; Worked: Boolean);
@@ -131,7 +163,7 @@ var
   Worked: Boolean;
 begin
   Result := False;
-  if (Number < 0) or (Number >= DeviceTotal) then
+  if (Number < 0) or (Number >= DeviceTotal) or Devices[Number].Free then
     Exit;
   Device := @Devices[Number];
   if Percent > 100 then
@@ -153,7 +185,7 @@ end;
 
 procedure NoteCoolingDeviceSpeed(Number: Integer; Percent: LongWord);
 begin
-  if (Number < 0) or (Number >= DeviceTotal) then
+  if (Number < 0) or (Number >= DeviceTotal) or Devices[Number].Free then
     Exit;
   Devices[Number].Record_.SpeedPercent := Percent;
   Devices[Number].Record_.Running := Ord(Percent > 0);
@@ -164,7 +196,7 @@ var
   Index: Integer;
 begin
   for Index := 0 to DeviceTotal - 1 do
-    if Devices[Index].Context = Context then
+    if not Devices[Index].Free and (Devices[Index].Context = Context) then
       Exit(Index);
   Result := -1;
 end;

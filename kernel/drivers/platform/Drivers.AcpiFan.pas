@@ -34,7 +34,13 @@
   fan.stateN as Linux's "control:trip:speed:noise:power", with
   "not-defined"). The cooling device is "Fan" (PNP0C0B) or the node's
   name, run by percent (Power.Cooling): the state for it, or on and off;
-  a fan a thermal zone's _ALx already gave is not registered twice.
+  a fan a thermal zone's _ALx already gave is not registered twice, and
+  the driver's own goes when it stops (thermal_cooling_device_unregister).
+  A fan that is not ACPI 4.0 has its power state brought up to date at
+  start ("Failed to set initial power state" fails it) and on resume
+  (acpi_device_update_power); resume also starts the trip notifications
+  again ("Failed to start Microsoft fan extensions"). Failing to install
+  the Notify handler fails the probe, as devm_acpi_install_notify_handler.
 }
 unit Drivers.AcpiFan;
 
@@ -64,6 +70,7 @@ uses
   Io.TextBuffers,
   Io.HardwareMonitorChannels,
   Io.HardwareMonitors,
+  Io.PowerManagement,
   Power.Cooling,
   Debug.Output;
 
@@ -90,6 +97,8 @@ type
     FanChannel: LongInt;
     PowerChannel: LongInt;
     Notified: Boolean;
+    { Ours to unregister; -1 when none (a zone's or none). }
+    CoolingNumber: Integer;
   end;
 
 function HasMethod(Node: PAmlNode; Name: PChar): Boolean;
@@ -212,8 +221,13 @@ procedure UpdateTripPoints(Fan: PAcpiFan; constref Status: TAcpiFanStatus);
 var
   Upper, Lower, Granularity: QWord;
 begin
-  if (Fan^.TripGranularity = 0) or not FanValueIsGiven(Status.Speed) then
+  if Fan^.TripGranularity = 0 then
     Exit;
+  if not FanValueIsGiven(Status.Speed) then
+  begin
+    DebugWriteLine('[acpi-fan] Failed to update trip points: -22');
+    Exit;
+  end;
   Granularity := Fan^.TripGranularity;
   Upper := ((Status.Speed + MinimumTripDistance + Granularity - 1) div Granularity) * Granularity;
   if Status.Speed <= MinimumTripDistance then
@@ -358,6 +372,7 @@ procedure RegisterCooling(Fan: PAcpiFan);
 var
   Name: array[0..7] of Char;
 begin
+  Fan^.CoolingNumber := -1;
   if FindCoolingDevice(Fan^.Node) >= 0 then
     Exit;
   if TextIsEqual(@Fan^.Device^.HardwareId[0], 'PNP0C0B') then
@@ -368,7 +383,26 @@ begin
     Move(Fan^.Node^.Name, Name[0], 4);
     Name[4] := #0;
   end;
-  RegisterCoolingDevice(@Name[0], CoolingAcpiDevice, @SetFanSpeed, Fan^.Node);
+  Fan^.CoolingNumber := RegisterCoolingDevice(@Name[0], CoolingAcpiDevice, @SetFanSpeed, Fan^.Node);
+end;
+
+function UpdatePower(Fan: PAcpiFan): Boolean;
+begin
+  LockAmlInterpreter;
+  Result := UpdateAcpiFanPower(Fan^.Node);
+  UnlockAmlInterpreter;
+end;
+
+{ acpi_fan_resume. }
+procedure ResumeFan(Context: Pointer);
+var
+  Fan: PAcpiFan;
+begin
+  Fan := PAcpiFan(Context);
+  if Fan^.HasStatus then
+    StartTripNotifications(Fan);
+  if not Fan^.Acpi4 and not UpdatePower(Fan) then
+    DebugWriteLine('[acpi-fan] Error updating fan power state');
 end;
 
 procedure SayFan(Fan: PAcpiFan);
@@ -439,10 +473,28 @@ begin
     end;
     CreateMonitor(Fan);
     Fan^.Notified := InstallAcpiDeviceNotify(Fan^.Node, @NoteFan, Fan);
+    if not Fan^.Notified then
+    begin
+      if Fan^.Monitor <> nil then
+        UnregisterHardwareMonitor(Fan^.Monitor);
+      FreeKernelMemory(Fan);
+      Exit;
+    end;
     StartTripNotifications(Fan);
+  end;
+  if not Fan^.Acpi4 and not UpdatePower(Fan) then
+  begin
+    DebugWriteLine('[acpi-fan] Failed to set initial power state');
+    if Fan^.Notified then
+      RemoveAcpiDeviceNotify(Fan^.Node);
+    if Fan^.Monitor <> nil then
+      UnregisterHardwareMonitor(Fan^.Monitor);
+    FreeKernelMemory(Fan);
+    Exit;
   end;
   PublishStates(Fan);
   RegisterCooling(Fan);
+  RegisterPowerHandler('acpi-fan', PowerStageDevices, nil, @ResumeFan, Fan);
   if Fan^.DeviceNode <> nil then
     Fan^.DeviceNode^.DriverContext := Fan;
   SayFan(Fan);
@@ -463,8 +515,10 @@ begin
   if Fan^.Monitor <> nil then
     UnregisterHardwareMonitor(Fan^.Monitor);
   Fan^.Monitor := nil;
-  { The cooling device stays: Power.Cooling keeps its devices, and the
-    thermal zones still drive the fan by its node. }
+  UnregisterPowerHandlersWith(Fan);
+  if Fan^.CoolingNumber >= 0 then
+    UnregisterCoolingDevice(Fan^.CoolingNumber);
+  Fan^.CoolingNumber := -1;
 end;
 
 procedure RemoveFan(Device: PPlatformDevice; Node: PDeviceNode);

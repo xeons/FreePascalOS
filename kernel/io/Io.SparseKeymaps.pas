@@ -84,6 +84,9 @@ const
   LinuxKeyBluetooth = 237;
   LinuxKeyWlan = 238;
   LinuxKeyUnknown = 240;
+  LinuxKeyBrightnessCycle = 243;
+  { KEY_BRIGHTNESS_ZERO is KEY_BRIGHTNESS_AUTO. }
+  LinuxKeyBrightnessZero = 244;
   LinuxKeyDisplayOff = 245;
   LinuxKeyRfKill = 247;
   LinuxKeyMicMute = 248;
@@ -171,8 +174,14 @@ end;
 
 function LinuxSwitchToSwitch(LinuxSwitch: Word; out Switch: LongWord): Boolean;
 begin
-  Result := LinuxSwitch = LinuxSwitchTabletMode;
-  Switch := InputSwitchTabletMode;
+  Result := True;
+  case LinuxSwitch of
+    LinuxSwitchTabletMode: Switch := InputSwitchTabletMode;
+    LinuxSwitchDock: Switch := InputSwitchDock;
+  else
+    Switch := InputSwitchTabletMode;
+    Result := False;
+  end;
 end;
 
 function LinuxKeyName(LinuxKey: Word): PChar;
@@ -209,6 +218,9 @@ begin
     LinuxKeyWlan: Result := 'KEY_WLAN';
     LinuxKeyUnknown: Result := 'KEY_UNKNOWN';
     LinuxKeyRfKill: Result := 'KEY_RFKILL';
+    LinuxKeyBrightnessCycle: Result := 'KEY_BRIGHTNESS_CYCLE';
+    LinuxKeyBrightnessZero: Result := 'KEY_BRIGHTNESS_ZERO';
+    LinuxKeyDisplayOff: Result := 'KEY_DISPLAY_OFF';
     LinuxKeyMicMute: Result := 'KEY_MICMUTE';
     LinuxKeyDisplayToggle: Result := 'KEY_DISPLAYTOGGLE';
     LinuxKeyTouchpadToggle: Result := 'KEY_TOUCHPAD_TOGGLE';
