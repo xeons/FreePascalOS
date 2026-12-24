@@ -54,7 +54,8 @@
   thresholds and steps, linked or for coverage, the RSSI bounds, the
   damping check, rtw_phy_dig_recorder), rtw_phy_dig_write (one path, no
   CCK IGI on this chip), rtw_phy_dig_set_max_coverage and
-  rtw_phy_dig_reset.
+  rtw_phy_dig_reset; rtw_phy_cck_pd with rtw8821c_phy_cck_pd_set (the
+  CCK power detection threshold and CS ratio by level, 2.4 GHz only).
 }
 unit RealtekWirelessAc.InitialGain;
 
@@ -73,6 +74,8 @@ procedure TrackPhy(Device: PAcDevice; Linked: Boolean);
 { rtw_phy_dig_set_max_coverage / rtw_phy_dig_reset (scan start, end). }
 procedure SetMaximumCoverage(Device: PAcDevice);
 procedure ResetInitialGain(Device: PAcDevice);
+{ rtw_phy_cck_pd with rtw8821c_phy_cck_pd_set (after TrackPhy). }
+procedure TrackCckPd(Device: PAcDevice; Linked: Boolean);
 
 implementation
 
@@ -80,6 +83,15 @@ uses
   RealtekWirelessAc.Registers;
 
 const
+  { phy.c's CCK PD thresholds. }
+  CckPdFalseAlarmLevel1Minimum = 1000;
+  CckPdFalseAlarmLevel0Maximum = 500;
+  CckPdIgiLevel4 = $38;
+  CckPdIgiLevel3 = $2A;
+  CckPdIgiLevel2 = $24;
+  CckPdRssiLevel4 = 32;
+  CckPdRssiLevel3 = 32;
+  CckPdRssiLevel2 = 24;
   DigPerformanceFalseAlarmLow = 250;
   DigPerformanceFalseAlarmHigh = 500;
   DigPerformanceFalseAlarmExtraHigh = 750;
@@ -114,9 +126,10 @@ var
   CckEnabled: Boolean;
 begin
   CckEnabled := (Read32(Device, RegRxpsel) and (1 shl 28)) <> 0;
+  Device^.CckFalseAlarmCount := Read16(Device, RegFaCck);
   Device^.FalseAlarmCount := Read16(Device, RegFaOfdm);
   if CckEnabled then
-    Inc(Device^.FalseAlarmCount, Read16(Device, RegFaCck));
+    Inc(Device^.FalseAlarmCount, Device^.CckFalseAlarmCount);
   Set32(Device, RegFas, 1 shl 17);
   Clear32(Device, RegFas, 1 shl 17);
   Clear32(Device, RegRxdesc, 1 shl 15);
@@ -263,6 +276,53 @@ begin
   Device^.FalseAlarmHistory[0] := FalseAlarms;
   if Current <> Previous then
     WriteInitialGain(Device, Current);
+end;
+
+{ rtw_phy_cck_pd_lv_unlink / _link. }
+function CckPdLevelFor(Device: PAcDevice; Linked: Boolean): Byte;
+var
+  Gain, Rssi: Byte;
+  Average: LongWord;
+begin
+  Average := Device^.CckFalseAlarmAverage;
+  if Linked then
+  begin
+    Gain := Device^.GainHistory[0];
+    Rssi := Device^.MinimumRssi;
+    if (Gain > CckPdIgiLevel4) and (Rssi > CckPdRssiLevel4) then
+      Exit(CckPdLv4);
+    if (Gain > CckPdIgiLevel3) and (Rssi > CckPdRssiLevel3) then
+      Exit(CckPdLv3);
+    if (Gain > CckPdIgiLevel2) or (Rssi > CckPdRssiLevel2) then
+      Exit(CckPdLv2);
+  end;
+  if Average > CckPdFalseAlarmLevel1Minimum then
+    Exit(CckPdLv1);
+  if Average < CckPdFalseAlarmLevel0Maximum then
+    Exit(CckPdLv0);
+  Result := CckPdLvMax;
+end;
+
+procedure TrackCckPd(Device: PAcDevice; Linked: Boolean);
+const
+  { rtw8821c_phy_cck_pd_set's pd[]. }
+  Thresholds: array[CckPdLv0..CckPdLv4] of Byte = (3, 7, 13, 13, 13);
+var
+  Level: Byte;
+begin
+  if Device^.Band <> 0 then
+    Exit;
+  if Device^.CckFalseAlarmAverage = CckFaAvgReset then
+    Device^.CckFalseAlarmAverage := Device^.CckFalseAlarmCount
+  else
+    Device^.CckFalseAlarmAverage := (Device^.CckFalseAlarmAverage * 3 + Device^.CckFalseAlarmCount) shr 2;
+  Level := CckPdLevelFor(Device, Linked);
+  if (Level >= CckPdLvMax) or (Device^.CckPdLevel = Level) then
+    Exit;
+  Device^.CckFalseAlarmAverage := CckFaAvgReset;
+  Device^.CckPdLevel := Level;
+  WriteMask32(Device, RegPwrth, $3F0000, Thresholds[Level]);
+  WriteMask32(Device, RegPwrth2, $1F0000, Device^.CckPdDefault + Level * 2);
 end;
 
 end.

@@ -236,9 +236,15 @@ type
     ReportedShortGi: Boolean;
     ReportedBandwidth: Byte;
     RateReported: Boolean;
+    { dm_info->rrsr_val_init (0 until a station is set up). }
+    RrsrInitial: Word;
     Rssi: Byte;
     MinimumRssi: Byte;
     FalseAlarmCount: LongWord;
+    { rtw_phy_cck_pd: dm_info->cck_fa_cnt, cck_fa_avg, cck_pd_lv[20M][A]. }
+    CckFalseAlarmCount: LongWord;
+    CckFalseAlarmAverage: LongWord;
+    CckPdLevel: Byte;
     PowerLimits: PAcPowerTables;
     { hal->cch_by_bw and hal->tx_pwr_tbl[path A]. }
     CenterByBandwidth: array[0..2] of Byte;

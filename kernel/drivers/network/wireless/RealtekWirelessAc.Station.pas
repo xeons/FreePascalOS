@@ -112,7 +112,8 @@ procedure SetScanFilter(Device: PAcDevice; Scanning: Boolean);
 procedure AddStationRssi(Device: PAcDevice; Rssi: Byte);
 { The watchdog's rtw_phy_stat_rssi: the RSSI level and the RSSI info. }
 procedure TrackStation(Device: PAcDevice);
-{ The watchdog's rtw_phy_ra_info_update: every fourth run. }
+{ The watchdog's rtw_phy_ra_track: rtw_phy_ra_info_update every fourth run,
+  rtw_phy_rrsr_update every run. }
 procedure TrackStationRates(Device: PAcDevice);
 { rtw_ops_set_key for CCMP: False if the cipher is not CCMP or no CAM
   entry is free. Pairwise keys take a free entry from 4, group keys the
@@ -192,6 +193,10 @@ begin
     Device^.HardwareCapabilityStreams, Device^.StationRssiLevel, Rates);
   Device^.StationRateId := Rates.RateId;
   Device^.StationRateMask := Rates.Mask;
+  if Device^.Band = 0 then
+    Device^.RrsrInitial := RrsrInit2g
+  else
+    Device^.RrsrInitial := RrsrInit5g;
   Device^.StationShortGi := Rates.ShortGi;
   Device^.StationStbc := Rates.Stbc;
   Device^.StationLdpc := Rates.Ldpc;
@@ -387,10 +392,57 @@ begin
   Device^.Rssi := Rssi;
 end;
 
-procedure TrackStationRates(Device: PAcDevice);
+{ rtw_phy_get_rrsr_mask: the rates up to the one the firmware reported
+  (CCK always). }
+function RrsrMask(Rate: Byte): LongWord;
+var
+  Order: Integer;
 begin
+  Order := Rate;
+  if Rate >= DescRatevht4ssMcs0 then
+    Dec(Order, DescRatevht4ssMcs0)
+  else if Rate >= DescRatevht3ssMcs0 then
+    Dec(Order, DescRatevht3ssMcs0)
+  else if Rate >= DescRatevht2ssMcs0 then
+    Dec(Order, DescRatevht2ssMcs0)
+  else if Rate >= DescRatevht1ssMcs0 then
+    Dec(Order, DescRatevht1ssMcs0)
+  else if Rate >= DescRatemcs24 then
+    Dec(Order, DescRatemcs24)
+  else if Rate >= DescRatemcs16 then
+    Dec(Order, DescRatemcs16)
+  else if Rate >= DescRatemcs8 then
+    Dec(Order, DescRatemcs8)
+  else if Rate >= DescRatemcs0 then
+    Dec(Order, DescRatemcs0)
+  else if Rate >= DescRate6m then
+    Dec(Order, DescRate6m)
+  else
+    Dec(Order, DescRate1m);
+  if (Rate >= DescRatemcs0) or (Order = 0) then
+    Inc(Order);
+  Result := (LongWord(1) shl (Order + RrsrRateOrderCckLen)) - 1;
+end;
+
+procedure TrackStationRates(Device: PAcDevice);
+var
+  MaskMinimum: LongWord;
+  Rate: Byte;
+begin
+  { rtw_phy_ra_info_update. }
   if Device^.StationAdded and ((Device^.WatchdogCount and 3) = 0) then
     UpdateStation(Device, False);
+  { rtw_phy_rrsr_update, every round. }
+  MaskMinimum := RrsrRateOrderMax;
+  if Device^.StationAdded then
+  begin
+    Rate := 0;
+    if Device^.RateReported then
+      Rate := Device^.ReportedRate;
+    if RrsrMask(Rate) < MaskMinimum then
+      MaskMinimum := RrsrMask(Rate);
+  end;
+  Write32(Device, RegRrsr, Device^.RrsrInitial and MaskMinimum);
 end;
 
 procedure WriteCam(Device: PAcDevice; Entry, KeyIndex: Byte; Group: Boolean; constref Address: array of Byte;

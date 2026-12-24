@@ -212,6 +212,9 @@ begin
   Device^.GainHistory[0] := ReadMask32(Device, ChipDigAddress, ChipDigMask);
   Device^.IqkDone := False;
   Device^.CckPdDefault := Read8(Device, RegCsratio) and $1F;
+  { rtw_phy_cck_pd_init (in rtw_phy_init). }
+  Device^.CckPdLevel := CckPdLv0;
+  Device^.CckFalseAlarmAverage := CckFaAvgReset;
   InitializePowerTracking(Device);
   InitializeBeamforming(Device);
 end;

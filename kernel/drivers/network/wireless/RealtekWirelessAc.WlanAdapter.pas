@@ -435,9 +435,10 @@ begin
   CoexWatchdog(Device, Busy);
   if Device^.Scanning then
     Exit;
-  { rtw_phy_dynamic_mechanism: the statistics, DIG, RA, power tracking. }
+  { rtw_phy_dynamic_mechanism: the statistics, DIG, CCK PD, RA, power tracking. }
   TrackStation(Device);
   TrackPhy(Device, Device^.Associated);
+  TrackCckPd(Device, Device^.Associated);
   TrackStationRates(Device);
   TrackPower(Device);
   Inc(Device^.WatchdogCount);
