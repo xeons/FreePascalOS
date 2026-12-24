@@ -444,11 +444,18 @@ end;
 procedure RemoveStorage(Usb: PUsbDevice; Context: Pointer);
 var
   Disk: PUsbDisk;
+  Scsi: Pointer;
 begin
   Disk := PUsbDisk(Context);
+  { Commands run under the lock: after it none uses the SCSI device,
+    which goes with the hardware (as usb-storage's disconnect removes
+    its SCSI host), not with the record a volume may still hold. }
   AcquireMutex(Disk^.Lock);
   Disk^.IsGone := True;
+  Scsi := Disk^.Scsi;
+  Disk^.Scsi := nil;
   ReleaseMutex(Disk^.Lock);
+  UnregisterScsiDevice(PScsiDevice(Scsi));
   if Disk^.BlockDevice <> nil then
     AnnounceDiskRemoval(Disk^.BlockDevice);
   { The record stays with the disk's device object (its extension: a
