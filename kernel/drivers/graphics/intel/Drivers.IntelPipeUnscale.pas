@@ -101,9 +101,11 @@ begin
 end;
 
 { intel_crtc.c: display 9's pipe C has one scaler, the others two. }
+{ intel_display_device_info_runtime_init: display 9 and 10 have two
+  scalers on pipes A and B, one on C. }
 function ScalerCount(Gpu: PIntelGpu; Pipe: LongInt): LongInt;
 begin
-  if (Gpu^.Facts.DisplayVersion < 10) and (Pipe = 2) then
+  if (Gpu^.Facts.DisplayVersion < 11) and (Pipe = 2) then
     Result := 1
   else
     Result := 2;

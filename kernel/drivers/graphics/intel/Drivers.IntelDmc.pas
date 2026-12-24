@@ -172,8 +172,6 @@ var
   Program_: PLongWord;
 begin
   FlushBootLogFile(BootLogFlushMilliseconds);
-  IntelModify32(Gpu^.Mmio, DcStateDebug, DcStateDebugMaskCores or DcStateDebugMaskMemoryUp,
-    DcStateDebugMaskCores or DcStateDebugMaskMemoryUp);
   { disable_all_event_handlers: display 12 on (the Gen9 LP DMC's own
     MMIO writes set its handlers up). }
   if Gpu^.Facts.DisplayVersion >= 12 then
@@ -189,6 +187,10 @@ begin
     IntelWrite32(Gpu^.Mmio, Firmware.MmioAddresses[Index],
       StartupValue(Gpu, Firmware.MmioAddresses[Index], Firmware.MmioValues[Index]));
   Gpu^.DmcLoaded := IntelRead32(Gpu^.Mmio, Firmware.LoadAddress) = Program_[0];
+  { intel_dmc_load_program: gen9_set_dc_state_debugmask once the
+    programs are in. }
+  IntelModify32(Gpu^.Mmio, DcStateDebug, DcStateDebugMaskCores or DcStateDebugMaskMemoryUp,
+    DcStateDebugMaskCores or DcStateDebugMaskMemoryUp);
 end;
 
 function TryFile(Gpu: PIntelGpu; Name: PChar): Boolean;
