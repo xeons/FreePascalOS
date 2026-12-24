@@ -70,6 +70,12 @@ Part of the architecture notes; the index of every section is in
   are used in 32-bit mode, one-shot (at least 192 ticks ahead, written
   again further on while the counter may already be past it) or
   periodic (value-set, first match then period). `hpet=off` ignores it.
+  Where it stops counting in package C-state 10 it is left off, as
+  Linux's `hpet_is_pc10_damaged` does: an Intel processor whose MWAIT
+  lists C7 sub-states and whose package C-state limit (MSR E2h bits 0-3)
+  is 8 or more (the Celeron N4020's HPET counted 11% short over a
+  second); calibration then uses the ACPI PM timer and the boot
+  processor wakes the others. `hpet=force` keeps it.
   Suspend to RAM loses its configuration: `SaveHpetState` and
   `RestoreHpetState` (before the clock continues) keep the general
   configuration, each comparator's configuration, value and FSB route.
@@ -313,7 +319,13 @@ cannot fall between the check and the wait and leave a processor
 asleep with work to steal. The table is shared and read without a lock;
 a sequence number (odd while `SetFirmwareIdleStates` changes it) makes
 a reader take its copy again if it changed meanwhile.
-- x86-64: state 0 is HLT. MWAIT C-states come from CPUID leaf 5 (the
+- x86-64: state 0 is HLT. Intel models with a table of their own
+  (`Kernel.Arch.IntelIdleTables`, Linux's intel_idle values) use it, and
+  `_CST` is then not read: Goldmont and Goldmont Plus (Apollo Lake,
+  Gemini Lake) have C1E, C6, C7s, C8, C9 and C10 (MWAIT 01h to 60h, C10
+  exiting in up to 10 ms), the package C6 to C10 IRTL MSRs giving the
+  latency and residency where set; only hints whose C-state CPUID leaf 5
+  lists are used. Otherwise MWAIT C-states come from CPUID leaf 5 (the
   sub-states of each C-state; hint `(n - 1) shl 4`) with typical exit
   latencies, or from ACPI's `_CST` once the namespace is loaded
   (`Firmware.AcpiProcessorIdle`): functional fixed hardware entries

@@ -127,6 +127,7 @@ uses
   Memory.DeviceMapping,
   Kernel.Arch.Cpu,
   Kernel.Options,
+  Debug.Output,
   Hal.HpetMath;
 
 const
@@ -195,6 +196,66 @@ begin
   Result := GetKernelOptionValue('hpet', @Value[0], SizeOf(Value)) and TextIsEqual(@Value[0], 'off');
 end;
 
+function OptionForcesHpet: Boolean;
+var
+  Value: array[0..7] of Char;
+begin
+  Result := GetKernelOptionValue('hpet', @Value[0], SizeOf(Value)) and TextIsEqual(@Value[0], 'force');
+end;
+
+{ The HPET stops counting in package C-state 10, as Linux's
+  hpet_is_pc10_damaged (arch/x86/kernel/hpet.c) finds: an Intel
+  processor whose MWAIT has C7 sub-states (CPUID 5 EDX bits 28-31,
+  with the extensions and interrupt break of ECX) and whose package
+  C-state limit (MSR_PKG_CST_CONFIG_CONTROL, E2h, bits 0-3) allows PC10
+  (8 or more). Linux then leaves the HPET off altogether; so does this.
+  The Celeron N4020 (Gemini Lake) is one: its HPET counted 11% less
+  than the time stamp counter over a second. Not under a hypervisor,
+  where the MSR may not be there. }
+function HpetStopsInPackageC10: Boolean;
+const
+  FeatureMonitorBit = LongWord(1) shl 3;
+  FeatureHypervisorBit = LongWord(1) shl 31;
+  MonitorWaitLeaf = 5;
+  MonitorWaitExtensions = LongWord(1) shl 0;
+  MonitorWaitInterruptBreak = LongWord(1) shl 1;
+  C7SubStates = LongWord($F) shl 28;
+  PackageCStateConfiguration = $E2;
+  PackageCStateLimitMask = $F;
+  PackageC10Limit = 8;
+  { "GenuineIntel" }
+  IntelEbx = $756E6547;
+  IntelEdx = $49656E69;
+  IntelEcx = $6C65746E;
+var
+  Registers: TCpuidResult;
+begin
+  Result := False;
+  ExecuteCpuid(0, 0, Registers);
+  if (Registers.Ebx <> IntelEbx) or (Registers.Edx <> IntelEdx) or (Registers.Ecx <> IntelEcx) or
+     (Registers.Eax < MonitorWaitLeaf) then
+    Exit;
+  ExecuteCpuid(1, 0, Registers);
+  if ((Registers.Ecx and FeatureMonitorBit) = 0) or ((Registers.Ecx and FeatureHypervisorBit) <> 0) then
+    Exit;
+  ExecuteCpuid(MonitorWaitLeaf, 0, Registers);
+  if ((Registers.Ecx and MonitorWaitExtensions) = 0) or ((Registers.Ecx and MonitorWaitInterruptBreak) = 0) or
+     ((Registers.Edx and C7SubStates) = 0) then
+    Exit;
+  Result := (ReadModelSpecificRegister(PackageCStateConfiguration) and PackageCStateLimitMask) >= PackageC10Limit;
+end;
+
+procedure ReportPackageC10(Forced: Boolean);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('hpet');
+  if Forced then
+    DebugWriteLine('stops counting in package C-state 10, kept by hpet=force')
+  else
+    DebugWriteLine('stops counting in package C-state 10: not used (hpet=force keeps it)');
+  DebugEndMessage;
+end;
+
 function ReadRawCounter: QWord;
 var
   High: LongWord;
@@ -252,6 +313,12 @@ begin
   Present := False;
   if OptionTurnsHpetOff then
     Exit;
+  if HpetStopsInPackageC10 then
+  begin
+    ReportPackageC10(OptionForcesHpet);
+    if not OptionForcesHpet then
+      Exit;
+  end;
   Table := FindAcpiTable('HPET', 0);
   if Table = nil then
     Exit;

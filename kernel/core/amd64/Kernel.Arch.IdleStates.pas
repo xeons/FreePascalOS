@@ -46,6 +46,10 @@
   stopping it (IdleStateStopsTimer): the boot processor's clock then
   wakes the processors in them (Kernel.BroadcastTimer).
   idle=halt keeps to HLT; maxcstate=N stops at C(N).
+
+  Intel models with a table of their own (Kernel.Arch.IntelIdleTables,
+  as Linux's intel_idle) use it instead of the states guessed from
+  CPUID leaf 5, and the firmware's _CST is not used then.
 }
 unit Kernel.Arch.IdleStates;
 
@@ -81,6 +85,7 @@ uses
   Kernel.ProcessorSets,
   Runtime.Memory,
   Kernel.Arch.Cpu,
+  Kernel.Arch.IntelIdleTables,
   Kernel.Options,
   Hal.PortIo,
   Hal.Platform;
@@ -117,6 +122,8 @@ var
   DeepestAllowed: LongWord = 7;
   TimerKeepsRunning: Boolean = False;
   PortStatesUsable: Boolean = False;
+  { The states came from the model's table (_CST is then not used). }
+  ModelTableUsed: Boolean = False;
 
 { Called with interrupts disabled: STI takes effect only after the next
   instruction, so MWAIT starts before any interrupt can be taken, and a
@@ -219,6 +226,48 @@ begin
     Result := Result or CapabilityC1FixedHardware or CapabilityC2C3FixedHardware;
 end;
 
+{ The model's own states (Kernel.Arch.IntelIdleTables) after state 0,
+  those whose C-state CPUID leaf 5 lists sub-states for (SubStates, its
+  EDX) and maxcstate= allows. False without a table for this model. }
+function AddModelTableStates(var States: array of TIdleState; var Count: Integer;
+  SubStates: LongWord; Limit: QWord): Boolean;
+var
+  Entries: PIntelIdleEntry;
+  EntryCount: Integer;
+  Index: Integer;
+  Entry: PIntelIdleEntry;
+  CState: LongWord;
+  HasLimit: Boolean;
+  ExitMicroseconds: QWord;
+  ResidencyMicroseconds: QWord;
+begin
+  Result := FindIntelIdleTable(Entries, EntryCount);
+  if not Result then
+    Exit;
+  ModelTableUsed := True;
+  HasLimit := GetKernelOptionNumber('maxcstate', Limit);
+  for Index := 0 to EntryCount - 1 do
+  begin
+    Entry := Entries + Index;
+    CState := ((Entry^.Hint shr 4) and $F) + 1;
+    if ((SubStates shr (CState * 4)) and $F) = 0 then
+      Continue;
+    if HasLimit and (Entry^.Number > Limit) then
+      Continue;
+    if Count > High(States) then
+      Break;
+    ZeroMemory(@States[Count], SizeOf(TIdleState));
+    CopyText(@States[Count].Name[0], Entry^.Name, IdleStateNameCapacity);
+    States[Count].Method := IdleMethodMonitorWait;
+    States[Count].Parameter := Entry^.Hint;
+    States[Count].Flags := TimerFlags;
+    IntelIdleEntryLatency(Entry^, ExitMicroseconds, ResidencyMicroseconds);
+    States[Count].ExitLatencyNanoseconds := ExitMicroseconds * NanosecondsPerMicrosecond;
+    States[Count].TargetResidencyNanoseconds := ResidencyMicroseconds * NanosecondsPerMicrosecond;
+    Inc(Count);
+  end;
+end;
+
 function ArchDiscoverIdleStates(var States: array of TIdleState): Integer;
 var
   Registers: TCpuidResult;
@@ -241,6 +290,8 @@ begin
     Exit;
 
   ExecuteCpuid(CpuidMonitorWait, 0, Registers);
+  if AddModelTableStates(States, Result, Registers.Edx, Limit) then
+    Exit;
   Number := 2;
   while (Number <= DeepestAllowed) and (Result <= High(States)) do
   begin
@@ -300,6 +351,8 @@ var
   Hint: LongWord;
 begin
   ZeroMemory(@State, SizeOf(State));
+  if ModelTableUsed then
+    Exit(False);
   if Entry = EntryPortRead then
     Exit(PortStateFromFirmware(CStateType, Parameter, LatencyMicroseconds, State));
   Hint := Parameter;
