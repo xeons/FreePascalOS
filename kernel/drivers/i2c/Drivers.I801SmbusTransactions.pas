@@ -211,7 +211,11 @@ begin
   Result := -1;
 end;
 
-{ BYTE_DONE or an error (i801_wait_byte_done). }
+{ BYTE_DONE or an error (i801_wait_byte_done). I801StatusInterrupt: the
+  host finished instead, not busy, its last byte in BLKDAT (QEMU's ICH9
+  ends an I2C block read at the BYTE_DONE written once LAST_BYTE is set,
+  a byte before the hardware; the caller takes that only for the last
+  byte). }
 function WaitForByte(var Host: TI801Host): LongInt;
 var
   Deadline: QWord;
@@ -222,6 +226,8 @@ begin
     Status := ReadRegister(Host, I801HostStatus);
     if (Status and (I801StatusErrors or I801StatusByteDone)) <> 0 then
       Exit(Status and I801StatusErrors);
+    if (Status and (I801StatusInterrupt or I801StatusBusy)) = I801StatusInterrupt then
+      Exit(I801StatusInterrupt);
     Host.Access.Pause(Host.Access.Context);
   until Host.Access.Now(Host.Access.Context) > Deadline;
   Result := -1;
@@ -436,6 +442,15 @@ begin
   while Index <= Count do
   begin
     Result := WaitForByte(Host);
+    if (Result = I801StatusInterrupt) and IsRead and (Index = Count) and not CountFromDevice then
+    begin
+      { Finished early (QEMU): the last byte is waiting. }
+      Data[Index] := ReadRegister(Host, I801BlockData);
+      DataLength := LongWord(Count) + 1;
+      Exit(0);
+    end;
+    if Result = I801StatusInterrupt then
+      Exit(-ErrorProtocol);
     if Result <> 0 then
       Exit;
     if CountFromDevice and (Index = 1) then

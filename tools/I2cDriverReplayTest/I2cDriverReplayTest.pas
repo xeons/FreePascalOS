@@ -122,6 +122,9 @@ type
     Pointer: Byte;
     LastSeen: Boolean;
     Stuck: Boolean;
+    { As QEMU's ICH9: an I2C block read ends at the BYTE_DONE written
+      once LAST_BYTE is set, the last byte left in BLKDAT. }
+    EndsEarly: Boolean;
     Clock: QWord;
   end;
   PModelIch9 = ^TModelIch9;
@@ -203,7 +206,14 @@ begin
         begin
           Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] and not I801StatusByteDone;
           { The byte taken: the next, or the end after the last. }
-          if Model^.LastSeen then
+          if Model^.EndsEarly and ((Model^.Registers[I801HostControl] and I801ControlLastByte) <> 0) and
+             not Model^.LastSeen then
+          begin
+            Model^.Pointer := Byte(Model^.Pointer + 1);
+            Model^.LastSeen := True;
+            Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] or I801StatusInterrupt;
+          end
+          else if Model^.LastSeen then
             Model^.Registers[I801HostStatus] := Model^.Registers[I801HostStatus] or I801StatusInterrupt
           else
           begin
@@ -307,6 +317,18 @@ begin
   Length := 1;
   Check((I801Transaction(Host, $50, DriverSmbusI2cBlockData, True, $80, @Data[0], Length) = ErrorNone) and
     (Length = 2) and (Data[1] = ($80 xor $A5)), 'i801: a one-byte I2C block read (LAST_BYTE at the start)');
+
+  Model.EndsEarly := True;
+  Data[0] := 16;
+  Length := 1;
+  Check(I801Transaction(Host, $50, DriverSmbusI2cBlockData, True, $10, @Data[0], Length) = ErrorNone,
+    'i801: an I2C block read on a host ending a byte early (QEMU)');
+  Alike := Length = 17;
+  for Index := 2 to 16 do
+    if Data[Index] <> Byte(($10 + Index - 1) xor $A5) then
+      Alike := False;
+  Check(Alike and (Data[16] = ($1F xor $A5)), 'i801: all 16 bytes, the last from BLKDAT');
+  Model.EndsEarly := False;
 
   Length := 0;
   Check(I801Transaction(Host, $51, DriverSmbusByteData, True, 0, @Data[0], Length) = ErrorNoSuchAddress,

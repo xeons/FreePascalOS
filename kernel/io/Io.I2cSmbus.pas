@@ -260,8 +260,8 @@ begin
     DriverSmbusI2cBlockData:
       begin
         Data[0] := Byte(Plan.ReadLength);
-        for Index := 0 to Plan.ReadLength - 1 do
-          Data[1 + Index] := Read[Index];
+        for Index := 1 to Plan.ReadLength do
+          Data[Index] := Read[Index - 1];
         DataLength := Plan.ReadLength + 1;
       end;
   end;
