@@ -15,6 +15,9 @@ graphics, display version 12). Linux drives it with i915
 (`drivers/gpu/drm/i915`); its xe driver takes it only with
 `force_probe`, and Mesa's iris (OpenGL) and ANV (Vulkan) use i915's
 interface on these chips, so that is the interface this driver serves.
+Gen9 LP (Broxton/Apollo Lake, Gemini Lake) is in
+[intel-graphics-gen9.md](intel-graphics-gen9.md): the display takeover,
+DMC and display audio so far, the GT not yet.
 
 ### Where it comes from
 

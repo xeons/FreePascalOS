@@ -2042,6 +2042,20 @@ hardware error records: x86 machine checks (banks, CMCI, AMD SMCA threshold and 
 - [On the laptops](architecture/hardware-errors.md#on-the-laptops)
 - [Tests](architecture/hardware-errors.md#tests)
 
+### [The Intel driver on Gen9 LP](architecture/intel-graphics-gen9.md)
+
+Broxton/Apollo Lake and Gemini Lake: display takeover, DMC, audio, CDCLK; the GT still to do
+
+- [Gen9 LP (Broxton, Apollo Lake, Gemini Lake)](architecture/intel-graphics-gen9.md#gen9-lp-broxton-apollo-lake-gemini-lake)
+  - [What Linux says (the check before)](architecture/intel-graphics-gen9.md#what-linux-says-the-check-before)
+  - [The units](architecture/intel-graphics-gen9.md#the-units)
+  - [Display takeover](architecture/intel-graphics-gen9.md#display-takeover)
+  - [DMC, audio, hotplug](architecture/intel-graphics-gen9.md#dmc-audio-hotplug)
+  - [Log lines to expect](architecture/intel-graphics-gen9.md#log-lines-to-expect)
+  - [Tests](architecture/intel-graphics-gen9.md#tests)
+  - [Differences from Linux kept on purpose](architecture/intel-graphics-gen9.md#differences-from-linux-kept-on-purpose)
+  - [Status of Gen9 LP and what is left](architecture/intel-graphics-gen9.md#status-of-gen9-lp-and-what-is-left)
+
 ### [Intel Wi-Fi commands](architecture/intel-wireless-commands.md)
 
 every host command, notification and answer of the Intel driver, checked against iwlwifi for the AX210's firmware 89
