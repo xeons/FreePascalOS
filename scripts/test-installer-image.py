@@ -351,8 +351,9 @@ machine.finish()
 machine = Machine('text', text_stick)
 text_booted = machine.wait_for('This is FreePascalOS running from the installer image', 150)
 check('text mode: the console says it is the live system', text_booted)
-log = bytes(machine.received)
-check('text mode: setup is offered', b'Starting setup, the text installer' in log)
+# The offer comes two lines after the banner: wait for it rather than
+# reading what has arrived the moment the banner did.
+check('text mode: setup is offered', machine.wait_for('Starting setup, the text installer', 30))
 check('text mode: Ctrl+D ends setup and nothing is changed', end_setup(machine))
 answers = [('Language [en]: ', ''), ('Region (a country code', 'DE'), ('Time zone [Europe/Berlin]: ', ''),
            ('Keyboard layouts', 'de,us'), ('Your full name: ', 'Anna Example'), ('Your user name', 'anna'),
