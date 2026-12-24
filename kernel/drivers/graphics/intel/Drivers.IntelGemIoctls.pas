@@ -44,13 +44,10 @@
 {
   The i915 buffer ioctls (docs/architecture/intel-graphics.md, "The i915 interface served"):
   GEM_CREATE and GEM_CREATE_EXT (system memory: the only memory region,
-  and the extension saying so is accepted), GEM_MMAP_OFFSET (the
-  buffer's fake offset; write-back, write-combining and uncached asks
-  all map the pages cached, which these LLC chips keep coherent with
-  the GPU, the display's buffers being flushed when shown), SET_DOMAIN,
-  SET_CACHING and GET_CACHING, SET_TILING and GET_TILING (remembered for
-  the buffer), MADVISE, BUSY and WAIT. No GPU work runs yet, so every
-  buffer is idle.
+  and the extension saying so is accepted; SET_PAT is Xe_LPG's and
+  refused), SET_TILING and GET_TILING (remembered for the buffer),
+  MADVISE, BUSY and WAIT. The caching and domain ioctls and the mmap
+  offsets are Drivers.IntelGemDomains'.
 }
 unit Drivers.IntelGemIoctls;
 
@@ -63,10 +60,6 @@ uses
 
 function HandleGemCreate(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
 function HandleGemCreateExt(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-function HandleGemMmapOffset(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-function HandleGemSetDomain(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-function HandleGemSetCaching(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-function HandleGemGetCaching(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
 function HandleGemSetTiling(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
 function HandleGemGetTiling(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
 function HandleGemMadvise(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
@@ -196,41 +189,15 @@ begin
           if Result <> ErrorNone then
             Exit;
         end;
-      { The PAT index is the GPU's business: the pages stay cached. }
-      I915GemCreateExtSetPat: ;
+      { ext_set_pat: only from graphics IP 12.70 (Xe_LPG). }
+      I915GemCreateExtSetPat:
+        Exit(ErrorNoDevice);
     else
       Exit(ErrorInvalidArgument);
     end;
     Address := Extension.NextExtension;
   end;
   Result := CreateHandle(Device, File_, Request^.Size, Request^.Handle);
-end;
-
-function HandleGemMmapOffset(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-var
-  Request: ^TDrmI915GemMmapOffset;
-  Buffer: PGraphicsBufferObject;
-begin
-  Request := Data;
-  if (Request^.Extensions <> 0) or (Request^.Pad <> 0) then
-    Exit(ErrorInvalidArgument);
-  { Through the aperture (GTT) is not offered: Mesa maps Gen12 buffers
-    directly. }
-  { A case, not "in [...]": a set test of a 64-bit value looks at its
-    low 32 bits only, so flags with high bits set were taken. }
-  case Request^.Flags of
-    I915MmapOffsetWc, I915MmapOffsetWb, I915MmapOffsetUc, I915MmapOffsetFixed: ;
-  else
-    Exit(ErrorNoDevice);
-  end;
-  Buffer := LookupBufferHandle(File_, Request^.Handle);
-  if Buffer = nil then
-    Exit(ErrorNotFound);
-  Request^.Offset := BufferMapOffset(Buffer);
-  DereferenceBufferObject(Buffer);
-  if Request^.Offset = 0 then
-    Exit(ErrorOutOfMemory);
-  Result := ErrorNone;
 end;
 
 { The buffer of a handle's Intel record, or nil (Buffer referenced). }
@@ -240,60 +207,6 @@ begin
   Buffer := LookupBufferHandle(File_, Handle);
   if Buffer <> nil then
     Result := IntelBufferData(Buffer);
-end;
-
-function HandleGemSetDomain(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-var
-  Request: ^TDrmI915GemSetDomain;
-  Buffer: PGraphicsBufferObject;
-begin
-  Request := Data;
-  if (Request^.WriteDomain <> 0) and (Request^.WriteDomain <> Request^.ReadDomains) then
-    Exit(ErrorInvalidArgument);
-  Buffer := LookupBufferHandle(File_, Request^.Handle);
-  if Buffer = nil then
-    Exit(ErrorNotFound);
-  { Writing waits for every job using it; reading for the writer. }
-  Result := WaitForJobs(Buffer, Request^.WriteDomain <> 0, FenceDeadlineNever);
-  DereferenceBufferObject(Buffer);
-end;
-
-function HandleGemSetCaching(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-var
-  Request: ^TDrmI915GemCaching;
-  Buffer: PGraphicsBufferObject;
-  Intel: PIntelBuffer;
-begin
-  Request := Data;
-  if Request^.Caching > I915CachingDisplay then
-    Exit(ErrorInvalidArgument);
-  Intel := LookUp(File_, Request^.Handle, Buffer);
-  if Buffer = nil then
-    Exit(ErrorNotFound);
-  Result := ErrorNone;
-  if Intel <> nil then
-    Intel^.Caching := Request^.Caching
-  else
-    Result := ErrorOutOfMemory;
-  DereferenceBufferObject(Buffer);
-end;
-
-function HandleGemGetCaching(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-var
-  Request: ^TDrmI915GemCaching;
-  Buffer: PGraphicsBufferObject;
-  Intel: PIntelBuffer;
-begin
-  Request := Data;
-  Intel := LookUp(File_, Request^.Handle, Buffer);
-  if Buffer = nil then
-    Exit(ErrorNotFound);
-  Result := ErrorNone;
-  if Intel <> nil then
-    Request^.Caching := Intel^.Caching
-  else
-    Result := ErrorOutOfMemory;
-  DereferenceBufferObject(Buffer);
 end;
 
 function HandleGemSetTiling(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;

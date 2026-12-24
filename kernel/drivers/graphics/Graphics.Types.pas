@@ -357,6 +357,14 @@ type
       sets Buffer^.DeviceMemory), and giving it back. }
     AllocateDeviceMemory: function(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject): LongInt;
     FreeDeviceMemory: procedure(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject);
+    { mmap of Length bytes from Inside of a buffer by its fake offset of
+      kind Kind (TGraphicsDevice.MapOffsetKinds): the device memory
+      (Physical) or the pages (Pages) and how the processor caches them;
+      ErrorNone or an Abi error. nil: the pages write-back, device memory
+      write-combined. }
+    MapBuffer: function(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject; Kind: LongWord;
+      Inside, Length: QWord; out Physical: QWord; out Pages: Pointer;
+      out WriteCombining, Uncached: Boolean): LongInt;
     { Its ioctls (DrmCommandBase + n). }
     Ioctls: PGraphicsIoctl;
     IoctlCount: LongInt;
@@ -466,6 +474,9 @@ type
     Memory: TGraphicsMemoryManager;
     { Fake mmap offsets, in pages. }
     MapOffsets: TRangeAllocator;
+    { How many fake offsets a buffer has, one after the other (the
+      driver's kinds of mapping, i915's mmap types); 0 means 1. }
+    MapOffsetKinds: LongWord;
     BufferCount: QWord;
     BufferBytes: QWord;
     Kms: TKmsDevice;

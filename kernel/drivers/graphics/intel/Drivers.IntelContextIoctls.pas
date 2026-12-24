@@ -449,7 +449,7 @@ begin
   Request := Data;
   if (Request^.Flags <> 0) or (Request^.Extensions <> 0) then
     Exit(ErrorInvalidArgument);
-  Vm := CreateIntelVm;
+  Vm := CreateIntelVm(IntelGpuOf(Device)^.CachePlatform);
   if Vm = nil then
     Exit(ErrorOutOfMemory);
   AcquireMutex(File_^.Lock);
@@ -586,7 +586,7 @@ begin
     Exit(ErrorNoDevice);
   end;
   if Context^.Vm = nil then
-    Context^.Vm := CreateIntelVm;
+    Context^.Vm := CreateIntelVm(Gpu^.CachePlatform);
   if Context^.Vm = nil then
   begin
     ReleaseMutex(File_^.Lock);

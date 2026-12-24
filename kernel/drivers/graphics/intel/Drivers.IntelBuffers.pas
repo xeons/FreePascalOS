@@ -52,6 +52,7 @@ uses
   Memory.KernelHeap,
   Debug.Output,
   Drivers.IntelVmBindings,
+  Drivers.IntelGemDomains,
   Drivers.IntelGgtt;
 
 function IntelBufferData(Buffer: PGraphicsBufferObject): PIntelBuffer;
@@ -62,9 +63,9 @@ begin
   Result := AllocateZeroedKernelMemory(SizeOf(TIntelBuffer));
   if Result = nil then
     Exit;
-  { The GPU reaches system memory through the LLC, coherent with the
-    processor's caches (the display does not: Drivers.IntelCacheFlush). }
-  Result^.Caching := I915CachingCached;
+  { Cached through the LLC where there is one, else uncached and
+    flushed now (Drivers.IntelGemDomains). }
+  InitializeIntelBufferCaching(IntelGpuOf(Buffer^.Device), Buffer, Result);
   Buffer^.DriverData := Result;
 end;
 
@@ -78,6 +79,9 @@ begin
   Intel := IntelBufferData(Buffer);
   if Intel = nil then
     Exit;
+  { The pin for display: uncached without an LLC, processor writes
+    flushed. }
+  PrepareIntelBufferForDisplay(Gpu, Buffer, Intel);
   if Intel^.GgttBound and ((Intel^.GgttNode.Start and (Alignment - 1)) = 0) then
     Exit(Intel^.GgttNode.Start);
   { Bound before at a smaller alignment (a cursor buffer now wanted on a

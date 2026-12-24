@@ -77,6 +77,9 @@ procedure CloseAllBufferHandles(File_: PGraphicsFile);
 { The buffer's fake offset for mmap on the node (made when first asked
   for); 0 if there is no room. }
 function BufferMapOffset(Buffer: PGraphicsBufferObject): QWord;
+{ The fake offset of kind Kind (TGraphicsDevice.MapOffsetKinds; kind 0
+  is BufferMapOffset's); 0 if there is no room or no such kind. }
+function BufferMapOffsetOfKind(Buffer: PGraphicsBufferObject; Kind: LongWord): QWord;
 { The buffer mapped at Offset for Length bytes (inside it), referenced;
   nil if none. }
 function FindBufferAtOffset(Device: PGraphicsDevice; Offset, Length: QWord; out Inside: QWord): PGraphicsBufferObject;
@@ -371,23 +374,37 @@ end;
 
 { --- Mapping ------------------------------------------------------------------- }
 
-function BufferMapOffset(Buffer: PGraphicsBufferObject): QWord;
+function MapOffsetKindsOf(Device: PGraphicsDevice): LongWord;
+begin
+  Result := Device^.MapOffsetKinds;
+  if Result = 0 then
+    Result := 1;
+end;
+
+function BufferMapOffsetOfKind(Buffer: PGraphicsBufferObject; Kind: LongWord): QWord;
 var
   Device: PGraphicsDevice;
   Request: TRangeRequest;
 begin
   Device := Buffer^.Device;
+  if Kind >= MapOffsetKindsOf(Device) then
+    Exit(0);
   AcquireMutex(Device^.BufferLock);
   if not Buffer^.MapOffset.Allocated then
   begin
-    SetRangeRequest(Request, Buffer^.PageCount, 1);
+    SetRangeRequest(Request, Buffer^.PageCount * MapOffsetKindsOf(Device), 1);
     InsertRange(Device^.MapOffsets, @Buffer^.MapOffset, Request);
   end;
   if Buffer^.MapOffset.Allocated then
-    Result := Buffer^.MapOffset.Start shl PageShift
+    Result := (Buffer^.MapOffset.Start + QWord(Kind) * Buffer^.PageCount) shl PageShift
   else
     Result := 0;
   ReleaseMutex(Device^.BufferLock);
+end;
+
+function BufferMapOffset(Buffer: PGraphicsBufferObject): QWord;
+begin
+  Result := BufferMapOffsetOfKind(Buffer, 0);
 end;
 
 function FindBufferAtOffset(Device: PGraphicsDevice; Offset, Length: QWord; out Inside: QWord): PGraphicsBufferObject;

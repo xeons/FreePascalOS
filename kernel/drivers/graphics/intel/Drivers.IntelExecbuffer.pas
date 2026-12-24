@@ -86,6 +86,7 @@ uses
   Graphics.BufferFences,
   Drivers.IntelGpuState,
   Drivers.IntelBuffers,
+  Drivers.IntelGemDomains,
   Drivers.IntelEngineTypes,
   Drivers.IntelRingCommands,
   Drivers.IntelVmBindings,
@@ -262,7 +263,12 @@ begin
     if ((Address and (GttPageBytes - 1)) <> 0) or (Address + Buffer^.Size > AddressLimit) then
       Exit(ErrorInvalidArgument);
     Intel := IntelBufferData(Buffer);
-    if (Intel = nil) or not BindIntelVmBuffer(Vm, Buffer, @Intel^.VmBindings, Address) then
+    if Intel = nil then
+      Exit(ErrorOutOfMemory);
+    { Its processor writes flushed if the GPU does not snoop them, then
+      bound with its cache level's PAT index. }
+    PrepareIntelBufferForGpu(Buffer, Intel);
+    if not BindIntelVmBuffer(Vm, Buffer, @Intel^.VmBindings, Address, Intel^.Cache.PatIndex) then
       Exit(ErrorOutOfMemory);
     Submission^.Written[Index] := (Entry.Flags and ExecObjectWrite) <> 0;
     { Implicit synchronization: a writer waits for the last writer and the
@@ -299,6 +305,10 @@ begin
       SetBufferWriteFence(Buffer, Finished);
   end;
   ReleaseMutex(Device^.BufferLock);
+  { The cache domains: the render domain for a write, the GPU's read
+    domains in any case. }
+  for Index := 1 to Data^.BufferCount do
+    MoveIntelBufferToGpu(IntelBufferData(Data^.Buffers[Index - 1]), Submission^.Written[Index - 1]);
 end;
 
 procedure SignalSyncObjects(Submission: PSubmission; Finished: PGraphicsFence);

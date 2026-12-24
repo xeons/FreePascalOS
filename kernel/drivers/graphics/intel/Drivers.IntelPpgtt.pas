@@ -61,12 +61,16 @@ interface
 
 uses
   Kernel.Mutex,
-  Memory.Layout;
+  Memory.Layout,
+  Drivers.IntelCacheRules;
 
 type
   PIntelPpgtt = ^TIntelPpgtt;
   TIntelPpgtt = record
     Pml4: TPhysicalAddress;
+    { Before Gen12 a PAT index is the cache level (gen8_pte_encode);
+      from Gen12 its bits go into the entry (gen12_pte_encode). }
+    Platform: TIntelCachePlatform;
     Lock: TMutex;
     References: Int64;
     TablePages: QWord;
@@ -75,13 +79,14 @@ type
 { The scratch page and tables (once, for every address space); False if
   memory is short. }
 function InitializePpgttScratch: Boolean;
-{ A new address space with one reference; nil if memory is short. }
-function CreatePpgtt: PIntelPpgtt;
+{ A new address space with one reference for Platform's entries; nil if
+  memory is short. }
+function CreatePpgtt(const Platform: TIntelCachePlatform): PIntelPpgtt;
 procedure ReferencePpgtt(Ppgtt: PIntelPpgtt);
 procedure DereferencePpgtt(Ppgtt: PIntelPpgtt);
 { Maps PageCount pages (physical addresses) at GPU address Address (page
-  aligned, below 2^48) with PAT index Pat; False if a table could not be
-  made (what was mapped stays). }
+  aligned, below 2^48) with PAT index Pat (i915_gem_get_pat_index's);
+  False if a table could not be made (what was mapped stays). }
 function MapPpgttPages(Ppgtt: PIntelPpgtt; Address: QWord; Pages: PPhysicalAddress; PageCount: QWord;
   Pat: LongWord; ReadOnly: Boolean): Boolean;
 { Points PageCount pages at Address back at the scratch page. }
@@ -107,6 +112,11 @@ var
     all point at Scratch[N - 1]. }
   Scratch: array[0..Levels - 1] of TPhysicalAddress;
 
+function ScratchPageEntry: QWord;
+begin
+  Result := EncodePpgttEntryWithBits(Scratch[0], PpatUncached, False);
+end;
+
 function TableOf(Physical: TPhysicalAddress): PQWord;
 begin
   Result := PQWord(PhysicalToVirtual(Physical));
@@ -126,10 +136,12 @@ begin
   Result := AllocateZeroedPhysicalPage(PageUsageGeneral);
   if Result = 0 then
     Exit;
+  { gen8_init_scratch: the scratch page and tables uncached (the same
+    bits before and from Gen12). }
   if Level = 0 then
-    FillTable(TableOf(Result), EncodePpgttEntry(Scratch[0], IntelPatWriteBack, False))
+    FillTable(TableOf(Result), ScratchPageEntry)
   else
-    FillTable(TableOf(Result), EncodePageDirectoryEntry(Scratch[Level]));
+    FillTable(TableOf(Result), EncodeUncachedDirectoryEntry(Scratch[Level]));
   FlushCacheRange(TableOf(Result), GttPageSize);
 end;
 
@@ -160,7 +172,7 @@ begin
   Result := True;
 end;
 
-function CreatePpgtt: PIntelPpgtt;
+function CreatePpgtt(const Platform: TIntelCachePlatform): PIntelPpgtt;
 begin
   Result := nil;
   if not InitializePpgttScratch then
@@ -174,6 +186,7 @@ begin
     FreeKernelMemory(Result);
     Exit(nil);
   end;
+  Result^.Platform := Platform;
   InitializeMutex(Result^.Lock);
   Result^.References := 1;
   Result^.TablePages := 1;
@@ -253,10 +266,12 @@ var
   Current: QWord;
   First: LongWord;
   Index: LongWord;
+  CacheBits: QWord;
 begin
   Result := (Address and (GttPageSize - 1)) = 0;
   if not Result or (Address + PageCount * GttPageSize > AddressLimit) then
     Exit(False);
+  CacheBits := IntelPpgttCacheBits(Ppgtt^.Platform, Pat);
   AcquireMutex(Ppgtt^.Lock);
   Done := 0;
   Table := 0;
@@ -278,7 +293,7 @@ begin
       Break;
     end;
     Index := PpgttTableIndex(Current, 0);
-    TableOf(Table)[Index] := EncodePpgttEntry(Pages[Done], Pat, ReadOnly);
+    TableOf(Table)[Index] := EncodePpgttEntryWithBits(Pages[Done], CacheBits, ReadOnly);
     Inc(Done);
   end;
   if Table <> 0 then
@@ -304,7 +319,7 @@ begin
     if Table <> 0 then
     begin
       Index := PpgttTableIndex(Current, 0);
-      TableOf(Table)[Index] := EncodePpgttEntry(Scratch[0], IntelPatWriteBack, False);
+      TableOf(Table)[Index] := ScratchPageEntry;
       FlushEntries(Table, Index, Index);
     end;
     Inc(Done);

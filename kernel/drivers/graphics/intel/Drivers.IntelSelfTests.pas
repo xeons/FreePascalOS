@@ -70,6 +70,7 @@ uses
   Drivers.IntelRegisters,
   Drivers.IntelMmio,
   Drivers.IntelGttEntries,
+  Drivers.IntelCacheRules,
   Drivers.IntelEngineRegisters,
   Drivers.IntelRingCommands,
   Drivers.IntelEngines,
@@ -306,7 +307,9 @@ begin
   if not Result then
     Exit;
   ZeroMemory(GgttObjectAddress(Area), TestPages * GttPageSize);
-  Result := MapPpgttPages(Ppgtt, TestAreaAddress, Area.Pages, TestPages, IntelPatWriteBack, False);
+  { Cached (snooped without an LLC): the processor reads the results. }
+  Result := MapPpgttPages(Ppgtt, TestAreaAddress, Area.Pages, TestPages,
+    IntelPatIndexOfLevel(Gpu^.CachePlatform, IntelCacheLlc), False);
   if not Result then
     FreeGgttObject(Gpu, Area);
 end;

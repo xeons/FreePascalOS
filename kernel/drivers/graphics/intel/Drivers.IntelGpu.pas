@@ -109,6 +109,8 @@ uses
   Drivers.IntelDisplayReadout,
   Drivers.IntelKms,
   Drivers.IntelBuffers,
+  Drivers.IntelGemDomains,
+  Drivers.IntelCacheRules,
   Drivers.IntelDiagnostics,
   Drivers.IntelForcewake,
   Drivers.IntelGtIdentity,
@@ -316,6 +318,7 @@ begin
   Graphics^.BusIdentity.SubvendorId := PciRead16(Gpu^.Pci, PciSubsystemVendorOffset);
   Graphics^.BusIdentity.SubdeviceId := PciRead16(Gpu^.Pci, PciSubsystemOffset);
   Graphics^.Dma := Gpu^.Dma;
+  Graphics^.MapOffsetKinds := IntelMapOffsetKinds;
   Graphics^.Operations := @Operations;
   Graphics^.Context := Gpu;
 end;
@@ -324,6 +327,7 @@ procedure SetOperations(InterruptsConnected: Boolean);
 begin
   ZeroMemory(@Operations, SizeOf(Operations));
   Operations.DestroyBuffer := @DestroyIntelBuffer;
+  Operations.MapBuffer := @MapIntelBuffer;
   Operations.AtomicCheck := @IntelAtomicCheck;
   Operations.AtomicCommit := @IntelAtomicCommit;
   Operations.DirtyFramebuffer := @IntelDirtyFramebuffer;
@@ -431,6 +435,7 @@ begin
   Gpu^.Pci := Pci;
   Gpu^.PciIndex := PciDeviceIndexOf(Pci);
   Gpu^.Facts := Facts;
+  Gpu^.CachePlatform := IntelCachePlatformOf(Facts.GraphicsVersion, Facts.HasLlc);
   ReadOptions(Gpu);
   if not Gpu^.DisplayAllowed then
   begin

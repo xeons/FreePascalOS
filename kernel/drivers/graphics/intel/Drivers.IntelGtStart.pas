@@ -154,7 +154,7 @@ begin
   ApplyGtWorkarounds(Gpu);
   ProgramPrivatePat(Gpu);
   ProgramMocs(Gpu);
-  Ppgtt := CreatePpgtt;
+  Ppgtt := CreatePpgtt(Gpu^.CachePlatform);
   if Ppgtt = nil then
   begin
     Log(nil, 'no memory for the kernel''s address space: no engines');

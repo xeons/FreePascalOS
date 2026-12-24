@@ -148,9 +148,12 @@ type
     { Map: set by the driver: the physical memory, contiguous; or, for
       ordinary pages, MapPages: the addresses of the Length div page size
       pages (an array the driver keeps valid until the request is done),
-      each of which the mapping references. }
+      each of which the mapping references. Physical memory is mapped
+      write-combined with MapWriteCombining, else uncached; pages
+      write-back, or write-combined or uncached as these say. }
     MapPhysical: QWord;
     MapWriteCombining: Boolean;
+    MapUncached: Boolean;
     MapPages: Pointer;
 
     { Set when the request completes: ErrorNone or an Abi error code. }
