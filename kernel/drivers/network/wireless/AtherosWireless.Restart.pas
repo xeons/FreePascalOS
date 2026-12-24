@@ -70,6 +70,11 @@ uses
 
 { The worker's WorkCrashed (Crashed: the dump first) and WorkRecovery. }
 procedure RecoverDevice(Device: PAtherosDevice; Crashed: Boolean);
+{ mac80211's interface taken down and ath10k_stop (ath10k_halt), for
+  system sleep and the driver's stop: the scan aborted, the vdev
+  deleted, the peers forgotten, ath10k_core_stop with the pdev suspend.
+  The configuration mutex held; True if the device was running. }
+function HaltAtheros(Device: PAtherosDevice): Boolean;
 { The worker's WorkResume. }
 procedure StartAfterResume(Device: PAtherosDevice);
 { The power handlers (Io.PowerManagement). }
@@ -270,10 +275,30 @@ begin
     WirelessFirmwareRecovered(Device^.Wireless);
 end;
 
+function HaltAtheros(Device: PAtherosDevice): Boolean;
+var
+  Status: Integer;
+begin
+  Result := Device^.Running and not Device^.Crashed and not Device^.Wedged;
+  if not Result then
+    Exit;
+  Device^.Running := False;
+  Device^.ScanNextBand := -1;
+  AbortScan(Device);
+  if Device^.VdevCreated then
+  begin
+    Status := DeleteVdev(Device, Device^.VdevId);
+    if Status <> 0 then
+      ReportNumber(Device, 'failed to delete WMI vdev: ', Status);
+    Device^.VdevCreated := False;
+  end;
+  ForgetStation(Device);
+  StopCore(Device, True);
+end;
+
 procedure SuspendAtheros(Context: Pointer);
 var
   Device: PAtherosDevice;
-  Status: Integer;
 begin
   Device := PAtherosDevice(Context);
   if not Device^.WorkerStarted then
@@ -285,23 +310,9 @@ begin
     ath10k_remove_interface), then ath10k_stop. }
   AtherosLeave(Device);
   AcquireMutex(Device^.ConfigurationMutex);
-  if Device^.Running and not Device^.Crashed and not Device^.Wedged then
-  begin
-    Device^.Running := False;
-    Device^.ScanNextBand := -1;
-    AbortScan(Device);
-    if Device^.VdevCreated then
-    begin
-      Status := DeleteVdev(Device, Device^.VdevId);
-      if Status <> 0 then
-        ReportNumber(Device, 'failed to delete WMI vdev: ', Status);
-      Device^.VdevCreated := False;
-    end;
-    ForgetStation(Device);
-    StopCore(Device, True);
-    { ath10k_pci_suspend's sleep: the chip is kept awake (no pci_ps). }
+  { ath10k_pci_suspend's sleep: the chip is kept awake (no pci_ps). }
+  if HaltAtheros(Device) then
     Device^.Suspended := True;
-  end;
   ReleaseMutex(Device^.ConfigurationMutex);
 end;
 

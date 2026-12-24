@@ -66,6 +66,7 @@ implementation
 
 uses
   Kernel.Events,
+  Kernel.Threads,
   Io.Pci,
   Io.Firmware,
   Firmware.ReportTables,
@@ -138,6 +139,9 @@ begin
 end;
 
 { The first of Names[First..Count - 1] there is: 0, and its index. }
+const
+  StopPollMilliseconds = 100;
+
 function Fetch(Device: PAtherosDevice; var Names: TNames; First, Count: Integer; Flags: LongWord;
   out Data: PByte; out Size: QWord; out Index: Integer): Integer;
 var
@@ -152,7 +156,11 @@ begin
   Request.Size := 0;
   Request.Index := -1;
   RequestDeviceFirmware(Device^.Node, @Pointers[0], Count - First, Flags, @Delivered, @Request);
-  WaitForEvent(Request.Done);
+  { A driver's stop while the request is held (no system volume yet)
+    withdraws it; one being answered is waited for. }
+  while WaitForEventWithOptions(Request.Done, StopPollMilliseconds, False) <> WaitSignaled do
+    if Device^.Stopping and (WithdrawFirmwareRequests(@Request) > 0) then
+      Exit(ErrorNotFound);
   Data := Request.Data;
   Size := Request.Size;
   Index := -1;

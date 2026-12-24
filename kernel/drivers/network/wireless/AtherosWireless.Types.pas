@@ -185,6 +185,7 @@ type
     { The device node (Io.DeviceNodes), for the firmware requests. }
     Node: Pointer;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     ChipId: LongWord;
     TargetVersion: LongWord;
@@ -364,6 +365,11 @@ type
     WorkerStarted: Boolean;
     WorkEvent: TEvent;
     WorkPending: PtrUInt;
+    { The driver's stop: the bring-up thread (the worker after it) ends
+      at Stopping and says so with ThreadEnded, as the kernel's. }
+    Stopping: Boolean;
+    ThreadRunning: Boolean;
+    ThreadEnded: TEvent;
     { The station's configuration (ar->conf_mutex). }
     ConfigurationMutex: TMutex;
     Own: TAtherosOwnCapabilities;

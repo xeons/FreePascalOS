@@ -78,6 +78,8 @@ begin
   Device^.WorkerStarted := True;
   repeat
     WaitForEvent(Device^.WorkEvent);
+    if Device^.Stopping then
+      Break;
     Work := AtomicExchange(Device^.WorkPending, 0);
     if (Work and (WorkCrashed or WorkRecovery)) <> 0 then
     begin
@@ -104,7 +106,7 @@ begin
         ReportNumber(Device, 'failed to set rfkill enable param: ', Status);
     end;
     ReleaseMutex(Device^.ConfigurationMutex);
-  until False;
+  until Device^.Stopping;
 end;
 
 end.
