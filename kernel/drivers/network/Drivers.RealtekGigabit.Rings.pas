@@ -84,6 +84,9 @@ function AllocateRealtekRings(var Rings: TRealtekRings; Registers: PByte; Card: 
   registers must be unlocked). }
 procedure ProgramRealtekRings(var Rings: TRealtekRings);
 procedure StopRealtekRings(var Rings: TRealtekRings);
+{ The rings' memory and buffers let go (a driver's removal, the rings
+  stopped). }
+procedure FreeRealtekRings(var Rings: TRealtekRings);
 { True if a pass did not take everything (call again). }
 function ReceiveRealtekFrames(var Rings: TRealtekRings): Boolean;
 procedure ReclaimRealtekTransmits(var Rings: TRealtekRings);
@@ -167,6 +170,18 @@ begin
   Rings.IsStopped := False;
   ReleaseSpinLock(Rings.TransmitLock, TransmitLevel);
   ReleaseSpinLock(Rings.ReceiveLock, ReceiveLevel);
+end;
+
+procedure FreeRealtekRings(var Rings: TRealtekRings);
+begin
+  FreeNetworkBuffers(@Rings.ReceiveBuffers[0], RealtekReceiveDescriptors);
+  FreeNetworkBuffers(@Rings.TransmitBuffers[0], RealtekTransmitDescriptors);
+  if Rings.ReceiveRing.Address <> nil then
+    FreeDmaBuffer(Rings.ReceiveRing);
+  if Rings.TransmitRing.Address <> nil then
+    FreeDmaBuffer(Rings.TransmitRing);
+  Rings.ReceiveDescriptors := nil;
+  Rings.TransmitDescriptors := nil;
 end;
 
 procedure StopRealtekRings(var Rings: TRealtekRings);

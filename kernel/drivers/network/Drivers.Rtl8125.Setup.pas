@@ -53,6 +53,7 @@ unit Drivers.Rtl8125.Setup;
 interface
 
 uses
+  Kernel.Events,
   Drivers.RealtekGigabit,
   Drivers.RealtekFirmware,
   Drivers.Rtl8125.Versions;
@@ -68,6 +69,8 @@ type
     Version: PRtl8125Version;
     Firmware: TRealtekFirmware;
     HasFirmware: Boolean;
+    { Signalled once the PHY patch's answer is handled (a stop waits). }
+    FirmwareAnswered: TEvent;
   end;
 
 { The chip's BringUp (Drivers.RealtekGigabit). }

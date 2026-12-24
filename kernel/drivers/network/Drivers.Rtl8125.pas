@@ -58,6 +58,8 @@ uses
   Runtime.Text,
   Memory.KernelHeap,
   Kernel.Mutex,
+  Kernel.Events,
+  Kernel.Threads,
   Io.Pci,
   Io.Firmware,
   Io.NetworkAdapters,
@@ -156,12 +158,14 @@ begin
   if Data = nil then
   begin
     ReportRealtek(Card, 'running without the PHY firmware patch');
+    SignalEvent(State^.FirmwareAnswered);
     Exit;
   end;
   if not ParseRealtekFirmware(Data, Size, Firmware) then
   begin
     ReportRealtek(Card, 'the PHY firmware patch is malformed; running without it');
     FreeKernelMemory(Data);
+    SignalEvent(State^.FirmwareAnswered);
     Exit;
   end;
   DebugBeginMessage;
@@ -185,6 +189,7 @@ begin
   if not Card^.IsSuspended then
     ConfigureRtl8125Phy(Card);
   ReleaseMutex(Card^.ConfigurationLock);
+  SignalEvent(State^.FirmwareAnswered);
 end;
 
 { --- Finding cards ------------------------------------------------------------------ }
@@ -229,7 +234,7 @@ begin
   CopyText(Description + TextLength(Description), @XidText[0], Capacity - TextLength(Description));
 end;
 
-function StartCard(Pci: PPciDevice): Boolean;
+function StartCard(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Chip: TRealtekChip;
   Card: PRealtekCard;
@@ -241,6 +246,7 @@ begin
   State := PRtl8125State(AllocateZeroedKernelMemory(SizeOf(TRtl8125State)));
   if State = nil then
     Exit;
+  InitializeEvent(State^.FirmwareAnswered, EventKindNotification, False);
   Chip.InterruptMaskRegister := Rtl8125InterruptMask;
   Chip.InterruptStatusRegister := Rtl8125InterruptStatus;
   Chip.WideInterruptRegisters := True;
@@ -272,6 +278,7 @@ begin
   DescribeCard(State, Xid, @Description[0], SizeOf(Description));
   if not StartRealtekCard(Card, @Description[0]) then
     Exit;
+  Node^.DriverContext := Card;
   RequestFirmware(State^.Version^.FirmwareName, @FirmwareArrived, Card);
   Result := True;
 end;
@@ -282,10 +289,48 @@ var
 
 function StartRtl8125Device(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  if StartCard(PciOfNode(Node)) then
+  if StartCard(Node, PciOfNode(Node)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
+end;
+
+const
+  FirmwareAnswerMilliseconds = 5000;
+
+{ rtl_remove_one: the PHY patch's answer waited for (a request still
+  held withdrawn), the card stopped as the RTL8168's. }
+function StopRtl8125Device(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Card: PRealtekCard;
+  State: PRtl8125State;
+begin
+  Result := True;
+  Card := PRealtekCard(Node^.DriverContext);
+  if Card = nil then
+    Exit;
+  State := PRtl8125State(Card^.ChipData);
+  if not EventIsSignaled(State^.FirmwareAnswered) and (WithdrawFirmwareRequests(Card) = 0) and
+    (WaitForEventWithOptions(State^.FirmwareAnswered, FirmwareAnswerMilliseconds, False) <> WaitSignaled) then
+    Exit(False);
+  StopRealtekCard(Card);
+end;
+
+{ rtl_release_firmware, then the card. }
+procedure RemoveRtl8125Device(Node: PDeviceNode);
+var
+  Card: PRealtekCard;
+  State: PRtl8125State;
+begin
+  Card := PRealtekCard(Node^.DriverContext);
+  if Card = nil then
+    Exit;
+  State := PRtl8125State(Card^.ChipData);
+  if State^.HasFirmware and (State^.Firmware.FileData <> nil) then
+    FreeKernelMemory(State^.Firmware.FileData);
+  FreeKernelMemory(State);
+  FreeRealtekCard(Card);
+  Node^.DriverContext := nil;
 end;
 
 procedure RegisterRtl8125Driver;
@@ -296,6 +341,8 @@ begin
   Rtl8125Matches[3] := PciDeviceMatch($10EC, $5000, nil);
   Rtl8125Matches[4] := EndOfMatches;
   RegisterPciDriver(Rtl8125Description, 'r8125', @Rtl8125Matches[0], DeviceServiceIoSystem, @StartRtl8125Device);
+  Rtl8125Description.StopDevice := @StopRtl8125Device;
+  Rtl8125Description.RemoveDevice := @RemoveRtl8125Device;
 end;
 
 end.
