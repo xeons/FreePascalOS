@@ -72,6 +72,7 @@ uses
   Drivers.AsusWmi,
   Drivers.WmiBinaryMof,
   Drivers.AcerWireless,
+  Drivers.IntelVirtualButtons,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -146,6 +147,7 @@ begin
   RegisterAsusWmiDriver;
   RegisterWmiBinaryMofDriver;
   RegisterAcerWirelessDriver;
+  RegisterIntelVirtualButtonsDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;

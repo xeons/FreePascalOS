@@ -398,6 +398,16 @@ kacpi notify workqueue), where it may log, evaluate AML and report keys.
 `10251229` (SMKB); its Notify 80h is `KEY_RFKILL` pressed and released,
 any other value is logged as an unknown SMKB event.
 
+**Intel virtual buttons** (`Drivers.IntelVirtualButtons`, intel/vbtn.c):
+`INT33D6` has buttons with `VBDL` (evaluated once the notify handler is
+in) and switches with `VGBS` on a convertible or detachable (SMBIOS
+chassis 31, 32, `Firmware.SystemIdentity`) or a listed model, never on a
+dual-accelerometer one. Notify codes: even pressed, odd released, through
+the button map (C0h power, C2h/C3h the Windows key, C4h/C6h volume,
+C8h/C9h rotate lock) and the switch map (CCh tablet, CDh laptop; the dock
+codes ignored). Not done: the wake-up mode around suspend and `VGBS` after
+resume.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags
