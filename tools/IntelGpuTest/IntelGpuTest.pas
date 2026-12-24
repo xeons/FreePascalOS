@@ -46,6 +46,7 @@ uses
   Gen9PanelTests,
   Gen9PipeTests,
   Gen9GtTests,
+  Gen9PowerTests,
   CacheTests,
   HdmiTests,
   HotplugTests;
@@ -68,6 +69,7 @@ begin
   RunGen9PanelTests;
   RunGen9PipeTests;
   RunGen9GtTests;
+  RunGen9PowerTests;
   RunCacheTests;
   if ParamStr(2) <> '' then
     RunHdmiTests(ExtractFilePath(ParamStr(2)))
