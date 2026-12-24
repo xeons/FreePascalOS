@@ -138,6 +138,10 @@ type
 function RegisterDisplay(const Adapter: TDisplayAdapter): Boolean;
 { How many displays there are. }
 function DisplayCount: LongInt;
+{ The console's display (/dev/display) is held for the node now
+  starting (the current ledger owner): its driver started again takes
+  the console back rather than a display of its own. }
+function ConsoleDisplayAwaitsDriver: Boolean;
 { What display Number (0: /dev/display) is like, for the hardware
   report; False if there is none. }
 function DescribeDisplay(Number: LongInt; out Description: TAbiDisplayDescription): Boolean;
@@ -166,6 +170,12 @@ var
 function DisplayCount: LongInt;
 begin
   Result := RegisteredDisplayCount;
+end;
+
+function ConsoleDisplayAwaitsDriver: Boolean;
+begin
+  Result := (RegisteredDisplayCount > 0) and DisplayIsDetached(Displays[0]) and
+    (CurrentLedgerOwner <> LedgerOwnerKernel) and (Displays[0]^.OwnerNode = CurrentLedgerOwner);
 end;
 
 function DisplayOfDevice(Device: PDeviceObject): PDisplay;
