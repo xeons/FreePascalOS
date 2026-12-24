@@ -134,6 +134,7 @@ begin
   Operations.FreeJob := @FreeIntelJob;
   Result := StartGraphicsScheduler(@Engine^.Scheduler, Engine^.Name, @Operations, QueueDepth, JobTimeoutMilliseconds,
     Engine);
+  Engine^.SchedulerStarted := Result;
   if not Result then
   begin
     DebugBeginMessage;

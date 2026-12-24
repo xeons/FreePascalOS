@@ -51,6 +51,7 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Drivers.DisplayDevice,
+  Drivers.DisplayHolds,
   Drivers.GraphicsOptions,
   Drivers.NarrowFramebuffer,
   Drivers.FirmwareConsole,
@@ -141,6 +142,7 @@ end;
 procedure InitializeDisplays(const Framebuffer: TFramebufferInformation);
 begin
   WriteGraphicsOptionsSummary;
+  RegisterDisplayHolds;
   SetFirmwareFramebuffer(Framebuffer);
   TakeConsoleOver(Framebuffer);
   if not ConsoleIsTaken then

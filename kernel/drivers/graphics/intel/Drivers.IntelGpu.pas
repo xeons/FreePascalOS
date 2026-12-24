@@ -137,6 +137,8 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.PciBus,
+  Drivers.DisplayDevice,
+  Drivers.IntelGpuStop,
   Drivers.FirmwareConsole;
 
 var
@@ -423,6 +425,9 @@ begin
   end;
   for Pipe := 0 to MaximumIntelPipes - 1 do
   begin
+    { What the stop shows the firmware's framebuffer at again. }
+    Gpu^.Pipes[Pipe].FirmwarePlaneWidth := Gpu^.Pipes[Pipe].Readout.PlaneWidth;
+    Gpu^.Pipes[Pipe].FirmwarePlaneHeight := Gpu^.Pipes[Pipe].Readout.PlaneHeight;
     LogPipeReadout(Gpu, Pipe);
     if Gpu^.Facts.IsGen9LowPower and Gpu^.Pipes[Pipe].Readout.Lit and (Gpu^.Pipes[Pipe].Readout.Port >= 0) then
       LogBroxtonPort(Gpu, Gpu^.Pipes[Pipe].Readout.Port);
@@ -434,7 +439,7 @@ begin
   Result := True;
 end;
 
-function TakeConsole(Pci: PPciDevice; const Facts: TIntelPlatformFacts;
+function TakeConsole(Node: PDeviceNode; Pci: PPciDevice; const Facts: TIntelPlatformFacts;
   const Framebuffer: TFramebufferInformation): Boolean;
 var
   Gpu: PIntelGpu;
@@ -501,6 +506,8 @@ begin
     Log('the graphics device could not be registered; the firmware''s framebuffer stays');
     Exit;
   end;
+  { From here the stop (Drivers.IntelGpuStop) undoes it. }
+  Node^.DriverContext := Gpu;
   { The display codec's audio ports (its composite,
     Drivers.HdAudio.HdmiCodec): monitors' ELDs, the AUD_* sequence. }
   StartIntelDisplayAudio(Gpu);
@@ -547,6 +554,7 @@ function StartIntelGpu(Node: PDeviceNode): TDeviceStartStatus;
 var
   Pci: PPciDevice;
   Facts: TIntelPlatformFacts;
+  Again: Boolean;
 begin
   Pci := PciOfNode(Node);
   if not FindIntelPlatform(Pci^.DeviceId, Facts) then
@@ -554,7 +562,10 @@ begin
     SetNodeReason(Node, 'not a platform this driver knows');
     Exit(DeviceStartDeclined);
   end;
-  if not ConsoleTakeoverIsOpen or ConsoleIsTaken then
+  { Started again after its stop: the console's display waits for it,
+    and the pipes show the firmware's framebuffer as at boot. }
+  Again := ConsoleDisplayAwaitsDriver;
+  if not Again and (not ConsoleTakeoverIsOpen or ConsoleIsTaken) then
   begin
     SetNodeReason(Node, 'only takes the firmware''s console over');
     Exit(DeviceStartDeclined);
@@ -565,7 +576,7 @@ begin
     Exit(DeviceStartDeclined);
   end;
   DisplayLeftAlone := False;
-  if TakeConsole(Pci, Facts, FirmwareFramebuffer) then
+  if TakeConsole(Node, Pci, Facts, FirmwareFramebuffer) then
   begin
     MarkConsoleTaken;
     Exit(DeviceStartOk);
@@ -584,11 +595,11 @@ begin
   IntelGpuMatches[0] := PciClassMatch(IntelVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
   IntelGpuMatches[1] := EndOfMatches;
   RegisterPciDriver(IntelGpuDescription, 'intel-gpu', @IntelGpuMatches[0], DeviceServiceDisplays, @StartIntelGpu);
-  { docs/architecture/stop-and-start.md, "Not converted": displays have
-    no unregister or class hold yet (programs map their framebuffers,
-    the console draws on them). }
-  IntelGpuDescription.StopRefusal := 'a display: the display layer cannot let go of one yet (no display hold)';
-  IntelGpuDescription.Flags := DriverFlagConsoleOnly;
+  { i915_pci_remove (Drivers.IntelGpuStop). }
+  IntelGpuDescription.NodeStopRefusal := @RefuseIntelGpuStop;
+  IntelGpuDescription.StopDevice := @StopIntelGpu;
+  IntelGpuDescription.RemoveDevice := @RemoveIntelGpu;
+  IntelGpuDescription.Flags := DriverFlagConsoleOnly or DriverFlagScansOutAfterStop;
 end;
 
 end.

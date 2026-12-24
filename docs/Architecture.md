@@ -2231,6 +2231,7 @@ migration phase 3 of the driver framework as far as it is built: the driver cont
     - Deadlines ([in The driver contract](architecture/stop-and-start.md#the-driver-contract))
   - [Device queues](architecture/stop-and-start.md#device-queues)
   - [Class holds](architecture/stop-and-start.md#class-holds)
+  - [The display hold](architecture/stop-and-start.md#the-display-hold)
   - [Device actions](architecture/stop-and-start.md#device-actions)
   - [System sleep](architecture/stop-and-start.md#system-sleep)
   - [Converted](architecture/stop-and-start.md#converted)

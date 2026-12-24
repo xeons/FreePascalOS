@@ -33,6 +33,14 @@
 
   Suspending stops the device's commits and asks the driver to save its
   state; resuming commits the whole KMS state again.
+
+  A device outlives its driver's stop as Linux's drm_dev_unplug lets it
+  (Graphics.DeviceUnplug): every call through its nodes passes a gate
+  (drm_dev_enter and drm_dev_exit) that the unplug closes and drains;
+  its open files become husks that answer ErrorNoDevice until closed.
+  The minor and the nodes are the node's: the next driver started on
+  the same device node registers its device into them again (card0
+  stays card0), so a program opens it again by the same name.
 }
 unit Graphics.Devices;
 
@@ -55,6 +63,15 @@ function GraphicsDeviceAt(Index: LongInt): PGraphicsDevice;
   up). The device's Lock is held. }
 procedure RecommitKmsState(Device: PGraphicsDevice);
 
+{ For Graphics.DeviceUnplug. Closes Device's nodes: no new call, then
+  waits for those inside (False if some were still in after
+  Milliseconds); the nodes and the minor wait for the next driver of
+  the same device node. }
+function CloseGraphicsNodes(Device: PGraphicsDevice; Milliseconds: QWord): Boolean;
+{ Every open file of Device is let go of as if closed, and kept as a
+  husk until its program closes it. }
+procedure HuskGraphicsFiles(Device: PGraphicsDevice);
+
 implementation
 
 uses
@@ -62,6 +79,11 @@ uses
   Abi.Graphics,
   Runtime.Memory,
   Runtime.Text,
+  Runtime.Atomic,
+  Kernel.Clock,
+  Kernel.Scheduler,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
   Memory.Layout,
   Kernel.Mutex,
   Kernel.SpinLock,
@@ -89,15 +111,28 @@ const
   RenderMode = $1B6; { rw-rw-rw- }
 
 type
+  { A node's device object's extension: the kernel's, for good. }
   PGraphicsNode = ^TGraphicsNode;
   TGraphicsNode = record
+    { nil while the minor has no driver. }
     Device: PGraphicsDevice;
     Kind: TGraphicsNodeKind;
+    { Calls inside through this node now. }
+    Calls: Int64;
+  end;
+
+  { A minor: its device now (nil: unplugged, waiting for the next driver
+    of OwnerNode) and its nodes. }
+  TGraphicsSlot = record
+    Device: PGraphicsDevice;
+    OwnerNode: LongWord;
+    PrimaryNode: PDeviceObject;
+    RenderNode: PDeviceObject;
   end;
 
 var
   GraphicsDriver: PDriverObject;
-  Devices: array[0..MaximumGraphicsDevices - 1] of PGraphicsDevice;
+  Slots: array[0..MaximumGraphicsDevices - 1] of TGraphicsSlot;
   RegisteredCount: LongInt;
 
 function GraphicsDeviceCount: LongInt;
@@ -109,7 +144,7 @@ function GraphicsDeviceAt(Index: LongInt): PGraphicsDevice;
 begin
   if (Index < 0) or (Index >= RegisteredCount) then
     Exit(nil);
-  Result := Devices[Index];
+  Result := Slots[Index].Device;
 end;
 
 function AllocateChunk(Bytes: QWord): Pointer;
@@ -129,14 +164,44 @@ begin
   Result := PGraphicsNode(Device^.Extension);
 end;
 
+{ drm_dev_enter: the node's device, counted as called into until
+  LeaveNode; nil (nothing to leave) once it is unplugged. }
+function EnterNode(Node: PGraphicsNode): PGraphicsDevice;
+begin
+  AtomicIncrement(Node^.Calls);
+  FullMemoryBarrier;
+  Result := Node^.Device;
+  if (Result = nil) or Result^.Unplugged then
+  begin
+    AtomicDecrement(Node^.Calls);
+    Result := nil;
+  end;
+end;
+
+procedure LeaveNode(Node: PGraphicsNode);
+begin
+  AtomicDecrement(Node^.Calls);
+end;
+
+function OpenFileOf(Node: PGraphicsNode; Graphics: PGraphicsDevice; var Request: TIoRequest): LongInt; forward;
+
 function OpenNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   Node: PGraphicsNode;
   Graphics: PGraphicsDevice;
-  File_: PGraphicsFile;
 begin
   Node := NodeOf(Device);
-  Graphics := Node^.Device;
+  Graphics := EnterNode(Node);
+  if Graphics = nil then
+    Exit(ErrorNoDevice);
+  Result := OpenFileOf(Node, Graphics, Request);
+  LeaveNode(Node);
+end;
+
+function OpenFileOf(Node: PGraphicsNode; Graphics: PGraphicsDevice; var Request: TIoRequest): LongInt;
+var
+  File_: PGraphicsFile;
+begin
   File_ := AllocateZeroedKernelMemory(SizeOf(TGraphicsFile));
   if File_ = nil then
     Exit(ErrorOutOfMemory);
@@ -169,16 +234,9 @@ begin
   Request.OpenFile^.ReadyEvent := @File_^.Ready;
 end;
 
-function CloseNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
-var
-  Graphics: PGraphicsDevice;
-  File_: PGraphicsFile;
+{ What closing File_ lets go of (the record itself stays). }
+procedure TearDownFile(Graphics: PGraphicsDevice; File_: PGraphicsFile);
 begin
-  Result := ErrorNone;
-  File_ := PGraphicsFile(Request.OpenFile^.Context);
-  if File_ = nil then
-    Exit;
-  Graphics := File_^.Device;
   AcquireMutex(Graphics^.Lock);
   WaitForFileCommits(Graphics, File_);
   ForgetFileVblankWaiters(Graphics, File_);
@@ -205,6 +263,32 @@ begin
   CloseAllBufferHandles(File_);
   DestroyAllSyncObjectHandles(File_);
   DiscardGraphicsEvents(File_);
+end;
+
+function CloseNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
+var
+  Node: PGraphicsNode;
+  Graphics: PGraphicsDevice;
+  File_: PGraphicsFile;
+begin
+  Result := ErrorNone;
+  File_ := PGraphicsFile(Request.OpenFile^.Context);
+  if File_ = nil then
+    Exit;
+  Node := NodeOf(Device);
+  if not File_^.Husk then
+  begin
+    Graphics := EnterNode(Node);
+    if Graphics <> nil then
+    begin
+      TearDownFile(Graphics, File_);
+      LeaveNode(Node);
+    end
+    else
+      { Its device is being unplugged: the unplug lets go of the file. }
+      while not File_^.Husk do
+        SleepMilliseconds(1);
+  end;
   Request.OpenFile^.ReadyEvent := nil;
   Request.OpenFile^.Context := nil;
   FreeKernelMemory(File_);
@@ -212,11 +296,16 @@ end;
 
 function ReadNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
+  Node: PGraphicsNode;
   File_: PGraphicsFile;
   Bytes: Int64;
 begin
   File_ := PGraphicsFile(Request.OpenFile^.Context);
+  Node := NodeOf(Device);
+  if File_^.Husk or (EnterNode(Node) = nil) then
+    Exit(ErrorNoDevice);
   Bytes := ReadGraphicsEvents(File_, Request.Buffer, Request.Length, False);
+  LeaveNode(Node);
   if Bytes < 0 then
     Exit(LongInt(-Bytes));
   Request.Information := Bytes;
@@ -225,25 +314,43 @@ end;
 
 function ControlNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
+  Node: PGraphicsNode;
   File_: PGraphicsFile;
 begin
   File_ := PGraphicsFile(Request.OpenFile^.Context);
   Request.Information := 0;
+  Node := NodeOf(Device);
+  if File_^.Husk or (EnterNode(Node) = nil) then
+    Exit(ErrorNoDevice);
   Result := DispatchGraphicsIoctl(File_^.Device, File_, Request.ControlCode, Request.Buffer, Request.Length);
+  LeaveNode(Node);
 end;
 
 { mmap at a buffer's fake offset: its pages, or its range of the BAR
   (device memory, write-combined), or what the driver says for the
   offset's kind. }
+function MapBufferOf(File_: PGraphicsFile; var Request: TIoRequest): LongInt; forward;
+
 function MapNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
+  Node: PGraphicsNode;
   File_: PGraphicsFile;
+begin
+  File_ := PGraphicsFile(Request.OpenFile^.Context);
+  Node := NodeOf(Device);
+  if File_^.Husk or (EnterNode(Node) = nil) then
+    Exit(ErrorNoDevice);
+  Result := MapBufferOf(File_, Request);
+  LeaveNode(Node);
+end;
+
+function MapBufferOf(File_: PGraphicsFile; var Request: TIoRequest): LongInt;
+var
   Graphics: PGraphicsDevice;
   Buffer: PGraphicsBufferObject;
   Inside: QWord;
   Kind: LongWord;
 begin
-  File_ := PGraphicsFile(Request.OpenFile^.Context);
   Graphics := File_^.Device;
   Buffer := FindBufferAtOffset(Graphics, Request.Offset, Request.Length, Inside);
   if Buffer = nil then
@@ -290,9 +397,61 @@ begin
   Result := CreateDevice(GraphicsDriver, Name, DeviceKindCharacter, Mode, SizeOf(TGraphicsNode));
   if Result = nil then
     Exit;
+  { The node is the minor's, for good (the next driver gets it). }
+  LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Result), LedgerOwnerKernel);
   Node := NodeOf(Result);
   Node^.Device := Device;
   Node^.Kind := Kind;
+end;
+
+{ --- Unplugging ---------------------------------------------------------------------- }
+
+function WaitForNodeCalls(Node: PDeviceObject; GiveUpAt: QWord): Boolean;
+begin
+  Result := True;
+  if Node = nil then
+    Exit;
+  while NodeOf(Node)^.Calls <> 0 do
+  begin
+    if UptimeMilliseconds > GiveUpAt then
+      Exit(False);
+    SleepMilliseconds(1);
+  end;
+end;
+
+procedure EmptyNode(Node: PDeviceObject);
+begin
+  if Node <> nil then
+    NodeOf(Node)^.Device := nil;
+end;
+
+function CloseGraphicsNodes(Device: PGraphicsDevice; Milliseconds: QWord): Boolean;
+var
+  GiveUpAt: QWord;
+begin
+  Device^.Unplugged := True;
+  FullMemoryBarrier;
+  GiveUpAt := UptimeMilliseconds + Milliseconds;
+  Result := WaitForNodeCalls(Device^.PrimaryNode, GiveUpAt);
+  Result := WaitForNodeCalls(Device^.RenderNode, GiveUpAt) and Result;
+  EmptyNode(Device^.PrimaryNode);
+  EmptyNode(Device^.RenderNode);
+  if (Device^.Minor >= 0) and (Device^.Minor < RegisteredCount) and (Slots[Device^.Minor].Device = Device) then
+    Slots[Device^.Minor].Device := nil;
+end;
+
+procedure HuskGraphicsFiles(Device: PGraphicsDevice);
+var
+  File_: PGraphicsFile;
+begin
+  while Device^.Files <> nil do
+  begin
+    File_ := Device^.Files;
+    TearDownFile(Device, File_);
+    File_^.Husk := True;
+    { A program waiting for events wakes, to read ErrorNoDevice. }
+    SignalEvent(File_^.Ready);
+  end;
 end;
 
 { --- Power ---------------------------------------------------------------------- }
@@ -381,18 +540,67 @@ begin
   DebugEndMessage;
 end;
 
-function RegisterGraphicsDevice(Device: PGraphicsDevice): LongInt;
+{ The minor the node of the current ledger owner had before its driver
+  stopped (-1: none). }
+function MinorOfCurrentOwner: LongInt;
+var
+  Owner: TLedgerOwner;
+  Index: LongInt;
+begin
+  Result := -1;
+  Owner := CurrentLedgerOwner;
+  if Owner = LedgerOwnerKernel then
+    Exit;
+  for Index := 0 to RegisteredCount - 1 do
+    if (Slots[Index].Device = nil) and (Slots[Index].OwnerNode = Owner) then
+      Exit(Index);
+end;
+
+function MakeNodes(Device: PGraphicsDevice; Slot: LongInt): LongInt;
 var
   Name: array[0..15] of Char;
   Digits: TNumberText;
 begin
-  if RegisteredCount = MaximumGraphicsDevices then
-    Exit(ErrorNoSpace);
+  if Slots[Slot].PrimaryNode = nil then
+  begin
+    CopyText(@Name[0], 'card', SizeOf(Name));
+    CopyText(@Name[4], FormatDecimal(Device^.Minor, Digits), SizeOf(Name) - 4);
+    Slots[Slot].PrimaryNode := MakeNode(Device, @Name[0], GraphicsNodePrimary, CardMode);
+    if Slots[Slot].PrimaryNode = nil then
+      Exit(ErrorOutOfMemory);
+  end;
+  if ((Device^.Features and GraphicsFeatureRender) <> 0) and (Slots[Slot].RenderNode = nil) then
+  begin
+    CopyText(@Name[0], 'renderD', SizeOf(Name));
+    CopyText(@Name[7], FormatDecimal(DrmRenderMinorBase + Device^.Minor, Digits), SizeOf(Name) - 7);
+    Slots[Slot].RenderNode := MakeNode(Device, @Name[0], GraphicsNodeRender, RenderMode);
+  end;
+  Device^.PrimaryNode := Slots[Slot].PrimaryNode;
+  if (Device^.Features and GraphicsFeatureRender) <> 0 then
+    Device^.RenderNode := Slots[Slot].RenderNode;
+  Result := ErrorNone;
+end;
+
+function RegisterGraphicsDevice(Device: PGraphicsDevice): LongInt;
+var
+  Slot: LongInt;
+  Again: Boolean;
+begin
+  { A driver started again on its node takes its minor back. }
+  Slot := MinorOfCurrentOwner;
+  Again := Slot >= 0;
+  if not Again then
+  begin
+    if RegisteredCount = MaximumGraphicsDevices then
+      Exit(ErrorNoSpace);
+    Slot := RegisteredCount;
+  end;
   if GraphicsDriver = nil then
     CreateGraphicsDriver;
   if GraphicsDriver = nil then
     Exit(ErrorOutOfMemory);
-  Device^.Minor := RegisteredCount;
+  Device^.Minor := Slot;
+  Device^.Unplugged := False;
   Device^.CommitFenceContext := AllocateFenceContexts(1);
   if (Device^.Features and GraphicsFeatureModeset) <> 0 then
   begin
@@ -404,19 +612,18 @@ begin
     end;
   end;
   StartKmsCommits(Device);
-  CopyText(@Name[0], 'card', SizeOf(Name));
-  CopyText(@Name[4], FormatDecimal(Device^.Minor, Digits), SizeOf(Name) - 4);
-  Device^.PrimaryNode := MakeNode(Device, @Name[0], GraphicsNodePrimary, CardMode);
-  if Device^.PrimaryNode = nil then
-    Exit(ErrorOutOfMemory);
-  if (Device^.Features and GraphicsFeatureRender) <> 0 then
-  begin
-    CopyText(@Name[0], 'renderD', SizeOf(Name));
-    CopyText(@Name[7], FormatDecimal(DrmRenderMinorBase + Device^.Minor, Digits), SizeOf(Name) - 7);
-    Device^.RenderNode := MakeNode(Device, @Name[0], GraphicsNodeRender, RenderMode);
-  end;
-  Devices[RegisteredCount] := Device;
-  Inc(RegisteredCount);
+  Result := MakeNodes(Device, Slot);
+  if Result <> ErrorNone then
+    Exit;
+  Slots[Slot].OwnerNode := CurrentLedgerOwner;
+  if not Again then
+    Inc(RegisteredCount);
+  FullMemoryBarrier;
+  Slots[Slot].Device := Device;
+  { The nodes lead to it now. }
+  NodeOf(Device^.PrimaryNode)^.Device := Device;
+  if Device^.RenderNode <> nil then
+    NodeOf(Device^.RenderNode)^.Device := Device;
   RegisterPowerHandler(@Device^.Name[0], PowerStageServices, @SuspendGraphicsDevice, @ResumeGraphicsDevice,
     Device);
   LogDevice(Device);

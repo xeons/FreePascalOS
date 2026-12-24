@@ -87,6 +87,15 @@ function StartAmdPsp(Gpu: PAmdGpu): Boolean;
 function LoadFirmwareThroughPsp(Gpu: PAmdGpu; const FirmwareFile: TAmdFirmwareFile; FirmwareType: LongWord;
   What: PChar): Boolean;
 
+{ psp_hw_fini for what stage 4 did: the kernel-mode ring destroyed
+  (psp_v13_0_ring_stop's GFX_CTRL_CMD_ID_DESTROY_RINGS); the TMR, in
+  VRAM the driver no longer uses, is only let go of (psp_tmr_terminate
+  frees its buffer object). The secure OS keeps running. }
+procedure StopAmdPsp(Gpu: PAmdGpu);
+{ What the PSP's state took from the heap: the secure OS's file and
+  the state. }
+procedure FreeAmdPsp(Gpu: PAmdGpu);
+
 const
   PspFirmwareTypeCpMe = 1;
   PspFirmwareTypeCpPfp = 2;
@@ -145,6 +154,10 @@ const
   MailboxResponse = $80000000;
   MailboxMask = $8000FFFF;
   RingTypeKernelMode = 2;
+  { psp_gfx_if.h's GFX_CTRL_CMD_ID_DESTROY_RINGS. }
+  ControlDestroyRings = $00030000;
+  { psp_v13_0_ring_stop's mdelay(20) after the command. }
+  RingStopDelayMilliseconds = 20;
 
   { psp_gfx_cmd_id. }
   CommandSetupTmr = $05;
@@ -199,6 +212,7 @@ type
     Ring: TAmdVramPiece;
     Tmr: TAmdVramPiece;
     FenceValue: LongWord;
+    RingCreated: Boolean;
   end;
 
 function StateOf(Gpu: PAmdGpu): PPspState;
@@ -438,6 +452,7 @@ begin
   SleepMilliseconds(20);
   Result := WaitForIpRegister(Gpu, AmdIpMp0, State^.Registers.Control, MailboxMask, MailboxResponse,
     CommandTimeoutMilliseconds, 'the PSP to take its ring (C2PMSG_64)');
+  State^.RingCreated := Result;
   if Result then
     AmdLogHex(Gpu, 'PSP: kernel-mode ring created at MC 0x', State^.Ring.McAddress);
 end;
@@ -712,6 +727,33 @@ begin
   end;
   AmdLog(Gpu, 'PSP: up; the secure OS runs and the SMU firmware is loaded');
   Result := True;
+end;
+
+procedure StopAmdPsp(Gpu: PAmdGpu);
+var
+  State: PPspState;
+begin
+  State := StateOf(Gpu);
+  if (State = nil) or not State^.RingCreated then
+    Exit;
+  WriteIpRegister(Gpu, AmdIpMp0, State^.Registers.Control, ControlDestroyRings);
+  SleepMilliseconds(RingStopDelayMilliseconds);
+  if WaitForIpRegister(Gpu, AmdIpMp0, State^.Registers.Control, MailboxMask, MailboxResponse,
+    CommandTimeoutMilliseconds, 'the PSP to destroy its ring (C2PMSG_64)') then
+    AmdLog(Gpu, 'PSP: kernel-mode ring destroyed');
+  State^.RingCreated := False;
+end;
+
+procedure FreeAmdPsp(Gpu: PAmdGpu);
+var
+  State: PPspState;
+begin
+  State := StateOf(Gpu);
+  if State = nil then
+    Exit;
+  ReleaseAmdFirmware(State^.SosFile);
+  FreeKernelMemory(State);
+  Gpu^.Psp := nil;
 end;
 
 end.

@@ -86,6 +86,9 @@ type
 
 { Finds the ports among Pipes and registers the provider. }
 procedure StartAmdDisplayAudio(Gpu: PAmdGpu; Device: PGraphicsDevice; const Pipes: array of TAmdAudioPipe);
+{ The provider withdrawn (amdgpu_dm_audio_fini: the component unbound),
+  its state freed; the codec's ports read as none until it is back. }
+procedure StopAmdDisplayAudio(Gpu: PAmdGpu);
 
 implementation
 
@@ -435,6 +438,7 @@ begin
   Routines.EnablePort := @EnablePort;
   Routines.DisablePort := @DisablePort;
   Routines.Poll := @Poll;
+  Gpu^.Audio := State;
   RegisterDisplayAudioProvider(Gpu^.Pci, Device, DisplayAudioAmd, Routines, State);
   AmdLogBegin(Gpu);
   DebugWrite('display audio: ');
@@ -457,6 +461,15 @@ begin
   end;
   DebugWriteLine('');
   AmdLogEnd;
+end;
+
+procedure StopAmdDisplayAudio(Gpu: PAmdGpu);
+begin
+  if Gpu^.Audio = nil then
+    Exit;
+  UnregisterDisplayAudioProvider(Gpu^.Pci);
+  FreeKernelMemory(Gpu^.Audio);
+  Gpu^.Audio := nil;
 end;
 
 end.

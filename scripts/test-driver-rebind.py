@@ -51,13 +51,16 @@ through the devices command, checking that
 - the later parts (scripts/driver_rebind_groups.py): the wireless
   layer's unregister path on the simulated radio's node (FPOS0003 in
   tools/DriverRebindTest/rebind-devices.asl), joined to wifisim's
-  access point across each action.
+  access point across each action; the displays: the standard VGA
+  (bochs, the console's) and a virtio GPU, the console drawing again
+  after each start and, with the display server up, its desktop and a
+  window back on each (screen dumps) while it keeps the displays open.
 
     test-driver-rebind.py <esp-directory> <system-disk-image>
 
 DRIVERS (environment, comma separated) picks the parts: net, disk,
-audio, usb, refuse, cycle, input, acpi, serial, sdhci, wireless
-(default all).
+audio, usb, refuse, cycle, input, acpi, serial, sdhci, wireless,
+platform, pci, display (default all).
 TEST_KERNEL_OPTIONS adds kernel options (driver.check=all: checking
 mode). Exits with 0 when every check passed.
 """
@@ -75,7 +78,7 @@ import driver_rebind_groups as groups
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(esp_directory)
 parts = set((os.environ.get('DRIVERS') or
-             'net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci,wireless,platform,pci').split(','))
+             'net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci,wireless,platform,pci,display').split(','))
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
@@ -157,6 +160,8 @@ if parts & {'wireless', 'platform'}:
     machine += ['-acpitable', 'file=' + table]
 if 'pci' in parts:
     machine += groups.PCI_DEVICES
+if 'display' in parts:
+    machine += groups.DISPLAY_DEVICES
 if 'sdhci' in parts:
     machine += ['-device', 'sdhci-pci', '-drive', 'if=none,id=sd,format=raw,file=' + os.path.join(work, 'sd.img'),
                 '-device', 'sd-card,drive=sd']
@@ -697,15 +702,53 @@ if shell and 'sdhci' in parts:
         check('sdhci: started after the bind', started(device))
         check('sdhci: its card reads after the bind', reads(disk))
 
+screen_path = os.path.join(work, 'screen.ppm')
+
+
+def take_screen(device=''):
+    """A screen dump of the display (QEMU's device id; '' for the
+    first): a function of x, y giving the pixel's hex RGB ('' outside),
+    with its size."""
+    try:
+        os.remove(screen_path)
+    except OSError:
+        pass
+    to_monitor('screendump ' + screen_path + ((' ' + device) if device else ''))
+    time.sleep(1)
+    try:
+        data = open(screen_path, 'rb').read()
+        header = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', data)
+        width, height = int(header.group(1)), int(header.group(2))
+        start = header.end()
+    except (OSError, AttributeError):
+        missing = lambda x, y: ''
+        missing.size = (0, 0)
+        missing.colours = 0
+        return missing
+
+    def pixel(x, y):
+        if not (0 <= x < width and 0 <= y < height):
+            return ''
+        offset = start + (y * width + x) * 3
+        return data[offset:offset + 3].hex()
+    pixel.size = (width, height)
+    # How many colours a sample of the picture has (1: blank).
+    pixel.colours = len({data[offset:offset + 3] for offset in range(start, len(data) - 2, 3 * 97)})
+    return pixel
+
+
 helpers = types.SimpleNamespace(run=run, action=action, check=check, started=started, removal_check=removal_check,
                                 resolved=resolved, wait_for=wait_for, collect=collect, received=received,
-                                type_line=type_line)
+                                type_line=type_line, take_screen=take_screen)
 if shell and 'wireless' in parts:
     groups.wireless_part(helpers)
 if shell and 'platform' in parts:
     groups.platform_part(helpers)
 if shell and 'pci' in parts:
     groups.pci_part(helpers)
+# Last: the display server it starts keeps the screens.
+if shell and 'display' in parts:
+    groups.display_part(helpers)
 
 if qemu.poll() is None:
     qemu.kill()

@@ -493,6 +493,17 @@ type
     { Signalled at every vblank of any CRTC (WAIT_VBLANK waits on it). }
     VblankSeen: TEvent;
     Suspended: Boolean;
+    { Its driver stops (Graphics.DeviceUnplug, Linux's drm_dev_unplug):
+      no call reaches it any more and its files are husks. }
+    Unplugged: Boolean;
+    { The commit thread is told to end, and has. }
+    CommitsStopping: Boolean;
+    CommitThreadEnded: TEvent;
+    { Device memory programs may map by physical address (a BAR the
+      driver hands out ranges of; 0 bytes: none): pointed elsewhere when
+      the device is unplugged. }
+    ApertureBase: QWord;
+    ApertureBytes: QWord;
   end;
 
   { --- Files -------------------------------------------------------------- }
@@ -528,6 +539,9 @@ type
     Blobs: PKmsBlob;
     { The driver's per-file state. }
     DriverData: Pointer;
+    { Its device was unplugged: everything of it let go, the record kept
+      until the program closes it (ErrorNoDevice to all else). }
+    Husk: Boolean;
     Previous: PGraphicsFile;
     Next: PGraphicsFile;
   end;

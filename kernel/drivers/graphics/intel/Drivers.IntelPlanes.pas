@@ -75,6 +75,11 @@ function PrimaryFormatSupported(PixelFormat: LongWord): Boolean;
 function ShowPrimaryPlane(Gpu: PIntelGpu; Pipe: LongInt; Framebuffer: PKmsFramebuffer;
   SourceX, SourceY: LongWord): Boolean;
 procedure HidePrimaryPlane(Gpu: PIntelGpu; Pipe: LongInt);
+{ Plane 1 back on the firmware's framebuffer, as the firmware had it
+  (its surface in the GGTT range kept for it, its stride, format and
+  size; at the top left if the pipe was unscaled). False (the plane
+  hidden) when the firmware's plane was off or tiled. }
+function ShowFirmwarePlane(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
 function ShowCursorPlane(Gpu: PIntelGpu; Pipe: LongInt; Framebuffer: PKmsFramebuffer; X, Y: LongInt): Boolean;
 procedure HideCursorPlane(Gpu: PIntelGpu; Pipe: LongInt);
 { Whether the surfaces last written are being scanned. Dispatch level. }
@@ -194,6 +199,37 @@ begin
   IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneSurface, Pipe, 0), 0);
   Gpu^.Pipes[Pipe].ExpectedSurface := 0;
   Gpu^.Pipes[Pipe].PlaneOn := False;
+end;
+
+function ShowFirmwarePlane(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
+var
+  Readout: ^TIntelPipeReadout;
+  Width: LongWord;
+  Height: LongWord;
+begin
+  Readout := @Gpu^.Pipes[Pipe].Readout;
+  Width := Gpu^.Pipes[Pipe].FirmwarePlaneWidth;
+  Height := Gpu^.Pipes[Pipe].FirmwarePlaneHeight;
+  Result := Readout^.Lit and ((Readout^.PlaneControl and PlaneEnable) <> 0) and
+    (((Readout^.PlaneControl shr PlaneTilingShift) and PlaneTilingMask) = 0) and (Width > 0) and (Height > 0) and
+    (Readout^.PlaneStrideBytes >= LinearStrideUnit);
+  if not Result then
+  begin
+    HidePrimaryPlane(Gpu, Pipe);
+    Exit;
+  end;
+  EvadeVblank(Gpu, Pipe);
+  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneStride, Pipe, 0), Readout^.PlaneStrideBytes div LinearStrideUnit);
+  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneOffset, Pipe, 0), 0);
+  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlanePosition, Pipe, 0), 0);
+  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneSize, Pipe, 0), ((Height - 1) shl 16) or (Width - 1));
+  if Gpu^.Facts.DisplayVersion >= 10 then
+    IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneColorControl, Pipe, 0), Readout^.PlaneColorControl);
+  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneControl, Pipe, 0), Readout^.PlaneControl);
+  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneSurface, Pipe, 0), Readout^.PlaneSurface);
+  Gpu^.Pipes[Pipe].ExpectedSurface := Readout^.PlaneSurface and PlaneSurfaceAddressMask;
+  Gpu^.Pipes[Pipe].LatchWaits := 0;
+  Gpu^.Pipes[Pipe].PlaneOn := True;
 end;
 
 function CursorIsUsable(const Readout: TIntelPipeReadout): Boolean;

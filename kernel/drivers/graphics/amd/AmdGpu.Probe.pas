@@ -68,6 +68,8 @@ uses
   Kernel.Options,
   Kernel.SpinLock,
   Kernel.Threads,
+  Kernel.LedgerOwners,
+  Runtime.Atomic,
   Processes.Thread,
   Io.Pci,
   Io.PciSizes,
@@ -87,6 +89,7 @@ uses
   AmdGpu.Psp,
   AmdGpu.VramWindow,
   AmdGpu.Kms,
+  AmdGpu.Removal,
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
@@ -382,12 +385,10 @@ begin
 end;
 
 { The bring-up's stages, in order; each says what it does first. }
-procedure RunBringUp(Context: Pointer);
+procedure RunStages(Gpu: PAmdGpu);
 var
-  Gpu: PAmdGpu;
   Verdict: TAmdPathVerdict;
 begin
-  Gpu := PAmdGpu(Context);
   if not IdentifyFromConfiguration(Gpu, Verdict) or not GoesOnAfter(Gpu, AmdStageIdentify) then
     Exit;
   WaitForTheBootLog(Gpu);
@@ -417,7 +418,20 @@ begin
   RunDisplayStage(Gpu);
 end;
 
-procedure StartGpu(Pci: PPciDevice; PciIndex: LongInt; FramebufferPhysical: QWord);
+{ The bring-up's thread; once it is done the driver may be stopped
+  (AmdGpu.Removal). Its end is the kernel's, not the node's. }
+procedure RunBringUp(Context: Pointer);
+var
+  Gpu: PAmdGpu;
+begin
+  Gpu := PAmdGpu(Context);
+  RunStages(Gpu);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  FullMemoryBarrier;
+  Gpu^.BringUpRunning := False;
+end;
+
+procedure StartGpu(Node: PDeviceNode; Pci: PPciDevice; PciIndex: LongInt; FramebufferPhysical: QWord);
 var
   Gpu: PAmdGpu;
 begin
@@ -451,8 +465,14 @@ begin
     DebugWrite(', engines off');
   DebugWriteLine('');
   AmdLogEnd;
+  Node^.DriverContext := Gpu;
+  Gpu^.BringUpRunning := True;
+  FullMemoryBarrier;
   if CreateSystemThread(@RunBringUp, Gpu, DefaultThreadPriority, 'AmdGpu', False, BringUpStackBytes) = nil then
+  begin
+    Gpu^.BringUpRunning := False;
     AmdLog(Gpu, 'no thread for the bring-up');
+  end;
 end;
 
 { "[amdgpu] AMD display device 1002:1681 on 0000:c4:00.0 is not a Navi
@@ -497,7 +517,7 @@ begin
     SetNodeReason(Node, 'left alone by the graphics options');
     Exit(DeviceStartDeclined);
   end;
-  StartGpu(Pci, PciDeviceIndexOf(Pci), FirmwareFramebuffer.PhysicalBase);
+  StartGpu(Node, Pci, PciDeviceIndexOf(Pci), FirmwareFramebuffer.PhysicalBase);
   Result := DeviceStartOk;
 end;
 
@@ -506,10 +526,10 @@ begin
   AmdGpuMatches[0] := PciClassMatch(AmdVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
   AmdGpuMatches[1] := EndOfMatches;
   RegisterPciDriver(AmdGpuDescription, 'amdgpu', @AmdGpuMatches[0], DeviceServiceDisplays, @StartAmdGpu);
-  { docs/architecture/stop-and-start.md, "Not converted": displays have
-    no unregister or class hold yet (programs map their framebuffers,
-    the console draws on them). }
-  AmdGpuDescription.StopRefusal := 'a display: the display layer cannot let go of one yet (no display hold)';
+  { amdgpu_pci_remove (AmdGpu.Removal). }
+  AmdGpuDescription.NodeStopRefusal := @RefuseAmdGpuStop;
+  AmdGpuDescription.StopDevice := @StopAmdGpu;
+  AmdGpuDescription.RemoveDevice := @RemoveAmdGpu;
 end;
 
 end.

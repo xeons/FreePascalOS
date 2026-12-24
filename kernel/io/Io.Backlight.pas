@@ -27,7 +27,11 @@
   BacklightPriorityFirmware), as Linux prefers a native backlight to
   acpi_video. The best one registered is used, and logged
   ("[backlight] using amd-dpcd"); a better one arriving later takes over
-  at the level the first had.
+  at the level the first had. Every backend registered is kept, as
+  Linux keeps each backlight device: when a driver stops it withdraws
+  its own (UnregisterBacklight, backlight_device_unregister), which
+  waits until the thread is out of its routine; the best one left takes
+  over at the level wanted (a GPU driver's going leaves ACPI's).
 
   Setting it (SetBacklightLevel: the system call, the lid) only notes
   the level wanted and wakes the backlight's thread, which calls the
@@ -57,6 +61,9 @@ type
   level it is at now (as far as it knows). }
 procedure RegisterBacklight(Name: PChar; Priority: Integer; Steps: LongWord; Level: LongWord;
   SetLevel: TBacklightSetRoutine; Context: Pointer);
+{ Withdraws the backend registered with SetLevel and Context; when
+  this returns the routine is not running and is not called again. }
+procedure UnregisterBacklight(SetLevel: TBacklightSetRoutine; Context: Pointer);
 function BacklightIsPresent: Boolean;
 { The level wanted (BacklightLevelScale when there is no backlight). }
 function BacklightLevel: LongWord;
@@ -77,6 +84,7 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Events,
+  Kernel.Scheduler,
   Processes.Thread,
   Kernel.LedgerOwners,
   Debug.Output;
@@ -84,10 +92,26 @@ uses
 const
   BacklightStackSize = 256 * 1024;
   BacklightThreadPriority = 18;
+  MaximumBacklights = 4;
+  BackendWaitMilliseconds = 1;
+
+type
+  TBacklightBackend = record
+    Name: array[0..BacklightNameCapacity - 1] of Char;
+    Priority: Integer;
+    Steps: LongWord;
+    SetLevel: TBacklightSetRoutine;
+    Context: Pointer;
+  end;
 
 var
   Lock: TSpinLock;
   Present: Boolean = False;
+  { Every backend registered; the one in use is copied below. }
+  Backends: array[0..MaximumBacklights - 1] of TBacklightBackend;
+  BackendCount: LongInt;
+  { The thread is in BackendSet (under Lock to set and clear). }
+  RoutineRunning: Boolean;
   BackendName: array[0..BacklightNameCapacity - 1] of Char;
   BackendPriority: Integer;
   BackendSteps: LongWord;
@@ -127,6 +151,7 @@ var
   Routine: TBacklightSetRoutine;
   RoutineContext: Pointer;
   Taken: Boolean;
+  Current: Boolean;
 begin
   while True do
   begin
@@ -138,12 +163,20 @@ begin
         Target := 0;
       Routine := BackendSet;
       RoutineContext := BackendContext;
+      RoutineRunning := (Routine <> nil) and (Target <> AppliedLevel);
       ReleaseSpinLock(Lock, PreviousLevel);
-      if (Routine = nil) or (Target = AppliedLevel) then
+      if not RoutineRunning then
         Break;
       Taken := Routine(RoutineContext, Target);
+      PreviousLevel := AcquireSpinLock(Lock);
+      RoutineRunning := False;
+      { A backend withdrawn meanwhile: the level went to the old one. }
+      Current := (BackendSet = Routine) and (BackendContext = RoutineContext);
+      if Taken and Current then
+        AppliedLevel := Target;
+      ReleaseSpinLock(Lock, PreviousLevel);
       if Taken then
-        AppliedLevel := Target
+        Continue
       else
       begin
         Inc(Failures);
@@ -178,26 +211,43 @@ begin
     SignalEvent(WorkArrived);
 end;
 
+{ Backend Index becomes the one in use (Lock held). }
+procedure UseBackend(Index: LongInt);
+begin
+  CopyText(@BackendName[0], @Backends[Index].Name[0], SizeOf(BackendName));
+  BackendPriority := Backends[Index].Priority;
+  BackendSteps := Backends[Index].Steps;
+  BackendSet := Backends[Index].SetLevel;
+  BackendContext := Backends[Index].Context;
+end;
+
 procedure RegisterBacklight(Name: PChar; Priority: Integer; Steps: LongWord; Level: LongWord;
   SetLevel: TBacklightSetRoutine; Context: Pointer);
 var
   PreviousLevel: TPriorityLevel;
   Taken: Boolean;
   WasPresent: Boolean;
+  Kept: Boolean;
 begin
   if Level > BacklightLevelScale then
     Level := BacklightLevelScale;
   StartThread;
   PreviousLevel := AcquireSpinLock(Lock);
+  Kept := BackendCount < MaximumBacklights;
+  if Kept then
+  begin
+    CopyText(@Backends[BackendCount].Name[0], Name, BacklightNameCapacity);
+    Backends[BackendCount].Priority := Priority;
+    Backends[BackendCount].Steps := Steps;
+    Backends[BackendCount].SetLevel := SetLevel;
+    Backends[BackendCount].Context := Context;
+    Inc(BackendCount);
+  end;
   WasPresent := Present;
-  Taken := not Present or (Priority > BackendPriority);
+  Taken := Kept and (not Present or (Priority > BackendPriority));
   if Taken then
   begin
-    CopyText(@BackendName[0], Name, SizeOf(BackendName));
-    BackendPriority := Priority;
-    BackendSteps := Steps;
-    BackendSet := SetLevel;
-    BackendContext := Context;
+    UseBackend(BackendCount - 1);
     { A first backend starts where it is; one taking over is given the
       level the system had. }
     if not WasPresent then
@@ -214,6 +264,8 @@ begin
   DebugWriteTag('backlight');
   if Taken then
     DebugWrite('using ')
+  else if not Kept then
+    DebugWrite('no room for another backend: ')
   else
     DebugWrite('also offered, not used (a better one is): ');
   DebugWrite(Name);
@@ -228,6 +280,69 @@ begin
   DebugWriteLine('%)');
   DebugEndMessage;
   if Taken and WasPresent then
+    WakeThread;
+end;
+
+procedure UnregisterBacklight(SetLevel: TBacklightSetRoutine; Context: Pointer);
+var
+  PreviousLevel: TPriorityLevel;
+  Index: LongInt;
+  Best: LongInt;
+  WasInUse: Boolean;
+  Running: Boolean;
+begin
+  PreviousLevel := AcquireSpinLock(Lock);
+  WasInUse := Present and (BackendSet = SetLevel) and (BackendContext = Context);
+  Index := 0;
+  while Index < BackendCount do
+    if (Backends[Index].SetLevel = SetLevel) and (Backends[Index].Context = Context) then
+    begin
+      Dec(BackendCount);
+      Backends[Index] := Backends[BackendCount];
+    end
+    else
+      Inc(Index);
+  if WasInUse then
+  begin
+    Best := -1;
+    for Index := 0 to BackendCount - 1 do
+      if (Best < 0) or (Backends[Index].Priority > Backends[Best].Priority) then
+        Best := Index;
+    Present := Best >= 0;
+    if Present then
+      UseBackend(Best)
+    else
+    begin
+      BackendName[0] := #0;
+      BackendSteps := 0;
+      BackendSet := nil;
+      BackendContext := nil;
+    end;
+    { The one taking over is given the level wanted. }
+    AppliedLevel := High(LongWord);
+  end;
+  ReleaseSpinLock(Lock, PreviousLevel);
+  if not WasInUse then
+    Exit;
+  { The thread may be in the routine taken before the change. }
+  repeat
+    PreviousLevel := AcquireSpinLock(Lock);
+    Running := RoutineRunning;
+    ReleaseSpinLock(Lock, PreviousLevel);
+    if Running then
+      SleepMilliseconds(BackendWaitMilliseconds);
+  until not Running;
+  DebugBeginMessage;
+  DebugWriteTag('backlight');
+  if Present then
+  begin
+    DebugWrite('a backend withdrawn; using ');
+    DebugWriteLine(@BackendName[0]);
+  end
+  else
+    DebugWriteLine('the backend withdrawn; no backlight left');
+  DebugEndMessage;
+  if Present then
     WakeThread;
 end;
 

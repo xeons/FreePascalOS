@@ -45,6 +45,8 @@ function IntelEngineInterruptBits(Gpu: PIntelGpu): LongWord;
 implementation
 
 uses
+  Runtime.Atomic,
+  Kernel.LedgerOwners,
   Abi.SystemCalls,
   Kernel.Clock,
   Processes.Thread,
@@ -136,14 +138,12 @@ begin
     TestIntelRenderBatch(Gpu, Engine, Ppgtt);
 end;
 
-procedure RunGtStart(Context: Pointer);
+procedure RunGtStages(Gpu: PIntelGpu);
 var
-  Gpu: PIntelGpu;
   Ppgtt: PIntelPpgtt;
   Index: LongInt;
   Engine: PIntelEngine;
 begin
-  Gpu := PIntelGpu(Context);
   StartIntelGtWorker(Gpu, @RunIntelGtPowerHousekeeping);
   LogSubmissionOptions(Gpu);
   if not AcquireIntelForcewake(Gpu) then
@@ -217,10 +217,28 @@ begin
     Log(nil, 'no engine passed its self test: execbuffer stays refused');
 end;
 
+{ The GT start's thread; once it is done the driver may stop. Its end
+  is the kernel's, not the node's. }
+procedure RunGtStart(Context: Pointer);
+var
+  Gpu: PIntelGpu;
+begin
+  Gpu := PIntelGpu(Context);
+  RunGtStages(Gpu);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  FullMemoryBarrier;
+  Gpu^.GtStartRunning := False;
+end;
+
 procedure StartIntelGt(Gpu: PIntelGpu);
 begin
+  Gpu^.GtStartRunning := True;
+  FullMemoryBarrier;
   if CreateSystemThread(@RunGtStart, Gpu, GtThreadPriority, 'IntelGt', False) = nil then
+  begin
+    Gpu^.GtStartRunning := False;
     Log(nil, 'no thread to start the GT');
+  end;
 end;
 
 end.

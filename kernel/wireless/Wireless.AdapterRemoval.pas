@@ -41,7 +41,8 @@ unit Wireless.AdapterRemoval;
 interface
 
 uses
-  Wireless.Devices;
+  Wireless.Devices,
+  Wireless.DeviceProtection;
 
 { For a driver's stop, at passive level without the wireless lock: after
   it the driver's routines are never called for Device and its callbacks

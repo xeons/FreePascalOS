@@ -57,6 +57,8 @@ uses
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
+  Wireless.DeviceTransmit,
+  Wireless.DeviceProtection,
   Wireless.BssTable,
   Wireless.EventQueues,
   Wireless.Regulatory,

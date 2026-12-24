@@ -103,6 +103,7 @@ function Gen9PowerEnabled(Gpu: PIntelGpu; Domain: TGen9PowerDomain): Boolean;
 implementation
 
 uses
+  Kernel.LedgerOwners,
   Kernel.Mutex,
   Kernel.Events,
   Kernel.Clock,
@@ -464,7 +465,9 @@ begin
     else
       Timeout := (Due - Now) div NanosecondsPerMillisecond + 1;
     WaitForEventWithOptions(Gpu^.Gen9.PowerWakeup, Timeout, False);
-  until False;
+  until Gpu^.ThreadsStopping;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Gpu^.Gen9.PowerEnded);
 end;
 
 { --- Boot, suspend, resume --------------------------------------------------------------- }
@@ -475,6 +478,7 @@ var
 begin
   InitializeMutex(Gpu^.Gen9.PowerLock);
   InitializeEvent(Gpu^.Gen9.PowerWakeup, EventKindSynchronization, False);
+  InitializeEvent(Gpu^.Gen9.PowerEnded, EventKindNotification, False);
   BindPower(Gpu);
   AcquireMutex(Gpu^.Gen9.PowerLock);
   { The firmware may have left DC states on: tracked as they are (Linux

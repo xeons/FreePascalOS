@@ -218,6 +218,8 @@ begin
   Pci := PciOf(Node);
   if Pci = nil then
     Exit;
+  if (Node^.Driver <> nil) and ((Node^.Driver^.Flags and DriverFlagScansOutAfterStop) <> 0) then
+    Exit;
   Command := PciRead16(Pci, PciConfigurationCommand);
   PciWrite16(Pci, PciConfigurationCommand, Command and not PciCommandBusMaster);
   { Bus mastering off is the fence for a group still in use. }

@@ -115,6 +115,10 @@ type
     Context: Pointer;
     JobsRun: QWord;
     Timeouts: QWord;
+    { drm_sched_fini: the thread ends (signalling Ended) once nothing is
+      in flight. }
+    Finishing: Boolean;
+    Ended: TEvent;
   end;
 
 { Sets a scheduler up and starts its thread. QueueDepth: jobs on the
@@ -140,6 +144,11 @@ procedure DiscardGraphicsJob(Job: PGraphicsJob);
 { Stops picking jobs (a reset), and starts again. }
 procedure StopGraphicsScheduler(Scheduler: PGraphicsScheduler);
 procedure ResumeGraphicsScheduler(Scheduler: PGraphicsScheduler);
+{ The driver stops (drm_sched_fini): no job runs any more, the one in
+  flight is waited for (its hardware must be finishing it), and the
+  thread ends. False if it did not within Milliseconds. Its entities
+  were destroyed first (their files closed). }
+function FinishGraphicsScheduler(Scheduler: PGraphicsScheduler; Milliseconds: QWord): Boolean;
 
 implementation
 
@@ -149,6 +158,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Threads,
   Kernel.Clock,
+  Kernel.LedgerOwners,
   Memory.KernelHeap,
   Processes.Thread;
 
@@ -324,7 +334,11 @@ begin
     while RunNextJob(Scheduler) do
       FinishDoneJobs(Scheduler);
     CheckTimeouts(Scheduler);
+    if Scheduler^.Finishing and (Scheduler^.InFlight = nil) and (Scheduler^.Done = nil) then
+      Break;
   end;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Scheduler^.Ended);
 end;
 
 function StartGraphicsScheduler(Scheduler: PGraphicsScheduler; Name: PChar; Operations: PSchedulerOperations;
@@ -338,6 +352,7 @@ begin
   InitializeSpinLock(Scheduler^.Lock);
   InitializeSchedulerQueues(Scheduler^.Queues, QueueDepth);
   InitializeEvent(Scheduler^.Wakeup, EventKindSynchronization, False);
+  InitializeEvent(Scheduler^.Ended, EventKindNotification, False);
   Result := CreateSystemThread(@RunSchedulerThread, Scheduler, DefaultThreadPriority + 4, Name, False) <> nil;
 end;
 
@@ -482,6 +497,18 @@ begin
   Scheduler^.Stopped := False;
   ReleaseSpinLock(Scheduler^.Lock, PreviousLevel);
   SignalEvent(Scheduler^.Wakeup);
+end;
+
+function FinishGraphicsScheduler(Scheduler: PGraphicsScheduler; Milliseconds: QWord): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Scheduler^.Lock);
+  Scheduler^.Stopped := True;
+  Scheduler^.Finishing := True;
+  ReleaseSpinLock(Scheduler^.Lock, PreviousLevel);
+  SignalEvent(Scheduler^.Wakeup);
+  Result := WaitForEventWithOptions(Scheduler^.Ended, Milliseconds, False) = WaitSignaled;
 end;
 
 end.

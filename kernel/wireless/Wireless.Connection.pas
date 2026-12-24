@@ -54,7 +54,9 @@ interface
 
 uses
   Abi.SystemCalls,
-  Wireless.Devices;
+  Wireless.Devices,
+  Wireless.DeviceTransmit,
+  Wireless.DeviceProtection;
 
 function StartConnect(Device: PWirelessDevice; const Request: TAbiWirelessConnect): LongInt;
 function SendExternalAuthentication(Device: PWirelessDevice; const Frame: TAbiWirelessAuthentication): LongInt;

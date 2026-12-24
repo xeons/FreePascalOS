@@ -53,6 +53,9 @@ const
 
 { The commit thread of a device (letting go of replaced states). }
 procedure StartKmsCommits(Device: PGraphicsDevice);
+{ Ends it, once what it has to let go of is gone; False if it did not
+  end within Milliseconds. Passive level. }
+function StopKmsCommits(Device: PGraphicsDevice; Milliseconds: QWord): Boolean;
 { A commit starting from the device's state, for File (nil: the
   kernel's); nil if memory is short. }
 function BeginKmsCommit(Device: PGraphicsDevice; File_: PGraphicsFile): PKmsCommit;
@@ -84,6 +87,7 @@ uses
   Memory.KernelHeap,
   Processes.Thread,
   Debug.Output,
+  Kernel.LedgerOwners,
   Io.Requester,
   Graphics.Fences,
   Graphics.Events,
@@ -119,6 +123,9 @@ begin
   Device := PGraphicsDevice(Context);
   while True do
   begin
+    { Told to end once nothing is left to let go of. }
+    if Device^.CommitsStopping and (Device^.FinishedCommits = nil) then
+      Break;
     WaitForEvent(Device^.CommitWork);
     PreviousLevel := AcquireSpinLock(Device^.VblankLock);
     Finished := Device^.FinishedCommits;
@@ -134,6 +141,9 @@ begin
       DereferenceCommit(Commit);
     end;
   end;
+  { The thread was the driver's (its node's ledger): it ends as the kernel's. }
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Device^.CommitThreadEnded);
 end;
 
 
@@ -171,8 +181,17 @@ end;
 procedure StartKmsCommits(Device: PGraphicsDevice);
 begin
   InitializeEvent(Device^.CommitWork, EventKindSynchronization, False);
+  InitializeEvent(Device^.CommitThreadEnded, EventKindNotification, False);
+  Device^.CommitsStopping := False;
   InitializeDeviceVblanks(Device, @CommitShown);
   CreateSystemThread(@RunCommitThread, Device, DefaultThreadPriority + 2, 'GraphicsCommits', False);
+end;
+
+function StopKmsCommits(Device: PGraphicsDevice; Milliseconds: QWord): Boolean;
+begin
+  Device^.CommitsStopping := True;
+  SignalEvent(Device^.CommitWork);
+  Result := WaitForEventWithOptions(Device^.CommitThreadEnded, Milliseconds, False) = WaitSignaled;
 end;
 
 { --- Beginning ------------------------------------------------------------------------ }

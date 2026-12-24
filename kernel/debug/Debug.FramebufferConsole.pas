@@ -106,6 +106,13 @@ procedure ConsoleRedraw;
 procedure SuspendConsoleDrawing;
 procedure ResumeConsoleDrawing;
 function ConsoleDrawingIsSuspended: Boolean;
+{ The console's display has no driver (Drivers.DisplayHolds: its driver
+  stops and its framebuffer may go): the console draws into its shadow
+  only, as if a program had the screen; Lost False draws the screen
+  again from it when no program has it. The console itself goes on
+  (what is written is kept and shown once there is a display again). }
+procedure SetConsoleDisplayLost(Lost: Boolean);
+function ConsoleDisplayIsLost: Boolean;
 { Called by ResumeConsoleDrawing before drawing again: the display
   driver sets the boot mode back if the program changed it, as the
   console draws at that size. }
@@ -149,8 +156,11 @@ type
     { The copy of the screen, WidthInPixels pixels per line; nil before
       StartFramebufferShadow. }
     Shadow: PLongWord;
-    { A program has the screen: only the shadow is drawn. }
+    { A program has the screen, or the display has no driver
+      (ProgramHasScreen or DisplayLost): only the shadow is drawn. }
     DrawingSuspended: Boolean;
+    ProgramHasScreen: Boolean;
+    DisplayLost: Boolean;
     { Where text starts: ConsoleMargin unless ConsoleSetTextLeft moved it. }
     TextLeft: LongWord;
     Columns: LongWord;
@@ -372,9 +382,15 @@ begin
       Console.WidthInPixels);
 end;
 
+procedure UpdateDrawingSuspended;
+begin
+  Console.DrawingSuspended := Console.ProgramHasScreen or Console.DisplayLost;
+end;
+
 procedure SuspendConsoleDrawing;
 begin
-  Console.DrawingSuspended := True;
+  Console.ProgramHasScreen := True;
+  UpdateDrawingSuspended;
 end;
 
 procedure SetConsoleModeRestorer(Restorer: TConsoleModeRestorer);
@@ -384,17 +400,33 @@ end;
 
 procedure ResumeConsoleDrawing;
 begin
-  if not Console.DrawingSuspended then
+  if not Console.ProgramHasScreen then
     Exit;
-  if ModeRestorer <> nil then
+  { Without a display there is no mode to give back: the display layer
+    sets it when the display's driver comes back. }
+  if (ModeRestorer <> nil) and not Console.DisplayLost then
     ModeRestorer;
-  Console.DrawingSuspended := False;
+  Console.ProgramHasScreen := False;
+  UpdateDrawingSuspended;
   ConsoleRedraw;
 end;
 
 function ConsoleDrawingIsSuspended: Boolean;
 begin
-  Result := Console.DrawingSuspended;
+  Result := Console.ProgramHasScreen;
+end;
+
+procedure SetConsoleDisplayLost(Lost: Boolean);
+begin
+  Console.DisplayLost := Lost;
+  UpdateDrawingSuspended;
+  if not Lost then
+    ConsoleRedraw;
+end;
+
+function ConsoleDisplayIsLost: Boolean;
+begin
+  Result := Console.DisplayLost;
 end;
 
 function FramebufferConsoleIsAvailable: Boolean;

@@ -80,6 +80,9 @@ function SendAmdDmcubCommand(Gpu: PAmdGpu; const Command: TDmcubCommand; Timeout
   panel Panel (0: the first eDP). }
 function SetAmdDmcubBacklight(Gpu: PAmdGpu; Level: Word; Panel: LongWord): Boolean;
 
+{ The ring's mapping let go of (DMCUB itself is the firmware's and keeps
+  running, as Linux's dm_dmub_hw_fini leaves a DMCUB it did not load). }
+procedure CloseAmdDmcub(Gpu: PAmdGpu);
 
 implementation
 
@@ -237,6 +240,22 @@ var
 begin
   MakeDmcubBacklightCommand(Command, Level, Panel);
   Result := SendAmdDmcubCommand(Gpu, Command, 100);
+end;
+
+procedure CloseAmdDmcub(Gpu: PAmdGpu);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to StateCount - 1 do
+    if StateOwners[Index] = Gpu then
+    begin
+      UnmapDeviceMemory(States[Index].Ring, States[Index].RingBytes);
+      Dec(StateCount);
+      States[Index] := States[StateCount];
+      StateOwners[Index] := StateOwners[StateCount];
+      StateOwners[StateCount] := nil;
+      Exit;
+    end;
 end;
 
 end.
