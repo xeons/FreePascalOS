@@ -76,6 +76,7 @@ uses
   Kernel.Arch.ProcessorBlock,
   Kernel.Arch.SystemCallEntry,
   Kernel.Arch.MemoryTypeRanges,
+  Kernel.Arch.TimeStampAdjust,
   Hal.Platform,
   Debug.Output;
 
@@ -224,11 +225,18 @@ begin
   WriteModelSpecificRegister(MsrPageAttributeTable, BootPageAttributes);
   SynchronizeMemoryTypes(Processor);
   EnableSystemCallsOnThisProcessor;
+  { Before its clock starts: its counter must agree with the others. }
+  MatchAndReportTimeStampAdjust(Processor^.Index);
   HalInitializeSecondaryProcessor;
 end;
 
 procedure ReinitializeThisProcessor(Processor: PProcessor);
+var
+  WakeValue: Int64;
 begin
+  { Firmware may set the counter's adjustment again on waking (Linux's
+    tsc_verify_tsc_adjust after resume). }
+  MatchTimeStampAdjust(WakeValue);
   ArchEnableExtendedState;
   WriteControlRegister3(Processor^.ActiveAddressSpace);
   ReloadDescriptorTables(Processor^.DescriptorTables);

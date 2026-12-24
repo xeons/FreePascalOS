@@ -46,6 +46,7 @@ uses
   Kernel.Arch.ProcessorBlock,
   Kernel.Arch.PriorityLevel,
   Kernel.Processors,
+  Kernel.Arch.TimeStampAdjust,
   Debug.Output;
 
 const
@@ -109,6 +110,8 @@ begin
   ArchKeepPriorityLevelInProcessorBlocks;
   MarkProcessorBlocksReady;
   InitializeInterruptTable;
+  { Before the clock starts (InitializeHal). }
+  SettleBootTimeStampAdjust;
 end;
 
 procedure StoreRegister(Value: LongWord; Destination: PChar);

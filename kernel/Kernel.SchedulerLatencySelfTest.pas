@@ -619,7 +619,7 @@ begin
     end;
     DebugWriteLine('');
   end;
-  Check(GroupLatestStart - SignaledAt <= WakeLimitNanoseconds, 'threads woken together started late');
+  CheckTiming(GroupLatestStart - SignaledAt <= WakeLimitNanoseconds, 'threads woken together started late');
   AtomicStore(StopGroup, 1);
   WaitForEvent(AllGroupFinished);
   SetTimeSliceTicksForTest(0);
