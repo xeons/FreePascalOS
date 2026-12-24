@@ -2094,6 +2094,7 @@ Broxton/Apollo Lake and Gemini Lake: takeover, panel power and backlight, mode s
   - [Tests](architecture/intel-graphics-gen9.md#tests)
   - [Differences from Linux kept on purpose](architecture/intel-graphics-gen9.md#differences-from-linux-kept-on-purpose)
   - [Second comparison with Linux 7.3.7](architecture/intel-graphics-gen9.md#second-comparison-with-linux-737)
+  - [Third comparison with Linux 7.3.7](architecture/intel-graphics-gen9.md#third-comparison-with-linux-737)
   - [Status of Gen9 LP and what is left](architecture/intel-graphics-gen9.md#status-of-gen9-lp-and-what-is-left)
 
 ### [Intel Wi-Fi commands](architecture/intel-wireless-commands.md)

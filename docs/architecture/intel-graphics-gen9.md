@@ -123,6 +123,13 @@ one on C) and writes PLANE_WM 0-7 and the transition watermark. If the
 DDB share is too small for level 0 the pipe is not taken over and the
 firmware's frame buffer stays.
 
+Before the takeover every lit pipe is sanitized as `intel_sanitize_crtc`
+does (`Drivers.IntelGen9Sanitize`): the sprite planes the firmware left
+on (Broxton two on pipes A and B and one on C, Gemini Lake three) are
+turned off with their watermarks and DDB share cleared, a cursor it
+left on is turned off, and `SKL_BOTTOM_COLOR` keeps only its gamma and
+CSC enables (a black background).
+
 ### Panel power and backlight
 
 Whatever drives the modes, an eDP child on port A gets its panel power
@@ -189,6 +196,12 @@ its blocks at the highest level whose planes all fit plus the rest
 when they do not fit and get the level below's blocks and lines
 (`skl_need_wm_copy_wa`), the transition watermark dropped likewise.
 `WM_LINETIME` is the line time in 1/8 us, halved with IPC (WA #1135).
+Before the share, `skl_wm_check_vblank` (`Drivers.IntelGen9Prefill`):
+the frame start delay, 20 us of translation walks, a scaler's 4 lines
+and the deepest level 0 watermark's lines (none on Broxton), slowed by
+the pixel rate to the least CDCLK's ratio, plus a level's latency must
+fit the vertical blank; the levels that do not are turned off (their
+blocks kept, as Linux) and a pipe whose level 0 does not is refused.
 
 ### Mode setting
 
@@ -722,7 +735,8 @@ the QEMU graphics tests only show nothing else broke.
 - Pipe gamma and CSC are not loaded: the planes bypass them (Linux's
   default with no LUT set is the same picture).
 - Watermarks and buffers are written for the primary plane and cursor;
-  the other two universal planes stay as reset (off).
+  the sprite planes stay off (the takeover turns off any the firmware
+  left on, with their watermarks and DDB share).
 - VDD for an eDP read is turned off at once (Linux delays it by five
   power cycles), and VDD the firmware left forced is turned off after
   the probe (Linux after init); VDD holds no AUX power reference of its
@@ -810,6 +824,80 @@ state contents, GT topology and RPCS, watermarks and DDB, HDMI
 infoframes and scrambling, the backlight, the DMC loader, display
 audio, the takeover, GETPARAM and the other uAPI, and the Gen9
 suspend unit beyond the display core flow.
+
+### Third comparison with Linux 7.3.7
+
+A third reviewer compared, at 49890b5e, the areas the second left out
+with Linux 7.3.7, function by function: offsets and bits, values,
+order, waits and timeouts, tables and error paths. Tables were compared
+by script where they are tables: the Gen9 golden render state (960
+dwords and the relocations at 7A8h, 7B4h, 7BCh and 7CCh the same as
+`gen9_renderstate.c`), and the DMC blobs of linux-firmware (bxt 1.07,
+glk 1.04: one `*`/`*` stepping entry each, so the wildcard-only match
+picks what Linux picks).
+
+| Area | Linux | Ours | Verdict |
+|---|---|---|---|
+| GEM caching | `i915_gem_domain.c`, `i915_gem_object.c`, `gen8_pte_encode`, `LEGACY_CACHELEVEL` | `Drivers.IntelCacheRules` | same |
+| GTT map of a snooped object | `vm_fault_gtt` (EFAULT without an LLC) | `Drivers.IntelGemDomains` | fixed |
+| MMAP_OFFSET FIXED | `__assign_mmap_offset` after the lookup | `Drivers.IntelGemDomains` | fixed |
+| CLFLUSH ranges | `drm_clflush_virt_range` (fence before and after) | `Drivers.IntelCacheFlush` | fixed |
+| CSB parse, ELSP order, reset | `gen8_csb_parse`, `write_desc`, `reset_csb_pointers` | `Drivers.IntelContextStatus`, `Drivers.IntelExeclistPorts`, `Drivers.IntelEngines` | same |
+| CSB barriers | `process_csb`'s `rmb()` and the entries' CLFLUSH, the reset's flush | `Drivers.IntelExeclistPorts`, `Drivers.IntelEngines` | fixed |
+| Tail that cannot move | `execlists_update_context` (`CTX_DESC_FORCE_RESTORE`, `wmb()`) | `Drivers.IntelExeclistPorts` | fixed |
+| Indirect context batch | `gen9_init_indirectctx_bb` | `Drivers.IntelGen9ContextBatch` | same |
+| Golden render state | `gen9_renderstate.c`, `render_state_setup` | `Drivers.IntelGen9RenderState` | same (script) |
+| Topology, RPCS, timestamp | `gen9_sseu_info_init`, `intel_sseu_make_rpcs`, `gen9_read_clock_frequency` | `Drivers.IntelGtTopology` | same |
+| Watermark levels, latencies | `skl_compute_plane_wm`, `adjust_wm_latency` | `Drivers.IntelGen9Watermarks` | same |
+| DDB, cursor, linetime | `skl_crtc_allocate_ddb`, `skl_crtc_allocate_plane_ddb` | `Drivers.IntelGen9Ddb` | same |
+| Prefill in the vblank | `skl_wm_check_vblank`, `skl_prefill.c` | `Drivers.IntelGen9Prefill` | was missing: added |
+| HDMI infoframes, GCP, scrambling, TMDS limits | `intel_hdmi.c`, `drm_hdmi_avi_infoframe_*`, `hdmi_*_pack` | `Drivers.IntelHdmiPlan`, `Drivers.HdmiInfoframes` | same |
+| EDID CTA blocks | `drm_parse_cea_ext` | `Drivers.EdidCta` | Y420CMDB was missing: added |
+| BXT backlight | `bxt_setup_backlight`, `bxt_enable/disable_backlight`, `scale` | `Drivers.IntelGen9Backlight*` | same |
+| DMC loader | `intel_dmc.c` (headers, MMIO ranges, sizes) | `Drivers.IntelDmcFirmware`, `Drivers.IntelDmc` | same |
+| Display audio | `hsw_audio_codec_enable/disable`, `intel_audio_min_cdclk`, the N tables | `Drivers.IntelAudio`, `Drivers.IntelAudioPorts` | same |
+| Readout | `hsw_enabled_transcoders`, `hsw_get_transcoder_state` | `Drivers.IntelDisplayReadout` | same |
+| Takeover sanitize | `intel_sanitize_crtc` (planes but the primary, background colour) | `Drivers.IntelGen9Sanitize` | was missing: added |
+| GETPARAM | `i915_getparam_ioctl` | `Drivers.IntelFixedParameters`, `Drivers.IntelQueryIoctls` | fixed |
+| Execbuffer checks | `i915_gem_check_execbuffer`, `eb_validate_vma`, `eb_add_vma`, SECURE | `Drivers.IntelExecChecks`, `Drivers.IntelExecbuffer` | fixed |
+| Context parameters | `set_proto_ctx_param`, `ctx_setparam`, `validate_priority`, `set_sseu` | `Drivers.IntelContextIoctls` | fixed |
+| GT resume, panel and backlight restore, hotplug re-arm | `intel_gt_resume`, `i915_ggtt_resume`, `intel_pps_encoder_reset`, `bxt_hpd_detection_setup` | `Drivers.IntelGtResume`, `Drivers.IntelSuspend`, `Drivers.IntelGen9Suspend`, `Drivers.IntelGen8Interrupts` | same |
+
+Fixed by this comparison: a GTT map of a snooped object without an LLC
+is EFAULT; FIXED is refused after the handle's lookup; CLFLUSH ranges
+are fenced first; the CSB is read after an `lfence` and its entries
+flushed after (and at the reset); the ELSP write follows an `sfence`,
+and a context whose tail cannot move is force-restored; the execbuffer
+request (illegal flags, cliprects, DR1/DR4, alignment, SECURE, SOL
+reset), its objects (unknown flags, NEEDS_GTT, alignment, canonical
+offsets, pad) and its batch (written, out of range) are checked, an
+object given twice is refused; GETPARAM gives MMAP_GTT_VERSION 5,
+PREEMPTION in HAS_SCHEDULER, EOPNOTSUPP for HUC_STATUS before Gen12,
+ENODEV for PXP and the old UMS parameters, -EINVAL as the frequency
+hint's value, the always-true legacy parameters and the OA timestamp
+frequency; context parameters refuse a size on the flags, need the
+administrator for a priority above 0 or an unbannable context, need
+preemption to stop persisting, give ENODEV for SSEU and refuse RINGSIZE;
+the vblank prefill check, the CTA 4:2:0 capability map and the takeover
+sanitize were added. The new `I915_PARAM_*` constants are in
+`shared/Abi.GraphicsIntel.inc` only (the C headers were not made again:
+no C program uses them).
+
+Kept and judged right: relocations refused (Mesa softpins on Gen8 and
+later); HAS_USERPTR_PROBE and PERF_REVISION 0 and NUM_FENCES_AVAIL 0
+(no userptr, perf or fence registers to offer; Linux says 1, 7 and 32);
+HAS_SCHEDULER without SEMAPHORES and BUSY_STATS (none here); the context
+SSEU getparam EINVAL; `pad_to_size` checked but not reserved; the
+DMC's stepping match by wildcard and no MMIO read-back assert; the
+prefill fallback trying level 0 when pcode gave no latencies; the CSB
+reset's order (the same values, written in another order); the status
+page flushed even when mapped uncached (harmless); the L3 flush scratch
+in the indirect batch's object.
+
+Not covered here: the GT workarounds and MOCS tables (the second
+comparison's), the mode set's order and PLL programming beyond the
+DDB, and anything only the hardware can show: QEMU cannot emulate the
+Intel GPU, so these are host-tested or built only.
 
 ### Status of Gen9 LP and what is left
 
