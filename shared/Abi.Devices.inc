@@ -285,6 +285,10 @@ const
   DeviceStatusNoDriverMatch = $0701;
   { DEVICE-NO-DRIVER/ALL-DECLINED: drivers matched and each declined. }
   DeviceStatusNoDriverDeclined = $0702;
+  { DEVICE-NO-DRIVER/KERNEL-HANDLED: the kernel drives the hardware
+    itself and no driver binds the node, as on Linux (the 8259s, the
+    8254: Io.KernelHandledDevices); StatusText says how. }
+  DeviceStatusNoDriverKernel = $0703;
   { DEVICE-REMOVED/GONE }
   DeviceStatusRemoved = $0901;
   { DEVICE-FAILED/STOP-TIMED-OUT: its driver's stop or remove did not

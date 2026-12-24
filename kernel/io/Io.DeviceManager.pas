@@ -198,6 +198,7 @@ uses
   Memory.KernelHeap,
   Io.UsbMatching,
   Io.AcpiMatching,
+  Io.KernelHandledDevices,
   Io.DeviceTreeMatching,
   Io.SubFunctionMatching,
   Kernel.Mutex,
@@ -506,6 +507,19 @@ begin
   AppendText(Reason, Capacity, ')');
 end;
 
+{ No driver matches: the kernel has it itself (Io.KernelHandledDevices),
+  or nothing does. }
+procedure SayNoMatch(Node: PDeviceNode);
+var
+  Reason: PChar;
+begin
+  Reason := KernelHandledReason(Node);
+  if Reason <> nil then
+    SetDeviceNodeState(Node, DeviceStateNoDriver, DeviceStatusNoDriverKernel, Reason, 0)
+  else
+    SetDeviceNodeState(Node, DeviceStateNoDriver, DeviceStatusNoDriverMatch, 'no driver matches its identifiers', 0);
+end;
+
 procedure OfferDeviceNode(Node: PDeviceNode);
 var
   Reason: array[0..DeviceStatusTextLength - 1] of Char;
@@ -515,7 +529,7 @@ begin
   if Node^.HeldStatus <> 0 then
     { The bus said why already. }
   else if Node^.CandidateCount = 0 then
-    SetDeviceNodeState(Node, DeviceStateNoDriver, DeviceStatusNoDriverMatch, 'no driver matches its identifiers', 0)
+    SayNoMatch(Node)
   else if ChosenIndex(Node) < 0 then
   begin
     SayDisabled(Node, @Reason[0], SizeOf(Reason));
@@ -1297,7 +1311,7 @@ begin
   if not Found then
     { Not a driver of this device: the node stays as it is. }
   else if Node^.CandidateCount = 0 then
-    SetDeviceNodeState(Node, DeviceStateNoDriver, DeviceStatusNoDriverMatch, 'no driver matches its identifiers', 0)
+    SayNoMatch(Node)
   else if ChosenIndex(Node) < 0 then
   begin
     SayDisabled(Node, @Reason[0], SizeOf(Reason));

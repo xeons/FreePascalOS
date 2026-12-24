@@ -103,6 +103,12 @@ then the probe score, then registration order. `StartDevice` answers:
 - **Failed**: the node is failed with the driver's reason
   (`SetNodeReason`).
 
+A node no driver matches is `NO-MATCH`, unless the kernel drives the
+hardware itself and, as on Linux, no driver binds it
+(`Io.KernelHandledDevices`): the 8259 pair (`PNP0000`, `PNP0001`) and
+the 8254 timer (`PNP0100`) are `DEVICE-NO-DRIVER/KERNEL-HANDLED`, the
+reason saying which part of the kernel has them.
+
 A driver that finishes later on a thread of its own (the USB4 host
 interface) marks its node failed with `MarkDeviceNodeFailed` when the
 bring-up does not work after all.
