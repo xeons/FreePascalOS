@@ -66,10 +66,22 @@ uses
   Drivers.IntelGmbus,
   Drivers.IntelModeset,
   Drivers.IntelPowerWells,
+  Drivers.IntelGen9Clocks,
+  Drivers.IntelGen9Cdclk,
   Drivers.IntelAudio;
 
 const
   SouthDisplayIsr = $C4000;
+  Gen8DisplayPortIsr = $44440;
+  Gen9HotplugDdiAShift = 3;
+  { intel_audio_min_cdclk: twice the 96 MHz BCLK. }
+  Gen9AudioMinimumCdclk = 2 * 96000;
+  { Display WA #1144 (Broxton) and #1145 (Gemini Lake): DP audio at
+    HBR2 (port clock 540000) or faster on four lanes; the rate read back
+    from the link M/N may round a little under, hence the 0.1%. }
+  Hbr2LinkRate = 540000 - 540;
+  BroxtonDpAudioMinimumCdclk = 432000;
+  GeminiLakeDpAudioMinimumCdclk = 316800;
   DisplayEngineHotplugIsr = $44470;
   FirstTypeCPort = 3;
   EdidBlockBytes = 128;
@@ -170,6 +182,10 @@ function LiveState(Gpu: PIntelGpu; Port: LongInt): Boolean;
 var
   TypeC: LongInt;
 begin
+  { bxt_digital_port_connected: GEN8_DE_PORT_ISR's BXT_DE_PORT_HP_DDI
+    bits (A 3, B 4, C 5); Gen9 LP has no south display. }
+  if Gpu^.Facts.IsGen9LowPower then
+    Exit((IntelRead32(Gpu^.Mmio, Gen8DisplayPortIsr) and (LongWord(1) shl (Gen9HotplugDdiAShift + Port))) <> 0);
   if Port < FirstTypeCPort then
     Exit((IntelRead32(Gpu^.Mmio, SouthDisplayIsr) and (LongWord(1) shl (16 + Port))) <> 0);
   TypeC := Port - FirstTypeCPort;
@@ -179,10 +195,47 @@ begin
 end;
 
 function PipeRuns(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
+var
+  Transcoder: LongInt;
 begin
-  Result := ((IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderDdiFunctionControl, Pipe)) and
+  Transcoder := Gpu^.Pipes[Pipe].Readout.Transcoder;
+  Result := ((IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderDdiFunctionControl, Transcoder)) and
     DdiFunctionEnable) <> 0) and
-    ((IntelRead32(Gpu^.Mmio, PipeRegister(TranscoderConfiguration, Pipe)) and TranscoderEnable) <> 0);
+    ((IntelRead32(Gpu^.Mmio, PipeRegister(TranscoderConfiguration, Transcoder)) and TranscoderEnable) <> 0);
+end;
+
+{ Gen9 LP: CDCLK at least intel_audio_min_cdclk for the audio ports
+  (twice the 96 MHz BCLK; for DisplayPort at HBR2 or faster on four
+  lanes, Display WA #1145's 316.8 MHz on Gemini Lake and WA #1144's 432
+  MHz on Broxton), raised by the CD2X divider on the first port's running
+  pipe when the firmware left it lower (glk_force_audio_cdclk). nil when
+  it is. }
+function Gen9AudioCdclk(State: PIntelAudioState): PChar;
+var
+  Gpu: PIntelGpu;
+  Pipe: LongInt;
+  Index: LongInt;
+  Minimum: LongWord;
+  Readout: ^TIntelPipeReadout;
+begin
+  Gpu := State^.Gpu;
+  Pipe := -1;
+  Minimum := Gen9AudioMinimumCdclk;
+  for Index := 0 to State^.Count - 1 do
+  begin
+    if Pipe < 0 then
+      Pipe := State^.Ports[Index].Pipe;
+    Readout := @Gpu^.Pipes[State^.Ports[Index].Pipe].Readout;
+    if State^.Ports[Index].DisplayPort and (Readout^.LaneCount = 4) and
+       (CurrentLinkRate(Gpu, State^.Ports[Index].Pipe, Readout^.Transcoder) >= Hbr2LinkRate) then
+    begin
+      if (Gpu^.Facts.DisplayVersion = 10) and (Minimum < GeminiLakeDpAudioMinimumCdclk) then
+        Minimum := GeminiLakeDpAudioMinimumCdclk
+      else if (Gpu^.Facts.DisplayVersion = 9) and (Minimum < BroxtonDpAudioMinimumCdclk) then
+        Minimum := BroxtonDpAudioMinimumCdclk;
+    end;
+  end;
+  Result := RaiseGen9Cdclk(Gpu, Minimum, Pipe);
 end;
 
 function MonitorThere(Gpu: PIntelGpu; constref Port: TIntelAudioPort): Boolean;
@@ -203,14 +256,14 @@ var
   Readout: ^TIntelPipeReadout;
 begin
   Readout := @Gpu^.Pipes[Port.Pipe].Readout;
-  Result.Transcoder := Port.Pipe;
+  Result.Transcoder := Readout^.Transcoder;
   Result.DisplayPort := Port.DisplayPort;
   Result.PixelClock := Readout^.Mode.Clock;
   Result.PipeBpp := Readout^.BitsPerColour * 3;
   if Result.PipeBpp = 0 then
     Result.PipeBpp := 24;
   if Port.DisplayPort then
-    Result.PortClock := CurrentLinkRate(Gpu, Port.Pipe)
+    Result.PortClock := CurrentLinkRate(Gpu, Port.Pipe, Readout^.Transcoder)
   else
     Result.PortClock := LongWord(QWord(Readout^.Mode.Clock) * Result.PipeBpp div 24);
 end;
@@ -251,6 +304,15 @@ begin
   AcquireMutex(State^.Lock);
   if not RequestIntelAudioPowerWell(Gpu) then
     Result := 'the display''s audio power well did not come on'
+  else if Gpu^.Facts.IsGen9LowPower then
+  begin
+    Result := Gen9AudioCdclk(State);
+    if Result = nil then
+    begin
+      IntelAudioPowerUp(RegistersOf(Gpu), Gpu^.Facts.DisplayVersion, State^.Frequency);
+      State^.Powered := True;
+    end;
+  end
   else if CurrentCdclk(Gpu) < IntelAudioMinimumCdclk then
     Result := 'CDCLK is below twice the 96 MHz audio clock (changing it is not written yet)'
   else

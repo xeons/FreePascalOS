@@ -1786,9 +1786,13 @@ $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/IntelGpuTest -Fukernel/drivers/graphics/intel -Fukernel/drivers/devices -Fushared \
 		-FEbuild/tools -FUbuild/tools/intel-gpu-units tools/IntelGpuTest/IntelGpuTest.pas
 
-# The DMC files of linux-firmware's download are parsed too when it is there.
+# The DMC files of linux-firmware's download are parsed too when it is
+# there, and a Gemini Lake laptop's VBT saved by a hardware report (an
+# Asus E210MA's; firmware is never kept in the tree) when INTEL_ASUS_VBT
+# names one that is there.
+INTEL_ASUS_VBT ?= /tmp/claude-1000/s/374292512022/scratchpad/stick3/reports/report-20261224-081803-ASUSTeK-VivoBook-ASUSLaptop-E210MAB-E210MA/vbt-00-02.0.bin
 intel-gpu-test: $(INTEL_GPU_TEST)
-	$(INTEL_GPU_TEST) "$(LINUX_FIRMWARE)"
+	$(INTEL_GPU_TEST) "$(LINUX_FIRMWARE)" "$(INTEL_ASUS_VBT)"
 # The AMD driver's pure logic (docs/architecture/amd-graphics.md): IP
 # discovery and the chip families (Navi 2x, 3x, 4x), ATOM tables and the
 # VFCT, firmware names and headers (linux-firmware's own files when they

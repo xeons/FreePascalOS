@@ -70,6 +70,8 @@ const
   { BDSM, the base of the data stolen memory (64 bits from Gen11). }
   IntelConfigStolenBaseLow = $C0;
   IntelConfigStolenBaseHigh = $C4;
+  { Before Gen11 BDSM is one dword at 5Ch (INTEL_BSM). }
+  IntelConfigGen9StolenBase = $5C;
   IntelStolenBaseMask = $FFF00000;
   { ASLS, the OpRegion's physical address. }
   IntelConfigOpRegion = $FC;

@@ -69,3 +69,9 @@ i915/adlp_guc_*.bin                 LICENSE.i915
 i915/tgl_huc*.bin                   LICENSE.i915
 i915/tgl_dmc*.bin                   LICENSE.i915
 i915/tgl_guc_*.bin                  LICENSE.i915
+
+# Intel Gemini Lake (UHD 600/605) and Broxton / Apollo Lake (HD 500/505):
+# the display microcontroller only (Linux does not load the GuC or HuC on
+# Gen9 by default; i915's DMC_LEGACY_PATH names).
+i915/glk_dmc_ver1_04.bin            LICENSE.i915
+i915/bxt_dmc_ver1_07.bin            LICENSE.i915

@@ -91,6 +91,7 @@ uses
   Debug.Output,
   Drivers.IntelMmio,
   Drivers.IntelDisplayRegisters,
+  Drivers.IntelPipeUnscale,
   Drivers.IntelBuffers;
 
 const
@@ -150,6 +151,7 @@ var
   Control: LongWord;
   ColorControl: LongWord;
   FormatControl: LongWord;
+  FormatMask: LongWord;
   ColorAlpha: LongWord;
 begin
   Readout := @Gpu^.Pipes[Pipe].Readout;
@@ -158,16 +160,25 @@ begin
     Exit(False);
   Surface := Surface + Framebuffer^.Offsets[0];
   FormatBits(Framebuffer^.PixelFormat, FormatControl, ColorAlpha);
-  Control := Readout^.PlaneControl and not ((LongWord(PlaneFormatMask) shl PlaneFormatShift) or PlaneOrderRgbx or
+  if Gpu^.Facts.DisplayVersion >= 11 then
+    FormatMask := LongWord(PlaneFormatMask) shl PlaneFormatShift
+  else
+    FormatMask := LongWord(PlaneFormatSkylakeMask) shl PlaneFormatSkylakeShift;
+  Control := Readout^.PlaneControl and not (FormatMask or PlaneOrderRgbx or
     (LongWord(PlaneTilingMask) shl PlaneTilingShift) or PlaneAsyncFlip or PlaneRotationMask or
     PlaneRenderDecompression);
   Control := Control or PlaneEnable or FormatControl;
+  { skl_plane_ctl_alpha on display 9, glk_plane_color_ctl_alpha after. }
+  if Gpu^.Facts.DisplayVersion < 10 then
+    Control := (Control and not LongWord(PlaneControlAlphaMask)) or ColorAlpha;
   ColorControl := (Readout^.PlaneColorControl and not LongWord(PlaneColorAlphaMask)) or ColorAlpha;
   EvadeVblank(Gpu, Pipe);
+  ApplyIntelPipeUnscale(Gpu, Pipe);
   IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneStride, Pipe, 0), Framebuffer^.Pitches[0] div LinearStrideUnit);
   IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneOffset, Pipe, 0), (SourceY shl 16) or SourceX);
   IntelWrite32(Gpu^.Mmio, PlaneRegister(PlanePosition, Pipe, 0), 0);
-  IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneColorControl, Pipe, 0), ColorControl);
+  if Gpu^.Facts.DisplayVersion >= 10 then
+    IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneColorControl, Pipe, 0), ColorControl);
   IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneControl, Pipe, 0), Control);
   IntelWrite32(Gpu^.Mmio, PlaneRegister(PlaneSurface, Pipe, 0), LongWord(Surface));
   Gpu^.Pipes[Pipe].ExpectedSurface := LongWord(Surface) and PlaneSurfaceAddressMask;

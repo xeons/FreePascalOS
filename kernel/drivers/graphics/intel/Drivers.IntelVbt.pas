@@ -85,6 +85,9 @@ type
     IsTypeC: Boolean;
     IsThunderbolt: Boolean;
     LaneReversal: Boolean;
+    { The hotplug line is inverted (hpd_invert, BDB 196 on; Broxton and
+      Gemini Lake honour it). }
+    HotplugInverted: Boolean;
     { The highest DP link rate the board allows (0: no limit), in Linux's
       units (10 kbit/s per lane: 162000 is RBR, 810000 HBR3). }
     MaximumLinkRate: LongWord;
@@ -384,6 +387,7 @@ begin
   Parsed.DdcPin := Child[ChildDdcPin];
   Parsed.AuxChannel := Child[ChildAuxChannel];
   Parsed.LaneReversal := (Version >= 184) and ((Child[ChildFlags0] and $02) <> 0);
+  Parsed.HotplugInverted := (Version >= 196) and ((Child[ChildFlags0] and $10) <> 0);
   Parsed.IsDisplayPort := (Parsed.DeviceType and VbtDeviceDisplayPort) <> 0;
   Parsed.IsEdp := Parsed.IsDisplayPort and ((Parsed.DeviceType and VbtDeviceInternalConnector) <> 0);
   Parsed.IsHdmi := ((Parsed.DeviceType and VbtDeviceTmdsDvi) <> 0) and
