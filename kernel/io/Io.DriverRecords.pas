@@ -69,6 +69,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.SpinLock,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
   Io.TextBuffers,
   Io.DeviceNodes;
 
@@ -85,12 +86,17 @@ var
   Item: PAbiDriverRecord;
   PreviousLevel: TPriorityLevel;
   Added: Boolean;
+  PreviousOwner: TLedgerOwner;
 begin
   if (Data = nil) or (Length = 0) or (Length > MaximumRecordBytes) then
     Exit;
   if (RecordCount >= MaximumRecords) or (TotalBytes + Length > MaximumTotalBytes) then
     Exit;
+  { The list's, never freed: the kernel's, not the driver's that added
+    it (whose removal would find it left). }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Item := PAbiDriverRecord(AllocateKernelMemory(SizeOf(TAbiDriverRecord) + Length));
+  LeaveLedgerOwner(PreviousOwner);
   if Item = nil then
     Exit;
   ZeroMemory(Item, SizeOf(TAbiDriverRecord));

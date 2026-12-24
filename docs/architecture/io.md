@@ -502,6 +502,75 @@ ext4 partition (dirty journal and orphan included), once with
 a second `sdhci-pci`: it must come up as an MMC card of 64 MiB, of
 class type `MMC`, and its disk must read.
 
+### Realtek USB card readers
+
+`Drivers.RtsxUsb` drives Realtek's USB card readers as Linux's
+rtsx_usb, rtsx_usb_sdmmc and rtsx_usb_ms do: RTS5129 (0BDA:0129, the
+Acer's internal reader on port 1-8), RTS5139 (0139) and RTS5140 (0140),
+matched by vendor and product (`rtsx_usb_usb_ids`). The interface is
+vendor specific (FF/06/50): bulk OUT 01, bulk IN 82, interrupt IN 83
+(not used, as in Linux).
+
+- **Transport** (`Drivers.RtsxUsb.Chip`, `.Commands`, `.Registers`): a
+  batch of register commands ("RTCR", packet type, big-endian count,
+  stage flag, then kind/address/mask/value per command, at most 254)
+  goes on bulk OUT; the bytes of its read and check commands (and the
+  data of a DI stage) come on bulk IN. Sequential reads and writes of
+  the ping-pong buffer (FA00h) carry short data; single registers also
+  go by vendor request 0 on endpoint 0 (the address with the operation
+  in bits 14-15, byte swapped). Every bulk transfer gets at least
+  600 ms (`UsbBulkTransfer` takes a timeout for it); a failed batch
+  clears the state machine errors (SFSM_ED).
+- **Start** (`rtsx_usb_init_chip`, `rtsx_usb_reset_chip`): SSC powered,
+  IC version, package (LQFP48 or QFN24), RTS5179, then the LQFP48 LDO
+  and pulls, NYET, card detect deglitch, drive strengths, DMA1, the
+  over-current protection, the PHY's C2h for a crystal-free chip. The
+  three chips differ only by what the chip reports (package, RTS5179):
+  Linux has no per-product table.
+- **SD host** (`Drivers.RtsxUsb.SdHost`, `.SdCommands`): an mmc host for
+  the card layer (`Drivers.Mmc.*`): card host `rtsx_usb_sdmmc`, 250 kHz
+  to 208 MHz, 4-bit, SD and MMC high speed, requests up to 512 KiB
+  (bulk transfers of 64 KiB). Commands through SD_CMD0-4 and SD_TRANSFER
+  (R2 from the ping-pong buffer); blocks by the chip's DMA on the bulk
+  pipe, CMD18/25 ended with CMD12; CMD6/ACMD51/extended CSD through the
+  ping-pong buffer. The clock is the SSC's (`rtsx_usb_switch_clock`:
+  n, divider, MCU count, SSC depth; 30 MHz / 128 at 1 MHz or less).
+  Power up and off as `sd_power_on`/`sd_power_off` with the package's
+  pull tables. Voltage switching, card busy and RX tuning
+  (`sd_tuning_rx`) are host operations (`SwitchSignalVoltage`,
+  `CardBusy`, `ExecuteTuning` in `TMmcHostOperations`), for UHS-I,
+  which the core does not use yet.
+- **Card detect**: polled, as Linux (MMC_CAP_NEEDS_POLL): the reader's
+  `SdCards` thread reads CARD_EXIST and OCPSTAT once a second; a card
+  put in comes up and arrives, one taken out has its disk go (its
+  record kept until the driver's removal).
+- **Light**: `mmcN::` with trigger `mmcN`, lit while a request runs
+  (the core sets the host's trigger around each request, as
+  `mmc_request`'s `led_trigger_event`); CARD_GPIO by endpoint 0, not
+  while the card is off.
+- **Memory Stick** (`Drivers.RtsxUsb.MsHost`, `Drivers.Memstick.Host`):
+  the host side of rtsx_usb_ms (power, serial/4-bit interface and
+  clock, short TPCs through the ping-pong buffer, long ones by DMA, the
+  INT register, CARD_INT_PEND polling). There is no Memory Stick core or
+  block driver yet (memstick.c, mspro_block.c, ms_block.c): a stick put
+  in is reported once and not read.
+- **Power**: after waking the chip is reset (`rtsx_usb_reset_resume`)
+  and the card brought up again; the same card (CID) keeps its disk.
+  USB runtime autosuspend is not used.
+- **Stop and rebind**: the thread ends, the card is powered off, the
+  disk fails from then on; the removal gives back the light, card host,
+  disks and record. Unplugged, the removal handler does the same and
+  hands the records to the kernel.
+
+Its lines (the Acer):
+
+    [rtsx_usb] Port 1-8: Realtek RTS5129 card reader (0BDA:0129), IC version N, QFN24, bulk 01/82, SD host mmc0, Memory Stick host (no Memory Stick layer)
+    [rtsx_usb] Port 1-8: disk7: SDHC card "SD16G", 15193 MiB, on mmc0, 4-bit high speed at 50 MHz
+
+QEMU has no rtsx_usb device; `make rtsx-usb-test` checks the pure parts
+(command encoding, endpoint 0 values, card status, SSC clock settings,
+pull tables, SD responses, tuning phases) against rtsx_usb's values.
+
 ### Platform devices
 
 Devices that are not found by enumerating a bus - on a Raspberry Pi 4

@@ -103,6 +103,7 @@ uses
   Drivers.UsbAudio,
   Drivers.BluetoothUsb,
   Drivers.UsbVideo,
+  Drivers.RtsxUsb,
   Drivers.UsbIsoTestBinding,
   Wireless.Thread,
   Drivers.SimulatedRadio,
@@ -319,6 +320,8 @@ begin
   RegisterUsbAudioDriver;
   RegisterUsbBluetoothDriver;
   RegisterUsbVideoDriver;
+  { Realtek's USB card readers (rtsx_usb). }
+  RegisterRtsxUsbDriver;
   { A test driver's built-in half (driver.test=usb): QEMU's USB audio
     device bound at boot as a dual-mode driver's device. }
   RegisterUsbIsoTestDriver;

@@ -150,6 +150,10 @@ begin
     Mmc^.Operations.HardwareReset := @SdhciHardwareReset
   else
     Mmc^.Operations.HardwareReset := nil;
+  Mmc^.Operations.SwitchSignalVoltage := nil;
+  Mmc^.Operations.CardBusy := nil;
+  Mmc^.Operations.ExecuteTuning := nil;
+  Mmc^.LightTrigger[0] := #0;
   Mmc^.Context := Sdhci;
   Mmc^.Capabilities := MmcCapFourBitData;
   if ((Sdhci^.Capabilities and CapabilityHighSpeed) <> 0) or ((Sdhci^.Quirks.Flags and QuirkNoHighSpeedBit) <> 0) then

@@ -248,6 +248,7 @@ Block I/O, drivers/devices/requests, USB hubs, SD cards, platform devices, seria
   - Discarding ([in I/O and storage](architecture/io.md#io-and-storage))
 - [The I/O manager: drivers, devices, requests](architecture/io.md#the-io-manager-drivers-devices-requests)
   - [SD cards](architecture/io.md#sd-cards)
+  - [Realtek USB card readers](architecture/io.md#realtek-usb-card-readers)
   - [Platform devices](architecture/io.md#platform-devices)
   - [Serial ports](architecture/io.md#serial-ports)
   - [DMA and cache coherency](architecture/io.md#dma-and-cache-coherency)
