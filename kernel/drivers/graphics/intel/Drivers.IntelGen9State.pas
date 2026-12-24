@@ -39,7 +39,9 @@ uses
   Drivers.IntelGen9Dpll,
   Drivers.IntelDpTraining,
   Drivers.EdidCta,
-  Drivers.IntelHdmiPlan;
+  Drivers.IntelHdmiPlan,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9DisplayCore;
 
 const
   Gen9Ports = 3;
@@ -60,6 +62,9 @@ type
     PowerOffTime: QWord;
     LastPowerOnTime: QWord;
     LastBacklightOffTime: QWord;
+    { bxt_pps_reset: the sequencer's registers were lost (DC9) and are
+      programmed again before its next use. }
+    ResetPending: Boolean;
   end;
 
   { The BXT PWM backlight (struct intel_panel's backlight). }
@@ -166,6 +171,25 @@ type
     { The CDCLK display audio forced (glk_force_audio_cdclk; 0: none). }
     AudioCdclkMinimum: LongWord;
     HotplugThreadStarted: Boolean;
+    { intel_encoder_block_all_hpds while suspended; a resync makes the
+      hotplug thread compare every live line with what it saw last. }
+    HotplugBlocked: Boolean;
+    HotplugResync: Boolean;
+    { The display power wells (Drivers.IntelGen9Power): their state and
+      lock, whether they are managed, the delayed puts' thread. }
+    Power: TGen9DisplayPower;
+    PowerLock: TMutex;
+    PowerReady: Boolean;
+    PowerWakeup: TEvent;
+    PowerThreadStarted: Boolean;
+    { ClockNanoseconds when the delayed puts are due (0: none). }
+    AsyncPutDue: QWord;
+    { The domains each lit pipe holds; audio's and the awake GT's. }
+    PipeDomains: array[0..Gen9Pipes - 1] of TGen9PowerDomains;
+    AudioPowerHeld: Boolean;
+    GtInterruptsHeld: Boolean;
+    { Between the driver's suspend and resume. }
+    Suspended: Boolean;
   end;
 
 implementation

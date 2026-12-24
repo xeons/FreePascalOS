@@ -72,12 +72,16 @@ function ReadIntelI2cOverGmbus(Gpu: PIntelGpu; Pin: LongWord; Address, Offset: B
   Length: LongWord): Boolean;
 function WriteIntelI2cOverGmbus(Gpu: PIntelGpu; Pin: LongWord; Address: Byte; Data: PByte;
   Length: LongWord): Boolean;
+{ intel_gmbus_reset (after a resume): no pin selected, no interrupts. }
+procedure ResetIntelGmbus(Gpu: PIntelGpu);
 
 implementation
 
 uses
   Kernel.Mutex,
-  Drivers.IntelMmio;
+  Drivers.IntelMmio,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power;
 
 const
   Gmbus0 = $C5100;
@@ -216,10 +220,12 @@ end;
 function ReadIntelEdidOverGmbus(Gpu: PIntelGpu; Pin: LongWord; Block: LongWord; Data: PByte): Boolean;
 begin
   AcquireMutex(Gpu^.GmbusLock);
+  AcquireGen9Power(Gpu, Gen9DomainGmbus);
   { Display WA #0868. }
   SetGmbusClockGating(Gpu, False);
   Result := ReadBlock(Gpu, Pin, Block, Data);
   SetGmbusClockGating(Gpu, True);
+  ReleaseGen9Power(Gpu, Gen9DomainGmbus);
   ReleaseMutex(Gpu^.GmbusLock);
 end;
 
@@ -227,11 +233,13 @@ function ReadIntelI2cOverGmbus(Gpu: PIntelGpu; Pin: LongWord; Address, Offset: B
   Length: LongWord): Boolean;
 begin
   AcquireMutex(Gpu^.GmbusLock);
+  AcquireGen9Power(Gpu, Gen9DomainGmbus);
   SetGmbusClockGating(Gpu, False);
   IntelWrite32(Gpu^.Mmio, Gmbus0, GmbusRate100Khz or Pin);
   IntelWrite32(Gpu^.Mmio, Gmbus5, 0);
   Result := IndexedRead(Gpu, Address, Offset, Data, Length);
   SetGmbusClockGating(Gpu, True);
+  ReleaseGen9Power(Gpu, Gen9DomainGmbus);
   ReleaseMutex(Gpu^.GmbusLock);
 end;
 
@@ -247,6 +255,7 @@ begin
   if (Length = 0) or (Length > 4) then
     Exit;
   AcquireMutex(Gpu^.GmbusLock);
+  AcquireGen9Power(Gpu, Gen9DomainGmbus);
   SetGmbusClockGating(Gpu, False);
   IntelWrite32(Gpu^.Mmio, Gmbus0, GmbusRate100Khz or Pin);
   IntelWrite32(Gpu^.Mmio, Gmbus5, 0);
@@ -265,7 +274,14 @@ begin
   else
     ResetBus(Gpu);
   SetGmbusClockGating(Gpu, True);
+  ReleaseGen9Power(Gpu, Gen9DomainGmbus);
   ReleaseMutex(Gpu^.GmbusLock);
+end;
+
+procedure ResetIntelGmbus(Gpu: PIntelGpu);
+begin
+  IntelWrite32(Gpu^.Mmio, Gmbus0, 0);
+  IntelWrite32(Gpu^.Mmio, Gmbus4, 0);
 end;
 
 end.

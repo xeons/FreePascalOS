@@ -76,6 +76,12 @@ function RaiseGen9Cdclk(Gpu: PIntelGpu; Minimum: LongWord; Pipe: LongInt): PChar
 function SetGen9Cdclk(Gpu: PIntelGpu; Cdclk: LongWord; Pipe: LongInt): PChar;
 { Waits (asleep, at most 50 ms) for Pipe's frame counter to move. }
 function WaitForVblank(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
+{ bxt_cdclk_init_hw: bxt_sanitize_cdclk, then, when the PLL is off or
+  the clock not one of the platform's, the lowest CDCLK (bxt_calc_cdclk
+  of 0) with the PLL turned off and on again. nil when done. }
+function InitGen9CdclkHardware(Gpu: PIntelGpu): PChar;
+{ bxt_cdclk_uninit_hw: the bypass (the reference) with the PLL off. }
+function UninitGen9CdclkHardware(Gpu: PIntelGpu): PChar;
 
 implementation
 
@@ -115,10 +121,13 @@ begin
   Result := False;
 end;
 
-{ bxt_de_pll_disable / bxt_de_pll_enable (200 us, waited 1 ms). }
-function UpdateDePll(Gpu: PIntelGpu; OldVco, Vco: LongWord): Boolean;
+{ bxt_de_pll_disable / bxt_de_pll_enable (200 us, waited 1 ms); Unknown
+  (the sanitize's vco ~0) turns the PLL off and on whatever it runs. }
+function UpdateDePll(Gpu: PIntelGpu; OldVco, Vco: LongWord; Unknown: Boolean): Boolean;
 begin
   Result := True;
+  if Unknown then
+    OldVco := High(LongWord);
   if (OldVco <> 0) and (OldVco <> Vco) then
   begin
     IntelWrite32(Gpu^.Mmio, Gen9DePllEnable, 0);
@@ -135,7 +144,7 @@ begin
   end;
 end;
 
-function SetGen9Cdclk(Gpu: PIntelGpu; Cdclk: LongWord; Pipe: LongInt): PChar;
+function SetCdclk(Gpu: PIntelGpu; Cdclk: LongWord; Pipe: LongInt; UnknownPll: Boolean): PChar;
 var
   GeminiLake: Boolean;
   Current: TGen9CdclkConfiguration;
@@ -148,13 +157,13 @@ begin
   Vco := Gen9CdclkVco(GeminiLake, Cdclk);
   if (Vco = 0) and (Cdclk <> Gen9CdclkReference) then
     Exit('not a CDCLK of the platform');
-  if Current.Vco <> Vco then
+  if (Current.Vco <> Vco) or UnknownPll then
     Pipe := -1;
   Data := PcodePrepareForChange;
   Unused := 0;
   if not WriteIntelPcode(Gpu, PcodeDisplayFrequencyRequest, Data, Unused, PcodeTimeoutMilliseconds) then
     Exit('pcode did not accept the CDCLK change');
-  if not UpdateDePll(Gpu, Current.Vco, Vco) then
+  if not UpdateDePll(Gpu, Current.Vco, Vco, UnknownPll) then
     Exit('the DE PLL did not lock (or unlock)');
   IntelWrite32(Gpu^.Mmio, Gen9CdclkControl, Gen9CdclkControlValue(Cdclk, Vco, Pipe));
   if Pipe >= 0 then
@@ -167,6 +176,58 @@ begin
   if Current.Cdclk <> Cdclk then
     Exit('CDCLK did not read back as set');
   Result := nil;
+end;
+
+function SetGen9Cdclk(Gpu: PIntelGpu; Cdclk: LongWord; Pipe: LongInt): PChar;
+begin
+  Result := SetCdclk(Gpu, Cdclk, Pipe, False);
+end;
+
+{ bxt_sanitize_cdclk: True when CDCLK runs as the platform's table says
+  (CDCLK_CTL's decimal divider fixed if only that is wrong). }
+function CdclkSane(Gpu: PIntelGpu): Boolean;
+var
+  GeminiLake: Boolean;
+  Current: TGen9CdclkConfiguration;
+  Control: LongWord;
+  Expected: LongWord;
+  PipeField: LongWord;
+begin
+  GeminiLake := Gpu^.Facts.Platform = IntelPlatformGeminiLake;
+  ReadGen9Cdclk(Gpu, Current);
+  if (Current.Vco = 0) or (Current.Cdclk = Gen9CdclkReference) then
+    Exit(False);
+  if Gen9CdclkAtLeast(GeminiLake, Current.Cdclk) <> Current.Cdclk then
+    Exit(False);
+  if Gen9CdclkVco(GeminiLake, Current.Cdclk) <> Current.Vco then
+    Exit(False);
+  { The pipe field is ignored: the BIOS may have synced the dividers to a
+    pipe or not. }
+  PipeField := LongWord(Gen9Cd2xPipeNone) shl Gen9Cd2xPipeShift;
+  Control := (IntelRead32(Gpu^.Mmio, Gen9CdclkControl) and not PipeField) or PipeField;
+  Expected := Gen9CdclkControlValue(Current.Cdclk, Current.Vco, -1);
+  if Control = Expected then
+    Exit(True);
+  Control := (Control and not LongWord(Gen9CdclkDecimalMask)) or (Expected and Gen9CdclkDecimalMask);
+  if Control <> Expected then
+    Exit(False);
+  IntelWrite32(Gpu^.Mmio, Gen9CdclkControl, Expected);
+  Result := True;
+end;
+
+function InitGen9CdclkHardware(Gpu: PIntelGpu): PChar;
+var
+  GeminiLake: Boolean;
+begin
+  if CdclkSane(Gpu) then
+    Exit(nil);
+  GeminiLake := Gpu^.Facts.Platform = IntelPlatformGeminiLake;
+  Result := SetCdclk(Gpu, Gen9CdclkAtLeast(GeminiLake, 0), -1, True);
+end;
+
+function UninitGen9CdclkHardware(Gpu: PIntelGpu): PChar;
+begin
+  Result := SetCdclk(Gpu, Gen9CdclkReference, -1, False);
 end;
 
 function RaiseGen9Cdclk(Gpu: PIntelGpu; Minimum: LongWord; Pipe: LongInt): PChar;

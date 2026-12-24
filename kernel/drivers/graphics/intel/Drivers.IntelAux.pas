@@ -72,7 +72,9 @@ implementation
 
 uses
   Kernel.Mutex,
-  Drivers.IntelMmio;
+  Drivers.IntelMmio,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power;
 
 const
   AuxControlBase = $64010;
@@ -228,18 +230,35 @@ begin
   end;
 end;
 
-function ReadIntelDpcd(Gpu: PIntelGpu; AuxChannel: LongInt; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
+{ The AUX mutex with the channel's power domain (intel_dp_aux_xfer's
+  get; its put_async, 100 ms later, keeps the wells up across a burst
+  of transfers). }
+procedure LockAux(Gpu: PIntelGpu; AuxChannel: LongInt);
 begin
   AcquireMutex(Gpu^.AuxLock);
-  Result := (Count > 0) and Request(Gpu, AuxChannel, AuxNativeRead, Address, Data, Count, True, False);
+  if (AuxChannel >= 0) and (AuxChannel <= 2) then
+    AcquireGen9Power(Gpu, Gen9AuxPowerDomain(AuxChannel));
+end;
+
+procedure UnlockAux(Gpu: PIntelGpu; AuxChannel: LongInt);
+begin
+  if (AuxChannel >= 0) and (AuxChannel <= 2) then
+    ReleaseGen9PowerLater(Gpu, Gen9AuxPowerDomain(AuxChannel));
   ReleaseMutex(Gpu^.AuxLock);
+end;
+
+function ReadIntelDpcd(Gpu: PIntelGpu; AuxChannel: LongInt; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
+begin
+  LockAux(Gpu, AuxChannel);
+  Result := (Count > 0) and Request(Gpu, AuxChannel, AuxNativeRead, Address, Data, Count, True, False);
+  UnlockAux(Gpu, AuxChannel);
 end;
 
 function WriteIntelDpcd(Gpu: PIntelGpu; AuxChannel: LongInt; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
 begin
-  AcquireMutex(Gpu^.AuxLock);
+  LockAux(Gpu, AuxChannel);
   Result := (Count > 0) and Request(Gpu, AuxChannel, AuxNativeWrite, Address, Data, Count, False, False);
-  ReleaseMutex(Gpu^.AuxLock);
+  UnlockAux(Gpu, AuxChannel);
 end;
 
 function ReadEdidBlock(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
@@ -271,9 +290,9 @@ end;
 
 function ReadIntelEdidOverAux(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
 begin
-  AcquireMutex(Gpu^.AuxLock);
+  LockAux(Gpu, AuxChannel);
   Result := ReadEdidBlock(Gpu, AuxChannel, Block, Data);
-  ReleaseMutex(Gpu^.AuxLock);
+  UnlockAux(Gpu, AuxChannel);
 end;
 
 end.

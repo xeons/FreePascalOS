@@ -91,6 +91,10 @@ const
 
 { gen8_gt_irq_reset: every GT bank masked, disabled, acknowledged. }
 procedure QuietGen8GtInterrupts(Gpu: PIntelGpu);
+{ gen8_display_irq_reset's sources besides the pipes (EDP_PSR, the
+  display port, misc) and gen8_irq_reset's PCU: masked, disabled,
+  acknowledged twice (gen3_irq_reset). }
+procedure QuietGen8DisplayInterrupts(Gpu: PIntelGpu);
 { gen8_gt_irq_handler: the GT banks Master names, each identity
   acknowledged and turned into engine or power management events.
   Device level: registers and atomics only. }
@@ -164,6 +168,37 @@ const
   Gen8DisplayPortIer = $4444C;
   Gen8DisplayPortHotplugShift = 3;
   BroxtonDisplayPortHotplugMask = LongWord(7) shl Gen8DisplayPortHotplugShift;
+
+  { EDP_PSR_IMR/IIR; GEN8_DE_MISC_IMR/IIR/IER; GEN8_PCU_IMR/IIR/IER. }
+  EdpPsrImr = $64834;
+  EdpPsrIir = $64838;
+  Gen8DisplayMiscImr = $44464;
+  Gen8DisplayMiscIir = $44468;
+  Gen8DisplayMiscIer = $4446C;
+  Gen8PcuImr = $444E4;
+  Gen8PcuIir = $444E8;
+  Gen8PcuIer = $444EC;
+
+{ irq_reset / gen3_irq_reset. }
+procedure ResetInterruptRegisters(Gpu: PIntelGpu; Imr, Iir, Ier: LongWord);
+begin
+  IntelWrite32(Gpu^.Mmio, Imr, AllMasked);
+  IntelRead32(Gpu^.Mmio, Imr);
+  IntelWrite32(Gpu^.Mmio, Ier, 0);
+  IntelWrite32(Gpu^.Mmio, Iir, AllMasked);
+  IntelRead32(Gpu^.Mmio, Iir);
+  IntelWrite32(Gpu^.Mmio, Iir, AllMasked);
+  IntelRead32(Gpu^.Mmio, Iir);
+end;
+
+procedure QuietGen8DisplayInterrupts(Gpu: PIntelGpu);
+begin
+  IntelWrite32(Gpu^.Mmio, EdpPsrImr, AllMasked);
+  IntelWrite32(Gpu^.Mmio, EdpPsrIir, AllMasked);
+  ResetInterruptRegisters(Gpu, Gen8DisplayPortImr, Gen8DisplayPortIir, Gen8DisplayPortIer);
+  ResetInterruptRegisters(Gpu, Gen8DisplayMiscImr, Gen8DisplayMiscIir, Gen8DisplayMiscIer);
+  ResetInterruptRegisters(Gpu, Gen8PcuImr, Gen8PcuIir, Gen8PcuIer);
+end;
 
 function BankRegister(Base: LongWord; Bank: LongInt): LongWord;
 begin

@@ -63,8 +63,13 @@ interface
 uses
   Drivers.IntelGpuState;
 
-{ Loads the main DMC (logged either way). }
+{ Loads the main DMC (logged either way); its program is kept for
+  ReloadIntelDmc. }
 procedure LoadIntelDmc(Gpu: PIntelGpu);
+{ intel_dmc_load_program after the display core lost the DMC's memory
+  (DC9, suspend): the kept program written again; Gpu^.DmcLoaded says
+  whether it read back. Not logged (the display power lock is held). }
+procedure ReloadIntelDmc(Gpu: PIntelGpu);
 
 implementation
 
@@ -101,6 +106,10 @@ type
     Size: QWord;
   end;
   PArrival = ^TArrival;
+
+var
+  KeptData: PByte;
+  KeptFirmware: TIntelDmcProgram;
 
 procedure Arrived(Context: Pointer; Data: PByte; Size: QWord);
 var
@@ -171,7 +180,6 @@ var
   Index: Integer;
   Program_: PLongWord;
 begin
-  FlushBootLogFile(BootLogFlushMilliseconds);
   { disable_all_event_handlers: display 12 on (the Gen9 LP DMC's own
     MMIO writes set its handlers up). }
   if Gpu^.Facts.DisplayVersion >= 12 then
@@ -231,13 +239,29 @@ begin
   DebugWriteDecimal(Firmware.ProgramDwords);
   DebugWriteLine(' dwords; loading');
   DebugEndMessage;
+  FlushBootLogFile(BootLogFlushMilliseconds);
   Load(Gpu, Data, Firmware);
-  FreeKernelMemory(Data);
   if Gpu^.DmcLoaded then
+  begin
+    KeptData := Data;
+    KeptFirmware := Firmware;
+  end
+  else
+    FreeKernelMemory(Data);
+  if Gpu^.DmcLoaded and Gpu^.Facts.IsGen9LowPower then
+    Log('the main DMC is loaded (DC5 when the display power wells are all off)')
+  else if Gpu^.DmcLoaded then
     Log('the main DMC is loaded (display C states stay off)')
   else
     Log('the main DMC''s program did not read back: the DMC is not used');
   Result := True;
+end;
+
+procedure ReloadIntelDmc(Gpu: PIntelGpu);
+begin
+  if KeptData = nil then
+    Exit;
+  Load(Gpu, KeptData, KeptFirmware);
 end;
 
 procedure LoadIntelDmc(Gpu: PIntelGpu);

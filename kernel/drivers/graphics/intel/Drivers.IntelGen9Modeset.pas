@@ -70,6 +70,10 @@ procedure StartGen9Modeset(Gpu: PIntelGpu);
   if it can. }
 function CheckGen9Crtc(Gpu: PIntelGpu; Pipe: LongInt; Active: Boolean; Output: LongInt;
   const Mode: TDrmModeModeinfo): PChar;
+{ Every lit pipe darkened through the mode set (the suspend's
+  drm_atomic_helper_suspend); the first commit after resuming lights
+  them again. The number darkened. }
+function DarkenGen9Pipes(Gpu: PIntelGpu): LongInt;
 { Pipe made so (checked); False (logged) if lighting it failed. }
 function ApplyGen9Crtc(Gpu: PIntelGpu; Pipe: LongInt; Active: Boolean; Output: LongInt;
   const Mode: TDrmModeModeinfo): Boolean;
@@ -84,7 +88,6 @@ uses
   Drivers.IntelDisplayRegisters,
   Drivers.IntelDisplayReadout,
   Drivers.IntelModeset,
-  Drivers.IntelPowerWells,
   Drivers.IntelPipeUnscale,
   Drivers.IntelBroxtonPhy,
   Drivers.IntelBroxtonPhyTables,
@@ -97,13 +100,11 @@ uses
   Drivers.IntelGen9Ddi,
   Drivers.IntelGen9PipeBuffers,
   Drivers.IntelGen9Outputs,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power,
   Drivers.IntelHdmiPlan;
 
 const
-  { SKL_PW_CTL_IDX_PW_2; GLK's AUX A-C and DDI IO A-C wells. }
-  PowerWell2 = 15;
-  GeminiLakeAuxWells: array[0..2] of LongInt = (8, 9, 10);
-  GeminiLakeDdiWells: array[0..2] of LongInt = (1, 2, 3);
   PlaneGammaDisable = LongWord(1) shl 13;
 
 function GeminiLake(Gpu: PIntelGpu): Boolean;
@@ -161,6 +162,10 @@ begin
       Output^.DdiBuffer := IntelRead32(Gpu^.Mmio, PortRegister(DdiBufferControl, Output^.Port)) and
         not DdiBufferEnable;
       Gpu^.Gen9.PipeOutput[Pipe] := Index;
+      { The readout's crtc state takes its power domains
+        (intel_modeset_readout_hw_state's get_crtc_power_domains). }
+      HoldGen9PipePower(Gpu, Pipe, Gen9PipePowerDomains(Pipe, Readout^.Transcoder, Output^.Port,
+        Output^.Kind <> Gen9OutputHdmi, Readout^.Scaled, False));
     end;
   end;
 end;
@@ -199,26 +204,14 @@ end;
 procedure StartGen9Modeset(Gpu: PIntelGpu);
 var
   Index: LongInt;
-  Phy: LongInt;
-  Channel: LongInt;
 begin
   Gpu^.Gen9.Enabled := False;
   if not Gpu^.ModesetAllowed or not Gpu^.Facts.IsGen9LowPower then
     Exit;
-  { Pipes B and C, and Gemini Lake's AUX and DDI IO wells, stay on while
-    the driver may light them. }
-  RequestIntelPowerWell(Gpu, PowerWell2);
-  if GeminiLake(Gpu) then
-    for Index := 0 to 2 do
-    begin
-      RequestIntelPowerWell(Gpu, GeminiLakeAuxWells[Index]);
-      RequestIntelPowerWell(Gpu, GeminiLakeDdiWells[Index]);
-    end;
+  { Every well (power well 2, the AUX, DDI IO and DPIO common lane
+    wells, the PHYs initialized) is on while INIT is held
+    (Drivers.IntelGen9Power); lit pipes and AUX transfers take theirs. }
   InitGen9Outputs(Gpu);
-  for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
-    if BroxtonPortPhy(GeminiLake(Gpu), Gpu^.Gen9.Outputs[Index].Port, Phy, Channel) and
-       not BroxtonPhyEnabled(Gpu, Phy) then
-      InitBroxtonPhy(Gpu, Phy);
   MarkFirmwareOutputs(Gpu);
   Gpu^.Gen9.LatenciesRead := ReadLatencies(Gpu, Gpu^.Gen9.Latencies);
   DarkenRefusedPipes(Gpu);
@@ -584,6 +577,23 @@ begin
   if Active and (Output >= 0) and (Gpu^.Gen9.PipeOutput[Pipe] < 0) then
     Result := LightPipe(Gpu, Pipe, Output, Mode);
   LowerCdclk(Gpu);
+  ReleaseMutex(Gpu^.Gen9.Lock);
+end;
+
+function DarkenGen9Pipes(Gpu: PIntelGpu): LongInt;
+var
+  Pipe: LongInt;
+begin
+  Result := 0;
+  if not Gpu^.Gen9.Enabled then
+    Exit;
+  AcquireMutex(Gpu^.Gen9.Lock);
+  for Pipe := 0 to Gen9Pipes - 1 do
+    if Gpu^.Gen9.PipeOutput[Pipe] >= 0 then
+    begin
+      DarkenPipe(Gpu, Pipe);
+      Inc(Result);
+    end;
   ReleaseMutex(Gpu^.Gen9.Lock);
 end;
 

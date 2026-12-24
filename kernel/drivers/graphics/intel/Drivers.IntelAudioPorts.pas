@@ -72,6 +72,8 @@ uses
   Drivers.IntelGmbus,
   Drivers.IntelModeset,
   Drivers.IntelPowerWells,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power,
   Drivers.IntelGen9Clocks,
   Drivers.IntelGen9Cdclk,
   Drivers.IntelAudio;
@@ -340,7 +342,20 @@ begin
   Gpu := State^.Gpu;
   Result := nil;
   AcquireMutex(State^.Lock);
-  if not RequestIntelAudioPowerWell(Gpu) then
+  if Gpu^.Facts.IsGen9LowPower and Gen9PowerReady(Gpu) then
+  begin
+    { i915_audio_component_get_power: AUDIO_PLAYBACK (with AUDIO_MMIO),
+      held while the codec may play (put again at suspend). }
+    if not Gpu^.Gen9.AudioPowerHeld then
+    begin
+      AcquireGen9Power(Gpu, Gen9DomainAudioMmio);
+      AcquireGen9Power(Gpu, Gen9DomainAudioPlayback);
+      Gpu^.Gen9.AudioPowerHeld := True;
+    end;
+  end;
+  if Gpu^.Facts.IsGen9LowPower and Gen9PowerReady(Gpu) and not Gen9PowerEnabled(Gpu, Gen9DomainAudioPlayback) then
+    Result := 'the display''s audio power well did not come on'
+  else if not Gen9PowerReady(Gpu) and not RequestIntelAudioPowerWell(Gpu) then
     Result := 'the display''s audio power well did not come on'
   else if Gpu^.Facts.IsGen9LowPower then
   begin

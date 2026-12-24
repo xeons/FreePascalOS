@@ -93,6 +93,8 @@ uses
   Drivers.IntelBroxtonPhy,
   Drivers.IntelBroxtonPhyTables,
   Drivers.IntelDpTraining,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power,
   Drivers.IntelGen9Hdmi;
 
 const
@@ -580,6 +582,8 @@ begin
   Output^.FirmwareLit := False;
   Gpu^.Gen9.PipeOutput[Pipe] := -1;
   Gpu^.Pipes[Pipe].Readout.Lit := False;
+  { The crtc's power domains given back after it went dark. }
+  ReleaseGen9PipePower(Gpu, Pipe);
 end;
 
 function EnableGen9Output(Gpu: PIntelGpu; Index, Pipe: LongInt; const Mode: TDrmModeModeinfo): PChar;
@@ -602,6 +606,10 @@ begin
     Exit('the AVI infoframe');
   end;
   Gpu^.Gen9.PipeOutput[Pipe] := Index;
+  { intel_modeset_get_crtc_power_domains before the crtc is enabled: the
+    pipe, transcoder, lanes, DDI IO and (DP) the main link's AUX. }
+  HoldGen9PipePower(Gpu, Pipe, Gen9PipePowerDomains(Pipe, Output^.Transcoder, Output^.Port,
+    Output^.Kind <> Gen9OutputHdmi, False, False));
   Gen9EnableSteps(DdiKindOf(Output^), Steps);
   for Step := 0 to Steps.Count - 1 do
     if not RunEnableStep(Gpu, Output^, Pipe, Mode, Steps.Steps[Step]) then

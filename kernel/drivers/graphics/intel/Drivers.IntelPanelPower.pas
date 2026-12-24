@@ -78,6 +78,10 @@ function IntelPanelPowerOn(Gpu: PIntelGpu): Boolean;
 function IntelPanelPowerOff(Gpu: PIntelGpu): Boolean;
 procedure IntelPanelBacklightOn(Gpu: PIntelGpu);
 procedure IntelPanelBacklightOff(Gpu: PIntelGpu);
+{ intel_pps_encoder_reset after a resume (and the bxt_pps_reset that DC9
+  asked for): the delays and the power cycle field programmed again;
+  VDD left as it is. }
+procedure ResetIntelPanelPower(Gpu: PIntelGpu);
 
 implementation
 
@@ -127,6 +131,35 @@ begin
   Result := 0;
 end;
 
+{ pps_init_registers (VDD left as it is). }
+procedure WriteRegisters(Gpu: PIntelGpu);
+var
+  Panel: ^TIntelPanelPower;
+begin
+  Panel := @Gpu^.Gen9.Panel;
+  IntelWrite32(Gpu^.Mmio, PanelPowerRegister(PanelPowerOnDelaysBase, Panel^.Sequencer),
+    PanelPowerOnDelaysValue(Panel^.Plan));
+  IntelWrite32(Gpu^.Mmio, PanelPowerRegister(PanelPowerOffDelaysBase, Panel^.Sequencer),
+    PanelPowerOffDelaysValue(Panel^.Plan));
+  IntelModify32(Gpu^.Mmio, ControlRegister(Gpu), PanelPowerCycleDelayMask, PanelPowerCycleField(Panel^.Plan));
+  Panel^.ResetPending := False;
+end;
+
+procedure ResetIntelPanelPower(Gpu: PIntelGpu);
+begin
+  if Gpu^.Gen9.Panel.Sequencer < 0 then
+    Exit;
+  WriteRegisters(Gpu);
+end;
+
+{ bxt_power_sequencer_idx: a sequencer reset by DC9 is programmed again
+  before it is used. }
+procedure CheckReset(Gpu: PIntelGpu);
+begin
+  if Gpu^.Gen9.Panel.ResetPending then
+    WriteRegisters(Gpu);
+end;
+
 procedure InitIntelPanelPower(Gpu: PIntelGpu);
 var
   Panel: ^TIntelPanelPower;
@@ -143,12 +176,7 @@ begin
     IntelRead32(Gpu^.Mmio, PanelPowerRegister(PanelPowerOffDelaysBase, Panel^.Sequencer)),
     IntelRead32(Gpu^.Mmio, ControlRegister(Gpu)), Hardware);
   PlanPanelPower(Hardware, Gpu^.Vbt.PowerSequence, Panel^.Plan);
-  { pps_init_registers (VDD left as it is). }
-  IntelWrite32(Gpu^.Mmio, PanelPowerRegister(PanelPowerOnDelaysBase, Panel^.Sequencer),
-    PanelPowerOnDelaysValue(Panel^.Plan));
-  IntelWrite32(Gpu^.Mmio, PanelPowerRegister(PanelPowerOffDelaysBase, Panel^.Sequencer),
-    PanelPowerOffDelaysValue(Panel^.Plan));
-  IntelModify32(Gpu^.Mmio, ControlRegister(Gpu), PanelPowerCycleDelayMask, PanelPowerCycleField(Panel^.Plan));
+  WriteRegisters(Gpu);
   { pps_init_timestamps. }
   Now := UptimeMilliseconds;
   Panel^.PowerOffTime := Now;
@@ -229,6 +257,7 @@ end;
 
 function IntelPanelVddOn(Gpu: PIntelGpu): Boolean;
 begin
+  CheckReset(Gpu);
   if IntelPanelHasVdd(Gpu) then
     Exit(False);
   if not IntelPanelHasPower(Gpu) then
@@ -256,6 +285,7 @@ end;
 
 function IntelPanelPowerOn(Gpu: PIntelGpu): Boolean;
 begin
+  CheckReset(Gpu);
   if IntelPanelHasPower(Gpu) then
     Exit(True);
   WaitPowerCycle(Gpu);

@@ -131,6 +131,7 @@ uses
   Drivers.IntelGen9Modeset,
   Drivers.IntelGen9Outputs,
   Drivers.IntelGen9Hotplug,
+  Drivers.IntelGen9Power,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -398,7 +399,15 @@ begin
   ReadVbt(Gpu);
   LogIntelVbt(Gpu);
   DumpIntelDisplayRegisters(Gpu, 'as the firmware left them');
-  if not KeepFirmwarePowerWells(Gpu) then
+  { Gen9 LP's wells are managed by reference (Drivers.IntelGen9Power):
+    every INIT well on until the first commit; the others' requests the
+    firmware made are kept. }
+  if Gpu^.Facts.IsGen9LowPower then
+  begin
+    if not StartGen9DisplayPower(Gpu) then
+      Exit;
+  end
+  else if not KeepFirmwarePowerWells(Gpu) then
     Exit;
   if Gpu^.DmcAllowed then
     LoadIntelDmc(Gpu);
@@ -505,6 +514,11 @@ begin
     StartIntelGt(Gpu)
   else if Gpu^.GtIdentified then
     Log('intel.engines=off: the engines are not started');
+  { intel_display_power_enable: the lit pipes hold their wells now; the
+    rest go off. Without mode setting the firmware's pipes hold none,
+    so every well stays on. }
+  if Gpu^.Gen9.Enabled then
+    FinishGen9PowerInit(Gpu, 'boot: INIT given back, unused wells off');
   DebugBeginMessage;
   DebugWriteTag('intel');
   if Result then
