@@ -19,7 +19,8 @@ The driver rebind test's later parts (scripts/test-driver-rebind.py runs
 them): the wireless layer's unregister path on the simulated radio's
 node, the ACPI platform drivers on the test SSDT's devices, and the PCI
 devices QEMU has for the drivers converted with them (the 6300ESB
-watchdog, the edu device, the displays).
+watchdog), and the displays (bochs, the console's, and virtio-gpu) with
+the display server keeping them open.
 
 Each part gets the test's helpers (`t`: run, action, check, started,
 removal_check, resolved, wait_for, collect, received, type_line) and returns
@@ -171,3 +172,108 @@ def pci_part(t):
         text, _ = t.run('devices show ' + device)
         return ('started by i6300esb' in text) == expected
     lifecycle(t, 'i6300esb', device, works)
+
+
+# --- displays --------------------------------------------------------------------
+
+# The standard VGA (bochs, 1234:1111) is QEMU's own: the console's
+# display. A virtio GPU is the second.
+DISPLAY_DEVICES = ['-device', 'virtio-gpu-pci,id=video1,xres=1024,yres=768']
+BOCHS = '1234:1111'
+VIRTIO_GPU = '1af4:1050'
+# The classic theme's plain desktop, and wintest's window colour.
+DESKTOP = '2f5f7a'
+WINDOW = '80c0f0'
+
+
+def settled_screen(t, device, good, seconds=20):
+    """Screen dumps of device until good(dump) (seconds at most)."""
+    dump = t.take_screen(device)
+    for _ in range(seconds):
+        if good(dump):
+            return True, dump
+        t.collect(1)
+        dump = t.take_screen(device)
+    return good(dump), dump
+
+
+def console_shows(dump):
+    """The text console's picture: the firmware's mode with text on it."""
+    return dump.size[0] >= 640 and dump.colours >= 2
+
+
+def display_part(t):
+    """The displays' stop (the display hold, Drivers.DisplayHolds; the
+    graphics device unplug, Graphics.DeviceUnplug): bochs with the text
+    console on it, then bochs and virtio-gpu with the display server
+    keeping both open - restarted, rebound, unbound and bound, then
+    cycled 3 times, nothing left after each removal."""
+    t.check('bochs: started', t.started(BOCHS))
+    t.check('virtio-gpu: started', t.started(VIRTIO_GPU))
+    t.run('echo console before the display tests')
+    shown, _ = settled_screen(t, '', console_shows)
+    t.check('bochs: the console shows text', shown)
+
+    def console_works(expected):
+        t.run('echo console after the action')
+        if expected:
+            return settled_screen(t, '', console_shows)[0]
+        # Unbound: blanked (bochs_hw_blank), nothing drawn.
+        return settled_screen(t, '', lambda dump: dump.colours <= 1, 5)[0]
+
+    def console_back(command, start):
+        t.check('bochs: the console\'s display taken back after the ' + command,
+                t.wait_for('display: its driver is back', 10, start))
+    lifecycle(t, 'bochs (console)', BOCHS, console_works, console_back)
+
+    # The display server on both: the desktop and a window on each.
+    t.run('settings set -s Appearance/Theme classic')
+    start = len(t.received)
+    t.type_line('displayserver &')
+    ready = t.wait_for('displayserver: ready', 40, start)
+    placed = re.search(rb'displayserver: display 1: (\d+)x(\d+) at (\d+),0, \d+ DPI, scale (\d+)%',
+                       bytes(t.received[start:]))
+    t.check('the display server opens both displays', ready and placed is not None)
+    first = re.search(rb'displayserver: ready \((\d+)x(\d+), \d+ DPI, scale (\d+)%', bytes(t.received[start:]))
+    first_scale = int(first.group(3)) if first else 100
+    second_left = int(placed.group(3)) if placed else 1280
+    second_scale = int(placed.group(4)) if placed else 100
+    t.collect(2)
+    t.type_line('wintest -t First -x 100 -y 100 -c 80C0F0 > /tmp/first.log &')
+    t.collect(2)
+    logical_left = second_left * 100 // first_scale
+    t.type_line('wintest -t Second -x %d -y 100 -c 80C0F0 > /tmp/second.log &' % (logical_left + 100))
+    t.collect(3)
+    # Each window's middle (300x200 logical units) in its display's pixels.
+    first_window = ((100 + 150) * first_scale // 100, (100 + 100) * first_scale // 100)
+    second_window = ((100 + 150) * second_scale // 100, (100 + 100) * second_scale // 100)
+
+    def desktop_on(window, corner):
+        def good(dump):
+            return dump(*corner) == DESKTOP and dump(*window) == WINDOW
+        return good
+
+    first_good = desktop_on(first_window, (1200, 400))
+    second_good = desktop_on(second_window, (1000, 600))
+    t.check('bochs: the desktop and its window', settled_screen(t, '', first_good)[0])
+    t.check('virtio-gpu: the desktop and its window', settled_screen(t, 'video1', second_good)[0])
+
+    def server_alive():
+        text, ok = t.run('ps')
+        return ok and 'displayserver' in text and text.count('wintest') >= 2
+
+    for what, device, number, qemu_id, good in (('bochs', BOCHS, 0, '', first_good),
+                                                 ('virtio-gpu', VIRTIO_GPU, 1, 'video1', second_good)):
+        def works(expected, qemu_id=qemu_id, good=good):
+            if expected:
+                back = settled_screen(t, qemu_id, good)[0]
+                return back and server_alive()
+            # Unbound: the desktop is shown nowhere, the server still runs.
+            gone = settled_screen(t, qemu_id, lambda dump: not good(dump), 5)[0]
+            return gone and server_alive()
+
+        def followed(command, start, number=number, what=what):
+            t.check('%s: the display server saw its display go and come back after the %s' % (what, command),
+                    t.wait_for('displayserver: display %d back' % number, 20, start))
+        lifecycle(t, what + ' (display server)', device, works, followed)
+
