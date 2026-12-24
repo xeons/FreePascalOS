@@ -1,6 +1,6 @@
 # The Intel driver on Gen9 LP
 
-<!-- summary: Broxton/Apollo Lake and Gemini Lake: takeover, panel power and backlight, mode setting and hotplug, DMC, audio, CDCLK; the GT still to do -->
+<!-- summary: Broxton/Apollo Lake and Gemini Lake: takeover, panel power and backlight, mode setting and hotplug, DMC, audio, CDCLK; the GT (execlists, workarounds, RC6/RPS) and the i915 uAPI for iris/ANV -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md). The driver itself, its
@@ -256,6 +256,95 @@ to the audio minimum by the CD2X divider alone on the running pipe;
 Gemini Lake's firmware CDCLK is often 79.2 or 158.4 MHz, Broxton's 144.
 A change needing another VCO (every pipe off) is refused and logged.
 
+### The GT
+
+The render, blitter, video and video-enhance engines (rcs0, bcs0, vcs0,
+vecs0: `GEN9_LP_FEATURES`' engine mask) run on Gen8 execlists with the
+Gen12 machinery (hardware contexts, PPGTT, execbuffer, the default
+image, the self tests); small Gen9 units cover what i915 does
+differently. `intel.gt=off` still leaves the GT alone.
+
+What Linux 7.3.7 does on Gen9 LP and this driver follows:
+
+- Forcewake: `FORCEWAKE_RENDER_GEN9` A278h/D84h, `FORCEWAKE_GT_GEN9`
+  A188h/130044h, `FORCEWAKE_MEDIA_GEN9` A270h/D88h; registers map to
+  domains by `__gen9_fw_ranges` (`Drivers.IntelForcewakeRanges`,
+  `Gen9ForcewakeMaskOf`; render 1, GT 2, media 32 as `enum
+  forcewake_domains`).
+- Topology (`gen9_sseu_info_init`): one slice, up to 3 subslices of 8
+  EUs, `GEN8_FUSE2` 9120h (slice enable bits 27:25, subslice disable
+  23:20) and `GEN9_EU_DISABLE(0)` 9134h, a byte per subslice. Pooled EUs
+  when all three subslices are there; `min_eu_in_pool` 3, 6 or 9.
+  Subslice power gating with more than one subslice, EU power gating
+  with more than two EUs a subslice. `intel_sseu_make_rpcs` gives
+  R_PWR_CLK_STATE (enable, subslice count, EU min/max 8). Timestamps
+  (`gen9_read_clock_frequency`): 19.2 MHz crystal shifted by CTC_MODE's
+  shift, or `GEN9_TIMESTAMP_OVERRIDE` with the divide logic.
+- Engines: bases 2000h, 22000h, 12000h, 1A000h; GDRST bits 1, 3, 2, 4
+  (2, 8, 4, 10h); interrupt banks as `gen8_gt_irq_postinstall` (render
+  and copy in bank 0 at shifts 0 and 16, vcs0 bank 1, vecs0 bank 3), with
+  `GT_CS_MASTER_ERROR_INTERRUPT` and `GT_WAIT_SEMAPHORE_INTERRUPT` below
+  Gen11. `RING_MODE_GEN7` takes `GFX_RUN_LIST_ENABLE` (Gen11+'s
+  `GEN11_GFX_DISABLE_LEGACY_MODE` is not there).
+- Submission: the ELSP at engine + 230h, each port's upper then lower
+  dword, the last port first (`execlists_submit_ports`). Six CSB entries,
+  the write pointer at status page dword 1Fh (the 3C0h fallback past 6);
+  `gen8_csb_parse` promotes on IDLE_ACTIVE or PREEMPTED, the context id
+  is the entry's upper dword. The descriptor (`lrc_descriptor`): valid,
+  privileged, legacy 64-bit, the ccid `(1 + tag) << 5` in the upper
+  dword (bit 37), no engine class or instance.
+- Context image: `gen9_rcs_offsets` and `gen9_xcs_offsets` (generated
+  from Linux's tables), LRI without `MI_LRI_CS_MMIO`, MI_MODE at 54h,
+  BB_OFFSET at 64h, ended by a plain `MI_BATCH_BUFFER_END`; the render
+  image's `RCS_INDIRECT_CTX` (1Ah) and offset (1Ch,
+  `GEN9_CTX_RCS_INDIRECT_CTX_OFFSET_DEFAULT` 26h << 6) point at
+  `gen9_init_indirectctx_bb` (`Drivers.IntelGen9ContextBatch`: the
+  coherent L3 flush around a PIPE_CONTROL, WaClearSlmSpaceAtContextSwitch,
+  the three chicken bits, `GEN9_MEDIA_POOL_STATE` with pooled EUs).
+  CONTEXT_CONTROL also clears `CTX_CTRL_RS_CTX_ENABLE` and save inhibit.
+- Commands (`Drivers.IntelGen8RingCommands`): `gen8_emit_flush_rcs`
+  (with the Gen9 null PIPE_CONTROL before a VF invalidate) and
+  `gen8_emit_flush_xcs`, `gen8_emit_fini_breadcrumb_rcs/xcs` with
+  `emit_preempt_busywait` (`MI_SEMAPHORE_WAIT` length 2), secure batches
+  without BIT(8). `MI_FLUSH_DW` is `MI_INSTR(0x26, 1)`, four dwords with
+  the `+ 1` (the Gen12 path had the three-dword form).
+- PPGTT: Gen9 LP has no LLC, so every page table write is flushed
+  (`FlushCacheRange`) as `gen8_ppgtt` does with `clflush`.
+- Workarounds (`Drivers.IntelGen9WorkaroundLists` holds the values,
+  `Drivers.IntelGen9Workarounds` writes them): `gen9_gt_workarounds_init`
+  and `gen9_wa_init_mcr` (GAM_ECOCHK, the MCR selector on the first
+  enabled subslice, BXT's UCGCTL6), the render engine list merged and
+  sorted as `wa_list_apply` sees it, the whitelist (`gen9_whitelist_build`
+  plus Gemini Lake's `GEN9_SLICE_COMMON_ECO_CHICKEN1`) with the rest of
+  RING_FORCE_TO_NONPRIV set to RING_NOPID, and the nine context
+  workarounds in one LRI fenced by EMIT_BARRIER flushes (GEN8_ROW_CHICKEN
+  takes STALL_DOP_GATING_DISABLE on Broxton only).
+- PAT and MOCS: `chv_setup_private_ppat` (index 0 and 4-7 snooped, 1-3
+  uncached; PAT_LO 40h, PAT_HI 40404040h); `broxton_mocs_table` (entries
+  0, 1, 2; unused entries take I915_MOCS_PTE's) in each engine's table
+  (C800h, CB00h, C900h, CC00h) and the L3 pairs (`LNCFCMOCS`) on render.
+- Golden render state (`Drivers.IntelGen9RenderState`):
+  `gen9_null_state_batch`, its four relocations, the auxiliary batch with
+  `GEN9_MEDIA_POOL_STATE` when EUs are pooled; run once on rcs0 before
+  its default image is recorded.
+- RC6 (`Drivers.IntelRc6`): `bxt_check_bios_rc6_setup` (RC6 location,
+  context base inside `GEN6_STOLEN_RESERVED`, idle times, pushbus, GFX
+  pause, misc control; `Drivers.IntelStolenReserved` decodes the reserved
+  range), sanitized off, `gen9_rc6_enable`'s values, then the
+  NEEDS_RC6_CTX_CORRUPTION_WA: no hardware timers while busy, RC6 entered
+  by hand when the GT parks, and `GEN8_RC6_CTX_INFO` checked at enable
+  and park.
+- RPS: `BXT_RP_STATE_CAP` 138170h (no 50 MHz scaling on LP), CAGF from
+  A01Ch bits 31:23, GEN6_RC_VIDEO_FREQ set to RP1 and MEDIA_TURBO in
+  RP_CONTROL on Gen9.
+- Faults: `GEN8_RING_FAULT_REG` 4094h and `GEN8_FAULT_TLB_DATA0/1`.
+- Engine reset: `intel_engine_reset_prepare`'s catastrophic error path,
+  50 us after GDRST before the engine is touched.
+- uAPI: GETPARAM as `i915_getparam` answers on Gen9 (HAS_LLC 0, POOLED_EU
+  and MIN_EU_IN_POOL from the fuses, HAS_CONTEXT_ISOLATION per user
+  class, ENODEV for empty topology), the topology query from the Gen9
+  masks, and the rest of the Gen12 interface unchanged.
+
 ### Log lines to expect
 
 Asus E210MA (Gemini Lake, eDP 1366x768, firmware frame buffer 800x600):
@@ -267,7 +356,13 @@ Asus E210MA (Gemini Lake, eDP 1366x768, firmware frame buffer 800x600):
     [backlight] using intel-bxt-pwm (19201 levels ...)   (instead of acpi-video)
     [intel] port A: PHY1 on, PLL at 270000 kHz   (the eDP link's rate, whatever the firmware trained)
     [intel] pipe A: the firmware scales 800x600 to 1366x768; the first commit shows the mode unscaled (watermark levels 0-N)
-    [intel] the Gen9 GT is not driven yet: no render node
+    [intel] GT: 2 subslices (mask 0x03), 12 EUs, timestamps at 19200000 Hz, engines rcs0 bcs0 vcs0 vecs0 (not started yet)
+    [intel] GT power: RC6 on when parked (the RC6 context workaround), RPS host-driven: RP0 ... MHz ...
+    [intel] rcs0: started with execlists, store-dword self test passed in N us (with the golden render state)
+    [intel] bcs0: started with execlists, store-dword self test passed in N us   (and vcs0, vecs0)
+    [intel] bcs0: blit (XY_COLOR_BLT, XY_SRC_COPY_BLT in the PPGTT) self test passed ...
+    [intel] rcs0: render batch (PIPE_CONTROL post-sync, MI_STORE_DATA_IMM in the PPGTT) self test passed ...
+    [intel] GT running: execbuffer takes jobs
     [intel] 1 pipe(s) taken over, vblanks by MSI
     [intel] display audio: 1 port(s), pipe B HDMI on DDI 1 (ELD, N formats)   (with HDMI plugged at boot)
 
@@ -289,13 +384,21 @@ pin and level shift are the VBT's.) A failed light-up says
 With `intel.dmc=on`: `i915/glk_dmc_ver1_04.bin: DMC 1.4, 2072 dwords;
 loading` and `the main DMC is loaded (display C states stay off)`.
 Acer (Apollo Lake, 1920x1080 frame buffer): `Broxton (Apollo Lake) (device
-5A84, ...), graphics 9, display 9`, then the same without the unscale line when the firmware's mode is unscaled; the DMC line names
+5A84, ...), graphics 9, display 9`, the GT line with `3 subslices (mask
+0x07), 18 EUs (pooled, at least 9 in a pool)` (fewer on a fused part),
+then the same without the unscale line when the firmware's mode is unscaled; the DMC line names
 `i915/bxt_dmc_ver1_07.bin: DMC 1.7, 1967 dwords`; the panel power and
 backlight lines carry its VBT's delays and frequency, and with
 `intel.modeset=on` `DBUF 508 blocks` and a DP or HDMI pipe's line with
 `CDCLK 288000 kHz` or more (one pixel a clock). If the takeover goes
 wrong, `intel.display=off` leaves the firmware's frame buffer as the
 console (`intel.display=off: the display is left to the firmware`).
+
+Lines that mean trouble on either: `RC6 and powersaving disabled by
+BIOS: ...` (the firmware did not set RC6 up; the GT still runs), `RC6
+context corruption, disabling runtime power management`, any `GT page
+fault`, `self test FAILED`, or an engine state dump. `intel.gt=off`
+skips the GT.
 
 ### Tests
 
@@ -321,7 +424,20 @@ with a 30-block cursor, a 120-block share holding level 3 with level 4
 copied), WM_LINETIME, every DDI register value, the enable and disable
 step order for eDP, DP and HDMI, the DP link choice, and a scripted sink
 stepping swing/pre-emphasis requests through Broxton entries 0, 4, 5, 8,
-9 (pre-emphasis capped at swing 3). QEMU cannot emulate an Intel GPU;
+9 (pre-emphasis capped at swing 3). `Gen9GtTests.pas`: the GT against
+Linux's values: `__gen9_fw_ranges` at 28 offsets, the GLK 2x6 and APL
+3x6 fuse decodes (masks, totals, pooling, `min_eu_in_pool`, RPCS
+80000A88h and 80000B88h, the topology query's bytes), the timestamp
+frequency, the MCR selector, `gen8_csb_parse` and a submit/complete
+sequence, the gen9 context image (LRI headers, the register at each
+offset, MI_MODE 54h, BB_OFFSET 64h, GPRs, the end), CONTEXT_CONTROL, the
+indirect context pointers and the descriptor, the gen8 flushes,
+breadcrumbs and secure batch start, the nine context workarounds (and
+Broxton's ROW_CHICKEN), the indirect context batch dword by dword, the
+null render state's relocations and auxiliary batch, PAT, MOCS and L3
+pairs, the render workaround list and `wa_list_apply`'s rule, the
+whitelist, `BXT_RP_STATE_CAP` and `intel_gpu_freq`, and the stolen
+reserved decode with the RC6 context placement. QEMU cannot emulate an Intel GPU;
 the QEMU graphics tests only show nothing else broke.
 
 ### Differences from Linux kept on purpose
@@ -352,6 +468,18 @@ the QEMU graphics tests only show nothing else broke.
   commit; display audio ports are the ones the firmware lit.
 - Suspend/resume is not done on Gen9 LP (driver suspend is off there).
 - The DSI transcoders (MIPI A/C) are not read: neither laptop has DSI.
+- GT: the L3 flush scratch of the indirect context batch is in the
+  second page of that batch's object (Linux uses the GT scratch page).
+  The golden render state's page is freed after a synchronous wait.
+  Every binding uses PAT index 0 (snooped on Gen9 LP): Linux maps
+  `I915_CACHE_NONE` objects uncached, so this costs snoop bandwidth but
+  never coherency. An engine reset goes on when the prepare step times
+  out (Linux skips the first try). No GuC/HuC (Linux does not use the
+  GuC for submission on Gen9 either), no OA/perf, no `intel_sseu`
+  reconfiguration from user space, no RC6 residency counters, no
+  waitboost or RPS interrupts beyond the Gen12 path's host-driven policy.
+- The Gen12 path's context workarounds still go out without the
+  EMIT_BARRIER flushes Linux puts around them (left as it was).
 
 ### Status of Gen9 LP and what is left
 
@@ -359,19 +487,19 @@ Built, host-tested where pure, not yet run on the hardware: platform
 recognition, stolen memory, Gen8 interrupts, power wells and DC states,
 the takeover with flips (and the unscale), the DMC, display audio with
 CDCLK, hotplug detection, the eDP panel power sequencer and BXT PWM
-backlight, and `intel.modeset=on`'s mode setting and hotplug. Still to
-do, in order:
+backlight, `intel.modeset=on`'s mode setting and hotplug, and the GT
+(execlists on all four engines, workarounds, MOCS/PAT, RC6/RPS, the
+golden render state, the self tests, GETPARAM). Still to do, in order:
 
 1. On the laptops: boot with `intel.modeset=on`, plug and unplug HDMI
    and DP (USB-C on the Acer if it has DP alt mode through a VBT port),
    check the brightness keys; fix what the hardware says. Then HDMI
    infoframes and audio on hotplugged pipes, eDP rate tables, CDCLK
    lowering, suspend/resume of the Gen9 display.
-2. The GT: Gen9 forcewake (FORCEWAKE_RENDER_GEN9 A278h, MEDIA A270h,
-   BLITTER A188h and the Gen9 ranges), Gen8 ELSP execlists and their
-   CSB, the Gen9 context image layout and descriptor, the BXT/GLK
-   workarounds, MOCS (`broxton_mocs_table`), the private PAT
-   (`chv_setup_private_ppat`), RC6/RPS, sseu fuses, GDRST reset, the
-   self tests.
-3. The i915 interface for Mesa's iris/ANV on Gen9: the GT plus the
-   non-LLC caching rules (SET_CACHING, WC mmaps, clflush).
+2. The GT on the laptops: boot, check the log lines above, then run
+   Mesa iris and ANV (glxgears/vkcube-class tests) and fix what the
+   hardware says.
+3. The non-LLC caching rules in full: objects follow SET_CACHING and
+   the mmap type (uncached PAT index for `I915_CACHE_NONE`, clflush on
+   CPU access domains as `i915_gem_clflush_object`), so scanout buffers
+   written through a WB map reach memory; today every page is snooped.
