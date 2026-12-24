@@ -249,7 +249,7 @@ Written, built, host-tested where pure, not yet run on the hardware:
   the AUX table invalidation needs it), the saved image is
   checked and kept, new contexts copy it (`intel.defaultimage=off`
   falls back to restore inhibit).
-- Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`,
+- Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPorts`, `Drivers.IntelExeclistPlanner`,
   `Drivers.IntelContextStatus`): per-context timelines and breadcrumbs,
   two ports, Gen12 CSB decoding, lite restores, priority preemption with
   i915's preempt busy-wait, 1 ms timeslices among equal priorities, a
