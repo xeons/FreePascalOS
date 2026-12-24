@@ -1498,7 +1498,7 @@ tpm-test: $(TPM_TEST) $(TPM_TIS_TEST)
 # The ME interface's core against a played ME (docs/architecture/security-devices.md).
 MEI_TEST := build/tools/MeiTest
 
-$(MEI_TEST): tools/MeiTest/MeiTest.pas tools/MeiTest/MeiFirmware.inc tools/MeiTest/MeiChecks.inc tools/MeiTest/MeiQueueChecks.inc \
+$(MEI_TEST): tools/MeiTest/MeiTest.pas tools/MeiTest/MeiFirmware.inc tools/MeiTest/MeiChecks.inc tools/MeiTest/MeiQueueChecks.inc tools/MeiTest/MeiFileChecks.inc \
 		$(wildcard kernel/drivers/mei/Drivers.Mei*.pas) shared/Runtime.Memory.pas
 	@mkdir -p build/tools/mei-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fushared -Fukernel/drivers/mei -Fitools/MeiTest -FEbuild/tools \

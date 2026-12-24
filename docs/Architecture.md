@@ -249,6 +249,7 @@ the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numb
   - Commands ([in The TPM](architecture/security-devices.md#the-tpm))
   - The chip ([in The TPM](architecture/security-devices.md#the-tpm))
 - [The Intel ME interface](architecture/security-devices.md#the-intel-me-interface)
+  - [/dev/mei0](architecture/security-devices.md#devmei0)
 - [Tests](architecture/security-devices.md#tests)
 
 ### [Device interrupts and ACPI](architecture/interrupts-acpi.md)

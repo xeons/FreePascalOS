@@ -155,7 +155,8 @@ blocks and their lists), `Drivers.MeiClients` and
 `Drivers.MeiTransfers` (connections, flow control, reads and writes),
 `Drivers.MeiInterrupt` (the thread handler and the stall timer),
 `Drivers.MeiInit` (reset, start, restart, stop), `Drivers.MeiMkhi` (the
-bus rescan and the MKHI fixup), `Drivers.MeiPci` (the PCI driver).
+bus rescan and the MKHI fixup), `Drivers.MeiFiles` and
+`Drivers.MeiCharDevice` (/dev/mei0), `Drivers.MeiPci` (the PCI driver).
 
 The start: BAR 0 mapped, bus mastering, MSI (else the line, else
 polling every 100-500 ms), then `mei_start`: the link reset (H_RST with
@@ -212,8 +213,47 @@ list only); one wake event serves every wait (checked every 10 ms at
 most). Left out: runtime power gating (the device stays in D0 while
 driven, as Linux with runtime power management off), the DMA ring
 (none for PCH8; newer parts run without it, as Linux does when it
-cannot allocate one), /dev/mei0, client DMA, notifications, client drivers on the
+cannot allocate one), client DMA, notifications, client drivers on the
 bus (HDCP, PAVP, NFC, the watchdog), the GSC and IVSC variants, sysfs.
+
+### /dev/mei0
+
+`Drivers.MeiFiles` is main.c's file operations, `Drivers.MeiCharDevice`
+the device: `/dev/meiN`, the lowest free number, made once the link is
+up and taken away after the stop (its opens then answer ENODEV). Each
+open is a host client (`mei_open`: ENODEV unless the link is enabled).
+The ioctls go through `CallControlHandleWithData`, which copies the
+record in and back as the C library reads `_IOC`'s size and direction:
+
+| ioctl | number | record |
+|---|---|---|
+| `IOCTL_MEI_CONNECT_CLIENT` | C0104801h | 16 bytes: the uuid in, `struct mei_client` (max_msg_length, protocol_version) out |
+| `IOCTL_MEI_CONNECT_CLIENT_VTAG` | C0144804h | 20 bytes: the uuid and the vtag in, `struct mei_client` out |
+| `IOCTL_MEI_NOTIFY_SET`, `_GET` | 40044802h, 80044803h | EOPNOTSUPP (the C library makes it ENOTTY) |
+
+The connect is EBUSY unless the open is new or disconnected, ENOTTY
+for an unknown uuid or a fixed address client the firmware does not
+allow (`hbm_f_fa_supported`), waits for the firmware, and when it fails
+in a link reset waits 500 ms for the link and tries again. With vtags
+(HBM 2.2 and the client's `vt_supported`) a plain connect is a vtag
+connect with vtag 0; the vtag connect wants vtag 1-255 (EINVAL), and
+EOPNOTSUPP without them. A read takes the next message, in parts if
+the buffer is short (the file's offset), its error if it failed, and
+waits for one otherwise; a write is queued at once (EFBIG past the
+mtu) and waits only while 50 are queued. Release disconnects, frees
+the queues and unlinks. Waiting reads and writes are requests kept on
+the open and finished when the interrupt thread says the client
+changed; they can be cancelled.
+
+Differences: poll cannot ask the driver, so a read is kept asked for
+(a flow control credit given) from the connect on and after each
+message taken, as Linux's `mei_poll` does when it is called; an open
+is ready to read while a message waits or while it is not connected
+(EPOLLERR); writes are always ready. `O_NONBLOCK` does not reach
+device drivers here, so reads wait. The vtag map holds the open's own
+file: Linux lets a second file with another vtag share a connected
+host client; here it connects on its own. No fsync (`mei_fsync`),
+fasync or sysfs.
 
 Expected log lines on both laptops:
 
@@ -248,7 +288,7 @@ or `link layer initialization failed.`
   once, the iTPM probe, Infineon's retries exhausted, Winbond's, STM's
   and Atmel's quirks (its 15 ms between polls), a TPM 1.2 tag, and the PCR allocation's -EFAULT
   after an unknown bank.
-- `make mei-test` (`tools/MeiTest`, 238 checks) plays an ME
+- `make mei-test` (`tools/MeiTest`, 297 checks) plays an ME
   (`MeiFirmware.inc`): the header and message encodings, H_CSR and
   ME_CSR_HA with the buffers' pointers (wrap, overflow, the write's
   padding, write-1-to-clear status, the quick handler), the start at
@@ -264,7 +304,9 @@ or `link layer initialization failed.`
   unmatched answer, the timer after a timeout, vtags written, matched
   and dropped, a fixed address client's messages, the firmware's
   disconnect request, no memory, the isolation exit's states, and no
-  request block left over.
+  request block left over. `MeiFileChecks.inc`: the ioctl numbers and
+  record sizes, open, the connects and their errors, vtag connects,
+  read in parts, write, the queue full, poll's state, release.
 - QEMU has no ME interface; the driver is tested on the laptops.
 - No software TPM (swtpm) is installed, so QEMU has no TPM: the QEMU
   tests only show that nothing binds there.

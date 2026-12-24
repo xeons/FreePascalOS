@@ -42,6 +42,7 @@ uses
   Drivers.MeiInit,
   Drivers.MeiMkhi,
   Drivers.MeiRequests,
+  Drivers.MeiFiles,
   Drivers.MeiPciIds;
 
 {$I MeiFirmware.inc}
@@ -223,6 +224,7 @@ end;
 
 {$I MeiChecks.inc}
 {$I MeiQueueChecks.inc}
+{$I MeiFileChecks.inc}
 
 begin
   Lines := TStringList.Create;
@@ -239,6 +241,7 @@ begin
   CheckD0i3;
   CheckFailures;
   CheckQueues;
+  CheckFiles;
   Lines.Free;
   if Failures = 0 then
     WriteLn('MeiTest: all ', Checks, ' checks passed')
