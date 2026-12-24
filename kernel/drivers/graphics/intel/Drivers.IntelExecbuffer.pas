@@ -331,6 +331,7 @@ var
   Writer: TRingWriter;
 begin
   BeginRingWriter(Writer, @Data^.Commands[0], Length(Data^.Commands));
+  Writer.Gen9 := Data^.Context^.Engine^.Gen9;
   EmitInvalidate(Writer, Data^.Context^.Engine^.EngineClass, Data^.Context^.Engine^.AuxRegister);
   EmitBatchStart(Writer, BatchAddress);
   Data^.CommandCount := Writer.Count;

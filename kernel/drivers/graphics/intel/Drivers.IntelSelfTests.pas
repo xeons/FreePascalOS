@@ -216,6 +216,7 @@ begin
     Exit;
   GgttObjectAddress(Engine^.StatusPage)[StatusPageSelfTestOffset div 4] := 0;
   BeginRingWriter(Writer, @Commands[0], Length(Commands));
+  Writer.Gen9 := Engine^.Gen9;
   EmitStoreDword(Writer, Engine^.StatusPage.Address + StatusPageSelfTestOffset, StoreDwordValue);
   Finished := SubmitAndWait(Gpu, Engine, @Commands[0], Writer.Count, Microseconds);
   Stored := GgttObjectAddress(Engine^.StatusPage)[StatusPageSelfTestOffset div 4];
@@ -305,6 +306,7 @@ begin
     Exit;
   end;
   BeginRingWriter(Writer, @Commands[0], Length(Commands));
+  Writer.Gen9 := Engine^.Gen9;
   EmitInvalidate(Writer, Engine^.EngineClass, Engine^.AuxRegister);
   EmitColorBlit(Writer, PageAddress(SourcePage), GttPageSize, PixelsPerRow, 1, BlitColor);
   EmitFlush(Writer);
@@ -368,6 +370,7 @@ begin
   EmitDword(Batch, MiBatchBufferEnd);
   EmitDword(Batch, MiNoop);
   BeginRingWriter(Writer, @Commands[0], Length(Commands));
+  Writer.Gen9 := Engine^.Gen9;
   EmitInvalidate(Writer, Engine^.EngineClass, Engine^.AuxRegister);
   EmitBatchStart(Writer, PageAddress(BatchPage));
   Finished := not Writer.Overflowed and SubmitAndWait(Gpu, Engine, @Commands[0], Writer.Count, Microseconds);

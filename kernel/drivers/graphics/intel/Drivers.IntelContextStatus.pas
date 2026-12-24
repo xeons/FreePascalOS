@@ -54,7 +54,13 @@
   Gen12's entry: low dword bits 25:15 the software id switched to (7FFh:
   idle), bit 0 "switched to new queue"; high dword bits 25:15 the id
   switched away from, bits 3:0 the switch detail. Promotion is "away is
-  idle, or new queue". Pure: tested on the host.
+  idle, or new queue".
+
+  Gen8's entry (Gen9 too): low dword the status (bit 0 idle to active,
+  1 preempted, 2 element switch, 3 active to idle, 4 complete, 15 lite
+  restore), high dword the context id (the descriptor's upper dword, the
+  software id at bits 15:5). Promotion is "idle to active or preempted"
+  (gen8_csb_parse). Pure: tested on the host.
 }
 unit Drivers.IntelContextStatus;
 
@@ -93,6 +99,9 @@ function CsbToContextId(Entry: QWord): LongWord;
 function CsbAwayContextId(Entry: QWord): LongWord;
 { Whether an entry promotes the pending ports (gen12_csb_parse). }
 function CsbIsPromotion(Entry: QWord): Boolean;
+{ Gen8's: the context id and gen8_csb_parse. }
+function Gen8CsbContextId(Entry: QWord): LongWord;
+function Gen8CsbIsPromotion(Entry: QWord): Boolean;
 
 procedure ResetExeclistPorts(out Ports: TExeclistPorts);
 { A submission of Count (1 or 2) contexts written to the ELSP. }
@@ -100,7 +109,7 @@ procedure NoteExeclistSubmission(var Ports: TExeclistPorts; const Ids: array of 
 { Applies one CSB entry; CsbUnexpected if it does not fit (a promotion
   with nothing pending, a completion with nothing active): the driver's
   view of the engine is lost then and the engine must be reset. }
-function ApplyCsbEntry(var Ports: TExeclistPorts; Entry: QWord): TCsbEvent;
+function ApplyCsbEntry(var Ports: TExeclistPorts; Entry: QWord; Gen8Format: Boolean = False): TCsbEvent;
 { The context the engine runs (0: none, it is idle or between). }
 function ActiveExeclistContext(const Ports: TExeclistPorts): LongWord;
 { Whether Id is in an inflight port the engine has not finished. }
@@ -115,6 +124,11 @@ const
   ContextIdShift = 15;
   ContextIdMask = $7FF;
   SwitchedToNewQueue = $1;
+  { GEN8_CTX_STATUS_IDLE_ACTIVE, GEN8_CTX_STATUS_PREEMPTED; the software
+    id's place in the upper dword (GEN11_SW_CTX_ID_SHIFT - 32). }
+  Gen8StatusIdleToActive = $1;
+  Gen8StatusPreempted = $2;
+  Gen8ContextIdShift = 5;
 
 function CsbToContextId(Entry: QWord): LongWord;
 begin
@@ -129,6 +143,16 @@ end;
 function CsbIsPromotion(Entry: QWord): Boolean;
 begin
   Result := (CsbAwayContextId(Entry) = Gen12IdleContextId) or ((LongWord(Entry) and SwitchedToNewQueue) <> 0);
+end;
+
+function Gen8CsbContextId(Entry: QWord): LongWord;
+begin
+  Result := (LongWord(Entry shr 32) shr Gen8ContextIdShift) and ContextIdMask;
+end;
+
+function Gen8CsbIsPromotion(Entry: QWord): Boolean;
+begin
+  Result := (LongWord(Entry) and (Gen8StatusIdleToActive or Gen8StatusPreempted)) <> 0;
 end;
 
 procedure ResetExeclistPorts(out Ports: TExeclistPorts);
@@ -165,11 +189,16 @@ begin
   Ports.PendingValid := True;
 end;
 
-function ApplyCsbEntry(var Ports: TExeclistPorts; Entry: QWord): TCsbEvent;
+function ApplyCsbEntry(var Ports: TExeclistPorts; Entry: QWord; Gen8Format: Boolean = False): TCsbEvent;
 var
   Index: LongInt;
+  Promotion: Boolean;
 begin
-  if CsbIsPromotion(Entry) then
+  if Gen8Format then
+    Promotion := Gen8CsbIsPromotion(Entry)
+  else
+    Promotion := CsbIsPromotion(Entry);
+  if Promotion then
   begin
     if not Ports.PendingValid then
     begin
@@ -182,7 +211,10 @@ begin
     Ports.ActiveIndex := 0;
     Ports.PendingValid := False;
     Ports.PendingCount := 0;
-    Ports.LastPromotedId := CsbToContextId(Entry);
+    if Gen8Format then
+      Ports.LastPromotedId := Gen8CsbContextId(Entry)
+    else
+      Ports.LastPromotedId := CsbToContextId(Entry);
     Inc(Ports.Promotions);
     Exit(CsbPromoted);
   end;

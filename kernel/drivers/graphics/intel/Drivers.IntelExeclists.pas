@@ -341,6 +341,7 @@ function ReadCsbEntry(Engine: PIntelEngine; Index: LongWord): QWord;
 var
   Entry: PQWord;
   Waited: LongWord;
+  Status: LongWord;
 begin
   Entry := PQWord(EngineStatusPage(Engine) + StatusPageCsbFirst + Index * 2);
   Result := Entry^;
@@ -352,8 +353,14 @@ begin
     Result := Entry^;
   end;
   if Result = ConsumedCsbEntry then
-    Result := QWord(IntelRead32(GpuOf(Engine)^.Mmio, Engine^.Base + RingContextStatusBuffer + Index * 8)) or
-      (QWord(IntelRead32(GpuOf(Engine)^.Mmio, Engine^.Base + RingContextStatusBuffer + Index * 8 + 4)) shl 32);
+  begin
+    { wa_csb_read: entries 6 and on are in the second buffer. }
+    Status := RingContextStatusBuffer + Index * 8;
+    if Index >= 6 then
+      Status := RingContextStatusBuffer2 + (Index - 6) * 8;
+    Result := QWord(IntelRead32(GpuOf(Engine)^.Mmio, Engine^.Base + Status)) or
+      (QWord(IntelRead32(GpuOf(Engine)^.Mmio, Engine^.Base + Status + 4)) shl 32);
+  end;
   Entry^ := ConsumedCsbEntry;
 end;
 
@@ -380,14 +387,14 @@ var
   Write: LongWord;
   Entry: QWord;
 begin
-  Write := EngineStatusPage(Engine)[StatusPageCsbWrite] and $FF;
-  if Write >= Gen11CsbEntries then
+  Write := EngineStatusPage(Engine)[Engine^.CsbWriteIndex] and $FF;
+  if Write >= Engine^.CsbEntries then
     Exit;
   while Engine^.CsbHead <> Write do
   begin
-    Engine^.CsbHead := (Engine^.CsbHead + 1) mod Gen11CsbEntries;
+    Engine^.CsbHead := (Engine^.CsbHead + 1) mod Engine^.CsbEntries;
     Entry := ReadCsbEntry(Engine, Engine^.CsbHead);
-    case ApplyCsbEntry(Engine^.Ports, Entry) of
+    case ApplyCsbEntry(Engine^.Ports, Entry, Engine^.Gen9) of
       CsbPromoted:
         begin
           if Engine^.Paused then
@@ -472,6 +479,19 @@ begin
       Descriptors[Port] := PrepareDescriptor(Engine, Contexts[Port]);
       Ids[Port] := Contexts[Port]^.Id;
     end;
+  end;
+  if Engine^.Gen9 then
+  begin
+    { write_desc to the ELSP: upper then lower dword, the last port
+      first; the lower dword of port 0 submits. }
+    NoteExeclistSubmission(Engine^.Ports, Ids, Count);
+    for Port := ExeclistPortCount - 1 downto 0 do
+    begin
+      IntelWrite32(Gpu^.Mmio, Engine^.Base + RingExeclistSubmitPort, LongWord(Descriptors[Port] shr 32));
+      IntelWrite32(Gpu^.Mmio, Engine^.Base + RingExeclistSubmitPort, LongWord(Descriptors[Port]));
+    end;
+    Inc(Engine^.Submissions);
+    Exit;
   end;
   { write_desc, the last port first; then load. }
   for Port := ExeclistPortCount - 1 downto 0 do
@@ -700,6 +720,7 @@ begin
   AcquireMutex(Engine^.SubmitLock);
   Seqno := Context^.Seqno + 1;
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  Writer.Gen9 := Engine^.Gen9;
   { A context's first job starts with its context workarounds (unless
     its image brought them). }
   if not Context^.WorkaroundsWritten then

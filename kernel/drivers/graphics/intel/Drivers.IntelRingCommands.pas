@@ -54,7 +54,8 @@
   padding dwords so the tail always moves; and the boot self tests'
   commands (a store through the PPGTT, a PIPE_CONTROL post-sync write, a
   blitter fill and copy). Every sequence has a fixed
-  size, so the ring's room is known before writing. Pure: tested on the
+  size, so the ring's room is known before writing. A writer marked Gen9
+  gets Gen8's forms (Drivers.IntelGen8RingCommands). Pure: tested on the
   host.
 }
 unit Drivers.IntelRingCommands;
@@ -72,6 +73,9 @@ type
     Count: LongWord;
     Capacity: LongWord;
     Overflowed: Boolean;
+    { The commands are for a Gen9 engine (Drivers.IntelGen8RingCommands'
+      forms; set after BeginRingWriter). }
+    Gen9: Boolean;
   end;
 
 const
@@ -110,7 +114,8 @@ procedure EmitFlush(var Writer: TRingWriter);
 implementation
 
 uses
-  Drivers.IntelEngineRegisters;
+  Drivers.IntelEngineRegisters,
+  Drivers.IntelGen8RingCommands;
 
 procedure BeginRingWriter(out Writer: TRingWriter; Dwords: PLongWord; Capacity: LongWord);
 begin
@@ -118,6 +123,7 @@ begin
   Writer.Count := 0;
   Writer.Capacity := Capacity;
   Writer.Overflowed := False;
+  Writer.Gen9 := False;
 end;
 
 procedure EmitDword(var Writer: TRingWriter; Value: LongWord);
@@ -168,6 +174,11 @@ procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass
 var
   Flags: LongWord;
 begin
+  if Writer.Gen9 then
+  begin
+    EmitGen8Flush(Writer, EngineClass, False);
+    Exit;
+  end;
   EmitDword(Writer, PreparserDisable(True));
   if EngineClass = IntelRenderClass then
   begin
@@ -179,7 +190,7 @@ begin
   end
   else
   begin
-    Flags := MiFlushDw or MiFlushDwStoreIndex or MiFlushDwOperationStoreDword or MiInvalidateTlb;
+    Flags := MiFlushDwGen8 or MiFlushDwStoreIndex or MiFlushDwOperationStoreDword or MiInvalidateTlb;
     if EngineClass = IntelVideoClass then
       Flags := Flags or MiInvalidateBsd;
     EmitDword(Writer, Flags);
@@ -206,6 +217,11 @@ procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass
 var
   Flags: LongWord;
 begin
+  if Writer.Gen9 then
+  begin
+    EmitGen8Breadcrumb(Writer, EngineClass, SeqnoAddress, Seqno, PreemptAddress);
+    Exit;
+  end;
   if EngineClass = IntelRenderClass then
   begin
     Flags := PipeControlCsStall or PipeControlTlbInvalidate or PipeControlTileCacheFlush or
@@ -218,11 +234,11 @@ begin
   else
   begin
     { A stalling flush, then the store. }
-    EmitDword(Writer, MiFlushDw);
+    EmitDword(Writer, MiFlushDwGen8);
     EmitDword(Writer, 0);
     EmitDword(Writer, 0);
     EmitDword(Writer, 0);
-    EmitDword(Writer, MiFlushDw or MiFlushDwOperationStoreDword);
+    EmitDword(Writer, MiFlushDwGen8 or MiFlushDwOperationStoreDword);
     EmitDword(Writer, SeqnoAddress or MiFlushDwUseGtt);
     EmitDword(Writer, 0);
     EmitDword(Writer, Seqno);
@@ -299,7 +315,7 @@ end;
 
 procedure EmitFlush(var Writer: TRingWriter);
 begin
-  EmitDword(Writer, MiFlushDw);
+  EmitDword(Writer, MiFlushDwGen8);
   EmitDword(Writer, 0);
   EmitDword(Writer, 0);
   EmitDword(Writer, 0);

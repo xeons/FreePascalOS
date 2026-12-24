@@ -42,7 +42,8 @@
 }
 
 {
-  The Gen12 engines' registers (each at its engine's base), the command
+  The Gen12 engines' registers (each at its engine's base; Gen9's where
+  they differ), the command
   streamer's instructions the driver writes into rings, the logical ring
   context's layout and the hardware status page's slots (docs/architecture/intel-graphics.md,
   "GT: memory, engines, submission"). Pure constants.
@@ -61,6 +62,10 @@ const
   Video0EngineBase = $1C0000;
   Video2EngineBase = $1D0000;
   VideoEnhancement0EngineBase = $1C8000;
+  { Gen9: GEN6_BSD_RING_BASE and VEBOX_RING_BASE (render and copy are
+    where Gen12's are). }
+  Gen9Video0EngineBase = $12000;
+  Gen9VideoEnhancement0EngineBase = $1A000;
 
   { --- Per-engine registers (added to the base) ------------------------------------ }
 
@@ -90,11 +95,17 @@ const
   RingContextStatusPointer = $3A0;
   RingExeclistSubmitQueue = $510;
   RingExeclistControl = $550;
+  { Gen9: the execlist submit port (RING_ELSP), the second half of
+    Gen11's status buffer (GEN11_EXECLISTS_STATUS_BUF2). }
+  RingExeclistSubmitPort = $230;
+  RingContextStatusBuffer2 = $3C0;
 
   RingValid = $1;
   StopRing = $100;
   ModeIdle = $200;
   Gen11DisableLegacyMode = $8;
+  { Gen9's RING_MODE_GEN7: GFX_RUN_LIST_ENABLE. }
+  GfxRunListEnable = $8000;
   ExeclistControlLoad = $1;
   ResetControlRequest = $1;
   ResetControlReady = $2;
@@ -108,6 +119,11 @@ const
   Gen11ResetVideo0 = $20;
   Gen11ResetVideo2 = $80;
   Gen11ResetVideoEnhancement0 = $2000;
+  { Gen9 (get_reset_domain below Gen11): GEN6_GRDOM_*. }
+  Gen6ResetRender = $2;
+  Gen6ResetMedia = $4;
+  Gen6ResetCopy = $8;
+  Gen6ResetVideoEnhancement = $10;
 
   { The AUX table invalidation registers of each engine (TGL/ADL scan
     and render compressed surfaces through it). }
@@ -127,6 +143,8 @@ const
   MiArbEnable = $1;
   MiBatchBufferEnd = $0A shl 23;
   MiSemaphoreWaitToken = ($1C shl 23) or 3;
+  { Gen8 to Gen11: MI_SEMAPHORE_WAIT of four dwords. }
+  MiSemaphoreWait = ($1C shl 23) or 2;
   MiSemaphoreRegisterPoll = $10000;
   MiSemaphorePoll = $8000;
   MiSemaphoreGlobalGtt = $400000;
@@ -138,6 +156,8 @@ const
   MiLriCsMmio = $80000;
   MiLriMmioRemap = $20000;
   MiFlushDw = ($26 shl 23) or 1;
+  { The four-dword form (Linux's MI_FLUSH_DW + 1). }
+  MiFlushDwGen8 = MiFlushDw + 1;
   MiFlushDwStoreIndex = $200000;
   MiFlushDwOperationStoreDword = $4000;
   MiFlushDwUseGtt = $4;
@@ -228,12 +248,17 @@ const
   { Context image sizes, the per-process status page included. }
   RenderContextPages = 14;
   OtherContextPages = 2;
+  { GEN9_LR_CONTEXT_RENDER_SIZE (the others are 2 pages too). }
+  Gen9RenderContextPages = 22;
 
   { --- The hardware status page (dword indices) ----------------------------------- }
 
   StatusPageCsbFirst = $10;
   StatusPageCsbWrite = $2F;
   Gen11CsbEntries = 12;
+  { Gen8 to Gen10: I915_HWS_CSB_WRITE_INDEX, GEN8_CSB_ENTRIES. }
+  Gen8StatusPageCsbWrite = $1F;
+  Gen8CsbEntries = 6;
   { Where the driver's breadcrumbs (the seqno of the last finished job)
     and the self test write (byte offsets: 8-aligned, bit 5 clear as
     MI_FLUSH_DW wants). }
