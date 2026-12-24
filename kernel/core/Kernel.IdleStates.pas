@@ -60,6 +60,14 @@
   broadcast is all that wakes them on time: the test of it on machines
   without such states (QEMU); idlebroadcast=off keeps to states whose
   timer runs.
+
+  The platform's broadcast timer (the HPET's comparator) is started only
+  where something needs it (IdleStatesNeedBroadcast): a state in the
+  table stops the timer, or idlebroadcast=force asks for the test. With
+  ARAT (CPUID 6 EAX bit 2) no state stops it, so the broadcast is never
+  used, as Linux uses tick-broadcast only for CPUs that enter a
+  CPUIDLE_FLAG_TIMER_STOP state (and hpet_select_clockevents makes no
+  per-CPU HPET clockevents with ARAT).
 }
 unit Kernel.IdleStates;
 
@@ -95,6 +103,16 @@ function BroadcastIdleEntryCount: QWord;
 procedure SetDeepestIdleRequested(On: Boolean);
 procedure SetForcedBroadcast(On: Boolean);
 function ForcedBroadcastIsOn: Boolean;
+{ For the self test of a forced broadcast: while non-zero, a processor
+  in a forced broadcast wait still has its own timer set, this long
+  after its due time, so a broadcast that never comes makes its wait
+  late by this much rather than endless (0: the timer at its longest,
+  as idlebroadcast=force has it). }
+procedure SetForcedBroadcastRescue(Nanoseconds: QWord);
+{ Whether a broadcast timer is needed: some state in the table stops
+  the timer (no ARAT), or idlebroadcast=force; never with
+  idlebroadcast=off. }
+function IdleStatesNeedBroadcast: Boolean;
 
 type
   { Runs in the idle thread between the check for work and the wait,
@@ -133,6 +151,10 @@ var
   TableSequence: PtrUInt = 0;
   ChangeLock: TSpinLock;
   ForceBroadcast: Boolean = False;
+  { idlebroadcast=force, as given (ForceBroadcast also follows the self
+    test). }
+  ForceBroadcastOption: Boolean = False;
+  ForcedRescueNanoseconds: QWord = 0;
   BroadcastOff: Boolean = False;
   BroadcastEntries: Int64 = 0;
   IdleWindowHook: TIdleWindowHook = nil;
@@ -159,6 +181,31 @@ begin
   Result := ForceBroadcast;
 end;
 
+procedure SetForcedBroadcastRescue(Nanoseconds: QWord);
+begin
+  ForcedRescueNanoseconds := Nanoseconds;
+  FullMemoryBarrier;
+end;
+
+function IdleStatesNeedBroadcast: Boolean;
+var
+  Index: Integer;
+  State: TIdleState;
+begin
+  if BroadcastOff then
+    Exit(False);
+  if ForceBroadcastOption then
+    Exit(True);
+  Index := 1;
+  while GetIdleState(Index, State) do
+  begin
+    if (State.Flags and IdleStateStopsTimer) <> 0 then
+      Exit(True);
+    Inc(Index);
+  end;
+  Result := False;
+end;
+
 procedure ReadBroadcastOption;
 var
   Value: array[0..15] of Char;
@@ -166,6 +213,7 @@ begin
   if not GetKernelOptionValue('idlebroadcast', @Value[0], SizeOf(Value)) then
     Exit;
   ForceBroadcast := TextIsEqual(@Value[0], 'force');
+  ForceBroadcastOption := ForceBroadcast;
   BroadcastOff := TextIsEqual(@Value[0], 'off');
 end;
 
@@ -278,9 +326,15 @@ begin
   begin
     AtomicIncrement(BroadcastEntries);
     EnterBroadcastIdle(Processor);
-    { The test: as if the timer had stopped. }
+    { The test: as if the timer had stopped (or, for the self test,
+      late by the rescue time). }
     if ForceBroadcast then
-      HalSetClockInterruptIn(NeverDue);
+    begin
+      if (ForcedRescueNanoseconds <> 0) and (Due - Now < NeverDue - ForcedRescueNanoseconds) then
+        HalSetClockInterruptIn(Due - Now + ForcedRescueNanoseconds)
+      else
+        HalSetClockInterruptIn(NeverDue);
+    end;
   end;
   if Assigned(IdleWindowHook) then
     IdleWindowHook(Processor^.Index);

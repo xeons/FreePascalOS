@@ -92,6 +92,7 @@ uses
   Kernel.Scheduler,
   Kernel.IdleStateDefinitions,
   Kernel.IdleStates,
+  Kernel.BroadcastTimer,
   Kernel.Arch.IdleStates,
   Kernel.Events,
   Kernel.Clock,
@@ -438,6 +439,9 @@ begin
   begin
     SetFirmwareIdleStates(States, FirmwareIdleStateTotal);
     WriteIdleStates;
+    { A state of the firmware's that stops the timer needs the
+      platform's broadcast timer (started now if it was not needed). }
+    StartBroadcastDevice;
   end;
   { The model's settings that came with the firmware's states, on the
     processors running already (those starting later make them as they

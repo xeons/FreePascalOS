@@ -443,9 +443,21 @@ KVM's in-kernel interrupt controller has no route for input 2 (it sends
 ISA IRQ 0 there instead), so under KVM the check moves on to legacy
 replacement. `hpetroute=message|ioapic|legacy` forces one way.
 
-Where the event timer runs, `StartBroadcastDevice` makes it the
+Where the event timer runs and an idle state needs a broadcast
+(`IdleStatesNeedBroadcast`: a state that stops the timer, i.e. no ARAT,
+or `idlebroadcast=force`), `StartBroadcastDevice` makes it the
 broadcast timer (`broadcasttimer=boot` keeps the boot processor's
-clock): a single shared comparator rather than one per processor (that
+clock). With ARAT nothing needs it, so it is not the broadcast device
+at all and the log says `Broadcast timer: boot processor (no idle state
+stops the local timer: ...)`, as Linux, which uses tick-broadcast only
+for CPUs entering a `CPUIDLE_FLAG_TIMER_STOP` state and makes no HPET
+clockevents with ARAT (`hpet_select_clockevents`). Apollo Lake and
+Gemini Lake laptops (Pentium N4200, Celeron N4020) showed why: their
+HPET misbehaves in deep package states, and the forced boot processor
+broadcast check hung or panicked the boot there. The firmware's `_CST`
+states, taken later by `Io.AcpiPower`, call `StartBroadcastDevice`
+again, which starts the device then if one of them stops the timer
+(and arms it for any processor already waiting). It is a single shared comparator rather than one per processor (that
 would take as many comparators with FSB delivery as processors, which
 few chipsets have, and saves only the wake-up's inter-processor
 interrupt). `EnterBroadcastIdle` writes the slot, then (under a lock)
@@ -458,9 +470,14 @@ from slot 0 on) and sets the comparator for the next due time. The boot
 processor then may enter states whose timer stops too, and its clock no
 longer takes the others' due times. Deferred ticks are covered the same
 way: the due time handed over is the clock interrupt time, the residual
-tick included. The HPET self test (`Kernel.Arch.TimerSelfTest`) pins a
-thread to the boot processor with the broadcast forced and checks ten
-20 ms sleeps there; it also checks the counter against the clock over
+tick included. The HPET self test (`Kernel.Arch.TimerSelfTest`), where
+the HPET is the broadcast timer, pins a thread to the boot processor
+with the broadcast forced and checks ten 20 ms sleeps there, each
+bounded: the processors' own timers stay set 250 ms after each due time
+(`SetForcedBroadcastRescue`), so a broadcast that never comes makes a
+sleep late rather than endless, the first such sleep ends the check,
+and on a real machine the lateness is a warning (`CheckStrictOnly`,
+`CheckTiming`); it also checks the counter against the clock over
 50 ms (2%), a fresh measurement of the counter's rate against the
 reference (the median of three measurements, within 2%, and the same
 figure 5% too fast or too slow must not agree), a one-shot 5 ms ahead (under 40 ms late) and the
