@@ -119,6 +119,12 @@ uses
   RealtekWirelessAc.Coexistence,
   RealtekWirelessAc.Station,
   RealtekWirelessAc.Channel,
+  RealtekWirelessAc.PowerSave,
+  RealtekWirelessAc.C2hEvents,
+  RealtekWirelessAc.RegulatoryMap,
+  RealtekWirelessAc.Link,
+  Kernel.Mutex,
+  Wireless.Devices,
   RealtekWirelessAc.WlanAdapter;
 
 const
@@ -267,9 +273,8 @@ begin
   Result := True;
 end;
 
-{ The rest of rtw_power_on, rtw_core_start, and what mac80211 asks next
-  (add_interface, the first channel). }
-procedure StartRadio(Device: PAcDevice);
+{ The rest of rtw_power_on (from phy_set_param) and of rtw_core_start. }
+procedure StartCore(Device: PAcDevice);
 begin
   SetPhyParameters(Device);
   StartHostInterface(Device);
@@ -278,7 +283,63 @@ begin
   CoexPowerOnSetting(Device);
   CoexInitHardwareConfig(Device, not Device^.Efuse.BluetoothCoexistence);
   EnableSecurityEngine(Device);
+  UpdateDeepMode(Device);
+  { The RCR is reset by the power on. }
   Write32(Device, RegRcr, Device^.ReceiveConfiguration);
+end;
+
+{ rtw_core_start for IPS and the firmware recovery: True when the chip
+  is back up. }
+function CoreStart(Context: Pointer): Boolean;
+var
+  Device: PAcDevice;
+begin
+  Device := PAcDevice(Context);
+  Result := False;
+  SetupHostInterface(Device);
+  if not PowerOnMac(Device) then
+    Exit;
+  if not DownloadFirmware(Device) then
+  begin
+    SayLine(Device, 'failed to download firmware');
+    PowerOffMac(Device);
+    Exit;
+  end;
+  if not InitializeMac(Device) then
+  begin
+    SayLine(Device, 'failed to configure mac');
+    PowerOffMac(Device);
+    Exit;
+  end;
+  StartCore(Device);
+  Result := True;
+end;
+
+{ rtw_core_stop: the works cancelled, then rtw_power_off (hci stop, the
+  coexistence's power off setting, the MAC off). }
+procedure CoreStop(Context: Pointer);
+var
+  Device: PAcDevice;
+begin
+  Device := PAcDevice(Context);
+  ClearC2hQueue(Device);
+  CoexCancelWorks(Device);
+  if Device^.Running then
+    StopHostInterface(Device);
+  if Device^.PoweredOn then
+  begin
+    CoexPowerOffSetting(Device);
+    PowerOffMac(Device);
+  end;
+  { RTW_FLAG_FW_RUNNING. }
+  Device^.FirmwareReady := False;
+end;
+
+{ rtw_core_start at the bring-up, and what mac80211 asks next
+  (add_interface, the first channel). }
+procedure StartRadio(Device: PAcDevice);
+begin
+  StartCore(Device);
   AddStationInterface(Device);
   TuneChannel(Device, 2412, 2412, 20);
   Say(Device, 'tuned to channel ');
@@ -326,6 +387,40 @@ begin
   DebugWrite('; the chip is powered off again');
   SayEnd;
   StopAdapter(Adapter);
+end;
+
+{ rtw_regd_init and rtw_regd_hint: a country programmed in the efuse is
+  hinted to the 802.11 layer and its TX power domains used (what
+  rtw_regd_notifier applies once cfg80211 takes the hint). }
+procedure HintRegulatory(Device: PAcDevice);
+var
+  Band2g, Band5g: Byte;
+begin
+  if LookupRealtekCountry(Device^.Efuse.CountryCode[0], Device^.Efuse.CountryCode[1], Band2g, Band5g) then
+  begin
+    Device^.Regulatory[0] := Band2g;
+    Device^.Regulatory[1] := Band5g;
+    Say(Device, 'country domain ');
+    DebugWriteCharacter(Device^.Efuse.CountryCode[0]);
+    DebugWriteCharacter(Device^.Efuse.CountryCode[1]);
+    DebugWrite(' is PGed on efuse (TX power regd ');
+    DebugWriteDecimal(Band2g);
+    DebugWrite('/');
+    DebugWriteDecimal(Band5g);
+    DebugWrite(')');
+    SayEnd;
+    if CurrentLink <> nil then
+      WirelessRegulatoryHint(CurrentLink^.Wireless, Device^.Efuse.CountryCode[0], Device^.Efuse.CountryCode[1]);
+  end
+  else
+  begin
+    Say(Device, 'no country on efuse (0x');
+    DebugWriteHex(Byte(Device^.Efuse.CountryCode[0]), 2);
+    DebugWrite(' 0x');
+    DebugWriteHex(Byte(Device^.Efuse.CountryCode[1]), 2);
+    DebugWrite('): worldwide TX power limits');
+    SayEnd;
+  end;
 end;
 
 procedure BringUp(Context: Pointer);
@@ -383,6 +478,10 @@ begin
     ReportStop(Adapter);
     Exit;
   end;
+  Device^.PowerSave.CoreStart := @CoreStart;
+  Device^.PowerSave.CoreStop := @CoreStop;
+  Device^.PowerSave.InactiveDisabled := KernelOptionIsSet('rtw88.noips');
+  Device^.PowerSave.LeisureDisabled := KernelOptionIsSet('rtw88.nolps');
   if not RegisterAcAdapter(Device, ModelName) then
   begin
     SayLine(Device, 'the wlan adapter could not be registered; the chip is powered off again');
@@ -390,6 +489,12 @@ begin
     Exit;
   end;
   StageDone(Adapter, StageRegistered);
+  AcquireMutex(WirelessLock);
+  HintRegulatory(Device);
+  { IEEE80211_CONF_IDLE until the first scan or connection. }
+  if not Device^.PowerSave.Joined and not Device^.Scanning then
+    EnterInactive(Device);
+  ReleaseMutex(WirelessLock);
 end;
 
 procedure FirmwareArrived(Context: Pointer; Data: PByte; Size: QWord);

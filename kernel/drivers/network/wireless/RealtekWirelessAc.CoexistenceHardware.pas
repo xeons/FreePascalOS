@@ -66,6 +66,8 @@ uses
 
 { rtw_coex_write_scbd. }
 procedure WriteScoreBoard(Device: PAcDevice; Bits: Word; Enable: Boolean);
+{ rtw_coex_read_scbd. }
+function ReadScoreBoard(Device: PAcDevice): Word;
 { rtw_coex_monitor_bt_enable. }
 procedure MonitorBluetoothEnable(Device: PAcDevice);
 { rtw8821c_coex_cfg_rfe_type. }
@@ -76,92 +78,18 @@ procedure SetInitial(Device: PAcDevice);
 procedure SetGrantDebug(Device: PAcDevice);
 { rtw_coex_set_ant_path. }
 procedure SetAntennaPath(Device: PAcDevice; Force: Boolean; Phase: Byte);
-{ rtw_coex_table: a shared antenna case below 100, else 100 and up. }
-procedure SetTable(Device: PAcDevice; Force: Boolean; Kind: Byte);
-{ rtw_coex_tdma. }
-procedure SetTdma(Device: PAcDevice; Force: Boolean; Kind: Byte);
 { rtw_coex_set_wl_pri_mask. }
 procedure SetPriorityMask(Device: PAcDevice; Bit, Value: Byte);
-{ rtw_coex_set_rf_para(wl_rf_para_rx[0]). }
-procedure SetNormalRfParameters(Device: PAcDevice);
-{ rtw_coex_limited_wl. }
-procedure LimitTransmit(Device: PAcDevice);
 
 implementation
 
 uses
+  Kernel.Clock,
   RealtekWirelessAc.Registers,
   RealtekWirelessAc.Firmware,
   RealtekWirelessAc.Commands;
 
-type
-  TCoexTable = record
-    Bluetooth, Wifi: LongWord;
-  end;
-  TCoexTdma = array[0..4] of Byte;
-
 const
-  { table_sant_8821c and table_nsant_8821c. }
-  SharedTables: array[0..37] of TCoexTable = (
-    (Bluetooth: $55555555; Wifi: $55555555), (Bluetooth: $55555555; Wifi: $55555555),
-    (Bluetooth: $66555555; Wifi: $66555555), (Bluetooth: $AAAAAAAA; Wifi: $AAAAAAAA),
-    (Bluetooth: $5A5A5A5A; Wifi: $5A5A5A5A), (Bluetooth: $FAFAFAFA; Wifi: $FAFAFAFA),
-    (Bluetooth: $6A5A5555; Wifi: $AAAAAAAA), (Bluetooth: $6A5A56AA; Wifi: $6A5A56AA),
-    (Bluetooth: $6A5A5A5A; Wifi: $6A5A5A5A), (Bluetooth: $66555555; Wifi: $5A5A5A5A),
-    (Bluetooth: $66555555; Wifi: $6A5A5A5A), (Bluetooth: $66555555; Wifi: $AAAAAAAA),
-    (Bluetooth: $66555555; Wifi: $6A5A5AAA), (Bluetooth: $66555555; Wifi: $6AAA6AAA),
-    (Bluetooth: $66555555; Wifi: $6A5A5AAA), (Bluetooth: $66555555; Wifi: $AAAAAAAA),
-    (Bluetooth: $FFFF55FF; Wifi: $FAFAFAFA), (Bluetooth: $FFFF55FF; Wifi: $6AFA5AFA),
-    (Bluetooth: $AAFFFFAA; Wifi: $FAFAFAFA), (Bluetooth: $AA5555AA; Wifi: $5A5A5A5A),
-    (Bluetooth: $AA5555AA; Wifi: $6A5A5A5A), (Bluetooth: $AA5555AA; Wifi: $AAAAAAAA),
-    (Bluetooth: $FFFFFFFF; Wifi: $55555555), (Bluetooth: $FFFFFFFF; Wifi: $5A5A5A5A),
-    (Bluetooth: $FFFFFFFF; Wifi: $5A5A5A5A), (Bluetooth: $FFFFFFFF; Wifi: $5A5A5AAA),
-    (Bluetooth: $55555555; Wifi: $5A5A5A5A), (Bluetooth: $55555555; Wifi: $AAAAAAAA),
-    (Bluetooth: $66555555; Wifi: $6A5A6A5A), (Bluetooth: $66556655; Wifi: $66556655),
-    (Bluetooth: $66556AAA; Wifi: $6A5A6AAA), (Bluetooth: $FFFFFFFF; Wifi: $5AAA5AAA),
-    (Bluetooth: $56555555; Wifi: $5A5A5AAA), (Bluetooth: $DAFFDAFF; Wifi: $DAFFDAFF),
-    (Bluetooth: $DDFFDDFF; Wifi: $DDFFDDFF), (Bluetooth: $E5555555; Wifi: $E5555555),
-    (Bluetooth: $EA5A5A5A; Wifi: $EA5A5A5A), (Bluetooth: $EA6A6A6A; Wifi: $EA6A6A6A));
-  SeparateTables: array[0..23] of TCoexTable = (
-    (Bluetooth: $FFFFFFFF; Wifi: $FFFFFFFF), (Bluetooth: $FFFF55FF; Wifi: $FAFAFAFA),
-    (Bluetooth: $66555555; Wifi: $66555555), (Bluetooth: $AAAAAAAA; Wifi: $AAAAAAAA),
-    (Bluetooth: $5A5A5A5A; Wifi: $5A5A5A5A), (Bluetooth: $FFFFFFFF; Wifi: $FFFFFFFF),
-    (Bluetooth: $5AFA5AFA; Wifi: $5AFA5AFA), (Bluetooth: $55555555; Wifi: $FAFAFAFA),
-    (Bluetooth: $66555555; Wifi: $FAFAFAFA), (Bluetooth: $66555555; Wifi: $5A5A5A5A),
-    (Bluetooth: $66555555; Wifi: $6A5A5A5A), (Bluetooth: $66555555; Wifi: $AAAAAAAA),
-    (Bluetooth: $FFFF55FF; Wifi: $FAFAFAFA), (Bluetooth: $FFFF55FF; Wifi: $5AFA5AFA),
-    (Bluetooth: $FFFF55FF; Wifi: $AAAAAAAA), (Bluetooth: $FFFF55FF; Wifi: $FFFF55FF),
-    (Bluetooth: $AAFFFFAA; Wifi: $5AFA5AFA), (Bluetooth: $AAFFFFAA; Wifi: $AAAAAAAA),
-    (Bluetooth: $FFFFFFFF; Wifi: $FAFAFAFA), (Bluetooth: $FFFF55FF; Wifi: $FAFAFAFA),
-    (Bluetooth: $FFFFFFFF; Wifi: $AAAAAAAA), (Bluetooth: $FFFF55FF; Wifi: $5AFA5AFA),
-    (Bluetooth: $FFFF55FF; Wifi: $5AFA5AFA), (Bluetooth: $55FF55FF; Wifi: $55FF55FF));
-  { tdma_sant_8821c and tdma_nsant_8821c. }
-  SharedTdma: array[0..27] of TCoexTdma = (
-    ($00, $00, $00, $00, $00), ($61, $45, $03, $11, $11), ($61, $3A, $03, $11, $11),
-    ($61, $35, $03, $11, $11), ($61, $20, $03, $11, $11), ($61, $3A, $03, $11, $11),
-    ($61, $45, $03, $11, $10), ($61, $35, $03, $11, $10), ($61, $30, $03, $11, $10),
-    ($61, $20, $03, $11, $10), ($61, $10, $03, $11, $10), ($61, $08, $03, $11, $15),
-    ($61, $08, $03, $10, $14), ($51, $08, $03, $10, $54), ($51, $08, $03, $10, $55),
-    ($51, $08, $07, $10, $54), ($51, $45, $03, $10, $50), ($51, $3A, $03, $11, $50),
-    ($51, $30, $03, $10, $50), ($51, $21, $03, $10, $50), ($51, $10, $03, $10, $50),
-    ($51, $4A, $03, $10, $50), ($51, $08, $03, $30, $54), ($55, $08, $03, $10, $54),
-    ($65, $10, $03, $11, $10), ($51, $10, $03, $10, $51), ($51, $21, $03, $10, $50),
-    ($61, $08, $03, $11, $11));
-  SeparateTdma: array[0..21] of TCoexTdma = (
-    ($00, $00, $00, $40, $00), ($61, $45, $03, $11, $11), ($61, $25, $03, $11, $11),
-    ($61, $35, $03, $11, $11), ($61, $20, $03, $11, $11), ($61, $10, $03, $11, $11),
-    ($61, $45, $03, $11, $10), ($61, $30, $03, $11, $10), ($61, $30, $03, $11, $10),
-    ($61, $20, $03, $11, $10), ($61, $10, $03, $11, $10), ($61, $10, $03, $11, $11),
-    ($61, $08, $03, $10, $14), ($51, $08, $03, $10, $54), ($51, $08, $03, $10, $55),
-    ($51, $08, $07, $10, $54), ($51, $45, $03, $10, $50), ($51, $3A, $03, $10, $50),
-    ($51, $30, $03, $10, $50), ($51, $21, $03, $10, $50), ($51, $21, $03, $10, $50),
-    ($51, $10, $03, $10, $50));
-  { rf_para_rx_8821c[0], the one the actions here use: no Wi-Fi or
-    Bluetooth TX power decrease, no Wi-Fi low gain, BT LNA level 7. }
-  NormalBluetoothPowerLevel = 0;
-  NormalBluetoothLnaLevel = 7;
-  DefaultBreakTable = $F0FFFFFF;
-  TdmaTimerType2Slot = 0;
   NoBluetoothIqk = $FF;
 
 { rtw_coex_write_scbd (scbd_support, the old score board bit 10). }
@@ -193,7 +121,7 @@ begin
   Result := Read16(Device, RegWifiBtInfo) and not Word(BitBtIntEn);
 end;
 
-{ rtw_coex_monitor_bt_enable. }
+{ rtw_coex_monitor_bt_enable (scbd_support). }
 procedure MonitorBluetoothEnable(Device: PAcDevice);
 var
   Disabled: Boolean;
@@ -202,7 +130,18 @@ begin
   if Device^.CoexBluetoothDisabled <> Disabled then
   begin
     Device^.CoexBluetoothDisabled := Disabled;
+    Device^.Coex.Bluetooth.BleScanType := 0;
     Device^.CoexBluetoothLnaLevel := 0;
+    if not Disabled then
+    begin
+      Device^.Coex.Bluetooth.Reenable := True;
+      Device^.Coex.ReenableDue := ClockNanoseconds + 15 * QWord(1000000000);
+    end
+    else
+    begin
+      Device^.Coex.Bluetooth.MailboxReply := False;
+      Device^.Coex.Bluetooth.Reenable := False;
+    end;
   end;
 end;
 
@@ -490,127 +429,11 @@ begin
     SetAntennaSwitch(Device, ControlType, Position);
 end;
 
-{ rtw_coex_set_table and rtw_coex_table. }
-procedure SetTable(Device: PAcDevice; Force: Boolean; Kind: Byte);
-var
-  Table: TCoexTable;
-begin
-  Device^.CoexTable := Kind;
-  if Device^.Efuse.SharedAntenna then
-  begin
-    if Kind > High(SharedTables) then
-      Exit;
-    Table := SharedTables[Kind];
-  end
-  else
-  begin
-    Kind := Byte(Kind - 100);
-    if Kind > High(SeparateTables) then
-      Exit;
-    Table := SeparateTables[Kind];
-  end;
-  if not Force and (Device^.CoexReason <> CoexRsnLps) and (Read32(Device, RegBtCoexTable0) = Table.Bluetooth) and
-    (Read32(Device, RegBtCoexTable1) = Table.Wifi) then
-    Exit;
-  Write32(Device, RegBtCoexTable0, Table.Bluetooth);
-  Write32(Device, RegBtCoexTable1, Table.Wifi);
-  Write32(Device, RegBtCoexBrkTable, DefaultBreakTable);
-end;
-
-{ rtw_coex_tdma and rtw_coex_set_tdma (2-slot only: the 4-slot cases are
-  A2DP's; no LPS, so the forced LPS off leaves nothing to undo). }
-procedure SetTdma(Device: PAcDevice; Force: Boolean; Kind: Byte);
-var
-  TurnOn: Boolean;
-  Index: Byte;
-  Tdma: TCoexTdma;
-begin
-  { rtw_coex_tdma_timer_base(2 slot): the timer base starts as 2 slot. }
-  if Device^.CoexTimerBase <> TdmaTimerType2Slot then
-  begin
-    Device^.CoexTimerBase := TdmaTimerType2Slot;
-    SendBluetoothWifiControl(Device, CoexH2c69TdmaSlot, [Para1H2c69Tdma2slot, 0, 0, 0, 0]);
-  end;
-  TurnOn := (Kind <> 0) and (Kind <> 100);
-  if not Force and (TurnOn = Device^.CoexTdmaOn) and (Kind = Device^.CoexTdma) then
-    Exit;
-  WriteScoreBoard(Device, CoexScbdTdma, Device^.CoexBusyTraffic);
-  Device^.CoexTdmaOn := TurnOn;
-  Device^.CoexTdma := Kind;
-  if Device^.Efuse.SharedAntenna then
-  begin
-    if Kind > High(SharedTdma) then
-      Exit;
-    Tdma := SharedTdma[Kind];
-  end
-  else
-  begin
-    Index := Byte(Kind - 100);
-    if Index > High(SeparateTdma) then
-      Exit;
-    Tdma := SeparateTdma[Index];
-  end;
-  SendCoexTdmaType(Device, Tdma[0], Tdma[1], Tdma[2], Tdma[3], Tdma[4]);
-end;
-
 { rtw_coex_set_wl_pri_mask. }
 procedure SetPriorityMask(Device: PAcDevice; Bit, Value: Byte);
 begin
   WriteMask8(Device, RegBtCoexTableH + Bit div 8, 1 shl (Bit mod 8), Value);
 end;
 
-{ rtw_coex_set_rf_para(wl_rf_para_rx[0]): the Wi-Fi TX power and low
-  gain hooks do nothing on the 8821C. }
-procedure SetNormalRfParameters(Device: PAcDevice);
-begin
-  if Device^.CoexBluetoothPowerLevel <> NormalBluetoothPowerLevel then
-  begin
-    Device^.CoexBluetoothPowerLevel := NormalBluetoothPowerLevel;
-    SendForceBluetoothPower(Device, NormalBluetoothPowerLevel);
-  end;
-  if Device^.CoexBluetoothLnaLevel <> NormalBluetoothLnaLevel then
-  begin
-    Device^.CoexBluetoothLnaLevel := NormalBluetoothLnaLevel;
-    WriteScoreBoard(Device, CoexScbdRxgain, False);
-  end;
-end;
-
-{ rtw_coex_limited_tx through rtw_coex_limited_wl. }
-procedure LimitTransmit(Device: PAcDevice);
-var
-  Limit: Boolean;
-begin
-  Limit := not Device^.CoexUnder5g and (Device^.CoexBluetoothStatus <> CoexBtstatusNconIdle);
-  if (Device^.CoexTransmitLimit = Limit) and (Device^.CoexAmpduLimit = Limit) then
-    Exit;
-  if not Device^.CoexTransmitLimit then
-  begin
-    Device^.CoexSavedDarfrc := Read32(Device, RegDarfrc);
-    Device^.CoexSavedDarfrch := Read32(Device, RegDarfrch);
-    Device^.CoexSavedRetryLimit := Read16(Device, RegRetryLimit);
-  end;
-  if not Device^.CoexAmpduLimit then
-    Device^.CoexSavedAmpduTime := Read8(Device, RegAmpduMaxTimeV1);
-  Device^.CoexTransmitLimit := Limit;
-  Device^.CoexAmpduLimit := Limit;
-  if Limit then
-  begin
-    Set8(Device, RegTxHangCtrl, BitEnGntBtAwake);
-    Set8(Device, RegLifetimeEn, $F);
-    Write16(Device, RegRetryLimit, $0808);
-    Write32(Device, RegDarfrc, $1000000);
-    Write32(Device, RegDarfrch, $4030201);
-    Write8(Device, RegAmpduMaxTimeV1, $20);
-  end
-  else
-  begin
-    Clear8(Device, RegTxHangCtrl, BitEnGntBtAwake);
-    Clear8(Device, RegLifetimeEn, $F);
-    Write16(Device, RegRetryLimit, Device^.CoexSavedRetryLimit);
-    Write32(Device, RegDarfrc, Device^.CoexSavedDarfrc);
-    Write32(Device, RegDarfrch, Device^.CoexSavedDarfrch);
-    Write8(Device, RegAmpduMaxTimeV1, Device^.CoexSavedAmpduTime);
-  end;
-end;
 
 end.

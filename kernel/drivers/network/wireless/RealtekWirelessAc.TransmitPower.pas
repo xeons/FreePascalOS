@@ -102,7 +102,8 @@ begin
   LoadByRateTable(Device^.PowerLimits^, @Rtl8821cByRateTable[0], Length(Rtl8821cByRateTable) div 6);
   LoadLimitTable(Device^.PowerLimits^, @Rtl8821cPowerLimitTable[0], Length(Rtl8821cPowerLimitTable) div 6);
   ConfigurePowerTables(Device^.PowerLimits^);
-  Device^.Regulatory := PowerRegulatoryWorldwide;
+  Device^.Regulatory[0] := PowerRegulatoryWorldwide;
+  Device^.Regulatory[1] := PowerRegulatoryWorldwide;
   Result := True;
 end;
 
@@ -154,7 +155,7 @@ begin
     begin
       Rate := SectionRate(Section, Index);
       Device^.PowerIndexTable[Rate] := TransmitPowerIndex(Device^.PowerLimits^, Device^.Efuse.Power[RfPathA],
-        RfPathA, Rate, Device^.Bandwidth, Channel, Device^.Regulatory, Device^.CenterByBandwidth);
+        RfPathA, Rate, Device^.Bandwidth, Channel, Device^.Regulatory[Device^.Band and 1], Device^.CenterByBandwidth);
     end;
     Inc(Section);
   end;
@@ -167,7 +168,7 @@ begin
   if Device^.PowerLimits = nil then
     Exit(0);
   Result := TransmitPowerIndex(Device^.PowerLimits^, Device^.Efuse.Power[RfPathA], RfPathA, Rate, Device^.Bandwidth,
-    Device^.CenterChannel, Device^.Regulatory, Device^.CenterByBandwidth);
+    Device^.CenterChannel, Device^.Regulatory[Device^.Band and 1], Device^.CenterByBandwidth);
 end;
 
 end.

@@ -36,7 +36,10 @@ not retyped:
       rtw8821c.c's power sequences (card enable and card disable flows);
   kernel/drivers/network/wireless/RealtekWirelessAc.PowerTrack8821c.inc
       rtw8821c.c's TX scale table and path A's power tracking tables
-      (rtw8821c_pwr_track_type0_tbl).
+      (rtw8821c_pwr_track_type0_tbl);
+  kernel/drivers/network/wireless/RealtekWirelessAc.RegulatoryMap.inc
+      regd.c's rtw_reg_map: each country's TX power regulatory domains
+      for 2.4 and 5 GHz.
 
     make-rtw88-tables.py RTW88_SOURCE_DIRECTORY
 
@@ -188,9 +191,18 @@ def write_register_values(directory, evaluator):
     for name, value, header in defines:
         pascal = pascal_name(name)
         key = pascal.lower()
-        if key in seen or key in ('begin', 'end', 'type', 'var', 'const'):
+        if key in ('begin', 'end', 'type', 'var', 'const'):
             continue
-        seen[key] = name
+        if key in seen:
+            # REG_RXPKT_NUM and REG_RXPKTNUM are both RegRxpktNum: the
+            # first one stays, the other is named in a comment.
+            first, first_value = seen[key]
+            if first_value != value:
+                lines.append('  { %s ($%X) is not here: %s ($%X) has its Pascal name. }' %
+                             (name, value, first, first_value))
+                print('warning: %s and %s are both %s' % (first, name, pascal))
+            continue
+        seen[key] = (name, value)
         if value > 0xFFFFFFFF:
             lines.append('  %s = QWord($%X);' % (pascal, value))
         else:
@@ -326,6 +338,26 @@ def write_sequences(directory, evaluator):
         stream.write('\n'.join(lines) + '\n')
 
 
+def write_regulatory_map(directory, evaluator):
+    with open(os.path.join(directory, 'regd.c')) as stream:
+        text = strip_comments(stream.read())
+    body = array_body(text, 'rtw_reg_map')
+    entries = re.findall(r'COUNTRY_REGD_ENT\(\s*"(\w\w)"\s*,\s*(\w+)\s*,\s*(\w+)\s*\)', body)
+    if not entries:
+        raise SystemExit('regd.c: no rtw_reg_map entries')
+    lines = [NOTICE % 'regd.c', 'const']
+    lines.append('  RegulatoryCountryCount = %d;' % len(entries))
+    lines.append('  RegulatoryCountries: array[0..RegulatoryCountryCount - 1] of TRegulatoryCountry = (')
+    items = []
+    for code, band2, band5 in entries:
+        items.append("    (Code: '%s'; Band2g: %d; Band5g: %d)" % (code, evaluator.values[band2],
+                                                                evaluator.values[band5]))
+    lines.append(',\n'.join(items) + ');')
+    with open(os.path.join(OUTPUT, 'RealtekWirelessAc.RegulatoryMap.inc'), 'w') as stream:
+        stream.write('\n'.join(lines) + '\n')
+    return len(entries)
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
@@ -334,7 +366,9 @@ def main():
     count = write_register_values(directory, evaluator)
     write_tables(directory, evaluator)
     write_sequences(directory, evaluator)
-    print('%d register values, the 8821C tables, sequences and power tracking tables written' % count)
+    countries = write_regulatory_map(directory, evaluator)
+    print('%d register values, the 8821C tables, sequences, power tracking tables and %d countries written' %
+          (count, countries))
 
 
 if __name__ == '__main__':

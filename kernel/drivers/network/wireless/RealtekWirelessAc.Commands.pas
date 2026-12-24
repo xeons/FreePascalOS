@@ -168,6 +168,9 @@ procedure SendBox(Device: PAcDevice; Word0, Word1: LongWord);
 var
   Box: Byte;
 begin
+  { Nothing to take it while the MAC is off (IPS). }
+  if not Device^.PoweredOn then
+    Exit;
   Box := Device^.H2cLastBox;
   if not WaitBox(Device, Box) then
   begin

@@ -89,6 +89,9 @@ procedure AddStationInterface(Device: PAcDevice);
 procedure RemoveStationInterface(Device: PAcDevice);
 { BSS_CHANGED_BSSID. }
 procedure SetBssid(Device: PAcDevice; constref Bssid: array of Byte);
+{ rtw_vif_port_config with every PORT_SET_* (rtw_restore_port_cfg_iter
+  after IPS): the address, BSSID, net type, AID and beacon control. }
+procedure RestorePortConfiguration(Device: PAcDevice);
 { rtw_sta_add: the rates from rtw_update_sta_info(reset) to the firmware
   and the media status report. }
 procedure AddStation(Device: PAcDevice; constref Peer: TPeerCapabilities; SupportedRates: LongWord;
@@ -182,6 +185,15 @@ begin
   for Index := 0 to 5 do
     Device^.Bssid[Index] := Bssid[Index];
   WriteAddress(Device, PortBssid, Device^.Bssid);
+end;
+
+procedure RestorePortConfiguration(Device: PAcDevice);
+begin
+  WriteAddress(Device, PortMacAddress, Device^.Address);
+  WriteAddress(Device, PortBssid, Device^.Bssid);
+  WriteMask32(Device, PortNetType, PortNetTypeMask, Device^.NetType);
+  WriteMask32(Device, PortAid, PortAidMask, Device^.AssociationId);
+  WriteMask8(Device, PortBeaconControl, $FF, BitEnBcnFunction);
 end;
 
 { rtw_update_sta_info and rtw_fw_send_ra_info. }

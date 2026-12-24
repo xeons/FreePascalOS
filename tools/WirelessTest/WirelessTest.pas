@@ -66,6 +66,7 @@ uses
   WirelessTest.RealtekPhy,
   WirelessTest.RealtekCommands,
   WirelessTest.RealtekAc,
+  WirelessTest.RealtekAcLink,
   WirelessTest.Mediatek,
   WirelessTest.MediatekCommands,
   WirelessTest.MediatekHighEfficiency,
@@ -408,6 +409,7 @@ begin
   TestRealtekPhy(FirmwareFolder);
   TestRealtekCommands;
   TestRealtekAc(FirmwareFolder);
+  TestRealtekAcLink;
   TestMediatek(FirmwareFolder);
   TestMediatekCommands(FirmwareFolder);
   TestMediatekHighEfficiency;

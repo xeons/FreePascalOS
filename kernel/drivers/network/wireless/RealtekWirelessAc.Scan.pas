@@ -90,6 +90,7 @@ implementation
 
 uses
   Kernel.Clock,
+  RealtekWirelessAc.Registers,
   Memory.KernelHeap,
   Wireless.Frames,
   RealtekWirelessAc.FirmwareFile,
@@ -99,7 +100,9 @@ uses
   RealtekWirelessAc.Station,
   RealtekWirelessAc.Coexistence,
   RealtekWirelessAc.Channel,
-  RealtekWirelessAc.Transmit;
+  RealtekWirelessAc.Transmit,
+  RealtekWirelessAc.PowerSave,
+  RealtekWirelessAc.Flush;
 
 const
   { mac80211's IEEE80211_PROBE_DELAY + IEEE80211_CHANNEL_TIME (HZ/33
@@ -107,6 +110,12 @@ const
   DefaultActiveDwell = 60;
   DefaultPassiveDwell = 111;
   ProbeFrameBytes = 512;
+  { ieee80211_scan_state_decision: at most HZ / 8 off the operating
+    channel; ieee80211_scan_state_suspend: HZ / 5 back on it. }
+  OffChannelLimit = 125;
+  HomeDwell = 200;
+  ScanSetChannel = 0;
+  ScanSuspended = 1;
   Rates24: array[0..11] of Byte = ($02, $04, $0B, $16, $0C, $12, $18, $24, $30, $48, $60, $6C);
   Rates5: array[0..7] of Byte = ($0C, $12, $18, $24, $30, $48, $60, $6C);
 
@@ -119,6 +128,11 @@ type
     { The channel to come back to (an associated scan). }
     HomeFrequency, HomeCenter: LongWord;
     HomeWidth: Byte;
+    { An associated scan (mac80211's offchannel PS and suspend). }
+    Associated: Boolean;
+    Phase: Integer;
+    { local->leave_oper_channel_time (ns). }
+    LeftHome: QWord;
     Sequence: Word;
     Frame: array[0..ProbeFrameBytes - 1] of Byte;
   end;
@@ -141,6 +155,15 @@ begin
     TransmitManagementFrame(Device, @State^.Frame[0], FrameLength);
 end;
 
+{ The scan's null frames (ieee80211_send_nullfunc), their TX reports
+  counted. }
+procedure SendNull(Device: PAcDevice; PowerSave: Boolean);
+var
+  Sequence: Byte;
+begin
+  TransmitNullFrame(Device, PowerSave, Sequence);
+end;
+
 function StartScan(Device: PAcDevice; constref Request: TWirelessScanRequest): Boolean;
 var
   State: PScanState;
@@ -160,14 +183,52 @@ begin
     State^.HomeCenter := 5000 + LongWord(Device^.CenterChannel) * 5
   else if Device^.CenterChannel <> 0 then
     State^.HomeCenter := 2407 + LongWord(Device^.CenterChannel) * 5;
-  { rtw_core_scan_start. }
+  { rtw_core_scan_start: out of LPS first. }
+  LeaveLeisure(Device);
   CoexScanNotify(Device, CoexScanStart);
   if (Device^.FirmwareFeatures and FeatureNotifyScan) <> 0 then
     SendScanNotify(Device, True);
   Device^.Scanning := True;
   SetMaximumCoverage(Device);
   SetScanFilter(Device, True);
+  { ieee80211_start_sw_scan: ieee80211_offchannel_stop_vifs (the access
+    point told we sleep: no PS_NULLFUNC_STACK, so always), the queues
+    flushed. }
+  State^.Associated := Device^.Associated;
+  State^.Phase := ScanSetChannel;
+  State^.LeftHome := ClockNanoseconds;
+  if State^.Associated then
+  begin
+    SendNull(Device, True);
+    FlushTransmitQueues(Device);
+  end;
+  Device^.Traffic.ScanStepFrames := 0;
   Result := True;
+end;
+
+function ChannelTime(Passive: Boolean): LongWord;
+begin
+  if Passive then
+    Result := DefaultPassiveDwell
+  else
+    Result := DefaultActiveDwell;
+end;
+
+{ ieee80211_scan_state_decision for the next channel: True to go home
+  first (SCAN_SUSPEND). }
+function GoHome(Device: PAcDevice; State: PScanState): Boolean;
+var
+  Pending: Boolean;
+  Next: QWord;
+begin
+  Result := False;
+  if not State^.Associated or not Device^.Associated then
+    Exit;
+  { qdisc_all_tx_empty: no data frames came while off the channel. }
+  Pending := Device^.Traffic.ScanStepFrames <> 0;
+  Device^.Traffic.ScanStepFrames := 0;
+  Next := ClockNanoseconds + QWord(ChannelTime(State^.Request.Passive[State^.Next])) * 1000000;
+  Result := Pending or (Next > State^.LeftHome + QWord(OffChannelLimit) * 1000000);
 end;
 
 function StepScan(Device: PAcDevice; out Wait: LongWord): Integer;
@@ -187,6 +248,26 @@ begin
   if Now < State^.DwellEnd then
   begin
     Wait := (State^.DwellEnd - Now) div 1000000 + 1;
+    Exit(ScanContinues);
+  end;
+  if State^.Phase = ScanSuspended then
+  begin
+    { ieee80211_scan_state_resume: asleep again, the queues flushed. }
+    State^.Phase := ScanSetChannel;
+    SendNull(Device, True);
+    FlushTransmitQueues(Device);
+    State^.LeftHome := ClockNanoseconds;
+    Device^.Traffic.ScanStepFrames := 0;
+  end
+  else if (State^.Next < State^.Request.ChannelCount) and GoHome(Device, State) then
+  begin
+    { ieee80211_scan_state_suspend: back on the operating channel,
+      awake, for HZ / 5. }
+    State^.Phase := ScanSuspended;
+    TuneChannel(Device, State^.HomeFrequency, State^.HomeCenter, WidthMegahertz(State^.HomeWidth));
+    SendNull(Device, False);
+    State^.DwellEnd := ClockNanoseconds + QWord(HomeDwell) * 1000000;
+    Wait := HomeDwell;
     Exit(ScanContinues);
   end;
   while State^.Next < State^.Request.ChannelCount do
@@ -234,9 +315,14 @@ begin
     SendScanNotify(Device, False);
   SetScanFilter(Device, False);
   CoexScanNotify(Device, CoexScanFinish);
-  { mac80211 goes back to the operating channel after a software scan. }
+  { mac80211 goes back to the operating channel after a software scan,
+    then ieee80211_offchannel_return: awake again. }
   if (State <> nil) and Device^.Associated and (State^.HomeFrequency <> 0) then
+  begin
     TuneChannel(Device, State^.HomeFrequency, State^.HomeCenter, WidthMegahertz(State^.HomeWidth));
+    if State^.Associated then
+      SendNull(Device, False);
+  end;
 end;
 
 procedure FreeScan(Device: PAcDevice);
