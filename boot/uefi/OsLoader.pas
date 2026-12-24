@@ -53,7 +53,8 @@ uses
   Loader.MemoryMap,
   Loader.Clock,
   Loader.Arch.PageTables,
-  Loader.Arch.Handoff;
+  Loader.Arch.Handoff,
+  Boot.ProgressMarks;
 
 const
   KernelFilePath = '\FreePascalOS\kernel.elf';
@@ -322,6 +323,8 @@ begin
   end;
 
   { From here on the firmware console is gone and nothing may fail. }
+  DrawBootMark(BootInformation^.Framebuffer, PByte(BootInformation^.Framebuffer.PhysicalBase),
+    BootMarkLeftFirmware);
   BootStackTopVirtual := PhysicalMemoryWindowBase + BootStackPhysicalBase + BootStackSizeInBytes;
   BootInformationVirtual := PhysicalMemoryWindowBase + BootInformationAddress;
   TransferControlToKernel(PageTableRoot, BootStackTopVirtual, BootInformationVirtual,

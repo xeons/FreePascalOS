@@ -71,6 +71,7 @@ uses
   Processes.LocalSockets,
   Drivers.Displays,
   Memory.Layout,
+  Boot.ProgressMarks,
   Memory.PhysicalPages,
   Memory.Arch.PageTables,
   Memory.VirtualRanges,
@@ -657,6 +658,14 @@ begin
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the phase 1 thread', 0, 0, 0, 0);
 end;
 
+{ A boot progress mark (Boot.ProgressMarks): what shows where a machine
+  stopped before the console's first line. }
+procedure MarkBootProgress(BootInformation: PBootInformation; Mark: LongWord);
+begin
+  DrawBootMark(BootInformation^.Framebuffer,
+    PByte(PhysicalToVirtual(BootInformation^.Framebuffer.PhysicalBase)), Mark);
+end;
+
 procedure KernelEntryPoint(BootInformation: PBootInformation); [public, alias: 'KernelEntry'];
 var
   BootStackBase: QWord;
@@ -665,13 +674,16 @@ begin
   { The loader left interrupts disabled, and they stay disabled for all of
     phase 0. The priority level starts at PassiveLevel so that ordinary
     spin locks (which raise to DispatchLevel) work as usual. }
+  MarkBootProgress(BootInformation, BootMarkKernelEntry);
   ArchSetPriorityLevel(PassiveLevel);
   { The checked build's failed range and overflow checks panic. }
   InstallRuntimeCheckPanic;
 
   InitializeDebugOutput;
+  MarkBootProgress(BootInformation, BootMarkDebugOutput);
   ValidateBootInformation(BootInformation);
   ApplyKernelOptions(BootInformation);
+  MarkBootProgress(BootInformation, BootMarkOptionsRead);
   AttachFramebufferConsole(BootInformation^.Framebuffer,
     PhysicalToVirtual(BootInformation^.Framebuffer.PhysicalBase));
 
