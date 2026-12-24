@@ -23,7 +23,10 @@
   the kernel log (Debug.LogRing), the PCI functions (Io.Pci, their sizes
   from Io.PciSizes), expansion ROMs (Io.PciExpansionRom), Intel's
   OpRegion (Io.GraphicsOpRegion), AMD GPUs' discovery binaries and
-  registers (AmdGpu.Report), the ACPI and SMBIOS tables
+  registers (AmdGpu.Report), the HD Audio codecs' dumps
+  (Drivers.HdAudio.CodecReport), USB descriptors asked for now
+  (Drivers.UsbReport), what drivers kept of their devices
+  (Io.DriverRecords), the ACPI and SMBIOS tables
   (Firmware.ReportTables), the boot's memory map and framebuffer
   (Firmware.BootFacts) and the displays (Drivers.DisplayDevice); for
   the Device Manager the PCI devices' summaries (Io.PciSummary), the USB
@@ -65,6 +68,8 @@ uses
   Io.PlatformReport,
   Io.InterruptRouting,
   Drivers.UsbReport,
+  Drivers.HdAudio.CodecReport,
+  Io.DriverRecords,
   Firmware.BootFacts,
   Firmware.ReportTables,
   Drivers.DisplayDevice,
@@ -360,9 +365,68 @@ begin
   end;
 end;
 
+{ A codec dump, made afresh into a kernel buffer. }
+function ReadHdAudioCodec(Index, BufferAddress, Capacity, Offset: QWord): Int64;
+var
+  Buffer: Pointer;
+  Size: Int64;
+begin
+  if Index > QWord(High(LongInt)) then
+    Exit(Failure(ErrorNotFound));
+  Buffer := AllocateKernelMemory(HdAudioCodecDumpMaximumBytes);
+  if Buffer = nil then
+    Exit(Failure(ErrorOutOfMemory));
+  Size := DumpReportedCodec(LongInt(Index), Buffer, HdAudioCodecDumpMaximumBytes);
+  if Size < 0 then
+    Result := Failure(ErrorNotFound)
+  else
+    Result := CopyItem(Buffer, QWord(Size), BufferAddress, Capacity, Offset);
+  FreeKernelMemory(Buffer);
+end;
+
+function ReadUsbDescriptor(Index, BufferAddress, Capacity, Offset: QWord): Int64;
+var
+  Buffer: PByte;
+  Length: LongWord;
+  Error: LongInt;
+begin
+  Buffer := PByte(AllocateKernelMemory(UsbDescriptorMaximumBytes));
+  if Buffer = nil then
+    Exit(Failure(ErrorOutOfMemory));
+  Error := ReadUsbDescriptorNow(Index, Buffer, Length);
+  if Error <> ErrorNone then
+    Result := Failure(Error)
+  else
+    Result := CopyItem(Buffer, Length, BufferAddress, Capacity, Offset);
+  FreeKernelMemory(Buffer);
+end;
+
+function ReadDriverRecord(Index, BufferAddress, Capacity, Offset: QWord): Int64;
+var
+  Item: PAbiDriverRecord;
+begin
+  Item := nil;
+  if Index <= QWord(High(LongInt)) then
+    Item := DriverRecordAt(LongInt(Index));
+  if Item = nil then
+    Exit(Failure(ErrorNotFound));
+  Result := CopyItem(Item, SizeOf(TAbiDriverRecord) + Item^.Length, BufferAddress, Capacity, Offset);
+end;
+
 function PerformReadHardwareData(Kind, Index, BufferAddress, Capacity, Offset: QWord): Int64;
 begin
   case Kind of
+    HardwareDataHdAudioCodec, HardwareDataUsbDescriptor, HardwareDataDriverRecord:
+      begin
+        if not CallerIsRoot then
+          Exit(Failure(ErrorNotPermitted));
+        case Kind of
+          HardwareDataHdAudioCodec: Result := ReadHdAudioCodec(Index, BufferAddress, Capacity, Offset);
+          HardwareDataUsbDescriptor: Result := ReadUsbDescriptor(Index, BufferAddress, Capacity, Offset);
+        else
+          Result := ReadDriverRecord(Index, BufferAddress, Capacity, Offset);
+        end;
+      end;
     HardwareDataPciDevice, HardwareDataUsbDevice, HardwareDataUsbConfiguration, HardwareDataPlatformDevice,
     HardwareDataI2cDevice, HardwareDataInterruptSource:
       Result := ReadDeviceItem(Kind, Index, BufferAddress, Capacity, Offset);

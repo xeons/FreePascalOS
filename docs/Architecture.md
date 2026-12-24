@@ -1452,6 +1452,8 @@ The USB image, boot options and logs for real machines
   - Which graphics drivers start ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Intel graphics on real hardware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The hardware report ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - Room on the stick ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - Time limit ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Graphics firmware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Touchpads on I2C ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
 

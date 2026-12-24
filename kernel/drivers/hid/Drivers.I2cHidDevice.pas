@@ -126,6 +126,8 @@ uses
   Kernel.Scheduler,
   Kernel.Clock,
   Kernel.Arch.TrapFrame,
+  Io.DriverRecords,
+  Abi.SystemCalls,
   Debug.Output;
 
 const
@@ -144,7 +146,10 @@ begin
   begin
     Hid^.LastResult := I2cTransfer(Hid^.Bus, Hid^.Address, @Command[0], 2, @Data[0], SizeOf(Data));
     if Hid^.LastResult = I2cDone then
+    begin
+      AddDriverRecord(DriverRecordI2cHidDescriptor, @Hid^.Device^.Path[0], nil, @Data[0], SizeOf(Data));
       Exit(DecodeHidI2cDescriptor(@Data[0], SizeOf(Data), Hid^.Descriptor));
+    end;
     SleepMilliseconds(1);
   end;
 end;

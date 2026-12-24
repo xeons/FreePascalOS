@@ -142,8 +142,60 @@ const
     (ISA IRQs, global system interrupts, message interrupts) and the
     clock's and the processors' own. A TAbiInterruptSource. }
   HardwareDataInterruptSource = 20;
+  { Index: from 0, every codec of every HD Audio controller (the
+    controllers in the order they started, each one's codecs by
+    address). What the codec answers now to the read-only verbs of a
+    codec dump (Linux's /proc/asound/card*/codec#*): a
+    TAbiHdAudioCodecDump, then its EntryCount TAbiHdAudioVerbAnswer.
+    The codec is asked afresh at each read, so read it whole at once
+    (a buffer of HdAudioCodecDumpMaximumBytes): a shorter buffer gets
+    the first part, the result is the whole size. Root only. }
+  HardwareDataHdAudioCodec = 21;
+  { Index: a GET_DESCRIPTOR request sent now to the device the
+    HardwareDataUsbDevice list has at bits 0-7; bits 8-15 the
+    descriptor type, 16-23 its index, 24-31 the request type's
+    recipient bits (UsbDescriptorFromDevice, UsbDescriptorFromInterface,
+    UsbDescriptorFromHubClass), 32-47 wIndex (a string's language, a
+    HID report descriptor's interface), 48-63 wLength (0: 255). Gives
+    the bytes the device answered (at most UsbDescriptorMaximumBytes).
+    Only device, configuration, string, BOS, HID, HID report and hub
+    descriptors are asked for (ErrorInvalidArgument otherwise), never
+    of a device whose transfers are failing. Root only. }
+  HardwareDataUsbDescriptor = 22;
+  { Index: from 0. What drivers kept of what their devices said when
+    they were set up (NVMe and ATA identify data, SD card registers,
+    I2C HID descriptors) and the firmware files they asked for: a
+    TAbiDriverRecord, then its Length bytes. Root only. }
+  HardwareDataDriverRecord = 23;
 
   HardwareLogLineCapacity = 112;
+  { HardwareDataHdAudioCodec. }
+  HdAudioCodecDumpMaximumEntries = 8192;
+  HdAudioCodecDumpMaximumBytes = 16 + HdAudioCodecDumpMaximumEntries * 16;
+  { TAbiHdAudioCodecDump.Flags: the dump was cut at
+    HdAudioCodecDumpMaximumEntries. }
+  HdAudioCodecDumpTruncated = 1;
+  { HardwareDataUsbDescriptor's recipient bits (bmRequestType without
+    the direction). }
+  UsbDescriptorFromDevice = $00;
+  UsbDescriptorFromInterface = $01;
+  UsbDescriptorFromHubClass = $20;
+  UsbDescriptorMaximumBytes = 4096;
+  { TAbiDriverRecord.Kind. }
+  DriverRecordNvmeController = 1;
+  DriverRecordNvmeNamespace = 2;
+  DriverRecordAtaIdentify = 3;
+  DriverRecordAtapiIdentify = 4;
+  DriverRecordSdCid = 5;
+  DriverRecordSdCsd = 6;
+  DriverRecordSdScr = 7;
+  DriverRecordI2cHidDescriptor = 8;
+  DriverRecordI2cHidReportDescriptor = 9;
+  { Text: the names asked for, one a line, then a line "found: NAME"
+    or "missing". }
+  DriverRecordFirmwareRequest = 10;
+  DriverRecordOwnerCapacity = 64;
+  DriverRecordNameCapacity = 32;
   { TAbiUsb4Domain.State. }
   Usb4DomainStarting = 0;
   Usb4DomainRunning = 1;
@@ -608,3 +660,45 @@ type
   end;
   PAbiInterruptSource = ^TAbiInterruptSource;
 
+  { A codec dump (HardwareDataHdAudioCodec): whose codec, and how many
+    answers follow. }
+  TAbiHdAudioCodecDump = record
+    { The controller's PCI function. }
+    Segment: LongWord;
+    Bus: LongWord;
+    Device: LongWord;
+    FunctionNumber: LongWord;
+    { The codec's address on the link (0-14). }
+    Address: LongWord;
+    EntryCount: LongWord;
+    { HdAudioCodecDump* flags. }
+    Flags: LongWord;
+    Reserved: LongWord;
+  end;
+  PAbiHdAudioCodecDump = ^TAbiHdAudioCodecDump;
+
+  { A verb sent and the codec's answer. }
+  TAbiHdAudioVerbAnswer = record
+    { The command word as sent: address (bits 28-31), node (20-27), verb
+      and payload (0-19: a twelve-bit verb with an eight-bit payload, or
+      a four-bit verb with a sixteen-bit one). }
+    Command: LongWord;
+    Response: LongWord;
+    { 0 when the codec did not answer (Response is then 0). }
+    Answered: LongWord;
+    Reserved: LongWord;
+  end;
+  PAbiHdAudioVerbAnswer = ^TAbiHdAudioVerbAnswer;
+
+  { A driver's record (HardwareDataDriverRecord), its Length bytes
+    after it. }
+  TAbiDriverRecord = record
+    { DriverRecord*. }
+    Kind: LongWord;
+    Length: LongWord;
+    { Where the device is ("PCI 0000:01:00.0", "\_SB_.I2CD.TPAD"). }
+    Owner: array[0..DriverRecordOwnerCapacity - 1] of Char;
+    { Which of its parts ("namespace 1", "port 2"); may be empty. }
+    Name: array[0..DriverRecordNameCapacity - 1] of Char;
+  end;
+  PAbiDriverRecord = ^TAbiDriverRecord;
