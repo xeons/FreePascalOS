@@ -25,10 +25,12 @@
   most laptops just hang. The number of squares on a frozen screen is
   the last step reached:
 
-    1  the loader left the firmware's boot services
-    2  the kernel entry point ran
-    3  the kernel's debug output is set up
-    4  the boot information was checked and the options read; next the
+    1  the loader drew into the framebuffer itself (if this one is
+       missing, the framebuffer the firmware named is not the screen)
+    2  the loader left the firmware's boot services
+    3  the kernel entry point ran
+    4  the kernel's debug output is set up
+    5  the boot information was checked and the options read; next the
        kernel's console starts, clears the screen and writes its banner
 
   Drawing needs nothing but the framebuffer: no memory, no locks.
@@ -43,10 +45,11 @@ uses
   Boot.Information;
 
 const
-  BootMarkLeftFirmware = 1;
-  BootMarkKernelEntry = 2;
-  BootMarkDebugOutput = 3;
-  BootMarkOptionsRead = 4;
+  BootMarkLoaderDrew = 1;
+  BootMarkLeftFirmware = 2;
+  BootMarkKernelEntry = 3;
+  BootMarkDebugOutput = 4;
+  BootMarkOptionsRead = 5;
 
 { Draws square number Mark (1 the leftmost) on the framebuffer whose
   first pixel is at Pixels. Does nothing without a framebuffer. }

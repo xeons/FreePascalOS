@@ -238,13 +238,19 @@ begin
 
   if DescribeFramebuffer(BootInformation^.Framebuffer) then
   begin
+    SetConsoleColor(EfiTextColorWhite);
     PrintText('Framebuffer: ');
     PrintDecimal(BootInformation^.Framebuffer.Width);
     PrintText(' x ');
     PrintDecimal(BootInformation^.Framebuffer.Height);
     PrintText(' at ');
     PrintHexadecimal(BootInformation^.Framebuffer.PhysicalBase);
+    PrintText(', ');
+    PrintDecimal(BootInformation^.Framebuffer.PixelsPerScanLine);
+    PrintText(' pixels a line, format ');
+    PrintDecimal(BootInformation^.Framebuffer.PixelFormat);
     PrintLine('');
+    SetConsoleColor(EfiTextColorLightGray);
   end
   else
     PrintLine('Framebuffer: none (serial output only)');
@@ -313,8 +319,11 @@ begin
   BootInformation^.PageTableRoot := PageTableRoot;
   BootInformation^.PhysicalMemoryWindowBase := PhysicalMemoryWindowBase;
 
+  DrawBootMark(BootInformation^.Framebuffer, PByte(BootInformation^.Framebuffer.PhysicalBase),
+    BootMarkLoaderDrew);
   PrintLine('Starting kernel...');
 
+  PrintLine('Leaving the firmware''s boot services...');
   Result := ExitBootServicesAndRecordMemoryMap(BootInformation^);
   if EfiIsError(Result) then
   begin
