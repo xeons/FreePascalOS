@@ -37,7 +37,12 @@
   - PollMsCardChange (rtsx_usb_ms_poll_card, while powered): CARD_INT_PEND
     read and cleared; its MS bit means the card changed.
 
-  No Memory Stick core uses it yet (Drivers.Memstick.Host).
+  The Memory Stick core (Drivers.Memstick.Core) and Memory Stick PRO's
+  disk (Drivers.Memstick.ProBlock) use it. Linux's rtsx_usb_ms ORs the
+  INT bits into the request's int_reg, which the core never clears, and
+  after a long transfer ORs in an uninitialised value: here each request
+  starts with its INT register clear and a long transfer reports none
+  (the card's INT is then read by GET_INT).
 }
 unit Drivers.RtsxUsb.MsHost;
 
@@ -74,6 +79,7 @@ implementation
 uses
   Kernel.Mutex,
   Kernel.Scheduler,
+  Drivers.Memstick.Protocol,
   Drivers.RtsxUsb.Registers,
   Drivers.RtsxUsb.Commands;
 
@@ -440,6 +446,7 @@ end;
 
 procedure SetUpRtsxMsHost(Host: PRtsxMsHost);
 begin
+  InitializeMemstickHost(@Host^.Memstick);
   Host^.PowerMode := MemstickPowerOff;
   Host^.Memstick.Operations.Request := @RtsxMsRequest;
   Host^.Memstick.Operations.SetParameter := @RtsxMsSetParameter;

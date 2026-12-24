@@ -411,18 +411,40 @@ memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
   bus power written again for up to 2 ms until it reads on, high speed
   as SDR25 in host control 2; Apollo Lake's and Bay Trail's SD slots
   wait 15 ms after power off. The slot names its kind in the log
-  (`Slot on 8086:31CC (Gemini Lake eMMC)`). Not done: LTR, DSM, tuning,
-  drive strength, CQHCI, HS200/HS400.
+  (`Slot on 8086:31CC (Gemini Lake eMMC)`). Intel's `_DSM`
+  (`Drivers.Sdhci.IntelDsm`, intel_dsm: F6C13EA5-...-29F7E8D5BD61,
+  revision 0, function 0's mask) is called after each signal voltage
+  switch (function 3 for 1.8 V, 4 for 3.3 V), as
+  `intel_start_signal_voltage_switch`; the result is ignored. Not done:
+  LTR, drive strength selection, presets, CQHCI, HS200/HS400.
 - **The host** (`Drivers.Sdhci.Host`): reset, 3.3 V bus power (the card
   is powered off a moment first, so a card left at 1.8 V by whoever ran
-  before comes back to 3.3 V signalling; 1.8 V UHS-I modes are not
-  used), the card clock from the base clock (the 10-bit divider of
+  before comes back to 3.3 V signalling; host control 2's UHS mode,
+  driver type, tuning bits and 1.8 V enable are cleared), the card clock from the base clock (the 10-bit divider of
   version 3, powers of two before), commands that wait for "command
   complete" (and "transfer complete" for busy signalling and data) by
   interrupt - the handler takes and clears the status bits, a deferred
   call wakes the waiter - or by polling. An error resets the command
   line, and the data line for data errors (a failed multiple-block
   transfer is ended with CMD12).
+- **UHS-I** (`Drivers.Sdhci.Uhs`, sdhci.c): on a version 3.00
+  controller the capabilities' second word gives SDR50, SDR104 and
+  DDR50 (any of them adds SDR12 and SDR25; SDR104 adds SDR50), driver
+  types A/C/D, SDR50 tuning and the retuning timer (mode 1 only:
+  `1 << (count - 1)` seconds); the maximum current register (48h,
+  4 mA units) the 3.3 V and 1.8 V limits. The signal voltage switch
+  (`sdhci_start_signal_voltage_switch`: 1.8 V enable in host control 2,
+  checked; back to 3.3 V with 5 ms), card busy (DAT0 low in the present
+  state), the UHS mode in host control 2 with the card clock stopped
+  around it (`sdhci_set_uhs_signaling`; high speed enable for SDR25 and
+  up) and tuning (`__sdhci_execute_tuning`: execute tuning set, CMD19 of
+  64 bytes up to 40 times, buffer read ready within 50 ms, 1 ms apart;
+  done when the bit clears with the tuned clock selected, else the
+  tuning circuit is reset and the fixed clock used; SDR104, DDR50, and
+  SDR50 where the controller asks). The Pi's slots
+  (`QuirkNoOneEightVolt`: 1.8 V needs a regulator we do not drive) and
+  version 2 controllers stay at 3.3 V; QEMU's `sdhci-pci` reports no
+  UHS-I and takes the high speed path.
 - **Data** moves by ADMA2 (32-bit descriptors, up to 32 KiB each)
   through the slot's bounce buffer: 128 KiB, physically contiguous, a
   streaming DMA buffer (`Io.Dma`) below the controller's limits, cleaned
@@ -439,7 +461,12 @@ memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
   has it, non-removable without card detect, f_min the base clock over
   the largest divider, ocr_avail the 3.3 V window, the bounce buffer as
   the largest request; 8-bit data and the reset line where the slot's
-  kind says). Finding the card (`Drivers.Mmc.Rescan`, core.c's
+  kind says; the UHS-I operations `SwitchSignalVoltage`, `CardBusy`,
+  `ExecuteTuning` where the host has them). The core's power cycle,
+  signal voltage, retune (`mmc_retune`: before a request when a CRC
+  error set the need, or the host's retuning period ran out) and the
+  voltage choice (`mmc_select_voltage`; a full power cycle host takes
+  the lowest window and is power cycled) are in `Drivers.Mmc.Host`. Finding the card (`Drivers.Mmc.Rescan`, core.c's
   `mmc_rescan_try_freq`): powered up at 400 kHz, the reset line pulsed,
   an SD card tried, then an MMC; if neither answers, powered off and
   tried again at 300, 200 and 100 kHz (never below f_min). The MMC or
@@ -453,12 +480,27 @@ memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
   and CMD16 for a byte addressed card; DDR, HS200/HS400, the cache and
   power-off notification are not used. Its class device is of type
   `MMC` with MMC's CID fields (`prv`; the year from 1997). The SD card (`Drivers.Mmc.SdCard`, sd.c and sd_ops.c): CMD0,
-  CMD8 (a version 2 card answers), ACMD41 until ready (offering high
-  capacity; CCS says SDHC/SDXC addressed by block, or SDSC by byte), CMD2
-  (CID: the product name for the model), CMD3 (relative address), CMD9
-  (CSD: the capacity, version 1 or 2), CMD7, CMD16, ACMD51 (SCR: bus
-  widths, specification version), ACMD6 to a 4-bit bus, CMD6 to high
-  speed and 50 MHz where card and host can (else 25 MHz). The block
+  CMD8 (a version 2 card answers), ACMD41 at the host's voltage window,
+  then `mmc_sd_get_cid`'s loop: CMD0, CMD8, ACMD41 until ready offering
+  high capacity (CCS, HO2T), 1.8 V (S18R, where the host has a UHS-I
+  mode) and XPC (more than 150 mA); a card accepting 1.8 V (S18A) gets
+  CMD11 and the switch (`mmc_set_uhs_voltage`: card busy, clock off,
+  1.8 V, 10 ms, clock back, DAT0 released; a failure power cycles and
+  tries again, ten times, then without S18R). CMD2 (CID), CMD3, CMD9
+  (CSD: capacity, command classes, TRAN_SPEED), CMD7, CMD16, ACMD51
+  (SCR, `mmc_decode_scr`), CMD6 mode 0 (`mmc_read_switch`:
+  `Drivers.Mmc.SdSwitch`, the bus modes, driver types and current
+  limits of a 3.0 card). A UHS-I card (`mmc_sd_init_uhs_card`,
+  `Drivers.Mmc.SdUhs`): ACMD6 to 4 bits, the fastest shared of SDR104,
+  DDR50, SDR50, SDR25, SDR12, the current limit for SDR50 and faster
+  (400/600/800 mA from the host's 1.8 V maximum), CMD6 group 1, the
+  timing and clock (208/100/50/50/25 MHz), CMD19 tuning for SDR50 and
+  SDR104 (DDR50's failure forgiven); a card already at 1.8 V from
+  before (`mmc_sd_card_using_v18`) has the host switched to match, or
+  is power cycled and brought up at 3.3 V. Otherwise CMD6 to high speed
+  and 50 MHz where card and host can (else the CSD's speed), then ACMD6
+  to 4 bits. The card line and the card host page say the timing
+  (`UHS-I SDR50`) and `1.8 V`. The block
   driver (`Drivers.Mmc.Block`, block.c; driver object `mmcblk`): blocks
   move by CMD17/18 and CMD24/25 (multiple blocks with auto CMD12), at
   most the host's largest request a command; a failed piece is tried
@@ -529,7 +571,8 @@ vendor specific (FF/06/50): bulk OUT 01, bulk IN 82, interrupt IN 83
   Linux has no per-product table.
 - **SD host** (`Drivers.RtsxUsb.SdHost`, `.SdCommands`): an mmc host for
   the card layer (`Drivers.Mmc.*`): card host `rtsx_usb_sdmmc`, 250 kHz
-  to 208 MHz, 4-bit, SD and MMC high speed, requests up to 512 KiB
+  to 208 MHz, 4-bit, SD and MMC high speed, UHS-I SDR12/25/50, a full
+  power cycle host (400 mA at 3.3 V, 800 mA at 1.8 V), requests up to 512 KiB
   (bulk transfers of 64 KiB). Commands through SD_CMD0-4 and SD_TRANSFER
   (R2 from the ping-pong buffer); blocks by the chip's DMA on the bulk
   pipe, CMD18/25 ended with CMD12; CMD6/ACMD51/extended CSD through the
@@ -537,26 +580,55 @@ vendor specific (FF/06/50): bulk OUT 01, bulk IN 82, interrupt IN 83
   n, divider, MCU count, SSC depth; 30 MHz / 128 at 1 MHz or less).
   Power up and off as `sd_power_on`/`sd_power_off` with the package's
   pull tables. Voltage switching, card busy and RX tuning
-  (`sd_tuning_rx`) are host operations (`SwitchSignalVoltage`,
-  `CardBusy`, `ExecuteTuning` in `TMmcHostOperations`), for UHS-I,
-  which the core does not use yet.
+  (`sd_tuning_rx`, not in DDR mode) are the UHS-I host operations the
+  core uses. R1b commands wait the command's busy timeout (3 s without
+  one). Errors carry their kind to the core: a USB timeout is a time
+  out, a CRC7 or start bit error an illegal sequence (which asks for a
+  retune), others I/O. A request timing out with no card in use stops
+  card detect from saying present until the chip loses the card
+  (`suppress_cd`). Where Linux gives up the end status of a DMA read
+  (`sd_rw_multi`'s result is ignored) we check it: a failed transfer is
+  an error, not silent data.
 - **Card detect**: polled, as Linux (MMC_CAP_NEEDS_POLL): the reader's
   `SdCards` thread reads CARD_EXIST and OCPSTAT once a second; a card
   put in comes up and arrives, one taken out has its disk go (its
-  record kept until the driver's removal).
+  record kept until the driver's removal). The kernel option
+  `rtsx_usb.polling_pipe=0` reads the status word by endpoint 0
+  (vendor request 2, `rtsx_usb_get_card_status`'s other path) instead
+  of a command batch.
 - **Light**: `mmcN::` with trigger `mmcN`, lit while a request runs
   (the core sets the host's trigger around each request, as
   `mmc_request`'s `led_trigger_event`); CARD_GPIO by endpoint 0, not
   while the card is off.
-- **Memory Stick** (`Drivers.RtsxUsb.MsHost`, `Drivers.Memstick.Host`):
-  the host side of rtsx_usb_ms (power, serial/4-bit interface and
-  clock, short TPCs through the ping-pong buffer, long ones by DMA, the
-  INT register, CARD_INT_PEND polling). There is no Memory Stick core or
-  block driver yet (memstick.c, mspro_block.c, ms_block.c): a stick put
-  in is reported once and not read.
+- **Memory Stick** (`Drivers.RtsxUsb.MsHost`, `.MsSlot`): the host side
+  of rtsx_usb_ms (power, serial/4-bit interface and clock, short TPCs
+  through the ping-pong buffer, long ones by DMA, the INT register,
+  CARD_INT_PEND polling; long data in 4-bit mode reports INT 0 where
+  Linux ORs an unset value). The slot is checked in the same round as
+  the SD card: a change powers it and runs the Memory Stick core.
+- **Memory Stick core** (`kernel/drivers/mmc/Drivers.Memstick.*`,
+  Linux's drivers/memstick): `.Host` (`memstick_host`: the host
+  operations, capabilities, error codes), `.Protocol` (pure: TPCs,
+  registers, the identity match, the parameter register, the attribute
+  table, system and device information), `.Core` (memstick.c: requests
+  with two tries, INT after SET_CMD, the register window, power, the
+  identity read and `memstick_check`: same card, new card or none),
+  `.ProBlock` (mspro_block.c: wait for CED, the 4-bit switch with a
+  serial fallback, auto GET_INT, the write protect bit, the attribute
+  table read page by page, capacity as user blocks x block size x
+  unit size / 512, transfers of SET_CMD, INT, BREQ and long data per
+  page) and `.Disk` (driver `mspblk`: a Memory Stick PRO or PRO Duo is
+  a disk of 512-byte sectors, at most 256 pages a request, read only
+  where the stick says). Deliberate differences: a CMDNAK or ERR stops
+  the command and fails the request (Linux reports success); CED and
+  BREQ waits are bounded (10 s). The original Memory Stick (ms_block.c:
+  its own FTL over the flash with boot blocks, the logical to physical
+  map and block erase) is recognised and reported, not read.
 - **Power**: after waking the chip is reset (`rtsx_usb_reset_resume`)
-  and the card brought up again; the same card (CID) keeps its disk.
-  USB runtime autosuspend is not used.
+  and the card brought up again; the same card (CID) keeps its disk;
+  the Memory Stick slot is checked again (a stick's disk stays if
+  `memstick_check` finds the same one). USB runtime autosuspend is not
+  used: the USB stack has no runtime power management yet.
 - **Stop and rebind**: the thread ends, the card is powered off, the
   disk fails from then on; the removal gives back the light, card host,
   disks and record. Unplugged, the removal handler does the same and
@@ -564,12 +636,19 @@ vendor specific (FF/06/50): bulk OUT 01, bulk IN 82, interrupt IN 83
 
 Its lines (the Acer):
 
-    [rtsx_usb] Port 1-8: Realtek RTS5129 card reader (0BDA:0129), IC version N, QFN24, bulk 01/82, SD host mmc0, Memory Stick host (no Memory Stick layer)
+    [rtsx_usb] Port 1-8: Realtek RTS5129 card reader (0BDA:0129), IC version N, QFN24, bulk 01/82, SD host mmc0, Memory Stick host
     [rtsx_usb] Port 1-8: disk7: SDHC card "SD16G", 15193 MiB, on mmc0, 4-bit high speed at 50 MHz
+
+with a UHS-I card the second line says e.g. `4-bit UHS-I SDR50 at
+100 MHz, 1.8 V`, and a Memory Stick PRO gives
+`disk8: Memory Stick PRO "...", N MiB, 4-bit parallel at 40 MHz`.
 
 QEMU has no rtsx_usb device; `make rtsx-usb-test` checks the pure parts
 (command encoding, endpoint 0 values, card status, SSC clock settings,
-pull tables, SD responses, tuning phases) against rtsx_usb's values.
+pull tables, SD responses, tuning phases) against rtsx_usb's values,
+and the core's CMD6 argument and status, bus speed and current limit
+choice, SCR decoding, and the Memory Stick register window, identity,
+parameter register, attribute table and system information.
 
 ### Platform devices
 

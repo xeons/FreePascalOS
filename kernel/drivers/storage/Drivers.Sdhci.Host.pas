@@ -92,6 +92,9 @@ const
   { 15 ms after bus power goes off (Intel's Apollo Lake and Bay Trail SD
     slots, sdhci_intel_set_power). }
   QuirkPowerOffDelay = LongWord(1) shl 12;
+  { The slot's IO lines cannot be switched to 1.8 V here (no regulator
+    for them: SDHCI_QUIRK2_NO_1_8_V): no UHS-I. }
+  QuirkNoOneEightVolt = LongWord(1) shl 13;
 
   OptionSdhciPio = 'sdhcipio';
 
@@ -120,6 +123,23 @@ type
     { The low byte of the host version register. }
     Version: Byte;
     Capabilities: LongWord;
+    { Capabilities 1 and the maximum current register (version 3.00 and
+      later; 0 before). }
+    Capabilities1: LongWord;
+    MaximumCurrentCaps: LongWord;
+    { Intel's slots: the ACPI device and its _DSM functions
+      (Drivers.Sdhci.IntelDsm; nil and 0 for others). }
+    AcpiNode: Pointer;
+    DsmFunctions: LongWord;
+    { The IO lines signal at 1.8 V (ios.signal_voltage). }
+    Signalling180: Boolean;
+    { Tuning for SDR50 (SDHCI_SDR50_NEEDS_TUNING), the re-tuning timer in
+      seconds (tuning_count, tuning mode 1 only) and whether the last
+      tuning took. }
+    Sdr50NeedsTuning: Boolean;
+    RetuningSeconds: LongWord;
+    { The timing set (Drivers.Mmc.Host's TMmcTiming, as a number). }
+    Timing: Byte;
     BaseClockHertz: LongWord;
     ClockHertz: LongWord;
     Dma: TDmaAttributes;
@@ -158,7 +178,8 @@ procedure FreeHostBuffers(Host: PSdhciHost);
   (and their interrupt, if UsesInterrupts). }
 function PowerUpCard(Host: PSdhciHost): Boolean;
 procedure PowerDownCard(Host: PSdhciHost);
-{ Programs the card clock at Hertz or the fastest rate below it. }
+{ Programs the card clock at Hertz or the fastest rate below it; 0
+  stops it (sdhci_set_clock with clock 0). }
 function SetCardClock(Host: PSdhciHost; Hertz: LongWord): Boolean;
 { 1, 4 or 8 data lines (sdhci_set_bus_width; 8 only from version
   3.00). }
@@ -181,6 +202,22 @@ function RunDataCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; IsRea
 
 function CardIsInserted(Host: PSdhciHost): Boolean;
 function CardIsWriteProtected(Host: PSdhciHost): Boolean;
+
+{ The registers and helpers Drivers.Sdhci.Uhs works with. }
+function SdhciRead16(Host: PSdhciHost; Offset: LongWord): Word;
+function SdhciRead32(Host: PSdhciHost; Offset: LongWord): LongWord;
+function SdhciRead8(Host: PSdhciHost; Offset: LongWord): Byte;
+procedure SdhciWrite8(Host: PSdhciHost; Offset: LongWord; Value: Byte);
+procedure SdhciWrite16(Host: PSdhciHost; Offset: LongWord; Value: Word);
+procedure SdhciWrite32(Host: PSdhciHost; Offset: LongWord; Value: LongWord);
+function SdhciResetLines(Host: PSdhciHost; Lines: Byte): Boolean;
+{ Sends a command with TransferMode set (block size and count already
+  written) and waits for its "command complete". }
+function SdhciIssueCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseKind: Word;
+  TransferMode: Word; UsesData: Boolean): Boolean;
+function SdhciWaitForLinesFree(Host: PSdhciHost; Lines: LongWord): Boolean;
+procedure SdhciClearStatus(Host: PSdhciHost);
+function SdhciWaitForStatus(Host: PSdhciHost; Mask: LongWord; TimeoutMilliseconds: QWord): LongWord;
 
 { The interrupt handler (connect it with Host as the context, then set
   Host^.UsesInterrupts). }
@@ -409,6 +446,11 @@ begin
   InitializeDeferredCall(Host^.WakeWaiter, @WakeStatusWaiter, Host);
   Host^.Version := Byte(Read16(Host, SdhciHostVersion));
   Host^.Capabilities := Read32(Host, SdhciCapabilities);
+  Host^.Capabilities1 := 0;
+  Host^.MaximumCurrentCaps := 0;
+  if Host^.Version >= SpecificationVersion300 then
+    Host^.Capabilities1 := Read32(Host, SdhciCapabilities1);
+  Host^.MaximumCurrentCaps := Read32(Host, SdhciMaximumCurrent);
   if not ResetLines(Host, ResetAll) then
     Exit;
 
@@ -518,7 +560,9 @@ begin
   PowerDownCard(Host);
   if Host^.Version >= SpecificationVersion300 then
     Write16(Host, SdhciHostControl2, Read16(Host, SdhciHostControl2) and
-      not (HostControl2SignalVoltage18 or HostControl2PresetValueEnable));
+      not (HostControl2SignalVoltage18 or HostControl2PresetValueEnable or HostControl2UhsMask or
+      HostControl2DriverTypeMask or HostControl2ExecuteTuning or HostControl2TunedClock));
+  Host^.Signalling180 := False;
   SleepMilliseconds(10);
   Voltage := CardVoltageBits(Host);
   Write8(Host, SdhciPowerControl, Voltage);
@@ -576,6 +620,12 @@ var
   Actual: LongWord;
   Deadline: QWord;
 begin
+  if Hertz = 0 then
+  begin
+    Write16(Host, SdhciClockControl, 0);
+    Host^.ClockHertz := 0;
+    Exit(True);
+  end;
   Divider := ClockDivider(Host, Hertz, Actual);
   { The card clock first, alone: no glitch on the clock line. }
   if (Host^.Quirks.Flags and QuirkIntelClockStop) <> 0 then
@@ -846,6 +896,64 @@ begin
     CopyMemory(Buffer, Host^.Bounce.Address, ByteCount);
   end;
   Result := True;
+end;
+
+{ --- For Drivers.Sdhci.Uhs ------------------------------------------------------ }
+
+function SdhciRead8(Host: PSdhciHost; Offset: LongWord): Byte;
+begin
+  Result := Read8(Host, Offset);
+end;
+
+function SdhciRead16(Host: PSdhciHost; Offset: LongWord): Word;
+begin
+  Result := Read16(Host, Offset);
+end;
+
+function SdhciRead32(Host: PSdhciHost; Offset: LongWord): LongWord;
+begin
+  Result := Read32(Host, Offset);
+end;
+
+procedure SdhciWrite8(Host: PSdhciHost; Offset: LongWord; Value: Byte);
+begin
+  Write8(Host, Offset, Value);
+end;
+
+procedure SdhciWrite16(Host: PSdhciHost; Offset: LongWord; Value: Word);
+begin
+  Write16(Host, Offset, Value);
+end;
+
+procedure SdhciWrite32(Host: PSdhciHost; Offset: LongWord; Value: LongWord);
+begin
+  Write32(Host, Offset, Value);
+end;
+
+function SdhciResetLines(Host: PSdhciHost; Lines: Byte): Boolean;
+begin
+  Result := ResetLines(Host, Lines);
+end;
+
+function SdhciIssueCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseKind: Word;
+  TransferMode: Word; UsesData: Boolean): Boolean;
+begin
+  Result := IssueCommand(Host, Index, Argument, ResponseKind, TransferMode, UsesData);
+end;
+
+function SdhciWaitForLinesFree(Host: PSdhciHost; Lines: LongWord): Boolean;
+begin
+  Result := WaitForLinesFree(Host, Lines);
+end;
+
+procedure SdhciClearStatus(Host: PSdhciHost);
+begin
+  ClearStatus(Host);
+end;
+
+function SdhciWaitForStatus(Host: PSdhciHost; Mask: LongWord; TimeoutMilliseconds: QWord): LongWord;
+begin
+  Result := WaitForStatus(Host, Mask, TimeoutMilliseconds);
 end;
 
 end.

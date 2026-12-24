@@ -177,6 +177,20 @@ begin
     Result := 1;
 end;
 
+{ mmc_ios_show's name of a UHS-I timing (nil for the others). }
+function UhsTimingName(Timing: TMmcTiming): PChar;
+begin
+  case Timing of
+    MmcTimingUhsSdr12: Result := 'sd uhs SDR12';
+    MmcTimingUhsSdr25: Result := 'sd uhs SDR25';
+    MmcTimingUhsSdr50: Result := 'sd uhs SDR50';
+    MmcTimingUhsSdr104: Result := 'sd uhs SDR104';
+    MmcTimingUhsDdr50: Result := 'sd uhs DDR50';
+  else
+    Result := nil;
+  end;
+end;
+
 { The card in the mmc classes: the bus as it was set, then the card. }
 procedure AddCard(Host: PMmcHost; constref Card: TMmcCard; CardHost: PCardHost);
 var
@@ -201,6 +215,7 @@ begin
     Width := 1;
   end;
   SetCardHostBus(CardHost, Host^.Ios.ClockHertz, Width, Card.HighSpeed, Card.IsMmc);
+  SetCardHostSignalling(CardHost, UhsTimingName(Host^.Ios.Timing), Host^.Signal180);
   RegisterMemoryCard(CardHost, Info);
 end;
 

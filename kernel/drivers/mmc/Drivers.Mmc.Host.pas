@@ -24,27 +24,35 @@
 
     Request    one command, with its data if it has some (several
                blocks end with an automatic CMD12, mrq->stop); the
-               response in the command
+               response in the command, its error (cmd->error) when it
+               failed
     SetIos     the bus as the core wants it (mmc_ios: power, clock,
-               width, timing), from the one set before
+               width, timing; clock 0 gates it), from the one set before
     CardDetect, ReadOnly   the slot's switches
     HardwareReset  the card's reset line (card_hw_reset; optional, used
                with MmcCapHardwareReset)
     SwitchSignalVoltage, CardBusy, ExecuteTuning
                start_signal_voltage_switch, card_busy, execute_tuning
-               (optional; for UHS-I, which the core does not use yet:
-               a host that has them, Drivers.RtsxUsb.SdHost, offers
-               them)
+               (optional): UHS-I's 1.8 V signalling, the DAT lines held
+               low, and the sampling point tuning (Drivers.Mmc.Voltage,
+               Drivers.Mmc.SdUhs)
 
   A host with a light trigger (LightTrigger, "mmc0": the light Linux
   names "mmc0::") has it on while a request runs (mmc_request's
   led_trigger_event).
 
-  The core keeps the bus it set (Ios) and the host's limits; its
-  helpers are mmc_power_up / mmc_power_off, mmc_set_clock (clamped to
-  the host's f_max), mmc_set_bus_width, mmc_set_timing and
-  mmc_wait_for_cmd. ClaimHost / ReleaseHost (mmc_claim_host): one user
-  of the host at a time (a request, a card coming or going).
+  The core keeps the bus it set (Ios), the signalling level, the supply
+  voltage chosen (ios.vdd) and the host's limits; its helpers are
+  mmc_power_up / mmc_power_off / mmc_power_cycle, mmc_set_clock (clamped
+  to the host's f_max), mmc_set_bus_width, mmc_set_timing,
+  mmc_set_signal_voltage, mmc_execute_tuning and mmc_wait_for_cmd.
+  Re-tuning (host.c's mmc_retune_*): once a tuning succeeded, a command
+  failing with a CRC error (EILSEQ, mmc_request_done) or the host's
+  re-tuning period running out (retune_timer) has the next request tune
+  again first (mmc_retune at __mmc_start_request); a failed re-tune
+  fails that request. Power off ends re-tuning (mmc_retune_disable).
+  ClaimHost / ReleaseHost (mmc_claim_host): one user of the host at a
+  time (a request, a card coming or going).
 }
 unit Drivers.Mmc.Host;
 
@@ -56,10 +64,10 @@ uses
   Kernel.Mutex;
 
 const
-  { Capabilities (MMC_CAP_*). }
+  { Capabilities (MMC_CAP_*, MMC_CAP2_*). }
   MmcCapFourBitData = LongWord(1) shl 0;
   { SD and MMC high speed (MMC_CAP_SD_HIGHSPEED and MMC_CAP_MMC_HIGHSPEED,
-    which sdhci sets together). }
+    which sdhci and rtsx_usb_sdmmc set together). }
   MmcCapSdHighSpeed = LongWord(1) shl 1;
   { The card detect switch is not wired (MMC_CAP_NONREMOVABLE here). }
   MmcCapNonRemovable = LongWord(1) shl 2;
@@ -67,6 +75,21 @@ const
   MmcCapEightBitData = LongWord(1) shl 3;
   { The card's reset line is wired (MMC_CAP_HW_RESET). }
   MmcCapHardwareReset = LongWord(1) shl 4;
+  { MMC_CAP2_FULL_PWR_CYCLE: the host can cut the card's power, so the
+    voltage chosen comes with a power cycle (mmc_select_voltage). }
+  MmcCapFullPowerCycle = LongWord(1) shl 5;
+  { The UHS-I bus speed modes (MMC_CAP_UHS_SDR12 .. _DDR50, the same
+    bits as Linux's). }
+  MmcCapUhsSdr12 = LongWord(1) shl 16;
+  MmcCapUhsSdr25 = LongWord(1) shl 17;
+  MmcCapUhsSdr50 = LongWord(1) shl 18;
+  MmcCapUhsSdr104 = LongWord(1) shl 19;
+  MmcCapUhsDdr50 = LongWord(1) shl 20;
+  MmcCapUhs = MmcCapUhsSdr12 or MmcCapUhsSdr25 or MmcCapUhsSdr50 or MmcCapUhsSdr104 or MmcCapUhsDdr50;
+  { Driver types besides B (MMC_CAP_DRIVER_TYPE_A, _C, _D). }
+  MmcCapDriverTypeA = LongWord(1) shl 23;
+  MmcCapDriverTypeC = LongWord(1) shl 24;
+  MmcCapDriverTypeD = LongWord(1) shl 25;
 
   MmcIdentificationHertz = 400000;
   MmcDefaultSpeedHertz = 25000000;
@@ -75,11 +98,27 @@ const
   MmcHigh26Hertz = 26000000;
   MmcHigh52Hertz = 52000000;
 
+  { The OCR's voltage windows (MMC_VDD_*). }
+  MmcVdd165To195 = LongWord($00000080);
+  MmcVdd29To30 = LongWord($00020000);
+  MmcVdd30To31 = LongWord($00040000);
+  MmcVdd32To33 = LongWord($00100000);
+  MmcVdd33To34 = LongWord($00200000);
+
+  { The tuning commands (MMC_SEND_TUNING_BLOCK, _HS200). }
+  MmcSendTuningBlock = 19;
+  MmcSendTuningBlockHs200 = 21;
+
 type
   { The response formats (MMC_RSP_*): R1 and R6 and R7 alike, R1b with
     busy, R2 136 bits, R3 without CRC and index. }
   TMmcResponseType = (MmcResponseNone, MmcResponseR1, MmcResponseR1b, MmcResponseR2, MmcResponseR3,
     MmcResponseR6, MmcResponseR7);
+
+  { Why a command failed (cmd->error): ETIMEDOUT, EILSEQ (a CRC or
+    response bit error), EIO, ENOMEDIUM, EINVAL. }
+  TMmcError = (MmcErrorNone, MmcErrorTimedOut, MmcErrorIllegalSequence, MmcErrorIo, MmcErrorNoMedium,
+    MmcErrorInvalid);
 
   PMmcData = ^TMmcData;
   TMmcData = record
@@ -99,11 +138,15 @@ type
     Response: array[0..3] of LongWord;
     { nil: no data. }
     Data: PMmcData;
+    { R1b's busy wait (busy_timeout; 0: the host's default). }
+    BusyTimeoutMilliseconds: LongWord;
+    { Set by the host when it fails the command (MmcErrorIo if it did
+      not say). }
+    Error: TMmcError;
   end;
 
   TMmcPowerMode = (MmcPowerModeOff, MmcPowerModeOn);
   TMmcBusWidth = (MmcBusWidth1, MmcBusWidth4, MmcBusWidth8);
-  { The UHS-I timings are not set by the core yet (it stays at 3.3 V). }
   TMmcTiming = (MmcTimingLegacy, MmcTimingSdHighSpeed, MmcTimingMmcHighSpeed, MmcTimingUhsSdr12,
     MmcTimingUhsSdr25, MmcTimingUhsSdr50, MmcTimingUhsSdr104, MmcTimingUhsDdr50);
 
@@ -126,7 +169,9 @@ type
     SwitchSignalVoltage: function(Context: Pointer; Signal180: Boolean): Boolean;
     { A DAT line is held low. }
     CardBusy: function(Context: Pointer): Boolean;
-    ExecuteTuning: function(Context: Pointer; Opcode: Byte): Boolean;
+    { The tuning for the timing set (Opcode CMD19 or CMD21); the host's
+      re-tuning period in seconds (retune_period, 0 none). }
+    ExecuteTuning: function(Context: Pointer; Opcode: Byte; out RetunePeriodSeconds: LongWord): Boolean;
   end;
 
   PMmcHost = ^TMmcHost;
@@ -140,11 +185,30 @@ type
     { The OCR's voltage windows the host powers cards at (ocr_avail):
       MMC_VDD_32_33 | MMC_VDD_33_34 for 3.3 V. }
     OcrAvailable: LongWord;
+    { The most current it gives at each supply voltage, in mA
+      (max_current_330, _300, _180). }
+    MaximumCurrent330: LongWord;
+    MaximumCurrent300: LongWord;
+    MaximumCurrent180: LongWord;
     { The most one request moves (max_req_size). }
     MaximumRequestBytes: LongWord;
     { The bus as set, and the clock it runs at. }
     Ios: TMmcIos;
     ActualHertz: LongWord;
+    { The supply voltage's OCR bit (ios.vdd), the signalling at 1.8 V
+      (ios.signal_voltage), the identification clock of the last power
+      up (f_init). }
+    Vdd: Integer;
+    Signal180: Boolean;
+    InitialHertz: LongWord;
+    { Re-tuning (can_retune, need_retune, doing_retune, retune_period
+      and its timer). }
+    CanRetune: Boolean;
+    NeedRetune: Boolean;
+    DoingRetune: Boolean;
+    TuningOpcode: Byte;
+    RetunePeriodSeconds: LongWord;
+    RetuneDeadline: QWord;
     Claim: TMutex;
     { The light trigger requests drive ("" none). }
     LightTrigger: array[0..15] of Char;
@@ -155,15 +219,31 @@ procedure InitializeMmcHost(Host: PMmcHost);
 procedure ClaimMmcHost(Host: PMmcHost);
 procedure ReleaseMmcHost(Host: PMmcHost);
 
-{ mmc_power_up with f_init InitialHertz (the identification clock). }
+{ mmc_power_up with f_init InitialHertz (the identification clock) and
+  the host's voltages. }
 function MmcPowerUp(Host: PMmcHost; InitialHertz: LongWord): Boolean;
 procedure MmcPowerOff(Host: PMmcHost);
+{ mmc_power_cycle: off, 1 ms, up again at the last f_init with Ocr's
+  supply voltage. }
+function MmcPowerCycle(Host: PMmcHost; Ocr: LongWord): Boolean;
 { mmc_hw_reset_for_init: the card's reset line pulsed, where the host
   has one (MmcCapHardwareReset). }
 procedure MmcHardwareResetForInit(Host: PMmcHost);
 function MmcSetClock(Host: PMmcHost; Hertz: LongWord): Boolean;
 function MmcSetBusWidth(Host: PMmcHost; Width: TMmcBusWidth): Boolean;
 function MmcSetTiming(Host: PMmcHost; Timing: TMmcTiming): Boolean;
+{ mmc_set_signal_voltage: True if switched (or the host has no switch). }
+function MmcSetSignalVoltage(Host: PMmcHost; Signal180: Boolean): Boolean;
+{ mmc_execute_tuning (Opcode CMD19 for SD): re-tuning enabled after it
+  succeeded. True also for a host without tuning. }
+function MmcExecuteTuning(Host: PMmcHost; Opcode: Byte): Boolean;
+{ mmc_select_voltage: the card's OCR cut to the host's windows (two
+  bits), with a power cycle for MmcCapFullPowerCycle; 0 if none fits. }
+function MmcSelectVoltage(Host: PMmcHost; Ocr: LongWord): LongWord;
+{ mmc_host_can_uhs. }
+function MmcHostCanUhs(Host: PMmcHost): Boolean;
+{ sd_get_host_max_current: the host's current at its supply voltage. }
+function MmcHostMaximumCurrent(Host: PMmcHost): LongWord;
 
 { A command without data; its response in Command. }
 function MmcWaitForCommand(Host: PMmcHost; Opcode: Byte; Argument: LongWord; ResponseType: TMmcResponseType;
@@ -172,14 +252,22 @@ function MmcWaitForCommand(Host: PMmcHost; Opcode: Byte; Argument: LongWord; Res
   Buffer (at most MaximumRequestBytes). }
 function MmcWaitForData(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead: Boolean;
   BlockCount, BlockSize: LongWord; Buffer: PByte): Boolean;
+{ The same, with the command (its error) given back. }
+function MmcWaitForDataCommand(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead: Boolean;
+  BlockCount, BlockSize: LongWord; Buffer: PByte; out Command: TMmcCommand): Boolean;
 
 function MmcCardIsPresent(Host: PMmcHost): Boolean;
 function MmcCardIsReadOnly(Host: PMmcHost): Boolean;
+
+{ fls(Value) - 1: the highest bit set (-1 for 0). }
+function HighestBit(Value: LongWord): Integer;
 
 implementation
 
 uses
   Runtime.Memory,
+  Kernel.Clock,
+  Kernel.Scheduler,
   Io.Lights;
 
 procedure InitializeMmcHost(Host: PMmcHost);
@@ -187,6 +275,11 @@ begin
   InitializeMutex(Host^.Claim);
   ZeroMemory(@Host^.Ios, SizeOf(Host^.Ios));
   Host^.ActualHertz := 0;
+  Host^.Vdd := 0;
+  Host^.Signal180 := False;
+  Host^.CanRetune := False;
+  Host^.NeedRetune := False;
+  Host^.DoingRetune := False;
 end;
 
 procedure ClaimMmcHost(Host: PMmcHost);
@@ -197,6 +290,28 @@ end;
 procedure ReleaseMmcHost(Host: PMmcHost);
 begin
   ReleaseMutex(Host^.Claim);
+end;
+
+function HighestBit(Value: LongWord): Integer;
+begin
+  Result := -1;
+  while Value <> 0 do
+  begin
+    Inc(Result);
+    Value := Value shr 1;
+  end;
+end;
+
+function LowestBit(Value: LongWord): Integer;
+begin
+  if Value = 0 then
+    Exit(-1);
+  Result := 0;
+  while (Value and 1) = 0 do
+  begin
+    Inc(Result);
+    Value := Value shr 1;
+  end;
 end;
 
 { mmc_set_ios: the bus becomes Wanted where the host could set it. }
@@ -213,11 +328,25 @@ begin
   end;
 end;
 
-function MmcPowerUp(Host: PMmcHost; InitialHertz: LongWord): Boolean;
+{ mmc_retune_disable, mmc_retune_clear. }
+procedure DisableRetune(Host: PMmcHost);
+begin
+  Host^.CanRetune := False;
+  Host^.NeedRetune := False;
+  Host^.RetuneDeadline := 0;
+end;
+
+function PowerUpWithOcr(Host: PMmcHost; Ocr: LongWord; InitialHertz: LongWord): Boolean;
 var
   Wanted: TMmcIos;
 begin
-  { mmc_power_up: one bit, legacy timing, the identification clock. }
+  { mmc_power_up: one bit, legacy timing, 3.3 V signalling (the host's
+    power up sets it: mmc_set_initial_signal_voltage), the
+    identification clock. }
+  Host^.Vdd := HighestBit(Ocr);
+  Host^.InitialHertz := InitialHertz;
+  Host^.Signal180 := False;
+  DisableRetune(Host);
   Wanted.PowerMode := MmcPowerModeOn;
   Wanted.ClockHertz := InitialHertz;
   Wanted.BusWidth := MmcBusWidth1;
@@ -225,15 +354,33 @@ begin
   Result := SetIos(Host, Wanted);
 end;
 
+function MmcPowerUp(Host: PMmcHost; InitialHertz: LongWord): Boolean;
+begin
+  Result := PowerUpWithOcr(Host, Host^.OcrAvailable, InitialHertz);
+end;
+
 procedure MmcPowerOff(Host: PMmcHost);
 var
   Wanted: TMmcIos;
 begin
+  DisableRetune(Host);
+  Host^.Vdd := 0;
+  Host^.Signal180 := False;
   Wanted.PowerMode := MmcPowerModeOff;
   Wanted.ClockHertz := 0;
   Wanted.BusWidth := MmcBusWidth1;
   Wanted.Timing := MmcTimingLegacy;
   SetIos(Host, Wanted);
+  { A short wait before the card can be powered again. }
+  SleepMilliseconds(1);
+end;
+
+function MmcPowerCycle(Host: PMmcHost; Ocr: LongWord): Boolean;
+begin
+  MmcPowerOff(Host);
+  { At least 1 ms, as the SD specification has it. }
+  SleepMilliseconds(1);
+  Result := PowerUpWithOcr(Host, Ocr, Host^.InitialHertz);
 end;
 
 procedure MmcHardwareResetForInit(Host: PMmcHost);
@@ -271,15 +418,128 @@ begin
   Result := SetIos(Host, Wanted);
 end;
 
-{ mmc_start_request and mmc_request_done's light trigger around the
-  host's request. }
+function MmcSetSignalVoltage(Host: PMmcHost; Signal180: Boolean): Boolean;
+begin
+  Result := True;
+  if Assigned(Host^.Operations.SwitchSignalVoltage) then
+    Result := Host^.Operations.SwitchSignalVoltage(Host^.Context, Signal180);
+  if Result then
+    Host^.Signal180 := Signal180;
+end;
+
+function MmcExecuteTuning(Host: PMmcHost; Opcode: Byte): Boolean;
+var
+  Period: LongWord;
+begin
+  if not Assigned(Host^.Operations.ExecuteTuning) then
+    Exit(True);
+  Period := 0;
+  Result := Host^.Operations.ExecuteTuning(Host^.Context, Opcode, Period);
+  if not Result then
+    Exit;
+  { mmc_retune_clear, mmc_retune_enable (the timer at retune_period). }
+  Host^.TuningOpcode := Opcode;
+  Host^.RetunePeriodSeconds := Period;
+  Host^.NeedRetune := False;
+  Host^.CanRetune := True;
+  if Period <> 0 then
+    Host^.RetuneDeadline := UptimeMilliseconds + QWord(Period) * 1000
+  else
+    Host^.RetuneDeadline := 0;
+end;
+
+function MmcSelectVoltage(Host: PMmcHost; Ocr: LongWord): LongWord;
+var
+  Bit: Integer;
+begin
+  { Voltages below the defined range are not believed. }
+  Ocr := Ocr and not LongWord($7F);
+  Ocr := Ocr and Host^.OcrAvailable;
+  if Ocr = 0 then
+    Exit(0);
+  if (Host^.Capabilities and MmcCapFullPowerCycle) <> 0 then
+  begin
+    Bit := LowestBit(Ocr);
+    Ocr := Ocr and (LongWord(3) shl Bit);
+    MmcPowerCycle(Host, Ocr);
+  end
+  else
+  begin
+    { The highest bit and the one below it (3 << (bit - 1)). }
+    Bit := HighestBit(Ocr);
+    if Bit > 0 then
+      Ocr := Ocr and (LongWord(3) shl (Bit - 1));
+  end;
+  Result := Ocr;
+end;
+
+function MmcHostCanUhs(Host: PMmcHost): Boolean;
+begin
+  Result := (Host^.Capabilities and MmcCapUhs) <> 0;
+end;
+
+function MmcHostMaximumCurrent(Host: PMmcHost): LongWord;
+var
+  Voltage: LongWord;
+begin
+  if (Host^.Vdd < 0) or (Host^.Vdd > 31) then
+    Exit(0);
+  Voltage := LongWord(1) shl Host^.Vdd;
+  if Voltage = MmcVdd165To195 then
+    Result := Host^.MaximumCurrent180
+  else if (Voltage = MmcVdd29To30) or (Voltage = MmcVdd30To31) then
+    Result := Host^.MaximumCurrent300
+  else if (Voltage = MmcVdd32To33) or (Voltage = MmcVdd33To34) then
+    Result := Host^.MaximumCurrent330
+  else
+    Result := 0;
+end;
+
+function IsTuningOpcode(Opcode: Byte): Boolean;
+begin
+  Result := (Opcode = MmcSendTuningBlock) or (Opcode = MmcSendTuningBlockHs200);
+end;
+
+{ mmc_retune before a request: True to go on. }
+function RetuneIfNeeded(Host: PMmcHost; var Command: TMmcCommand): Boolean;
+begin
+  Result := True;
+  if not Host^.CanRetune or Host^.DoingRetune or IsTuningOpcode(Command.Opcode) then
+    Exit;
+  { The re-tuning timer (mmc_retune_timer: mmc_retune_needed). }
+  if (Host^.RetuneDeadline <> 0) and (UptimeMilliseconds >= Host^.RetuneDeadline) then
+  begin
+    Host^.RetuneDeadline := 0;
+    Host^.NeedRetune := True;
+  end;
+  if not Host^.NeedRetune then
+    Exit;
+  Host^.NeedRetune := False;
+  Host^.DoingRetune := True;
+  Result := MmcExecuteTuning(Host, Host^.TuningOpcode);
+  Host^.DoingRetune := False;
+  if not Result then
+    Command.Error := MmcErrorIo;
+end;
+
+{ mmc_start_request and mmc_request_done (the light trigger, re-tuning
+  on a CRC error) around the host's request. }
 function RunRequest(Host: PMmcHost; var Command: TMmcCommand): Boolean;
 begin
+  Command.Error := MmcErrorNone;
+  if not RetuneIfNeeded(Host, Command) then
+    Exit(False);
   if Host^.LightTrigger[0] <> #0 then
     SetLightTriggerState(@Host^.LightTrigger[0], True);
   Result := Host^.Operations.Request(Host^.Context, Command);
   if Host^.LightTrigger[0] <> #0 then
     SetLightTriggerState(@Host^.LightTrigger[0], False);
+  if Result then
+    Command.Error := MmcErrorNone
+  else if Command.Error = MmcErrorNone then
+    Command.Error := MmcErrorIo;
+  if (Command.Error = MmcErrorIllegalSequence) and not IsTuningOpcode(Command.Opcode) and Host^.CanRetune then
+    Host^.NeedRetune := True;
 end;
 
 function MmcWaitForCommand(Host: PMmcHost; Opcode: Byte; Argument: LongWord; ResponseType: TMmcResponseType;
@@ -292,24 +552,35 @@ begin
   Result := RunRequest(Host, Command);
 end;
 
-function MmcWaitForData(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead: Boolean;
-  BlockCount, BlockSize: LongWord; Buffer: PByte): Boolean;
+function MmcWaitForDataCommand(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead: Boolean;
+  BlockCount, BlockSize: LongWord; Buffer: PByte; out Command: TMmcCommand): Boolean;
 var
-  Command: TMmcCommand;
   Data: TMmcData;
 begin
-  if QWord(BlockCount) * BlockSize > Host^.MaximumRequestBytes then
-    Exit(False);
   ZeroMemory(@Command, SizeOf(Command));
+  Command.Opcode := Opcode;
+  if QWord(BlockCount) * BlockSize > Host^.MaximumRequestBytes then
+  begin
+    Command.Error := MmcErrorInvalid;
+    Exit(False);
+  end;
   Data.IsRead := IsRead;
   Data.BlockSize := BlockSize;
   Data.BlockCount := BlockCount;
   Data.Buffer := Buffer;
-  Command.Opcode := Opcode;
   Command.Argument := Argument;
   Command.ResponseType := MmcResponseR1;
   Command.Data := @Data;
   Result := RunRequest(Host, Command);
+  Command.Data := nil;
+end;
+
+function MmcWaitForData(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead: Boolean;
+  BlockCount, BlockSize: LongWord; Buffer: PByte): Boolean;
+var
+  Command: TMmcCommand;
+begin
+  Result := MmcWaitForDataCommand(Host, Opcode, Argument, IsRead, BlockCount, BlockSize, Buffer, Command);
 end;
 
 function MmcCardIsPresent(Host: PMmcHost): Boolean;
