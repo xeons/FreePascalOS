@@ -153,6 +153,10 @@ uses
   Drivers.FrameworkPlatform,
   Drivers.AmdPmc,
   Usb4.Domains,
+  Drivers.UsbReport,
+  Usb4.Report,
+  Drivers.HdAudio.CodecReport,
+  AmdGpu.Report,
   Io.DriverStartup;
 
 { Start routines whose results the start-up never looked at. }
@@ -256,6 +260,11 @@ begin
   RegisterFrameworkPlatform;
   RegisterAmdPmcIdle;
   RegisterUsb4PlatformControls;
+  { The drivers' readers for the hardware report (Io.HardwareReports). }
+  RegisterUsbReports;
+  RegisterUsb4Reports;
+  RegisterCodecReports;
+  RegisterAmdGpuReports;
   { With the platform's devices (a device tree's). The mailbox's
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;

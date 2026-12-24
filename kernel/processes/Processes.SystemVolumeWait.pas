@@ -30,7 +30,8 @@
   was goes on the screen, so a photograph of it says why: every block
   device and volume (with its label), then every xHCI controller's ports
   with something on them and the USB devices behind them
-  (Drivers.Xhci.WriteUsbPortSummary). Then it waits on, with no end, as
+  (Drivers.Xhci.WriteUsbPortSummary, registered with
+  Io.HardwareReports). Then it waits on, with no end, as
   Linux's rootwait does: a stick that comes later still starts the
   system, and its boot log (Io.BootLogFile) then says how late it came.
   Only rootwait=0 (the default under test-exit, where the test set the
@@ -56,7 +57,7 @@ uses
   FileSystem.Types,
   FileSystem.Volumes,
   Processes.Paths,
-  Drivers.Xhci,
+  Io.HardwareReports,
   Io.Firmware,
   Debug.Output;
 
@@ -140,7 +141,8 @@ begin
     WriteBlockDeviceDescription(BlockDeviceAt(Index));
   for Index := 0 to VolumeCount - 1 do
     WriteVolumeLine(VolumeAt(Index));
-  WriteUsbPortSummary;
+  if Assigned(UsbReports.WritePortSummary) then
+    UsbReports.WritePortSummary();
 end;
 
 { Looks again whenever a volume is mounted, at least every 250 ms,

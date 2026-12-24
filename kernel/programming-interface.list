@@ -272,6 +272,8 @@ Io.BootLogFile
 Objects.Manager: ReferenceObject DereferenceObject
 # A driver's command in the kernel debug shell (netcards, board).
 Kernel.DebugShell: RegisterDebugShellCommand
+# Drivers' readers for the hardware report and the Device Manager.
+Io.HardwareReports: RegisterUsbReports RegisterUsb4Reports RegisterCodecReports RegisterGraphicsReports
 
 [subject user-mode drivers]
 Relay.Index
