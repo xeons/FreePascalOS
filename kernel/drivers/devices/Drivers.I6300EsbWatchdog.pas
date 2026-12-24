@@ -86,7 +86,10 @@ const
 var
   Pci: PPciDevice;
   Registers: PByte;
+  RegistersBytes: QWord;
   WasTimedOutAtStart: Boolean;
+  { The record given to Io.Watchdog (its stop names it again). }
+  Registered: TWatchdogDevice;
 
 procedure Unlock;
 begin
@@ -146,7 +149,6 @@ end;
 function StartWatchdogFunction(Node: PDeviceNode): TDeviceStartStatus;
 var
   Bar: TPciBar;
-  Device: TWatchdogDevice;
 begin
   if WatchdogIsPresent then
   begin
@@ -161,6 +163,7 @@ begin
   Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Registers = nil then
     Exit;
+  RegistersBytes := Bar.SizeInBytes;
 
   { As Linux does: no first stage interrupt, the reset output on, the
     timer stopped; then the "ran out" flag cleared. }
@@ -171,16 +174,16 @@ begin
   Unlock;
   PWord(Registers + ReloadRegister)^ := ReloadTimedOut or ReloadStart;
 
-  Device.Routines.Start := @StartWatchdog;
-  Device.Routines.Pet := @PetWatchdog;
-  Device.Routines.Stop := @StopWatchdog;
-  Device.Routines.ResetNow := @ResetNow;
-  Device.Context := nil;
-  Device.Name := 'Intel 6300ESB watchdog';
-  Device.MaximumSeconds := MaximumSeconds;
-  Device.ArmByDefault := False;
-  Device.DefaultSeconds := 30;
-  RegisterWatchdog(Device);
+  Registered.Routines.Start := @StartWatchdog;
+  Registered.Routines.Pet := @PetWatchdog;
+  Registered.Routines.Stop := @StopWatchdog;
+  Registered.Routines.ResetNow := @ResetNow;
+  Registered.Context := nil;
+  Registered.Name := 'Intel 6300ESB watchdog';
+  Registered.MaximumSeconds := MaximumSeconds;
+  Registered.ArmByDefault := False;
+  Registered.DefaultSeconds := 30;
+  RegisterWatchdog(Registered);
 
   DebugBeginMessage;
   DebugWriteTag('watchdog');
@@ -193,6 +196,21 @@ begin
   Result := DeviceStartOk;
 end;
 
+{ esb_remove: watchdog_unregister_device (an armed timer stopped, its
+  timeout handed to the next watchdog), then the registers unmapped. }
+function StopWatchdogFunction(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := True;
+  UnregisterWatchdog(Registered);
+end;
+
+procedure RemoveWatchdogFunction(Node: PDeviceNode);
+begin
+  if Registers <> nil then
+    UnmapDeviceMemory(Registers, RegistersBytes);
+  Registers := nil;
+end;
+
 var
   WatchdogMatches: array[0..1] of TDeviceMatch;
   WatchdogDescription: TDriverDescription;
@@ -202,6 +220,8 @@ begin
   WatchdogMatches[0] := PciDeviceMatch(VendorIntel, DeviceI6300EsbWatchdog, nil);
   WatchdogMatches[1] := EndOfMatches;
   RegisterPciDriver(WatchdogDescription, 'i6300esb', @WatchdogMatches[0], DeviceServiceBuses, @StartWatchdogFunction);
+  WatchdogDescription.StopDevice := @StopWatchdogFunction;
+  WatchdogDescription.RemoveDevice := @RemoveWatchdogFunction;
 end;
 
 end.
