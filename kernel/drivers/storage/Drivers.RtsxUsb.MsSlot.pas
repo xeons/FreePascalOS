@@ -24,8 +24,10 @@
   (memstick_add_host's detect), when the status's MS bit changes (Linux
   learns of an insertion through runtime resume, which our USB stack
   does not do) and when the powered slot's CARD_INT_PEND has its MS bit
-  (rtsx_usb_ms_poll_card). A Memory Stick PRO becomes a disk
-  (Drivers.Memstick.Disk) and arrives; one taken out has its disk go.
+  (rtsx_usb_ms_poll_card). A Memory Stick PRO, or a legacy one
+  (ms_block), becomes a disk (Drivers.Memstick.Disk) and arrives; one
+  taken out has its disk go. Each watcher round runs the legacy write
+  cache's flush when it is due (ms_block's cache_flush_timer).
   After waking the stick is brought up afresh (its interface mode is
   lost with the chip's reset; Linux keeps the old card unless built
   with CONFIG_MEMSTICK_UNSAFE_RESUME).
@@ -75,6 +77,7 @@ uses
   Drivers.Memstick.Host,
   Drivers.Memstick.Core,
   Drivers.Memstick.Protocol,
+  Drivers.Memstick.LegacyFormat,
   Drivers.RtsxUsb.Registers,
   Debug.Output;
 
@@ -90,24 +93,34 @@ procedure ReportDisk(Slot: PRtsxMsSlot; Disk: PMemstickDisk);
 begin
   BeginLine(Slot);
   DebugWrite(@Disk^.BlockDevice^.Name[0]);
-  DebugWrite(': Memory Stick PRO');
-  if Disk^.Card.ModelName[0] <> #0 then
+  if Disk^.Legacy <> nil then
+    DebugWrite(': Memory Stick (legacy)')
+  else
+    DebugWrite(': Memory Stick PRO');
+  if (Disk^.Legacy = nil) and (Disk^.Card.ModelName[0] <> #0) then
   begin
     DebugWrite(' "');
     DebugWrite(@Disk^.Card.ModelName[0]);
     DebugWrite('"');
   end;
   DebugWrite(', ');
-  DebugWriteDecimal(Disk^.Card.CapacitySectors div 2048);
+  DebugWriteDecimal(MemstickDiskSectors(Disk) div 2048);
   DebugWrite(' MiB, ');
-  if Disk^.Card.System = MemstickSystemSerial then
+  if Disk^.Legacy <> nil then
+  begin
+    if (Disk^.Legacy^.Parameter.System and MsSystemParallel) = 0 then
+      DebugWrite('serial')
+    else
+      DebugWrite('4-bit parallel');
+  end
+  else if Disk^.Card.System = MemstickSystemSerial then
     DebugWrite('serial')
   else
     DebugWrite('4-bit parallel');
   DebugWrite(' at ');
   DebugWriteDecimal(Slot^.Ms^.ClockHertz div 1000000);
   DebugWrite(' MHz');
-  if Disk^.Card.ReadOnly then
+  if MemstickDiskReadOnly(Disk) then
     DebugWrite(', write protected');
   DebugWriteLine('');
   DebugEndMessage;
@@ -204,6 +217,7 @@ var
   Present: Boolean;
   Changed: Boolean;
 begin
+  MemstickDiskService(Slot^.Disk);
   Present := StickIsPresent(Slot);
   Changed := PollMsCardChange(Slot^.Ms);
   if (Present = Slot^.WasPresent) and not Changed then

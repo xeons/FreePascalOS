@@ -623,9 +623,48 @@ vendor specific (FF/06/50): bulk OUT 01, bulk IN 82, interrupt IN 83
   a disk of 512-byte sectors, at most 256 pages a request, read only
   where the stick says). Deliberate differences: a CMDNAK or ERR stops
   the command and fails the request (Linux reports success); CED and
-  BREQ waits are bounded (10 s). The original Memory Stick (ms_block.c:
-  its own FTL over the flash with boot blocks, the logical to physical
-  map and block erase) is recognised and reported, not read.
+  BREQ waits are bounded (10 s).
+- **Legacy Memory Stick** (ms_block.c, for type FFh category FFh class
+  FFh/01h/02h/03h and the Duo 00h/00h/00h): `.LegacyFormat` (pure: the
+  register layout, MS_CMD values, INT, status 1, overwrite and
+  management flags, the boot page, zones of 512 blocks with 494 logical
+  in the first and 496 after, the CHS table), `.LegacyState`
+  (`msb_data`: used and erased bitmaps, free counts per zone, the map,
+  the one-block cache), `.LegacyCommands` (the state machines as
+  straight TPC sequences: the register window set only when it
+  changes and dropped on any error, the INT poll with GET_INT or the
+  host's INT in 4-bit mode and a 500 ms limit that reads as CMDNAK,
+  page read with ECC (corrected = success, uncorrectable = EBADMSG and
+  the page's PGST0 cleared), block write with BREQ per page and a
+  verify when the block was not erased by us (or `VerifyWrites`),
+  erase with two tries and a full reset between, else BKST cleared,
+  reset and the 4-bit switch) and `.LegacyBlock` (`msb_init_card`: the
+  first two of blocks 0-11 with the boot id and no system flag, the
+  disabled-block table from the first boot block or the second, the
+  scan of every block's extra data: BKST clear or management not normal
+  = used, ATFLG clear or lba of another zone = erased, collisions won by
+  the block whose UDST is clear, else the later; reads and writes
+  through the cache: pages go to the cached block, another block or
+  the due time (1000 ms after the cache began) writes it whole to a
+  free block picked at random in the zone, the old block flagged UDST
+  first and erased after; a whole-block request is written straight;
+  no free block or three failed blocks = read-only). The ROM class and
+  boot `device_type & 3` are read only. The disk's size is pages per
+  block x logical blocks x page size. Differences: the flush timer is
+  a due time checked before each request and by the slot's watcher
+  (Linux's timer queues the work); a flush request writes the cache
+  back (Linux declares no cache); a write retried after an erase keeps
+  its block marked used (Linux's erase leaves it free while it is
+  mapped); an update with no old block erases nothing (Linux erases
+  MS_BLOCK_INVALID); the scan drops a logical address past the table
+  like one of another zone (Linux indexes past it); the debug-only
+  bitmap validation is left out. `make memstick-legacy-test` (170
+  checks) runs the driver over a simulated stick: canned boot page and
+  register bytes, every scan case, ECC reads, writes and the cache,
+  write and erase failures, read-only sticks, the INT timeout, and a
+  power cut at each of the 34 flash operations of an update and of a
+  cache flush, after which every block reads old or new, whole, with
+  the free counts matching the bitmap.
 - **Power**: after waking the chip is reset (`rtsx_usb_reset_resume`)
   and the card brought up again; the same card (CID) keeps its disk;
   the Memory Stick slot is checked again (a stick's disk stays if
@@ -642,8 +681,11 @@ Its lines (the Acer):
     [rtsx_usb] Port 1-8: disk7: SDHC card "SD16G", 15193 MiB, on mmc0, 4-bit high speed at 50 MHz
 
 with a UHS-I card the second line says e.g. `4-bit UHS-I SDR50 at
-100 MHz, 1.8 V`, and a Memory Stick PRO gives
-`disk8: Memory Stick PRO "...", N MiB, 4-bit parallel at 40 MHz`.
+100 MHz, 1.8 V`, a Memory Stick PRO gives
+`disk8: Memory Stick PRO "...", N MiB, 4-bit parallel at 40 MHz`,
+and a legacy stick `disk8: Memory Stick (legacy), 15 MiB, 4-bit
+parallel at 40 MHz` (ms_block's notices come as `[ms_block] text
+(number, number)`).
 
 QEMU has no rtsx_usb device; `make rtsx-usb-test` checks the pure parts
 (command encoding, endpoint 0 values, card status, SSC clock settings,
