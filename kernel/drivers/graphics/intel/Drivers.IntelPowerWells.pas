@@ -44,6 +44,10 @@ function KeepFirmwarePowerWells(Gpu: PIntelGpu): Boolean;
   PW_3 on display 12, PW_2 on display 13) requested by the driver and
   on; False if it did not come on in time. Not logged (it waits). }
 function RequestIntelAudioPowerWell(Gpu: PIntelGpu): Boolean;
+{ HSW_PWR_WELL_CTL2's well Index on (request bit 2n+1, state bit 2n:
+  SKL_PW_CTL_IDX_PW_2 15, GLK_PW_CTL_IDX_AUX_A-C 8-10, DDI A-C 1-3);
+  False if its state did not come on in 20 ms. Kept on. }
+function RequestIntelPowerWell(Gpu: PIntelGpu; Index: LongInt): Boolean;
 
 implementation
 
@@ -110,27 +114,33 @@ begin
   LogWells(Pair, Firmware, Driver, IntelRead32(Gpu^.Mmio, Pair.Driver));
 end;
 
-function RequestIntelAudioPowerWell(Gpu: PIntelGpu): Boolean;
+function RequestIntelPowerWell(Gpu: PIntelGpu; Index: LongInt): Boolean;
 var
-  WellIndex: LongInt;
   Request: LongWord;
   State: LongWord;
   Driver: LongWord;
 begin
+  Request := LongWord(1) shl (2 * Index + 1);
+  State := LongWord(1) shl (2 * Index);
+  Driver := IntelRead32(Gpu^.Mmio, PowerWellDriverRequests);
+  if (Driver and Request) = 0 then
+    IntelWrite32(Gpu^.Mmio, PowerWellDriverRequests, Driver or Request);
+  Result := IntelSpinFor(Gpu^.Mmio, PowerWellDriverRequests, State, State, WellWaitMicroseconds);
+end;
+
+function RequestIntelAudioPowerWell(Gpu: PIntelGpu): Boolean;
+var
+  WellIndex: LongInt;
+begin
   { ICL_PW_CTL_IDX_PW_2 is 1, PW_3 2; before display 11 the audio codec
-    sits behind SKL_PW_CTL_IDX_PW_2, 15: request bit 2n+1, state bit 2n. }
+    sits behind SKL_PW_CTL_IDX_PW_2, 15. }
   if Gpu^.Facts.DisplayVersion >= 13 then
     WellIndex := 1
   else if Gpu^.Facts.DisplayVersion >= 11 then
     WellIndex := 2
   else
     WellIndex := Gen9PowerWell2Index;
-  Request := LongWord(1) shl (2 * WellIndex + 1);
-  State := LongWord(1) shl (2 * WellIndex);
-  Driver := IntelRead32(Gpu^.Mmio, PowerWellDriverRequests);
-  if (Driver and Request) = 0 then
-    IntelWrite32(Gpu^.Mmio, PowerWellDriverRequests, Driver or Request);
-  Result := IntelSpinFor(Gpu^.Mmio, PowerWellDriverRequests, State, State, WellWaitMicroseconds);
+  Result := RequestIntelPowerWell(Gpu, WellIndex);
 end;
 
 function KeepFirmwarePowerWells(Gpu: PIntelGpu): Boolean;

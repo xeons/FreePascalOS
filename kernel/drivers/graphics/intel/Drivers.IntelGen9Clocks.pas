@@ -100,6 +100,14 @@ procedure DecodeGen9Cdclk(PllEnable, PllControl, CdclkControl: LongWord; out Con
 { bxt_cdclk_ctl: CDCLK_CTL for Cdclk on Vco, the divider change synced
   to Pipe (-1: none). }
 function Gen9CdclkControlValue(Cdclk, Vco: LongWord; Pipe: LongInt): LongWord;
+{ intel_crtc_min_cdclk for one pipe of display 9/10 without scaling:
+  the pixel rate over the pixels per clock (two on Gemini Lake,
+  HAS_2PPC), the planes' (4-byte pixels: the same), and with audio
+  (intel_audio_min_cdclk) twice the 96 MHz BCLK, and 432 MHz (WA #1144,
+  Broxton) or 316.8 MHz (WA #1145, Gemini Lake) for DP at 5.4 GHz on four
+  lanes. }
+function Gen9PipeMinimumCdclk(GeminiLake: Boolean; PixelRate: LongWord; Audio, DisplayPort: Boolean;
+  LinkRate, Lanes: LongWord): LongWord;
 implementation
 
 type
@@ -166,6 +174,29 @@ end;
 function DivRoundClosest(Value, Divisor: LongWord): LongWord;
 begin
   Result := (Value + Divisor div 2) div Divisor;
+end;
+
+function Gen9PipeMinimumCdclk(GeminiLake: Boolean; PixelRate: LongWord; Audio, DisplayPort: Boolean;
+  LinkRate, Lanes: LongWord): LongWord;
+var
+  PixelsPerClock: LongWord;
+begin
+  PixelsPerClock := 1;
+  if GeminiLake then
+    PixelsPerClock := 2;
+  { The guardband is 100% from display 9. }
+  Result := (PixelRate + PixelsPerClock - 1) div PixelsPerClock;
+  if not Audio then
+    Exit;
+  if DisplayPort and (LinkRate >= 540000) and (Lanes = 4) then
+  begin
+    if GeminiLake and (Result < 316800) then
+      Result := 316800
+    else if not GeminiLake and (Result < 432000) then
+      Result := 432000;
+  end;
+  if Result < 2 * 96000 then
+    Result := 2 * 96000;
 end;
 
 procedure DecodeGen9Cdclk(PllEnable, PllControl, CdclkControl: LongWord; out Configuration: TGen9CdclkConfiguration);

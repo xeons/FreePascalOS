@@ -2057,13 +2057,17 @@ hardware error records: x86 machine checks (banks, CMCI, AMD SMCA threshold and 
 
 ### [The Intel driver on Gen9 LP](architecture/intel-graphics-gen9.md)
 
-Broxton/Apollo Lake and Gemini Lake: display takeover, DMC, audio, CDCLK; the GT still to do
+Broxton/Apollo Lake and Gemini Lake: takeover, panel power and backlight, mode setting and hotplug, DMC, audio, CDCLK; the GT still to do
 
 - [Gen9 LP (Broxton, Apollo Lake, Gemini Lake)](architecture/intel-graphics-gen9.md#gen9-lp-broxton-apollo-lake-gemini-lake)
   - [What Linux says (the check before)](architecture/intel-graphics-gen9.md#what-linux-says-the-check-before)
   - [The units](architecture/intel-graphics-gen9.md#the-units)
   - [Display takeover](architecture/intel-graphics-gen9.md#display-takeover)
+  - [Panel power and backlight](architecture/intel-graphics-gen9.md#panel-power-and-backlight)
+  - [CDCLK](architecture/intel-graphics-gen9.md#cdclk)
+  - [Watermarks and the DDB](architecture/intel-graphics-gen9.md#watermarks-and-the-ddb)
   - [Mode setting](architecture/intel-graphics-gen9.md#mode-setting)
+  - [Outputs and hotplug](architecture/intel-graphics-gen9.md#outputs-and-hotplug)
   - [DMC, audio, hotplug](architecture/intel-graphics-gen9.md#dmc-audio-hotplug)
   - [Log lines to expect](architecture/intel-graphics-gen9.md#log-lines-to-expect)
   - [Tests](architecture/intel-graphics-gen9.md#tests)

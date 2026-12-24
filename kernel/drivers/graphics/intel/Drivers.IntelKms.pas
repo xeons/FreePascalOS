@@ -73,6 +73,9 @@ uses
   Drivers.IntelInterrupts,
   Drivers.IntelPlanes,
   Drivers.IntelModeset,
+  Drivers.IntelGen9State,
+  Drivers.IntelGen9Modeset,
+  Drivers.IntelGen9Outputs,
   Drivers.IntelCacheFlush;
 
 const
@@ -178,12 +181,91 @@ begin
   Result := True;
 end;
 
+{ Gen9 LP with intel.modeset=on: a CRTC per pipe, a connector per
+  output. An output the firmware lit stays on its pipe (its encoder can
+  have only that CRTC); the others can have any pipe the firmware left
+  dark. }
+function AddGen9KmsObjects(Gpu: PIntelGpu): LongInt;
+const
+  ConnectorTypes: array[TGen9OutputKind] of LongWord = (DrmModeConnectorDisplayPort, DrmModeConnectorEdp,
+    DrmModeConnectorDisplayPort, DrmModeConnectorHdmia);
+var
+  Graphics: PGraphicsDevice;
+  Pipe: LongInt;
+  Index: LongInt;
+  DarkCrtcs: LongWord;
+  Possible: LongWord;
+  Output: ^TIntelGen9Output;
+begin
+  Result := 0;
+  Graphics := @Gpu^.Graphics;
+  DarkCrtcs := 0;
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
+    Gpu^.Pipes[Pipe].Crtc := -1;
+    Gpu^.Pipes[Pipe].PrimaryPlane := -1;
+    Gpu^.Pipes[Pipe].CursorPlane := -1;
+    Gpu^.Pipes[Pipe].Connector := -1;
+    if Pipe >= Gpu^.Facts.PipeCount then
+      Continue;
+    Gpu^.Pipes[Pipe].Crtc := AddKmsCrtc(Graphics);
+    if Gpu^.Pipes[Pipe].Crtc < 0 then
+      Exit;
+    Gpu^.Pipes[Pipe].PrimaryPlane := AddKmsPlane(Graphics, KmsPlanePrimary, LongWord(1) shl Gpu^.Pipes[Pipe].Crtc,
+      PrimaryFormats, False);
+    { A dark pipe's cursor gets its DDB share and watermarks when it is
+      lit; a lit one's only if the firmware gave it them. }
+    if Gpu^.CursorAllowed and ((Gpu^.Gen9.PipeOutput[Pipe] < 0) or CursorIsUsable(Gpu^.Pipes[Pipe].Readout)) then
+      Gpu^.Pipes[Pipe].CursorPlane := AddKmsPlane(Graphics, KmsPlaneCursor, LongWord(1) shl Gpu^.Pipes[Pipe].Crtc,
+        CursorFormats, False);
+    if Gpu^.Gen9.PipeOutput[Pipe] < 0 then
+      DarkCrtcs := DarkCrtcs or (LongWord(1) shl Gpu^.Pipes[Pipe].Crtc)
+    else
+      Gpu^.Pipes[Pipe].PlaneOn := True;
+    Inc(Result);
+  end;
+  for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
+  begin
+    Output := @Gpu^.Gen9.Outputs[Index];
+    if Output^.Pipe >= 0 then
+      Possible := LongWord(1) shl Gpu^.Pipes[Output^.Pipe].Crtc
+    else
+      Possible := DarkCrtcs;
+    if Possible = 0 then
+      Continue;
+    Output^.Encoder := AddKmsEncoder(Graphics, DrmModeEncoderTmds, Possible);
+    Output^.Connector := AddKmsConnector(Graphics, ConnectorTypes[Output^.Kind], Output^.Encoder);
+    if Output^.Connector < 0 then
+      Continue;
+    PublishGen9Output(Gpu, Index);
+    if Output^.Pipe >= 0 then
+      Gpu^.Pipes[Output^.Pipe].Connector := Output^.Connector;
+  end;
+end;
+
+{ The output on Crtc in a commit's state (-1: none). }
+function Gen9OutputOfCrtc(Gpu: PIntelGpu; Commit: PKmsCommit; Crtc: LongInt): LongInt;
+var
+  Index: LongInt;
+  Connector: LongInt;
+begin
+  for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
+  begin
+    Connector := Gpu^.Gen9.Outputs[Index].Connector;
+    if (Connector >= 0) and (Commit^.State.Connectors[Connector].Crtc = Crtc) then
+      Exit(Index);
+  end;
+  Result := -1;
+end;
+
 function AddIntelKmsObjects(Gpu: PIntelGpu): LongInt;
 var
   Pipe: LongInt;
   Console: LongInt;
   Reason: PChar;
 begin
+  if Gpu^.Gen9.Enabled then
+    Exit(AddGen9KmsObjects(Gpu));
   Result := 0;
   Console := ConsolePipe(Gpu, Gpu^.ApertureBase);
   for Pipe := 0 to MaximumIntelPipes - 1 do
@@ -300,7 +382,9 @@ begin
       Continue;
     Crtc := @Commit^.State.Crtcs[IntelPipe^.Crtc];
     Reason := nil;
-    if Crtc^.Active and not SameTimings(Crtc^.Mode, IntelPipe^.Readout.Mode) then
+    if Gpu^.Gen9.Enabled then
+      Reason := CheckGen9Crtc(Gpu, Pipe, Crtc^.Active, Gen9OutputOfCrtc(Gpu, Commit, IntelPipe^.Crtc), Crtc^.Mode)
+    else if Crtc^.Active and not SameTimings(Crtc^.Mode, IntelPipe^.Readout.Mode) then
       Reason := CheckIntelModeChange(Gpu, Pipe, Crtc^.Mode);
     if Reason = nil then
       Reason := CheckPrimary(Gpu, Pipe, Crtc^.Mode, Commit^.State.Planes[IntelPipe^.PrimaryPlane]);
@@ -401,8 +485,14 @@ begin
     if (IntelPipe^.Crtc < 0) or ((Commit^.Crtcs and (LongWord(1) shl IntelPipe^.Crtc)) = 0) then
       Continue;
     Active := Commit^.State.Crtcs[IntelPipe^.Crtc].Active;
+    { Gen9 LP: the pipe lit, changed or darkened as the CRTC says. }
+    if Gpu^.Gen9.Enabled and not ApplyGen9Crtc(Gpu, Pipe, Active,
+       Gen9OutputOfCrtc(Gpu, Commit, IntelPipe^.Crtc), Commit^.State.Crtcs[IntelPipe^.Crtc].Mode) then
+      Shown := False;
+    if Gpu^.Gen9.Enabled then
+      Active := Active and IntelPipe^.Readout.Lit;
     { A new mode (checked: intel.modeset=on, the trained link fits). }
-    if Active and Commit^.State.Crtcs[IntelPipe^.Crtc].Changed and
+    if not Gpu^.Gen9.Enabled and Active and Commit^.State.Crtcs[IntelPipe^.Crtc].Changed and
        not SameTimings(Commit^.State.Crtcs[IntelPipe^.Crtc].Mode, IntelPipe^.Readout.Mode) and
        not ApplyIntelModeChange(Gpu, Pipe, Commit^.State.Crtcs[IntelPipe^.Crtc].Mode) then
       Shown := False;

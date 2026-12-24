@@ -46,11 +46,13 @@
 {
   Changing the display core clock of Broxton and Gemini Lake
   (docs/architecture/intel-graphics-gen9.md, "CDCLK"; the arithmetic is
-  Drivers.IntelGen9Clocks'). RaiseGen9Cdclk changes only the CD2X
-  divider (the same VCO: intel_cdclk_can_cd2x_update), synchronized to a
-  running pipe, with pcode told before and after
-  (HSW_PCODE_DE_WRITE_FREQ_REQ), as bxt_set_cdclk does. Changing the VCO
-  needs every pipe off: not done.
+  Drivers.IntelGen9Clocks'). SetGen9Cdclk is bxt_set_cdclk: pcode told
+  before (HSW_PCODE_DE_WRITE_FREQ_REQ, 80000000h), the DE PLL turned off
+  and on at the new ratio when the VCO changes (bxt_cdclk_pll_update),
+  CDCLK_CTL written (synchronized to a running pipe's vblank when only
+  the CD2X divider changes), pcode given the voltage level after.
+  RaiseGen9Cdclk (display audio) changes only the divider, on a running
+  pipe; a VCO change needs every pipe off, which the mode set arranges.
 }
 unit Drivers.IntelGen9Cdclk;
 
@@ -68,6 +70,12 @@ procedure ReadGen9Cdclk(Gpu: PIntelGpu; out Configuration: TGen9CdclkConfigurati
   Pipe's vblank; nil when done (or already there), else why not.
   Passive level (pcode, a vblank wait). }
 function RaiseGen9Cdclk(Gpu: PIntelGpu; Minimum: LongWord; Pipe: LongInt): PChar;
+{ bxt_set_cdclk to Cdclk (a table frequency) on its VCO; Pipe the pipe
+  whose vblank a divider-only change waits for (-1: none, as for a VCO
+  change, when no pipe may run). nil when done, else why not. }
+function SetGen9Cdclk(Gpu: PIntelGpu; Cdclk: LongWord; Pipe: LongInt): PChar;
+{ Waits (asleep, at most 50 ms) for Pipe's frame counter to move. }
+function WaitForVblank(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
 
 implementation
 
@@ -84,6 +92,7 @@ const
   PcodeDisplayFrequencyRequest = $17;
   PcodePrepareForChange = LongWord($80000000);
   PcodeTimeoutMilliseconds = 2;
+  DePllWaitMilliseconds = 1;
 
 procedure ReadGen9Cdclk(Gpu: PIntelGpu; out Configuration: TGen9CdclkConfiguration);
 begin
@@ -106,13 +115,65 @@ begin
   Result := False;
 end;
 
+{ bxt_de_pll_disable / bxt_de_pll_enable (200 us, waited 1 ms). }
+function UpdateDePll(Gpu: PIntelGpu; OldVco, Vco: LongWord): Boolean;
+begin
+  Result := True;
+  if (OldVco <> 0) and (OldVco <> Vco) then
+  begin
+    IntelWrite32(Gpu^.Mmio, Gen9DePllEnable, 0);
+    if not IntelSleepFor(Gpu^.Mmio, Gen9DePllEnable, Gen9DePllLock, 0, DePllWaitMilliseconds) then
+      Result := False;
+  end;
+  if (OldVco <> Vco) and (Vco <> 0) then
+  begin
+    IntelModify32(Gpu^.Mmio, Gen9DePllControl, Gen9DePllRatioMask,
+      (Vco + Gen9CdclkReference div 2) div Gen9CdclkReference);
+    IntelWrite32(Gpu^.Mmio, Gen9DePllEnable, Gen9DePllEnableBit);
+    if not IntelSleepFor(Gpu^.Mmio, Gen9DePllEnable, Gen9DePllLock, Gen9DePllLock, DePllWaitMilliseconds) then
+      Result := False;
+  end;
+end;
+
+function SetGen9Cdclk(Gpu: PIntelGpu; Cdclk: LongWord; Pipe: LongInt): PChar;
+var
+  GeminiLake: Boolean;
+  Current: TGen9CdclkConfiguration;
+  Vco: LongWord;
+  Data: LongWord;
+  Unused: LongWord;
+begin
+  GeminiLake := Gpu^.Facts.Platform = IntelPlatformGeminiLake;
+  ReadGen9Cdclk(Gpu, Current);
+  Vco := Gen9CdclkVco(GeminiLake, Cdclk);
+  if (Vco = 0) and (Cdclk <> Gen9CdclkReference) then
+    Exit('not a CDCLK of the platform');
+  if Current.Vco <> Vco then
+    Pipe := -1;
+  Data := PcodePrepareForChange;
+  Unused := 0;
+  if not WriteIntelPcode(Gpu, PcodeDisplayFrequencyRequest, Data, Unused, PcodeTimeoutMilliseconds) then
+    Exit('pcode did not accept the CDCLK change');
+  if not UpdateDePll(Gpu, Current.Vco, Vco) then
+    Exit('the DE PLL did not lock (or unlock)');
+  IntelWrite32(Gpu^.Mmio, Gen9CdclkControl, Gen9CdclkControlValue(Cdclk, Vco, Pipe));
+  if Pipe >= 0 then
+    WaitForVblank(Gpu, Pipe);
+  Data := Gen9CdclkVoltageLevel(Cdclk);
+  Unused := 0;
+  if not WriteIntelPcode(Gpu, PcodeDisplayFrequencyRequest, Data, Unused, PcodeTimeoutMilliseconds) then
+    Exit('pcode did not take the new CDCLK''s voltage level');
+  ReadGen9Cdclk(Gpu, Current);
+  if Current.Cdclk <> Cdclk then
+    Exit('CDCLK did not read back as set');
+  Result := nil;
+end;
+
 function RaiseGen9Cdclk(Gpu: PIntelGpu; Minimum: LongWord; Pipe: LongInt): PChar;
 var
   GeminiLake: Boolean;
   Current: TGen9CdclkConfiguration;
   Wanted: LongWord;
-  Data: LongWord;
-  Unused: LongWord;
 begin
   GeminiLake := Gpu^.Facts.Platform = IntelPlatformGeminiLake;
   ReadGen9Cdclk(Gpu, Current);
@@ -123,21 +184,7 @@ begin
     Exit('no CDCLK of the platform is that high');
   if (Current.Vco = 0) or (Gen9CdclkVco(GeminiLake, Wanted) <> Current.Vco) then
     Exit('the CDCLK it needs runs on another VCO (every pipe would have to be off)');
-  Data := PcodePrepareForChange;
-  Unused := 0;
-  if not WriteIntelPcode(Gpu, PcodeDisplayFrequencyRequest, Data, Unused, PcodeTimeoutMilliseconds) then
-    Exit('pcode did not accept the CDCLK change');
-  IntelWrite32(Gpu^.Mmio, Gen9CdclkControl, Gen9CdclkControlValue(Wanted, Current.Vco, Pipe));
-  if Pipe >= 0 then
-    WaitForVblank(Gpu, Pipe);
-  Data := Gen9CdclkVoltageLevel(Wanted);
-  Unused := 0;
-  if not WriteIntelPcode(Gpu, PcodeDisplayFrequencyRequest, Data, Unused, PcodeTimeoutMilliseconds) then
-    Exit('pcode did not take the new CDCLK''s voltage level');
-  ReadGen9Cdclk(Gpu, Current);
-  if Current.Cdclk <> Wanted then
-    Exit('CDCLK did not read back as set');
-  Result := nil;
+  Result := SetGen9Cdclk(Gpu, Wanted, Pipe);
 end;
 
 end.

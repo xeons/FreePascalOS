@@ -124,6 +124,10 @@ uses
   Drivers.IntelPipeUnscale,
   Drivers.IntelGen8Interrupts,
   Drivers.IntelBroxtonPhy,
+  Drivers.IntelPanelPower,
+  Drivers.IntelGen9Backlight,
+  Drivers.IntelGen9Modeset,
+  Drivers.IntelGen9Outputs,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -199,14 +203,12 @@ begin
   Gpu^.RpsAllowed := OptionIsOn('intel.rps', True);
   Gpu^.ForcewakeHeldForGood := OptionIs('intel.forcewake', 'hold');
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
-  { The mode changes of Drivers.IntelModeset program display 12/13's
-    combo PHYs and PLLs; Gen9 LP's DPIO PHYs and port PLLs are
-    Drivers.IntelGen9Modeset's (docs/architecture/intel-graphics-gen9.md). }
-  if Gpu^.ModesetAllowed and Gpu^.Facts.IsGen9LowPower then
-  begin
-    Log('intel.modeset=on is for display 12 and 13; Gen9 LP keeps the firmware''s modes');
-    Gpu^.ModesetAllowed := False;
-  end;
+  Gpu^.BacklightAllowed := OptionIsOn('intel.backlight', True);
+  { intel.modeset=on: display 12/13's mode changes are
+    Drivers.IntelModeset's, Gen9 LP's (DPIO PHYs, port PLLs, any pipe)
+    Drivers.IntelGen9Modeset's (docs/architecture/intel-graphics-gen9.md).
+    intel.modeset=off (the default) keeps the firmware's modes;
+    intel.display=off leaves the display to the firmware altogether. }
 end;
 
 { The Intel display controller the driver knows, and its index. }
@@ -341,6 +343,33 @@ begin
   end;
 end;
 
+function HasEdpChild(Gpu: PIntelGpu): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  for Index := 0 to Gpu^.Vbt.ChildCount - 1 do
+    if Gpu^.Vbt.Children[Index].IsEdp and (Gpu^.Vbt.Children[Index].Port = 0) then
+      Exit(True);
+end;
+
+{ Gen9 LP's eDP panel: its power sequencer's delays (intel_pps_init) and
+  its PWM backlight (intel_backlight_setup), whatever drives the
+  modes. }
+procedure StartGen9Panel(Gpu: PIntelGpu);
+begin
+  InitializeMutex(Gpu^.Gen9.Lock);
+  Gpu^.Gen9.Panel.Sequencer := -1;
+  Gpu^.Gen9.Backlight.Pipe := -1;
+  if not HasEdpChild(Gpu) then
+    Exit;
+  InitIntelPanelPower(Gpu);
+  if Gpu^.BacklightAllowed then
+    SetupIntelGen9Backlight(Gpu)
+  else
+    Log('intel.backlight=off: the firmware''s (ACPI) backlight control stays');
+end;
+
 { Up to the readout; False (logged) if the GPU is not as expected. }
 function BringUp(Gpu: PIntelGpu): Boolean;
 var
@@ -367,7 +396,10 @@ begin
   if Gpu^.DmcAllowed then
     LoadIntelDmc(Gpu);
   if Gpu^.Facts.IsGen9LowPower then
+  begin
     EnableGen9HotplugDetection(Gpu);
+    StartGen9Panel(Gpu);
+  end;
   if ReadFirmwareDisplay(Gpu) = 0 then
   begin
     Log('the firmware lit no pipe: the display is left to it');
@@ -380,6 +412,8 @@ begin
       LogBroxtonPort(Gpu, Gpu^.Pipes[Pipe].Readout.Port);
     PrepareIntelPipeUnscale(Gpu, Pipe);
   end;
+  if Gpu^.Facts.IsGen9LowPower then
+    StartGen9Modeset(Gpu);
   KeepFirmwareFramebuffer(Gpu);
   Result := True;
 end;
@@ -451,11 +485,16 @@ begin
   { The display codec's audio ports (its composite,
     Drivers.HdAudio.HdmiCodec): monitors' ELDs, the AUD_* sequence. }
   StartIntelDisplayAudio(Gpu);
+  if Gpu^.Facts.IsGen9LowPower then
+    RegisterIntelGen9Backlight(Gpu);
   { The first commit moves the plane: the log on the disk first. }
   FlushBootLogFile(BootLogFlushMilliseconds);
   Result := StartDisplayEmulation(@Gpu^.Graphics) > 0;
   DumpIntelDisplayRegisters(Gpu, 'after the first commit');
-  ProbeIntelOutputs(Gpu);
+  if Gpu^.Gen9.Enabled then
+    StartGen9Hotplug(Gpu)
+  else
+    ProbeIntelOutputs(Gpu);
   if Gpu^.GtIdentified and Gpu^.EnginesAllowed then
     StartIntelGt(Gpu)
   else if Gpu^.GtIdentified then
