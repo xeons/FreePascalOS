@@ -47,7 +47,8 @@ uses
   Gen9PipeTests,
   Gen9GtTests,
   CacheTests,
-  HdmiTests;
+  HdmiTests,
+  HotplugTests;
 
 begin
   RunPlatformTests;
@@ -72,6 +73,7 @@ begin
     RunHdmiTests(ExtractFilePath(ParamStr(2)))
   else
     RunHdmiTests('');
+  RunHotplugTests;
   if Failures > 0 then
   begin
     WriteLn('INTEL GPU TEST: ', Failures, ' of ', Checks, ' checks failed');

@@ -74,21 +74,15 @@ function Gen9ModeProblem(Gpu: PIntelGpu; Index: LongInt; const Mode: TDrmModeMod
 function Gen9OutputModes(Gpu: PIntelGpu; Index: LongInt; out Modes: array of TDrmModeModeinfo): LongInt;
 { The connector's state from output Index (the device's Lock held). }
 procedure PublishGen9Output(Gpu: PIntelGpu; Index: LongInt);
-{ The hotplug thread, after the device is registered. }
-procedure StartGen9Hotplug(Gpu: PIntelGpu);
 
 implementation
 
 uses
   Runtime.Memory,
   Kernel.Mutex,
-  Kernel.Scheduler,
-  Kernel.Threads,
-  Processes.Thread,
   Debug.Output,
   Graphics.Types,
   Graphics.KmsObjects,
-  Graphics.DisplayEmulation,
   Drivers.Edid,
   Drivers.EdidCta,
   Drivers.DisplayModes,
@@ -102,12 +96,10 @@ uses
   Drivers.IntelGen9State,
   Drivers.IntelGen9Clocks,
   Drivers.IntelGen9DdiValues,
-  Drivers.IntelGen9Dpll;
+  Drivers.IntelGen9Dpll,
+  Drivers.IntelHotplugPulses;
 
 const
-  Gen8DisplayPortIsr = $44440;
-  Gen9HotplugDdiAShift = 3;
-  HotplugPollMilliseconds = 250;
   { DP_EDP_DPCD_REV and DP_EDP_14. }
   EdpDpcdRevision = $700;
   EdpRevision14 = 3;
@@ -115,6 +107,10 @@ const
   MaximumGen9Height = 4096;
   PortNames: array[0..2] of PChar = ('A', 'B', 'C');
   KindNames: array[TGen9OutputKind] of PChar = ('none', 'eDP', 'DP', 'HDMI');
+  { DP_DOWNSTREAMPORT_PRESENT's DP_DWN_STRM_PORT_PRESENT, DP_DPCD_REV_11. }
+  DpcdDownstreamPortPresent = 5;
+  DownstreamPortPresent = 1;
+  DpcdRevision11 = $11;
 
 procedure InitGen9Outputs(Gpu: PIntelGpu);
 var
@@ -237,6 +233,7 @@ function DetectGen9Output(Gpu: PIntelGpu; Index: LongInt): Boolean;
 var
   Output: ^TIntelGen9Output;
   VddTurnedOn: Boolean;
+  SinkCount: Byte;
 begin
   Output := @Gpu^.Gen9.Outputs[Index];
   Output^.HasDpcd := False;
@@ -260,6 +257,15 @@ begin
   if Output^.HasDpcd and (Output^.Kind = Gen9OutputEdp) and
      not ReadIntelDpcd(Gpu, Output^.AuxIndex, EdpDpcdRevision, @Output^.EdpRevision, 1) then
     Output^.EdpRevision := 0;
+  { intel_dp_get_dpcd: the sink count, when drm_dp_read_sink_count_cap
+    says the sink has one (not eDP, DPCD 1.1+, a downstream port). }
+  Output^.SinkCount := -1;
+  if Output^.HasDpcd and (Output^.Kind = Gen9OutputDisplayPort) and (Output^.Dpcd[0] >= DpcdRevision11) and
+     ((Output^.Dpcd[DpcdDownstreamPortPresent] and DownstreamPortPresent) <> 0) then
+    if ReadIntelDpcd(Gpu, Output^.AuxIndex, DpcdSinkCount, @SinkCount, 1) then
+      Output^.SinkCount := DpSinkCountOf(SinkCount)
+    else
+      Output^.HasDpcd := False;
   if Output^.HasDpcd then
     Output^.HasEdid := ReadIntelEdidOverAux(Gpu, Output^.AuxIndex, 0, @Output^.Edid[0]) and ValidEdid(Output^.Edid);
   ReadExtensions(Gpu, Output);
@@ -509,103 +515,6 @@ begin
   end
   else
     SetKmsConnectorModes(@Gpu^.Graphics, Output^.Connector, Status, Modes[0..Count - 1], Width, Height, Edid, LongWord(Output^.EdidBlocks) * EdidBlockBytes);
-end;
-
-function LiveBit(Gpu: PIntelGpu; Port: LongInt): Boolean;
-begin
-  Result := (IntelRead32(Gpu^.Mmio, Gen8DisplayPortIsr) and (LongWord(1) shl (Gen9HotplugDdiAShift + Port))) <> 0;
-end;
-
-procedure LogChange(Gpu: PIntelGpu; Index: LongInt);
-var
-  Output: ^TIntelGen9Output;
-begin
-  Output := @Gpu^.Gen9.Outputs[Index];
-  DebugBeginMessage;
-  DebugWriteTag('intel');
-  DebugWrite('hotplug: ');
-  DebugWrite(KindNames[Output^.Kind]);
-  DebugWrite(' on port ');
-  DebugWrite(PortNames[Output^.Port]);
-  if Output^.Connected then
-  begin
-    DebugWrite(' connected');
-    if Output^.HasDpcd then
-    begin
-      DebugWrite(', DPCD ');
-      DebugWriteDecimal(Output^.Dpcd[0] shr 4);
-      DebugWrite('.');
-      DebugWriteDecimal(Output^.Dpcd[0] and $F);
-      DebugWrite(' max ');
-      DebugWriteDecimal(LongWord(Output^.Dpcd[1]) * 27000);
-      DebugWrite(' kHz x');
-      DebugWriteDecimal(Output^.Dpcd[2] and $1F);
-    end;
-    if Output^.HasEdid then
-      DebugWriteLine(', EDID read')
-    else
-      DebugWriteLine(', no EDID');
-  end
-  else
-    DebugWriteLine(' disconnected');
-  DebugEndMessage;
-end;
-
-procedure HandleChange(Gpu: PIntelGpu; Index: LongInt);
-var
-  Was: Boolean;
-  Connector: LongInt;
-begin
-  Was := Gpu^.Gen9.Outputs[Index].Connected;
-  AcquireMutex(Gpu^.Gen9.Lock);
-  DetectGen9Output(Gpu, Index);
-  ReleaseMutex(Gpu^.Gen9.Lock);
-  if Was = Gpu^.Gen9.Outputs[Index].Connected then
-    Exit;
-  LogChange(Gpu, Index);
-  Connector := Gpu^.Gen9.Outputs[Index].Connector;
-  AcquireMutex(Gpu^.Graphics.Lock);
-  PublishGen9Output(Gpu, Index);
-  ReleaseMutex(Gpu^.Graphics.Lock);
-  { The emulation lights a new monitor and darkens a gone one (its own
-    commits, which take the device's Lock). }
-  ChangeEmulatedConnector(@Gpu^.Graphics, Connector);
-end;
-
-procedure RunHotplug(Context: Pointer);
-var
-  Gpu: PIntelGpu;
-  Index: LongInt;
-  Live: LongWord;
-  Changed: LongWord;
-begin
-  Gpu := PIntelGpu(Context);
-  repeat
-    SleepMilliseconds(HotplugPollMilliseconds);
-    Live := 0;
-    for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
-      if (Gpu^.Gen9.Outputs[Index].Kind <> Gen9OutputEdp) and LiveBit(Gpu, Gpu^.Gen9.Outputs[Index].Port) then
-        Live := Live or (LongWord(1) shl Index);
-    Changed := Live xor Gpu^.Gen9.HotplugLive;
-    Gpu^.Gen9.HotplugLive := Live;
-    for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
-      if (Changed and (LongWord(1) shl Index)) <> 0 then
-        HandleChange(Gpu, Index);
-  until False;
-end;
-
-procedure StartGen9Hotplug(Gpu: PIntelGpu);
-var
-  Index: LongInt;
-begin
-  if Gpu^.Gen9.HotplugThreadStarted then
-    Exit;
-  Gpu^.Gen9.HotplugLive := 0;
-  for Index := 0 to Gpu^.Gen9.OutputCount - 1 do
-    if (Gpu^.Gen9.Outputs[Index].Kind <> Gen9OutputEdp) and Gpu^.Gen9.Outputs[Index].Connected then
-      Gpu^.Gen9.HotplugLive := Gpu^.Gen9.HotplugLive or (LongWord(1) shl Index);
-  Gpu^.Gen9.HotplugThreadStarted := CreateSystemThread(@RunHotplug, Gpu, DefaultThreadPriority, 'IntelHotplug',
-    False) <> nil;
 end;
 
 end.

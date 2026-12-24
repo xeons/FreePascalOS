@@ -32,6 +32,7 @@ interface
 uses
   Abi.Graphics,
   Kernel.Mutex,
+  Kernel.Events,
   Drivers.IntelPanelPowerTimings,
   Drivers.IntelGen9Watermarks,
   Drivers.IntelGen9Ddb,
@@ -103,6 +104,9 @@ type
     Sink: TCtaSinkInfo;
     HasDpcd: Boolean;
     Dpcd: array[0..Gen9DpcdBytes - 1] of Byte;
+    { DP: DP_GET_SINK_COUNT of DP_SINK_COUNT at the last detection, when
+      the sink has one (drm_dp_read_sink_count_cap); -1 otherwise. }
+    SinkCount: LongInt;
     { eDP: DP_EDP_DPCD_REV (700h; 0 unread, 3 eDP 1.4). }
     EdpRevision: Byte;
     { The pipe it is lit on (-1: dark) and the link it runs. }
@@ -145,6 +149,20 @@ type
     LatenciesRead: Boolean;
     { GEN8_DE_PORT_ISR's live hotplug bits the hotplug thread last saw. }
     HotplugLive: LongWord;
+    { Set by the interrupt (bit = port): the pins that pulsed, and of
+      those the long pulses (bxt_port_hotplug_long_detect). }
+    PendingHotplugPins: PtrUInt;
+    PendingHotplugLong: PtrUInt;
+    { Signalled by the interrupt's deferred call when pins pulsed. }
+    HotplugWakeup: TEvent;
+    { The hotplug interrupts are on (else the lines are polled). }
+    HotplugInterrupts: Boolean;
+    { intel_hpd_irq_storm_detect per port: the count in the period that
+      began at StormStart, and while a storm's pin is polled instead,
+      the time its interrupt comes back (ClockNanoseconds; 0: enabled). }
+    StormCount: array[0..Gen9Ports - 1] of LongWord;
+    StormStart: array[0..Gen9Ports - 1] of QWord;
+    StormUntil: array[0..Gen9Ports - 1] of QWord;
     { The CDCLK display audio forced (glk_force_audio_cdclk; 0: none). }
     AudioCdclkMinimum: LongWord;
     HotplugThreadStarted: Boolean;

@@ -112,6 +112,18 @@ procedure SetGen8PmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
   inverted where the VBT says so; GEN8_DE_PORT_ISR's hotplug bits then
   show what is connected. Broxton and Gemini Lake only. }
 procedure EnableGen9HotplugDetection(Gpu: PIntelGpu);
+{ gen8_de_irq_handler's GEN8_DE_PORT_IIR part on Broxton and Gemini
+  Lake, with bxt_hpd_irq_handler: the identity acknowledged, the
+  hotplug pins that pulsed (BXT_DE_PORT_HOTPLUG_MASK) and PCH_PORT_HOTPLUG's
+  long-pulse status (written back to clear it) noted in Gpu^.Gen9's
+  pending masks. Device level: registers and atomics only; True when a
+  pin pulsed. }
+function TakeGen9PortInterrupts(Gpu: PIntelGpu): Boolean;
+{ bdw_update_port_irq for the hotplug bits: the pins in Pins (bit =
+  port A-C) unmasked in GEN8_DE_PORT_IMR, the others masked; the
+  hotplug bits enabled in GEN8_DE_PORT_IER (gen8_de_irq_postinstall's
+  de_port_enables) after the identity is cleared. }
+procedure SetGen9HotplugInterrupts(Gpu: PIntelGpu; Pins: LongWord);
 
 implementation
 
@@ -143,6 +155,15 @@ const
   HotplugPorts = 3;
   HotplugEnable: array[0..HotplugPorts - 1] of LongWord = (1 shl 28, 1 shl 4, 1 shl 12);
   HotplugInvert: array[0..HotplugPorts - 1] of LongWord = (1 shl 27, 1 shl 3, 1 shl 11);
+  { PORTA/B/C_HOTPLUG_LONG_DETECT (the 2 of each status field). }
+  HotplugLongDetect: array[0..HotplugPorts - 1] of LongWord = (2 shl 24, 2 shl 0, 2 shl 8);
+  { GEN8_DE_PORT_IMR/IIR/IER and GEN8_DE_PORT_HOTPLUG(HPD_PORT_A) =
+    bit 3 + port (BXT_DE_PORT_HOTPLUG_MASK: bits 3-5). }
+  Gen8DisplayPortImr = $44444;
+  Gen8DisplayPortIir = $44448;
+  Gen8DisplayPortIer = $4444C;
+  Gen8DisplayPortHotplugShift = 3;
+  BroxtonDisplayPortHotplugMask = LongWord(7) shl Gen8DisplayPortHotplugShift;
 
 function BankRegister(Base: LongWord; Bank: LongInt): LongWord;
 begin
@@ -282,6 +303,55 @@ begin
   end;
   IntelWrite32(Gpu^.Mmio, PortHotplugControl,
     (IntelRead32(Gpu^.Mmio, PortHotplugControl) and not Mask) or Enables);
+end;
+
+function TakeGen9PortInterrupts(Gpu: PIntelGpu): Boolean;
+var
+  Identity: LongWord;
+  Trigger: LongWord;
+  Status: LongWord;
+  Long: LongWord;
+  Port: LongInt;
+begin
+  Result := False;
+  Identity := IntelRead32(Gpu^.Mmio, Gen8DisplayPortIir);
+  if Identity = 0 then
+    Exit;
+  IntelWrite32(Gpu^.Mmio, Gen8DisplayPortIir, Identity);
+  Trigger := (Identity and BroxtonDisplayPortHotplugMask) shr Gen8DisplayPortHotplugShift;
+  if Trigger = 0 then
+    Exit;
+  { intel_de_rmw(PCH_PORT_HOTPLUG, 0, 0): the status bits are sticky
+    until written back. }
+  Status := IntelRead32(Gpu^.Mmio, PortHotplugControl);
+  IntelWrite32(Gpu^.Mmio, PortHotplugControl, Status);
+  Long := 0;
+  for Port := 0 to HotplugPorts - 1 do
+    if ((Trigger and (LongWord(1) shl Port)) <> 0) and ((Status and HotplugLongDetect[Port]) <> 0) then
+      Long := Long or (LongWord(1) shl Port);
+  AtomicOr(Gpu^.Gen9.PendingHotplugLong, Long);
+  AtomicOr(Gpu^.Gen9.PendingHotplugPins, Trigger);
+  Result := True;
+end;
+
+procedure SetGen9HotplugInterrupts(Gpu: PIntelGpu; Pins: LongWord);
+var
+  Unmasked: LongWord;
+begin
+  Unmasked := (Pins shl Gen8DisplayPortHotplugShift) and BroxtonDisplayPortHotplugMask;
+  if (IntelRead32(Gpu^.Mmio, Gen8DisplayPortIer) and BroxtonDisplayPortHotplugMask) <> BroxtonDisplayPortHotplugMask then
+  begin
+    IntelWrite32(Gpu^.Mmio, Gen8DisplayPortImr,
+      IntelRead32(Gpu^.Mmio, Gen8DisplayPortImr) or BroxtonDisplayPortHotplugMask);
+    { Twice, as gen3_irq_reset: a second event can queue behind one. }
+    IntelWrite32(Gpu^.Mmio, Gen8DisplayPortIir, BroxtonDisplayPortHotplugMask);
+    IntelWrite32(Gpu^.Mmio, Gen8DisplayPortIir, BroxtonDisplayPortHotplugMask);
+    IntelWrite32(Gpu^.Mmio, Gen8DisplayPortIer,
+      IntelRead32(Gpu^.Mmio, Gen8DisplayPortIer) or BroxtonDisplayPortHotplugMask);
+  end;
+  IntelWrite32(Gpu^.Mmio, Gen8DisplayPortImr,
+    (IntelRead32(Gpu^.Mmio, Gen8DisplayPortImr) and not BroxtonDisplayPortHotplugMask) or
+    (BroxtonDisplayPortHotplugMask and not Unmasked));
 end;
 
 end.

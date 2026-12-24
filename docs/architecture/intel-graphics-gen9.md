@@ -58,9 +58,11 @@ notice, as the Gen12 units do.
   HSW_PCODE_DE_WRITE_FREQ_REQ (17h) after a 80000000h prepare.
 - Audio needs CDCLK at least 2 x 96 MHz, and 316.8 (GLK) / 432 (BXT)
   MHz for DP at HBR2 on four lanes (WA #1145 / #1144).
-- Hotplug: GEN8_DE_PORT_ISR bits 3 + port; PCH_PORT_HOTPLUG (C4030h)
-  enables each port and inverts it where the VBT child says
-  `hpd_invert` (`bxt_hpd_detection_setup`).
+- Hotplug: GEN8_DE_PORT_ISR/IMR/IIR/IER (44440h-4444Ch) bits 3 + port
+  (master bit 20); PCH_PORT_HOTPLUG (C4030h) enables each port and
+  inverts it where the VBT child says `hpd_invert`
+  (`bxt_hpd_detection_setup`); its status fields (A bits 24-25, B 0-1,
+  C 8-9; 2 = long pulse) are sticky until written back.
 - DMC: `i915/glk_dmc_ver1_04.bin` (at most 4000h bytes),
   `i915/bxt_dmc_ver1_07.bin` (3000h); before display 12 the event
   handlers are not disabled; DC_STATE_DEBUG's two mask bits set after
@@ -88,7 +90,8 @@ notice, as the Gen12 units do.
 | `Drivers.IntelGen9Ddb` | DDB split and plane allocation, WM_LINETIME (pure, host-tested) | `skl_watermark.c` |
 | `Drivers.IntelGen9DdiValues` | DDI register values, step order, DP link choice (pure, host-tested) | `intel_ddi.c`, `intel_display.c`, `intel_dp.c` |
 | `Drivers.IntelGen9Ddi` | lighting and darkening a port and its pipe, link training's source side | `intel_ddi.c`, `intel_display.c` |
-| `Drivers.IntelGen9Outputs` | outputs from the VBT, detection, modes, the hotplug thread | `intel_dp.c`, `intel_hdmi.c`, `intel_hotplug.c` |
+| `Drivers.IntelGen9Outputs` | outputs from the VBT, detection, modes | `intel_dp.c`, `intel_hdmi.c` |
+| `Drivers.IntelGen9Hotplug`, `Drivers.IntelHotplugPulses` | the hotplug thread: pulses, DP short pulses, storms, the poll without an interrupt (pulses pure, host-tested) | `intel_hotplug.c`, `intel_hotplug_irq.c`, `intel_dp.c` |
 | `Drivers.IntelGen9PipeBuffers` | the DDB shares and watermarks written, shrinking pipes first | `skl_watermark.c`, `skl_universal_plane.c` |
 | `Drivers.IntelGen9Modeset` | the KMS commit on a pipe: CDCLK, link, enable/disable | `intel_display.c`, `intel_cdclk.c` |
 | `Drivers.IntelGen9State` | the Gen9 display state the units share | |
@@ -298,9 +301,33 @@ the transcoder's DDI function gets bits 0 and 4. Darkening resets both.
 A sink that does not answer is still lit (Linux only logs it); the lit
 line says so.
 
-A thread polls GEN8_DE_PORT_ISR's live hotplug bits (3 + port, inverted
-in hardware as the VBT says) every 250 ms. A change on a DP or HDMI port
-detects it again (the Gen9 lock held), publishes the connector's status,
+`Drivers.IntelGen9Hotplug`'s thread waits for the hotplug interrupt
+(`bxt_hpd_irq_setup`: GEN8_DE_PORT_IER's hotplug bits on, IMR unmasked
+for the DP and HDMI ports; the eDP pin stays masked). The handler
+(`TakeGen9PortInterrupts`, `bxt_hpd_irq_handler`) acknowledges
+GEN8_DE_PORT_IIR, writes PCH_PORT_HOTPLUG back to clear its status and
+ORs the pulsed pins and the long ones into atomics; the deferred call
+signals the thread. Per pin (`intel_hpd_irq_handler`,
+`intel_dp_hpd_pulse`):
+
+- A short pulse on DP is `intel_dp_short_pulse` (SST): DP_SINK_COUNT and
+  DP_DEVICE_SERVICE_IRQ_VECTOR read (and LINK_SERVICE_IRQ_VECTOR_ESI0 at
+  DPCD 1.2+), masked to the SST bits and written back when set; a changed
+  sink count (kept at detection when `drm_dp_read_sink_count_cap`) or
+  RX_CAP_CHANGED is a full detection, and the lit link's lane status
+  (202h-207h) is checked (`intel_dp_link_ok`).
+- A long pulse, an HDMI pulse or a short pulse that needs it is a full
+  detection; one that changes nothing is retried once a second later
+  (`intel_ddi_hotplug`'s INTEL_HOTPLUG_RETRY, HPD_RETRY_DELAY).
+- Storms (`intel_hpd_irq_storm_detect`): long pulses count 10 within a
+  1000 ms period (short ones do not: DP MST turns short storms off);
+  past 50 the pin's interrupt is masked and it is polled for two minutes
+  (`HPD_STORM_REENABLE_DELAY`).
+
+Without the MSI vector, and for a pin in a storm, the thread polls
+GEN8_DE_PORT_ISR's live bits every 250 ms; its first pass compares
+them with boot's detection. A detection runs with the Gen9 lock held,
+publishes the connector's status,
 modes and EDID under the device's Lock, and calls the display
 emulation's `ChangeEmulatedConnector`: a new monitor gets a display
 device of its own (its preferred mode), one that was unplugged has its
@@ -467,6 +494,10 @@ With `intel.modeset=on` also:
     [intel] pipe B lit: 1280x1024 at 108000 kHz on port B (DVI, 24 bpp), CDCLK 158400 kHz, DDB 424-1020
     [intel] hotplug: HDMI on port B disconnected
     [intel] pipe B darkened
+    [intel] DP short pulse on port C: ESI 01 00 02
+    [intel] DP short pulse on port C: ESI 01 00 02, the link lost its training (not retrained here)
+    [intel] hotplug storm on port B: its interrupt off, polled for 2 minutes
+    [intel] hotplug storm on port B over: its interrupt back on
 
 (the period and CDCLK are what the firmware left; the HDMI port's GMBUS
 pin and level shift are the VBT's.) A failed light-up says
@@ -537,7 +568,9 @@ VICs), CTA block parsing, extension reading with retries and the
 filter, the AVI/SPD/vendor frames byte for byte with their checksums,
 the DIP hole, the HDMI plan (HDMI or DVI, range, audio, GCP, scrambling
 and the 1/40 ratio), the TMDS limits and PLL holes, and the Asus
-E210MA's panel EDID (no extensions). QEMU cannot emulate an Intel GPU;
+E210MA's panel EDID (no extensions). `HotplugTests`: storm counting
+(long pulses only, the period, the threshold) and the short pulse's
+masks, sink count and RX_CAP_CHANGED. QEMU cannot emulate an Intel GPU;
 the QEMU graphics tests only show nothing else broke.
 
 ### Differences from Linux kept on purpose
@@ -571,8 +604,16 @@ the QEMU graphics tests only show nothing else broke.
   the other two universal planes stay as reset (off).
 - VDD for an eDP read is turned off at once (Linux delays it); the VBT's
   `pwm_delays` are parsed and not used, as in Linux.
-- Hotplug is polled every 250 ms from the live ISR bits (Linux takes the
-  interrupt); an output lit on one pipe cannot move to another in one
+- Hotplug: a DP link that lost its training is logged, not retrained
+  (Linux's `intel_dp_retrain_link` re-sets the pipe); automated test
+  requests, CP_IRQ (HDCP), CEC, PSR, HDMI link status and DP tunnelling
+  in the short pulse are not served, nor MST; a long pulse on DP does
+  not re-read the DPRX caps by itself (detection does); a pin in a storm
+  is polled every 250 ms (Linux's connector poll every 10 s); the eDP
+  pin is masked (Linux takes its short pulses for PSR and the link);
+  HDMI's `intel_hdmi_reset_link` after a pulse is not done; storms are
+  counted in the thread, so pulses between two wakes count once. An
+  output lit on one pipe cannot move to another in one
   commit; display audio ports are the ones the firmware lit.
 - Suspend/resume is not done on Gen9 LP (driver suspend is off there).
 - The DSI transcoders (MIPI A/C) are not read: neither laptop has DSI.
@@ -604,5 +645,5 @@ golden render state, the self tests, GETPARAM). Still to do, in order:
 2. The GT on the laptops: boot, check the log lines above, then run
    Mesa iris and ANV (glxgears/vkcube-class tests) and fix what the
    hardware says.
-3. Interrupt-driven hotplug, Gen9 display suspend/resume, HDMI deep
-   colour.
+3. Gen9 display suspend/resume, HDMI deep colour, DP link retraining
+   on a short pulse.

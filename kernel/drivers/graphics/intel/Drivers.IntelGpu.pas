@@ -130,6 +130,7 @@ uses
   Drivers.IntelGen9Backlight,
   Drivers.IntelGen9Modeset,
   Drivers.IntelGen9Outputs,
+  Drivers.IntelGen9Hotplug,
   Boot.Information,
   Io.DeviceMatching,
   Io.DeviceNodes,
