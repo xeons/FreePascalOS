@@ -851,6 +851,71 @@ Most of these units exist today. The work is drawing the line, moving
 what drivers reach for across it, and keeping it there. A build check
 rejects a module that uses a unit outside the KPI.
 
+### The line as drawn (phase 4)
+
+The grouping is a list file, `kernel/programming-interface.list`, not
+unit naming: renaming two hundred units would have changed every user
+of them for no gain, and a list can say what Linux's `EXPORT_SYMBOL`
+says, that only part of a unit is exported. Its sections:
+
+- `[subject NAME]`: KPI units, grouped as above (runtime, definitions
+  shared with programs, memory, synchronization, threads and timers,
+  processors, interrupts, the device manager, the DMA and firmware
+  services, the buses, ACPI, the device tree, system identity, the
+  classes, options and the log, user-mode drivers). A unit listed
+  bare is in the KPI whole; `Unit.Name: A B` exports only the routines
+  and variables named, its types and constants being free as a C
+  header's are (`Unit.Name:` with nothing after it: types and
+  constants only). The core's units are listed that way (the
+  scheduler's sleeps, the heap's four routines, the spin lock and
+  event calls, `Kernel.Arch.Cpu`'s pause, interrupt flag, CPUID and MSR
+  routines, one routine of the thread manager), the frameworks and
+  buses whole.
+- `[library NAME]`: driver units that other driver groups may use, the
+  library modules of "FPC specifics": `usb-core` (the USB bus, its
+  descriptors and interfaces, the xHCI transfers Bluetooth and the
+  card reader use), `hid-core` (the report parser and pointer
+  decoding), `gamepad-core`, `mmc-core` (MMC/SD and Memory Stick),
+  `ethernet-core` (rings, frame buffers, the card's registration and
+  link), `virtio-pci`, `i8042`, `videocore-firmware`, `bcm2712-dma`.
+  Linux's symbol namespaces play this part there.
+
+Every kernel unit the list does not name is internal. A **driver
+unit** is a unit under `kernel/drivers/`; its **group** is its
+directory there (`network/wireless`, `graphics/intel`), standing for
+the module it becomes until phase 5's manifests say exactly. A driver
+unit may use its own group's units, library units, KPI units (and
+only the listed symbols of a partial one) and the runtime.
+
+So that the directory means what it says, the frameworks moved out of
+`kernel/drivers/`: the graphics and display framework to
+`kernel/graphics`, the kernel's own devices (console, memory,
+pseudo-terminals, the user log, the disk class, the serial console's
+input, the boot RAM disk) to `kernel/devices`, keyboard layouts and
+translation to `kernel/input`, the IOMMU's domains and page tables to
+`kernel/iommu`. Their unit names stay (`Drivers.Displays`): the
+directory, not the prefix, decides.
+
+**The check**, `make kpi-check` (`scripts/check-kpi.py`, part of
+`make test`), has two passes, as modpost reads what a module leaves
+undefined:
+
+1. the sources: every unit a driver unit's uses clauses name (both
+   branches of a conditional), and in a partial unit every routine or
+   variable of its interface the driver's text names, unless the
+   driver declares that name itself;
+2. the objects of the last kernel build (`build/ARCH/kernel`): every
+   undefined symbol of a driver's object (`UNIT_$$_ROUTINE`,
+   `U_$UNIT_$$_VARIABLE`, type information) names a unit and routine,
+   held to the same rules. This catches what the source pass's name
+   matching cannot, such as an inline KPI routine that calls an
+   internal one. Objects older than their source are skipped and
+   counted.
+
+It also fails a list entry that names no unit, a library unit outside
+`kernel/drivers/`, a KPI unit inside it, or a listed symbol the unit
+does not declare. There is no exemption list.
+
 ### Interface stability
 
 **First version: modules match one kernel build.** The kernel's
@@ -1178,6 +1243,7 @@ for a description of the present.
 | Hardware errors | hardware error records ([hardware-errors.md](hardware-errors.md)): x86 machine checks (banks, CMCI, AMD's threshold and deferred interrupts, the poll, the #MC handler), APEI (HEST's generic sources, BERT, ERST, EINJ), PCIe AER and DPC with driver error routines; one ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager. Recovery that needs a driver stopped and started waits for a restart routine (`SetPciRecoveryRestart`); IOMMU faults, storage and USB errors are not records yet; arm64's RAS registers and SDEI are not read | the rest of the sources as records; recovery through the node's ladder | 9a (done but for those), 3 and 9 |
 | Classes | block, network, wireless, sound, input, gamepads, cameras, graphics, backlight, keyboard backlight, ambient light, thermal zones, batteries exist, each with its own registration style | one registration shape taking the node; new classes from the survey | 1 onward, class by class |
 | What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; `/dev/devices` with the PCI nodes, their drivers, states, resources and links, the timeline and per-open events (libdevices reads it: the `devices` command and Device Manager) | the same for every bus, and Device Manager | M0 now; M2's kernel side with phase 1's PCI step |
+| The KPI line | `kernel/programming-interface.list` and `make kpi-check`: drivers use only the KPI and library units; the frameworks out of `kernel/drivers/`. The core still calls drivers by name (startup, reports, the relay, Bluetooth's HID host) | the core reaches drivers only through registration and the class interfaces | 4 (done but the core's calls into drivers), 5 |
 | Where drivers run | all in the kernel image; the Bluetooth and wireless *services* in user mode hold policy only | kernel modules and user-mode driver hosts | 5 and U0 onward |
 | Checking | heap checks (kernel option `heapchecks`), the static interrupt-handler check, self tests at boot | checking mode per driver and fault injection | alongside 2, 3 and 9 |
 

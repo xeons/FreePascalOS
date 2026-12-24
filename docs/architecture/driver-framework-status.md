@@ -20,12 +20,64 @@ the main note and its other parts (hot swap and recovery are in
 | 3, stop and start | done: the contract (`StopDevice`, `RemoveDevice`, `StopRefusal`, deadlines and the watchdog hook), device queues (sequential, parallel, manual; hold, drain, fail), class holds for disks, network adapters, audio, input devices and serial ports (filters moved to a disk's new device, a parked disk given back only to its medium), device actions (unbind, bind, rebind, restart, cycle) with their impact and the system volume only when forced, fencing (bus mastering, the IOMMU's blocking domain), the ledger check and reclaim after each removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, `devices unbind/bind/rebind/restart/cycle/check`. Converted: virtio-net, virtio-blk, e1000/e1000e, rtl8139, NVMe, AHCI, HD Audio, AC'97, the i8042 keyboard and mouse ports, battery, ac, button, thermal, processor, acpi-lps0, amd-pmc, serial8250/pl011 (ACPI and device tree), SDHCI (PCI, ACPI, sdhci-brcmstb), AMD and Intel GPIO (lines disconnected, per pin in the ledger, the consumer's link marked in use), DesignWare and LPSS I2C (their devices' nodes removed and made again), i2c-hid with the touchpad (parked, gestures reset), usb4-nhi (tunnels and routers taken down in order; the PCIe ports `_DSD usb4-host-interface` names stop first), RP1 GEM, GENET, simple-pm-bus, fixed-clock, pci-bridge and isa-bridge, PCI hot plug removal (drivers stopped first, the attention button), the Pi 5's watchdog (handed over), DMA (channels released), HDMI audio, RP1 (vectors given back, peripherals' nodes made again), PCIe host (functions removed), fan, PWM, clocks, resets and MIP nodes, and the USB group: xHCI (PCI, ACPI, dwc3) with detached nodes taken back on start, per-interface unbind, hub, usb-storage, hid, USB audio, video, bluetooth, gamepad, gamepad-vendor, qmk-backlight and relay-bound user-mode drivers (no USB network or CDC driver exists). Refused with their reasons: ec, rtc-cmos, hpet, pci-link, the console's UART, usb4-nhi with a tunnel up and no port named, and the boot-set suppliers (the mailbox, the HAL's platform nodes, pci-host-generic, the firmware's interface and clocks). cros-ec-lpc stops since 3a. Device Manager: disable, enable, restart and rebind with their impact (M3). Wireless: the 802.11 layer's adapter unregister (`Wireless.AdapterRemoval`; the adapter kept, its wlanN taken back by the next start), rtw88, rtw89, ath10k, iwlwifi, mt76 and the simulated radio's node (FPOS0003); also r8168/r8125, i6300esb, the IOMMU self test, gpio-sim; TPM CRB/TIS, MEI, rtsx_usb with the Memory Stick slot and the ACPI platform drivers (WMI, asus-wmi, acer-wmi, intel-vbtn, soc-button-array, acpi-fan, int3400/int3403, proc_thermal) had stops. The displays: a display hold (displays and graphics minors the kernel's, a gate on every call, programs' framebuffer mappings redirected to a stand-in page, the console in its shadow while display 0 has no driver, `UnplugGraphicsDevice` as `drm_dev_unplug` with `drm_atomic_helper_shutdown`, the display server reconnecting), with bochs, virtio-gpu, amdgpu and intel-gpu (display 9 to 13; its pipes left lit on the firmware's framebuffer) stopping and starting; HDMI/DP audio providers and backlights can be withdrawn. Not run on hardware yet: the amdgpu and intel-gpu stops | [stop-and-start.md](stop-and-start.md) |
 | 3a, composites and sub-nodes | done: function sub-nodes (`Io.SubFunctions`: made by a parent's driver, `sub:` and `hdaudio:` rules, detached across its restart and given back, removed with it) and composite nodes (`Io.DeviceComposites`: parts by role found by tests, part links in the start and stop order, waiting for parts with the reason, stopped when a required part goes), `/dev/devices` ABI 5 with `DevicePartAssembly` and the part and property events, `devices` and Device Manager showing parts, sub-nodes and what a composite waits for. Converted: HD Audio (codecs as `codecN` sub-nodes with `hda-codec-generic`, `hda-codec-realtek` with Linux's Framework and MSI fix-ups, `hda-codec-hdmi`; jacks as node properties and events), HDMI/DP audio as the `display-audio` composite of the HDMI codec and the GPU's display node, AMD ACP 6.3 (`snd-pci-ps` and `acp-pdm-dma`), the Framework EC (`cros-ec-lpc` stops now; its cells `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger` by its feature flags). The display side of HDMI audio followed (Intel's AUD sequence, AMD DCN 3.1.4's azalia endpoints and DIG audio, monitors' ELDs and hotplug through `Graphics.DisplayAudio`), and the Realtek codecs' automute, auto-mic and ALC225-family headset mode. Not yet: HDMI audio on AMD's other DCNs and AMD HDMI outputs, NVIDIA (no display driver), descriptions from firmware (`_DSD` graphs, device tree ports, sound machine tables), the MSI EC (no driver) | [device-nodes.md](device-nodes.md), "Composites and sub-nodes" |
 | 3b, the new classes | done: one class device registry (`Io.ClassDevices`: by class, node and name; holds across a restart with claim back and replay, the ledger entry, rundown, events 26 to 28, `/dev/devices` ABI 6 list, describe and set) and on it, in Linux's names and units: power supplies (ACPI battery and ac, `cros-usbpd-charger`, cros-charge-control's end threshold), thermal zones and cooling devices, hardware monitors (`k10temp`, `coretemp`, `cros_ec`, NVMe), lights with triggers and multicolor lights (keyboard backlights, USB keyboards' lock lights, cros-ec's LEDs with chromeos-auto), sensors (HID ambient light), radio switches (Wi-Fi, Bluetooth; airplane mode, `rfkill`), Type-C (UCSI over ACPI; cros-ec with GOOG0014, as Linux), the SCSI command layer (usb-storage BOT, AHCI ATAPI), card hosts and cards (an mmc core behind host operations; SDHCI PCI, platform, brcmstb), entropy sources (the processor's, `virtio-rng`, `iproc-rng200`, with the pool's entropy count). The tray, Settings, `powerstat`, Device Manager and `devices` read the classes. Class devices sit under their device's node (lock lights, radio switches, SCSI devices), SCSI hosts keep their numbers across a restart. Not yet: UAS, a TPM RNG, accelerometers | [device-classes.md](device-classes.md) |
+| 4, the KPI line | done but the core's calls into drivers: the grouping (`kernel/programming-interface.list`: 195 KPI units in 25 subjects, the core's units with only the routines drivers may call, 9 library units' sets), `make kpi-check` over the sources and the kernel build's driver objects (in `make test`; 672 driver units of 24 groups, 0 violations), the frameworks out of `kernel/drivers/` (graphics and displays, the kernel's devices, keyboard translation, the IOMMU's domains), the HID parser to `hid/`; moved across: the watchdogs' reset wait to `Kernel.Clock`, AHCI's page table lookup to `Io.Dma` (`TranslateDmaVirtualAddress`) | [driver-framework.md](driver-framework.md), "The line as drawn (phase 4)" |
 | 7a, DMA remapping | done | [iommu.md](iommu.md) |
 | 9a, hardware error records | done: machine checks on x86-64 with Linux's defaults and quirks (Intel CMCI and LMCE; AMD SMCA, threshold and deferred error interrupts), the adaptive poll and storms, the #MC handler (a panic with the record kept, ending a program, failing a user copy, retiring the page); APEI's GHES sources (polled, SCI/GPIO, NMI), BERT, ERST keeping a fatal record across the reset, EINJ behind `einj=on`; CPER decoding; PCIe AER and DPC where `_OSC` grants them, with recovery through optional driver error routines; the record ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager's errors section. Not done: other sources as records (IOMMU faults, storage, USB), arm64's RAS registers and SDEI, restarting drivers in recovery (phases 3 and 9) | [hardware-errors.md](hardware-errors.md) |
 | U0 to U2, user-mode drivers | done: the relay, rings, grants, driver service and `libdriver` (U0); USB interface grants, the driver index, `qmk-backlight` and `gamepad-vendor` dual mode, in user mode by default (U1); stream pools, isochronous transfers, alternate settings, the camera class relay, `usb-video` dual mode in user mode by default (U2) | [U0 as built](driver-framework-user-mode-u0.md), [U1 as built](driver-framework-user-mode-u1.md), [U2 as built](driver-framework-user-mode-u2.md) |
 | U3, user-mode drivers new anyway | done but raw access: protocol 1.3 (the serial class through the relay, class service drivers); `usb-serial` (CDC ACM, FTDI, CP210x, CH34x); `usb-printer` with the print service (IPP Everywhere: PWG raster, URF, PDF; network printers by URI), `print`, the print dialog, eSCL scanning (`scan`); `goodix-fingerprint` with the fingerprint service, `fingerprint` and login by a touch; `usb-ccid` (T=0, T=1, APDU readers) with the smart card service and `smartcard`. Not built: `/dev/usb` raw access and the libusb port | [U3 as built](driver-framework-user-mode-u3.md) |
 | U4, I2C, GPIO, ACPI and HID-sensor grants | done: protocol 1.4; I2C device grants (transfers and SMBus to the device's own address through the bus ring), its GPIO lines and interrupts, its listed ACPI methods and `_DSM` functions, power and notifications; HID collection grants; SMBus on every I2C bus and Intel's SMBus host (i801); `at24` read only in user mode (`/dev/nvmemN`, seekable); the sensor hub as a sub-node with the dual-mode `hid-sensor-hub` in user mode by default and the sensors class relay; the GPIO simulator and the virtual sensor hub for the tests. Not yet: rematching restarts only USB nodes (a hub bound at boot stays in kernel mode), multi-address chips, the user-mode hub across suspend | [U4 as built](driver-framework-user-mode-u4.md) |
 | the others | not started | |
+
+What phase 4 found:
+
+- **Most of the line was already there.** Phases 1 to 3b had given
+  drivers their interfaces (nodes, matching, the DMA and firmware
+  services, the classes), so drawing the line moved four uses: the
+  HAL's clock in two watchdogs (`Kernel.Clock` reads the same one),
+  the page tables in AHCI (a DMA service routine now), and two units
+  that only needed their types (`Kernel.PerformancePolicy`'s power
+  profiles, `Kernel.PriorityBoosts`' boost kinds), listed as types
+  only. What failed the check at first was mostly kernel code living
+  in `kernel/drivers/`: the graphics framework, the disk class, the
+  console's devices, the boot RAM disk, keyboard translation, the
+  IOMMU's domains. They moved out.
+- **A unit is too coarse for the core.** Drivers call three of the
+  scheduler's forty-six routines, five of the physical page
+  allocator's thirty-six, one of the thread manager's; exporting those
+  units whole would export the scheduler. So the list can name a
+  unit's routines and variables, as `EXPORT_SYMBOL` does, and the
+  core's units are listed that way. The frameworks are exported whole:
+  they exist for drivers.
+- **Types are not symbols.** A partial unit's types and constants stay
+  usable (records the driver fills, power profile numbers); only what
+  links is restricted, which is also what the module loader will have
+  to resolve.
+- **The objects are the truth.** Matching names in the source cannot
+  see through a driver's own routine of the same name or an inline KPI
+  routine that calls an internal one; the undefined symbols of the
+  kernel build's objects can, so the check reads both. Only amd64's
+  objects are read here: the arm64 drivers compile on amd64 too, but
+  `Kernel.Arch.Cpu`'s arm64 routines are checked by the source pass
+  alone.
+- **Groups are directories for now.** Until phase 5's manifests name
+  each module's units, a group is a directory under `kernel/drivers/`,
+  which is coarser than the modules will be (all of `usb/` is one
+  group, xHCI and the class drivers together; `network/wireless` holds
+  five vendors' drivers). The library sets say what crosses between
+  groups.
+
+What is left of phase 4: the core still calls drivers by name. The
+built-in table (`Io.BuiltinDrivers`) is meant to (it is the `BUILTIN=`
+table), but `Io.Startup` and `Kernel.Startup` start some USB, input,
+serial, Bluetooth and Raspberry Pi drivers directly, the relay uses
+the USB stack's and the serial driver's units, Bluetooth's HID host
+uses the HID and gamepad libraries, `Power.Platform` calls the
+Framework EC, AMD PMC and USB4 code, and the hardware data calls read
+driver reports (USB, HD Audio, AMD GPU, USB4). Each needs a
+registration or class interface before those drivers can be modules
+(phase 5); the check does not cover that direction yet. The USB bus
+interface is also still part of the xHCI driver (`usb-core` exports
+`Drivers.Xhci`), which a second host controller driver would split.
 
 What phase 3b found is in [device-classes.md](device-classes.md), "What
 phase 3b found".
