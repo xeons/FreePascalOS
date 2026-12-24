@@ -131,3 +131,43 @@ def wireless_part(t):
         t.check('wireless: the adapter came back to its driver after the ' + command,
                 t.wait_for('wlan0: back with its driver', 10, start))
     lifecycle(t, 'wireless', device, works, left, rebind_driver='simulated-radio')
+
+
+# --- platform --------------------------------------------------------------------
+
+PLATFORM_DEVICES = (
+    # (what, hardware id, its driver)
+    ('gpio-sim', 'FPOS0002:00', 'gpio-sim'),
+    ('acpi-fan', 'PNP0C0B:00', 'acpi-fan'),
+    ('intel-vbtn', 'INT33D6:00', 'intel-vbtn'),
+)
+
+
+def platform_part(t):
+    """The test SSDT's platform devices: each restarted, rebound, unbound
+    and bound, then cycled, with nothing left after each stop."""
+    for what, name, driver in PLATFORM_DEVICES:
+        device = t.resolved(name)
+        t.check(what + ': started', t.started(device))
+
+        def works(expected, device=device, driver=driver):
+            text, _ = t.run('devices show ' + device)
+            return ('started by ' + driver in text) == expected
+        lifecycle(t, what, device, works, rebind_driver=driver)
+
+
+# --- PCI -------------------------------------------------------------------------
+
+PCI_DEVICES = ['-device', 'i6300esb']
+
+
+def pci_part(t):
+    """QEMU's PCI devices for the drivers converted with the wireless
+    ones: the 6300ESB watchdog (handed over across its restart)."""
+    device = '8086:25ab'
+    t.check('i6300esb: started', t.started(device))
+
+    def works(expected):
+        text, _ = t.run('devices show ' + device)
+        return ('started by i6300esb' in text) == expected
+    lifecycle(t, 'i6300esb', device, works)

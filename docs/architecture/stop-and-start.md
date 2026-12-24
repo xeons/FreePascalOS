@@ -272,6 +272,20 @@ them.
 | gamepad, gamepad-vendor | the gamepad host stopped and unregistered | the record | in user mode: its relay's stop |
 | qmk-backlight | the light taken off the backlight list (its requests are made under the list's lock: none in flight after) | the record | in user mode: its relay's stop |
 | user-mode USB drivers (relay bound) | the relay ends (bus gone, removal asked, waited for up to 5 s) as on an unplug | nothing (bindings are a table) | `Relay.UsbDevices.UsbRelayStop`, set for every user-mode only driver |
+| rtw88 (RTL8821CE) | the bring-up waited for (a held firmware request withdrawn), the adapter unregistered from the 802.11 layer, the worker ended, `rtw_core_stop` (host interface stopped, the coexistence power-off setting, MAC off), interrupt disconnected | rings, the link, scan and TX power tables, BAR 2's mapping, the firmware | as `rtw_pci_remove`; wlanN kept |
+| rtw89 | the firmware's answers and the bring-up waited for, `rtw89_core_unregister` (802.11 layer, worker), `rtw89_core_stop` (interrupts masked, WLAN CPU off, MAC off), `rtw89_pci_free_irq` | rings, the link, scan and calibration state, BAR 2's mapping, the firmware | as `rtw89_pci_remove` |
+| ath10k (QCA6174/9377) | the bring-up thread and worker ended, `ath10k_mac_unregister` before HTC and HIF stop, `ath10k_halt` (shared with system sleep: `HaltAtheros`: scan aborted, vdev deleted, peers forgotten, `ath10k_core_stop` with the pdev suspend), interrupt, timers and deferred calls disconnected | copy engine pipes, HTT rings and slots, firmware and board files, BAR 0's mapping | as `ath10k_pci_remove` |
+| iwlwifi | `iwl_drv_stop`'s wait for the firmware's answers and the bring-up, `ieee80211_unregister_hw` (`iwl_mvm_stop_device`, as suspend), the worker ended, the radio switch poll stopped, the interrupt freed | the queues, rings, boot copies of the image and PNVM, the image, the firmware and PNVM files, BAR 0's mapping (`IntelWireless.Teardown`) | as `iwl_pci_remove`; start, data path and connection code untouched |
+| mt76 (MT7921/MT7922) | `mt7921e_unregister_device`: the bring-up waited for, `mt76_unregister_device`, the worker ended, the chip taken back from the firmware, WFDMA stopped, WFSYS reset, the interrupt freed; the power handler dropped | rings, tokens, the reorder pool, the firmware files, BAR 0's mapping | the MT7925 (probe only) stops the same way |
+| simulated-radio (FPOS0003) | the adapter unregistered, the radio marked gone (beacons, scans, timers and deferred calls cancelled) | nothing (the radio and the medium are the kernel's; the next start takes the same radio back) | the wireless layer's test node |
+| r8168, r8125 | as `rtl_remove_one`: rings stopped, chip quiet, timers and deferred calls cancelled, interrupt disconnected (r8125: the PHY patch's answer waited for) | the adapter detached, rings, counters, mapping, the PHY patch | |
+| i6300esb | the watchdog unregistered (`UnregisterWatchdog`, as `esb_remove`'s `watchdog_unregister_device`) | the registers' mapping | |
+| iommu-self-test (edu) | the test's thread waited for (it frees its buffers, canary page and fault handler and unfences when it ends, also on a failure) | the registers' mapping; a start runs the test again | |
+| gpio-sim (FPOS0002) | the controller unregistered (refused while a line is connected) | the pins | |
+| tpm_crb, tpm_tis | `UnregisterTpmChip` (as `tpm_chip_unregister`: the character device and the RNG gone) | the chip's mappings and records | stopped before this pass |
+| mei_me | `mei_me_remove`: power handler dropped, `mei_stop`, interrupts off and disconnected, workers ended, the character device removed | the card | stopped before this pass |
+| rtsx_usb, memstick | per USB interface (`SetUsbInterfaceDriverStop`), the Memory Stick slot stopped (`StopMsSlot`) | the slot and the reader | stopped before this pass |
+| wmi, asus-wmi, acer-wmi, intel-vbtn, soc-button-array, acpi-fan, int3400, int3403, proc_thermal | as their Linux removes: notify handlers removed, input devices and cooling devices unregistered | their records | stopped before this pass; acpi-fan and intel-vbtn in the rebind test |
 
 #### USB
 
@@ -369,8 +383,13 @@ phase 3 converts drivers one by one)", or its own reason:
   functions at boot and nothing scans an ECAM host again), and the
   firmware's interface and clocks (raspberrypi-firmware,
   raspberrypi-clk).
-- Everything else (graphics, wireless, the remaining platform drivers) has not been gone through. No Realtek card reader
-  driver exists yet.
+- **The displays** (bochs, virtio-gpu, amdgpu, intel-gpu with the Gen9
+  path): the display layer (`Drivers.DisplayDevice`) has no unregister
+  or class hold: programs map a display's framebuffer and the console
+  draws on it. Each refuses with "a display: the display layer cannot
+  let go of one yet (no display hold)" until a display hold exists
+  (as the network adapter's: the display kept, its driver gone).
+- No Realtek card reader driver exists yet.
 
 ### PCI hot plug removal
 
@@ -445,6 +464,19 @@ block devices are never taken away.
   times under `dd` with 0 leaks.
   Run plain and with `TEST_KERNEL_OPTIONS=driver.check=all` (the usb
   part with `driver.check=xhci,usb-storage,hid,audio,hub,usb`).
+- The rebind test's later parts (`scripts/driver_rebind_groups.py`,
+  `DRIVERS=wireless,platform,pci`, the SSDT
+  `tools/DriverRebindTest/rebind-devices.asl` compiled with iasl):
+  `wireless` connects wlan0 (the simulated radio's node) to wifisim's
+  WPA2 access point and pings its router after each of restart,
+  rebind, unbind (the adapter failed, connect refused) and bind, then
+  3 cycles with 0 leaks; `platform` (with `driver.test=gpio`) does the
+  same for gpio-sim, acpi-fan and intel-vbtn; `pci` for QEMU's
+  i6300esb. The real Wi-Fi chips, TPM (no swtpm on the host), MEI,
+  rtsx_usb, the r8168/r8125 and the GPUs are not in QEMU.
+- `make wireless-test` (host) and `make wireless-qemu-test` (QEMU,
+  wifisim) were run after the wireless drivers' stops: their running
+  paths are unchanged.
 - `make device-manager-test`: the Device Manager's actions (`--act`).
 - `make device-nodes-qemu-test`: an NVMe drive hot plugged into a root
   port and taken away again (`device_del`, the attention button): its
@@ -606,3 +638,31 @@ block devices are never taken away.
   after the driver index used to set a whole device up again to move
   an interface to another driver or mode; it now rebinds or restarts
   the interface alone.
+- **An 802.11 adapter is the layer's, not its driver's.** As with the
+  network adapter, the record, its wlanN, BSS table, queues and event
+  queue are made as the kernel; `UnregisterWirelessAdapter`
+  (`Wireless.AdapterRemoval`, in `ieee80211_unregister_hw`'s order:
+  the access point stopped, the station disconnected with reason 3,
+  the scan aborted, queued frames purged, the radio switch
+  unregistered) leaves it detached with refusing stubs, and the same
+  node's next registration takes it back. Calls into the driver made
+  without the wireless lock (statistics, capture) are counted and
+  waited for, so a running adapter behaves as before.
+- **A bring-up waiting for its firmware must be withdrawn.** Before the
+  system volume is mounted a firmware request is held; a stop then
+  withdraws it (`WithdrawFirmwareRequests`) instead of waiting for an
+  answer that would come after the driver is gone. A request being
+  answered is waited for (each Wi-Fi driver's `BringUpEnded`).
+- **Threads end as the kernel's.** A bring-up or worker thread switches
+  to the kernel's ledger owner before it signals that it ended, so the
+  ledger does not count its last allocations against the node.
+- **`UnregisterWatchdog` never matched.** It compared
+  `@Device.Routines.Pet` with the old record's: in objfpc mode that is
+  each field's own address, so a watchdog could never be unregistered
+  and the next start was declined ("another watchdog is in use"). The
+  routines' values are compared now (found by the i6300esb's restart).
+- **Shared threads started by a driver are the kernel's.** The ACPI
+  notify thread was created by the first driver installing a notify
+  handler, as that node: intel-vbtn's removal left "1 thread". It is
+  made as the kernel now (`Io.AcpiDeviceNotify`).
+

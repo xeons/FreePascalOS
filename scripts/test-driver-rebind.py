@@ -74,7 +74,8 @@ import driver_rebind_groups as groups
 
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(esp_directory)
-parts = set((os.environ.get('DRIVERS') or 'net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci,wireless').split(','))
+parts = set((os.environ.get('DRIVERS') or
+             'net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci,wireless,platform,pci').split(','))
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
@@ -94,7 +95,9 @@ with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as opti
     # The usb part: the mouse behind the hub has its first interface drop
     # fail (as a controller refusing it would).
     fault = ' usbdropfault=1-8.1' if 'usb' in parts else ''
-    options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '') + fault).strip() + '\n')
+    test_drivers = ' driver.test=gpio' if 'platform' in parts else ''
+    options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '') + fault +
+                   test_drivers).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
 for name in ('blk', 'nvme', 'sata', 'stick', 'hubstick', 'sd'):
@@ -146,12 +149,14 @@ if 'acpi' in parts:
     subprocess.run(['python3', '-I', os.path.join(root, 'tools/AcpiPowerTest/make-table.py'),
                     os.path.join(work, 'power.aml'), '--ssdt', '--buttons'], check=True, stdout=subprocess.DEVNULL)
     machine += ['-acpitable', 'file=' + os.path.join(work, 'power.aml')]
-if parts & {'wireless'}:
+if parts & {'wireless', 'platform'}:
     table = groups.compile_table(work)
     if table is None:
-        print('[driver-rebind] FAIL: iasl (acpica) is needed for the wireless part')
+        print('[driver-rebind] FAIL: iasl (acpica) is needed for the wireless and platform parts')
         sys.exit(1)
     machine += ['-acpitable', 'file=' + table]
+if 'pci' in parts:
+    machine += groups.PCI_DEVICES
 if 'sdhci' in parts:
     machine += ['-device', 'sdhci-pci', '-drive', 'if=none,id=sd,format=raw,file=' + os.path.join(work, 'sd.img'),
                 '-device', 'sd-card,drive=sd']
@@ -697,6 +702,10 @@ helpers = types.SimpleNamespace(run=run, action=action, check=check, started=sta
                                 type_line=type_line)
 if shell and 'wireless' in parts:
     groups.wireless_part(helpers)
+if shell and 'platform' in parts:
+    groups.platform_part(helpers)
+if shell and 'pci' in parts:
+    groups.pci_part(helpers)
 
 if qemu.poll() is None:
     qemu.kill()
