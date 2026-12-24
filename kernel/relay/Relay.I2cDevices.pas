@@ -768,6 +768,12 @@ begin
   Result := StopI2cRelayBinding(Node);
 end;
 
+{ The stop gave the binding, its lines and its watch back already. }
+procedure RemoveUserModeI2cNode(Node: PDeviceNode);
+begin
+  Node^.DriverContext := nil;
+end;
+
 procedure RegisterUserModeI2cDriver(Driver: PIndexedDriver);
 begin
   MakeBindingsReady;
@@ -783,6 +789,7 @@ begin
     Driver^.Description.Service := DeviceServiceIoSystem;
     Driver^.Description.StartDevice := @StartUserModeI2cNode;
     Driver^.Description.StopDevice := @StopUserModeI2cNode;
+    Driver^.Description.RemoveDevice := @RemoveUserModeI2cNode;
     Driver^.DescriptionRegistered := RegisterLateDeviceDriver(@Driver^.Description);
     if Driver^.DescriptionRegistered then
     begin

@@ -164,6 +164,13 @@ begin
   Node^.DriverContext := nil;
 end;
 
+{ The stop gave everything back (the light sensor, or the relay's
+  binding). }
+procedure RemoveHub(Node: PDeviceNode);
+begin
+  Node^.DriverContext := nil;
+end;
+
 procedure RegisterHidSensorHubDriver;
 begin
   HubMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, HidSensorHubFunction, 0, nil);
@@ -171,6 +178,7 @@ begin
   RegisterBusDriver(HubDescription, DeviceBusSubFunction, HubDriverName, @HubMatches[0], DeviceServiceIoSystem,
     @StartHub);
   HubDescription.StopDevice := @StopHub;
+  HubDescription.RemoveDevice := @RemoveHub;
   { Dual mode: its user-mode build is the hid-sensor-hub package, run by
     default. }
   RegisterDualModeDriver(HubDriverName, DriverClassSensor, True);
