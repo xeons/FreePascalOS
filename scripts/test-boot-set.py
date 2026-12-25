@@ -33,6 +33,8 @@ any disk is there.
 - A boot module missing that the system disk does not need (usb-hid):
   named, then loaded from /lib/modules by the boot pass for the USB
   keyboard (the fallback).
+- driver.builtin-only on such an image: no boot module links, no system
+  volume comes, and the storage summary says the option kept ahci out.
 - The library module missing (usb-core): its dependents (usb-storage,
   usb-hid) are refused for it, and the boot pass loads it from
   /lib/modules, then them, for the keyboard and a USB stick.
@@ -277,6 +279,16 @@ check('missing usb-hid: named', has(log, r'\[bootset\] usb-hid: not on the boot 
 check('missing usb-hid: the boot pass loads it from /lib/modules for the keyboard',
       has(log, r'\[modules\] usb-hid for \S+') and has(log, r'\[modules\] linked usb-hid at (?!.*from the boot set)'))
 check('missing usb-hid: the shell started', shell)
+
+# --- driver.builtin-only: nothing linked, and said where the volume is missed ------
+
+machine = Machine('builtin-only', 'driver.builtin-only rootwait=2', system_disk_arguments('ahci', system_disk))
+machine.wait_for(STORAGE_SEEN + r'[\s\S]*\[bootset\] ahci: [^\n]+\n', 180)
+log = machine.log()
+machine.stop()
+check('driver.builtin-only: no boot module linked, and the storage summary says why ahci is not there',
+      has(log, r'\[bootset\] linked 0 of the %d modules' % len(boot_set)) and
+      has(log, STORAGE_SEEN + r'[\s\S]*\[bootset\] ahci: not linked: driver\.builtin-only'))
 
 # --- the library module missing: its dependents refused, all from /lib/modules -----
 

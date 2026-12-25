@@ -484,21 +484,29 @@ begin
   SayLine(@Summary[0], nil);
 end;
 
+{ True if Entry did not link, for whatever reason: with no system
+  volume, a module the options kept out (driver.builtin-only,
+  driver.disable=) explains it as well as a missing one. }
+function IsNotLinked(constref Entry: TBootSetEntry): Boolean;
+begin
+  Result := IsProblem(Entry) or (Entry.Outcome in [OutcomeDisabled, OutcomeBuiltinOnly]);
+end;
+
 procedure WriteBootSetProblems;
 var
   Index: LongInt;
-  Problems: LongInt;
+  NotLinked: LongInt;
 begin
-  Problems := 0;
+  NotLinked := 0;
   for Index := 0 to EntryCount - 1 do
-    if IsProblem(Entries[Index]) then
-      Inc(Problems);
-  if (Problems = 0) and (SetState = BootSetRead) then
+    if IsNotLinked(Entries[Index]) then
+      Inc(NotLinked);
+  if (NotLinked = 0) and (SetState = BootSetRead) then
     Exit;
   if SetState <> BootSetRead then
     SaySetState;
   for Index := 0 to EntryCount - 1 do
-    if IsProblem(Entries[Index]) then
+    if IsNotLinked(Entries[Index]) then
       SayEntry(Entries[Index]);
 end;
 
