@@ -1,14 +1,15 @@
 # The user-mode build of the dual-mode hid-sensor-hub driver: a HID
-# sensor hub's ambient light sensor (Linux's hid-sensor-hub and
-# hid-sensor-als; the Framework Laptop 16's sensor hub on I2C). The
+# sensor hub's ambient light sensor and 3D accelerometers (Linux's
+# hid-sensor-hub, hid-sensor-als and hid-sensor-accel-3d; the Framework
+# Laptop 16's sensor hub and the Acer Spin SP111-31's, on I2C). The
 # kernel's build (Drivers.HidSensorHub) takes the "hid.sensor-hub"
 # function sub-node the transport (i2c-hid) makes; in user mode it
 # binds the collection to a relay running this, with a HID grant on its
 # report ids.
 name = "hid-sensor-hub"
-version = "1.0.0"
+version = "1.1.0"
 license = "GPL-3.0-or-later"
-reference = "Linux 7.3 drivers/hid/hid-sensor-hub.c, drivers/iio/light/hid-sensor-als.c"
+reference = "Linux 7.3 drivers/hid/hid-sensor-hub.c, drivers/iio/light/hid-sensor-als.c, drivers/iio/accel/hid-sensor-accel-3d.c, drivers/iio/common/hid-sensors"
 mode = ["user", "kernel"]
 protocol = "1.4"
 host = "per-device"

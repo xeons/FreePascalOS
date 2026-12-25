@@ -38,11 +38,15 @@ The boot (driver.test=i2c,gpio,hid-virtual) checks:
     every 2 s; devices restart and unbind/bind of its node;
   - the virtual sensor hub's ambient light sensor through hid-sensor-hub
     in user mode: on, readings in powerstat, still after crash-every;
+  - its accelerometer (report 4): on with the hub's 100 ms, an IIO
+    device accel_3d with in_accel_scale 0.009806650 (thousandths of g),
+    the identity mount matrix (no firmware or hwdb entry in QEMU) and
+    raw axes that move, the display upright (y about -1000);
   - drivers shows the I2C and HID counters and grant kinds; the ledger
     finds nothing left after an unbind.
 
 The second boot (driver.mode=hid-sensor-hub:kernel) has the kernel's
-build drive the virtual hub.
+build drive the virtual hub: the light sensor and the accelerometer.
 
     test-i2c-user-mode-drivers.py <esp-directory> <system-disk-image>
 """
@@ -236,6 +240,34 @@ def driver_log(machine, prefix, tag):
     return text
 
 
+def sensor_attribute(text, name):
+    match = re.search(r'^\s*' + re.escape(name) + r':[ \t]*([^\r\n]*)', text, re.M)
+    return match.group(1).strip() if match else None
+
+
+def check_accelerometer(machine, tag):
+    """The accelerometer's IIO device in the sensors class: its scale,
+    mount matrix and readings, which move."""
+    text, ok = machine.run('devices find "Sensor"', 'SENSORS' + tag)
+    found = re.search(r'[^\n]*accel_3d[^\n]*\[(class/\d+)\]', text)
+    machine.check('the accelerometer is a sensor class device (accel_3d)', found is not None)
+    if found is None:
+        return
+    first, ok = machine.run('devices show ' + found.group(1), 'ACCEL1' + tag)
+    machine.check('it has in_accel_scale 0.009806650 (thousandths of g)',
+                  sensor_attribute(first, 'in_accel_scale') == '0.009806650')
+    machine.check('the identity mount matrix, there being no firmware or hwdb entry',
+                  sensor_attribute(first, 'in_accel_mount_matrix') == '1, 0, 0; 0, 1, 0; 0, 0, 1' and
+                  sensor_attribute(first, 'mount_matrix_source') == 'default')
+    y = sensor_attribute(first, 'in_accel_y_raw')
+    machine.check('the display upright (in_accel_y_raw %s)' % y, y is not None and re.match(r'-99\d$', y))
+    machine.collect(1)
+    second, ok = machine.run('devices show ' + found.group(1), 'ACCEL2' + tag)
+    values = [(sensor_attribute(text, 'in_accel_x_raw'), sensor_attribute(text, 'in_accel_z_raw'))
+              for text in (first, second)]
+    machine.check('its readings move (%s)' % values, values[0] != values[1])
+
+
 def run_user_mode(table):
     machine = Machine('main', 'driver.test=i2c,gpio,hid-virtual', [], table)
     shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
@@ -251,7 +283,7 @@ def run_user_mode(table):
     machine.check('drivers index lists at24, user mode only', ok and re.search(r'at24 1\.0\.0  user mode only', text))
     machine.check('and the i2ctest test driver', re.search(r'i2ctest 1\.0\.0  user mode only, test', text))
     machine.check('and hid-sensor-hub, dual mode in user mode',
-                  re.search(r'hid-sensor-hub 1\.0\.0  dual mode, runs in user mode', text))
+                  re.search(r'hid-sensor-hub 1\.1\.0  dual mode, runs in user mode', text))
 
     machine.check('i2ctest runs', machine.wait_for('i2ctest runs in process', 60))
     machine.collect(3)
@@ -338,8 +370,13 @@ def run_user_mode(table):
     machine.collect(2)
     log = driver_log(machine, 'hid-sensor-hub:', 'LOG4')
     machine.check('it finds and turns on the hub\'s light sensor',
-                  'hid-sensor-hub: ambient light sensor (report 3), 296-byte descriptor: on (0)' in log)
+                  'hid-sensor-hub: ambient light sensor (report 3), 479-byte descriptor: on (0)' in log)
     machine.check('its readings come', re.search(r'hid-sensor-hub: \d+ lux', log))
+    machine.check('and its accelerometer, the hub\'s interval kept',
+                  'hid-sensor-hub: accel_3d (report 4), 479-byte descriptor: on (0), every 100 ms, '
+                  'scale 0.009806650' in log)
+    machine.check('the accelerometer\'s readings come', re.search(r'hid-sensor-hub: accel_3d x -?\d+ y -99\d z \d+', log))
+    check_accelerometer(machine, 'U')
     text, ok = machine.run('powerstat', 'POWER1')
     machine.check('the ambient light has readings (' + ' '.join(re.findall(r'Ambient light: [^\r\n]*', text)) + ')',
                   re.search(r'Ambient light: 3\d\d', text))
@@ -371,12 +408,15 @@ def run_kernel_mode(table):
         return machine.report('kernel mode')
     text, ok = machine.run('drivers index', 'INDEX')
     machine.check('driver.mode= puts hid-sensor-hub in kernel mode',
-                  ok and 'hid-sensor-hub 1.0.0  dual mode, runs in kernel mode' in text)
+                  ok and 'hid-sensor-hub 1.1.0  dual mode, runs in kernel mode' in text)
     machine.check('the kernel build turns the light sensor on',
                   re.search(r'\[light\] virtual-sensor-hub: ambient light sensor \(report 3\): on', machine.text()))
     machine.collect(2)
     text, ok = machine.run('powerstat', 'POWER')
     machine.check('the ambient light has readings', re.search(r'Ambient light: 3\d\d', text))
+    machine.check('the kernel build turns the accelerometer on, the hub\'s interval kept',
+                  re.search(r'\[accel\] virtual-sensor-hub: accel_3d \(report 4\): on, every 100 ms', machine.text()))
+    check_accelerometer(machine, 'K')
     listed = '\n'.join(line for line in machine.run('drivers index', 'INDEX2')[0].splitlines()
                        if not line.lstrip().startswith('['))
     machine.check('i2ctest is left out without driver.test=i2c', 'i2ctest' not in listed)
