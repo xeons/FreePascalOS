@@ -109,7 +109,9 @@ type
     OutcomeDisabled,
     OutcomeBuiltinOnly,
     { The build's boot set has it, the boot-set file does not name it. }
-    OutcomeNotInFile);
+    OutcomeNotInFile,
+    { The loader said it read it, but not into boot module pages. }
+    OutcomeOutsidePages);
 
   TBootSetEntry = record
     Name: array[0..BootModuleNameLength - 1] of Char;
@@ -135,6 +137,8 @@ var
   Ranges: array[0..MaximumModuleRanges - 1] of TModuleRange;
   RangeCount: LongInt;
   Recorded: Boolean;
+  { LinkBootSet ran: the files' pages are given back, never read again. }
+  SetLinked: Boolean;
 
 procedure SayLine(Text: PChar; Detail: PChar);
 begin
@@ -264,6 +268,21 @@ begin
   Result := (SetState = BootSetRead) or (SetState = BootSetTooManyModules);
 end;
 
+{ True if Entry's file lies in the boot module pages of the memory
+  map, which are the only memory LinkBootSet reads and gives back. }
+function FileIsInModulePages(constref Entry: TBootSetEntry): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  if (Entry.SizeInBytes = 0) or (Entry.PhysicalBase + Entry.SizeInBytes < Entry.PhysicalBase) then
+    Exit;
+  for Index := 0 to RangeCount - 1 do
+    if (Entry.PhysicalBase >= Ranges[Index].PhysicalStart) and
+       (Entry.PhysicalBase + Entry.SizeInBytes <= Ranges[Index].PhysicalEnd) then
+      Exit(True);
+end;
+
 function LoaderStateText(State: LongWord): PChar;
 begin
   case State of
@@ -300,6 +319,7 @@ begin
     OutcomeBuiltIn: AppendText(Text, Capacity, 'built into this kernel');
     OutcomeDisabled: AppendText(Text, Capacity, 'disabled by driver.disable=');
     OutcomeBuiltinOnly: AppendText(Text, Capacity, 'not linked: driver.builtin-only');
+    OutcomeOutsidePages: AppendText(Text, Capacity, 'not linked: the loader did not put it in boot module memory');
     OutcomeNotInFile:
       if SetFileWasRead then
         AppendText(Text, Capacity, 'not in the boot set the loader read')
@@ -401,8 +421,9 @@ var
   Entry: ^TBootSetEntry;
   Summary: array[0..255] of Char;
 begin
-  if not Recorded then
+  if not Recorded or SetLinked then
     Exit;
+  SetLinked := True;
   Started := UptimeMilliseconds;
   SaySetState;
   if not GetKernelOptionValue(DisableOption, @DisableList[0], SizeOf(DisableList)) then
@@ -420,6 +441,8 @@ begin
       Entry^.Outcome := OutcomeBuiltinOnly
     else if NameIsInList(@DisableList[0], @Entry^.Name[0], ',') then
       Entry^.Outcome := OutcomeDisabled
+    else if not FileIsInModulePages(Entry^) then
+      Entry^.Outcome := OutcomeOutsidePages
     else
     begin
       Entry^.LoadStatus := LoadBootSetModule(@Entry^.Name[0], PByte(PhysicalToVirtual(Entry^.PhysicalBase)),
