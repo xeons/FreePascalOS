@@ -343,14 +343,14 @@ var
   Count: Integer;
 begin
   Count := BuildPdevSetParameter(@Buffer[0], PdevRfkillEnable, RfkillEnableRadioOff);
-  CheckBytes(@Buffer[0], Count, '52000C00' + '00000000' + '2E000000' + '01000000', 'ath10k pdev rfkill_enable off');
+  CheckBytes(@Buffer[0], Count, '0C005200' + '00000000' + '2E000000' + '01000000', 'ath10k pdev rfkill_enable off');
   Count := BuildPdevSetParameter(@Buffer[0], PdevHardwareRfkillConfig, RfkillConfiguration);
-  CheckBytes(@Buffer[0], Count, '52000C00' + '00000000' + '31000000' + '50000000', 'ath10k pdev hw_rfkill_config');
+  CheckBytes(@Buffer[0], Count, '0C005200' + '00000000' + '31000000' + '50000000', 'ath10k pdev hw_rfkill_config');
   Count := BuildStopScan(@Buffer[0], 1, 0, 0);
-  CheckBytes(@Buffer[0], Count, '4E001000' + '01A00000' + '00A00000' + '00000000' + '00000000',
+  CheckBytes(@Buffer[0], Count, '10004E00' + '01A00000' + '00A00000' + '00000000' + '00000000',
     'ath10k stop scan (requestor and scan id prefixes)');
   Count := BuildPdevSetQuietMode(@Buffer[0], 100, 0, 10, 0);
-  CheckBytes(@Buffer[0], Count, '55001400' + '00000000' + '64000000' + '00000000' + '0A000000' + '00000000',
+  CheckBytes(@Buffer[0], Count, '14005500' + '00000000' + '64000000' + '00000000' + '0A000000' + '00000000',
     'ath10k pdev quiet mode off (thermal)');
   Check((WmiPdevSetQuietModeCommand = $400A) and (WmiRfkillStateChangeEvent = $1E004), 'ath10k quiet mode and rfkill ids');
 end;

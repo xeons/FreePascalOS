@@ -147,12 +147,13 @@ begin
   Position := 0;
   while Position + TlvHeaderBytes <= Length do
   begin
-    TlvLength := Data[Position + 2] or (Integer(Data[Position + 3]) shl 8);
+    { struct wmi_tlv: length, then tag. }
+    TlvLength := Data[Position] or (Integer(Data[Position + 1]) shl 8);
     if Position + TlvHeaderBytes + TlvLength > Length then
       Exit;
     { struct wmi_tlv_mgmt_tx_compl_ev: desc_id, status, pdev_id, ppdu_id,
       ack_rssi. }
-    if ((Data[Position] or (Word(Data[Position + 1]) shl 8)) = TagManagementTransmitCompletion) and
+    if ((Data[Position + 2] or (Word(Data[Position + 3]) shl 8)) = TagManagementTransmitCompletion) and
       (TlvLength >= 8) then
     begin
       Completions.Count := 1;
@@ -184,8 +185,9 @@ begin
   Position := 0;
   while Position + TlvHeaderBytes <= Length do
   begin
-    Tag := Data[Position] or (Word(Data[Position + 1]) shl 8);
-    TlvLength := Data[Position + 2] or (Integer(Data[Position + 3]) shl 8);
+    { struct wmi_tlv: length, then tag. }
+    TlvLength := Data[Position] or (Integer(Data[Position + 1]) shl 8);
+    Tag := Data[Position + 2] or (Word(Data[Position + 3]) shl 8);
     if Position + TlvHeaderBytes + TlvLength > Length then
       Exit;
     if (Tag = TagManagementTransmitBundle) and (TlvLength >= 4) then

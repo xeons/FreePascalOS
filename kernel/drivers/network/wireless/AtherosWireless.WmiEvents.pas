@@ -233,8 +233,9 @@ begin
   begin
     if Length - Position < TlvHeaderBytes then
       Exit(WmiEventInvalid);
-    Tag := ReadLe16At(Data + Position);
-    TlvLength := ReadLe16At(Data + Position + 2);
+    { struct wmi_tlv: the length, then the tag. }
+    TlvLength := ReadLe16At(Data + Position);
+    Tag := ReadLe16At(Data + Position + 2);
     Inc(Position, TlvHeaderBytes);
     if TlvLength > Length - Position then
       Exit(WmiEventInvalid);
@@ -255,10 +256,10 @@ begin
   Position := 0;
   while Length - Position >= TlvHeaderBytes do
   begin
-    TlvLength := ReadLe16At(Data + Position + 2);
+    TlvLength := ReadLe16At(Data + Position);
     if TlvLength > Length - Position - TlvHeaderBytes then
       Exit;
-    if ReadLe16At(Data + Position) = Tag then
+    if ReadLe16At(Data + Position + 2) = Tag then
     begin
       Value := Data + Position + TlvHeaderBytes;
       ValueLength := TlvLength;
@@ -291,8 +292,8 @@ begin
   Position := 0;
   while Position < Length do
   begin
-    Tag := ReadLe16At(Data + Position);
-    TlvLength := ReadLe16At(Data + Position + 2);
+    TlvLength := ReadLe16At(Data + Position);
+    Tag := ReadLe16At(Data + Position + 2);
     case Tag of
       TagServiceReady: Event := Data + Position + TlvHeaderBytes;
       TagHalRegulatoryCapabilities: Regulatory := Data + Position + TlvHeaderBytes;
@@ -344,8 +345,8 @@ begin
   Inner := 0;
   while Inner < RequestsLength do
   begin
-    Tag := ReadLe16At(Requests + Inner);
-    InnerLength := ReadLe16At(Requests + Inner + 2);
+    InnerLength := ReadLe16At(Requests + Inner);
+    Tag := ReadLe16At(Requests + Inner + 2);
     if Tag <> TagHostMemoryRequest then
       Exit(WmiEventProtocol);
     if Ready.MemoryRequestCount >= MaximumMemoryRequests then

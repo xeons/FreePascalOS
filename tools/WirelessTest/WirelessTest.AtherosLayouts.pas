@@ -54,10 +54,10 @@ begin
   Result := IntToHex(Value and $FF, 2) + IntToHex(Value shr 8, 2);
 end;
 
-{ A TLV header. }
+{ A TLV header: struct wmi_tlv, the length first, then the tag. }
 function T(Tag, Length: Word): string;
 begin
-  Result := L16(Tag) + L16(Length);
+  Result := L16(Length) + L16(Tag);
 end;
 
 function Zeros(Count: Integer): string;
