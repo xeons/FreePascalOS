@@ -84,11 +84,19 @@ function PciHotplugLinkWaiting: Boolean;
   power until the USB4 connection manager makes it again) leave them
   alone. Returns how many ports had functions below. }
 function ForgetPciHotplugFunctionsWithoutLink: Integer;
+{ A secondary bus reset (Io.PciReset) begins and ends: a port's link
+  seen down meanwhile is the reset's, not a removal (Linux's
+  pciehp_reset_slot keeps the slot's link events from pciehp for the
+  same reason), and the functions below are left as they are. Passive
+  level. }
+procedure BeginPciLinkReset;
+procedure EndPciLinkReset;
 
 implementation
 
 uses
   Runtime.Memory,
+  Runtime.Atomic,
   Abi.SystemCalls,
   Io.DmaRemapping,
   Io.DeviceNodes,
@@ -179,6 +187,24 @@ type
 var
   Scratch: TRescan;
   RescanLock: TMutex;
+  { Secondary bus resets begun and ended this boot. }
+  LinkResetsBegun: Int64;
+  LinkResetsEnded: Int64;
+
+procedure BeginPciLinkReset;
+begin
+  AtomicIncrement(LinkResetsBegun);
+end;
+
+procedure EndPciLinkReset;
+begin
+  AtomicIncrement(LinkResetsEnded);
+end;
+
+function LinkResetCount(var Counter: Int64): Int64;
+begin
+  Result := AtomicFetchAndAdd(Counter, 0);
+end;
 
 procedure InitializePciHotplug;
 begin
@@ -902,6 +928,8 @@ var
   Port: PPciDevice;
   Up: Boolean;
   Below: Boolean;
+  ResetsBegun: Int64;
+  ResetsEnded: Int64;
 begin
   Result := 0;
   AcquireMutex(RescanLock);
@@ -920,9 +948,16 @@ begin
       the card hidden until it is powered. }
     if not Below then
       PowerOnOccupiedSlot(Port);
+    { A link down while a bus reset runs (one running when the link was
+      read, or begun since) is the reset's. }
+    ResetsBegun := LinkResetCount(LinkResetsBegun);
+    ResetsEnded := LinkResetCount(LinkResetsEnded);
     Up := LinkIsActive(Port);
     if Up and not Below then
       Inc(Result, RescanPort(Port))
+    else if not Up and Below and
+            ((ResetsBegun <> ResetsEnded) or (LinkResetCount(LinkResetsBegun) <> ResetsBegun)) then
+      SayDevice(Port, 'hot plug: link down during a bus reset, the functions below are kept')
     else if not Up and Below then
     begin
       { Gone already (a surprise removal, a tunnel taken down): marked

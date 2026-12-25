@@ -263,7 +263,8 @@ type
       kernel. A kernel thread inherits its creator's. }
     LedgerOwner: LongWord;
 
-    { Kernel mutexes (Kernel.Mutex) it holds, each acquisition counted:
+    { Kernel mutexes (Kernel.Mutex) and shared locks (Kernel.SharedLocks)
+      it holds, each acquisition counted:
       a fault is survived at a recovery point only with no more held
       than when the point was entered (Kernel.RecoveryPoints). }
     HeldKernelMutexes: LongInt;

@@ -371,13 +371,26 @@ begin
   if Node = nil then
     Exit;
   PreviousLevel := AcquireSpinLock(QueueLock);
-  { One queued report a node: the others are counted when it runs. }
+  { One queued report a node: the others are counted when it runs;
+    but a driver call that never returned replaces what was queued (its
+    stop must not be called while a thread is still in the driver). }
   for Index := 0 to PendingCount - 1 do
-    if Pending[(PendingStart + Index) mod PendingCapacity].NodeId = Node^.Id then
+  begin
+    Slot := (PendingStart + Index) mod PendingCapacity;
+    if Pending[Slot].NodeId = Node^.Id then
     begin
+      if (Pending[Slot].Kind <> Kind) and not FailureAllowsStop(Kind) then
+      begin
+        Pending[Slot].Kind := Kind;
+        if Text = nil then
+          Pending[Slot].Text[0] := #0
+        else
+          CopyText(@Pending[Slot].Text[0], Text, SizeOf(Pending[Slot].Text));
+      end;
       ReleaseSpinLock(QueueLock, PreviousLevel);
       Exit;
     end;
+  end;
   if PendingCount >= PendingCapacity then
   begin
     Inc(PendingDropped);

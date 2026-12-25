@@ -51,8 +51,13 @@
   Atheros' AR9xxx and QCA988x, Qualcomm's WCN6855, WCN7850 and SDX62,
   NVIDIA's GB10 ports and 2340 family, ASMedia's 1164
   (quirk_no_bus_reset); no PM reset for AMD's display functions not on
-  a root bus (quirk_no_pm_reset). A hot plug slot's own reset
-  (pci_dev_reset_slot_function) and CXL's bus reset are not built.
+  a root bus (quirk_no_pm_reset); Samsung's a80c and a80d waited for
+  after an FLR though they claim Immediate Readiness
+  (quirk_no_imm_ready). A hot plug slot's own reset
+  (pci_dev_reset_slot_function) and CXL's bus reset are not built; a
+  bus reset below a hot plug port keeps the port's rescans from taking
+  its link down for a removal (Io.PciHotplug.BeginPciLinkReset), what
+  pciehp_reset_slot does for Linux by masking the slot's link events.
 
   The recovery ladder asks for the function's reset first, and for the
   strongest the bus offers (the bus method, when there is one) after a
@@ -95,6 +100,7 @@ uses
   Io.Pci,
   Io.PciBus,
   Io.PciPower,
+  Io.PciHotplug,
   Io.AcpiDevicePower;
 
 const
@@ -227,9 +233,19 @@ begin
   Result := FindPciCapability(Pci, PciCapabilityExpress);
 end;
 
+{ dev->imm_ready: the status register's Immediate Readiness, read while
+  the function answers (Linux reads it at enumeration; during a reset a
+  function may discard reads, or answer all ones, which has the bit
+  set), not for Samsung's a80c and a80d, which advertise it and are not
+  ready after an FLR (quirk_no_imm_ready). }
 function ImmediatelyReady(Pci: PPciDevice): Boolean;
+var
+  Status: Word;
 begin
-  Result := (PciRead16(Pci, PciConfigurationStatus) and PciStatusImmediateReadiness) <> 0;
+  if (Pci^.VendorId = VendorSamsung) and ((Pci^.DeviceId = $A80C) or (Pci^.DeviceId = $A80D)) then
+    Exit(False);
+  Status := PciRead16(Pci, PciConfigurationStatus);
+  Result := (Status <> $FFFF) and ((Status and PciStatusImmediateReadiness) <> 0);
 end;
 
 { pci_dev_config_accessible. }
@@ -282,16 +298,18 @@ end;
 function DoFlr(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Express: Word;
+  Immediate: Boolean;
 begin
   Result := False;
   if not ConfigurationAccessible(Node, Pci, 'FLR') then
     Exit;
+  Immediate := ImmediatelyReady(Pci);
   Express := ExpressOffset(Pci);
   if not WaitForPending(Pci, Express + ExpressDeviceStatus, ExpressDeviceStatusTransactionsPending) then
     Say(Node, 'timed out waiting for pending transaction; performing function level reset anyway', nil);
   PciWrite16(Pci, Express + ExpressDeviceControl,
     PciRead16(Pci, Express + ExpressDeviceControl) or ExpressDeviceControlFlr);
-  if ImmediatelyReady(Pci) then
+  if Immediate then
     Exit(True);
   SleepMilliseconds(FlrSettleMilliseconds);
   Result := WaitForPciFunctionReady(Pci, ResetReadyPollMilliseconds);
@@ -314,12 +332,15 @@ end;
 
 { pci_af_flr. }
 function DoAdvancedFlr(Node: PDeviceNode; Pci: PPciDevice; Offset: Word): Boolean;
+var
+  Immediate: Boolean;
 begin
+  Immediate := ImmediatelyReady(Pci);
   { The word at the control offset has the status in its high byte. }
   if not WaitForPending(Pci, Offset + AdvancedControl, AdvancedStatusTransactionsPending shl 8) then
     Say(Node, 'timed out waiting for pending transaction; performing AF function level reset anyway', nil);
   PciWrite8(Pci, Offset + AdvancedControl, AdvancedControlFlr);
-  if ImmediatelyReady(Pci) then
+  if Immediate then
     Exit(True);
   SleepMilliseconds(FlrSettleMilliseconds);
   Result := WaitForPciFunctionReady(Pci, ResetReadyPollMilliseconds);
@@ -389,12 +410,16 @@ var
   Control: Word;
 begin
   BridgePci := PciOfNode(Bridge);
+  { The link goes down: a hot plug port's rescan meanwhile must not take
+    it for a removal (pciehp_reset_slot's part). }
+  BeginPciLinkReset;
   Control := PciRead16(BridgePci, BridgeControl);
   PciWrite16(BridgePci, BridgeControl, Control or BridgeControlSecondaryReset);
   SleepMilliseconds(SecondaryResetHoldMilliseconds);
   PciWrite16(BridgePci, BridgeControl, Control and not BridgeControlSecondaryReset);
   Result := WaitForPciSecondaryBus(Bridge) and
     WaitForPciFunctionReady(PciOfNode(Node), ResetReadyPollMilliseconds);
+  EndPciLinkReset;
 end;
 
 function DeviceSpecificKind(Pci: PPciDevice): TDeviceSpecificKind;

@@ -1083,6 +1083,15 @@ begin
     Exit;
   end;
   AcquireMutex(ActionLock);
+  { Again under the lock: another restart (the ladder's, or a reset by
+    hand) may have run meanwhile. }
+  if Node^.State <> DeviceStateStarted then
+  begin
+    CopyText(Reason, 'it is not started', Capacity);
+    ReleaseMutex(ActionLock);
+    FreeKernelMemory(Action);
+    Exit;
+  end;
   BuildPlan(Node);
   Action^.Action := DeviceActionRestart;
   Action^.Flags := ActionForRecovery;
@@ -1138,6 +1147,15 @@ begin
     Exit;
   end;
   AcquireMutex(ActionLock);
+  { Again under the lock: a recovery that ran meanwhile (the ladder's,
+    or a reset by hand) may have started it, and a started driver's
+    resources must not be fenced and reclaimed under it. }
+  if (Node^.State <> DeviceStateFailed) or (Node^.HeldStatus <> 0) then
+  begin
+    CopyText(Reason, 'it is not failed', Capacity);
+    ReleaseMutex(ActionLock);
+    Exit;
+  end;
   Owner := LongWord(Node^.Id);
   ForgetNodeHealthReporters(Node);
   { Its class devices wait for the driver to come back. }

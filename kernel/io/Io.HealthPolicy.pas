@@ -124,10 +124,15 @@ begin
   Counters.Escalations := 0;
 end;
 
-{ devlink_health_reporter_in_burst: Now before LastRecovery + burst. }
+{ devlink_health_reporter_in_burst: Now before LastRecovery + burst.
+  Never before the first recovery (devlink's last_recovery_ts of 0 is
+  long before jiffies; here a clock in milliseconds since boot would
+  put the first burst-period after boot inside a burst, and the first
+  recovery would go unstamped). }
 function InBurst(const Counters: THealthCounters; Now: QWord): Boolean;
 begin
-  Result := (Counters.BurstMilliseconds > 0) and (Now < Counters.LastRecovery + Counters.BurstMilliseconds);
+  Result := (Counters.BurstMilliseconds > 0) and (Counters.LastRecovery <> 0) and
+    (Now < Counters.LastRecovery + Counters.BurstMilliseconds);
 end;
 
 { devlink_health_recover_abort. }

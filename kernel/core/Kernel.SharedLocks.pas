@@ -122,6 +122,16 @@ begin
   Result := (Lock.ExclusiveOwner = nil) and (Lock.SharedCount = 0);
 end;
 
+{ Each hold counts among the thread's kernel mutexes (TThreadControlBlock.
+  HeldKernelMutexes): a fault in a driver is not survived at its
+  recovery point while a shared lock taken since is held
+  (Kernel.RecoveryPoints), as it would stay held. }
+procedure CountHold(Thread: PThreadControlBlock; Delta: LongInt); inline;
+begin
+  if Thread <> nil then
+    Inc(Thread^.HeldKernelMutexes, Delta);
+end;
+
 { Takes a hold the caller may have now; False if it must wait. }
 function TryTakeSharedLocked(var Lock: TSharedLock; Thread: PThreadControlBlock): Boolean;
 begin
@@ -162,6 +172,7 @@ begin
     WaitCurrentThreadLocked;
     { The releasing thread counted this one among the holders. }
   end;
+  CountHold(Thread, 1);
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
@@ -180,6 +191,7 @@ begin
     WaitCurrentThreadLocked;
     { The releasing thread made this one the owner. }
   end;
+  CountHold(Thread, 1);
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
@@ -190,6 +202,8 @@ begin
   CheckPassiveLevel(Lock);
   PreviousLevel := AcquireDispatcherLock;
   Result := TryTakeSharedLocked(Lock, CurrentThread);
+  if Result then
+    CountHold(CurrentThread, 1);
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
@@ -200,6 +214,8 @@ begin
   CheckPassiveLevel(Lock);
   PreviousLevel := AcquireDispatcherLock;
   Result := TryTakeExclusiveLocked(Lock, CurrentThread);
+  if Result then
+    CountHold(CurrentThread, 1);
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
@@ -271,6 +287,7 @@ begin
     KernelPanicWithCode(PanicSchedulerFailure, 'shared lock released by a thread that does not hold it',
       QWord(@Lock), QWord(Lock.ExclusiveOwner), QWord(CurrentThread), Lock.SharedCount);
   end;
+  CountHold(CurrentThread, -1);
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
