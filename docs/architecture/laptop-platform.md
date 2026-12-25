@@ -394,7 +394,11 @@ starts is a tablet to it. The value is kept and replayed under the
 ring's lock (a switch moving while a reader opens comes after the
 replay), and forgotten when the driver that set it stops
 (`ForgetPlatformKeys`: intel-vbtn, soc-button-array, acer-wmi), as
-Linux's switch state goes with its input device.
+Linux's switch state goes with its input device. A switch of it that
+was on is then told off to the reader there is (a last event of 0,
+`Io.SwitchStates`, host tested): on Linux the switch device vanishes
+and GNOME and iio-sensor-proxy take tablet mode as off, so here the
+display server leaves tablet mode and turns the screen back.
 
 **Compared with Linux after the fact** (a separate reviewer, against
 Linux 7.3.7's hid-sensor-hub.c, hid-sensor-attributes.c,

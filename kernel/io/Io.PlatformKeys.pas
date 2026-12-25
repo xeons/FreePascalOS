@@ -55,7 +55,8 @@ procedure ReportPlatformKey(var Keys: TPlatformKeys; LinuxKey: Word; Code: LongW
 procedure ReportPlatformSwitch(var Keys: TPlatformKeys; Switch: LongWord; Value: LongInt);
 { Its driver stops: the switches it set are no longer told to a new
   reader of /dev/events (Io.InputEvents), as Linux's switch state goes
-  with its input device. }
+  with its input device, and one that was on (tablet mode) is told off
+  to the reader there is. }
 procedure ForgetPlatformKeys(var Keys: TPlatformKeys);
 
 implementation

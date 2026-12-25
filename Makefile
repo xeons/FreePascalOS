@@ -1493,7 +1493,7 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/drivers/platform/Drivers.ChromeEcCells.pas \
 		kernel/drivers/platform/Drivers.ChromeEcPowerDelivery.pas kernel/drivers/platform/Drivers.AmdPmcMailbox.pas \
 		kernel/drivers/hid/Drivers.HidFieldTable.pas kernel/drivers/hid/Drivers.HidSensors.pas \
-		kernel/io/Io.SensorMountMatrix.pas shared/SensorOrientation.pas \
+		kernel/io/Io.SensorMountMatrix.pas kernel/io/Io.SwitchStates.pas shared/SensorOrientation.pas \
 		userland/system/displayserver/Server.Rotation.pas userland/lib/drawing/Drawing.Rectangles.pas \
 		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
 		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas

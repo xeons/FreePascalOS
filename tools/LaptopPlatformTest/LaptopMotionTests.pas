@@ -47,6 +47,7 @@ uses
   Drivers.HidFieldTable,
   Drivers.HidSensors,
   Io.SensorMountMatrix,
+  Io.SwitchStates,
   SensorOrientation,
   Drawing.Rectangles,
   Server.Rotation,
@@ -466,8 +467,40 @@ begin
   end;
 end;
 
+{ The tablet-mode switch's state for /dev/events: kept, replayed, and
+  turned off with a device that goes (Io.SwitchStates). }
+procedure TestSwitchStates;
+const
+  Lid = 0;
+  TabletMode = 2;
+  Dock = 3;
+  VirtualSwitches = 7;
+  Lid0 = 1;
+var
+  States: TSwitchStates;
+  WereOn: LongWord;
+begin
+  InitializeSwitchStates(States);
+  CheckNumber(SwitchValue(States, TabletMode), -1, 'switches: none known at first');
+  NoteSwitch(States, TabletMode, VirtualSwitches, 1);
+  NoteSwitch(States, Dock, VirtualSwitches, 0);
+  NoteSwitch(States, Lid, Lid0, 0);
+  NoteSwitch(States, 99, VirtualSwitches, 1);
+  CheckNumber(SwitchValue(States, TabletMode), 1, 'switches: tablet mode kept for a new reader');
+  CheckNumber(SwitchSource(States, TabletMode), VirtualSwitches, 'switches: with the device that set it');
+  CheckNumber(SwitchValue(States, 99), -1, 'switches: a code past the table is not kept');
+  WereOn := ForgetSwitchSource(States, VirtualSwitches);
+  CheckNumber(WereOn, LongWord(1) shl TabletMode,
+    'switches: the device gone, only its tablet mode (on) is to be told off; its dock was off');
+  CheckNumber(SwitchValue(States, TabletMode), -1, 'switches: the gone device''s tablet mode is not replayed');
+  CheckNumber(SwitchValue(States, Dock), -1, 'switches: nor its dock');
+  CheckNumber(SwitchValue(States, Lid), 0, 'switches: another device''s lid is kept');
+  CheckNumber(ForgetSwitchSource(States, VirtualSwitches), 0, 'switches: forgotten twice, nothing more to tell');
+end;
+
 procedure TestMotionSensors;
 begin
+  TestSwitchStates;
   TestConvertibleHub;
   TestMetricHub;
   TestMountMatrixText;
