@@ -41,6 +41,19 @@
   platform's clock). Then the DesignWare setup proper: the firmware's
   SSCN/FMCN/FPCN counts if the companion has them, else computed.
 
+  Runtime power (docs/architecture/driver-framework-runtime-power.md):
+  Linux has two devices, the LPSS PCI function (intel-lpss-pci: allowed,
+  no delay of its own; its runtime routines save the 64 private
+  registers and hold the function in reset, and on resume let it out
+  and write them back) and the DesignWare platform device below it
+  (1000 ms autosuspend; disabled on suspend, i2c_dw_init on resume).
+  Here they are one node, the PCI function's: 1000 ms, allowed; its
+  suspend disables the DesignWare controller and then does
+  intel_lpss_suspend, its resume intel_lpss_resume and then sets the
+  DesignWare controller up again; the PCI bus saves and restores the
+  configuration and the D-state around them. Transfers hold the node
+  (Io.I2cBuses), so the touchpad's reads resume it.
+
   Stopping (docs/architecture/stop-and-start.md; Linux's
   intel_lpss_remove): the devices on the bus stop first, then the
   DesignWare side is stopped (bus unregistered, its devices' nodes
@@ -89,6 +102,8 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
+  Io.RuntimePowerEngine,
+  Io.RuntimePower,
   Io.PciBus;
 
 const
@@ -98,6 +113,10 @@ const
   { The PCI power management specification's D3hot to D0 recovery. }
   PowerUpMilliseconds = 10;
   AllOnes = $FFFFFFFF;
+  { LPSS_PRIV_REG_COUNT: the private registers intel_lpss_suspend saves. }
+  LpssPrivateRegisterCount = $100 div 4;
+  { The DesignWare platform device's autosuspend delay (dw_i2c_plat_probe). }
+  AutosuspendMilliseconds = 1000;
 
 type
   TLpssInterruptKind = (LpssInterruptNone, LpssInterruptMessage, LpssInterruptLine);
@@ -111,6 +130,8 @@ type
     BarLength: QWord;
     Controller: PDesignWareI2c;
     InterruptKind: TLpssInterruptKind;
+    { intel_lpss's priv_ctx. }
+    PrivateContext: array[0..LpssPrivateRegisterCount - 1] of LongWord;
   end;
 
 function ReadLpss(Lpss: PLpssI2c; Offset: LongWord): LongWord;
@@ -461,6 +482,40 @@ begin
   Result := True;
 end;
 
+{ i2c_dw_runtime_suspend, then intel_lpss_suspend: the context saved and,
+  an I2C function being no UART, the function held in reset. }
+function SuspendLpssI2cDevice(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Lpss: PLpssI2c;
+  Index: LongInt;
+begin
+  Result := RuntimePowerDone;
+  Lpss := PLpssI2c(Node^.DriverContext);
+  if Lpss = nil then
+    Exit;
+  SuspendDesignWareController(Lpss^.Controller);
+  for Index := 0 to LpssPrivateRegisterCount - 1 do
+    Lpss^.PrivateContext[Index] := ReadLpss(Lpss, LpssPrivateOffset + LongWord(Index) * 4);
+  WriteLpss(Lpss, LpssResets, 0);
+end;
+
+{ intel_lpss_resume (out of reset, the context written back), then
+  i2c_dw_runtime_resume. }
+function ResumeLpssI2cDevice(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Lpss: PLpssI2c;
+  Index: LongInt;
+begin
+  Result := RuntimePowerDone;
+  Lpss := PLpssI2c(Node^.DriverContext);
+  if Lpss = nil then
+    Exit;
+  WriteLpss(Lpss, LpssResets, LpssResetsReleased);
+  for Index := 0 to LpssPrivateRegisterCount - 1 do
+    WriteLpss(Lpss, LpssPrivateOffset + LongWord(Index) * 4, Lpss^.PrivateContext[Index]);
+  ResumeDesignWareController(Lpss^.Controller);
+end;
+
 function StopLpssI2cDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
 var
   Lpss: PLpssI2c;
@@ -543,7 +598,14 @@ begin
   if not FindLpssI2cPlatform(Pci^.DeviceId, Platform) then
     Exit(DeviceStartDeclined);
   if ProbeLpss(Pci, Node, Platform) then
+  begin
+    { intel_lpss_pci_probe's pm_runtime_put and pm_runtime_allow, with
+      the DesignWare device's delay. }
+    SetDevicePowerDelay(Node, AutosuspendMilliseconds);
+    AllowDevicePowerDown(Node);
+    DeviceSupportsRuntimePower(Node);
     Exit(DeviceStartOk);
+  end;
   SetNodeReason(Node, 'no ACPI companion, or its controller could not be registered');
   Result := DeviceStartFailed;
 end;
@@ -571,6 +633,10 @@ begin
   { docs/architecture/stop-and-start.md }
   LpssDescription.StopDevice := @StopLpssI2cDevice;
   LpssDescription.RemoveDevice := @RemoveLpssI2cDevice;
+  LpssDescription.RuntimeSuspend := @SuspendLpssI2cDevice;
+  { intel_lpss_prepare answers 0: resumed for every system sleep. }
+  LpssDescription.Flags := LpssDescription.Flags or DriverFlagNoDirectComplete;
+  LpssDescription.RuntimeResume := @ResumeLpssI2cDevice;
 end;
 
 end.

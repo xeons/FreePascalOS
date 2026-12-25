@@ -100,6 +100,10 @@ const
     suspend when the interface is not in use. Without it a bound
     interface keeps its device up. }
   DriverFlagUsbSupportsAutosuspend = $40;
+  { A driver whose device is resumed for every system sleep, never left
+    suspended through it (Linux's DPM_FLAG_NO_DIRECT_COMPLETE, or a
+    prepare routine answering 0, as intel-lpss's). }
+  DriverFlagNoDirectComplete = $80;
 
   { TDeviceNode.Flags past the ABI's (DeviceNodeFlag*, never shown): a
     function sub-node whose parent's driver stopped (Io.SubFunctions):

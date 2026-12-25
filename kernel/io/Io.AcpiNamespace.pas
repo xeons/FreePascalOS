@@ -49,6 +49,17 @@ function AcpiNamespaceIsLoaded: Boolean;
 procedure LockAmlInterpreter;
 procedure UnlockAmlInterpreter;
 
+type
+  { Told (the interpreter's lock held, before the access) that AML
+    reaches an I/O port of the range. }
+  TAcpiPortWatch = procedure(Context: Pointer; Port: Word);
+
+{ A driver's claim on an I/O range AML may reach too (Linux's
+  acpi_install_address_space_handler for SystemIO, as i2c-i801 has it):
+  Watch is told of each access to First..Last. Up to four ranges. }
+procedure WatchAcpiPorts(First, Last: Word; Watch: TAcpiPortWatch; Context: Pointer);
+procedure StopWatchingAcpiPorts(Context: Pointer);
+
 implementation
 
 uses
@@ -212,12 +223,65 @@ begin
   end;
 end;
 
+const
+  MaximumPortWatches = 4;
+
+type
+  TPortWatchEntry = record
+    First: Word;
+    Last: Word;
+    Watch: TAcpiPortWatch;
+    Context: Pointer;
+  end;
+
+var
+  PortWatches: array[0..MaximumPortWatches - 1] of TPortWatchEntry;
+
+procedure WatchAcpiPorts(First, Last: Word; Watch: TAcpiPortWatch; Context: Pointer);
+var
+  Index: Integer;
+begin
+  LockAmlInterpreter;
+  for Index := 0 to MaximumPortWatches - 1 do
+    if not Assigned(PortWatches[Index].Watch) then
+    begin
+      PortWatches[Index].First := First;
+      PortWatches[Index].Last := Last;
+      PortWatches[Index].Context := Context;
+      PortWatches[Index].Watch := Watch;
+      Break;
+    end;
+  UnlockAmlInterpreter;
+end;
+
+procedure StopWatchingAcpiPorts(Context: Pointer);
+var
+  Index: Integer;
+begin
+  LockAmlInterpreter;
+  for Index := 0 to MaximumPortWatches - 1 do
+    if Assigned(PortWatches[Index].Watch) and (PortWatches[Index].Context = Context) then
+      PortWatches[Index].Watch := nil;
+  UnlockAmlInterpreter;
+end;
+
+procedure TellPortWatches(Port: Word);
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumPortWatches - 1 do
+    if Assigned(PortWatches[Index].Watch) and (Port >= PortWatches[Index].First) and
+       (Port <= PortWatches[Index].Last) then
+      PortWatches[Index].Watch(PortWatches[Index].Context, Port);
+end;
+
 function ReadPort(Port: QWord; Width: Byte; out Value: QWord): Boolean;
 begin
   Result := Port <= $FFFF;
   Value := 0;
   if not Result then
     Exit;
+  TellPortWatches(Word(Port));
   case Width of
     8: Value := ReadPortByte(Word(Port));
     16: Value := ReadPortWord(Word(Port));
@@ -232,6 +296,7 @@ begin
   Result := Port <= $FFFF;
   if not Result then
     Exit;
+  TellPortWatches(Word(Port));
   case Width of
     8: WritePortByte(Word(Port), Byte(Value));
     16: WritePortWord(Word(Port), Word(Value));

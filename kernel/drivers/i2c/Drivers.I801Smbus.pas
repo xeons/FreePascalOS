@@ -36,9 +36,21 @@
 
   Not done (Linux does): the interrupt (completions are polled every
   quarter millisecond, as Linux without one), PEC, Host Notify, the TCO
-  watchdog and the iTCO and GPIO multiplexer platform devices, and
-  ACPI's claim on the host (Linux lets AML that touches the SMBus I/O
-  range through an operation region have the host for good).
+  watchdog and the iTCO and GPIO multiplexer platform devices.
+
+  ACPI's claim (i801_acpi_io_handler): once AML touches the SMBus I/O
+  range, the firmware has the host for good: the driver's transactions
+  fail (Linux: -EBUSY) and the function is held up. Linux watches the
+  SystemIO operation regions in the companion's scope; here every AML
+  access to the range counts (Io.AcpiNamespace's port watch). Linux
+  resumes the function before AML's access goes on (get_sync); here,
+  inside the interpreter (whose lock a resume may need for _PS0), the
+  resume is asked and not waited for.
+
+  Runtime power (i801_probe): 1000 ms autosuspend, allowed; each
+  transaction holds the function (i801_access, through Io.I2cBuses).
+  No runtime routines of its own (Linux has none): the PCI bus saves
+  the configuration and, with a PM capability, puts it in D3hot.
 
   Stopping (docs/architecture/stop-and-start.md): the bus unregistered
   (the devices on it stop first), the host configuration and control
@@ -76,6 +88,7 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
+  Io.RuntimePower,
   Drivers.I801SmbusTransactions,
   Debug.Output;
 
@@ -87,6 +100,8 @@ const
     transaction at 100 kHz is some 0.4 ms. }
   SpinNanoseconds = 2 * NanosecondsPerMillisecond;
   PauseNanoseconds = 250 * 1000;
+  { i801_probe's pm_runtime_set_autosuspend_delay. }
+  AutosuspendMilliseconds = 1000;
 
 type
   TI801Id = record
@@ -143,6 +158,10 @@ type
     { Polling: when this wait began, and whether it spins yet. }
     WaitStarted: QWord;
     EnabledByUs: Boolean;
+    Node: PDeviceNode;
+    BarLength: Word;
+    { AML touched the SMBus range (Linux's acpi_reserved). }
+    AcpiReserved: Boolean;
   end;
 
 { --- Register access ------------------------------------------------------------ }
@@ -209,6 +228,8 @@ begin
   Smbus := PI801Smbus(Bus^.Context);
   if Address > $7F then
     Exit(I2cBadRequest);
+  if Smbus^.AcpiReserved then
+    Exit(I2cFailed);
   Smbus^.WaitStarted := ClockNanoseconds;
   Status := I801Transaction(Smbus^.Host, Byte(Address), Protocol, IsRead, Command, Data, DataLength);
   case Status of
@@ -305,6 +326,22 @@ begin
   DebugEndMessage;
 end;
 
+{ The interpreter's lock held. }
+procedure NoteAcpiAccess(Context: Pointer; Port: Word);
+var
+  Smbus: PI801Smbus;
+begin
+  Smbus := PI801Smbus(Context);
+  if Smbus^.AcpiReserved then
+    Exit;
+  Smbus^.AcpiReserved := True;
+  DebugWriteLine('[i801] BIOS is accessing SMBus registers: driver SMBus register access inhibited');
+  if DevicePowerIsActive(Smbus^.Node) then
+    HoldDevicePowerNoResume(Smbus^.Node)
+  else
+    HoldDevicePowerAsync(Smbus^.Node);
+end;
+
 function StartI801Device(Node: PDeviceNode): TDeviceStartStatus;
 var
   Pci: PPciDevice;
@@ -328,7 +365,9 @@ begin
   if Smbus = nil then
     Exit(DeviceStartFailed);
   Smbus^.Pci := Pci;
+  Smbus^.Node := Node;
   Smbus^.Ports := Word(Bar.PhysicalAddress);
+  Smbus^.BarLength := Word(Bar.SizeInBytes);
   PciEnableDevice(Pci, False);
   Configuration := PciRead8(Pci, I801HostConfiguration);
   Smbus^.EnabledByUs := (Configuration and I801HostConfigurationEnable) = 0;
@@ -356,8 +395,13 @@ begin
   Smbus^.Bus.Smbus := @SmbusOnI801;
   Smbus^.Bus.Functionality := I801Functionality(Smbus^.Host);
   Smbus^.Bus.Context := Smbus;
+  Smbus^.Bus.PowerNode := Node;
   Node^.DriverContext := Smbus;
+  WatchAcpiPorts(Smbus^.Ports, Smbus^.Ports + Smbus^.BarLength - 1, @NoteAcpiAccess, Smbus);
   RegisterI2cBus(@Smbus^.Bus);
+  SetDevicePowerDelay(Node, AutosuspendMilliseconds);
+  AllowDevicePowerDown(Node);
+  DeviceSupportsRuntimePower(Node);
   Result := DeviceStartOk;
 end;
 
@@ -369,8 +413,15 @@ begin
   if Smbus = nil then
     Exit(True);
   Result := UnregisterI2cBus(@Smbus^.Bus);
-  if Result then
-    RestoreI801Host(Smbus^.Host);
+  if not Result then
+    Exit;
+  StopWatchingAcpiPorts(Smbus);
+  { The registers given back with the function up (the stop's hold:
+    i801_remove's get_noresume); ACPI's claim lets go of its own. }
+  RestoreI801Host(Smbus^.Host);
+  if Smbus^.AcpiReserved then
+    ReleaseDevicePowerNoIdle(Node);
+  Smbus^.AcpiReserved := False;
 end;
 
 procedure RemoveI801Device(Node: PDeviceNode);
@@ -402,6 +453,8 @@ begin
   RegisterPciDriver(I801Description, 'i801-smbus', @I801Matches[0], DeviceServiceIoSystem, @StartI801Device);
   I801Description.StopDevice := @StopI801Device;
   I801Description.RemoveDevice := @RemoveI801Device;
+  { i801_probe's DPM_FLAG_NO_DIRECT_COMPLETE. }
+  I801Description.Flags := I801Description.Flags or DriverFlagNoDirectComplete;
 end;
 
 end.

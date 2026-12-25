@@ -1277,7 +1277,8 @@ var
   Bus: Integer;
 begin
   Bus := BusOf(Node);
-  Result := (Bus >= 0) and Buses[Bus].NoDirectComplete;
+  Result := ((Bus >= 0) and Buses[Bus].NoDirectComplete) or
+    ((Node^.Driver <> nil) and ((Node^.Driver^.Flags and DriverFlagNoDirectComplete) <> 0));
 end;
 
 function DevicePowerStaysDownForSleep(Node: PDeviceNode): Boolean;

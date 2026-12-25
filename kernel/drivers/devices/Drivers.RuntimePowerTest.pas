@@ -74,6 +74,9 @@ uses
   Io.RuntimePower,
   Io.AcpiDevicePower,
   Drivers.Xhci,
+  Io.I2cBuses,
+  Io.I2cSmbus,
+  Runtime.Text,
   Relay.Index,
   Debug.Output;
 
@@ -297,6 +300,52 @@ begin
     'usb: tablet and xHCI down again after the wakeup');
 end;
 
+{ The i801 SMBus host of q35 (8086:2930): suspended between
+  transactions (i801_probe's 1000 ms, each transaction held). }
+procedure RunI2cChecks;
+const
+  I2cDelayMilliseconds = 1000;
+  I2cWaitMilliseconds = 5000;
+  ProbeAddress = $50;
+var
+  Bus: PI2cBus;
+  Index: Integer;
+  Node: PDeviceNode;
+  Data: array[0..SmbusDataCapacity] of Byte;
+  DataLength: LongWord;
+  Outcome: TI2cResult;
+  Transfers: QWord;
+  Released: QWord;
+  Waited: Int64;
+begin
+  Bus := nil;
+  for Index := 0 to I2cBusCount - 1 do
+    if (I2cBusAt(Index)^.Kind <> nil) and TextIsEqual(I2cBusAt(Index)^.Kind, 'i801') then
+      Bus := I2cBusAt(Index);
+  Check((Bus <> nil) and (Bus^.PowerNode <> nil), 'i2c: the i801 SMBus host found');
+  if (Bus = nil) or (Bus^.PowerNode = nil) then
+    Exit;
+  Node := PDeviceNode(Bus^.PowerNode);
+  Check(PrepareI2cBus(Bus, I2cStandardSpeed), 'i2c: the bus set up');
+  Check(WaitForStatusLimit(Node, RuntimePowerSuspended, I2cWaitMilliseconds) >= 0,
+    'i2c: the idle SMBus host suspended');
+  Transfers := Bus^.Transfers;
+  DataLength := 0;
+  Outcome := I2cSmbusTransfer(Bus, ProbeAddress, DriverSmbusQuick, False, 0, @Data[0], DataLength);
+  Check((Bus^.Transfers = Transfers + 1) and (Outcome in [I2cDone, I2cNoAnswer]),
+    'i2c: a transaction on the suspended host');
+  Check(StatusOf(Node) = RuntimePowerActive, 'i2c: the transaction resumed the host');
+  SleepMilliseconds(I2cDelayMilliseconds div 2);
+  DataLength := 0;
+  I2cSmbusTransfer(Bus, ProbeAddress, DriverSmbusQuick, False, 0, @Data[0], DataLength);
+  Released := UptimeMilliseconds;
+  Check(StatusOf(Node) = RuntimePowerActive, 'i2c: still up between transactions within the delay');
+  Waited := WaitForStatusLimit(Node, RuntimePowerSuspended, I2cWaitMilliseconds);
+  Say('i2c: suspended again after (ms): ', Int64(UptimeMilliseconds - Released));
+  Check((Waited >= 0) and (UptimeMilliseconds - Released + 5 >= I2cDelayMilliseconds),
+    'i2c: suspended again once the 1000 ms delay passed');
+end;
+
 procedure RunChecks(Context: Pointer);
 var
   Node: PDeviceNode;
@@ -389,6 +438,7 @@ begin
   Check(WaitForStatus(TestNode, RuntimePowerSuspended) >= 0, 'restarted device suspended again');
 
   RunUsbChecks;
+  RunI2cChecks;
 
   DebugBeginMessage;
   DebugWriteTag('rtpm-test');

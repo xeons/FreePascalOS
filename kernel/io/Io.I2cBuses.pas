@@ -36,6 +36,13 @@
   plain transfers; I2cTransfer on it fails I2cUnsupported. On an I2C
   controller I2cSmbusTransfer is carried out as I2C transfers
   (Io.I2cSmbus, Linux's i2c_smbus_xfer_emulated).
+
+  Runtime power: the controller's node is held around each transfer and
+  the setup, taken before the bus's turn (i2c_dw_xfer_common's
+  PM_RUNTIME_ACQUIRE_AUTOSUSPEND, i801_access's pm_runtime_get_sync and
+  pm_runtime_put_autosuspend), so it is up for it and suspends once its
+  delay passes after the last one. A controller whose driver does not
+  take part is not affected.
 }
 unit Io.I2cBuses;
 
@@ -112,6 +119,9 @@ type
       the ACPI node, or the PCI function's for an LPSS controller). }
     Device: PPlatformDevice;
     Node: Pointer;
+    { The controller's own device node, held around each transfer
+      (runtime power); nil: none held. }
+    PowerNode: Pointer;
     Prepare: TI2cPrepareRoutine;
     Transfer: TI2cTransferRoutine;
     { An SMBus host's (nil: SMBus carried out as I2C transfers), and what
@@ -175,8 +185,21 @@ uses
   Runtime.Memory,
   Io.I2cSmbus,
   Io.DeviceNodes,
+  Io.RuntimePower,
   Io.PlatformConnections,
   Io.I2cBusNodes;
+
+procedure HoldController(Bus: PI2cBus);
+begin
+  if Bus^.PowerNode <> nil then
+    HoldDevicePower(PDeviceNode(Bus^.PowerNode));
+end;
+
+procedure ReleaseController(Bus: PI2cBus);
+begin
+  if Bus^.PowerNode <> nil then
+    ReleaseDevicePower(PDeviceNode(Bus^.PowerNode));
+end;
 
 var
   Buses: array[0..MaximumI2cBuses - 1] of PI2cBus;
@@ -241,6 +264,7 @@ end;
 
 function PrepareI2cBus(Bus: PI2cBus; Speed: LongWord): Boolean;
 begin
+  HoldController(Bus);
   AcquireMutex(Bus^.Turn);
   if not Bus^.IsPrepared then
   begin
@@ -250,6 +274,7 @@ begin
   end;
   Result := Bus^.IsPrepared;
   ReleaseMutex(Bus^.Turn);
+  ReleaseController(Bus);
 end;
 
 function I2cTransfer(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord; ReadData: PByte;
@@ -259,12 +284,14 @@ begin
     Exit(I2cBadRequest);
   if not Assigned(Bus^.Transfer) then
     Exit(I2cUnsupported);
+  HoldController(Bus);
   AcquireMutex(Bus^.Turn);
   Result := Bus^.Transfer(Bus, Address, WriteData, WriteLength, ReadData, ReadLength);
   Inc(Bus^.Transfers);
   if Result <> I2cDone then
     Inc(Bus^.Failures);
   ReleaseMutex(Bus^.Turn);
+  ReleaseController(Bus);
 end;
 
 function I2cBusFunctionality(Bus: PI2cBus): LongWord;
@@ -289,12 +316,14 @@ begin
     Exit(I2cUnsupported);
   if Assigned(Bus^.Smbus) then
   begin
+    HoldController(Bus);
     AcquireMutex(Bus^.Turn);
     Result := Bus^.Smbus(Bus, Address, Protocol, IsRead, Command, Data, DataLength);
     Inc(Bus^.Transfers);
     if Result <> I2cDone then
       Inc(Bus^.Failures);
     ReleaseMutex(Bus^.Turn);
+    ReleaseController(Bus);
     Exit;
   end;
   case PlanEmulatedSmbus(Protocol, IsRead, Command, Data, DataLength, Plan) of
