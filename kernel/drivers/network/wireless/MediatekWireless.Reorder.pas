@@ -337,7 +337,8 @@ begin
     if Slot <> NoReorderSlot then
     begin
       Dec(Remaining);
-      if Now >= Pool[Slot].Time + MediatekReorderTimeout(Tid.Number) then
+      { time_after32(jiffies, reorder_time + timeout): strictly after. }
+      if Now > Pool[Slot].Time + MediatekReorderTimeout(Tid.Number) then
         ReleaseFrames(Tid, Pool, Pool[Slot].Sn, Deliver, Context);
     end;
     Index := (Index + 1) mod Tid.Size;

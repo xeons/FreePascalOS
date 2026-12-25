@@ -166,6 +166,8 @@ begin
   CheckMediatekReorderTimeouts(Tid, Pool, 1050, @Record_, nil);
   Check(Delivered = '', 'a held frame waits for its timeout');
   CheckMediatekReorderTimeouts(Tid, Pool, 1100, @Record_, nil);
+  Check(Delivered = '', 'at 100 ms it still waits (time_after32)');
+  CheckMediatekReorderTimeouts(Tid, Pool, 1101, @Record_, nil);
   Check((Delivered = '118 ') and (Tid.Head = 119), 'after 100 ms it is handed on and the window moves past it');
   Check(MediatekReorderTimeout(5) = 40, 'TIDs 4-7 wait 40 ms');
   { Sequence numbers wrap. }
