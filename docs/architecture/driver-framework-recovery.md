@@ -312,7 +312,9 @@ lifetime bug, not the module's fault): power handlers' and ACPI port
 watches' entries left behind by a removal (cleared); USB interface
 drivers' stop entries and ACPI platform drivers' slots never let go
 (the driver going routines); AHCI leaking an empty ATAPI port's memory,
-device object and SCSI registration at every start (`AbandonPort`);
+device object and SCSI registration at every start (now kept as a port
+of the controller in the SCSI class, as Linux keeps an empty sr
+device: `KeepEmptyPacketPort`; a port given up on is `AbandonPort`'s);
 thread objects keeping their start routine after the thread ended
 (cleared); the device manager's action plan, one block reused by every
 action, keeping the driver descriptions of the last one (cleared when
