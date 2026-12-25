@@ -98,6 +98,29 @@ function StopNodesGoingAway(Node: PDeviceNode): LongWord;
   found. Passive level. }
 function StopNodesForLostPart(Node: PDeviceNode): LongWord;
 
+type
+  TRecoveryRestartOutcome = (RecoveryRestartRecovered, RecoveryRestartRefused, RecoveryRestartStopFailed,
+    RecoveryRestartNotStarted);
+  { The recovery ladder's reset, with Node's driver stopped and removed
+    and the function fenced; False if it could not reset. }
+  TRecoveryResetRoutine = function(Node: PDeviceNode; Context: Pointer): Boolean;
+
+{ The recovery ladder's restart (Io.DeviceRecovery; docs/architecture/
+  driver-framework-recovery.md, "What recovery does"): Node and what
+  depends on it stop (their class devices held: requests wait), Node's
+  driver is removed and what it took reclaimed, Reset runs, and the
+  nodes start again, the held requests let through. Reason says why
+  not, when it did not recover. Passive level. }
+function RecoverNodeByRestart(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
+{ The ladder gave up on Node: with CallStop, it and what depends on it
+  stop (its class devices failed, as an unbind; the dependents wait for
+  it); without (its driver did not return), nothing of its driver is
+  called. Node is then fenced, failed with Reason and held, so that
+  nothing starts it again this boot. Returns the leaks found. Passive
+  level. }
+function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar): LongWord;
+
 implementation
 
 uses
@@ -909,6 +932,121 @@ begin
   Result := Action^.Leaks;
   ReleaseMutex(ActionLock);
   FreeKernelMemory(Action);
+end;
+
+function AllocateActionAndPlan: PAbiDeviceAction;
+var
+  Previous: TLedgerOwner;
+begin
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := PAbiDeviceAction(AllocateZeroedKernelMemory(SizeOf(TAbiDeviceAction)));
+  if (Result <> nil) and (Plan = nil) then
+    Plan := PActionPlan(AllocateZeroedKernelMemory(SizeOf(TActionPlan)));
+  LeaveLedgerOwner(Previous);
+  if (Result <> nil) and (Plan = nil) then
+  begin
+    FreeKernelMemory(Result);
+    Result := nil;
+  end;
+end;
+
+function RecoverNodeByRestart(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
+var
+  Action: PAbiDeviceAction;
+begin
+  Result := RecoveryRestartRefused;
+  if Capacity > 0 then
+    Reason[0] := #0;
+  if (Node = nil) or (Node^.State <> DeviceStateStarted) then
+  begin
+    CopyText(Reason, 'it is not started', Capacity);
+    Exit;
+  end;
+  if not NodeCanStop(Node) then
+  begin
+    CopyText(Reason, NodeStopRefusal(Node), Capacity);
+    Exit;
+  end;
+  Action := AllocateActionAndPlan;
+  if Action = nil then
+  begin
+    CopyText(Reason, 'out of memory', Capacity);
+    Exit;
+  end;
+  AcquireMutex(ActionLock);
+  BuildPlan(Node);
+  Action^.Action := DeviceActionRestart;
+  ComputeImpact(Action^, True);
+  if Action^.Severity = DeviceImpactRefused then
+  begin
+    { Something of the plan cannot stop: nothing is stopped. }
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+    ReleaseMutex(ActionLock);
+    FreeKernelMemory(Action);
+    Exit;
+  end;
+  Action^.Reason[0] := #0;
+  if not StopPlan(Action^) then
+  begin
+    { The node whose stop failed is failed (FailStop); what stopped
+      before it starts again. }
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+    StartPlan(False, nil);
+    SettlePlan;
+    ReleaseMutex(ActionLock);
+    FreeKernelMemory(Action);
+    Exit(RecoveryRestartStopFailed);
+  end;
+  if Assigned(Reset) and Plan^.Stopped[0] and (Node^.State <> DeviceStateRemoved) then
+    Reset(Node, Context);
+  StartPlan(True, nil);
+  SettlePlan;
+  if TargetStarted then
+    Result := RecoveryRestartRecovered
+  else
+  begin
+    CopyText(Reason, @PlanNode(0)^.StatusText[0], Capacity);
+    Result := RecoveryRestartNotStarted;
+  end;
+  ReleaseMutex(ActionLock);
+  FreeKernelMemory(Action);
+end;
+
+function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar): LongWord;
+var
+  Action: PAbiDeviceAction;
+  Stopped: Boolean;
+begin
+  Result := 0;
+  if (Node = nil) or (Node^.State = DeviceStateRemoved) then
+    Exit;
+  Action := AllocateActionAndPlan;
+  AcquireMutex(ActionLock);
+  Stopped := False;
+  if CallStop and (Action <> nil) and (Node^.State = DeviceStateStarted) and NodeCanStop(Node) then
+  begin
+    BuildPlan(Node);
+    Action^.Action := DeviceActionUnbind;
+    Stopped := StopPlan(Action^);
+    { The dependents wait for it. }
+    StartPlan(False, nil);
+    SettlePlan;
+    Result := Action^.Leaks;
+  end;
+  if not Stopped then
+  begin
+    { Its requests fail; its driver keeps what it has (it may still run
+      in it), its function cut off from memory. }
+    HoldClassDevicesOfNode(LongWord(Node^.Id), ClassHoldFail, 0);
+    SettleClassDevicesOfNode(LongWord(Node^.Id));
+    MarkDeviceNodeFailed(Node, Reason);
+  end;
+  FenceNode(Node);
+  HoldDeviceNode(Node, DeviceStatusStartFailedDriver, Reason);
+  ReleaseMutex(ActionLock);
+  if Action <> nil then
+    FreeKernelMemory(Action);
 end;
 
 procedure InitializeDeviceStopping;

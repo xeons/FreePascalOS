@@ -102,6 +102,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.DeviceStopping,
+  Io.DeviceRecovery,
   Io.RuntimePower,
   Io.PciPower,
   Io.SubFunctions,
@@ -199,6 +200,9 @@ begin
     /dev/devices with them. }
   InitializeDeviceManager;
   InitializeDeviceStopping;
+  { The recovery ladder (migration phase 9) and its thread. }
+  InitializeDeviceRecovery;
+  StartDeviceRecovery;
   { Runtime power's thread, before the buses' nodes take part
     (migration phase 4a). }
   InitializeRuntimePower;

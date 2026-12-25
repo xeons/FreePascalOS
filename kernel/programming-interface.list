@@ -101,6 +101,10 @@ Io.DriverStartup
 # delays and policy; the engine's types and constants.
 Io.RuntimePower: DeviceSupportsRuntimePower HoldDevicePower HoldDevicePowerAsync HoldDevicePowerNoResume HoldDevicePowerIfActive ReleaseDevicePower ReleaseDevicePowerIdle ReleaseDevicePowerNoIdle MarkDevicePowerBusy SetDevicePowerDelay AllowDevicePowerDown ForbidDevicePowerDown SetDevicePowerIgnoresChildren SetDevicePowerNoCallbacks SetDevicePowerActive SetDevicePowerSuspended EnableDevicePower DisableDevicePower RequestDevicePowerIdle RequestDevicePowerResume DevicePowerIsSuspended DevicePowerIsActive CallDriverRuntimeSuspend CallDriverRuntimeResume CallDriverRuntimeIdle DriverTakesPartInRuntimePower ReadRuntimePowerRecord DescribeRuntimePower OnRuntimePowerThread RegisterRuntimePowerBus HoldDeviceForClass ReleaseDeviceForClass AddDeviceLatencyRequest UpdateDeviceLatencyRequest RemoveDeviceLatencyRequest DeviceResumeLatency
 Io.RuntimePowerEngine:
+# Recovery (driver-framework-recovery.md): a driver's failure reports,
+# a bus's reset; the policies' types and constants.
+Io.DeviceRecovery: ReportDeviceFailure RegisterBusRecovery DescribeNodeRecovery NodeRecoveryGaveUp
+Io.RecoveryPolicy: DeviceFailureKindName RecoveryResetKindName
 
 [subject the DMA service]
 Io.Dma
@@ -116,6 +120,7 @@ Io.PciBus
 Io.PciSizes
 Io.PciExpansionRom
 Io.PciHotplug
+Io.PciReset: PciResetMethodsOf ResetPciFunction PciResetMethodName DescribePciResetMethods
 Io.PciPower: PciPowerStateOf PciFunctionSuspendState PciBridgeD3Possible SetUpPciPortRuntimePower PciPortMaySuspend WakePciFunctionFromD3 PciFunctionRunWake PciStateName
 
 [subject other buses]
