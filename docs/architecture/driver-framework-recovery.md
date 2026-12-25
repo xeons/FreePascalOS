@@ -353,6 +353,109 @@ reason, or refused). The recovery, driver rebind, device classes,
 suspend to idle, audio registration, USB nodes, module loader and boot
 set QEMU tests pass with it.
 
+### Review after phase 7
+
+A second reading of the unload, the swap and the scans against Linux
+7.3.7 (`kernel/module/main.c`: `delete_module` at 804,
+`try_release_module_ref` and `try_stop_module` at 758 and 772,
+`try_module_get` and `module_put` at 935 and 951, `free_module` at
+1417; `kernel/power/main.c`: `lock_system_sleep` at 67;
+`drivers/nvme/host/core.c`: `nvme_max_retries` = 5 at 72,
+`nvme_decide_disposition` at 408), looking for what can run in or return
+into a copy once it is freed.
+
+**Matches.** `delete_module`'s order of refusals (ENOENT, a module others
+depend on, not live, an init without an exit, then `try_stop_module`'s
+references); `free_module`'s order: the copy taken from the lock-free
+readers' view (its code range and symbol count cleared, `list_del_rcu`
+and `mod_tree_remove`), `synchronize_rcu`, then the memory. The block
+retry is `nvme_decide_disposition`'s: a request is retried while it has
+had fewer than `nvme_max_retries` (5) retries, six sends in all. A
+system sleep and a module change take one lock as `lock_system_sleep`'s
+`system_transition_mutex`. The heap arena's release, the leak count and
+the node attribution read the arena's own slabs and large block list;
+the root check of the `drivers` command, `/dev/modules` (mode 0644,
+only root writes) and the system settings service (an administrator's
+password, as the device actions) hold.
+
+**Fixed.**
+- *The grace period skipped a processor it did not reach.*
+  `RunOnEveryProcessor` gives up on a processor after 1000 yields and
+  goes on with the others; `WaitForModuleGracePeriod` then ended without
+  that processor's quiescent state. It now notes the processors it ran
+  on and tries the missed ones again until each is reached
+  (`synchronize_rcu` waits however long it takes; a processor taken off
+  scheduling counts as quiescent, as an offline one for RCU), saying so
+  once after a second.
+- *A return address at an interrupted stack's top was not counted.* A
+  thread preempted at a routine's first instruction, after its
+  `push rbp`, or after its `leave` before its `ret`, has its caller's
+  return address at `[RSP]` or `[RSP + 8]` of the interrupted context,
+  and RBP still names the caller's frame: the frame chain does not show
+  it. A thread looping in a kernel helper called from module code (the
+  hung copy's case, sampled by the reaper every 5 s) could be read
+  clean there and the copy freed under it. The interrupt frames on the
+  stack give the interrupted RSPs; a code address at either word counts.
+- *A hung copy was freed under a program's call.* The stack scan takes a
+  user thread still running after 5 tries as clean (its calls into a
+  driver were drained by the unload). For a hung copy the call that
+  never returned may be exactly such a thread's, running in the driver
+  on its own processor; the reaper's scan of a hung copy now waits for
+  every running thread.
+- *A copy with a call that never returned was finalized.* A device whose
+  stop did not return in time (DEVICE-FAILED/STOP-TIMED-OUT) or that the
+  recovery disabled for it (DEVICE-DISABLED/DRIVER-HUNG) did not stop a
+  later unload, nor a reload's old copy: the copy's unit finalizations
+  ran under that call. Such a copy is now left hung (its drivers
+  unregistered, its devices without a driver; the unload answers
+  "kept"), finalized and freed by the reaper once no thread is inside it.
+- *A recovery's swap finalized an old copy still in use.* When another
+  device of the module did not move to the fresh copy (its swap refused
+  or rolled back by itself, or no driver of that name), the moves broke
+  off and the old copy was unloaded anyway, its finalizations running
+  under that device's driver (`UnregisterModuleDrivers` keeps a bound
+  driver registered, and its count was not looked at). The other
+  devices now go on moving, and an old copy (or a dropped new one) that
+  still has a bound device is left hung until none is.
+- *The heap walks read unmapped slab pages.* `RefillArenaClass` moves an
+  arena's `NextSlab` past a slab before it maps it outside the heap
+  lock, and leaves the hole when the mapping fails: the reference scan
+  (`VisitKernelHeapBlocks`) and `ReleaseKernelHeapArena` read block
+  headers there and faulted. Pages not mapped are skipped.
+- *The fresh copy's bytes were read outside the change lock.*
+  `RecoverOnFreshCopy` copied the image before taking the lock; an
+  unload meanwhile frees it. Copied under the lock now, after the copy is
+  found live again.
+- *An unload that a device's binding interrupted left the devices
+  already let go without a driver.* They get their drivers back now, as
+  when a device cannot be let go (the drivers unregistered by then stay
+  unregistered: the unload is to be run again).
+
+**Differences kept.**
+- Linux's `try_stop_module` takes the references away and sets GOING in
+  one step before `mod->exit`; here the references are looked at in the
+  decision and the copy goes after its devices are let go. Nothing
+  takes a copy's reference yet (`ReferenceModule` has no caller), so the
+  window has no user; a caller added later wants the check again where
+  the copy goes.
+- A back trace read at passive level (`FindModuleSymbol`'s names) is
+  not covered by the grace period: a thread preempted while printing a
+  copy's routine name can read the symbol table after it is freed.
+  Linux's readers hold `rcu_read_lock` (no preemption in it); here only
+  readers at a raised level are safe. The symbol table is a block of the
+  kernel heap: a stale read prints garbage, a large block's unmapped
+  page would fault.
+- Audio outputs held across a swap are taken back by the node's next
+  registrations in place order: a node with several outputs (an HD Audio
+  codec's speakers, headphones, HDMI) relies on its new driver
+  registering them in the same order.
+
+**Tests after.** `make module-unload-host-test` 48 passed;
+`make module-unload-qemu-test` 86 of 86; `recovery-qemu-test` 55 of 55,
+`module-loader-qemu-test` 36, `driver-rebind-qemu-test` (466 checks
+passed), `boot-set-qemu-test` 48; the interrupt handler, KPI, result
+name, unsigned loop and incremental inline checks.
+
 ## Recovery
 
 Hot swap replaces a driver that works. Recovery replaces one that has
