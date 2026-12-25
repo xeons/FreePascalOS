@@ -163,7 +163,9 @@ uses
 {$ifdef BUILTIN_AC97}
   Drivers.Ac97,
 {$endif}
+{$ifdef BUILTIN_ACP_PDM}
   Drivers.AcpPdm,
+{$endif}
 {$ifdef BUILTIN_E1000}
   Drivers.E1000,
 {$endif}
@@ -217,8 +219,12 @@ uses
   Drivers.UsbBus,
   Drivers.UsbHubs,
   Drivers.UsbStorage,
+{$ifdef BUILTIN_USB_GAMEPADS}
   Drivers.UsbGamepads,
+{$endif}
+{$ifdef BUILTIN_QMK_BACKLIGHT}
   Drivers.QmkKeyboardBacklight,
+{$endif}
   Drivers.UsbHid,
 {$ifdef BUILTIN_USB_AUDIO}
   Drivers.UsbAudio,
@@ -311,15 +317,19 @@ begin
     describe them, PCs' COM ports are probed. }
   RegisterDriverStartup(DriverStageSerialPorts, @StartSerialPorts);
   { The USB drivers, with the device manager, which matches the nodes
-    of the devices xHCI finds against them (among equal ranks the
-    earlier registered is tried first). }
+    of the devices xHCI finds against them by their rules' ranks. }
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbDeviceDriver);
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbHubDriver);
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbStorageDriver);
-  { Before the HID driver: a game pad's X and Y are no pointer, a
-    Framework module's raw HID interface is its backlight. }
+  { The game pads' and a Framework module's backlight win over the HID
+    driver by their rules (the HID driver's is the generic fallback),
+    in whatever order they register. }
+{$ifdef BUILTIN_USB_GAMEPADS}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbGamepadDriver);
+{$endif}
+{$ifdef BUILTIN_QMK_BACKLIGHT}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterQmkBacklightDriver);
+{$endif}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbHidDriver);
 {$ifdef BUILTIN_USB_AUDIO}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbAudioDriver);
@@ -478,8 +488,11 @@ begin
 {$ifdef BUILTIN_AC97}
   RegisterAc97Driver;
 {$endif}
-  { After HD Audio, so the codec's input stays /dev/audioin. }
+  { /dev/audioin stays the codec's input by Io.AudioInput's rule,
+    whichever registers first. }
+{$ifdef BUILTIN_ACP_PDM}
   RegisterAcpMicrophoneDriver;
+{$endif}
 {$ifdef BUILTIN_E1000}
   RegisterE1000Driver;
 {$endif}

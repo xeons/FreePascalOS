@@ -89,6 +89,7 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
+  Io.DeviceStopping,
   Io.TextBuffers,
   Io.DriverStartup,
   Modules.Manifest,
@@ -344,6 +345,53 @@ end;
 
 { The nodes without a driver that a new driver matches are offered
   again; then binding runs. }
+{ A node a generic driver holds (the HID driver's fallback rule) and a
+  new driver's rule outranks is bound again (phase 3's rebind with no
+  driver named: the best match, which may decline and leave it to the
+  generic driver again), as Linux's HID bus reprobes what hid-generic
+  holds when a driver matching it registers. A generic driver that
+  cannot stop keeps it. }
+procedure RebindFromGenericDrivers(Ids: PQWord; Count: LongInt);
+var
+  Position: LongInt;
+  Node: PDeviceNode;
+  Better: PDriverDescription;
+  Action: PAbiDeviceAction;
+  Done: Boolean;
+begin
+  for Position := 0 to Count - 1 do
+  begin
+    Node := FindDeviceNode(Ids[Position]);
+    if (Node = nil) or (Node^.State <> DeviceStateStarted) then
+      Continue;
+    Better := NewDriverOutrankingGeneric(Node);
+    if (Better = nil) or not NodeCanStop(Node) then
+      Continue;
+    Action := PAbiDeviceAction(AllocateZeroedKernelMemory(SizeOf(TAbiDeviceAction)));
+    if Action = nil then
+      Exit;
+    Action^.NodeId := QWord(Node^.Id);
+    Action^.Action := DeviceActionRebind;
+    Done := (RunDeviceAction(Action^, True) = ErrorNone) and (Action^.Done <> 0);
+    FreeKernelMemory(Action);
+    DebugBeginMessage;
+    DebugWrite('[modules] ');
+    DebugWrite(@Node^.Location[0]);
+    DebugWrite(': ');
+    DebugWrite(Better^.Name);
+    if Done then
+      DebugWrite(' outranks its generic driver: bound again, now ')
+    else
+      DebugWrite(' outranks its generic driver: binding it again failed, now ');
+    if Node^.Driver <> nil then
+      DebugWriteLine(Node^.Driver^.Name)
+    else
+      DebugWriteLine('no driver');
+    DebugEndMessage;
+    WriteDeviceNodeLine(Node);
+  end;
+end;
+
 procedure OfferToNewDrivers;
 var
   Ids: PQWord;
@@ -361,6 +409,7 @@ begin
   for Position := 0 to Count - 1 do
     Ids[Position] := QWord(DeviceNodeAt(Position)^.Id);
   UnlockDeviceTree;
+  RebindFromGenericDrivers(Ids, Count);
   for Position := 0 to Count - 1 do
   begin
     Node := FindDeviceNode(Ids[Position]);

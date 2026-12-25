@@ -177,8 +177,13 @@ procedure FormatMatchRule(constref Match: TDeviceMatch; out Text: TMatchText);
   (at most Capacity). }
 function FormatPciIdentifiers(constref Identity: TPciIdentity; Identifiers: PChar; Capacity: Integer): Integer;
 
-{ True if First should win over Second. }
+{ True if First should win over Second. Registration order (Order)
+  decides only between rules alike in rank, vendor, conditions, score
+  and probe. }
 function CandidateIsBetter(constref First, Second: TMatchCandidate): Boolean;
+{ The rules alone (rank as matched, a USB vendor named, conditions,
+  score): 1 if First's is better, -1 if Second's, 0 if alike. }
+function RuleIsBetter(constref First, Second: TMatchCandidate): Integer;
 { Orders the first Count candidates best first. }
 procedure OrderCandidates(var Candidates: array of TMatchCandidate; Count: Integer);
 { The first candidate (in order) that may still be tried: not disabled,
@@ -473,12 +478,36 @@ begin
     Result := Candidate.Rank;
 end;
 
+function NamesUsbVendor(constref Candidate: TMatchCandidate): Boolean;
+begin
+  Result := (Candidate.Match <> nil) and (Candidate.Match^.Bus = DeviceBusUsb) and
+    (Candidate.Match^.VendorId <> MatchAny);
+end;
+
+function RuleIsBetter(constref First, Second: TMatchCandidate): Integer;
+begin
+  if First.Rank <> Second.Rank then
+    Exit(Ord(First.Rank > Second.Rank) * 2 - 1);
+  if NamesUsbVendor(First) <> NamesUsbVendor(Second) then
+    Exit(Ord(NamesUsbVendor(First)) * 2 - 1);
+  if First.Conditions <> Second.Conditions then
+    Exit(Ord(First.Conditions > Second.Conditions) * 2 - 1);
+  if First.MatchScore <> Second.MatchScore then
+    Exit(Ord(First.MatchScore > Second.MatchScore) * 2 - 1);
+  Result := 0;
+end;
+
 function CandidateIsBetter(constref First, Second: TMatchCandidate): Boolean;
 begin
   if First.Disabled <> Second.Disabled then
     Exit(not First.Disabled);
   if EffectiveRank(First) <> EffectiveRank(Second) then
     Exit(EffectiveRank(First) > EffectiveRank(Second));
+  { A USB rule naming the vendor (a Framework module's raw HID
+    interface, a vendor's game pads) over a class rule of the same
+    rank, whichever has more conditions: an id over a class. }
+  if NamesUsbVendor(First) <> NamesUsbVendor(Second) then
+    Exit(NamesUsbVendor(First));
   if First.Conditions <> Second.Conditions then
     Exit(First.Conditions > Second.Conditions);
   if First.MatchScore <> Second.MatchScore then

@@ -595,6 +595,151 @@ entry register AmdGpu.Probe RegisterAmdGpuDriver
 entry register AmdGpu.Report RegisterAmdGpuReports
 rule pci pci:v1002c03
 
+module usb-gamepads
+description USB game controllers (xpad, hid-playstation and HID game pads)
+roots Drivers.UsbGamepads
+entry usb-drivers Drivers.UsbGamepads RegisterUsbGamepadDriver
+rule usb usb:v0079icFFisc5Dip01
+rule usb usb:v0079icFFisc5Dip81
+rule usb usb:v0351icFFisc5Dip01
+rule usb usb:v0351icFFisc5Dip81
+rule usb usb:v03EBicFFisc5Dip01
+rule usb usb:v03EBicFFisc5Dip81
+rule usb usb:v03F0icFFisc5Dip01
+rule usb usb:v03F0icFFisc5Dip81
+rule usb usb:v044FicFFisc5Dip01
+rule usb usb:v044FicFFisc5Dip81
+rule usb usb:v045EicFFisc5Dip01
+rule usb usb:v045EicFFisc5Dip81
+rule usb usb:v046DicFFisc5Dip01
+rule usb usb:v046DicFFisc5Dip81
+rule usb usb:v0502icFFisc5Dip01
+rule usb usb:v0502icFFisc5Dip81
+rule usb usb:v056EicFFisc5Dip01
+rule usb usb:v056EicFFisc5Dip81
+rule usb usb:v06A3icFFisc5Dip01
+rule usb usb:v06A3icFFisc5Dip81
+rule usb usb:v0738icFFisc5Dip01
+rule usb usb:v0738icFFisc5Dip81
+rule usb usb:v07FFicFFisc5Dip01
+rule usb usb:v07FFicFFisc5Dip81
+rule usb usb:v0B05icFFisc5Dip01
+rule usb usb:v0B05icFFisc5Dip81
+rule usb usb:v0C12icFFisc5Dip01
+rule usb usb:v0C12icFFisc5Dip81
+rule usb usb:v0DB0icFFisc5Dip01
+rule usb usb:v0DB0icFFisc5Dip81
+rule usb usb:v0E6FicFFisc5Dip01
+rule usb usb:v0E6FicFFisc5Dip81
+rule usb usb:v0F0DicFFisc5Dip01
+rule usb usb:v0F0DicFFisc5Dip81
+rule usb usb:v1038icFFisc5Dip01
+rule usb usb:v1038icFFisc5Dip81
+rule usb usb:v11C9icFFisc5Dip01
+rule usb usb:v11C9icFFisc5Dip81
+rule usb usb:v11FFicFFisc5Dip01
+rule usb usb:v11FFicFFisc5Dip81
+rule usb usb:v1209icFFisc5Dip01
+rule usb usb:v1209icFFisc5Dip81
+rule usb usb:v12ABicFFisc5Dip01
+rule usb usb:v12ABicFFisc5Dip81
+rule usb usb:v1430icFFisc5Dip01
+rule usb usb:v1430icFFisc5Dip81
+rule usb usb:v146BicFFisc5Dip01
+rule usb usb:v146BicFFisc5Dip81
+rule usb usb:v1532icFFisc5Dip01
+rule usb usb:v1532icFFisc5Dip81
+rule usb usb:v15E4icFFisc5Dip01
+rule usb usb:v15E4icFFisc5Dip81
+rule usb usb:v162EicFFisc5Dip01
+rule usb usb:v162EicFFisc5Dip81
+rule usb usb:v1689icFFisc5Dip01
+rule usb usb:v1689icFFisc5Dip81
+rule usb usb:v16D0icFFisc5Dip01
+rule usb usb:v16D0icFFisc5Dip81
+rule usb usb:v17EFicFFisc5Dip01
+rule usb usb:v17EFicFFisc5Dip81
+rule usb usb:v1949icFFisc5Dip01
+rule usb usb:v1949icFFisc5Dip81
+rule usb usb:v1A86icFFisc5Dip01
+rule usb usb:v1A86icFFisc5Dip81
+rule usb usb:v1BADicFFisc5Dip01
+rule usb usb:v1BADicFFisc5Dip81
+rule usb usb:v1EE9icFFisc5Dip01
+rule usb usb:v1EE9icFFisc5Dip81
+rule usb usb:v20BCicFFisc5Dip01
+rule usb usb:v20BCicFFisc5Dip81
+rule usb usb:v20D6icFFisc5Dip01
+rule usb usb:v20D6icFFisc5Dip81
+rule usb usb:v2345icFFisc5Dip01
+rule usb usb:v2345icFFisc5Dip81
+rule usb usb:v24C6icFFisc5Dip01
+rule usb usb:v24C6icFFisc5Dip81
+rule usb usb:v2563icFFisc5Dip01
+rule usb usb:v2563icFFisc5Dip81
+rule usb usb:v260DicFFisc5Dip01
+rule usb usb:v260DicFFisc5Dip81
+rule usb usb:v2993icFFisc5Dip01
+rule usb usb:v2993icFFisc5Dip81
+rule usb usb:v2C22icFFisc5Dip01
+rule usb usb:v2C22icFFisc5Dip81
+rule usb usb:v2DC8icFFisc5Dip01
+rule usb usb:v2DC8icFFisc5Dip81
+rule usb usb:v2F24icFFisc5Dip01
+rule usb usb:v2F24icFFisc5Dip81
+rule usb usb:v31E3icFFisc5Dip01
+rule usb usb:v31E3icFFisc5Dip81
+rule usb usb:v3285icFFisc5Dip01
+rule usb usb:v3285icFFisc5Dip81
+rule usb usb:v3507icFFisc5Dip01
+rule usb usb:v3507icFFisc5Dip81
+rule usb usb:v3537icFFisc5Dip01
+rule usb usb:v3537icFFisc5Dip81
+rule usb usb:v3651icFFisc5Dip01
+rule usb usb:v3651icFFisc5Dip81
+rule usb usb:v37D7icFFisc5Dip01
+rule usb usb:v37D7icFFisc5Dip81
+rule usb usb:v413DicFFisc5Dip01
+rule usb usb:v413DicFFisc5Dip81
+rule usb usb:v03F0icFFisc47ipD0
+rule usb usb:v044FicFFisc47ipD0
+rule usb usb:v045EicFFisc47ipD0
+rule usb usb:v0738icFFisc47ipD0
+rule usb usb:v0B05icFFisc47ipD0
+rule usb usb:v0E6FicFFisc47ipD0
+rule usb usb:v0F0DicFFisc47ipD0
+rule usb usb:v10F5icFFisc47ipD0
+rule usb usb:v1532icFFisc47ipD0
+rule usb usb:v20D6icFFisc47ipD0
+rule usb usb:v24C6icFFisc47ipD0
+rule usb usb:v294BicFFisc47ipD0
+rule usb usb:v2DC8icFFisc47ipD0
+rule usb usb:v2E24icFFisc47ipD0
+rule usb usb:v2E95icFFisc47ipD0
+rule usb usb:v3285icFFisc47ipD0
+rule usb usb:v3537icFFisc47ipD0
+rule usb usb:v366CicFFisc47ipD0
+rule usb usb:v054Cp0268ic03
+rule usb usb:v054Cp05C4ic03
+rule usb usb:v054Cp09CCic03
+rule usb usb:v054Cp0BA0ic03
+rule usb usb:v054Cp0CE6ic03
+rule usb usb:v054Cp0DF2ic03
+rule usb usb:ic03isc00
+
+module qmk-backlight
+description Framework keyboard modules' backlight (QMK raw HID)
+roots Drivers.QmkKeyboardBacklight
+entry usb-drivers Drivers.QmkKeyboardBacklight RegisterQmkBacklightDriver
+rule usb usb:v32ACic03
+
+module acp-pdm
+description AMD audio coprocessor digital microphones (ACP 6.3 PDM)
+roots Drivers.AcpPdm
+entry register Drivers.AcpPdm RegisterAcpMicrophoneDriver
+rule pci pci:v1022d15E2
+rule sub sub:acp.pdm-dma
+
 # The module loader's own test modules (make module-loader-qemu-test):
 # loaded by name only, each broken in the way its test line says.
 module module-test

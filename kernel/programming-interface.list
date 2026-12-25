@@ -354,6 +354,12 @@ Relay.UsbDevices
 Relay.UsbRaw
 Relay.Rematching
 
+[library qmk-via]
+# QMK's VIA protocol (the raw HID commands a Framework keyboard module's
+# backlight takes), which the backlight driver and the tests' virtual
+# QMK keyboard share.
+Drivers.QmkVia
+
 [library uvc-core]
 # The USB video class's descriptors, controls, modes and payload
 # assembly, which the kernel's camera driver and the tests' virtual

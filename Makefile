@@ -1330,7 +1330,7 @@ hwreport-qemu-test: esp $(SYSTEM_DISK)
 
 # USB devices and interfaces as device nodes in QEMU: the [devices]
 # list's USB part, the tree below the xHCI function, a keyboard
-# interface's candidates (gamepad declined, hid by its class rule),
+# interface's candidates (hid by its fallback class rule, no gamepad),
 # driver.disable=audio, and a USB disk and a keyboard plugged in and
 # out through QEMU's monitor, their nodes bound and removed, with the
 # events (docs/architecture/device-nodes.md, "USB").

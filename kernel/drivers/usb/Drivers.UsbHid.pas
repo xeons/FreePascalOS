@@ -553,7 +553,13 @@ var
 procedure RegisterUsbHidDriver;
 begin
   KeyboardLatencyPath := FindLatencyPath('usb-keyboard', EventLatencyKernelMode);
+  { Linux's hid-generic: every HID interface, but the last choice
+    (DeviceRankGenericFallback): a driver with a rule for the device
+    (the game pads', a Framework module's backlight) is tried first
+    whichever registered first, and one registered later takes the
+    interface from it (Modules.Requests, as hid_bus's reprobe does). }
   HidMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
+  HidMatches[0].Rank := DeviceRankGenericFallback;
   HidMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);
   SetUsbInterfaceDriverStop(HidDriver, @StopHidInterface, @FreeHidInterface);

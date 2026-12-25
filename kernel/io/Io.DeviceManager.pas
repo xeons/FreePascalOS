@@ -168,6 +168,13 @@ function ChosenDriverOf(Node: PDeviceNode): PDriverDescription;
   score); nil if none, if Node is not started or its driver was the
   administrator's choice. }
 function NewDriverOutranking(Node: PDeviceNode): PDriverDescription;
+{ NewDriverOutranking for a node bound by a generic driver's rule
+  (DeviceRankGenericFallback: the HID driver, Linux's hid-generic):
+  the new driver that should have it, nil if none or if the node is
+  bound by a rule of its own. Linux's __hid_bus_driver_added, which
+  reprobes the devices hid-generic holds when a driver that matches
+  them registers. }
+function NewDriverOutrankingGeneric(Node: PDeviceNode): PDriverDescription;
 { Node has no driver (none matched, or each declined) and a new driver
   matches it: its candidates are found again (those that declined keep
   their decline) and it is Found, for the next BindDevices. False if
@@ -1216,11 +1223,7 @@ end;
   are left out (they only order equals). }
 function RuleOutranks(constref Candidate, Other: TMatchCandidate): Boolean;
 begin
-  if Candidate.Rank <> Other.Rank then
-    Exit(Candidate.Rank > Other.Rank);
-  if Candidate.Conditions <> Other.Conditions then
-    Exit(Candidate.Conditions > Other.Conditions);
-  Result := Candidate.MatchScore > Other.MatchScore;
+  Result := RuleIsBetter(Candidate, Other) > 0;
 end;
 
 function NewDriverOutranking(Node: PDeviceNode): PDriverDescription;
@@ -1261,6 +1264,7 @@ begin
       Trial.Rank := Rank;
       Trial.MatchScore := Score;
       Trial.Conditions := MatchConditionCount(Match^);
+      Trial.Match := Match;
       if RuleOutranks(Trial, Best) then
       begin
         Best := Trial;
@@ -1269,6 +1273,24 @@ begin
     end;
   end;
   ReleaseMutex(BindLock);
+end;
+
+function NewDriverOutrankingGeneric(Node: PDeviceNode): PDriverDescription;
+var
+  Index: LongInt;
+  BoundByGeneric: Boolean;
+begin
+  Result := nil;
+  AcquireMutex(BindLock);
+  BoundByGeneric := False;
+  if (Node^.State = DeviceStateStarted) and (Node^.Driver <> nil) then
+    for Index := 0 to Node^.CandidateCount - 1 do
+      if (Drivers[Node^.Candidates[Index].DriverIndex] = Node^.Driver) and
+         (Node^.Candidates[Index].Rank = DeviceRankGenericFallback) then
+        BoundByGeneric := True;
+  ReleaseMutex(BindLock);
+  if BoundByGeneric then
+    Result := NewDriverOutranking(Node);
 end;
 
 function OfferNodeToNewDrivers(Node: PDeviceNode): Boolean;

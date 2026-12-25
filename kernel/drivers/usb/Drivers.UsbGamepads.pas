@@ -81,6 +81,7 @@ uses
 
 const
   VendorDriverName = 'gamepad-vendor';
+  UsbSubclassNoBootInterface = 0;
 
 const
   RequestGetDescriptor = 6;
@@ -372,7 +373,11 @@ begin
   RegisterUsbInterfaceDriver(VendorDriver, VendorDriverName, @VendorMatches[0], @ProbeUsbGamepad);
   SetUsbInterfaceDriverStop(VendorDriver, @StopUsbGamepad, @FreeUsbGamepad);
   RegisterDualModeDriver(VendorDriverName, DriverClassGamepad, True);
-  GamepadMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
+  { A HID game pad: a HID interface that is no boot keyboard or mouse
+    (subclass 0; a boot interface is subclass 1, and no boot protocol
+    is a game pad's). The probe reads its report descriptor and
+    declines what is no controller, which the HID driver then takes. }
+  GamepadMatches[0] := UsbInterfaceClassMatch(UsbClassHid, UsbSubclassNoBootInterface, MatchAny, nil);
   GamepadMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(GamepadDriver, 'gamepad', @GamepadMatches[0], @ProbeUsbGamepad);
   SetUsbInterfaceDriverStop(GamepadDriver, @StopUsbGamepad, @FreeUsbGamepad);
