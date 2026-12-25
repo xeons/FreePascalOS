@@ -1351,6 +1351,17 @@ driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 recovery-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# Module unload and swap (migration phase 7, docs/architecture/
+# driver-framework-recovery.md, "As built (phase 7)"): reloads under
+# load (the system volume's driver, virtio-net during a ping, USB audio
+# while playing), the refusals, CYCLES (MODULE_CYCLES, 100) unloads and
+# loads with the kernel's memory checked, suspend to idle, and the test
+# driver's script: a swap that rolls back, a leak, a kept copy, a stop
+# hanging in module code (fresh copy; unload refused, device disabled).
+.PHONY: module-unload-qemu-test
+module-unload-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-module-unload.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The same with supervisor protection keys on (pks=on; QEMU's TCG, which
 # has PKS, KVM giving guests none): the kernel's data tagged, modules'
 # calls into the kernel through their thunks, the test module's write
@@ -2481,6 +2492,19 @@ $(RECOVERY_TEST): tools/RecoveryTest/RecoveryTest.pas kernel/io/Io.RecoveryPolic
 .PHONY: recovery-host-test
 recovery-host-test: $(RECOVERY_TEST)
 	$(RECOVERY_TEST)
+
+# A module copy's lifetime (docs/architecture/driver-framework-recovery.md,
+# "As built (phase 7)"): states, references, the unload and swap
+# decision, the reference scan's classification.
+MODULE_UNLOAD_TEST := build/tools/ModuleUnloadTest
+
+$(MODULE_UNLOAD_TEST): tools/ModuleUnloadTest/ModuleUnloadTest.pas kernel/modules/Modules.Lifetime.pas
+	@mkdir -p build/tools/module-unload-test-units
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/modules -FEbuild/tools -FUbuild/tools/module-unload-test-units $<
+
+.PHONY: module-unload-host-test
+module-unload-host-test: $(MODULE_UNLOAD_TEST)
+	$(MODULE_UNLOAD_TEST)
 
 # The legacy Memory Stick driver (ms_block) over a simulated stick: boot
 # page and register encodings, the scan's map, reads with ECC states,
