@@ -51,10 +51,20 @@ and why (in Linux's direction wherever Linux has one:
   `Io.DriverStartup`'s stages (`modules-loaded` among them). A module
   loaded after its stage ran
   (every one loaded from disk) has its entries called at load, in
-  order, after its units' initialization.
+  order, after its units' initialization; a boot set module, linked
+  before the stages, has each called at its stage ([boot-set.md](boot-set.md)).
 - **class**: `demand` (the default: loaded when a device matches a
-  rule), `boot` (loaded by the boot pass whatever the devices) or
-  `disabled` (only by name).
+  rule), `boot` (the boot set: also on the ESP, read by the UEFI loader
+  and linked before the system volume is there; at the boot pass one
+  the boot set did not bring loads as a demand module,
+  [boot-set.md](boot-set.md)), `system` (loaded by the boot pass
+  whatever the devices; `boot` before phase 6) or `disabled` (only by
+  name).
+- **library SET...**: a library module, carrying those `[library]`
+  sets of `kernel/programming-interface.list` instead of the kernel;
+  the modules using its units depend on it and link against its
+  symbols (`usb-core`, `i8042`; [boot-set.md](boot-set.md), "Library
+  modules").
 - **rule BUS TEXT [device]**: the module's drivers' match rules, as
   `FormatMatchRule` writes them (`usb:ic01isc01`, `pci:v8086d2725`,
   `acpi:PNP0C14`, `hdaudio:v10EC`), with `device` for a USB device
@@ -66,8 +76,9 @@ and why (in Linux's direction wherever Linux has one:
   Free Pascal's tables are mostly built at registration, not static
   data in the object, so they are read from the running drivers rather
   than from the files.
-- **firmware**, **depends**: carried into the manifest (no module
-  depends on another yet: libraries are in the kernel, below).
+- **firmware**: carried into the manifest. **depends** is not written
+  in the list: the build finds it (a module using a library module's
+  units) and writes it into the manifest and the index.
 - **arch**: the architectures the module exists on.
 - **test unsigned | bad-signature | unknown-symbol | outside-kpi**: the
   loader's test modules, built broken on purpose.
@@ -80,7 +91,9 @@ writes.
 ### The modules
 
 On amd64 there are 50 modules (and the loader's five test modules),
-loaded from `/lib/modules`; on arm64 every one of its 50 is built in
+loaded from `/lib/modules`, and since phase 6 the boot set's eight
+(below) and two test drivers' (`runtime-power-test`, `usb-iso-test`);
+on arm64 every one of its modules is built in
 (three are amd64's only: `intel-gpu`, `framework-platform`, `amd-pmc`;
 three arm64's only: `iproc-rng200`, `hdmi-audio`, `cadence-gem`).
 
@@ -112,9 +125,10 @@ joined `virtio-pci`.
 
 Still built in on amd64, and why:
 
-- **the boot set** (phase 6): storage (AHCI, NVMe, virtio-blk, SDHCI),
-  USB (xHCI, hub, mass storage, HID) and the PS/2 keyboard, which the
-  system volume and the first input need;
+- **the boot set** was until phase 6: storage (AHCI, NVMe,
+  virtio-blk, SDHCI), USB (xHCI with the hub, mass storage, HID) and
+  PS/2 are boot modules now, which the UEFI loader reads from the ESP
+  ([boot-set.md](boot-set.md));
 - **what the design puts in the core** (`driver-framework.md`, "Core:
   always in the kernel image"): "the ACPI embedded controller's
   operation region handler, which AML needs before most of the
@@ -132,9 +146,12 @@ Still built in on amd64, and why:
   VideoCore mailbox, the DMA controller, RP1's fan and PWM (the board
   clocks unit drives the fan) and GENET (started at the I/O stage by a
   function the kernel calls);
-- **test drivers** (the runtime power test, the IOMMU self test, the
-  GPIO simulator, the simulated radio, the virtual gamepads, the USB
-  isochronous test binding), which the tests start at boot.
+- **test drivers** (the IOMMU self test, the GPIO simulator, the
+  simulated radio, the virtual gamepads), which the tests start at
+  boot; the runtime power test and the USB isochronous test binding
+  became demand modules in phase 6 (they use the USB stack's units,
+  now `usb-core`'s), their rules written by hand since they register
+  nothing without `driver.test=`.
 
 **Ranking does not depend on registration order.** A module registers
 when it loads, so the driver chosen for a node must not depend on who
@@ -152,7 +169,7 @@ the others along.
 
 **The platform thread's providers** (`framework-platform`, `amd-pmc`)
 have no node of their own to match (Linux loads them by DMI and ACPI
-aliases): they are `boot` class modules, loaded in every boot pass,
+aliases): they are `system` class modules (`boot` before phase 6), loaded in every boot pass,
 each finding out whether its machine is there. The platform thread
 starts a controller or idle device registered after its own start
 (`Power.PlatformProviders.SetProviderAddedHook`).
@@ -196,7 +213,8 @@ first two steps:
 4. the layout (`layout_and_allocate`) and the block, the allocated
    sections copied, NOBITS left zero;
 5. the symbols (`simplify_symbols`): every undefined one from the
-   export table, weak undefined ones to 0, common symbols refused (FPC
+   export table, then from the library modules its manifest depends on
+   (which must be loaded), weak undefined ones to 0, common symbols refused (FPC
    makes none; Linux refuses them too). An unknown symbol is refused
    naming it; when its unit has no exported symbol at all, the line
    names the unit as outside the KPI (`unit PROCESSES.INIT is not in
@@ -208,8 +226,10 @@ first two steps:
    a table of the module's own);
 7. `.fpos.init` checked (every routine inside the module's code);
 8. the protections;
-9. its symbol table read (`add_kallsyms`), the module listed, then its
-   units' initialization runs, then its entries.
+9. a library module's exports collected (its defined global symbols,
+   sorted by name hash), its symbol table read (`add_kallsyms`), the
+   module listed, then its units' initialization runs, then its
+   entries (or, for a boot set module, each at its start stage).
 
 Where it differs from Linux, and why:
 
@@ -265,9 +285,11 @@ which is what Linux's aperture helpers do for a DRM driver loaded after
 
 - **The boot pass**, once the system volume is chosen and before the
   first program starts (`Processes.Init`, udev's coldplug before the
-  login): `/lib/modules/VERSION/modules.index` is read, every `boot`
-  module loaded, then every node is looked up and the `demand` modules
-  whose rules match it loaded. The nodes left without a driver that a
+  login): `/lib/modules/VERSION/modules.index` is read, every `system`
+  module loaded (and every `boot` module no rule names that the boot
+  set did not bring), then every node is looked up and the `demand`
+  and `boot` modules whose rules match it loaded, each after the
+  library modules it depends on. The nodes left without a driver that a
   new driver matches are offered again (`OfferNodeToNewDrivers`) and
   bound; their `[devices]` lines are written again, since the boot
   list was written before the modules were there.
@@ -314,13 +336,11 @@ are the command's side.
 
 ## What is built in, and why
 
-- **Libraries stay in the kernel.** The design has library modules
-  (`.fpos.exports`) for units several drivers share. Every library
-  unit is carried by the kernel instead (`interface-units.inc`) and
-  exported with the KPI. Loading libraries as modules needs module to
-  module symbol resolution and dependency order, which only pays once
-  the libraries themselves are worth leaving out of the image; the
-  manifest's `depends` is there for it.
+- **Libraries stay in the kernel but two.** The design has library
+  modules for units several drivers share. Phase 6 built them for the
+  boot set (`usb-core`, `i8042`: [boot-set.md](boot-set.md), "Library
+  modules"); every other library unit is carried by the kernel
+  (`interface-units.inc`) and exported with the KPI.
 - **arm64 builds every module in** (`BUILTIN=all`). Its relocations,
   veneers and GOT slots are checked by the host test (decoded
   instruction by instruction), but **loading on real arm64 hardware is
@@ -328,9 +348,8 @@ are the command's side.
   module yet. The Pi boots with the drivers in its image until one has;
   `BUILTIN=` on arm64 makes a module of each (its plan, which checks
   every module's units, passes).
-- **The boot set** (storage and USB as boot modules the loader passes)
-  is phase 6: today the drivers the system volume needs are built in,
-  so `/lib/modules` can be read at all.
+- **The boot set** (storage, USB and PS/2 as boot modules the loader
+  passes) is phase 6: [boot-set.md](boot-set.md).
 
 ## Tests
 
@@ -344,10 +363,11 @@ are the command's side.
 - `make kernel-crypto-test` (host): Ed25519 verification on RFC
   8032's tests 1 to 3 and altered signatures, keys and messages, and S
   equal to L.
-- `make module-loader-qemu-test` (QEMU, two boots, 35 checks): the
+- `make module-loader-qemu-test` (QEMU, two boots, 36 checks): the
   loader up, the index read, the boot pass loading `bochs`, `e1000` and
-  `i801` for q35's devices and the boot class modules
-  (`framework-platform`, `amd-pmc`) and nothing else, the network
+  `i801` for q35's devices and the system class modules
+  (`framework-platform`, `amd-pmc`), the boot set linked from the
+  loader's copies, and nothing else, the network
   configured; `module-test` linked in the module area, signature
   verified, its entry reading its relocated data, its back trace naming
   its two routines with the module; a second load not loading; the unsigned module loading with a

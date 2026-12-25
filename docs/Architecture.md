@@ -1532,6 +1532,23 @@ USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID,
 - [The Bluetooth service and its clients](architecture/bluetooth.md#the-bluetooth-service-and-its-clients)
 - [Bluetooth tests and what is not done](architecture/bluetooth.md#bluetooth-tests-and-what-is-not-done)
 
+### [The boot set (phase 6 of the driver framework)](architecture/boot-set.md)
+
+boot modules as built: the boot-set file and its folder on the ESP, the UEFI loader reading them into memory for the kernel, the kernel linking them before the buses make nodes with their entries at their start stages, library modules (usb-core, i8042), the load classes boot and system, what happens when a boot module is missing, damaged or refused, BUILTIN= for development images, the installer, the decisions taken where the design was silent, and the tests
+
+- [The pieces](architecture/boot-set.md#the-pieces)
+- [What is in it](architecture/boot-set.md#what-is-in-it)
+- [The build](architecture/boot-set.md#the-build)
+- [Library modules](architecture/boot-set.md#library-modules)
+- [The loader](architecture/boot-set.md#the-loader)
+- [The kernel](architecture/boot-set.md#the-kernel)
+  - [When a boot module is missing or refused](architecture/boot-set.md#when-a-boot-module-is-missing-or-refused)
+- [The installer and the installed system](architecture/boot-set.md#the-installer-and-the-installed-system)
+- [Built in for development](architecture/boot-set.md#built-in-for-development)
+- [Decisions](architecture/boot-set.md#decisions)
+- [Left for later](architecture/boot-set.md#left-for-later)
+- [Tests](architecture/boot-set.md#tests)
+
 ### [Cameras](architecture/cameras.md)
 
 Camera framework, its device ABI, the USB video class driver, xHCI isochronous IN, the camera command
