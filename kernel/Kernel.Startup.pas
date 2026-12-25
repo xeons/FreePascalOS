@@ -451,12 +451,18 @@ begin
   DereferenceObject(Thread);
 end;
 
+procedure StartAudioThread(Kind: TAudioThreadKind);
+begin
+  case Kind of
+    AudioThreadMixer: StartRealTimeAudioThread(@RunAudioMixer, 'AudioMixer');
+    AudioThreadCapture: StartRealTimeAudioThread(@RunAudioCapture, 'AudioCapture');
+  end;
+end;
+
+{ Now for the outputs and inputs there are, later as more register. }
 procedure StartAudioThreads;
 begin
-  if AudioOutputCount > 0 then
-    StartRealTimeAudioThread(@RunAudioMixer, 'AudioMixer');
-  if AudioInputCount > 0 then
-    StartRealTimeAudioThread(@RunAudioCapture, 'AudioCapture');
+  SetAudioThreadStarter(@StartAudioThread);
 end;
 
 procedure SystemInitializationPhaseOne(Context: Pointer);

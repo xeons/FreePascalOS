@@ -574,7 +574,7 @@ begin
   Routines.Position := @InputPosition;
   Routines.SetGain := @InputSetGain;
   if Input = nil then
-    Input := RegisterAudioInput(Routines, nil);
+    Input := RegisterAudioInput(Routines, nil, AudioInputRankHeadset);
 end;
 
 end.

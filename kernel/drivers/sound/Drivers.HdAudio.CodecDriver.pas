@@ -285,7 +285,7 @@ begin
   Routines.Stop := @StopDirection;
   Routines.Position := @DirectionPosition;
   Routines.SetGain := @SetCaptureGain;
-  Direction^.Input := RegisterAudioInput(Routines, Direction, Codec^.Bus^.Dma);
+  Direction^.Input := RegisterAudioInput(Routines, Direction, AudioInputRankCodec, Codec^.Bus^.Dma);
   if Direction^.Input = nil then
     Exit;
   Direction^.Stream := Codec^.Bus^.OpenStream(Codec^.Bus^.Controller, True, Direction^.Input^.PeriodsDeviceAddress,

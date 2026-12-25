@@ -173,11 +173,24 @@ procedure AudioPeriodsElapsed(Output: PAudioOutput);
   how many frames the mixer has written since the output started (it
   must not read past them: the ring holds older sound there). }
 function AudioFramesMixed(Output: PAudioOutput): QWord;
-{ How many outputs registered (they do while the system starts). }
+{ How many outputs registered. }
 function AudioOutputCount: Integer;
 { The mixer: a system thread runs this, if there are outputs; it never
   returns. }
 procedure RunAudioMixer(Context: Pointer);
+
+type
+  TAudioThreadKind = (AudioThreadMixer, AudioThreadCapture);
+  TAudioThreadStarter = procedure(Kind: TAudioThreadKind);
+
+{ The start-up's (Kernel.Startup), once threads can be made: starts the
+  mixer if there are outputs and the capture thread if there are
+  inputs; an output or input registered later (its driver a module
+  loaded once the system volume is there, a Bluetooth headset) has its
+  thread started as it registers. }
+procedure SetAudioThreadStarter(Starter: TAudioThreadStarter);
+{ For Io.AudioInput: Kind's thread runs, if threads can be made yet. }
+procedure AskForAudioThread(Kind: TAudioThreadKind);
 { For the driver: where the output sounds now (AudioRoute*), so the
   mixer runs that route's equalizer. At dispatch level or below. }
 procedure SetAudioOutputRoute(Output: PAudioOutput; Route: LongWord);
@@ -202,6 +215,7 @@ uses
   Kernel.Events,
   Kernel.PriorityBoosts,
   Kernel.Mutex,
+  Runtime.Atomic,
   Io.AudioStreams,
   Io.AudioInput,
   Io.AudioVolume,
@@ -1246,6 +1260,35 @@ begin
   LeaveLedgerOwner(PreviousOwner);
   Inc(OutputCount);
   LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
+  AskForAudioThread(AudioThreadMixer);
+end;
+
+var
+  ThreadStarter: TAudioThreadStarter;
+  ThreadStarted: array[TAudioThreadKind] of PtrUInt;
+
+{ The thread is the system's, not the node's whose driver registered
+  the first output (its stop must not find it in its ledger). }
+procedure AskForAudioThread(Kind: TAudioThreadKind);
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  if not Assigned(ThreadStarter) then
+    Exit;
+  if AtomicExchange(ThreadStarted[Kind], 1) <> 0 then
+    Exit;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  ThreadStarter(Kind);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
+procedure SetAudioThreadStarter(Starter: TAudioThreadStarter);
+begin
+  ThreadStarter := Starter;
+  if AudioOutputCount > 0 then
+    AskForAudioThread(AudioThreadMixer);
+  if AudioInputCount > 0 then
+    AskForAudioThread(AudioThreadCapture);
 end;
 
 end.

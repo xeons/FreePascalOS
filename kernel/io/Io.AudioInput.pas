@@ -43,9 +43,18 @@
   mixer feeds it the periods of whichever output that is, so it follows
   the default output with no streams to move.
 
-  There is no default input to follow: inputs are numbered as they
-  register (/dev/audioin, the first, then audioin1...) and nothing
-  chooses one, so /dev/audioin stays the first input's file.
+  There is no default input to follow: /dev/audioin is the first
+  input's file, then audioin1... The order is a rule, not who
+  registered first: each driver says what kind of input it registers
+  (AudioInputRank*): an HD Audio codec's inputs (its jacks and the
+  microphones wired to it) come first, then a digital microphone array
+  on a controller of its own (AMD's ACP), then a headset's (Bluetooth),
+  in their order of registration within a kind. An input that comes
+  before inputs already there takes its place and moves them on by one
+  (RenameDevice: their open files stay theirs), as udev names a
+  machine's network cards by a rule whichever driver loaded first; so
+  with the sound drivers loaded as modules in either order the codec's
+  input is /dev/audioin and the ACP's /dev/audioin1.
 }
 unit Io.AudioInput;
 
@@ -61,6 +70,10 @@ uses
 
 const
   AudioInputRate = 48000;
+  { RegisterAudioInput's Rank: the order of /dev/audioin, audioin1... }
+  AudioInputRankCodec = 0;
+  AudioInputRankDigitalMicrophones = 1;
+  AudioInputRankHeadset = 2;
 
 type
   TAudioInputRoutines = record
@@ -93,7 +106,7 @@ type
   memory it can reach (uncached when it does not snoop, so what it wrote
   is read without cache maintenance), as for RegisterAudioOutput. nil if
   memory is short. }
-function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer;
+function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer; Rank: LongWord;
   Dma: PDmaAttributes = nil): PAudioInput;
 { The input's driver stops (docs/architecture/stop-and-start.md): its
   capture stops and its ring goes, but the input and /dev/audioinN stay
@@ -111,11 +124,10 @@ procedure AudioInputPeriodsElapsed(Input: PAudioInput);
 { For the mixer: Frames frames of 16-bit stereo went to the output this
   monitor belongs to. }
 procedure FeedAudioMonitor(Input: PAudioInput; Samples: PSmallInt; Frames: LongWord);
-{ How many hardware inputs registered (they do while the system starts;
-  monitors are not counted). }
+{ How many hardware inputs registered (monitors are not counted). }
 function AudioInputCount: Integer;
-{ The capture thread: a system thread runs this, if there are hardware
-  inputs; it never returns. }
+{ The capture thread: a system thread runs this once there is a hardware
+  input (Io.AudioOutput.SetAudioThreadStarter); it never returns. }
 procedure RunAudioCapture(Context: Pointer);
 
 implementation
@@ -133,7 +145,8 @@ uses
   Kernel.Events,
   Kernel.Mutex,
   Kernel.LedgerOwners,
-  Io.AudioOutput;
+  Io.AudioOutput,
+  Debug.Output;
 
 const
   { Hardware inputs and the monitors (one per output and the default's). }
@@ -157,6 +170,8 @@ type
     Owner: TLedgerOwner;
     Detached: Boolean;
     RingIsDma: Boolean;
+    { A hardware input's AudioInputRank*. }
+    Rank: LongWord;
   end;
 
 var
@@ -164,6 +179,9 @@ var
   Inputs: array[0..MaximumInputs - 1] of PAudioInput;
   InputCount: Integer;
   HardwareInputCount: Integer;
+  { The hardware inputs in their files' order: HardwareInputs[N] is
+    audioinN (audioin for 0). }
+  HardwareInputs: array[0..MaximumInputs - 1] of PAudioInput;
   CaptureWake: TEvent;
   CaptureSuspended: Boolean;
 
@@ -546,11 +564,70 @@ begin
       Exit(Inputs[Index]);
 end;
 
-function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer;
+{ The place of an input of Rank: after every input of its rank or
+  before it. }
+function PlaceForRank(Rank: LongWord): Integer;
+begin
+  Result := 0;
+  while (Result < HardwareInputCount) and (StateOf(HardwareInputs[Result])^.Rank <= Rank) do
+    Inc(Result);
+end;
+
+function NameInput(Position, Number: Integer): Boolean;
+var
+  Name: array[0..23] of Char;
+  OldName: array[0..23] of Char;
+begin
+  NumberedName(@Name[0], SizeOf(Name), 'audioin', Number);
+  CopyText(@OldName[0], @HardwareInputs[Position]^.Device^.Name[0], SizeOf(OldName));
+  if TextIsEqual(@OldName[0], @Name[0]) then
+    Exit(True);
+  Result := RenameDevice(HardwareInputs[Position]^.Device, @Name[0]);
+  if not Result then
+    Exit;
+  DebugBeginMessage;
+  DebugWrite('[sound] /dev/');
+  DebugWrite(@OldName[0]);
+  DebugWrite(' is /dev/');
+  DebugWrite(@Name[0]);
+  DebugWriteLine(' now (an input of a kind before it registered)');
+  DebugEndMessage;
+end;
+
+{ The hardware inputs from Place on given their own numbers again
+  (lowest first: each one's name was freed by the one before). }
+procedure MoveInputsBack(Place: Integer);
+var
+  Position: LongInt;
+begin
+  for Position := Place to HardwareInputCount - 1 do
+    NameInput(Position, Position);
+end;
+
+{ The hardware inputs from Place on go to the next number, the last
+  first so that each name is free when it is taken. False if a name was
+  taken: they are given their own numbers back. }
+function MoveInputsOn(Place: Integer): Boolean;
+var
+  Position: LongInt;
+begin
+  Result := True;
+  for Position := HardwareInputCount - 1 downto Place do
+    if not NameInput(Position, Position + 1) then
+    begin
+      Result := False;
+      Break;
+    end;
+  if not Result then
+    MoveInputsBack(Place);
+end;
+
+function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer; Rank: LongWord;
   Dma: PDmaAttributes): PAudioInput;
 var
   Name: array[0..23] of Char;
   Index: Integer;
+  Place: Integer;
   Pages: array[0..AudioPeriodCount - 1] of PByte;
   Physical: array[0..AudioPeriodCount - 1] of QWord;
   DeviceAddresses: array[0..AudioPeriodCount - 1] of QWord;
@@ -587,10 +664,22 @@ begin
     ReleaseMutex(State^.StreamsLock);
     Exit;
   end;
-  NumberedName(@Name[0], SizeOf(Name), 'audioin', HardwareInputCount);
+  if HardwareInputCount = MaximumInputs then
+    Exit(nil);
+  Place := PlaceForRank(Rank);
+  if not MoveInputsOn(Place) then
+    Exit(nil);
+  NumberedName(@Name[0], SizeOf(Name), 'audioin', Place);
   Result := CreateInput(@Name[0], False);
   if Result = nil then
+  begin
+    MoveInputsBack(Place);
     Exit;
+  end;
+  for Index := HardwareInputCount downto Place + 1 do
+    HardwareInputs[Index] := HardwareInputs[Index - 1];
+  HardwareInputs[Place] := Result;
+  StateOf(Result)^.Rank := Rank;
   StateOf(Result)^.RingIsDma := Dma <> nil;
   for Index := 0 to AudioPeriodCount - 1 do
   begin
@@ -610,6 +699,7 @@ begin
     LeaveLedgerOwner(PreviousOwner);
   end;
   Inc(HardwareInputCount);
+  AskForAudioThread(AudioThreadCapture);
 end;
 
 function RegisterAudioMonitor(Number: Integer): PAudioInput;
