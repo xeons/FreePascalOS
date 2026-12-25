@@ -218,6 +218,9 @@ type
       holds open). }
     IsExclusive: Boolean;
     OpenCount: LongWord;
+    { A device node (ledger owner) the class holds up while this device
+      is open (runtime power; 0: none): an input device's. }
+    PowerOwnerNode: LongWord;
     { The device stack: the filter attached directly on top, and (for a
       filter) the device it was attached to. }
     AttachedAbove: PDeviceObject;

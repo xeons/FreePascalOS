@@ -74,6 +74,7 @@ uses
   Runtime.Text,
   Kernel.Mutex,
   Io.TextBuffers,
+  Io.RuntimePower,
   Io.DeviceClassHolds;
 
 const
@@ -116,6 +117,19 @@ begin
     Table[Found].Node := Node;
     CopyText(@Table[Found].Name[0], Name, SizeOf(Table[Found].Name));
     Table[Found].Device := Device;
+    { Open, it holds its node up (runtime power). The devices without
+      one reach their readers through the event stream, always read:
+      not held, as Linux's usbhid_open does not hold its interface (it
+      asks for remote wakeup instead). }
+    if (Device <> nil) and (Device^.PowerOwnerNode <> Node) then
+    begin
+      if Device^.OpenCount > 0 then
+      begin
+        ReleaseDeviceForClass(Device^.PowerOwnerNode);
+        HoldDeviceForClass(Node);
+      end;
+      Device^.PowerOwnerNode := Node;
+    end;
     Table[Found].Release := Release;
     Table[Found].Context := Context;
   end;

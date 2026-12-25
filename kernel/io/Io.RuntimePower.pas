@@ -86,6 +86,8 @@ const
   { Suspended at runtime when system sleep began, and left so: its
     sleep routines are skipped (Linux's direct_complete). }
   PowerFlagStaysDown = $40;
+  { Its class holds are taken on the record (a driver is started). }
+  PowerFlagClassHoldsApplied = $80;
 
   { How long HoldDevicePower waits for the thread (a GPU's resume from
     D3cold takes seconds; Linux waits without limit). }
@@ -177,6 +179,46 @@ procedure DisableDevicePower(Node: PDeviceNode);
   level). }
 procedure RequestDevicePowerIdle(Node: PDeviceNode);
 procedure RequestDevicePowerResume(Node: PDeviceNode);
+{ A class framework uses the device of node NodeId (a ledger owner: 0
+  and unknown nodes are ignored): a network interface is up, a display
+  lit, an input device open, a sound stream playing. Its runtime power
+  is held (pm_runtime_get: the resume asked, not waited for) until the
+  matching release (pm_runtime_put_autosuspend). Linux's classes leave
+  this to the drivers (a network driver's ndo_open, a DRM driver's
+  CRTC enable, an ALSA driver's trigger); here every driver gets it.
+  The holds belong to the node, not to the driver: a driver's removal
+  takes them off its record and its next start puts them back. Up to
+  dispatch level. }
+procedure HoldDeviceForClass(NodeId: LongWord);
+procedure ReleaseDeviceForClass(NodeId: LongWord);
+
+const
+  { PM_QOS_RESUME_LATENCY_NO_CONSTRAINT (S32_MAX). }
+  ResumeLatencyNoConstraint = High(LongInt);
+
+type
+  { A resume latency request (Linux's dev_pm_qos_request of type
+    DEV_PM_QOS_RESUME_LATENCY): its owner's record, in the resource
+    ledger (a handler) while it is added. }
+  PDeviceLatencyRequest = ^TDeviceLatencyRequest;
+  TDeviceLatencyRequest = record
+    Node: PDeviceNode;
+    Microseconds: LongInt;
+    Next: PDeviceLatencyRequest;
+  end;
+
+{ dev_pm_qos_add_request (DEV_PM_QOS_RESUME_LATENCY): Node is to resume
+  within Microseconds (a negative one counts as 0, as apply_constraint
+  makes it); the smallest request of the node is its constraint
+  (PM_QOS_MIN), and 0 keeps it from suspending at runtime
+  (rpm_check_suspend_allowed). False if the request is added already or
+  Node is nil. Passive level. }
+function AddDeviceLatencyRequest(Node: PDeviceNode; var Request: TDeviceLatencyRequest;
+  Microseconds: LongInt): Boolean;
+procedure UpdateDeviceLatencyRequest(var Request: TDeviceLatencyRequest; Microseconds: LongInt);
+procedure RemoveDeviceLatencyRequest(var Request: TDeviceLatencyRequest);
+{ dev_pm_qos_read_value: ResumeLatencyNoConstraint without a request. }
+function DeviceResumeLatency(Node: PDeviceNode): LongInt;
 { pm_runtime_suspended, pm_runtime_active (a plain look, for an
   interrupt handler's "not mine while suspended"). }
 function DevicePowerIsSuspended(Node: PDeviceNode): Boolean;
@@ -238,6 +280,7 @@ uses
   Memory.KernelHeap,
   Io.TextBuffers,
   Io.DeviceStopping,
+  Io.ResourceLedger,
   Debug.Output;
 
 const
@@ -1058,6 +1101,198 @@ begin
   Result := (Node <> nil) and (Node^.Power.Status = RuntimePowerSuspended) and (Node^.Power.DisableDepth = 0);
 end;
 
+procedure HoldDeviceForClass(NodeId: LongWord);
+var
+  Node: PDeviceNode;
+begin
+  if NodeId = 0 then
+    Exit;
+  Node := FindDeviceNode(NodeId);
+  if Node = nil then
+    Exit;
+  TakeLock;
+  Inc(Node^.PowerClassHolds);
+  if (Node^.PowerFlags and PowerFlagClassHoldsApplied) <> 0 then
+    RuntimeResumeEntry(@Env, @Node^.Power, RuntimePowerGetPut or RuntimePowerAsync);
+  DropLock;
+end;
+
+procedure ReleaseDeviceForClass(NodeId: LongWord);
+var
+  Node: PDeviceNode;
+begin
+  if NodeId = 0 then
+    Exit;
+  Node := FindDeviceNode(NodeId);
+  if Node = nil then
+    Exit;
+  TakeLock;
+  if Node^.PowerClassHolds > 0 then
+  begin
+    Dec(Node^.PowerClassHolds);
+    if (Node^.PowerFlags and PowerFlagClassHoldsApplied) <> 0 then
+    begin
+      MarkRuntimePowerBusy(@Env, @Node^.Power);
+      RuntimeSuspendEntry(@Env, @Node^.Power, RuntimePowerGetPut or RuntimePowerAsync or RuntimePowerAuto);
+    end;
+  end;
+  DropLock;
+end;
+
+{ Lock held. }
+procedure ApplyClassHolds(Node: PDeviceNode);
+var
+  Index: LongInt;
+begin
+  if (Node^.PowerFlags and PowerFlagClassHoldsApplied) <> 0 then
+    Exit;
+  Node^.PowerFlags := Node^.PowerFlags or PowerFlagClassHoldsApplied;
+  for Index := 1 to Node^.PowerClassHolds do
+    TakeRuntimePowerNoResume(@Node^.Power);
+end;
+
+{ Lock held. }
+procedure TakeOffClassHolds(Node: PDeviceNode);
+var
+  Index: LongInt;
+begin
+  if (Node^.PowerFlags and PowerFlagClassHoldsApplied) = 0 then
+    Exit;
+  Node^.PowerFlags := Node^.PowerFlags and not PowerFlagClassHoldsApplied;
+  for Index := 1 to Node^.PowerClassHolds do
+    DropRuntimePowerNoIdle(@Env, @Node^.Power);
+end;
+
+var
+  LatencyRequests: PDeviceLatencyRequest = nil;
+
+{ The node's constraint (PM_QOS_MIN of its requests) into its record:
+  -1 for none. Lock held. }
+procedure ApplyResumeLatency(Node: PDeviceNode);
+var
+  Request: PDeviceLatencyRequest;
+  Smallest: LongInt;
+begin
+  Smallest := ResumeLatencyNoConstraint;
+  Request := LatencyRequests;
+  while Request <> nil do
+  begin
+    if (Request^.Node = Node) and (Request^.Microseconds < Smallest) then
+      Smallest := Request^.Microseconds;
+    Request := Request^.Next;
+  end;
+  if Smallest = ResumeLatencyNoConstraint then
+    Node^.Power.ResumeLatencyMicroseconds := -1
+  else
+    Node^.Power.ResumeLatencyMicroseconds := Smallest;
+end;
+
+function IsAdded(Request: PDeviceLatencyRequest): Boolean;
+var
+  Candidate: PDeviceLatencyRequest;
+begin
+  Candidate := LatencyRequests;
+  while (Candidate <> nil) and (Candidate <> Request) do
+    Candidate := Candidate^.Next;
+  Result := Candidate <> nil;
+end;
+
+{ Lock held; the request is on the list. }
+procedure Unlink(Request: PDeviceLatencyRequest);
+var
+  Link: ^PDeviceLatencyRequest;
+begin
+  Link := @LatencyRequests;
+  while (Link^ <> nil) and (Link^ <> Request) do
+    Link := @Link^^.Next;
+  if Link^ <> nil then
+    Link^ := Request^.Next;
+  Request^.Next := nil;
+end;
+
+function AddDeviceLatencyRequest(Node: PDeviceNode; var Request: TDeviceLatencyRequest;
+  Microseconds: LongInt): Boolean;
+begin
+  if Node = nil then
+    Exit(False);
+  if Microseconds < 0 then
+    Microseconds := 0;
+  TakeLock;
+  Result := not IsAdded(@Request);
+  if Result then
+  begin
+    Request.Node := Node;
+    Request.Microseconds := Microseconds;
+    Request.Next := LatencyRequests;
+    LatencyRequests := @Request;
+    ApplyResumeLatency(Node);
+  end;
+  DropLock;
+  if Result then
+    LedgerTake(DeviceLedgerHandler, PtrUInt(@Request), 0, 'resume latency request');
+end;
+
+procedure UpdateDeviceLatencyRequest(var Request: TDeviceLatencyRequest; Microseconds: LongInt);
+begin
+  if Microseconds < 0 then
+    Microseconds := 0;
+  TakeLock;
+  if IsAdded(@Request) and (Request.Microseconds <> Microseconds) then
+  begin
+    Request.Microseconds := Microseconds;
+    ApplyResumeLatency(Request.Node);
+  end;
+  DropLock;
+end;
+
+procedure RemoveDeviceLatencyRequest(var Request: TDeviceLatencyRequest);
+var
+  Removed: Boolean;
+begin
+  TakeLock;
+  Removed := IsAdded(@Request);
+  if Removed then
+  begin
+    Unlink(@Request);
+    ApplyResumeLatency(Request.Node);
+  end;
+  DropLock;
+  if Removed then
+    LedgerGive(DeviceLedgerHandler, PtrUInt(@Request));
+  { memset(req, 0, ...). }
+  Request.Node := nil;
+  Request.Microseconds := 0;
+end;
+
+function DeviceResumeLatency(Node: PDeviceNode): LongInt;
+begin
+  if Node = nil then
+    Exit(ResumeLatencyNoConstraint);
+  TakeLock;
+  Result := Node^.Power.ResumeLatencyMicroseconds;
+  DropLock;
+  if Result < 0 then
+    Result := ResumeLatencyNoConstraint;
+end;
+
+{ dev_pm_qos_constraints_destroy: a node going away takes its requests
+  off (their owners' records stay theirs). Lock held. }
+procedure DropLatencyRequestsOf(Node: PDeviceNode);
+var
+  Request: PDeviceLatencyRequest;
+  Next: PDeviceLatencyRequest;
+begin
+  Request := LatencyRequests;
+  while Request <> nil do
+  begin
+    Next := Request^.Next;
+    if Request^.Node = Node then
+      Unlink(Request);
+    Request := Next;
+  end;
+  Node^.Power.ResumeLatencyMicroseconds := -1;
+end;
+
 function DevicePowerIsActive(Node: PDeviceNode): Boolean;
 begin
   Result := (Node = nil) or (Node^.Power.Status = RuntimePowerActive);
@@ -1206,6 +1441,9 @@ begin
   end
   else
   begin
+    TakeLock;
+    ApplyClassHolds(Node);
+    DropLock;
     ApplyForcedPolicy(Node);
     { pm_request_idle after the probe. }
     RequestDevicePowerIdle(Node);
@@ -1251,6 +1489,9 @@ begin
     Node^.PowerFlags := Node^.PowerFlags and not PowerFlagBindHold;
     DropRuntimePowerNoIdle(@Env, @Node^.Power);
   end;
+  { The classes' holds stay the node's, off the record until a driver
+    starts again. }
+  TakeOffClassHolds(Node);
   RestoreBaseline(Node, Left);
   DropLock;
   if (Bus >= 0) and Assigned(Buses[Bus].AfterRemove) then
@@ -1266,6 +1507,7 @@ end;
 procedure RuntimePowerNodeRemoved(Node: PDeviceNode);
 begin
   TakeLock;
+  DropLatencyRequestsOf(Node);
   if Node^.Power.DisableDepth = 0 then
     DisableRuntimePowerRecord(@Env, @Node^.Power, False);
   SetRuntimePowerStatus(@Env, @Node^.Power, RuntimePowerSuspended);

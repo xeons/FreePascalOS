@@ -371,6 +371,10 @@ type
       node's), and the runtime power unit's own. }
     Power: TRuntimePowerRecord;
     PowerFlags: LongWord;
+    { The class frameworks' holds on it (HoldDeviceForClass): a network
+      interface up, a display lit, an input device open, a sound stream
+      playing. }
+    PowerClassHolds: LongInt;
     { What the bus set before the driver started, put back after its
       removal (Io.RuntimePower). }
     PowerBaseline: TRuntimePowerBaseline;
