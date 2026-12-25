@@ -22,7 +22,8 @@
   "As built (phase 7)").
 
   - WaitForModuleGracePeriod: the calling thread runs once on every
-    processor online (Power.EveryProcessor). The kernel does not preempt
+    processor online (Power.EveryProcessor; a processor it did not reach
+    is tried again until it does). The kernel does not preempt
     code running at a raised level, so whatever ran there when the wait
     began (an interrupt handler, a deferred call, a timer routine, a
     lock-free reader of the module table: back traces, the arenas'
@@ -75,8 +76,11 @@ type
   end;
 
 { True if no thread's stack holds a value in Ranges and every thread
-  could be read. }
-function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan): Boolean;
+  could be read. WaitForUserThreads: a user thread still running is not
+  taken as clean (a hung copy: the call that never returned may be a
+  program's, running in the driver on its own processor). }
+function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan;
+  WaitForUserThreads: Boolean = False): Boolean;
 
 implementation
 
@@ -89,11 +93,13 @@ uses
 {$endif}
   Kernel.Scheduler,
   Kernel.Processors,
+  Kernel.ProcessorSets,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Processes.Process,
   Processes.Thread,
-  Power.EveryProcessor;
+  Power.EveryProcessor,
+  Debug.Output;
 
 const
   MaximumFrames = 256;
@@ -104,14 +110,69 @@ const
   RunningRetries = 50;
   UserRunningRetries = 5;
   RunningRetryMilliseconds = 10;
+  { Tries after which a grace period still waiting says so (once). }
+  GraceStallAttempts = 100;
 
-procedure Nothing(Context: Pointer);
+{ Runs on the processor it notes (the thread's affinity is that one
+  processor's while it runs). }
+procedure NoteProcessor(Context: Pointer);
 begin
+  IncludeProcessor(PProcessorSet(Context)^, CurrentProcessor^.Index);
 end;
 
-procedure WaitForModuleGracePeriod;
+{ A processor whatever ran there must have left: online and taking
+  threads. One taken off scheduling (SetProcessorSchedulable) has given
+  its threads, timed waits and interrupts to the others and only idles,
+  as Linux's RCU counts an offline processor quiescent. }
+function ProcessorNeedsGrace(Index: LongWord): Boolean;
+var
+  Processor: PProcessor;
 begin
-  RunOnEveryProcessor(@Nothing, nil);
+  Processor := ProcessorByIndex(Index);
+  Result := (Processor <> nil) and Processor^.IsOnline and not Processor^.SchedulingOffline;
+end;
+
+{ RunOnEveryProcessor gives up on a processor it does not reach within
+  its yields (it runs the routine on the others): the grace period is
+  over only once this thread ran on every processor that needs it, so
+  the ones missed are tried again, as synchronize_rcu waits for every
+  processor's quiescent state however long it takes. }
+procedure WaitForModuleGracePeriod;
+var
+  Visited: TProcessorSet;
+  Index: LongWord;
+  Missing: LongInt;
+  Attempt: LongInt;
+begin
+  Visited := EmptyProcessorSet;
+  Attempt := 0;
+  repeat
+    RunOnEveryProcessor(@NoteProcessor, @Visited);
+    Missing := -1;
+    Index := 0;
+    while Index < ProcessorTotal do
+    begin
+      if ProcessorNeedsGrace(Index) and not ProcessorSetHas(Visited, Index) then
+      begin
+        Missing := LongInt(Index);
+        Break;
+      end;
+      Inc(Index);
+    end;
+    if Missing < 0 then
+      Exit;
+    Inc(Attempt);
+    if Attempt = GraceStallAttempts then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('modules');
+      DebugWrite('the grace period waits for processor ');
+      DebugWriteDecimal(QWord(Missing));
+      DebugWriteLine(': this thread does not get to run there');
+      DebugEndMessage;
+    end;
+    SleepMilliseconds(RunningRetryMilliseconds);
+  until False;
 end;
 
 type
@@ -124,6 +185,7 @@ type
     Running: LongInt;
     RunningThreadId: QWord;
     UserRunning: LongInt;
+    UserRunningThreadId: QWord;
   end;
 
 function SwitchCount(Thread: PThreadControlBlock): QWord; inline;
@@ -175,12 +237,62 @@ begin
 {$endif}
 end;
 
+{$ifdef CPUX86_64}
+const
+  MaximumInterruptedStacks = 16;
+
+type
+  { The stack pointers of the contexts interrupted on a thread's stack
+    (each interrupt frame's saved RSP). }
+  TInterruptedStacks = record
+    Pointers: array[0..MaximumInterruptedStacks - 1] of QWord;
+    Count: LongInt;
+  end;
+
+procedure FindInterruptedStacks(Thread: PThreadControlBlock; out Stacks: TInterruptedStacks);
+var
+  Address: QWord;
+begin
+  Stacks.Count := 0;
+  Address := Thread^.SavedStackPointer and not QWord(7);
+  while (Address + 40 <= Thread^.StackTop) and (Stacks.Count < MaximumInterruptedStacks) do
+  begin
+    if IsInterruptedAddress(Thread, Address) then
+    begin
+      { RIP, CS, RFLAGS, RSP, SS: the interrupted RSP. }
+      Stacks.Pointers[Stacks.Count] := PQWord(Address + 24)^;
+      Inc(Stacks.Count);
+    end;
+    Inc(Address, 8);
+  end;
+end;
+
+{ A return address at the top of an interrupted context's stack is a
+  call under way that the frame chain does not show: the context was
+  interrupted at a routine's first instruction (before it pushed RBP:
+  its return address at [RSP]), after that push (at [RSP + 8]), or after
+  its LEAVE before its RET (at [RSP]). RBP then still names the caller's
+  frame, whose own return address is the one the chain shows. }
+function AtInterruptedStackTop(constref Stacks: TInterruptedStacks; Address: QWord): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Stacks.Count - 1 do
+    if (Address = Stacks.Pointers[Index]) or (Address = Stacks.Pointers[Index] + 8) then
+      Exit(True);
+  Result := False;
+end;
+{$endif}
+
 { A value of the thread's that keeps the copy, False if none. }
 function ReadThread(Thread: PThreadControlBlock; constref Ranges: TModuleRanges; out Value: QWord;
   out Kind: TModuleReferenceKind): Boolean;
 var
   Address: QWord;
   Index: QWord;
+{$ifdef CPUX86_64}
+  Interrupted: TInterruptedStacks;
+{$endif}
 begin
   Result := False;
   Value := 0;
@@ -199,13 +311,20 @@ begin
   if (Thread^.StackBase = 0) or (Thread^.SavedStackPointer < Thread^.StackBase) or
      (Thread^.SavedStackPointer >= Thread^.StackTop) then
     Exit;
+{$ifdef CPUX86_64}
+  FindInterruptedStacks(Thread, Interrupted);
+{$endif}
   Address := Thread^.SavedStackPointer and not QWord(7);
   while Address + 8 <= Thread^.StackTop do
   begin
     Kind := ClassifyModuleReference(Ranges, PQWord(Address)^);
     if StackValueKeepsModule(Kind) and
        ((Kind <> ModuleReferenceCode) or OnFrameChain(Thread, PQWord(Address)^) or
-        IsInterruptedAddress(Thread, Address)) then
+        IsInterruptedAddress(Thread, Address)
+{$ifdef CPUX86_64}
+        or AtInterruptedStackTop(Interrupted, Address)
+{$endif}
+       ) then
     begin
       Value := PQWord(Address)^;
       Exit(True);
@@ -236,7 +355,10 @@ end;
 procedure NoteRunning(Work: PScanWork; Thread: PThread);
 begin
   if Thread^.IsUserThread then
-    Inc(Work^.UserRunning)
+  begin
+    Inc(Work^.UserRunning);
+    Work^.UserRunningThreadId := Thread^.ControlBlock.ThreadId;
+  end
   else
   begin
     Inc(Work^.Running);
@@ -302,7 +424,8 @@ begin
   UnlockProcessRegistry;
 end;
 
-function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan): Boolean;
+function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan;
+  WaitForUserThreads: Boolean): Boolean;
 var
   Work: TScanWork;
   Attempt: LongInt;
@@ -315,7 +438,8 @@ begin
   Attempt := 0;
   repeat
     ScanOnce(Work);
-    if Scan.Found or ((Work.Running = 0) and ((Work.UserRunning = 0) or (Attempt >= UserRunningRetries))) then
+    if Scan.Found or ((Work.Running = 0) and ((Work.UserRunning = 0) or
+       (not WaitForUserThreads and (Attempt >= UserRunningRetries)))) then
       Break;
     { A thread running elsewhere: its turn to sleep or be switched out
       comes soon unless it spins (a user program's loop is not in a
@@ -326,6 +450,12 @@ begin
   Scan.StillRunning := Work.Running;
   Scan.RunningThreadId := Work.RunningThreadId;
   Result := not Scan.Found and (Work.Running = 0);
+  if WaitForUserThreads and (Work.UserRunning > 0) then
+  begin
+    Inc(Scan.StillRunning, Work.UserRunning);
+    Scan.RunningThreadId := Work.UserRunningThreadId;
+    Result := False;
+  end;
 end;
 
 end.
