@@ -276,6 +276,13 @@ type
     { In checking mode (driver.check=, Io.ResourceLedger). }
     Checked: Boolean;
     BoundCount: LongInt;
+    { The module copy that registered it (the loader's slot and one; 0
+      for a driver built into the kernel), and whether that copy is being
+      replaced (a swap: Modules.Unload): a retiring driver takes only the
+      nodes chosen for it, and its name may be registered again by the
+      copy that replaces it. }
+    Module: LongInt;
+    Retiring: Boolean;
   end;
 
   TDeviceLinkRecord = record

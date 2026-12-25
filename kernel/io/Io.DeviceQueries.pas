@@ -407,6 +407,12 @@ begin
       Break;
     end;
     Driver := DeviceDriverAt(Index);
+    { A slot an unloaded module's driver left. }
+    if (Driver^.Name = nil) or (Driver^.Name^ = #0) then
+    begin
+      Inc(Index);
+      Continue;
+    end;
     Summary := @List.Drivers[List.Count];
     ZeroMemory(Summary, SizeOf(Summary^));
     CopyText(@Summary^.Name[0], Driver^.Name, SizeOf(Summary^.Name));
