@@ -112,6 +112,8 @@ uses
   Modules.Manifest,
   Modules.ExportTable,
   Modules.Area,
+  Runtime.Atomic,
+  Debug.KernelSymbols,
   Debug.Output;
 
 const
@@ -119,6 +121,8 @@ const
   SignatureSectionName = '.fpos.signature';
   ManifestSectionName = '.fpos.manifest';
   InitSectionName = '.fpos.init';
+  SymbolsSectionName = '.fpos.symbols';
+  NoSymbolUnit = $FFFFFFFF;
   SignatureSize = 80;
   SignatureAlgorithmEd25519 = 1;
   MaximumManifestBytes = 16384;
@@ -162,9 +166,43 @@ type
 
   TModuleRoutine = procedure;
 
+  { .fpos.symbols (scripts/build-modules.py): the module's routines by
+    section and offset, with their unit's and their own names. }
+  TSymbolsHeader = packed record
+    Magic: array[0..3] of Char;
+    Version: LongWord;
+    Count: LongWord;
+    EntriesOffset: LongWord;
+    NamesOffset: LongWord;
+    NamesSize: LongWord;
+  end;
+  PSymbolsHeader = ^TSymbolsHeader;
+
+  TSymbolsEntry = packed record
+    Section: LongWord;
+    Offset: LongWord;
+    UnitNameOffset: LongWord;
+    RoutineNameOffset: LongWord;
+  end;
+  PSymbolsEntry = ^TSymbolsEntry;
+
+  { A routine of a loaded module, sorted by Address. }
+  TModuleSymbol = record
+    Address: QWord;
+    UnitName: PChar;
+    RoutineName: PChar;
+  end;
+  PModuleSymbol = ^TModuleSymbol;
+
   TLoadedModule = record
     Info: TLoadedModuleInfo;
     PageCount: QWord;
+    { Its code, and its routines in it (nil: no table; the memory holds
+      the names after the entries). }
+    CodeStart: QWord;
+    CodeEnd: QWord;
+    Symbols: PModuleSymbol;
+    SymbolCount: LongInt;
   end;
 
   { What one load holds, freed together whatever step failed. }
@@ -187,12 +225,159 @@ var
   Modules: array[0..MaximumLoadedModules - 1] of TLoadedModule;
   ModuleCount: LongInt;
 
+{ --- symbols for back traces --------------------------------------------- }
+
+function IsModuleCodeAddress(Address: QWord): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  if not AddressIsInModuleArea(Address) then
+    Exit;
+  for Index := 0 to ModuleCount - 1 do
+    if (Address >= Modules[Index].CodeStart) and (Address < Modules[Index].CodeEnd) then
+      Exit(True);
+end;
+
+{ No lock and no allocation: called in a panic. A module's record is
+  complete before ModuleCount counts it. }
+function FindModuleSymbol(Address: QWord; out UnitName, RoutineName, ModuleName: PChar;
+  out Offset: QWord): Boolean;
+var
+  Index: LongInt;
+  Low: LongInt;
+  High: LongInt;
+  Middle: LongInt;
+  Module: ^TLoadedModule;
+begin
+  Result := False;
+  UnitName := nil;
+  RoutineName := nil;
+  ModuleName := nil;
+  Offset := 0;
+  if not AddressIsInModuleArea(Address) then
+    Exit;
+  for Index := 0 to ModuleCount - 1 do
+  begin
+    Module := @Modules[Index];
+    if (Address < Module^.CodeStart) or (Address >= Module^.CodeEnd) then
+      Continue;
+    ModuleName := @Module^.Info.Name[0];
+    if (Module^.SymbolCount = 0) or (Address < Module^.Symbols[0].Address) then
+      Exit;
+    { The last routine starting at or before Address. }
+    Low := 0;
+    High := Module^.SymbolCount;
+    while High - Low > 1 do
+    begin
+      Middle := Low + (High - Low) div 2;
+      if Module^.Symbols[Middle].Address <= Address then
+        Low := Middle
+      else
+        High := Middle;
+    end;
+    UnitName := Module^.Symbols[Low].UnitName;
+    RoutineName := Module^.Symbols[Low].RoutineName;
+    Offset := Address - Module^.Symbols[Low].Address;
+    Exit(RoutineName <> nil);
+  end;
+end;
+
+{ Symbols sorted by address (a shell sort: a module has some thousand
+  routines at most). }
+procedure SortModuleSymbols(Symbols: PModuleSymbol; Count: LongInt);
+var
+  Gap: LongInt;
+  Index: LongInt;
+  Place: LongInt;
+  Moving: TModuleSymbol;
+begin
+  Gap := Count div 2;
+  while Gap > 0 do
+  begin
+    for Index := Gap to Count - 1 do
+    begin
+      Moving := Symbols[Index];
+      Place := Index;
+      while (Place >= Gap) and (Symbols[Place - Gap].Address > Moving.Address) do
+      begin
+        Symbols[Place] := Symbols[Place - Gap];
+        Dec(Place, Gap);
+      end;
+      Symbols[Place] := Moving;
+    end;
+    Gap := Gap div 2;
+  end;
+end;
+
+{ The module's .fpos.symbols read into Module's table, at the addresses
+  its sections were placed at. A module without one (or a damaged one)
+  has no table: its routines are named "?" with the module's name. }
+procedure ReadModuleSymbols(var Work: TLoadWork; var Module: TLoadedModule);
+var
+  Index: LongInt;
+  Section: PElfSectionHeader;
+  Contents: PByte;
+  Header: PSymbolsHeader;
+  Entries: PSymbolsEntry;
+  Entry: PSymbolsEntry;
+  Names: PChar;
+  Count: LongInt;
+  Kept: LongInt;
+  Position: LongInt;
+begin
+  Module.CodeStart := Work.Block + Work.Layout.RegionOffset[ModuleRegionCode];
+  Module.CodeEnd := Module.CodeStart + Work.Layout.RegionSize[ModuleRegionCode];
+  Index := FindModuleSection(Work.Image, SymbolsSectionName);
+  if Index <= 0 then
+    Exit;
+  Section := ModuleSection(Work.Image, LongWord(Index));
+  Contents := ModuleSectionContents(Work.Image, LongWord(Index));
+  if (Contents = nil) or (Section^.Size < SizeOf(TSymbolsHeader)) then
+    Exit;
+  Header := PSymbolsHeader(Contents);
+  if (Header^.Magic[0] <> 'M') or (Header^.Magic[1] <> 'S') or (Header^.Magic[2] <> 'Y') or
+     (Header^.Magic[3] <> 'M') or (Header^.Version <> 1) or
+     (QWord(Header^.EntriesOffset) + QWord(Header^.Count) * SizeOf(TSymbolsEntry) > Section^.Size) or
+     (QWord(Header^.NamesOffset) + Header^.NamesSize > Section^.Size) or (Header^.NamesSize = 0) or
+     (Contents[Header^.NamesOffset + Header^.NamesSize - 1] <> 0) then
+    Exit;
+  Count := LongInt(Header^.Count);
+  if Count = 0 then
+    Exit;
+  Module.Symbols := PModuleSymbol(AllocateZeroedKernelMemory(QWord(Count) * SizeOf(TModuleSymbol) +
+    Header^.NamesSize));
+  if Module.Symbols = nil then
+    Exit;
+  Names := PChar(PByte(Module.Symbols) + QWord(Count) * SizeOf(TModuleSymbol));
+  CopyMemory(Names, Contents + Header^.NamesOffset, Header^.NamesSize);
+  Entries := PSymbolsEntry(Contents + Header^.EntriesOffset);
+  Kept := 0;
+  for Position := 0 to Count - 1 do
+  begin
+    Entry := @Entries[Position];
+    if (Entry^.Section = 0) or (Entry^.Section >= Work.Image.SectionCount) or
+       (Work.SectionOffsets[Entry^.Section] = ModuleSectionNotPlaced) or
+       (Entry^.Offset >= ModuleSection(Work.Image, Entry^.Section)^.Size) or
+       (Entry^.RoutineNameOffset >= Header^.NamesSize) then
+      Continue;
+    Module.Symbols[Kept].Address := Work.Block + Work.SectionOffsets[Entry^.Section] + Entry^.Offset;
+    if (Entry^.UnitNameOffset <> NoSymbolUnit) and (Entry^.UnitNameOffset < Header^.NamesSize) then
+      Module.Symbols[Kept].UnitName := Names + Entry^.UnitNameOffset;
+    Module.Symbols[Kept].RoutineName := Names + Entry^.RoutineNameOffset;
+    Inc(Kept);
+  end;
+  SortModuleSymbols(Module.Symbols, Kept);
+  Module.SymbolCount := Kept;
+end;
+
 procedure InitializeModuleLoader;
 begin
   InitializeMutex(LoaderLock);
   InitializeModuleArea;
   ModuleCount := 0;
   LoaderReady := KernelExportTableIsValid;
+  SetModuleSymbolRoutines(@FindModuleSymbol, @IsModuleCodeAddress);
   DebugBeginMessage;
   DebugWriteTag('modules');
   if LoaderReady then
@@ -718,6 +903,9 @@ begin
   Modules[Slot].Info.Size := Work.Layout.TotalSize;
   Modules[Slot].Info.Signed := Work.Signed;
   Modules[Slot].PageCount := Work.PageCount;
+  { Before its first routine runs, so a fault in it is named. }
+  ReadModuleSymbols(Work, Modules[Slot]);
+  FullMemoryBarrier;
   Inc(ModuleCount);
 
   DebugBeginMessage;

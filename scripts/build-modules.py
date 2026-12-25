@@ -57,6 +57,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kernel_modules  # noqa: E402
+import importlib.util  # noqa: E402
 from portstool import ed25519  # noqa: E402
 
 ROOT = kernel_modules.ROOT
@@ -410,6 +411,20 @@ def build_module(arguments, module, exports, interface, seed, key_id, kpi, insta
     combined = os.path.join(work, name + '.combined.o')
     run([arguments.ld, '-r', '-o', combined, linked, init_object], f'linking module {name}')
 
+    # The routines' names for back traces (.fpos.symbols), read before
+    # --strip-unneeded takes the symbols relocations do not need away;
+    # their sections' indices are filled in once the file is final.
+    staged = os.path.join(work, name + '.staged.o')
+    run([arguments.objcopy, '--strip-debug', '-R', '.comment', '-R', '.note.GNU-stack', '-R', '.eh_frame',
+         combined, staged], f'stripping module {name}')
+    symbols = function_symbols(staged)
+    names_module = kernel_symbol_names()
+    spellings = names_module.collect_spellings(sorted({os.path.dirname(path) for path in module['paths']}))
+    placeholder = os.path.join(work, name + '.symbols')
+    with open(placeholder, 'wb') as stream:
+        stream.write(symbols_blob(symbols, {section: 0 for section, offset, symbol in symbols}, spellings,
+                                  names_module))
+
     test = module['test']
     manifest = os.path.join(work, name + '.manifest')
     with open(manifest, 'w', encoding='utf-8') as stream:
@@ -417,14 +432,17 @@ def build_module(arguments, module, exports, interface, seed, key_id, kpi, insta
     output = os.path.join(work, name + '.fmod')
     command = [arguments.objcopy, '--strip-debug', '--strip-unneeded', '-R', '.comment', '-R', '.note.GNU-stack',
                '-R', '.eh_frame', '--add-section', '.fpos.manifest=' + manifest,
-               '--set-section-flags', '.fpos.manifest=contents,readonly']
+               '--set-section-flags', '.fpos.manifest=contents,readonly',
+               '--add-section', '.fpos.symbols=' + placeholder,
+               '--set-section-flags', '.fpos.symbols=contents,readonly']
     if test != 'unsigned':
         signature = os.path.join(work, name + '.signature')
         with open(signature, 'wb') as stream:
             stream.write(bytes(SIGNATURE_SIZE))
         command += ['--add-section', '.fpos.signature=' + signature,
                     '--set-section-flags', '.fpos.signature=contents,readonly']
-    run(command + [combined, output], f'finishing module {name}')
+    run(command + [staged, output], f'finishing module {name}')
+    place_symbols(output, symbols, spellings, names_module, name)
     problems = []
     for symbol in undefined_symbols(arguments.nm, output):
         if symbol in exports:
@@ -443,6 +461,130 @@ def build_module(arguments, module, exports, interface, seed, key_id, kpi, insta
     with open(output, 'rb') as stream:
         install_if_changed(os.path.join(install, name + '.fmod'), stream.read())
     return manifest_text(module, interface, arguments.version).split('\n', 1)[1]
+
+
+# --- the module's symbols (.fpos.symbols) --------------------------------
+
+SYMBOLS_MAGIC = b'MSYM'
+SYMBOLS_HEADER = '<4s5I'
+SYMBOLS_ENTRY = '<4I'
+NO_UNIT = 0xFFFFFFFF
+SHF_EXECINSTR = 0x4
+SHT_SYMTAB = 2
+STT_FUNC = 2
+
+
+def kernel_symbol_names():
+    """scripts/make-kernel-symbols.py, whose demangling the kernel's own
+    table uses: a module's routines are named the same way."""
+    spec = importlib.util.spec_from_file_location(
+        'make_kernel_symbols', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'make-kernel-symbols.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def elf_section_list(data):
+    """[(name, type, flags, offset, size, link)] of an ELF64 little endian file."""
+    section_offset = struct.unpack_from('<Q', data, 0x28)[0]
+    entry_size, count, names_index = struct.unpack_from('<HHH', data, 0x3A)
+    raw = []
+    for index in range(count):
+        fields = struct.unpack_from('<IIQQQQIIQQ', data, section_offset + index * entry_size)
+        raw.append(fields)
+    names_offset = raw[names_index][4]
+
+    def name_at(offset):
+        end = data.index(b'\0', names_offset + offset)
+        return data[names_offset + offset:end].decode('ascii', 'replace')
+    return [(name_at(fields[0]), fields[1], fields[2], fields[4], fields[5], fields[6]) for fields in raw]
+
+
+def function_symbols(path):
+    """[(section name, offset, symbol)] of the code symbols in path."""
+    with open(path, 'rb') as stream:
+        data = stream.read()
+    sections = elf_section_list(data)
+    found = []
+    for name, kind, flags, offset, size, link in sections:
+        if kind != SHT_SYMTAB:
+            continue
+        strings_offset = sections[link][3]
+        for position in range(offset + 24, offset + size, 24):
+            name_offset, info, other, section, value, length = struct.unpack_from('<IBBHQQ', data, position)
+            if (info & 0xF) != STT_FUNC or section == 0 or section >= len(sections):
+                continue
+            if not (sections[section][2] & SHF_EXECINSTR):
+                continue
+            end = data.index(b'\0', strings_offset + name_offset)
+            symbol = data[strings_offset + name_offset:end].decode('ascii', 'replace')
+            found.append((sections[section][0], value, symbol))
+    return found
+
+
+def symbols_blob(symbols, section_index, spellings, names_module):
+    """The .fpos.symbols contents: one entry a routine (the decorated
+    Pascal name preferred where several name one address)."""
+    chosen = {}
+    for section, offset, symbol in symbols:
+        key = (section, offset)
+        current = chosen.get(key)
+        if current is None or (('_$$_' in symbol) and ('_$$_' not in current)) or \
+                ((('_$$_' in symbol) == ('_$$_' in current)) and symbol < current):
+            chosen[key] = symbol
+    names = bytearray()
+    interned = {}
+
+    def intern(text):
+        if text not in interned:
+            interned[text] = len(names)
+            names.extend(text.encode('ascii', 'replace') + b'\0')
+        return interned[text]
+
+    entries = bytearray()
+    for (section, offset), symbol in sorted(chosen.items()):
+        unit, routine = names_module.demangle(symbol)
+        unit = names_module.spell(unit, spellings)
+        routine = names_module.spell(routine, spellings)
+        entries.extend(struct.pack(SYMBOLS_ENTRY, section_index[section], offset,
+                                   NO_UNIT if unit is None else intern(unit), intern(routine)))
+    if not names:
+        names.extend(b'\0')
+    header_size = struct.calcsize(SYMBOLS_HEADER)
+    header = struct.pack(SYMBOLS_HEADER, SYMBOLS_MAGIC, 1, len(chosen), header_size,
+                         header_size + len(entries), len(names))
+    return header + bytes(entries) + bytes(names)
+
+
+def unique_section_index(path):
+    """Section name -> index in path; a name used twice maps to None."""
+    with open(path, 'rb') as stream:
+        sections = elf_section_list(stream.read())
+    index = {}
+    for position, (name, kind, flags, offset, size, link) in enumerate(sections):
+        index[name] = None if name in index else position
+    return index
+
+
+def place_symbols(path, symbols, spellings, names_module, module_name):
+    """Fills the .fpos.symbols placeholder of path with the entries'
+    final section indices (the same size: only the indices change)."""
+    index = unique_section_index(path)
+    missing = sorted({section for section, offset, symbol in symbols if index.get(section) is None})
+    if missing:
+        fail(f'module {module_name}: code sections not found once in the module: {", ".join(missing[:5])}')
+    blob = symbols_blob(symbols, index, spellings, names_module)
+    with open(path, 'r+b') as stream:
+        data = stream.read()
+        sections = elf_section_list(data)
+        for name, kind, flags, offset, size, link in sections:
+            if name == '.fpos.symbols':
+                if size != len(blob):
+                    fail(f'module {module_name}: .fpos.symbols changed size')
+                stream.seek(offset)
+                stream.write(blob)
+                return
+    fail(f'module {module_name}: no .fpos.symbols section')
 
 
 changed_files = []

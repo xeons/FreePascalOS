@@ -28,7 +28,8 @@ SMBus:
   devices there (coldplug), the network card configured, nothing else;
 - drivers modules lists the index's modules as available;
 - drivers load module-test: linked in the module area, its signature
-  verified, its entry ran and read its relocated data (42);
+  verified, its entry ran and read its relocated data (42), its back
+  trace names its routines with the module ("[module-test]");
 - module-test-unsigned loads with a warning (signatures are not
   required), module-test-bad-signature is refused (its signature does
   not verify), module-test-unknown-symbol is refused naming the symbol,
@@ -269,6 +270,9 @@ if shell:
           has(text, r'\[modules\] linked module-test at FFFFFFFF[C-F][0-9A-F]{7}, \d+ KiB, signature verified'))
     check('its entry ran and read its relocated data',
           has(text, r'\[modules\] module-test: the entry ran, its data reads 42'))
+    check('its back trace names its routines with the module',
+          has(text, r'#\d+ [0-9A-Fa-fx]+ Drivers\.ModuleTest\.WriteTraceFromModule\+0x[0-9A-F]+ \[module-test\]') and
+          has(text, r'#\d+ [0-9A-Fa-fx]+ Drivers\.ModuleTest\.StartModuleTest\+0x[0-9A-F]+ \[module-test\]'))
     text, ok = machine.run('drivers load module-test')
     check('a second load is no new load', ok and not has(text, r'\[modules\] linked module-test'))
 

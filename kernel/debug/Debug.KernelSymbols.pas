@@ -27,6 +27,11 @@
   unit's and its own name as written in the sources. A lookup is a
   binary search; nothing here allocates or takes a lock, so it works in
   a panic.
+
+  A module's routines are named too (Linux's "routine+0x1c [module]"):
+  the module loader gives its lookup (SetModuleSymbolRoutines), which
+  reads the table it made from the module's .fpos.symbols when it
+  linked it, without a lock either.
 }
 unit Debug.KernelSymbols;
 
@@ -47,8 +52,22 @@ function IsKernelCodeAddress(Address: QWord): Boolean;
 function FindKernelSymbol(Address: QWord; out UnitName, RoutineName: PChar;
   out Offset: QWord): Boolean;
 
-{ Writes "Unit.Routine+0x1C" for Address to the debug output, or "?". }
+{ Writes "Unit.Routine+0x1C" for Address to the debug output (with
+  " [module]" for a module's routine), or "?". }
 procedure DebugWriteKernelSymbol(Address: QWord);
+
+type
+  { A module's routine: as FindKernelSymbol, with the module's name. }
+  TModuleSymbolLookup = function(Address: QWord; out UnitName, RoutineName, ModuleName: PChar;
+    out Offset: QWord): Boolean;
+  TModuleCodeTest = function(Address: QWord): Boolean;
+
+{ The module loader's lookups (Modules.Loader). }
+procedure SetModuleSymbolRoutines(Lookup: TModuleSymbolLookup; IsCode: TModuleCodeTest);
+{ FindKernelSymbol for the kernel's and the modules' code: ModuleName is
+  nil for the kernel's routines. }
+function FindCodeSymbol(Address: QWord; out UnitName, RoutineName, ModuleName: PChar;
+  out Offset: QWord): Boolean;
 
 implementation
 
@@ -82,6 +101,8 @@ type
   PSymbolEntry = ^TSymbolEntry;
 
 var
+  ModuleLookup: TModuleSymbolLookup;
+  ModuleCodeTest: TModuleCodeTest;
   KernelSymbolTable: TSymbolTableHeader; external name 'KernelSymbolTable';
   KernelImageStart: Byte; external name 'KernelImageStart';
   KernelTextEnd: Byte; external name 'KernelTextEnd';
@@ -96,9 +117,20 @@ begin
   Result := (Table^.Magic = TableMagic) and (Table^.Version = TableVersion) and (Table^.Count > 0);
 end;
 
-function IsKernelCodeAddress(Address: QWord): Boolean;
+procedure SetModuleSymbolRoutines(Lookup: TModuleSymbolLookup; IsCode: TModuleCodeTest);
+begin
+  ModuleLookup := Lookup;
+  ModuleCodeTest := IsCode;
+end;
+
+function IsImageCodeAddress(Address: QWord): Boolean;
 begin
   Result := (Address >= QWord(@KernelImageStart)) and (Address < QWord(@KernelTextEnd));
+end;
+
+function IsKernelCodeAddress(Address: QWord): Boolean;
+begin
+  Result := IsImageCodeAddress(Address) or (Assigned(ModuleCodeTest) and ModuleCodeTest(Address));
 end;
 
 function EntryAt(Index: LongWord): PSymbolEntry;
@@ -140,7 +172,7 @@ begin
   Result := True;
 end;
 
-function FindKernelSymbol(Address: QWord; out UnitName, RoutineName: PChar;
+function FindCodeSymbol(Address: QWord; out UnitName, RoutineName, ModuleName: PChar;
   out Offset: QWord): Boolean;
 var
   Relative: QWord;
@@ -149,9 +181,12 @@ var
 begin
   UnitName := nil;
   RoutineName := nil;
+  ModuleName := nil;
   Offset := 0;
   Result := False;
-  if not KernelSymbolsArePresent or not IsKernelCodeAddress(Address) or
+  if not IsImageCodeAddress(Address) and Assigned(ModuleLookup) then
+    Exit(ModuleLookup(Address, UnitName, RoutineName, ModuleName, Offset));
+  if not KernelSymbolsArePresent or not IsImageCodeAddress(Address) or
      (Address < Table^.TextBase) then
     Exit;
   Relative := Address - Table^.TextBase;
@@ -166,14 +201,23 @@ begin
   Result := RoutineName <> nil;
 end;
 
+function FindKernelSymbol(Address: QWord; out UnitName, RoutineName: PChar;
+  out Offset: QWord): Boolean;
+var
+  ModuleName: PChar;
+begin
+  Result := FindCodeSymbol(Address, UnitName, RoutineName, ModuleName, Offset);
+end;
+
 procedure DebugWriteKernelSymbol(Address: QWord);
 var
   UnitName: PChar;
   RoutineName: PChar;
+  ModuleName: PChar;
   Offset: QWord;
 begin
   DebugBeginMessage;
-  if FindKernelSymbol(Address, UnitName, RoutineName, Offset) then
+  if FindCodeSymbol(Address, UnitName, RoutineName, ModuleName, Offset) then
   begin
     if UnitName <> nil then
     begin
@@ -183,6 +227,12 @@ begin
     DebugWrite(RoutineName);
     DebugWrite('+0x');
     DebugWriteHex(Offset, 1);
+    if ModuleName <> nil then
+    begin
+      DebugWrite(' [');
+      DebugWrite(ModuleName);
+      DebugWrite(']');
+    end;
   end
   else
     DebugWrite('?');

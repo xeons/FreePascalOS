@@ -302,6 +302,9 @@ Kernel.Options: KernelOptionIsSet GetKernelOptionValue GetKernelOptionNumber
 Kernel.Panic:
 Kernel.Random: FillRandom RandomQWord
 Debug.Output: DebugBeginMessage DebugEndMessage DebugWrite DebugWriteCharacter DebugWriteDecimal DebugWriteSignedDecimal DebugWriteHex DebugWriteSize DebugWriteLine DebugWriteTag
+# Linux's dump_stack: the caller's back trace in the log, a module's
+# routines named with their module.
+Debug.StackTrace: WriteCurrentStackTrace
 Io.BootLogFile
 Objects.Manager: ReferenceObject DereferenceObject
 # A driver's command in the kernel debug shell (netcards, board).

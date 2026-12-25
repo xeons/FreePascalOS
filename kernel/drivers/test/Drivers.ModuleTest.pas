@@ -21,7 +21,9 @@
   docs/architecture/module-loader.md, "Tests"): its entry says it ran
   and what its initialized data and a table of addresses into its own
   code read after the relocations, so the test sees the module's
-  data, read-only data and code were each placed and relocated.
+  data, read-only data and code were each placed and relocated. Then it
+  writes its back trace (WriteCurrentStackTrace), whose frames in the
+  module are named with its routines and module ("[module-test]").
 }
 unit Drivers.ModuleTest;
 
@@ -34,7 +36,8 @@ procedure StartModuleTest;
 implementation
 
 uses
-  Debug.Output;
+  Debug.Output,
+  Debug.StackTrace;
 
 type
   TModuleTestRoutine = function(Value: LongWord): LongWord;
@@ -56,6 +59,15 @@ const
 var
   Counter: LongWord = 20;
 
+{ Not inlined: its own frame in the back trace. }
+procedure WriteTraceFromModule(Depth: LongInt);
+begin
+  if Depth > 0 then
+    WriteTraceFromModule(Depth - 1)
+  else
+    WriteCurrentStackTrace('  ');
+end;
+
 procedure StartModuleTest;
 var
   Index: LongInt;
@@ -69,6 +81,7 @@ begin
   DebugWriteDecimal(Counter);
   DebugWriteLine('');
   DebugEndMessage;
+  WriteTraceFromModule(1);
 end;
 
 end.
