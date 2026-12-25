@@ -1814,7 +1814,7 @@ DRAFT: hot swap (the resource ledger, rundown protection, the grace period, swap
 
 ### [Driver framework: runtime power (phase 4a, as built)](architecture/driver-framework-runtime-power.md)
 
-Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker thread), PCI D-states and PME, ACPI device power and power resources, PCI ports, system sleep's direct complete, the standby constraint check, NVMe APST; policy defaults against Linux, the differences kept on purpose, the tests, and what is left of 4a
+Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker thread), PCI D-states and PME, ACPI device power and power resources, PCI ports, system sleep's direct complete, the standby constraint check, NVMe APST, USB selective suspend and xHCI, LPSS, DesignWare and i801 I2C, amdgpu (BOCO left off), class holds, resume latency requests and the processor latency limit; policy defaults against Linux, the differences kept on purpose, the tests
 
 - [The core](architecture/driver-framework-runtime-power.md#the-core)
   - The state machine ([in The core](architecture/driver-framework-runtime-power.md#the-core))
@@ -1825,6 +1825,13 @@ Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker 
 - [ACPI devices and power resources](architecture/driver-framework-runtime-power.md#acpi-devices-and-power-resources)
 - [System sleep](architecture/driver-framework-runtime-power.md#system-sleep)
 - [The standby constraint check](architecture/driver-framework-runtime-power.md#the-standby-constraint-check)
+- [USB](architecture/driver-framework-runtime-power.md#usb)
+- [I2C](architecture/driver-framework-runtime-power.md#i2c)
+- [amdgpu](architecture/driver-framework-runtime-power.md#amdgpu)
+- [Class holds](architecture/driver-framework-runtime-power.md#class-holds)
+- [Latency constraints](architecture/driver-framework-runtime-power.md#latency-constraints)
+  - Resume latency requests ([in Latency constraints](architecture/driver-framework-runtime-power.md#latency-constraints))
+  - The processor latency limit ([in Latency constraints](architecture/driver-framework-runtime-power.md#latency-constraints))
 - [Drivers](architecture/driver-framework-runtime-power.md#drivers)
   - [Policy defaults against Linux](architecture/driver-framework-runtime-power.md#policy-defaults-against-linux)
 - [Tests](architecture/driver-framework-runtime-power.md#tests)
