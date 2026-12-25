@@ -589,6 +589,16 @@ end;
 
 { --- Unload ------------------------------------------------------------------ }
 
+{ The copy in Slot still drives a device (or a call into it may still
+  return): it is not finalized or freed now. Hung, which the reaper frees
+  once no device is bound to it and no thread is inside it. }
+procedure LeaveCopyToReaper(Slot: LongInt; Name: PChar; Note: PChar);
+begin
+  SetModuleCopyState(Slot, ModuleCopyHung, Note);
+  Say(Name, 'the copy is kept: ', Note);
+  StartReaper;
+end;
+
 { Nodes released before a failure get their driver back. }
 procedure RebindReleased(constref List: TNodeList; Count: LongInt);
 var
@@ -703,8 +713,15 @@ begin
   GatherNodes(Slot, List);
   for Index := 0 to List.Count - 1 do
     ReleaseNodeForUnload(List.Nodes[Index], @Why[0], SizeOf(Why));
-  UnregisterModuleDrivers(Slot + 1);
   ZeroMemory(@List, SizeOf(List));
+  if UnregisterModuleDrivers(Slot + 1) > 0 then
+  begin
+    { A device it could not let go still runs on it: its finalization
+      may not run under it. Kept, freed by the reaper once nothing is
+      bound to it. }
+    LeaveCopyToReaper(Slot, Name, 'a device of it could not be let go');
+    Exit;
+  end;
   FinishUnload(Slot, Name, True, Kept);
   Action.LeakedBlocks := Kept.LeakedBlocks;
   Action.LeakedBytes := Kept.LeakedBytes;
@@ -726,6 +743,7 @@ var
   Failed: LongInt;
   OldCopy: LongWord;
   TargetFailed: Boolean;
+  StillBound: Boolean;
 begin
   Result := ErrorNone;
   List := PNodeList(AllocateKernelMemory(SizeOf(TNodeList)));
@@ -765,6 +783,10 @@ begin
       CopyText(@Why[0], 'the new copy has no driver ', SizeOf(Why));
       AppendText(@Why[0], SizeOf(Why), List^.Old[Index]^.Name);
       Failed := Index;
+      { A recovery's other devices go on moving (no rollback): this one
+        stays on the old copy, which is kept for it. }
+      if Target <> nil then
+        Continue;
       Break;
     end;
     if List^.Nodes[Index] = Target then
@@ -808,6 +830,11 @@ begin
       { Not running (held, disabled): it stays without the old driver. }
       Continue;
     Failed := Index;
+    if Target <> nil then
+    begin
+      Say(Name, 'a device did not move to the fresh copy: ', @Why[0]);
+      Continue;
+    end;
     Break;
   end;
   if (Failed >= 0) and (Target = nil) then
@@ -834,7 +861,10 @@ begin
     copy goes. }
   if KeepAsPrevious then
     KeepPrevious(Old, Name, OldCopy);
-  UnregisterModuleDrivers(Old + 1);
+  { A device a recovery's swap did not move is still bound to the old
+    copy (its drivers stay registered): finalizing or freeing the copy
+    would pull it from under that device. }
+  StillBound := UnregisterModuleDrivers(Old + 1) > 0;
   CopyText(@Why[0], 'copy ', SizeOf(Why));
   AppendDecimalText(@Why[0], SizeOf(Why), Action.NewCopy);
   AppendText(@Why[0], SizeOf(Why), ' replaces copy ');
@@ -848,6 +878,11 @@ begin
     SetModuleCopyState(Old, ModuleCopyHung, 'a call into it never returned');
     Say(Name, 'the old copy is kept while a call into it can still return', nil);
     StartReaper;
+    Action.Outcome := ModuleOutcomeDone;
+  end
+  else if StillBound then
+  begin
+    LeaveCopyToReaper(Old, Name, 'a device of it did not move to the new copy');
     Action.Outcome := ModuleOutcomeDone;
   end
   else
