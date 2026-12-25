@@ -177,24 +177,47 @@ begin
       Exit(False);
     if Count = 1 then
     begin
-      if (MessageLength <> 8) or (ReadWord(Message, 0) <> BmiLzStreamStart) or (ReadWord(Message, 4) <> Address) then
+      if (MessageLength <> 8) or (ReadWord(Message, 0) <> BmiCommandLzStreamStart) or (ReadWord(Message, 4) <> Address) then
         Exit(False);
       Continue;
     end;
     Last := ReadWord(Message, 0);
-    if Last = BmiLzStreamStart then
+    if Last = BmiCommandLzStreamStart then
     begin
       if (MessageLength <> 8) or (ReadWord(Message, 4) <> 0) then
         Exit(False);
       Continue;
     end;
     DataLength := ReadWord(Message, 4);
-    if (Last <> BmiLzData) or (DataLength + 8 <> MessageLength) or ((DataLength and 3) <> 0) or (DataLength = 0) then
+    if (Last <> BmiCommandLzData) or (DataLength + 8 <> MessageLength) or ((DataLength and 3) <> 0) or (DataLength = 0) then
       Exit(False);
     SetLength(Payload, System.Length(Payload) + Integer(DataLength));
     Move(Message[8], Payload[System.Length(Payload) - Integer(DataLength)], DataLength);
   until Count > 100000;
-  Result := Last = BmiLzStreamStart;
+  Result := Last = BmiCommandLzStreamStart;
+end;
+
+{ Each command's id as bmi.h's enum bmi_cmd_id has it, and its words
+  (the routines once sent their own result, 0, as the id). }
+procedure TestBmiCommands;
+var
+  Message: array[0..BmiMessageCapacity - 1] of Byte;
+begin
+  Check((BuildDoneMessage(@Message[0]) = 4) and (ReadWord(Message, 0) = 1), 'BMI_DONE is 1, 4 bytes');
+  Check((BuildReadMemoryMessage(@Message[0], $1234, 16) = 12) and (ReadWord(Message, 0) = 2) and
+    (ReadWord(Message, 4) = $1234) and (ReadWord(Message, 8) = 16), 'BMI_READ_MEMORY is 2: address, length');
+  Check((BuildWriteMemoryHeader(@Message[0], $1234, 8) = 12) and (ReadWord(Message, 0) = 3) and
+    (ReadWord(Message, 4) = $1234) and (ReadWord(Message, 8) = 8), 'BMI_WRITE_MEMORY is 3: address, length, data at 12');
+  Check((BuildExecuteMessage(@Message[0], PatchLoadAddress, BmiParameterGetEepromBoardId) = 12) and
+    (ReadWord(Message, 0) = 4) and (ReadWord(Message, 4) = $1234) and (ReadWord(Message, 8) = $10),
+    'BMI_EXECUTE is 4: address 0x1234, parameter 0x10 (the board id OTP)');
+  Check((BuildSetAppStartMessage(@Message[0], $1000) = 8) and (ReadWord(Message, 0) = 5) and
+    (ReadWord(Message, 4) = $1000), 'BMI_SET_APP_START is 5: address');
+  Check((BuildReadSocRegisterMessage(@Message[0], $80000) = 8) and (ReadWord(Message, 0) = 6) and
+    (ReadWord(Message, 4) = $80000), 'BMI_READ_SOC_REGISTER is 6: address');
+  Check((BuildWriteSocRegisterMessage(@Message[0], $80000, 7) = 12) and (ReadWord(Message, 0) = 7) and
+    (ReadWord(Message, 4) = $80000) and (ReadWord(Message, 8) = 7), 'BMI_WRITE_SOC_REGISTER is 7: address, value');
+  Check((BuildGetTargetInfoMessage(@Message[0]) = 4) and (ReadWord(Message, 0) = 8), 'BMI_GET_TARGET_INFO is 8');
 end;
 
 procedure TestFastDownload(const Folder: string);
@@ -386,6 +409,7 @@ begin
   TestFirmware(Folder, 'QCA6174/hw3.0/firmware-6.bin', 'WLAN.RM.4.4.1-00309-', FeatureIgnoreOtpResult, True);
   TestFirmware(Folder, 'QCA6174/hw2.1/firmware-5.bin', 'SW_RM.1.1.1-00157-QCARMSWPZ-1', FeatureIgnoreOtpResult, False);
   TestBoardFiles(Folder);
+  TestBmiCommands;
   TestFastDownload(Folder);
   TestSmbiosVariant;
   TestRegulatory;

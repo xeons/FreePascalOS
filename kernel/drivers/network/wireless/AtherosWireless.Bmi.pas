@@ -121,8 +121,7 @@ begin
   if Device^.BmiDoneSent then
     Exit(0);
   Device^.BmiDoneSent := True;
-  PutLe32(@Command[0], BmiDone);
-  Result := Exchange(Device, Command, 4);
+  Result := Exchange(Device, Command, BuildDoneMessage(@Command[0]));
 end;
 
 function BmiGetTargetInformation(Device: PAtherosDevice; out Version, TargetType: LongWord): Integer;
@@ -135,11 +134,10 @@ begin
   TargetType := 0;
   if Device^.BmiDoneSent then
     Exit(ErrorBusy);
-  PutLe32(@Command[0], BmiGetTargetInfo);
   { The answer is bmi_resp.get_target_info: its length word (12), then
     the version and the type. }
   Length := SizeOf(Response);
-  Result := ExchangeBmi(Device, @Command[0], 4, @Response[0], Length);
+  Result := ExchangeBmi(Device, @Command[0], BuildGetTargetInfoMessage(@Command[0]), @Response[0], Length);
   if Result <> 0 then
     Exit;
   if not DecodeBmiTargetInformation(@Response[0], Length, Version, TargetType) then
@@ -163,10 +161,8 @@ begin
     Chunk := Length;
     if Chunk > BmiMaximumDataSize then
       Chunk := BmiMaximumDataSize;
-    PutLe32(@Command[0], BmiReadMemory);
-    PutLe32(@Command[4], Address);
-    PutLe32(@Command[8], Chunk);
-    Result := ExchangeBmi(Device, @Command[0], 12, @Response[0], Chunk);
+    Result := ExchangeBmi(Device, @Command[0], BuildReadMemoryMessage(@Command[0], Address, Chunk), @Response[0],
+      Chunk);
     if Result <> 0 then
       Exit;
     if Chunk = 0 then
@@ -180,7 +176,7 @@ end;
 
 function BmiWriteMemory(Device: PAtherosDevice; Address: LongWord; Buffer: PByte; Length: LongWord): Integer;
 const
-  HeaderBytes = 12;
+  HeaderBytes = BmiWriteMemoryHeaderBytes;
 var
   Command: TCommand;
   Chunk: LongWord;
@@ -197,10 +193,7 @@ begin
     Move(Buffer^, Command[HeaderBytes], Chunk);
     { roundup(txlen, 4), as the target reads whole words. }
     Chunk := (Chunk + 3) and not LongWord(3);
-    PutLe32(@Command[0], BmiWriteMemory);
-    PutLe32(@Command[4], Address);
-    PutLe32(@Command[8], Chunk);
-    Result := Exchange(Device, Command, HeaderBytes + Chunk);
+    Result := Exchange(Device, Command, BuildWriteMemoryHeader(@Command[0], Address, Chunk) + Chunk);
     if Result <> 0 then
       Exit;
     if Chunk > Length then
@@ -220,11 +213,9 @@ begin
   Outcome := 0;
   if Device^.BmiDoneSent then
     Exit(ErrorBusy);
-  PutLe32(@Command[0], BmiExecute);
-  PutLe32(@Command[4], Address);
-  PutLe32(@Command[8], Parameter);
   Length := SizeOf(Response);
-  Result := ExchangeBmi(Device, @Command[0], 12, @Response[0], Length);
+  Result := ExchangeBmi(Device, @Command[0], BuildExecuteMessage(@Command[0], Address, Parameter), @Response[0],
+    Length);
   if Result <> 0 then
     Exit;
   if Length < SizeOf(Response) then
@@ -241,10 +232,8 @@ begin
   Value := 0;
   if Device^.BmiDoneSent then
     Exit(ErrorBusy);
-  PutLe32(@Command[0], BmiReadSocRegister);
-  PutLe32(@Command[4], Address);
   Length := SizeOf(Response);
-  Result := ExchangeBmi(Device, @Command[0], 8, @Response[0], Length);
+  Result := ExchangeBmi(Device, @Command[0], BuildReadSocRegisterMessage(@Command[0], Address), @Response[0], Length);
   if Result = 0 then
     Value := GetLe32(@Response[0]);
 end;
@@ -255,10 +244,7 @@ var
 begin
   if Device^.BmiDoneSent then
     Exit(ErrorBusy);
-  PutLe32(@Command[0], BmiWriteSocRegister);
-  PutLe32(@Command[4], Address);
-  PutLe32(@Command[8], Value);
-  Result := Exchange(Device, Command, 12);
+  Result := Exchange(Device, Command, BuildWriteSocRegisterMessage(@Command[0], Address, Value));
 end;
 
 function BmiSetStart(Device: PAtherosDevice; Address: LongWord): Integer;
@@ -267,9 +253,7 @@ var
 begin
   if Device^.BmiDoneSent then
     Exit(ErrorBusy);
-  PutLe32(@Command[0], BmiSetAppStart);
-  PutLe32(@Command[4], Address);
-  Result := Exchange(Device, Command, 8);
+  Result := Exchange(Device, Command, BuildSetAppStartMessage(@Command[0], Address));
 end;
 
 { ath10k_bmi_fast_download: ath10k_bmi_lz_stream_start, ath10k_bmi_lz_data
