@@ -713,7 +713,6 @@ begin
   InitializeEvent(Wake, EventKindSynchronization, False);
   PendingStart := 0;
   PendingCount := 0;
-  BusCount := 0;
   RegisterBusRecovery(DeviceBusPci, nil, @ResetPciNode);
   SetDriverCallWatchdog(@NoteDriverCallHang);
   SetPciRecoveryRestart(@RestartBelowPort);

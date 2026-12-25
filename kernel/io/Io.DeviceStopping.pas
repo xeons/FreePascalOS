@@ -148,6 +148,7 @@ uses
   Io.DeviceStopPlanning,
   Io.SubFunctions,
   Io.RuntimePower,
+  Io.HealthReporters,
   Debug.Output;
 
 const
@@ -526,6 +527,9 @@ begin
     SayNode(Node, 'requests were still in its driver when it was told to stop');
   { The device up for its driver's stop and removal (runtime power). }
   PrepareRuntimePowerForStop(Node);
+  { No health reporter's routine runs from here: its driver registers
+    them again as it starts. }
+  ForgetNodeHealthReporters(Node);
 
   if not CallDriverWithDeadline(@CallStop, Node, PtrInt(Ord(Reason)), DriverCallDeadlineMilliseconds, 'stop',
      Answer) then
@@ -1038,6 +1042,7 @@ begin
   begin
     { Its requests fail; its driver keeps what it has (it may still run
       in it), its function cut off from memory. }
+    ForgetNodeHealthReporters(Node);
     HoldClassDevicesOfNode(LongWord(Node^.Id), ClassHoldFail, 0);
     SettleClassDevicesOfNode(LongWord(Node^.Id));
     MarkDeviceNodeFailed(Node, Reason);

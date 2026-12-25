@@ -105,6 +105,11 @@ Io.RuntimePowerEngine:
 # a bus's reset; the policies' types and constants.
 Io.DeviceRecovery: ReportDeviceFailure RegisterBusRecovery DescribeNodeRecovery NodeRecoveryGaveUp
 Io.RecoveryPolicy: DeviceFailureKindName RecoveryResetKindName
+Io.HealthReporters: RegisterHealthReporter UnregisterHealthReporter ReportHealth FindHealthReporter HealthReporterCount HealthReporterAt DiagnoseHealthReporter
+Io.HealthPolicy:
+Io.FaultInjection: FaultInjectionIsActive CountInjectionEvent SayInjection
+Io.FaultInjectionRules:
+Io.RequestWatchdog: RegisterRequestWatch RequestLimitFor ReportRequestHang
 
 [subject the DMA service]
 Io.Dma

@@ -319,6 +319,9 @@ type
     IsBinding: Boolean;
     { Unplugged: every transfer fails. }
     IsGone: Boolean;
+    { Transfers waited for that timed out with none finished between:
+      the request watchdog's count (WaitForTransfer). }
+    TimeoutsInRow: LongWord;
     { Its class drivers were told it went (only once). }
     IsTakenAway: Boolean;
     { UsbEnumerateDeviceAgain asked for it: the port watcher takes it
@@ -600,6 +603,10 @@ uses
   Kernel.LedgerOwners,
   Kernel.Options,
   Io.ResourceLedger,
+  Io.RecoveryPolicy,
+  Io.DeviceRecovery,
+  Io.FaultInjectionRules,
+  Io.FaultInjection,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.NodeDma,
@@ -1429,16 +1436,79 @@ end;
 
 { Waits for the transfer queued on ContextIndex; a timeout gives it up
   (GiveUpTransfer). True if its event came. }
+{ bus-timeout=N of driver.inject= for the driver of the device or of
+  one of its interfaces: this transfer times out. }
+function InjectTransferTimeout(Device: PUsbDevice): Boolean;
+var
+  Index: Integer;
+  Node: PDeviceNode;
+begin
+  Result := False;
+  if not FaultInjectionIsActive then
+    Exit;
+  for Index := -1 to MaximumUsbInterfaces - 1 do
+  begin
+    if Index < 0 then
+      Node := Device^.Node
+    else
+      Node := Device^.InterfaceNodes[Index];
+    if (Node <> nil) and (Node^.Driver <> nil) and CountInjectionEvent(Node^.Driver^.Name, InjectionBusTimeout) then
+    begin
+      SayInjection(Node^.Driver^.Name, InjectionBusTimeout, @Node^.Location[0]);
+      Exit(True);
+    end;
+  end;
+end;
+
+{ The request watchdog for USB (driver-framework-recovery.md): a device
+  whose transfers time out UsbTimeoutsBeforeRecovery times in a row,
+  none finishing between, is reported to the recovery ladder, which
+  restarts its drivers around a reset on its port (Drivers.UsbBus). A
+  single timeout is the class driver's own business, as in Linux (a
+  mouse that refuses a request, a storage device's BOT reset). }
+procedure NoteTransferOutcome(Device: PUsbDevice; Finished: Boolean);
+const
+  UsbTimeoutsBeforeRecovery = 3;
+begin
+  if Finished then
+  begin
+    Device^.TimeoutsInRow := 0;
+    Exit;
+  end;
+  Inc(Device^.TimeoutsInRow);
+  if (Device^.TimeoutsInRow >= UsbTimeoutsBeforeRecovery) and (Device^.Node <> nil) and not Device^.IsGone then
+  begin
+    Device^.TimeoutsInRow := 0;
+    Io.DeviceRecovery.ReportDeviceFailure(Device^.Node, DeviceFailureRequestHang,
+      'its transfers timed out 3 times in a row');
+  end;
+end;
+
 function WaitForTransfer(Device: PUsbDevice; ContextIndex: LongWord; TimeoutMilliseconds: LongWord = 0): Boolean;
 var
   Controller: PXhciController;
+  Injected: Boolean;
 begin
   Controller := PXhciController(Device^.Controller);
   if TimeoutMilliseconds = 0 then
     TimeoutMilliseconds := TransferTimeoutMilliseconds;
-  Result := WaitForCompletion(Controller, Device^.TransferDone, TimeoutMilliseconds);
-  if not Result then
-    Result := GiveUpTransfer(Device, ContextIndex);
+  Injected := InjectTransferTimeout(Device);
+  if Injected then
+  begin
+    { As a transfer that did not finish in time: taken off its
+      endpoint, failed whatever the device did. }
+    WaitForCompletion(Controller, Device^.TransferDone, 0);
+    GiveUpTransfer(Device, ContextIndex);
+    Result := False;
+  end
+  else
+  begin
+    Result := WaitForCompletion(Controller, Device^.TransferDone, TimeoutMilliseconds);
+    if not Result then
+      Result := GiveUpTransfer(Device, ContextIndex);
+  end;
+  if not Device^.IsGone then
+    NoteTransferOutcome(Device, Result);
 end;
 
 { Copies Length bytes from Buffer into the device's DMA pages. }

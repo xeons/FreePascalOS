@@ -43,9 +43,18 @@
   (running again: what waited goes to the driver). A request waiting in
   the queue can be cancelled (CancelRequest) as in any request queue.
 
-  The deadline of the oldest request in the driver is kept
-  (OldestInDriverMilliseconds): the class's request watchdog reads it
-  (phase 9 builds recovery on it).
+  The time of the driver's last progress while it has requests is kept
+  (OldestInDriverMilliseconds: since a request went in to a driver that
+  had none, or since the last completion), as Linux's netdev watchdog
+  reads a queue's trans_start: the class's request watchdog
+  (Io.RequestWatchdog, migration phase 9) asks DeviceQueueStalled once
+  a second, which says so once per stall.
+
+  Fault injection's request-lose=N (driver.inject=, Io.FaultInjection):
+  the Nth request the queue would give the driver is kept instead, in
+  the driver's count, as a request the driver lost; a drain (the
+  driver's stop) or a failing queue ends what was lost with
+  ErrorTimedOut, as a controller's reset aborts what it had.
 }
 unit Io.DeviceQueues;
 
@@ -81,6 +90,14 @@ type
     { When the oldest request still in the driver went in (0: none). }
     OldestStart: QWord;
     Name: PChar;
+    { The node whose driver the queue serves (its ledger owner when it
+      was set up), nil for the kernel's. }
+    Node: Pointer;
+    { The current stall was reported (cleared by progress). }
+    StallReported: Boolean;
+    { request-lose's requests. }
+    Lost: array[0..3] of PIoRequest;
+    LostCount: LongInt;
   end;
 
 { Mode, Limit (parallel), the driver's start routine (nil: manual mode
@@ -109,8 +126,12 @@ procedure ReleaseDeviceQueue(var Queue: TDeviceQueue);
 
 function DeviceQueueState(var Queue: TDeviceQueue): TDeviceQueueState;
 function DeviceQueueInDriver(var Queue: TDeviceQueue): LongInt;
-{ How long the oldest request has been in the driver (0: none). }
+{ How long the driver has had requests without completing one (0:
+  none in it). }
 function OldestInDriverMilliseconds(var Queue: TDeviceQueue): QWord;
+{ True, once per stall, when the driver has had requests for Limit
+  milliseconds without completing one. Any level up to dispatch. }
+function DeviceQueueStalled(var Queue: TDeviceQueue; Limit: QWord): Boolean;
 
 implementation
 
@@ -118,7 +139,11 @@ uses
   Abi.SystemCalls,
   Kernel.Clock,
   Kernel.Threads,
-  Kernel.PriorityLevel;
+  Kernel.PriorityLevel,
+  Kernel.LedgerOwners,
+  Io.DeviceNodes,
+  Io.FaultInjectionRules,
+  Io.FaultInjection;
 
 procedure InitializeDeviceQueue(out Queue: TDeviceQueue; Name: PChar; Mode: TDeviceQueueMode; Limit: LongInt;
   Start: TDeviceQueueStart; Context: Pointer);
@@ -136,6 +161,11 @@ begin
   InitializeEvent(Queue.NotHolding, EventKindNotification, True);
   Queue.OldestStart := 0;
   Queue.Name := Name;
+  Queue.Node := nil;
+  if CurrentLedgerOwner <> LedgerOwnerKernel then
+    Queue.Node := FindDeviceNode(CurrentLedgerOwner);
+  Queue.StallReported := False;
+  Queue.LostCount := 0;
 end;
 
 { The lock held: the counts as the list is (a cancelled request leaves
@@ -164,11 +194,58 @@ procedure LeaveDriverLocked(var Queue: TDeviceQueue);
 begin
   if Queue.Counts.InDriver > 0 then
     Dec(Queue.Counts.InDriver);
+  Queue.StallReported := False;
   if Queue.Counts.InDriver = 0 then
   begin
     Queue.OldestStart := 0;
     SignalEvent(Queue.Drained);
+  end
+  else
+    { Progress: the watchdog's clock starts again. }
+    Queue.OldestStart := UptimeMilliseconds;
+end;
+
+{ request-lose: this request is the one the driver loses. }
+function LoseRequest(var Queue: TDeviceQueue; Request: PIoRequest): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  Node: PDeviceNode;
+begin
+  Result := False;
+  Node := PDeviceNode(Queue.Node);
+  if not FaultInjectionIsActive or (Node = nil) or (Node^.Driver = nil) or
+     not CountInjectionEvent(Node^.Driver^.Name, InjectionRequestLose) then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Queue.Lock);
+  if Queue.LostCount <= High(Queue.Lost) then
+  begin
+    Queue.Lost[Queue.LostCount] := Request;
+    Inc(Queue.LostCount);
+    Result := True;
   end;
+  ReleaseSpinLock(Queue.Lock, PreviousLevel);
+end;
+
+{ Ends what request-lose kept (not holding the lock). }
+procedure EndLostRequests(var Queue: TDeviceQueue);
+var
+  PreviousLevel: TPriorityLevel;
+  Request: PIoRequest;
+begin
+  repeat
+    Request := nil;
+    PreviousLevel := AcquireSpinLock(Queue.Lock);
+    if Queue.LostCount > 0 then
+    begin
+      Dec(Queue.LostCount);
+      Request := Queue.Lost[Queue.LostCount];
+      LeaveDriverLocked(Queue);
+    end;
+    ReleaseSpinLock(Queue.Lock, PreviousLevel);
+    if Request = nil then
+      Exit;
+    CompleteRequest(Request^, ErrorTimedOut);
+  until False;
 end;
 
 { Gives Request to the driver (not holding the lock); a status other
@@ -177,6 +254,12 @@ function StartInDriver(var Queue: TDeviceQueue; Request: PIoRequest): LongInt;
 var
   PreviousLevel: TPriorityLevel;
 begin
+  if LoseRequest(Queue, Request) then
+  begin
+    if Queue.Node <> nil then
+      SayInjection(PDeviceNode(Queue.Node)^.Driver^.Name, InjectionRequestLose, Queue.Name);
+    Exit(StatusPending);
+  end;
   Result := Queue.Start(@Queue, Request);
   if Result <> StatusPending then
   begin
@@ -336,10 +419,12 @@ begin
   SignalEvent(Queue.NotHolding);
   ReleaseSpinLock(Queue.Lock, PreviousLevel);
   FailWaiting(Queue);
+  EndLostRequests(Queue);
 end;
 
 function DrainDeviceQueue(var Queue: TDeviceQueue; Milliseconds: QWord): Boolean;
 begin
+  EndLostRequests(Queue);
   Result := WaitForEventWithOptions(Queue.Drained, Milliseconds, False) = WaitSignaled;
 end;
 
@@ -376,6 +461,26 @@ begin
   if Now <= Started then
     Exit(0);
   Result := Now - Started;
+end;
+
+function DeviceQueueStalled(var Queue: TDeviceQueue; Limit: QWord): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  Started: QWord;
+  Now: QWord;
+begin
+  Result := False;
+  if Limit = 0 then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Queue.Lock);
+  Started := Queue.OldestStart;
+  Now := UptimeMilliseconds;
+  if (Started <> 0) and (Now > Started) and (Now - Started >= Limit) and not Queue.StallReported then
+  begin
+    Queue.StallReported := True;
+    Result := True;
+  end;
+  ReleaseSpinLock(Queue.Lock, PreviousLevel);
 end;
 
 end.

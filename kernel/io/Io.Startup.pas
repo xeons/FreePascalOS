@@ -103,6 +103,8 @@ uses
   Io.DeviceManager,
   Io.DeviceStopping,
   Io.DeviceRecovery,
+  Io.HealthReporters,
+  Io.RequestWatchdog,
   Io.RuntimePower,
   Io.PciPower,
   Io.SubFunctions,
@@ -203,6 +205,9 @@ begin
   { The recovery ladder (migration phase 9) and its thread. }
   InitializeDeviceRecovery;
   StartDeviceRecovery;
+  { Health reporters, and driver.inject='s rules. }
+  InitializeHealthReporters;
+  InitializeRequestWatchdog;
   { Runtime power's thread, before the buses' nodes take part
     (migration phase 4a). }
   InitializeRuntimePower;
