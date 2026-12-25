@@ -301,6 +301,7 @@ def malformed_variants(data):
     struct.pack_into('<I', null_strings, section_field(0, 4), 3)
     struct.pack_into('<QQ', null_strings, section_field(0, 24), 1 << 40, 16)
     yield 'symbol strings in the null section', bytes(null_strings)
+    yield 'section 0 not the null section', patched(section_field(0, 4), '<I', 1)
     executable_data = bytearray(data)
     for index in range(count):
         kind, flags = struct.unpack_from('<IQ', data, section_field(index, 4))

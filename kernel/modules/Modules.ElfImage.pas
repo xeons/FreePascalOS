@@ -214,6 +214,11 @@ begin
   Image.Header := Header;
   Image.Sections := PElfSectionHeader(Contents + Header^.SectionHeaderOffset);
   Image.SectionCount := Header^.SectionHeaderCount;
+  { Section 0 is the null section, with no size and no address (Linux's
+    elf_validity_cache_sechdrs). }
+  Section := SectionAt(Image.Sections, 0);
+  if (Section^.SectionType <> ElfSectionNull) or (Section^.Size <> 0) or (Section^.Address <> 0) then
+    Exit(ModuleImageBadSectionTable);
 
   { Every section's bytes inside the file (Linux's validate_section_offset). }
   for Index := 1 to LongInt(Image.SectionCount) - 1 do
