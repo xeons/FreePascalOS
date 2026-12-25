@@ -86,7 +86,8 @@ uses
   Kernel.LedgerOwners,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
-  Hal.Platform;
+  Hal.Platform,
+  Kernel.RecoveryPoints;
 
 var
   Queue: TListEntry;
@@ -185,7 +186,12 @@ begin
     if Call = nil then
       Break;
     PreviousOwner := EnterLedgerOwner(Call^.Owner);
-    Call^.Routine(Call^.Context);
+    { A driver's call runs under a recovery point (Kernel.RecoveryPoints):
+      a fault in it is unwound here and its node reported. }
+    if Call^.Owner = LedgerOwnerKernel then
+      Call^.Routine(Call^.Context)
+    else
+      CallRecoverable(TRecoverableRoutine(Call^.Routine), Call^.Context, Call^.Owner, 'deferred call');
     LeaveLedgerOwner(PreviousOwner);
     FinishCall(Call^);
   until False;

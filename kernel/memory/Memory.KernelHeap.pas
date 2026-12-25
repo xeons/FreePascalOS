@@ -77,6 +77,14 @@ type
 procedure SetKernelHeapReclaimer(Reclaimer: TKernelHeapReclaimer);
 
 type
+  { Fault injection's alloc-fail= (Io.FaultInjection): True if this
+    allocation for Owner (never the kernel's) fails. Lock free, any
+    level the heap is called at. }
+  TKernelHeapInjection = function(Owner: LongWord): Boolean;
+
+procedure SetKernelHeapInjection(Injection: TKernelHeapInjection);
+
+type
   { The resource ledger's (Io.ResourceLedger) record of a block taken or
     given back by an owner whose driver is in checking mode: Frame is
     the frame pointer of the heap's entry, for the taker's back trace. }
@@ -137,6 +145,7 @@ var
   LedgerTaken: TKernelHeapLedgerTaken;
   LedgerGiven: TKernelHeapLedgerGiven;
   LedgerMoved: TKernelHeapLedgerMoved;
+  HeapInjection: TKernelHeapInjection = nil;
 
 procedure SetKernelHeapLedgerRoutines(Taken: TKernelHeapLedgerTaken; Given: TKernelHeapLedgerGiven;
   Moved: TKernelHeapLedgerMoved);
@@ -401,6 +410,11 @@ begin
   Result := BlockData(Block);
 end;
 
+procedure SetKernelHeapInjection(Injection: TKernelHeapInjection);
+begin
+  HeapInjection := Injection;
+end;
+
 procedure SetKernelHeapReclaimer(Reclaimer: TKernelHeapReclaimer);
 begin
   HeapReclaimer := Reclaimer;
@@ -428,6 +442,8 @@ begin
     Exit(nil);
 
   Owner := CurrentLedgerOwner;
+  if (Owner <> LedgerOwnerKernel) and Assigned(HeapInjection) and HeapInjection(Owner) then
+    Exit(nil);
   TotalBytes := ByteCount + SizeOf(TBlockHeader);
   Result := TryAllocate(ByteCount, TotalBytes, Owner);
   if Result = nil then

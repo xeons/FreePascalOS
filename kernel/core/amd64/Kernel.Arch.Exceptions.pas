@@ -73,9 +73,11 @@ procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
 type
   { Offered a kernel-mode exception the kernel would panic on
     (Kernel.RecoveryPoints): True if it changed Frame so that the thread
-    goes on (resumed at a recovery point). Called with interrupts
+    goes on (resumed at a recovery point); Refusal says why not when
+    the thread was under one (nil: it was not). Called with interrupts
     disabled; takes no lock. }
-  TKernelFaultHandler = function(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord): Boolean;
+  TKernelFaultHandler = function(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord;
+    out Refusal: PChar): Boolean;
 
 procedure SetKernelFaultHandler(Handler: TKernelFaultHandler);
 { Frame returns to Resume(Argument) instead of the instruction that
@@ -306,10 +308,12 @@ end;
 
 procedure HandleProcessorException(Frame: PTrapFrame);
 var
+  Refusal: PChar;
   Vector: Byte;
   FaultAddress: QWord;
   Resolved: Boolean;
 begin
+  Refusal := nil;
   FaultAddress := 0;
   Vector := TrapFrameVector(Frame);
 
@@ -387,7 +391,7 @@ begin
   { A driver's fault, survived at its recovery point. Not a machine
     check's or an NMI's (handled above, or never survivable). }
   if (Vector <> VectorNonMaskableInterrupt) and (Vector <> VectorMachineCheck) and
-     Assigned(KernelFaultHandler) and KernelFaultHandler(Frame, ExceptionNames[Vector], FaultAddress) then
+     Assigned(KernelFaultHandler) and KernelFaultHandler(Frame, ExceptionNames[Vector], FaultAddress, Refusal) then
     Exit;
 
   SetPanicTraceStart(TrapFrameInstructionPointer(Frame), TrapFrameFramePointer(Frame));
@@ -397,6 +401,11 @@ begin
   DebugWrite(' (vector ');
   DebugWriteDecimal(Vector);
   DebugWriteLine(')');
+  if Refusal <> nil then
+  begin
+    DebugWrite('  not survived at its recovery point: ');
+    DebugWriteLine(Refusal);
+  end;
   if Vector = VectorPageFault then
     DescribePageFault(Frame);
   DebugWriteLine('');

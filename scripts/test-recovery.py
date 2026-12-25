@@ -72,15 +72,19 @@ shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 shutil.copytree(esp_directory, os.path.join(work, 'esp'))
 INJECT = ('nvme:request-lose=25,times=4;'
-          'simulated-radio:report=firmware,report=firmware,times=2;'
+          'simulated-radio:report=firmware,report=firmware,times=1;'
           'usb-storage:bus-timeout=1,times=3;'
-          'recovery-test:fault-in=start,times=1')
+          'recovery-test:fault-in=thread,fault-in=deferred,times=1;'
+          'virtio-rng:fault-in=start,hang-in=stop,times=1;'
+          'e1000:fault-in=stop,times=1;'
+          'virtio-blk:fault-after=4,times=1;'
+          'virtio-net:alloc-fail=1,times=1')
 with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
-    options.write(('mode=text autologin=root driver.test=recovery request.watchdog=3000 driver.inject=' + INJECT +
+    options.write(('mode=text autologin=root driver.test=recovery,recoveryfault request.watchdog=3000 driver.inject=' + INJECT +
                    ' ' + os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
-for name in ('nvme', 'stick'):
+for name in ('nvme', 'stick', 'vblk'):
     with open(os.path.join(work, name + '.img'), 'wb') as image:
         image.write(b'RECOVER-' + name.encode() + b'\n' + bytes(512 - 9 - len(name)))
         image.truncate(32 * 1024 * 1024)
@@ -97,6 +101,11 @@ machine = ['-drive', 'if=none,id=nv,format=raw,file=' + os.path.join(work, 'nvme
            '-drive', 'if=none,id=stick,format=raw,file=' + os.path.join(work, 'stick.img'),
            '-device', 'usb-storage,bus=xhci.0,port=2,drive=stick',
            '-device', 'edu',
+           '-device', 'virtio-rng-pci,addr=0x10',
+           '-netdev', 'user,id=n0', '-device', 'e1000,netdev=n0,addr=0x11',
+           '-drive', 'if=none,id=vb,format=raw,file=' + os.path.join(work, 'vblk.img'),
+           '-device', 'virtio-blk-pci,drive=vb,addr=0x12',
+           '-netdev', 'user,id=n1', '-device', 'virtio-net-pci,netdev=n1,addr=0x13',
            '-acpitable', 'file=' + table]
 
 accelerator = ['-accel', 'kvm'] if os.environ.get('ACCEL') == 'kvm' and os.access('/dev/kvm', os.W_OK) else []
@@ -255,6 +264,45 @@ if shell:
           wait_for_pattern(r"faulted start's mapping reads 0x(?i:ffffffff)", 30))
     check('module fault: the test driver runs', wait_for_pattern(r'\[recovery-test\][^\n]*running', 30))
 
+    # --- The rest of driver.inject= ------------------------------------------
+    check('thread: the test driver\'s thread faulted on purpose and was unwound',
+          wait_for_pattern(r"recovered from a fault in its driver's thread", 60))
+    check('deferred: its deferred call faulted on purpose (it did not run)',
+          wait_for_pattern(r'\[recovery-test\][^\n]*its deferred call did not run', 60) and
+          wait_for_pattern(r'a fault in its deferred call', 30))
+    check('thread and deferred: restarted, both run',
+          wait_for_pattern(r'\[recovery-test\][^\n]*its deferred call ran', 90))
+    check('fault-in=start: virtio-rng\'s start faulted and was unwound',
+          wait_for_pattern(r"inject\][^\n]*virtio-rng: fault-in: start", 30) and
+          wait_for_pattern(r"recovered from a fault in its driver's start", 30))
+    check('fault-in=start: the ladder started virtio-rng again',
+          wait_for_pattern(r'\[recovery\][^\n]*\(virtio-rng\): recovered', 60))
+    check('fault-after: virtio-blk\'s 4th request faulted and was unwound',
+          wait_for_pattern(r'inject\][^\n]*virtio-blk: fault-after', 60) and
+          wait_for_pattern(r"recovered from a fault in its driver's request start", 30))
+    check('fault-after: the ladder restarted virtio-blk',
+          wait_for_pattern(r'\[recovery\][^\n]*\(virtio-blk\): recovered', 60))
+    collect(3)
+    check('fault-after: its disk reads again', find_disk('vblk') is not None)
+    check('alloc-fail: virtio-net\'s first allocation failed',
+          wait_for_pattern(r'inject\][^\n]*virtio-net: alloc-fail', 30))
+    text, ok = run('devices show pci/0000:00:13.0')
+    check('alloc-fail: its start failed', ok and re.search(r'[Ff]ailed', text) is not None)
+    text, ok = run('devices bind pci/0000:00:13.0 --yes', 60)
+    collect(3)
+    text, ok = run('devices show pci/0000:00:13.0')
+    check('alloc-fail: started by hand afterwards', ok and re.search(r'Status:[^\n]*Started', text) is not None)
+    text, ok = run('devices restart pci/0000:00:11.0 --yes', 90)
+    check('fault-in=stop: e1000\'s stop faulted and was unwound',
+          wait_for_pattern(r"recovered from a fault in its driver's stop", 30))
+    check('fault-in=stop: the ladder started e1000 again',
+          wait_for_pattern(r'\[recovery\][^\n]*\(e1000\): recovered', 60))
+    text, ok = run('devices unbind pci/0000:00:10.0 --yes', 90)
+    check('hang-in=stop: virtio-rng\'s stop hung',
+          wait_for_pattern(r'inject\][^\n]*virtio-rng: hang-in', 30))
+    check('hang-in=stop: disabled until reboot (a call that never returned)',
+          wait_for_pattern(r'\[recovery\][^\n]*\(virtio-rng\)[^\n]*disabled until reboot', 60))
+
     # --- The hung NVMe request -----------------------------------------------
     disk = None
     for attempt in range(10):
@@ -275,7 +323,8 @@ if shell:
     check('nvme: a function level reset', re.search(r'\[pci\][^\n]*reset via flr', log()) is not None)
     check('nvme: recovered three times', count(r'\[recovery\][^\n]*\(nvme\): recovered') >= 3)
     check('nvme: nothing left after its driver\'s removals',
-          "nothing left after its driver's removal" in log() and "left after its driver's removal:" not in log())
+          "(nvme): nothing left after its driver's removal" in log() and
+          re.search(r"\(nvme\)[^\n]*left after its driver's removal:", log()) is None)
     check('nvme: the fourth failure disables it until reboot',
           re.search(r'\[recovery\][^\n]*disabled until reboot: it failed 4 times', log()) is not None)
     text, ok = run('devices show 1b36:0010')

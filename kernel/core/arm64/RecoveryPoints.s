@@ -73,3 +73,16 @@ ArchResumeAtRecoveryPoint:
     mov     sp, x9
     mov     x0, #0
     ret
+
+// ArchFaultOnPurpose(Argument = X0): fault injection's deliberate fault
+// (driver.inject=...:fault-in=, fault-after=): a write through a null
+// pointer. Its addresses count as a driver's for the recovery points.
+    .global ArchFaultOnPurpose
+    .global ArchFaultOnPurposeEnd
+    .type ArchFaultOnPurpose, %function
+ArchFaultOnPurpose:
+    mov     x9, #0
+    mov     w10, #0xdead
+    str     w10, [x9]
+    ret
+ArchFaultOnPurposeEnd:

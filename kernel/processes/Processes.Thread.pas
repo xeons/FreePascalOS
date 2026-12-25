@@ -201,6 +201,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Scheduler,
   Kernel.LedgerOwners,
+  Kernel.RecoveryPoints,
   Kernel.Panic;
 
 function ThreadFromProcessLink(Entry: PListEntry): PThread;
@@ -313,7 +314,13 @@ var
   Thread: PThread;
 begin
   Thread := PThread(Context);
-  Thread^.SystemStartRoutine(Thread^.SystemStartContext);
+  { A driver's thread (its creator a device node's driver) runs under a
+    recovery point (Kernel.RecoveryPoints): a fault in it ends the
+    thread and reports its node, instead of a panic. }
+  if CurrentLedgerOwner = LedgerOwnerKernel then
+    Thread^.SystemStartRoutine(Thread^.SystemStartContext)
+  else
+    CallRecoverable(TRecoverableRoutine(Thread^.SystemStartRoutine), Thread^.SystemStartContext, 0, 'thread');
   SignalEvent(Thread^.ExitEvent);
 end;
 

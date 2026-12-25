@@ -47,7 +47,6 @@ type
   TDriverCallRoutine = function(Node: PDeviceNode; Argument: PtrInt): Boolean;
   { Node's driver did not return from What within the deadline. }
   TDriverCallWatchdog = procedure(Node: PDeviceNode; What: PChar);
-  TDriverCallFaultReport = procedure(Node: PDeviceNode);
 
 { Runs Routine(Node, Argument) as Node's owner, waits at most
   Milliseconds (a quarter of it for a driver in checking mode). True if
@@ -56,8 +55,6 @@ type
 function CallDriverWithDeadline(Routine: TDriverCallRoutine; Node: PDeviceNode; Argument: PtrInt;
   Milliseconds: QWord; What: PChar; out Answer: Boolean): Boolean;
 procedure SetDriverCallWatchdog(Watchdog: TDriverCallWatchdog);
-{ Told of a call that faulted (unwound at its recovery point). }
-procedure SetDriverCallFaultReport(Report: TDriverCallFaultReport);
 { Calls that missed their deadline this boot. }
 function AbandonedDriverCallCount: LongWord;
 
@@ -66,6 +63,8 @@ implementation
 uses
   Runtime.Atomic,
   Kernel.RecoveryPoints,
+  Io.FaultInjectionRules,
+  Io.FaultInjection,
   Kernel.Events,
   Kernel.Threads,
   Kernel.LedgerOwners,
@@ -82,6 +81,8 @@ type
     Node: PDeviceNode;
     Argument: PtrInt;
     Answer: Boolean;
+    { The call ("stop", "remove"): its recovery point's name. }
+    What: PChar;
     Finished: TEvent;
     { Set by the caller that stopped waiting: the worker frees the job
       and ends when (if) the routine returns. }
@@ -97,11 +98,13 @@ type
 var
   Worker: PDriverCallWorker;
   Watchdog: TDriverCallWatchdog;
-  FaultReport: TDriverCallFaultReport;
   Abandoned: LongWord;
 
 procedure RunJob(Argument: Pointer);
 begin
+  { driver.inject=...:hang-in=: the driver's routine never returns. }
+  if HangWanted(PDriverCallJob(Argument)^.Node, InjectionRoutineOfCall(PDriverCallJob(Argument)^.What)) then
+    HangOnPurpose;
   PDriverCallJob(Argument)^.Answer := PDriverCallJob(Argument)^.Routine(PDriverCallJob(Argument)^.Node,
     PDriverCallJob(Argument)^.Argument);
 end;
@@ -111,7 +114,6 @@ var
   Current: PDriverCallWorker;
   Job: PDriverCallJob;
   Previous: TLedgerOwner;
-  Point: TRecoveryPoint;
 begin
   Current := PDriverCallWorker(Context);
   repeat
@@ -123,13 +125,8 @@ begin
     Previous := EnterLedgerOwner(LongWord(Job^.Node^.Id));
     { A fault in the routine is unwound here: the call answers False and
       the device goes to the recovery ladder. }
-    if not CallWithRecoveryPoint(@RunJob, Job, Point) then
-    begin
+    if not CallRecoverable(@RunJob, Job, LongWord(Job^.Node^.Id), Job^.What) then
       Job^.Answer := False;
-      SayRecoveredFault(Point, @Job^.Node^.Location[0], 'routine');
-      if Assigned(FaultReport) then
-        FaultReport(Job^.Node);
-    end;
     LeaveLedgerOwner(Previous);
     if AtomicCompareExchange(Job^.Abandoned, 2, 0) <> 0 then
     begin
@@ -188,6 +185,7 @@ begin
   Job^.Routine := Routine;
   Job^.Node := Node;
   Job^.Argument := Argument;
+  Job^.What := What;
   InitializeEvent(Job^.Finished, EventKindNotification, False);
   Worker^.Job := Job;
   SignalEvent(Worker^.Wake);
@@ -216,11 +214,6 @@ end;
 procedure SetDriverCallWatchdog(Watchdog: TDriverCallWatchdog);
 begin
   Io.DriverCalls.Watchdog := Watchdog;
-end;
-
-procedure SetDriverCallFaultReport(Report: TDriverCallFaultReport);
-begin
-  FaultReport := Report;
 end;
 
 function AbandonedDriverCallCount: LongWord;

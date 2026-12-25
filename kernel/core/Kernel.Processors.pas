@@ -316,6 +316,7 @@ end;
 procedure MarkProcessorBlocksReady;
 begin
   BlocksAreReady := True;
+  StartSpinLockAccounting;
 end;
 
 function ProcessorTotal: LongWord;

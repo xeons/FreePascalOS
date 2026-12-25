@@ -143,7 +143,8 @@ uses
   Kernel.LedgerOwners,
   Io.DeviceNodes,
   Io.FaultInjectionRules,
-  Io.FaultInjection;
+  Io.FaultInjection,
+  Kernel.RecoveryPoints;
 
 procedure InitializeDeviceQueue(out Queue: TDeviceQueue; Name: PChar; Mode: TDeviceQueueMode; Limit: LongInt;
   Start: TDeviceQueueStart; Context: Pointer);
@@ -250,9 +251,25 @@ end;
 
 { Gives Request to the driver (not holding the lock); a status other
   than StatusPending means it finished: counted out here. }
+type
+  TQueueStartCall = record
+    Queue: PDeviceQueue;
+    Request: PIoRequest;
+    Status: LongInt;
+  end;
+  PQueueStartCall = ^TQueueStartCall;
+
+procedure CallQueueStart(Argument: Pointer);
+begin
+  PQueueStartCall(Argument)^.Status :=
+    PQueueStartCall(Argument)^.Queue^.Start(PQueueStartCall(Argument)^.Queue, PQueueStartCall(Argument)^.Request);
+end;
+
 function StartInDriver(var Queue: TDeviceQueue; Request: PIoRequest): LongInt;
 var
   PreviousLevel: TPriorityLevel;
+  Call: TQueueStartCall;
+  Owner: LongWord;
 begin
   if LoseRequest(Queue, Request) then
   begin
@@ -260,7 +277,26 @@ begin
       SayInjection(PDeviceNode(Queue.Node)^.Driver^.Name, InjectionRequestLose, Queue.Name);
     Exit(StatusPending);
   end;
-  Result := Queue.Start(@Queue, Request);
+  { A fault in the driver's start of the request is unwound here: the
+    request fails and the node goes to the recovery ladder. }
+  Call.Queue := @Queue;
+  Call.Request := Request;
+  Call.Status := ErrorIo;
+  Owner := 0;
+  if Queue.Node <> nil then
+    Owner := LongWord(PDeviceNode(Queue.Node)^.Id);
+  { fault-after=N: the Nth request faults in the driver's context. }
+  if FaultAfterWanted(Queue.Node) then
+  begin
+    if Queue.Node <> nil then
+      SayInjection(PDeviceNode(Queue.Node)^.Driver^.Name, InjectionFaultAfter, Queue.Name);
+    CallFaultingOnPurpose(Owner, 'request start');
+    Result := ErrorIo;
+  end
+  else if CallRecoverable(@CallQueueStart, @Call, Owner, 'request start') then
+    Result := Call.Status
+  else
+    Result := ErrorIo;
   if Result <> StatusPending then
   begin
     PreviousLevel := AcquireSpinLock(Queue.Lock);

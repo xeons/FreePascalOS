@@ -31,10 +31,19 @@
     fault-after=N      a deliberate fault in the driver's context, in the
                        device queue's call that gives the driver its
                        Nth request
-    fault-in=ROUTINE   a deliberate fault when the device manager calls
-                       the routine (start, stop, remove), as the first
-                       thing the call does in the driver's context
-    hang-in=ROUTINE    the routine (start, stop, remove) never returns
+    fault-in=ROUTINE   a deliberate fault in the driver's context, as the
+                       first thing the call does under its recovery
+                       point: start, stop, remove (the device manager's
+                       calls), request (a device queue's start of a
+                       request), thread (a thread the driver made),
+                       deferred (a deferred call it queued), health (its
+                       health reporters' routines), class (its class
+                       devices' describe and store)
+    hang-in=ROUTINE    the routine (stop, remove: the calls with a
+                       deadline) never returns; a start has none (as
+                       Linux's probe), so hang-in=start is refused
+    alloc-fail=N       the driver's Nth kernel heap allocation (one made
+                       while its node is the ledger owner) fails
     request-lose=N     the Nth request a device queue gives the driver
                        is never given (it hangs in the driver)
     bus-timeout=N      the Nth USB transfer of the driver's device is
@@ -55,7 +64,7 @@ interface
 
 const
   MaximumInjectionSets = 8;
-  MaximumInjectionRules = 6;
+  MaximumInjectionRules = 8;
   InjectionNameLength = 32;
   DefaultInjectionDelayMilliseconds = 2000;
 
@@ -67,11 +76,13 @@ type
     InjectionFaultIn,
     InjectionHangIn,
     InjectionRequestLose,
-    InjectionBusTimeout);
+    InjectionBusTimeout,
+    InjectionAllocFail);
 
-  { The device manager's calls fault-in= and hang-in= name. }
+  { The calls fault-in= and hang-in= name. }
   TInjectionRoutine = (InjectionRoutineNone, InjectionRoutineStart, InjectionRoutineStop,
-    InjectionRoutineRemove);
+    InjectionRoutineRemove, InjectionRoutineRequest, InjectionRoutineThread, InjectionRoutineDeferred,
+    InjectionRoutineHealth, InjectionRoutineClass);
 
   TInjectionRule = record
     Kind: TInjectionKind;
@@ -109,6 +120,9 @@ function FindInjectionSet(var Sets: TInjectionSets; Driver: PChar): PInjectionSe
 function FindInjectionRule(InjectionSet: PInjectionSet; Kind: TInjectionKind;
   Routine: TInjectionRoutine): PInjectionRule;
 function InjectionKindName(Kind: TInjectionKind): PChar;
+{ The routine a recovery point's call names (its first word: "start",
+  "deferred call", "health dump"); InjectionRoutineNone if none. }
+function InjectionRoutineOfCall(What: PChar): TInjectionRoutine;
 
 implementation
 
@@ -166,20 +180,36 @@ begin
   Result := True;
 end;
 
+const
+  RoutineNames: array[TInjectionRoutine] of PChar = ('', 'start', 'stop', 'remove', 'request', 'thread',
+    'deferred', 'health', 'class');
+
 function ReadRoutine(Text: PChar; Length: LongInt; out Routine: TInjectionRoutine): Boolean;
+var
+  Candidate: TInjectionRoutine;
 begin
-  Result := True;
-  if SameText(Text, Length, 'start') then
-    Routine := InjectionRoutineStart
-  else if SameText(Text, Length, 'stop') then
-    Routine := InjectionRoutineStop
-  else if SameText(Text, Length, 'remove') then
-    Routine := InjectionRoutineRemove
-  else
-  begin
-    Routine := InjectionRoutineNone;
-    Result := False;
-  end;
+  Routine := InjectionRoutineNone;
+  for Candidate := InjectionRoutineStart to High(TInjectionRoutine) do
+    if SameText(Text, Length, RoutineNames[Candidate]) then
+    begin
+      Routine := Candidate;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function InjectionRoutineOfCall(What: PChar): TInjectionRoutine;
+var
+  Length: LongInt;
+begin
+  Result := InjectionRoutineNone;
+  if What = nil then
+    Exit;
+  Length := 0;
+  while (What[Length] <> #0) and (What[Length] <> ' ') do
+    Inc(Length);
+  if not ReadRoutine(What, Length, Result) then
+    Result := InjectionRoutineNone;
 end;
 
 { One RULE (Text, Length bytes) into Target. }
@@ -240,7 +270,14 @@ begin
   else if SameText(Text, Equals, 'hang-in') then
   begin
     Rule.Kind := InjectionHangIn;
-    if not ReadRoutine(Value, ValueLength, Rule.Routine) then
+    if not ReadRoutine(Value, ValueLength, Rule.Routine) or
+       not (Rule.Routine in [InjectionRoutineStop, InjectionRoutineRemove]) then
+      Exit;
+  end
+  else if SameText(Text, Equals, 'alloc-fail') then
+  begin
+    Rule.Kind := InjectionAllocFail;
+    if not ReadNumber(Value, ValueLength, Rule.Count) or (Rule.Count = 0) then
       Exit;
   end
   else
@@ -360,6 +397,7 @@ begin
     InjectionHangIn: Result := 'hang-in';
     InjectionRequestLose: Result := 'request-lose';
     InjectionBusTimeout: Result := 'bus-timeout';
+    InjectionAllocFail: Result := 'alloc-fail';
   else
     Result := 'none';
   end;

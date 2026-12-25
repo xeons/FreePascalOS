@@ -252,6 +252,11 @@ type
       a fault is survived at a recovery point only with no more held
       than when the point was entered (Kernel.RecoveryPoints). }
     HeldKernelMutexes: LongInt;
+    { Spin locks it took with AcquireSpinLock or AcquireSpinLockAtLevel
+      and has not released (Kernel.SpinLock; the AtCurrentLevel forms,
+      which the scheduler hands across switches, are not counted): a
+      fault is survived only with as many as at the point. }
+    HeldSpinLocks: LongInt;
     { The innermost recovery point it runs under, nil for none
       (Kernel.RecoveryPoints). }
     RecoveryPoint: Pointer;

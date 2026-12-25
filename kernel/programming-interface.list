@@ -107,7 +107,7 @@ Io.DeviceRecovery: ReportDeviceFailure RegisterBusRecovery DescribeNodeRecovery 
 Io.RecoveryPolicy: DeviceFailureKindName RecoveryResetKindName
 Io.HealthReporters: RegisterHealthReporter UnregisterHealthReporter ReportHealth FindHealthReporter HealthReporterCount HealthReporterAt DiagnoseHealthReporter
 Io.HealthPolicy:
-Io.FaultInjection: FaultInjectionIsActive CountInjectionEvent SayInjection FindDriverInjection FindDriverInjectionSet TakeInjectionFiring
+Io.FaultInjection: FaultInjectionIsActive CountInjectionEvent SayInjection
 Io.FaultInjectionRules:
 Io.RequestWatchdog: RegisterRequestWatch RequestLimitFor ReportRequestHang
 

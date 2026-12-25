@@ -142,7 +142,8 @@ uses
   Io.RecoveryPolicy,
   Io.DeviceRecovery,
   Io.FaultInjectionRules,
-  Io.FaultInjection;
+  Io.FaultInjection,
+  Kernel.RecoveryPoints;
 
 const
   MaximumReporters = 64;
@@ -302,7 +303,7 @@ begin
   begin
     Rule := @InjectionSet^.Rules[Index];
     if (Rule^.Kind = InjectionReport) and TextIsEqual(@Rule^.Name[0], @Reporter^.Name[0]) and
-       TakeInjectionFiring(InjectionSet) then
+       TakeInjectionFiring(InjectionSet, Rule) then
     begin
       SayInjection(Reporter^.Node^.Driver^.Name, InjectionReport, @Reporter^.Name[0]);
       QueueReport(Reporter, 'injected by driver.inject', UptimeMilliseconds + InjectionSet^.DelayMilliseconds);
@@ -386,16 +387,52 @@ end;
 
 { --- Running the routines (under RoutinesLock) ------------------------------ }
 
+{ The driver's routines run under a recovery point (Kernel.
+  RecoveryPoints): a fault in one is unwound, counts as the routine
+  failing, and the node goes to the recovery ladder. RoutinesLock is
+  held at the point, so it is no more than the point's depth. }
+type
+  THealthCall = record
+    Reporter: PHealthReporter;
+    Text: PChar;
+    Capacity: PtrUInt;
+    Why: PChar;
+    Answer: Boolean;
+  end;
+  PHealthCall = ^THealthCall;
+
+procedure CallDump(Argument: Pointer);
+begin
+  with PHealthCall(Argument)^ do
+    Reporter^.Description.Dump(Reporter^.Node, Reporter^.Context, Text, Capacity);
+end;
+
+procedure CallRecover(Argument: Pointer);
+begin
+  with PHealthCall(Argument)^ do
+    Answer := Reporter^.Description.Recover(Reporter^.Node, Reporter^.Context, Why);
+end;
+
+procedure CallDiagnose(Argument: Pointer);
+begin
+  with PHealthCall(Argument)^ do
+    Reporter^.Description.Diagnose(Reporter^.Node, Reporter^.Context, Text, Capacity);
+end;
+
 procedure TakeDumpLocked(Reporter: PHealthReporter; Why: PChar);
 var
   Previous: TLedgerOwner;
+  Call: THealthCall;
 begin
   if not Reporter^.Active or not Assigned(Reporter^.Description.Dump) then
     Exit;
   Reporter^.LastDump[0] := #0;
   Previous := EnterLedgerOwner(LongWord(Reporter^.NodeId));
-  Reporter^.Description.Dump(Reporter^.Node, Reporter^.Context, @Reporter^.LastDump[0],
-    SizeOf(Reporter^.LastDump));
+  Call.Reporter := Reporter;
+  Call.Text := @Reporter^.LastDump[0];
+  Call.Capacity := SizeOf(Reporter^.LastDump);
+  if not CallRecoverable(@CallDump, @Call, LongWord(Reporter^.NodeId), 'health dump') then
+    Reporter^.LastDump[0] := #0;
   LeaveLedgerOwner(Previous);
   Reporter^.LastDump[High(Reporter^.LastDump)] := #0;
   Reporter^.LastDumpTime := UptimeMilliseconds;
@@ -412,12 +449,16 @@ end;
 function RecoverLocked(Reporter: PHealthReporter; Why: PChar): Boolean;
 var
   Previous: TLedgerOwner;
+  Call: THealthCall;
 begin
   Result := False;
   if not Reporter^.Active or not Assigned(Reporter^.Description.Recover) then
     Exit;
   Previous := EnterLedgerOwner(LongWord(Reporter^.NodeId));
-  Result := Reporter^.Description.Recover(Reporter^.Node, Reporter^.Context, Why);
+  Call.Reporter := Reporter;
+  Call.Why := Why;
+  Call.Answer := False;
+  Result := CallRecoverable(@CallRecover, @Call, LongWord(Reporter^.NodeId), 'health recovery') and Call.Answer;
   LeaveLedgerOwner(Previous);
 end;
 
@@ -530,6 +571,7 @@ end;
 function DiagnoseHealthReporter(Reporter: PHealthReporter; Text: PChar; Capacity: PtrUInt): Boolean;
 var
   Previous: TLedgerOwner;
+  Call: THealthCall;
 begin
   Result := False;
   if (Reporter = nil) or (Capacity = 0) then
@@ -539,10 +581,12 @@ begin
   if Reporter^.Active and Assigned(Reporter^.Description.Diagnose) then
   begin
     Previous := EnterLedgerOwner(LongWord(Reporter^.NodeId));
-    Reporter^.Description.Diagnose(Reporter^.Node, Reporter^.Context, Text, Capacity);
+    Call.Reporter := Reporter;
+    Call.Text := Text;
+    Call.Capacity := Capacity;
+    Result := CallRecoverable(@CallDiagnose, @Call, LongWord(Reporter^.NodeId), 'health diagnose');
     LeaveLedgerOwner(Previous);
     Text[Capacity - 1] := #0;
-    Result := True;
   end;
   ReleaseMutex(RoutinesLock);
 end;

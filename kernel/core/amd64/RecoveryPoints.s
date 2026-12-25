@@ -70,3 +70,15 @@ ArchResumeAtRecoveryPoint:
     xorl    %eax, %eax
     jmpq    *56(%rdi)
 
+
+# ArchFaultOnPurpose(Argument = RDI): fault injection's deliberate fault
+# (driver.inject=...:fault-in=, fault-after=): a write through a null
+# pointer. Its addresses count as a driver's for the recovery points.
+    .global ArchFaultOnPurpose
+    .global ArchFaultOnPurposeEnd
+    .type ArchFaultOnPurpose, @function
+ArchFaultOnPurpose:
+    xorl    %eax, %eax
+    movl    $0xdead, (%rax)
+    ret
+ArchFaultOnPurposeEnd:

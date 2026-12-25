@@ -28,11 +28,14 @@
     request-lose=  Io.DeviceQueues, when the queue gives the driver a
                    request
     fault-after=   the same, a deliberate fault in the driver's context
-    fault-in=,     the device manager's calls of StartDevice,
-    hang-in=       StopDevice and RemoveDevice
+    fault-in=      every recovery point's call (Kernel.RecoveryPoints:
+                   start, stop, remove, request, thread, deferred,
+                   health, class), through its injection query
+    hang-in=       StopDevice and RemoveDevice (Io.DriverCalls)
+    alloc-fail=    the kernel heap (Memory.KernelHeap's hook)
     bus-timeout=   USB's transfers (Drivers.Xhci)
 
-  Each set fires Times times (0: every time); each injection is logged
+  Each rule of a set fires Times times (0: every time); each injection is logged
   ("inject: nvme: request-lose: ..."), so a test can tell an injected
   failure from a real one. Counting is lock free: the points are on
   request paths, some at dispatch level.
@@ -58,17 +61,29 @@ function FindDriverInjectionSet(Driver: PChar): PInjectionSet;
   bus-timeout): True when this is the Nth since the last firing and the
   set may still fire. Lock free; any level. }
 function CountInjectionEvent(Driver: PChar; Kind: TInjectionKind): Boolean;
-{ Takes one of the set's firings: False when its times are used up.
-  Lock free; any level. }
-function TakeInjectionFiring(InjectionSet: PInjectionSet): Boolean;
+{ Takes one of the rule's firings (each rule fires the set's times):
+  False when they are used up. Lock free; any level. }
+function TakeInjectionFiring(InjectionSet: PInjectionSet; Rule: PInjectionRule): Boolean;
 { The log line of a firing. Passive or dispatch level. }
 procedure SayInjection(Driver: PChar; Kind: TInjectionKind; Text: PChar);
+{ hang-in=ROUTINE for Node's driver, taking a firing (passive level). }
+function HangWanted(Node: Pointer; Routine: TInjectionRoutine): Boolean;
+{ fault-after=N: True at the Nth request a device queue gives Node's
+  driver (lock free; any level). }
+function FaultAfterWanted(Node: Pointer): Boolean;
+{ Never returns: hang-in='s hang (sleeps). }
+procedure HangOnPurpose;
 
 implementation
 
 uses
   Runtime.Atomic,
   Kernel.Options,
+  Kernel.PriorityLevel,
+  Kernel.Scheduler,
+  Kernel.RecoveryPoints,
+  Memory.KernelHeap,
+  Io.DeviceNodes,
   Debug.Output;
 
 const
@@ -77,8 +92,49 @@ const
 var
   Sets: TInjectionSets;
   Active: Boolean;
-  Fired: array[0..MaximumInjectionSets - 1] of PtrUInt;
+  Fired: array[0..MaximumInjectionSets - 1, 0..MaximumInjectionRules - 1] of PtrUInt;
   Counted: array[0..MaximumInjectionSets - 1, 0..MaximumInjectionRules - 1] of Int64;
+
+function DriverNameOfOwner(Owner: LongWord): PChar;
+var
+  Node: PDeviceNode;
+begin
+  Result := nil;
+  if Owner = 0 then
+    Exit;
+  Node := FindDeviceNode(Owner);
+  if (Node <> nil) and (Node^.Driver <> nil) then
+    Result := Node^.Driver^.Name;
+end;
+
+{ Kernel.RecoveryPoints' question: fault-in= for the call. }
+function InjectedFaultWanted(Owner: LongWord; What: PChar): Boolean;
+var
+  Driver: PChar;
+  Routine: TInjectionRoutine;
+begin
+  Result := False;
+  Driver := DriverNameOfOwner(Owner);
+  if Driver = nil then
+    Exit;
+  Routine := InjectionRoutineOfCall(What);
+  if Routine = InjectionRoutineNone then
+    Exit;
+  Result := TakeInjectionFiring(FindDriverInjectionSet(Driver), FindDriverInjection(Driver, InjectionFaultIn, Routine));
+  if Result and (CurrentPriorityLevel = PassiveLevel) then
+    SayInjection(Driver, InjectionFaultIn, What);
+end;
+
+{ Memory.KernelHeap's question: alloc-fail= for the owner's driver. }
+function AllocationShouldFail(Owner: LongWord): Boolean;
+var
+  Driver: PChar;
+begin
+  Driver := DriverNameOfOwner(Owner);
+  Result := (Driver <> nil) and CountInjectionEvent(Driver, InjectionAllocFail);
+  if Result and (CurrentPriorityLevel = PassiveLevel) then
+    SayInjection(Driver, InjectionAllocFail, 'a kernel heap allocation fails');
+end;
 
 procedure InitializeFaultInjection;
 var
@@ -99,6 +155,11 @@ begin
     DebugEndMessage;
   end;
   Active := Sets.Count > 0;
+  if Active then
+  begin
+    SetInjectedFaultQuery(@InjectedFaultWanted);
+    SetKernelHeapInjection(@AllocationShouldFail);
+  end;
   for Index := 0 to Sets.Count - 1 do
   begin
     DebugBeginMessage;
@@ -146,21 +207,28 @@ begin
   Result := (PtrUInt(InjectionSet) - PtrUInt(@Sets.Sets[0])) div SizeOf(TInjectionSet);
 end;
 
-function TakeInjectionFiring(InjectionSet: PInjectionSet): Boolean;
+function RuleIndexOf(InjectionSet: PInjectionSet; Rule: PInjectionRule): LongInt;
+begin
+  Result := (PtrUInt(Rule) - PtrUInt(@InjectionSet^.Rules[0])) div SizeOf(TInjectionRule);
+end;
+
+function TakeInjectionFiring(InjectionSet: PInjectionSet; Rule: PInjectionRule): Boolean;
 var
   Index: LongInt;
+  RuleIndex: LongInt;
   Seen: PtrUInt;
 begin
-  if InjectionSet = nil then
+  if (InjectionSet = nil) or (Rule = nil) then
     Exit(False);
   Index := SetIndex(InjectionSet);
+  RuleIndex := RuleIndexOf(InjectionSet, Rule);
   if InjectionSet^.Times = 0 then
     Exit(True);
   repeat
-    Seen := AtomicLoad(Fired[Index]);
+    Seen := AtomicLoad(Fired[Index, RuleIndex]);
     if Seen >= InjectionSet^.Times then
       Exit(False);
-  until AtomicCompareExchange(Fired[Index], Seen + 1, Seen) = Seen;
+  until AtomicCompareExchange(Fired[Index, RuleIndex], Seen + 1, Seen) = Seen;
   Result := True;
 end;
 
@@ -180,11 +248,11 @@ begin
   Rule := FindInjectionRule(InjectionSet, Kind, InjectionRoutineNone);
   if (Rule = nil) or (Rule^.Count = 0) then
     Exit;
-  RuleIndex := (PtrUInt(Rule) - PtrUInt(@InjectionSet^.Rules[0])) div SizeOf(TInjectionRule);
+  RuleIndex := RuleIndexOf(InjectionSet, Rule);
   Count := AtomicIncrement(Counted[SetIndex(InjectionSet), RuleIndex]);
   if (QWord(Count) mod Rule^.Count) <> 0 then
     Exit;
-  Result := TakeInjectionFiring(InjectionSet);
+  Result := TakeInjectionFiring(InjectionSet, Rule);
 end;
 
 procedure SayInjection(Driver: PChar; Kind: TInjectionKind; Text: PChar);
@@ -201,6 +269,32 @@ begin
   end;
   DebugWriteLine('');
   DebugEndMessage;
+end;
+
+function HangWanted(Node: Pointer; Routine: TInjectionRoutine): Boolean;
+var
+  Driver: PChar;
+begin
+  Result := False;
+  if not Active or (Node = nil) or (PDeviceNode(Node)^.Driver = nil) then
+    Exit;
+  Driver := PDeviceNode(Node)^.Driver^.Name;
+  Result := TakeInjectionFiring(FindDriverInjectionSet(Driver), FindDriverInjection(Driver, InjectionHangIn, Routine));
+  if Result then
+    SayInjection(Driver, InjectionHangIn, 'the call never returns');
+end;
+
+function FaultAfterWanted(Node: Pointer): Boolean;
+begin
+  Result := Active and (Node <> nil) and (PDeviceNode(Node)^.Driver <> nil) and
+    CountInjectionEvent(PDeviceNode(Node)^.Driver^.Name, InjectionFaultAfter);
+end;
+
+procedure HangOnPurpose;
+begin
+  repeat
+    SleepMilliseconds(60000);
+  until False;
 end;
 
 end.

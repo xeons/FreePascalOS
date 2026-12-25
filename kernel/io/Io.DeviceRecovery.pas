@@ -641,11 +641,22 @@ begin
   until False;
 end;
 
-{ A driver call that faulted, unwound at its recovery point
-  (Io.DriverCalls). }
-procedure NoteDriverCallFault(Node: PDeviceNode);
+{ A driver's routine that faulted, unwound at its recovery point
+  (Kernel.RecoveryPoints.CallRecoverable): said at passive level, and
+  reported (from dispatch level too: a deferred call's). }
+procedure NoteRecoveredFault(Owner: LongWord; What: PChar; constref Point: TRecoveryPoint);
+var
+  Node: PDeviceNode;
+  Text: array[0..63] of Char;
 begin
-  ReportDeviceFailure(Node, DeviceFailureDriverFault, 'a fault in its driver''s routine');
+  Node := FindDeviceNode(Owner);
+  if Node = nil then
+    Exit;
+  if CurrentPriorityLevel = PassiveLevel then
+    SayRecoveredFault(Point, @Node^.Location[0], What);
+  CopyText(@Text[0], 'a fault in its ', SizeOf(Text));
+  AppendText(@Text[0], SizeOf(Text), What);
+  ReportDeviceFailure(Node, DeviceFailureDriverFault, @Text[0]);
 end;
 
 { The device manager's deadlines (Io.DriverCalls). }
@@ -727,7 +738,7 @@ begin
   PendingCount := 0;
   RegisterBusRecovery(DeviceBusPci, nil, @ResetPciNode);
   SetDriverCallWatchdog(@NoteDriverCallHang);
-  SetDriverCallFaultReport(@NoteDriverCallFault);
+  SetRecoveredFaultReport(@NoteRecoveredFault);
   { Faults in modules' code survived at the device manager's and the
     frameworks' recovery points. }
   SetRecoverableCodeQuery(@IsModuleCodeAddress);

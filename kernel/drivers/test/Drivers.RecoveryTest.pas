@@ -20,13 +20,15 @@
   The recovery test driver (make recovery-qemu-test, docs/architecture/
   driver-framework-recovery.md, "Tests"): a module binding QEMU's edu
   device (1234:11e8) when driver.test= has recovery. Told to by
-  driver.inject=recovery-test:fault-in=start (its times), its start
-  maps the device's registers and writes through a nil pointer, in the
-  module's own code: the device manager's recovery point unwinds it,
+  driver.test=recoveryfault, its first start maps the device's
+  registers and writes through a nil pointer, in the module's own code: the device manager's recovery point unwinds it,
   the start fails with "a fault in its driver", recovery switches the
   mapping it left to the fence page, and the ladder starts it again.
   The new start says what the old mapping reads (all ones), reads the
-  edu device's identification register and says it runs.
+  edu device's identification register and says it runs. Started, it
+  makes a thread, which queues a deferred call: with driver.inject=
+  recovery-test:fault-in=thread,fault-in=deferred they fault on purpose
+  (Kernel.RecoveryPoints), are unwound, and the ladder restarts it.
 }
 unit Drivers.RecoveryTest;
 
@@ -45,8 +47,9 @@ uses
   Io.DeviceManager,
   Io.Pci,
   Io.PciBus,
-  Io.FaultInjectionRules,
-  Io.FaultInjection,
+  Kernel.DeferredCalls,
+  Kernel.Scheduler,
+  Processes.Thread,
   Relay.Index,
   Memory.DeviceMapping,
   Debug.Output;
@@ -57,6 +60,7 @@ const
   { The edu device's identification register: 0xRRrr00ed. }
   EduIdentification = $00;
   EduRegisterBytes = 4096;
+  ThreadPriority = 12;
 
 var
   Matches: array[0..1] of TDeviceMatch;
@@ -65,6 +69,10 @@ var
   Nowhere: PLongWord = nil;
   Registers: PByte;
   StaleRegisters: PByte;
+  FaultedOnce: Boolean;
+  Deferred: TDeferredCall;
+  DeferredRan: Boolean;
+  ThreadDone: Boolean;
 
 procedure Say(Node: PDeviceNode; Text: PChar);
 begin
@@ -76,16 +84,43 @@ begin
   DebugEndMessage;
 end;
 
-{ fault-in=start of driver.inject=, as many times as its set says. }
+{ driver.test=recoveryfault: the first start faults in this module's
+  own code (the fault-in= rules fault before the driver's code runs). }
 function FaultWanted: Boolean;
-var
-  InjectionSet: PInjectionSet;
 begin
-  Result := False;
-  if FindDriverInjection('recovery-test', InjectionFaultIn, InjectionRoutineStart) = nil then
-    Exit;
-  InjectionSet := FindDriverInjectionSet('recovery-test');
-  Result := TakeInjectionFiring(InjectionSet);
+  Result := not FaultedOnce and DriverTestOptionHas('recoveryfault');
+  FaultedOnce := True;
+end;
+
+{ At dispatch level: no logging. }
+procedure RunDeferred(Context: Pointer);
+begin
+  DeferredRan := True;
+end;
+
+{ The driver's own thread: queues the deferred call and says what ran
+  (driver.inject=recovery-test:fault-in=thread and fault-in=deferred
+  fault them instead). }
+procedure RunTestThread(Context: Pointer);
+var
+  Node: PDeviceNode;
+  Waited: LongInt;
+begin
+  Node := PDeviceNode(Context);
+  Say(Node, 'its thread runs');
+  DeferredRan := False;
+  QueueDeferredCall(Deferred);
+  Waited := 0;
+  while not DeferredRan and (Waited < 50) do
+  begin
+    SleepMilliseconds(10);
+    Inc(Waited);
+  end;
+  if DeferredRan then
+    Say(Node, 'its deferred call ran')
+  else
+    Say(Node, 'its deferred call did not run');
+  ThreadDone := True;
 end;
 
 function StartRecoveryTest(Node: PDeviceNode): TDeviceStartStatus;
@@ -117,7 +152,7 @@ begin
     Exit;
   if FaultWanted then
   begin
-    SayInjection('recovery-test', InjectionFaultIn, 'start: a write through nil');
+    Say(Node, 'driver.test=recoveryfault: its start writes through nil');
     { What the next start looks at; the mapping stays the faulted
       start's, left for recovery to fence. }
     StaleRegisters := Registers;
@@ -132,11 +167,25 @@ begin
     Exit;
   end;
   Say(Node, 'running');
+  InitializeDeferredCall(Deferred, @RunDeferred, nil);
+  ThreadDone := False;
+  if CreateSystemThread(@RunTestThread, Node, ThreadPriority, 'recovery-test', False) = nil then
+    ThreadDone := True;
   Result := DeviceStartOk;
 end;
 
 function StopRecoveryTest(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Waited: LongInt;
 begin
+  { Its thread ends by itself (or faulted, and ended at its point). }
+  Waited := 0;
+  while not ThreadDone and (Waited < 200) do
+  begin
+    SleepMilliseconds(10);
+    Inc(Waited);
+  end;
+  CancelDeferredCall(Deferred);
   if Registers <> nil then
     UnmapDeviceMemory(Registers, EduRegisterBytes);
   Registers := nil;

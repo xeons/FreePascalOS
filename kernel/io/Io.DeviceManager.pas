@@ -234,9 +234,7 @@ uses
   Kernel.LedgerOwners,
   Io.ResourceLedger,
   Io.RuntimePower,
-  Kernel.RecoveryPoints,
-  Io.RecoveryPolicy,
-  Io.DeviceRecovery;
+  Kernel.RecoveryPoints;
 
 const
   DisableListLength = 256;
@@ -1016,7 +1014,6 @@ function RunDriverStart(Node: PDeviceNode; Driver: PDriverDescription): TDeviceS
 var
   PreviousOwner: LongWord;
   Call: TStartCall;
-  Point: TRecoveryPoint;
 begin
   Inc(StartSequenceCounter);
   Node^.StartSequence := StartSequenceCounter;
@@ -1035,14 +1032,12 @@ begin
   Call.Node := Node;
   Call.Driver := Driver;
   Call.Status := DeviceStartFailed;
-  if CallWithRecoveryPoint(@CallStartDevice, @Call, Point) then
+  if CallRecoverable(@CallStartDevice, @Call, LongWord(Node^.Id), 'start') then
     Result := Call.Status
   else
   begin
-    SayRecoveredFault(Point, @Node^.Location[0], 'start');
     SetNodeReason(Node, 'a fault in its driver''s start');
     Result := DeviceStartFailed;
-    ReportDeviceFailure(Node, DeviceFailureDriverFault, 'a fault in its start');
   end;
   LeaveLedgerOwner(PreviousOwner);
   FinishRuntimePowerStart(Node, Result = DeviceStartOk);

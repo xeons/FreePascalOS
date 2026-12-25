@@ -193,6 +193,21 @@ begin
     (FindInjectionRule(Found, InjectionHangIn, InjectionRoutineStart) = nil) and (Found^.Times = 0),
     'inject: fault-in=start, hang-in=stop, every time');
 
+  Check(ReadInjectionRules('virtio-rng:fault-in=thread,fault-in=deferred,fault-in=request,fault-in=health,' +
+    'fault-in=class,alloc-fail=3,hang-in=remove', Sets), 'inject: every routine and alloc-fail read');
+  Found := FindInjectionSet(Sets, 'virtio-rng');
+  Check((Found^.RuleCount = 7) and (FindInjectionRule(Found, InjectionFaultIn, InjectionRoutineDeferred) <> nil) and
+    (FindInjectionRule(Found, InjectionFaultIn, InjectionRoutineClass) <> nil) and
+    (FindInjectionRule(Found, InjectionAllocFail, InjectionRoutineNone)^.Count = 3) and
+    (FindInjectionRule(Found, InjectionHangIn, InjectionRoutineRemove) <> nil), 'inject: their rules');
+  Check(not ReadInjectionRules('e1000:hang-in=start', Sets) and (Sets.Count = 0),
+    'inject: hang-in=start refused (a start has no deadline)');
+  Check(not ReadInjectionRules('e1000:alloc-fail=0', Sets), 'inject: alloc-fail=0 refused');
+  Check((InjectionRoutineOfCall('deferred call') = InjectionRoutineDeferred) and
+    (InjectionRoutineOfCall('health dump') = InjectionRoutineHealth) and
+    (InjectionRoutineOfCall('start') = InjectionRoutineStart) and
+    (InjectionRoutineOfCall('remover') = InjectionRoutineNone), 'inject: calls named by their first word');
+
   Check(not ReadInjectionRules('xhci:bus-timeout=0;e1000e:bogus=1;virtio-net:fault-after=1000', Sets),
     'inject: refused parts reported');
   Check((Sets.Count = 1) and (FindInjectionSet(Sets, 'virtio-net') <> nil) and (Sets.Problem[0] <> #0),

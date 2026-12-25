@@ -23,15 +23,22 @@
   framework records one, like a setjmp (CallWithRecoveryPoint, in
   assembly per architecture: RecoveryPoints.s), and a fault in the
   driver unwinds the thread to it: the call returns False, "device
-  failed", and the device goes to the recovery ladder.
+  failed", and the device goes to the recovery ladder. Entries: the
+  device manager's start, stop and remove, device queues' starts, class
+  devices' describe and store, health reporters' routines, deferred
+  calls a driver queued, and the routines of threads drivers made.
 
   A fault is survived (the exception handler asks RecoverFaultAtPoint,
   which takes no lock) when:
-  - the thread runs under a point and the fault came at passive level,
-    interrupts enabled (no spin lock held, not an interrupt handler);
-  - the thread holds no more kernel mutexes than when it entered the
-    point (a mutex the driver took would stay held: Linux's oops leaves
-    it so too, and the next taker hangs; here the fault is not survived);
+  - the thread runs under a point and the fault came at the priority
+    level the point was entered at, interrupts as they were then (a
+    passive-level point: a driver's call; dispatch level: its deferred
+    call), not in an interrupt handler that came in meanwhile;
+  - the thread holds no more kernel mutexes and no more spin locks
+    (the raising forms, counted per thread by Kernel.SpinLock) than at
+    the point: a lock the driver took would stay held (Linux's oops
+    leaves it so too, and the next taker hangs); then the fault is not
+    survived;
   - the faulting instruction is in a module's code, or the frame
     pointer chain from it reaches a module's code before the point (a
     KPI routine the module called: a fault in kernel code called from
@@ -64,7 +71,10 @@ type
     Registers: array[0..23] of QWord;
     Previous: PRecoveryPoint;
     MutexDepth: LongInt;
+    SpinLockDepth: LongInt;
     LedgerOwner: LongWord;
+    Level: Byte;
+    InterruptsEnabled: Boolean;
     Faulted: Boolean;
     { What the fault was. }
     Description: PChar;
@@ -72,12 +82,32 @@ type
     InstructionAddress: QWord;
   end;
 
+  { A fault survived at Point in a call for Owner (a ledger owner: the
+    device node's id) told to the recovery ladder: at passive level it
+    logs it; at dispatch level it only queues the report. What: the
+    call ("start", "deferred call"). }
+  TRecoveredFaultReport = procedure(Owner: LongWord; What: PChar; constref Point: TRecoveryPoint);
+  { Fault injection's question (driver.inject=...:fault-in=): True if the
+    call What for Owner should fault on purpose this time. Lock free;
+    passive or dispatch level. }
+  TInjectedFaultQuery = function(Owner: LongWord; What: PChar): Boolean;
+
 { Runs Routine(Argument) under Point: True if it returned, False if it
-  faulted and was unwound here (Point says how). Passive level. }
+  faulted and was unwound here (Point says how). Passive or dispatch
+  level. }
 function CallWithRecoveryPoint(Routine: TRecoverableRoutine; Argument: Pointer; var Point: TRecoveryPoint): Boolean;
+{ CallWithRecoveryPoint for a driver's routine run for Owner (0: the
+  thread's ledger owner when it is called): a fault is reported (the
+  ladder's report routine) and the call answers False. }
+function CallRecoverable(Routine: TRecoverableRoutine; Argument: Pointer; Owner: LongWord; What: PChar): Boolean;
+{ Fault injection's deliberate fault, under a point (fault-after=): the
+  call faults instead of running Routine; always False. }
+function CallFaultingOnPurpose(Owner: LongWord; What: PChar): Boolean;
+procedure SetInjectedFaultQuery(Query: TInjectedFaultQuery);
 { At start: installs the exception handler's hook. }
 procedure InitializeRecoveryPoints;
 procedure SetRecoverableCodeQuery(Query: TRecoverableCodeQuery);
+procedure SetRecoveredFaultReport(Report: TRecoveredFaultReport);
 { The log line of a fault survived at Point (passive level, after the
   call returned False). What: the call ("start"). }
 procedure SayRecoveredFault(constref Point: TRecoveryPoint; Location: PChar; What: PChar);
@@ -90,20 +120,43 @@ uses
   Kernel.Threads,
   Kernel.Scheduler,
   Kernel.PriorityLevel,
+  Kernel.Arch.Cpu,
   Kernel.Arch.Exceptions,
+  Kernel.LedgerOwners,
+  Runtime.Atomic,
   Debug.Output;
 
 const
   { Frames looked at between the fault and the point. }
   MaximumFrameWalk = 64;
+  { The point's stack pointer is at most this far above the fault's
+    (a kernel stack, or the interrupt stack deferred calls run on). }
+  MaximumUnwindBytes = 1024 * 1024;
 
 var
   CodeQuery: TRecoverableCodeQuery = nil;
-  Recovered: LongWord;
+  FaultReport: TRecoveredFaultReport = nil;
+  Recovered: Int64;
 
 function ArchCallWithRecoveryPoint(Routine: TRecoverableRoutine; Argument: Pointer; Point: PRecoveryPoint): QWord;
   external name 'ArchCallWithRecoveryPoint';
 procedure ArchResumeAtRecoveryPoint; external name 'ArchResumeAtRecoveryPoint';
+procedure ArchFaultOnPurpose(Argument: Pointer); external name 'ArchFaultOnPurpose';
+procedure ArchFaultOnPurposeEnd; external name 'ArchFaultOnPurposeEnd';
+
+var
+  InjectionQuery: TInjectedFaultQuery = nil;
+
+procedure SetInjectedFaultQuery(Query: TInjectedFaultQuery);
+begin
+  InjectionQuery := Query;
+end;
+
+{ The deliberate fault's instructions count as a driver's. }
+function IsFaultOnPurpose(Address: QWord): Boolean;
+begin
+  Result := (Address >= QWord(@ArchFaultOnPurpose)) and (Address < QWord(@ArchFaultOnPurposeEnd));
+end;
 
 function CallWithRecoveryPoint(Routine: TRecoverableRoutine; Argument: Pointer; var Point: TRecoveryPoint): Boolean;
 var
@@ -117,7 +170,10 @@ begin
   end;
   Point.Previous := PRecoveryPoint(Thread^.RecoveryPoint);
   Point.MutexDepth := Thread^.HeldKernelMutexes;
+  Point.SpinLockDepth := Thread^.HeldSpinLocks;
   Point.LedgerOwner := Thread^.LedgerOwner;
+  Point.Level := CurrentPriorityLevel;
+  Point.InterruptsEnabled := InterruptsAreEnabled;
   Point.Faulted := False;
   Point.Description := nil;
   Point.FaultAddress := 0;
@@ -129,8 +185,37 @@ begin
   begin
     { As the routine left it: the owner the caller had. }
     Thread^.LedgerOwner := Point.LedgerOwner;
-    Inc(Recovered);
+    AtomicIncrement(Recovered);
   end;
+end;
+
+function CallRecoverable(Routine: TRecoverableRoutine; Argument: Pointer; Owner: LongWord; What: PChar): Boolean;
+var
+  Point: TRecoveryPoint;
+  Thread: PThreadControlBlock;
+begin
+  if Owner = 0 then
+  begin
+    Thread := CurrentThread;
+    if Thread <> nil then
+      Owner := Thread^.LedgerOwner;
+  end;
+  if Assigned(InjectionQuery) and InjectionQuery(Owner, What) then
+    Routine := @ArchFaultOnPurpose;
+  Result := CallWithRecoveryPoint(Routine, Argument, Point);
+  if Result then
+    Exit;
+  if Assigned(FaultReport) then
+    FaultReport(Owner, What, Point);
+end;
+
+function CallFaultingOnPurpose(Owner: LongWord; What: PChar): Boolean;
+var
+  Point: TRecoveryPoint;
+begin
+  Result := CallWithRecoveryPoint(@ArchFaultOnPurpose, nil, Point);
+  if not Result and Assigned(FaultReport) then
+    FaultReport(Owner, What, Point);
 end;
 
 { The stack pointer the point returns with (the architecture's slot). }
@@ -152,6 +237,8 @@ var
   Walked: LongInt;
   ReturnAddress: QWord;
 begin
+  if IsFaultOnPurpose(TrapFrameInstructionPointer(Frame)) then
+    Exit(True);
   Result := False;
   if not Assigned(CodeQuery) then
     Exit;
@@ -175,26 +262,57 @@ begin
 end;
 
 { The exception handler's hook: interrupts disabled, no lock. }
-function RecoverFaultAtPoint(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord): Boolean;
+function RecoverFaultAtPoint(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord;
+  out Refusal: PChar): Boolean;
 var
   Thread: PThreadControlBlock;
   Point: PRecoveryPoint;
+  PointStack: QWord;
 begin
   Result := False;
+  Refusal := nil;
   Thread := CurrentThread;
   if (Thread = nil) or (Thread^.RecoveryPoint = nil) then
     Exit;
   Point := PRecoveryPoint(Thread^.RecoveryPoint);
-  if (CurrentPriorityLevel <> PassiveLevel) or not ArchFrameInterruptsEnabled(Frame) then
+  { Points are entered at passive level (drivers' calls) or dispatch
+    level (their deferred calls), never in an interrupt handler. }
+  if (CurrentPriorityLevel <> Point^.Level) or (Point^.Level > DispatchLevel) then
+  begin
+    Refusal := 'another priority level than its point''s';
     Exit;
+  end;
+  if ArchFrameInterruptsEnabled(Frame) <> Point^.InterruptsEnabled then
+  begin
+    Refusal := 'interrupts not as at its point';
+    Exit;
+  end;
   if Thread^.HeldKernelMutexes > Point^.MutexDepth then
+  begin
+    Refusal := 'a kernel mutex taken since its point is held';
     Exit;
-  { The point's stack is the thread's, above the fault's. }
-  if (PointStackPointer(Point) < TrapFrameStackPointer(Frame)) or
-     (PointStackPointer(Point) > Thread^.StackTop) then
+  end;
+  { At passive level no raising spin lock is held (the level says so);
+    above it (a deferred call's point) the thread's count does: nothing
+    blocks there, so it changes only by the call's own locks. }
+  if (Point^.Level > PassiveLevel) and (Thread^.HeldSpinLocks <> Point^.SpinLockDepth) then
+  begin
+    Refusal := 'a spin lock taken since its point is held';
     Exit;
+  end;
+  { The point's stack is the fault's, above it. }
+  PointStack := PointStackPointer(Point);
+  if (PointStack < TrapFrameStackPointer(Frame)) or
+     (PointStack - TrapFrameStackPointer(Frame) > MaximumUnwindBytes) then
+  begin
+    Refusal := 'its point is not on the faulting stack';
+    Exit;
+  end;
   if not FaultIsTheDrivers(Frame, Point) then
+  begin
+    Refusal := 'the fault is not in a module''s code or a routine a module called';
     Exit;
+  end;
   Point^.Faulted := True;
   Point^.Description := Description;
   Point^.FaultAddress := FaultAddress;
@@ -223,12 +341,17 @@ end;
 
 function RecoveredFaultCount: LongWord;
 begin
-  Result := Recovered;
+  Result := LongWord(Recovered);
 end;
 
 procedure SetRecoverableCodeQuery(Query: TRecoverableCodeQuery);
 begin
   CodeQuery := Query;
+end;
+
+procedure SetRecoveredFaultReport(Report: TRecoveredFaultReport);
+begin
+  FaultReport := Report;
 end;
 
 procedure InitializeRecoveryPoints;
