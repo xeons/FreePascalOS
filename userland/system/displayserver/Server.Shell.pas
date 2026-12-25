@@ -181,6 +181,8 @@ begin
     Result := Result or ShellWindowAllDesktops;
   if Window.Snapped then
     Result := Result or ShellWindowSnapped;
+  if Window.FullScreen then
+    Result := Result or ShellWindowFullScreen;
   if Window.Maximized then
     Result := Result or ShellWindowMaximized;
   if (Window.Flags and WindowResizable) <> 0 then

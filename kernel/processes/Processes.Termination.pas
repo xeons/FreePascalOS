@@ -89,6 +89,7 @@ uses
   Processes.UserExceptions,
   Processes.Signals,
   Processes.DebugEvents,
+  Processes.CrashRecords,
   Io.BoundedRequests;
 
 { Whether the calling thread must end: its process is being ended or
@@ -160,6 +161,8 @@ begin
   begin
     { Ending the process may block; interrupts must be on for that. }
     EnableInterrupts;
+    if Process^.PendingCrashKind <> CrashKindNone then
+      RecordPendingCrash(Frame);
     ExitCurrentProcess(Process^.TerminationCode);
   end;
   { A signal the program handles (Processes.Signals). }

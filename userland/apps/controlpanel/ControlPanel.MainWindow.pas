@@ -135,6 +135,7 @@ uses
   ControlPanel.BluetoothPage,
   ControlPanel.UsersPage,
   ControlPanel.LockPage,
+  ControlPanel.ProblemReportsPage,
   ControlPanel.AppearancePage,
   ControlPanel.BackgroundPage,
   ControlPanel.PowerPage,
@@ -278,6 +279,7 @@ begin
   AddPage(TUsb4Page.CreatePage(FPageArea, Self, 'Thunderbolt and USB4'));
   AddPage(TProcessorsPage.CreatePage(FPageArea, Self, 'Processors'));
   AddPage(TDevicesPage.CreatePage(FPageArea, Self, 'Devices and drivers'));
+  AddPage(TProblemReportsPage.CreatePage(FPageArea, Self, 'Problem Reports'));
   FPageList.OnChange := @PageChosen;
   DefaultControl := FOkButton;
   CancelControl := FCancelButton;

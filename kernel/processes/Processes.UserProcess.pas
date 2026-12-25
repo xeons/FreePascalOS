@@ -177,7 +177,6 @@ uses
   Processes.UserThread,
   Processes.UserExceptions,
   Processes.LoadedModules,
-  Processes.UserBackTrace,
   Processes.OutOfMemory,
   Processes.Jobs,
   Memory.PhysicalPages,
@@ -187,6 +186,7 @@ uses
   Processes.PosixTimers,
   Processes.DebugPorts,
   Processes.DebugEvents,
+  Processes.CrashRecords,
   Debug.Output;
 
 const
@@ -280,10 +280,10 @@ begin
     and so may the module list's lock and the back trace's file reads.
     The chain of calls (Processes.UserBackTrace), then where the modules
     were loaded, which makes the addresses meaningful
-    (scripts/symbolize.py). }
+    (scripts/symbolize.py); the same kept as a crash record for the
+    desktop and the log service (Processes.CrashRecords). }
   EnableInterrupts;
-  WriteUserBackTrace(Process, Frame, 'process');
-  WriteProcessModules(Process, 'process');
+  RecordFaultCrash(Process, Frame, Description, FaultAddress, 'process');
   { As a process killed by SIGSEGV, for a parent's waitpid. }
   Process^.Posix.EndSignal := SignalSegmentation;
   ExitCurrentProcess(ExitStatusException);
@@ -714,6 +714,10 @@ begin
   Process := CurrentProcess;
   if not Process^.IsUserProcess then
     KernelPanic('a kernel thread called ExitCurrentProcess');
+  { An end that leaves a crash record (a crash signal it sent itself,
+    the out-of-memory policy) gets it from the thread that is to make it. }
+  if Process^.PendingCrashKind <> CrashKindNone then
+    RecordPendingCrash(UserFrameOfThread(CurrentThreadObject));
 
   { The same request another program makes with TerminateProcessById
     (under the same lock): the other threads end at their next safe
