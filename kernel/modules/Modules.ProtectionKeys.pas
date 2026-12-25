@@ -219,6 +219,8 @@ procedure InitializeProtectionKeys;
 var
   Asked: Boolean;
 begin
+  KeysOn := False;
+  TaggedPages := 0;
   Asked := OptionAsksForKeys;
   if not ProtectionKeysSupported then
   begin
