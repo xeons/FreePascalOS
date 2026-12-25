@@ -227,7 +227,6 @@ begin
     Exit;
   { pci_pm_init. }
   Result^.Known := True;
-  Result^.D3ColdAllowed := True;
   Result^.CurrentState := PciStateD0;
   Result^.Capability := FindPciCapability(Pci, PciCapabilityPowerManagement);
   if Result^.Capability = 0 then
@@ -238,6 +237,10 @@ begin
     Result^.Capability := 0;
     Exit;
   end;
+  { d3cold_allowed only for a function with the capability: one without
+    keeps the bridge above out of D3 (pci_dev_check_d3cold) and gets no
+    deeper than D3hot from its companion (acpi_pci_choose_state). }
+  Result^.D3ColdAllowed := True;
   Result^.D1Support := (Pmc and PmCapabilityD1) <> 0;
   Result^.D2Support := (Pmc and PmCapabilityD2) <> 0;
   Result^.PmeSupport := Byte((Pmc and PmCapabilityPmeMask) shr PmCapabilityPmeShift);
