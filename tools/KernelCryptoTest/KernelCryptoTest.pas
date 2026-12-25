@@ -382,6 +382,21 @@ begin
   Changed := FromHex('edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010');
   Move(Changed[0], Signature[32], 32);
   Check(not Ed25519Verify(@PublicKey[0], @Empty, 0, @Signature[0]), 'Ed25519: S equal to L fails');
+  { Keys that are no canonical encoding, or of small order: R = B and
+    S = 1 would verify for every message with the neutral element as
+    the key. }
+  Signature := FromHex('5866666666666666666666666666666666666666666666666666666666666666' +
+    '0100000000000000000000000000000000000000000000000000000000000000');
+  PublicKey := FromHex('eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f');
+  Check(not Ed25519Verify(@PublicKey[0], @Empty, 0, @Signature[0]), 'Ed25519: a key with y = p + 1 fails');
+  PublicKey := FromHex('0100000000000000000000000000000000000000000000000000000000000000');
+  Check(not Ed25519Verify(@PublicKey[0], @Empty, 0, @Signature[0]), 'Ed25519: the neutral element as key fails');
+  PublicKey := FromHex('0100000000000000000000000000000000000000000000000000000000000080');
+  Check(not Ed25519Verify(@PublicKey[0], @Empty, 0, @Signature[0]), 'Ed25519: x = 0 with the sign bit fails');
+  PublicKey := FromHex('ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f');
+  Check(not Ed25519Verify(@PublicKey[0], @Empty, 0, @Signature[0]), 'Ed25519: the point of order 2 as key fails');
+  PublicKey := FromHex('26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05');
+  Check(not Ed25519Verify(@PublicKey[0], @Empty, 0, @Signature[0]), 'Ed25519: a point of order 8 as key fails');
 end;
 
 begin

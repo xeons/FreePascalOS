@@ -37,7 +37,11 @@ const
   Ed25519SignatureSize = 64;
 
 { False for a wrong signature, a public key that is no point of the
-  curve, or an S that is not below L. }
+  curve (or not its canonical encoding, or of small order), or an S
+  that is not below L.
+  R is compared as bytes with the canonical encoding of S B - k A, so a
+  non-canonical R never verifies. The check is RFC 8032's without the
+  cofactor (5.1.7 allows either): the key is the kernel's own. }
 function Ed25519Verify(PublicKey: PByte; Message: PByte; MessageLength: QWord; Signature: PByte): Boolean;
 
 implementation
@@ -202,15 +206,24 @@ begin
 end;
 
 { The point whose encoding is Bytes, negated (verification needs -A).
-  False when Bytes is no point. }
+  False when Bytes is no point, or no canonical encoding of one (RFC
+  8032 5.1.3: a y of p or more, or x = 0 with the sign bit set). }
 function DecodeNegatedPoint(out Point: TEdwardsPoint; Bytes: PByte): Boolean;
 var
   Numerator, Denominator, DenominatorSquared, DenominatorFourth, DenominatorSixth: TCurve25519Element;
   Candidate, Check: TCurve25519Element;
+  Canonical: array[0..31] of Byte;
+  Index: Integer;
 begin
   Result := False;
   Point[2] := Curve25519One;
   Curve25519Unpack(Point[1], Bytes);
+  Curve25519Pack(@Canonical[0], Point[1]);
+  for Index := 0 to 30 do
+    if Canonical[Index] <> Bytes[Index] then
+      Exit;
+  if Canonical[31] <> (Bytes[31] and $7F) then
+    Exit;
   { x^2 = (y^2 - 1) / (d y^2 + 1) }
   Curve25519Square(Numerator, Point[1]);
   Curve25519Multiply(Denominator, Numerator, CurveD);
@@ -237,12 +250,28 @@ begin
   Curve25519Multiply(Check, Check, Denominator);
   if Curve25519Differ(Check, Numerator) then
     Exit;
+  if not Curve25519Differ(Point[0], Curve25519Zero) and ((Bytes[31] shr 7) <> 0) then
+    Exit;
 
   { The negation: the x of the other sign than the one encoded. }
   if Curve25519Parity(Point[0]) = (Bytes[31] shr 7) then
     Curve25519Subtract(Point[0], Curve25519Zero, Point[0]);
   Curve25519Multiply(Point[3], Point[0], Point[1]);
   Result := True;
+end;
+
+{ True when 8 Point is the neutral element (x = 0): Point is one of the
+  eight points of small order, with which a signature verifies for many
+  messages (libsodium refuses such keys too). }
+function HasSmallOrder(const Point: TEdwardsPoint): Boolean;
+var
+  Multiple: TEdwardsPoint;
+  Doubling: Integer;
+begin
+  Multiple := Point;
+  for Doubling := 1 to 3 do
+    AddPoint(Multiple, Multiple);
+  Result := not Curve25519Differ(Multiple[0], Curve25519Zero);
 end;
 
 { True when the 32 little endian bytes are below L. }
@@ -273,6 +302,8 @@ begin
   if not ScalarIsCanonical(Signature + 32) then
     Exit;
   if not DecodeNegatedPoint(NegatedKey, PublicKey) then
+    Exit;
+  if HasSmallOrder(NegatedKey) then
     Exit;
 
   StartSha512(Context);
