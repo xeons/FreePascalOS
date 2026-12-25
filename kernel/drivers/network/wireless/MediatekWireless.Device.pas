@@ -213,6 +213,9 @@ type
     needs it: the driver wakes it at passive level (WakeDevice). Any
     level. }
   TMediatekWakeRequest = procedure(Context: Pointer);
+  { mt792x_reset: the chip needs its reset (Text: why). Any level up to
+    dispatch, the command mutex possibly held. }
+  TMediatekResetRequest = procedure(Context: Pointer; Text: PChar);
 
   PMediatekDevice = ^TMediatekDevice;
   TMediatekDevice = record
@@ -264,6 +267,10 @@ type
     EventHandler: TMediatekEventHandler;
     PacketHandler: TMediatekPacketHandler;
     WakeRequest: TMediatekWakeRequest;
+    ResetRequest: TMediatekResetRequest;
+    { MT76_MCU_RESET: the chip is being reset; commands fail at once and
+      the one waiting for its answer stops waiting. }
+    McuResetting: Boolean;
     HandlerContext: Pointer;
 
     { Runtime power management (mt792x's pm): the chip handed to the
@@ -964,6 +971,12 @@ end;
 const
   OwnRetries = 10;
 
+procedure RequestChipReset(Device: PMediatekDevice; Text: PChar);
+begin
+  if Assigned(Device^.ResetRequest) and not Device^.McuResetting then
+    Device^.ResetRequest(Device^.HandlerContext, Text);
+end;
+
 { __mt792xe_mcu_drv_pmctrl and mt792x_wpdma_reinit_cond, the command
   mutex held. }
 function WakeLocked(Device: PMediatekDevice): Boolean;
@@ -986,6 +999,8 @@ begin
   begin
     SayDevice(Device, 'driver own failed after runtime power save (LPCR); the chip stays the firmware''s');
     SayEnd;
+    { mt792x_mcu_drv_pmctrl: a failed driver own resets the chip. }
+    RequestChipReset(Device, 'driver own failed');
     Exit;
   end;
   if (ReadChip(Device, WfdmaDummyRegister) and WfdmaNeedReinit) <> 0 then
@@ -1080,6 +1095,8 @@ begin
       Device^.Asleep := False;
       SayDevice(Device, 'firmware own failed (runtime power save); staying awake');
       SayEnd;
+      { mt792x_mcu_fw_pmctrl: so does a failed firmware own. }
+      RequestChipReset(Device, 'firmware own failed');
     end;
   end;
   Result := Device^.Asleep;
@@ -1100,7 +1117,8 @@ begin
   Status := -1;
   AnswerLength := 0;
   Result := False;
-  if not Device^.Started then
+  { mt76_mcu_skb_send_and_get_msg: nothing is sent during a reset. }
+  if not Device^.Started or Device^.McuResetting then
     Exit;
   AcquireMutex(Device^.McuMutex);
   { mt76_connac_pm_wake before every command. }
@@ -1138,6 +1156,9 @@ begin
       Break;
     if not Device^.AnswerReady then
       WaitForEventWithOptions(Device^.AnswerDone, Deadline - Now, False);
+    { mt76_mcu_get_response: a reset ends the wait. }
+    if Device^.McuResetting then
+      Break;
     if Device^.AnswerReady then
     begin
       ReadMcuEvent(@Device^.Answer[0], Device^.AnswerLength, Event);
@@ -1165,14 +1186,19 @@ begin
     Device^.McuTimeoutsInRow := 0;
   if not Result then
   begin
+    if Device^.McuResetting then
+      Exit;
     Inc(Device^.McuTimeouts);
     Inc(Device^.McuTimeoutsInRow);
     { mt7921_mcu_parse_response: a command not answered resets the chip
-      (mt792x_reset, mt7921_mac_reset_work). Its reset work is not
-      built: after McuTimeoutsBeforeRecovery in a row the device's
-      recovery restarts the driver around a reset of the function
-      instead (MT7922 has no FLR: its power management reset). }
-    if Device^.McuTimeoutsInRow = McuTimeoutsBeforeRecovery then
+      (mt792x_reset, whose work is mt7921_mac_reset_work:
+      MediatekWireless.Reset). Without a reset handler (the chip not yet
+      up), McuTimeoutsBeforeRecovery in a row go to the device's
+      recovery, which restarts the driver around a reset of the
+      function. }
+    if Assigned(Device^.ResetRequest) then
+      Device^.ResetRequest(Device^.HandlerContext, 'MCU command not answered')
+    else if Device^.McuTimeoutsInRow = McuTimeoutsBeforeRecovery then
       ReportDeviceFailure(FindDeviceNodeOfBusDevice(DeviceBusPci, Device^.Pci), DeviceFailureDeviceError,
         'MCU commands not answered');
     SayDevice(Device, 'no answer to MCU command 0x');
