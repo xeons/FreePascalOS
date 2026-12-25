@@ -233,12 +233,62 @@ begin
 {$endif}
 end;
 
+{$ifdef CPUX86_64}
+const
+  MaximumInterruptedStacks = 16;
+
+type
+  { The stack pointers of the contexts interrupted on a thread's stack
+    (each interrupt frame's saved RSP). }
+  TInterruptedStacks = record
+    Pointers: array[0..MaximumInterruptedStacks - 1] of QWord;
+    Count: LongInt;
+  end;
+
+procedure FindInterruptedStacks(Thread: PThreadControlBlock; out Stacks: TInterruptedStacks);
+var
+  Address: QWord;
+begin
+  Stacks.Count := 0;
+  Address := Thread^.SavedStackPointer and not QWord(7);
+  while (Address + 40 <= Thread^.StackTop) and (Stacks.Count < MaximumInterruptedStacks) do
+  begin
+    if IsInterruptedAddress(Thread, Address) then
+    begin
+      { RIP, CS, RFLAGS, RSP, SS: the interrupted RSP. }
+      Stacks.Pointers[Stacks.Count] := PQWord(Address + 24)^;
+      Inc(Stacks.Count);
+    end;
+    Inc(Address, 8);
+  end;
+end;
+
+{ A return address at the top of an interrupted context's stack is a
+  call under way that the frame chain does not show: the context was
+  interrupted at a routine's first instruction (before it pushed RBP:
+  its return address at [RSP]), after that push (at [RSP + 8]), or after
+  its LEAVE before its RET (at [RSP]). RBP then still names the caller's
+  frame, whose own return address is the one the chain shows. }
+function AtInterruptedStackTop(constref Stacks: TInterruptedStacks; Address: QWord): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Stacks.Count - 1 do
+    if (Address = Stacks.Pointers[Index]) or (Address = Stacks.Pointers[Index] + 8) then
+      Exit(True);
+  Result := False;
+end;
+{$endif}
+
 { A value of the thread's that keeps the copy, False if none. }
 function ReadThread(Thread: PThreadControlBlock; constref Ranges: TModuleRanges; out Value: QWord;
   out Kind: TModuleReferenceKind): Boolean;
 var
   Address: QWord;
   Index: QWord;
+{$ifdef CPUX86_64}
+  Interrupted: TInterruptedStacks;
+{$endif}
 begin
   Result := False;
   Value := 0;
@@ -257,13 +307,20 @@ begin
   if (Thread^.StackBase = 0) or (Thread^.SavedStackPointer < Thread^.StackBase) or
      (Thread^.SavedStackPointer >= Thread^.StackTop) then
     Exit;
+{$ifdef CPUX86_64}
+  FindInterruptedStacks(Thread, Interrupted);
+{$endif}
   Address := Thread^.SavedStackPointer and not QWord(7);
   while Address + 8 <= Thread^.StackTop do
   begin
     Kind := ClassifyModuleReference(Ranges, PQWord(Address)^);
     if StackValueKeepsModule(Kind) and
        ((Kind <> ModuleReferenceCode) or OnFrameChain(Thread, PQWord(Address)^) or
-        IsInterruptedAddress(Thread, Address)) then
+        IsInterruptedAddress(Thread, Address)
+{$ifdef CPUX86_64}
+        or AtInterruptedStackTop(Interrupted, Address)
+{$endif}
+       ) then
     begin
       Value := PQWord(Address)^;
       Exit(True);
