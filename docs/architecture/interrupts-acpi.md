@@ -188,7 +188,7 @@ for now the routing of PCI interrupt lines.
   first; index fields go through their index and data fields; buffer
   fields go into a buffer. A PCI configuration region finds its device
   from the `_ADR` above it and its bus from `_BBN`. Fields are at most
-  4 KiB, accesses stay inside their region, buffer fields inside their
+  64 KiB (ACPICA has no limit; Acer's WMI mailbox field is 4132 bytes), accesses stay inside their region, buffer fields inside their
   buffer, fields through fields nest at most 8 deep, and index and bank
   fields over names that are not fields are left out. Unaligned memory
   accesses go a byte at a time (AArch64 device memory faults on them).
