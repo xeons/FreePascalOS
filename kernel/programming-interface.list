@@ -36,7 +36,7 @@ BacklightLevels
 SerialLineSettings
 
 [subject memory]
-Memory.KernelHeap: AllocateKernelMemory AllocateZeroedKernelMemory FreeKernelMemory SetKernelMemoryOwner
+Memory.KernelHeap: AllocateKernelMemory AllocateZeroedKernelMemory FreeKernelMemory SetKernelMemoryOwner KernelHeapArenaOf
 Memory.DeviceMapping: MapDeviceMemory UnmapDeviceMemory
 Memory.Layout: PhysicalToVirtual RoundUpToPage RoundDownToPage PagesForBytes
 Memory.PhysicalPages: AllocateZeroedPhysicalPage AllocateZeroedPhysicalPageBelow AllocateZeroedContiguousPhysicalPages FreePhysicalPage GetPhysicalMemoryStatistics
@@ -101,6 +101,15 @@ Io.DriverStartup
 # delays and policy; the engine's types and constants.
 Io.RuntimePower: DeviceSupportsRuntimePower HoldDevicePower HoldDevicePowerAsync HoldDevicePowerNoResume HoldDevicePowerIfActive ReleaseDevicePower ReleaseDevicePowerIdle ReleaseDevicePowerNoIdle MarkDevicePowerBusy SetDevicePowerDelay AllowDevicePowerDown ForbidDevicePowerDown SetDevicePowerIgnoresChildren SetDevicePowerNoCallbacks SetDevicePowerActive SetDevicePowerSuspended EnableDevicePower DisableDevicePower RequestDevicePowerIdle RequestDevicePowerResume DevicePowerIsSuspended DevicePowerIsActive CallDriverRuntimeSuspend CallDriverRuntimeResume CallDriverRuntimeIdle DriverTakesPartInRuntimePower ReadRuntimePowerRecord DescribeRuntimePower OnRuntimePowerThread RegisterRuntimePowerBus HoldDeviceForClass ReleaseDeviceForClass AddDeviceLatencyRequest UpdateDeviceLatencyRequest RemoveDeviceLatencyRequest DeviceResumeLatency
 Io.RuntimePowerEngine:
+# Recovery (driver-framework-recovery.md): a driver's failure reports,
+# a bus's reset; the policies' types and constants.
+Io.DeviceRecovery: ReportDeviceFailure RegisterBusRecovery DescribeNodeRecovery NodeRecoveryGaveUp
+Io.RecoveryPolicy: DeviceFailureKindName RecoveryResetKindName
+Io.HealthReporters: RegisterHealthReporter UnregisterHealthReporter ReportHealth FindHealthReporter HealthReporterCount HealthReporterAt DiagnoseHealthReporter
+Io.HealthPolicy:
+Io.FaultInjection: FaultInjectionIsActive CountInjectionEvent SayInjection
+Io.FaultInjectionRules:
+Io.RequestWatchdog: RegisterRequestWatch RequestLimitFor ReportRequestHang
 
 [subject the DMA service]
 Io.Dma
@@ -116,10 +125,11 @@ Io.PciBus
 Io.PciSizes
 Io.PciExpansionRom
 Io.PciHotplug
+Io.PciReset: PciResetMethodsOf ResetPciFunction PciResetMethodName DescribePciResetMethods
 Io.PciPower: PciPowerStateOf PciFunctionSuspendState PciBridgeD3Possible SetUpPciPortRuntimePower PciPortMaySuspend WakePciFunctionFromD3 PciFunctionRunWake PciStateName
 
 [subject other buses]
-Hal.PortIo
+Hal.PortIo: ReadPortByte ReadPortWord ReadPortLongWord WritePortByte WritePortWord WritePortLongWord WaitForPortIo PortIoNeedsWindow UsePortIoWindow SetPortIoWindow
 Hal.SerialPort: SerialConsoleLocation SerialPortInterrupt
 Io.UsbMatching
 Io.I2cBuses
@@ -336,6 +346,9 @@ Relay.Buses: RegisterRelayUsbBus AddRelayNodeLookup RelayOfNode
 # Linux's request_module: a module loaded by name, for what needs a
 # driver no device brought (the tests' virtual camera).
 Modules.Requests: RequestModule
+# Supervisor protection keys (pks=on): whether they are on, and the
+# recovery test's quadword in the kernel's tagged data.
+Modules.ProtectionKeys: ModuleProtectionKeysAreOn ProtectionKeyProbeAddress ProtectionKeyFaultsOpenedCount
 
 [library usb-core]
 # The USB host stack the USB function drivers outside kernel/drivers/usb

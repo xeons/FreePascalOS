@@ -98,6 +98,8 @@ uses
   Io.UsbMatching,
   Drivers.UsbTopology,
   Drivers.UsbPower,
+  Io.RecoveryPolicy,
+  Io.DeviceRecovery,
   Debug.Output;
 
 const
@@ -151,8 +153,41 @@ procedure RemoveUsbDevice(Node: PDeviceNode);
 begin
 end;
 
+{ --- Recovery (driver-framework-recovery.md) ------------------------------------- }
+
+{ A failure of an interface is recovered at its device: every interface
+  of it stops, as Linux's usb_reset_device calls every interface
+  driver's pre_reset. }
+function UsbRecoveryTarget(Node: PDeviceNode): PDeviceNode;
+begin
+  Result := Node;
+  if Node^.Usb.IsInterface and (Node^.Parent <> nil) and (Node^.Parent^.Bus = DeviceBusUsb) then
+    Result := Node^.Parent;
+end;
+
+{ The device's reset on its port, set up again in place (its address,
+  configuration and endpoints), as usb_reset_device. }
+function ResetUsbNode(Node: PDeviceNode; Strength: TRecoveryResetKind; Text: PChar; Capacity: PtrUInt): Boolean;
+var
+  Device: PUsbDevice;
+begin
+  Result := False;
+  Device := UsbDeviceOfNode(Node);
+  if (Device = nil) or Node^.Usb.IsInterface then
+  begin
+    CopyText(Text, 'no USB device to reset', Capacity);
+    Exit;
+  end;
+  Result := UsbResetDevice(Device);
+  if Result then
+    CopyText(Text, 'reset on its port and set up again', Capacity)
+  else
+    CopyText(Text, 'its port reset failed: the device is taken away', Capacity);
+end;
+
 procedure RegisterUsbDeviceDriver;
 begin
+  RegisterBusRecovery(DeviceBusUsb, @UsbRecoveryTarget, @ResetUsbNode);
   GenericMatches[0] := UsbDeviceClassMatch(MatchAny, MatchAny, MatchAny, nil);
   GenericMatches[0].Rank := DeviceRankGenericFallback;
   GenericMatches[1] := EndOfMatches;

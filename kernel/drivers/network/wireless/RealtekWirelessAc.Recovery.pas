@@ -58,7 +58,8 @@
   of the failure (WirelessFirmwareFailed) and may connect again once
   told of the recovery; mac80211 reassociates by itself instead.
   rtw88 has no limit on restarts; here a fourth one within a minute
-  leaves the adapter failed.
+  leaves the adapter failed, and the device's recovery (Io.DeviceRecovery)
+  restarts the driver around a reset of its function.
 }
 unit RealtekWirelessAc.Recovery;
 
@@ -82,6 +83,10 @@ uses
   Runtime.Atomic,
   Kernel.Clock,
   Debug.Output,
+  Abi.SystemCalls,
+  Io.DeviceNodes,
+  Io.RecoveryPolicy,
+  Io.DeviceRecovery,
   RealtekWirelessAc.Registers,
   RealtekWirelessAc.Station,
   RealtekWirelessAc.Aggregation,
@@ -90,6 +95,14 @@ uses
 const
   RestartWindowMilliseconds = 60000;
   RestartsPerWindow = 3;
+
+{ The driver's own recovery gave up: the device's (driver-framework-
+  recovery.md) restarts the driver around a reset of its function. }
+procedure GiveToDeviceRecovery(Device: PAcDevice; Why: PChar);
+begin
+  if Device^.Pci <> nil then
+    ReportDeviceFailure(FindDeviceNodeOfBusDevice(DeviceBusPci, Device^.Pci), DeviceFailureDeviceError, Why);
+end;
 
 procedure NoteFirmwareTrigger(Device: PAcDevice);
 begin
@@ -137,11 +150,13 @@ begin
   if Device^.Recovery.Count > RestartsPerWindow then
   begin
     SayLine(Device, 'the firmware keeps crashing; the adapter stays off');
+    GiveToDeviceRecovery(Device, 'the firmware keeps crashing');
     Exit;
   end;
   if not LeaveInactive(Device) then
   begin
     SayLine(Device, 'the firmware could not be restarted; the adapter stays off');
+    GiveToDeviceRecovery(Device, 'the firmware could not be restarted');
     Exit;
   end;
   { rtw_ops_reconfig_complete. }

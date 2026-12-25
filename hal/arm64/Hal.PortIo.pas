@@ -53,6 +53,14 @@ function UsePortIoWindow(PhysicalBase, Length: QWord): Boolean;
   memory) for all 64 KiB of I/O space. }
 procedure SetPortIoWindow(Window: PByte);
 
+{ Recovery's fence (docs/architecture/driver-framework-recovery.md,
+  "Fencing"): ports of a device whose driver may still be running are
+  cut off; reads of them return all ones (as a removed device's), writes
+  go nowhere. Count ports from First; Fenced False lets them through
+  again. }
+procedure FencePortRange(First: Word; Count: LongWord; Fenced: Boolean);
+function PortIsFenced(Port: Word): Boolean;
+
 implementation
 
 uses
@@ -64,6 +72,38 @@ const
 var
   PortWindow: PByte = nil;
   PortWindowLength: LongWord = 0;
+
+var
+  FencedPorts: array[0..1023] of QWord;
+  FencedPortCount: LongInt = 0;
+
+procedure FencePortRange(First: Word; Count: LongWord; Fenced: Boolean);
+var
+  Port: LongWord;
+  Bit: QWord;
+begin
+  Port := First;
+  while (Port < $10000) and (Port < LongWord(First) + Count) do
+  begin
+    Bit := QWord(1) shl (Port and 63);
+    if Fenced and ((FencedPorts[Port shr 6] and Bit) = 0) then
+    begin
+      FencedPorts[Port shr 6] := FencedPorts[Port shr 6] or Bit;
+      Inc(FencedPortCount);
+    end
+    else if not Fenced and ((FencedPorts[Port shr 6] and Bit) <> 0) then
+    begin
+      FencedPorts[Port shr 6] := FencedPorts[Port shr 6] and not Bit;
+      Dec(FencedPortCount);
+    end;
+    Inc(Port);
+  end;
+end;
+
+function PortIsFenced(Port: Word): Boolean;
+begin
+  Result := (FencedPortCount > 0) and ((FencedPorts[Port shr 6] and (QWord(1) shl (Port and 63))) <> 0);
+end;
 
 function PortIoNeedsWindow: Boolean;
 begin
@@ -93,7 +133,8 @@ end;
 { True if Size bytes at Port lie in the window. }
 function PortIsMapped(Port: Word; Size: LongWord): Boolean;
 begin
-  Result := (PortWindow <> nil) and (LongWord(Port) + Size <= PortWindowLength);
+  Result := (PortWindow <> nil) and (LongWord(Port) + Size <= PortWindowLength) and
+    ((FencedPortCount = 0) or not PortIsFenced(Port));
 end;
 
 function ReadPortByte(Port: Word): Byte;

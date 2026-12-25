@@ -83,6 +83,23 @@ type
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
 procedure SetUserExceptionHandler(Handler: TUserExceptionHandler);
 procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
+
+type
+  { Offered a kernel-mode exception the kernel would panic on
+    (Kernel.RecoveryPoints): True if it changed Frame so that the thread
+    goes on (resumed at a recovery point); Refusal says why not when
+    the thread was under one (nil: it was not). Called with interrupts
+    disabled; takes no lock. }
+  TKernelFaultHandler = function(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord;
+    out Refusal: PChar): Boolean;
+
+procedure SetKernelFaultHandler(Handler: TKernelFaultHandler);
+{ Frame returns to Resume(Argument) instead of the instruction that
+  faulted (the argument register set; the stack pointer is the
+  resumed routine's own business). }
+procedure ArchRedirectFrame(Frame: PTrapFrame; Resume: Pointer; Argument: Pointer);
+{ The interrupted code ran with interrupts enabled. }
+function ArchFrameInterruptsEnabled(Frame: PTrapFrame): Boolean;
 { Installed by the HAL once the interrupt controller works. }
 procedure SetInterruptAcknowledger(Acknowledger: TInterruptAcknowledger);
 
@@ -169,6 +186,26 @@ procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
 begin
   UserDebugTrapHandler := Handler;
 end;
+
+var
+  KernelFaultHandler: TKernelFaultHandler = nil;
+
+procedure ArchRedirectFrame(Frame: PTrapFrame; Resume: Pointer; Argument: Pointer);
+begin
+  Frame^.Elr := QWord(Resume);
+  Frame^.X[0] := QWord(Argument);
+end;
+
+function ArchFrameInterruptsEnabled(Frame: PTrapFrame): Boolean;
+begin
+  Result := (Frame^.Spsr and InterruptMaskBit) = 0;
+end;
+
+procedure SetKernelFaultHandler(Handler: TKernelFaultHandler);
+begin
+  KernelFaultHandler := Handler;
+end;
+
 
 procedure SetInterruptAcknowledger(Acknowledger: TInterruptAcknowledger);
 begin
@@ -321,10 +358,12 @@ end;
 
 procedure HandleProcessorException(Frame: PTrapFrame);
 var
+  Refusal: PChar;
   Vector: Byte;
   FaultAddress: QWord;
   Resolved: Boolean;
 begin
+  Refusal := nil;
   FaultAddress := 0;
   Vector := TrapFrameVector(Frame);
 
@@ -371,6 +410,10 @@ begin
     Exit;
   end;
 
+  { A driver's fault, survived at its recovery point. }
+  if Assigned(KernelFaultHandler) and KernelFaultHandler(Frame, ExceptionName(Vector), FaultAddress, Refusal) then
+    Exit;
+
   SetPanicTraceStart(TrapFrameInstructionPointer(Frame), TrapFrameFramePointer(Frame));
   BeginKernelPanic(PanicUnhandledProcessorException, 'unhandled processor exception');
   DebugWrite('  ');
@@ -380,6 +423,11 @@ begin
   DebugWrite(', exception class 0x');
   DebugWriteHex(ExceptionClass(Frame), 2);
   DebugWriteLine(')');
+  if Refusal <> nil then
+  begin
+    DebugWrite('  not survived at its recovery point: ');
+    DebugWriteLine(Refusal);
+  end;
   if Vector = VectorPageFault then
     DescribePageFault(Frame);
   DebugWriteLine('');

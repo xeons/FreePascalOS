@@ -42,6 +42,12 @@
   RFLAGS.AC set (the copy's window to user memory); the entry clears it
   (CLAC), so the handler runs with user memory protected. IRETQ gives
   the copy its flags back.
+
+  With supervisor protection keys on (Kernel.Arch.ProtectionKeys), a
+  quadword below the frame keeps the IA32_PKRS rights the interrupted
+  code had (the processor block's copy, ProtectionKeyRights) and the
+  handler runs with the kernel's (0); the way out puts them back. A
+  second quadword keeps the stack 16-byte aligned.
 }
 unit Kernel.Arch.InterruptEntry;
 
@@ -62,6 +68,7 @@ const
   VectorNonMaskableInterrupt = 2;
   VectorMachineCheck = 18;
   MsrGsBase = $C0000101;
+  MsrProtectionKeyRights = $6E1;
 
 var
   SmapEnabled: Byte; external name 'ArchSmapEnabled';
@@ -69,6 +76,7 @@ var
     of 0 by 1 before returning to user mode, so a program's division by
     zero cannot see the kernel's last quotient. }
   ClearDividerOnUserReturn: Byte; external name 'ArchClearDividerOnUserReturn';
+  ProtectionKeysOn: Byte; external name 'ArchProtectionKeysOn';
 
 procedure CommonInterruptEntry; assembler; nostackframe;
 asm
@@ -151,16 +159,48 @@ asm
   push r14
   push r15
 
+  { The interrupted code's protection key rights, and the kernel's for
+    the handler. }
+  sub rsp, 16
+  mov qword ptr [rsp], 0
+  cmp byte ptr [rip + ProtectionKeysOn], 0
+  je @KernelRights
+  mov rax, qword ptr gs:[ProcessorProtectionKeyRightsOffset]
+  test rax, rax
+  jz @KernelRights
+  mov qword ptr [rsp], rax
+  mov qword ptr gs:[ProcessorProtectionKeyRightsOffset], 0
+  xor eax, eax
+  xor edx, edx
+  mov ecx, MsrProtectionKeyRights
+  wrmsr
+@KernelRights:
+
   { The processor aligns the stack to 16 bytes before pushing its frame.
-    Five processor values, two stub values and fifteen registers are 22
-    quadwords, so the stack is still 16-byte aligned for the call. }
-  mov rdi, rsp
+    Five processor values, two stub values, fifteen registers and the
+    two rights quadwords are 24 quadwords, so the stack is still 16-byte
+    aligned for the call. }
+  lea rdi, [rsp + 16]
   cld
   cmp byte ptr [rip + SmapEnabled], 0
   je @UserMemoryClosed
   db $0F, $01, $CA { clac }
 @UserMemoryClosed:
   call DispatchInterrupt
+
+  { The rights back, unless the processor holds them already (the
+    handler may have switched threads: these are this frame's). }
+  cmp byte ptr [rip + ProtectionKeysOn], 0
+  je @RightsRestored
+  mov rax, qword ptr [rsp]
+  cmp rax, qword ptr gs:[ProcessorProtectionKeyRightsOffset]
+  je @RightsRestored
+  mov qword ptr gs:[ProcessorProtectionKeyRightsOffset], rax
+  xor edx, edx
+  mov ecx, MsrProtectionKeyRights
+  wrmsr
+@RightsRestored:
+  add rsp, 16
 
   { Stack: fifteen registers, vector, error code, RIP, CS (+144). }
   cmp byte ptr [rip + ClearDividerOnUserReturn], 0

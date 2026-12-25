@@ -98,9 +98,39 @@ function StopNodesGoingAway(Node: PDeviceNode): LongWord;
   found. Passive level. }
 function StopNodesForLostPart(Node: PDeviceNode): LongWord;
 
+type
+  TRecoveryRestartOutcome = (RecoveryRestartRecovered, RecoveryRestartRefused, RecoveryRestartStopFailed,
+    RecoveryRestartNotStarted);
+  { The recovery ladder's reset, with Node's driver stopped and removed
+    and the function fenced; False if it could not reset. }
+  TRecoveryResetRoutine = function(Node: PDeviceNode; Context: Pointer): Boolean;
+
+{ The recovery ladder's restart (Io.DeviceRecovery; docs/architecture/
+  driver-framework-recovery.md, "What recovery does"): Node and what
+  depends on it stop (their class devices held: requests wait), Node's
+  driver is removed and what it took reclaimed, Reset runs, and the
+  nodes start again, the held requests let through. Reason says why
+  not, when it did not recover. Passive level. }
+function RecoverNodeByRestart(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
+{ The ladder's restart of a node whose driver failed without being
+  stopped (a fault in its start, a stop that faulted): what its driver
+  took is reclaimed, the function fenced and Reset run, and the node is
+  started again. Passive level. }
+function RecoverFailedNode(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
+{ The ladder gave up on Node: with CallStop, it and what depends on it
+  stop (its class devices failed, as an unbind; the dependents wait for
+  it); without (its driver did not return), nothing of its driver is
+  called. Node is then fenced, failed with Reason and held, so that
+  nothing starts it again this boot. Returns the leaks found. Passive
+  level. }
+function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar): LongWord;
+
 implementation
 
 uses
+  Hal.PortIo,
   Runtime.Memory,
   Runtime.Text,
   Kernel.Mutex,
@@ -125,7 +155,13 @@ uses
   Io.DeviceStopPlanning,
   Io.SubFunctions,
   Io.RuntimePower,
+  Io.HealthReporters,
   Debug.Output;
+
+const
+  { TAbiDeviceAction.Flags, the kernel's own: a restart that is its
+    recovery's (the stopped node says DEVICE-STOPPED/RECOVERING). }
+  ActionForRecovery = $80000000;
 
 const
   MaximumPlanNodes = 128;
@@ -229,11 +265,80 @@ begin
     RememberFenced(Node^.Id);
 end;
 
+{ Another node that is started (or starting) claims ports First ..
+  First + Length - 1 too (i8042's keyboard and mouse share 60h and 64h). }
+function PortsSharedWithStarted(Node: PDeviceNode; First, Length: QWord): Boolean;
+var
+  Index: LongInt;
+  Other: PDeviceNode;
+  Resource: LongInt;
+begin
+  Result := False;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Other := DeviceNodeAt(Index);
+    if (Other = nil) or (Other = Node) or not (Other^.State in [DeviceStateStarted, DeviceStateStarting]) then
+      Continue;
+    for Resource := 0 to Other^.ResourceCount - 1 do
+      if (Other^.Resources[Resource].Kind = DeviceResourcePorts) and
+         (Other^.Resources[Resource].Start < First + Length) and
+         (First < Other^.Resources[Resource].Start + Other^.Resources[Resource].Length) then
+        Exit(True);
+  end;
+end;
+
+{ How many port ranges it fenced (or let through again). }
+function FenceNodePorts(Node: PDeviceNode; Fenced: Boolean): LongInt;
+var
+  Resource: LongInt;
+begin
+  Result := 0;
+  for Resource := 0 to Node^.ResourceCount - 1 do
+    if (Node^.Resources[Resource].Kind = DeviceResourcePorts) and (Node^.Resources[Resource].Start < $10000) and
+       (not Fenced or not PortsSharedWithStarted(Node, Node^.Resources[Resource].Start,
+         Node^.Resources[Resource].Length)) then
+    begin
+      FencePortRange(Word(Node^.Resources[Resource].Start), LongWord(Node^.Resources[Resource].Length), Fenced);
+      Inc(Result);
+    end;
+end;
+
+{ Recovery's fence for a driver that may still run for Node (its call
+  faulted, or never returned; docs/architecture/driver-framework-
+  recovery.md, "Fencing"): its register mappings switched to the fence
+  page, its ports (those no started node shares) read all ones, and bus
+  client calls made as its node fail. }
+procedure FenceStaleDriver(Node: PDeviceNode);
+var
+  Ranges: LongInt;
+begin
+  Node^.Fenced := True;
+  FenceLedgerDeviceMemory(LongWord(Node^.Id));
+  Ranges := FenceNodePorts(Node, True);
+  DebugBeginMessage;
+  DebugWriteTag('recovery');
+  DebugWrite(@Node^.Location[0]);
+  DebugWrite(': fenced: its bus calls fail');
+  if Ranges > 0 then
+  begin
+    DebugWrite(', ');
+    DebugWriteDecimal(Ranges);
+    DebugWrite(' port ranges read all ones');
+  end;
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
 { The device manager's hook before a driver's start. }
 procedure UnfenceBeforeStart(Node: PDeviceNode);
 var
   Index: Integer;
 begin
+  if Node^.Fenced then
+  begin
+    FenceNodePorts(Node, False);
+    Node^.Fenced := False;
+  end;
   for Index := 0 to High(FencedNodes) do
     if FencedNodes[Index] = Node^.Id then
     begin
@@ -503,6 +608,9 @@ begin
     SayNode(Node, 'requests were still in its driver when it was told to stop');
   { The device up for its driver's stop and removal (runtime power). }
   PrepareRuntimePowerForStop(Node);
+  { No health reporter's routine runs from here: its driver registers
+    them again as it starts. }
+  ForgetNodeHealthReporters(Node);
 
   if not CallDriverWithDeadline(@CallStop, Node, PtrInt(Ord(Reason)), DriverCallDeadlineMilliseconds, 'stop',
      Answer) then
@@ -578,6 +686,8 @@ begin
     begin
       if Action.Action = DeviceActionUnbind then
         ForgetNodeDriver(Node, DeviceStateUnbound, DeviceStatusUnboundByAdministrator, 'unbound by the administrator')
+      else if (Action.Flags and ActionForRecovery) <> 0 then
+        ForgetNodeDriver(Node, DeviceStateStopped, DeviceStatusRecovering, 'stopped for its recovery')
       else
         ForgetNodeDriver(Node, DeviceStateStopped, DeviceStatusStoppedForRestart, 'stopped to start again');
     end
@@ -731,6 +841,7 @@ begin
   Action.UserCount := 0;
   if (Action.Action < DeviceActionUnbind) or (Action.Action > DeviceActionCycle) then
     Exit(ErrorInvalidArgument);
+  Action.Flags := Action.Flags and not ActionForRecovery;
   DryRun := (Action.Flags and DeviceActionDryRun) <> 0;
   if not DryRun and not Administrator then
     Exit(ErrorNotPermitted);
@@ -909,6 +1020,198 @@ begin
   Result := Action^.Leaks;
   ReleaseMutex(ActionLock);
   FreeKernelMemory(Action);
+end;
+
+function AllocateActionAndPlan: PAbiDeviceAction;
+var
+  Previous: TLedgerOwner;
+begin
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := PAbiDeviceAction(AllocateZeroedKernelMemory(SizeOf(TAbiDeviceAction)));
+  if (Result <> nil) and (Plan = nil) then
+    Plan := PActionPlan(AllocateZeroedKernelMemory(SizeOf(TActionPlan)));
+  LeaveLedgerOwner(Previous);
+  if (Result <> nil) and (Plan = nil) then
+  begin
+    FreeKernelMemory(Result);
+    Result := nil;
+  end;
+end;
+
+{ Node's children whose start failed (an interface whose driver could
+  not start while its device's transfers timed out) are started again
+  with it. }
+procedure RetryFailedChildren(Node: PDeviceNode);
+var
+  Child: PDeviceNode;
+  Any: Boolean;
+begin
+  Any := False;
+  Child := Node^.FirstChild;
+  while Child <> nil do
+  begin
+    if (Child^.State = DeviceStateFailed) and (Child^.HeldStatus = 0) and PrepareNodeForBinding(Child) then
+      Any := True;
+    Child := Child^.NextSibling;
+  end;
+  if Any then
+    BindDevices;
+end;
+
+function RecoverNodeByRestart(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
+var
+  Action: PAbiDeviceAction;
+begin
+  Result := RecoveryRestartRefused;
+  if Capacity > 0 then
+    Reason[0] := #0;
+  if (Node = nil) or (Node^.State <> DeviceStateStarted) then
+  begin
+    CopyText(Reason, 'it is not started', Capacity);
+    Exit;
+  end;
+  if not NodeCanStop(Node) then
+  begin
+    CopyText(Reason, NodeStopRefusal(Node), Capacity);
+    Exit;
+  end;
+  Action := AllocateActionAndPlan;
+  if Action = nil then
+  begin
+    CopyText(Reason, 'out of memory', Capacity);
+    Exit;
+  end;
+  AcquireMutex(ActionLock);
+  BuildPlan(Node);
+  Action^.Action := DeviceActionRestart;
+  Action^.Flags := ActionForRecovery;
+  ComputeImpact(Action^, True);
+  if Action^.Severity = DeviceImpactRefused then
+  begin
+    { Something of the plan cannot stop: nothing is stopped. }
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+    ReleaseMutex(ActionLock);
+    FreeKernelMemory(Action);
+    Exit;
+  end;
+  Action^.Reason[0] := #0;
+  if not StopPlan(Action^) then
+  begin
+    { The node whose stop failed is failed (FailStop); what stopped
+      before it starts again. }
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+    StartPlan(False, nil);
+    SettlePlan;
+    ReleaseMutex(ActionLock);
+    FreeKernelMemory(Action);
+    Exit(RecoveryRestartStopFailed);
+  end;
+  if Assigned(Reset) and Plan^.Stopped[0] and (Node^.State <> DeviceStateRemoved) then
+    Reset(Node, Context);
+  StartPlan(True, nil);
+  if TargetStarted then
+    RetryFailedChildren(Node);
+  SettlePlan;
+  if TargetStarted then
+    Result := RecoveryRestartRecovered
+  else
+  begin
+    CopyText(Reason, @PlanNode(0)^.StatusText[0], Capacity);
+    Result := RecoveryRestartNotStarted;
+  end;
+  ReleaseMutex(ActionLock);
+  FreeKernelMemory(Action);
+end;
+
+function RecoverFailedNode(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
+var
+  Owner: LongWord;
+begin
+  Result := RecoveryRestartRefused;
+  if Capacity > 0 then
+    Reason[0] := #0;
+  if (Node = nil) or (Node^.State <> DeviceStateFailed) or (Node^.HeldStatus <> 0) then
+  begin
+    CopyText(Reason, 'it is not failed', Capacity);
+    Exit;
+  end;
+  AcquireMutex(ActionLock);
+  Owner := LongWord(Node^.Id);
+  ForgetNodeHealthReporters(Node);
+  { Its class devices wait for the driver to come back. }
+  HoldClassDevicesOfNode(Owner, ClassHoldWait, 0);
+  FenceNode(Node);
+  { Threads of its driver may still run: its registers become the fence
+    page's instead of being unmapped under them, its ports and bus calls
+    cut off until the start. }
+  FenceStaleDriver(Node);
+  UnregisterPowerHandlersOf(Owner);
+  MarkLedgerOwnerRemoved(Owner);
+  if CheckRemovedOwner(Owner, 'its driver''s failure') > 0 then
+    ReclaimLedgerOwner(Owner);
+  if Assigned(Reset) then
+    Reset(Node, Context);
+  { No BoundCount to give back: a failed start never counted, a failed
+    stop gave its count back (MarkDeviceNodeFailed). }
+  if PrepareNodeForBinding(Node) then
+    BindDevices;
+  if Node^.State = DeviceStateStarted then
+    RetryFailedChildren(Node);
+  SettleClassDevicesOfNode(Owner);
+  if Node^.State = DeviceStateStarted then
+    Result := RecoveryRestartRecovered
+  else
+  begin
+    CopyText(Reason, @Node^.StatusText[0], Capacity);
+    Result := RecoveryRestartNotStarted;
+  end;
+  ReleaseMutex(ActionLock);
+end;
+
+function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar): LongWord;
+var
+  Action: PAbiDeviceAction;
+  Stopped: Boolean;
+begin
+  Result := 0;
+  if (Node = nil) or (Node^.State = DeviceStateRemoved) then
+    Exit;
+  Action := AllocateActionAndPlan;
+  AcquireMutex(ActionLock);
+  Stopped := False;
+  if CallStop and (Action <> nil) and (Node^.State = DeviceStateStarted) and NodeCanStop(Node) then
+  begin
+    BuildPlan(Node);
+    Action^.Action := DeviceActionUnbind;
+    Stopped := StopPlan(Action^);
+    { The dependents wait for it. }
+    StartPlan(False, nil);
+    SettlePlan;
+    Result := Action^.Leaks;
+  end;
+  if not Stopped then
+  begin
+    { Its requests fail; its driver keeps what it has (it may still run
+      in it), its function cut off from memory. }
+    ForgetNodeHealthReporters(Node);
+    HoldClassDevicesOfNode(LongWord(Node^.Id), ClassHoldFail, 0);
+    SettleClassDevicesOfNode(LongWord(Node^.Id));
+    MarkDeviceNodeFailed(Node, Reason);
+    { Its registers are the fence page's from now on, its ports and bus
+      calls cut off. }
+    FenceStaleDriver(Node);
+  end;
+  FenceNode(Node);
+  { Past its budget, or a call that never returned (no stop called). }
+  if CallStop then
+    HoldDeviceNode(Node, DeviceStatusRecoveryLimit, Reason)
+  else
+    HoldDeviceNode(Node, DeviceStatusDriverHung, Reason);
+  ReleaseMutex(ActionLock);
+  if Action <> nil then
+    FreeKernelMemory(Action);
 end;
 
 procedure InitializeDeviceStopping;

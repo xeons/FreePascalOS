@@ -378,6 +378,14 @@ type
     { What the bus set before the driver started, put back after its
       removal (Io.RuntimePower). }
     PowerBaseline: TRuntimePowerBaseline;
+    { Fenced by recovery while its driver may still run (Io.DeviceStopping):
+      bus client calls made as its ledger owner fail with "device
+      fenced" (NodeCallerIsFenced), its ports read all ones. Cleared
+      before its next start. }
+    Fenced: Boolean;
+    { Its last start faulted (unwound at its recovery point): failed
+      with DEVICE-FAILED/DRIVER-FAULT. }
+    StartFaulted: Boolean;
   end;
 
 procedure InitializeDeviceNodes;
@@ -408,6 +416,9 @@ function FindDeviceNodeOfBusDevice(Bus: LongWord; BusDevice: Pointer): PDeviceNo
   Companion, nil if none. }
 function FindDeviceNodeOfCompanion(Companion: Pointer): PDeviceNode;
 function NodeIsBelow(Node, Ancestor: PDeviceNode): Boolean;
+{ The calling thread's ledger owner is a fenced node (a stale driver's
+  call to a bus: USB transfers, I2C messages fail). Lock free. }
+function NodeCallerIsFenced: Boolean;
 
 { Records a new state, status and reason (nil: none) and posts the
   event Kind (0: DeviceEventStateChanged). Takes the tree's lock. }
@@ -788,6 +799,10 @@ begin
     DeviceStatusStopFailed: Result := 'DEVICE-FAILED/STOP-FAILED';
     DeviceStatusStoppedForRestart: Result := 'DEVICE-STOPPED/RESTARTING';
     DeviceStatusUnboundByAdministrator: Result := 'DEVICE-UNBOUND/BY-ADMINISTRATOR';
+    DeviceStatusDriverFault: Result := 'DEVICE-FAILED/DRIVER-FAULT';
+    DeviceStatusRecoveryLimit: Result := 'DEVICE-DISABLED/RECOVERY-LIMIT';
+    DeviceStatusDriverHung: Result := 'DEVICE-DISABLED/DRIVER-HUNG';
+    DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
   else
     Result := 'DEVICE-UNKNOWN';
   end;
@@ -816,6 +831,19 @@ begin
   RecordHistory(Root);
   Nodes[0] := Root;
   NodeCount := 1;
+end;
+
+function NodeCallerIsFenced: Boolean;
+var
+  Owner: LongWord;
+  Node: PDeviceNode;
+begin
+  Result := False;
+  Owner := CurrentLedgerOwner;
+  if Owner = 0 then
+    Exit;
+  Node := FindDeviceNode(Owner);
+  Result := (Node <> nil) and Node^.Fenced;
 end;
 
 end.

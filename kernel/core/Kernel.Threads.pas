@@ -40,6 +40,8 @@ uses
   Kernel.SchedulingGroups;
 
 const
+  { Thunked kernel calls a thread keeps (ProtectionKeys.s's limit). }
+  KernelCallStackDepth = 32;
   IdlePriority = 0;
   LowestThreadPriority = 1;
   DefaultThreadPriority = 8;
@@ -83,6 +85,19 @@ type
     wait block, one per event it waits on (Kernel.Events), so it can wait
     on several at once; the blocks live on its stack for the wait. Link
     comes first: a waiter list entry is the block. }
+  { The kernel calls a module made through the protection key thunks
+    and not returned from yet (Kernel.Arch.ProtectionKeys,
+    ProtectionKeys.s, which reach it at a fixed offset known at start):
+    each one's return address and the module's rights to give back. }
+  TKernelCallEntry = record
+    ReturnAddress: QWord;
+    Rights: QWord;
+  end;
+  TKernelCallStack = record
+    Depth: QWord;
+    Entries: array[0..KernelCallStackDepth - 1] of TKernelCallEntry;
+  end;
+
   PWaitBlock = ^TWaitBlock;
   TWaitBlock = record
     Link: TListEntry;
@@ -247,6 +262,22 @@ type
       (Kernel.LedgerOwners): the device node it works for, 0 for the
       kernel. A kernel thread inherits its creator's. }
     LedgerOwner: LongWord;
+
+    { Kernel mutexes (Kernel.Mutex) it holds, each acquisition counted:
+      a fault is survived at a recovery point only with no more held
+      than when the point was entered (Kernel.RecoveryPoints). }
+    HeldKernelMutexes: LongInt;
+    { Spin locks it took with AcquireSpinLock or AcquireSpinLockAtLevel
+      and has not released (Kernel.SpinLock; the AtCurrentLevel forms,
+      which the scheduler hands across switches, are not counted): a
+      fault is survived only with as many as at the point. }
+    HeldSpinLocks: LongInt;
+    { The innermost recovery point it runs under, nil for none
+      (Kernel.RecoveryPoints). }
+    RecoveryPoint: Pointer;
+    { Supervisor protection keys: the module's calls into the kernel
+      (unused without them). }
+    KernelCalls: TKernelCallStack;
   end;
 
 { The 64-byte aligned register image inside Thread^.FpuState (XSAVE

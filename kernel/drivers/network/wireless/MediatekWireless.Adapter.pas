@@ -211,6 +211,14 @@ type
     Stopping: Boolean;
     BringUpEnded: TEvent;
 
+    { The chip's reset (MediatekWireless.Reset, mt7921_mac_reset_work):
+      the device node and its 'chip' health reporter, whose recovery is
+      the reset; FullReset while one runs (hw_full_reset), Resets done. }
+    Node: Pointer;
+    ChipReporter: Pointer;
+    FullReset: Boolean;
+    Resets: LongWord;
+
     { Block-ack sessions (MediatekWireless.BlockAck): the reorder state
       per TID, its frames, and the action frames waiting for the worker,
       under ReorderLock. }

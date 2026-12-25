@@ -644,7 +644,7 @@ begin
       DumpFirmwareError(@Device^.Transport, Device^.LmacErrorTable, Device^.UmacErrorTable);
       if Device^.Wireless <> nil then
         WirelessFirmwareFailed(Device^.Wireless);
-      QueueIntelWork(Device, WorkRestart);
+      ReportIntelFirmwareError(Device, 'firmware error');
     end;
   end;
   { The CT_KILL interrupt is only counted by iwlwifi's PCIe layer; the

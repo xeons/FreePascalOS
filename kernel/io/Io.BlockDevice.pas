@@ -272,6 +272,8 @@ uses
   Io.ResourceLedger,
   Objects.Manager,
   Io.BlockOverlay,
+  Io.DeviceNodes,
+  Io.RequestWatchdog,
   Debug.Output;
 
 var
@@ -283,9 +285,36 @@ var
 
 procedure InitializeGate; forward;
 
+{ The request watchdog's check (Io.RequestWatchdog): a whole disk whose
+  driver has had requests for the limit without completing one. }
+procedure CheckDiskRequests;
+var
+  Index: Integer;
+  Disk: PBlockDevice;
+  Node: PDeviceNode;
+  Limit: QWord;
+begin
+  AcquireMutex(DeviceListLock);
+  for Index := 0 to DeviceCount - 1 do
+  begin
+    Disk := Devices[Index];
+    if (Disk^.Parent <> nil) or not Disk^.GateReady or Disk^.Parked or Disk^.IsRemoved or
+       (Disk^.OwnerNode = LedgerOwnerKernel) then
+      Continue;
+    Node := FindDeviceNode(Disk^.OwnerNode);
+    if (Node = nil) or (Node^.State <> DeviceStateStarted) then
+      Continue;
+    Limit := RequestLimitFor(Node, DiskRequestLimitMilliseconds);
+    if DeviceQueueStalled(Disk^.Gate, Limit) then
+      ReportRequestHang(Node, @Disk^.Name[0], OldestInDriverMilliseconds(Disk^.Gate));
+  end;
+  ReleaseMutex(DeviceListLock);
+end;
+
 procedure InitializeBlockDevices;
 begin
   InitializeGate;
+  RegisterRequestWatch(@CheckDiskRequests);
   RegisterObjectType(BlockDeviceObjectType, 'BlockDevice', SizeOf(TBlockDevice), nil);
   InitializeMutex(DeviceListLock);
   DeviceCount := 0;

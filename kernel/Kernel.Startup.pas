@@ -186,7 +186,8 @@ uses
   SystemVersion,
   Relay.Devices,
   Relay.TestDevice,
-  Relay.VirtualHidSensor;
+  Relay.VirtualHidSensor,
+  Modules.ProtectionKeys;
 
 const
   KernelName = 'FreePascalOS';
@@ -505,6 +506,8 @@ begin
   InitializeProcessorTopology;
   InitializeProcessorIsolation;
   DescribeThisProcessor(0);
+  { pks=on: what a switch costs here, before the others start. }
+  MeasureProtectionKeySwitches;
   StartSecondaryProcessors(@RunIdleLoop);
   WriteProcessorTopology;
   RunEarlyKernelSelfTests;

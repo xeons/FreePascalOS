@@ -145,6 +145,7 @@ var
   Engine: PIntelEngine;
 begin
   StartIntelGtWorker(Gpu, @RunIntelGtPowerHousekeeping);
+  RegisterIntelEngineReporter(Gpu);
   LogSubmissionOptions(Gpu);
   if not AcquireIntelForcewake(Gpu) then
   begin

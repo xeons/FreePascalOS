@@ -1133,6 +1133,16 @@ roots Drivers.UsbIsoTestBinding
 entry usb-drivers Drivers.UsbIsoTestBinding RegisterUsbIsoTestDriver
 rule usb usb:v46F4p0002ic01isc01
 
+# The recovery test's driver (make recovery-qemu-test): binds QEMU's edu
+# device when driver.test= has recovery, its start faulting on purpose
+# for driver.inject=recovery-test:fault-in=start.
+module recovery-test
+description The recovery test's driver (QEMU's edu device)
+arch amd64
+roots Drivers.RecoveryTest
+entry register Drivers.RecoveryTest RegisterRecoveryTestDriver
+rule pci pci:v1234d11E8
+
 # The module loader's own test modules (make module-loader-qemu-test):
 # loaded by name only, each broken in the way its test line says.
 module module-test

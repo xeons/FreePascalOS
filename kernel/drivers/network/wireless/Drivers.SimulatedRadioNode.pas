@@ -29,6 +29,13 @@
   (Wireless.AdapterRemoval): the station leaves its network, the
   adapter keeps its wlanN without a driver, and the radio goes silent;
   its start registers the radio again and the adapter is taken back.
+
+  Its 'firmware' health reporter (driver-framework-recovery.md, "Health
+  reporters") is the recovery test's (scripts/test-recovery.py): fired
+  by driver.inject=simulated-radio:report=firmware, its recovery takes
+  the radio off the medium and puts it back, as a firmware restart
+  does, the station joining again; a second report inside its grace
+  period goes on to the device's recovery.
 }
 unit Drivers.SimulatedRadioNode;
 
@@ -46,10 +53,58 @@ uses
   Io.PlatformDevices,
   Io.AcpiPlatformDrivers,
   Drivers.SimulatedRadio,
+  Runtime.Text,
+  Io.TextBuffers,
+  Io.HealthReporters,
   Debug.Output;
 
 const
   FirstNodeRadioNumber = 8;
+  { A grace period long enough that the test's second report falls in
+    it. }
+  FirmwareGraceMilliseconds = 60000;
+
+function RadioNumberOf(Node: PDeviceNode): Integer;
+var
+  Device: PPlatformDevice;
+begin
+  Device := PPlatformDevice(Node^.BusDevice);
+  Result := FirstNodeRadioNumber;
+  if Device <> nil then
+    Result := FirstNodeRadioNumber + Integer(Device^.UniqueId and $3F);
+end;
+
+procedure DiagnoseRadio(Node: PDeviceNode; Context: Pointer; Text: PChar; Capacity: PtrUInt);
+var
+  Number: TNumberText;
+begin
+  CopyText(Text, 'radio ', Capacity);
+  AppendText(Text, Capacity, FormatDecimal(RadioNumberOf(Node), Number));
+  if Node^.DriverContext <> nil then
+    AppendText(Text, Capacity, ' on the medium')
+  else
+    AppendText(Text, Capacity, ' off the medium');
+end;
+
+procedure DumpRadio(Node: PDeviceNode; Context: Pointer; Text: PChar; Capacity: PtrUInt);
+begin
+  DiagnoseRadio(Node, Context, Text, Capacity);
+  AppendText(Text, Capacity, ' (a simulated radio has no firmware to dump)');
+end;
+
+{ The restart: off the medium and back, the wireless layer told as of a
+  firmware restart by the radio's unregister and register. }
+function RecoverRadio(Node: PDeviceNode; Context: Pointer; Why: PChar): Boolean;
+begin
+  if Node^.DriverContext <> nil then
+    StopNodeRadio(Node^.DriverContext);
+  Node^.DriverContext := StartNodeRadio(RadioNumberOf(Node));
+  Result := Node^.DriverContext <> nil;
+end;
+
+const
+  FirmwareReporter: THealthReporterDescription = (Name: 'firmware'; Diagnose: @DiagnoseRadio; Dump: @DumpRadio;
+    Recover: @RecoverRadio; GraceMilliseconds: FirmwareGraceMilliseconds; BurstMilliseconds: 0);
 
 function ProbeSimulatedRadio(Device: PPlatformDevice): Boolean;
 var
@@ -71,6 +126,7 @@ begin
     Exit;
   end;
   Node^.DriverContext := Radio;
+  RegisterHealthReporter(Node, FirmwareReporter, nil);
   Result := True;
 end;
 

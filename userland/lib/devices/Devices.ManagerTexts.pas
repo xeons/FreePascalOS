@@ -124,6 +124,10 @@ begin
     DeviceStatusStopFailed: Result := 'DEVICE-FAILED/STOP-FAILED';
     DeviceStatusStoppedForRestart: Result := 'DEVICE-STOPPED/RESTARTING';
     DeviceStatusUnboundByAdministrator: Result := 'DEVICE-UNBOUND/BY-ADMINISTRATOR';
+    DeviceStatusDriverFault: Result := 'DEVICE-FAILED/DRIVER-FAULT';
+    DeviceStatusRecoveryLimit: Result := 'DEVICE-DISABLED/RECOVERY-LIMIT';
+    DeviceStatusDriverHung: Result := 'DEVICE-DISABLED/DRIVER-HUNG';
+    DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
   else
     Result := Format('DEVICE-STATUS/%.4x', [Code]);
   end;

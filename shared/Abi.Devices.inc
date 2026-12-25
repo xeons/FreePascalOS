@@ -122,7 +122,7 @@ const
     ControlDevicesDescribeClassDevice and ControlDevicesSetClassAttribute,
     the DeviceClass* kinds, the class device events, and the event's
     ClassDeviceId. }
-  DevicesAbiVersion = 6;
+  DevicesAbiVersion = 7;
 
   DeviceNameTextLength = 64;
   DeviceLocationLength = 64;
@@ -165,6 +165,12 @@ const
   ControlDevicesListClassDevices = 809;
   ControlDevicesDescribeClassDevice = 810;
   ControlDevicesSetClassAttribute = 811;
+  { Health reporters (driver-framework-recovery.md, "Health
+    reporters"): TAbiHealthReporterList and TAbiHealthAction. Anyone
+    may list them and run a diagnose; a dump, a recovery and clearing
+    a dump are root's (ErrorNotPermitted). }
+  ControlDevicesListHealthReporters = 812;
+  ControlDevicesHealthAction = 813;
 
   { The classes (TAbiClassDeviceSummary.ClassKind;
     docs/architecture/device-classes.md). }
@@ -302,6 +308,20 @@ const
   DeviceStatusStoppedForRestart = $0B01;
   { DEVICE-UNBOUND/BY-ADMINISTRATOR }
   DeviceStatusUnboundByAdministrator = $0C01;
+  { DEVICE-FAILED/DRIVER-FAULT: a fault in its driver's code was unwound
+    at a recovery point (StatusText: in which call); its recovery takes
+    it. }
+  DeviceStatusDriverFault = $0505;
+  { DEVICE-DISABLED/RECOVERY-LIMIT: it failed more often than its
+    recovery allows (3 times in 10 minutes): disabled until reboot,
+    StatusText says what failed last. }
+  DeviceStatusRecoveryLimit = $0602;
+  { DEVICE-DISABLED/DRIVER-HUNG: a call into its driver never returned:
+    disabled until reboot. }
+  DeviceStatusDriverHung = $0603;
+  { DEVICE-STOPPED/RECOVERING: stopped by its recovery, to start again
+    after its device's reset. }
+  DeviceStatusRecovering = $0B02;
 
   { TAbiDeviceNodeSummary.Flags. }
   { Has children of its own (a bridge, a root bus). }
@@ -533,6 +553,48 @@ const
     the other, under whatever load runs; Cycles and Leaks say how it
     went. }
   DeviceActionCycle = 5;
+  { Restart its driver around a reset of the device
+    (TAbiDeviceAction.ResetKind), the recovery ladder's restart by hand.
+    The impact is a restart's. }
+  DeviceActionReset = 6;
+
+  { TAbiDeviceAction.ResetKind. }
+  { The bus's first choice: a PCI function's reset (Linux's
+    pci_reset_function), a reset on a USB device's port. }
+  DeviceResetFunction = 0;
+  { The stronger one: the secondary bus reset of a PCI function's
+    bridge (a USB device's port reset again). }
+  DeviceResetBus = 1;
+  { No reset: the driver restarted alone. }
+  DeviceResetNone = 2;
+
+  DeviceHealthNameLength = 32;
+  DeviceHealthTextLength = 2048;
+  DeviceHealthPageSize = 16;
+
+  { TAbiHealthReporterSummary.Flags. }
+  { An error was reported and not recovered since. }
+  DeviceHealthInError = $1;
+  { A dump is held (DeviceHealthDump gives it, DeviceHealthClearDump
+    lets it go). }
+  DeviceHealthDumpHeld = $2;
+  DeviceHealthCanDiagnose = $4;
+  DeviceHealthCanDump = $8;
+  DeviceHealthCanRecover = $10;
+  { Recovers by itself when an error is reported. }
+  DeviceHealthAutoRecover = $20;
+  { Its driver runs (registered, not forgotten by a stop). }
+  DeviceHealthActive = $40;
+
+  { TAbiHealthAction.Action. }
+  { Describe the state now; changes nothing. }
+  DeviceHealthDiagnose = 1;
+  { The dump held; one is taken first when none is. }
+  DeviceHealthDump = 2;
+  { The reporter's recovery, in the error state only (devlink's
+    devlink_health_reporter_recover). }
+  DeviceHealthRecover = 3;
+  DeviceHealthClearDump = 4;
 
   { TAbiDeviceAction.Flags. }
   { Only compute the impact. }
@@ -1010,7 +1072,8 @@ type
     Flags: LongWord;
     { DeviceActionCycle: how many rebinds. }
     Count: LongWord;
-    Reserved: LongWord;
+    { DeviceActionReset: DeviceReset*. }
+    ResetKind: LongWord;
     { Bind, rebind: the driver to bind (empty: the best match). }
     Driver: array[0..DeviceDriverNameLength - 1] of Char;
     { Out. }
@@ -1031,6 +1094,51 @@ type
     Users: array[0..DeviceActionMaximumUsers - 1] of TAbiDeviceUser;
   end;
   PAbiDeviceAction = ^TAbiDeviceAction;
+
+  TAbiHealthReporterSummary = record
+    NodeId: QWord;
+    Name: array[0..DeviceHealthNameLength - 1] of Char;
+    { DeviceHealth* flags. }
+    Flags: LongWord;
+    Reserved: LongWord;
+    Errors: QWord;
+    Recoveries: QWord;
+    { Reports that went on to the device's recovery ladder. }
+    Escalations: QWord;
+    { Uptime in milliseconds of the last recovery and of the dump held;
+      0: none. }
+    LastRecoveryTime: QWord;
+    DumpTime: QWord;
+    GraceMilliseconds: QWord;
+  end;
+
+  TAbiHealthReporterList = record
+    { In: one node's reporters (0: every node's), from AfterIndex (0
+      for the first page, then the page before's Next). }
+    NodeId: QWord;
+    AfterIndex: LongWord;
+    { Out. }
+    Count: LongWord;
+    Next: LongWord;
+    { 1 when there are more. }
+    More: LongWord;
+    Generation: QWord;
+    Reporters: array[0..DeviceHealthPageSize - 1] of TAbiHealthReporterSummary;
+  end;
+  PAbiHealthReporterList = ^TAbiHealthReporterList;
+
+  TAbiHealthAction = record
+    { In. }
+    NodeId: QWord;
+    Name: array[0..DeviceHealthNameLength - 1] of Char;
+    { DeviceHealth*. }
+    Action: LongWord;
+    { Out: 1 if it ran (a recovery: and worked). }
+    Done: LongWord;
+    { Diagnose's and dump's text; why not, when not done. }
+    Text: array[0..DeviceHealthTextLength - 1] of Char;
+  end;
+  PAbiHealthAction = ^TAbiHealthAction;
   PAbiDeviceUser = ^TAbiDeviceUser;
   PAbiDeviceAffected = ^TAbiDeviceAffected;
 

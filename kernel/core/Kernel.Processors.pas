@@ -74,6 +74,10 @@ type
     { The processor's priority level (its low byte; Kernel.Arch.
       PriorityLevel on x86-64, where CR8 only masks). }
     PriorityLevel: QWord;
+    { The supervisor protection key rights (IA32_PKRS) the running code
+      has, written before the register (Kernel.Arch.ProtectionKeys;
+      always 0 without them). }
+    ProtectionKeyRights: QWord;
 
     { --- Everything else --- }
     { Interrupts that came in at or below the processor's level (a
@@ -316,6 +320,7 @@ end;
 procedure MarkProcessorBlocksReady;
 begin
   BlocksAreReady := True;
+  StartSpinLockAccounting;
 end;
 
 function ProcessorTotal: LongWord;

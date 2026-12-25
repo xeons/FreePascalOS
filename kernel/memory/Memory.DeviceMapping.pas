@@ -53,13 +53,29 @@ function MapMemoryWriteBack(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWor
   same size that was mapped. }
 procedure UnmapDeviceMemory(Address: Pointer; SizeInBytes: QWord);
 
+{ Recovery's fence (docs/architecture/driver-framework-recovery.md,
+  "Fencing"): the mapping at Address stays, its pages now the fence
+  page's, one page of RAM filled with all ones: a driver's thread still
+  running reads what a removed PCI device returns and its writes reach
+  no hardware (they land in the fence page, so a later read may see
+  them; nothing faults). Its ledger entry is given back; the virtual
+  range stays reserved unless the old driver unmaps it itself. Passive
+  level. False if the fence page could not be allocated. }
+function FenceDeviceMemory(Address: Pointer; SizeInBytes: QWord): Boolean;
+
 implementation
 
 uses
   Abi.SystemCalls,
   Memory.VirtualRanges,
   Memory.Arch.PageTables,
+  Memory.PhysicalPages,
+  Runtime.Atomic,
+  Runtime.Memory,
   Io.ResourceLedger;
+
+var
+  FencePage: PtrUInt = 0;
 
 { The physical pages belong to the device, so they are only unmapped,
   never freed. }
@@ -154,6 +170,55 @@ begin
 
   UnmapPages(VirtualStart, PageCount);
   FreeVirtualRange(VirtualStart, PageCount);
+end;
+
+function FencePageAddress: TPhysicalAddress;
+var
+  Page: TPhysicalAddress;
+begin
+  Result := FencePage;
+  if Result <> 0 then
+    Exit;
+  Page := AllocatePhysicalPage(PageUsageGeneral);
+  if Page = 0 then
+    Exit;
+  FillMemory(PhysicalToVirtual(Page), PageSize, $FF);
+  if AtomicCompareExchange(FencePage, PtrUInt(Page), 0) = 0 then
+    Result := Page
+  else
+  begin
+    FreePhysicalPage(Page);
+    Result := FencePage;
+  end;
+end;
+
+function FenceDeviceMemory(Address: Pointer; SizeInBytes: QWord): Boolean;
+var
+  Page: TPhysicalAddress;
+  VirtualStart: QWord;
+  PageCount: QWord;
+  PageIndex: QWord;
+begin
+  Result := False;
+  if (Address = nil) or (SizeInBytes = 0) then
+    Exit;
+  Page := FencePageAddress;
+  if Page = 0 then
+    Exit;
+  LedgerGive(DeviceLedgerDeviceMemory, PtrUInt(Address));
+  VirtualStart := RoundDownToPage(QWord(Address));
+  PageCount := PagesForBytes(QWord(Address) - VirtualStart + SizeInBytes);
+  { Page by page: an access between the two finds the page missing for
+    a moment, which only a thread of the failed driver still running
+    can do. }
+  PageIndex := 0;
+  while PageIndex < PageCount do
+  begin
+    UnmapKernelPage(VirtualStart + PageIndex * PageSize);
+    MapKernelPage(VirtualStart + PageIndex * PageSize, Page, MappingWritable);
+    Inc(PageIndex);
+  end;
+  Result := True;
 end;
 
 end.

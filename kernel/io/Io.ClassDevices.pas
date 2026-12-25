@@ -107,7 +107,8 @@ uses
   Kernel.Scheduler,
   Io.ResourceLedger,
   Io.DeviceEvents,
-  Io.DeviceClassHolds;
+  Io.DeviceClassHolds,
+  Kernel.RecoveryPoints;
 
 const
   BusyPollMilliseconds = 5;
@@ -398,6 +399,38 @@ begin
   ReleaseMutex(Lock);
 end;
 
+type
+  TClassCall = record
+    Device: PClassDevice;
+    List: ^TClassAttributeList;
+    Attribute: ^TAbiClassAttribute;
+    Status: LongInt;
+  end;
+  PClassCall = ^TClassCall;
+
+procedure CallDescribe(Argument: Pointer);
+begin
+  PClassDeviceRoutines(PClassCall(Argument)^.Device^.Routines)^.Describe(PClassCall(Argument)^.Device,
+    PClassCall(Argument)^.List^);
+end;
+
+procedure CallStore(Argument: Pointer);
+begin
+  PClassCall(Argument)^.Status := PClassDeviceRoutines(PClassCall(Argument)^.Device^.Routines)^.Store(
+    PClassCall(Argument)^.Device, PClassCall(Argument)^.Attribute^);
+end;
+
+{ The class's routines may call the device's driver: a fault there is
+  unwound here (Kernel.RecoveryPoints) and reported for its node. }
+function DescribeRecoverably(Device: PClassDevice; var List: TClassAttributeList): Boolean;
+var
+  Call: TClassCall;
+begin
+  Call.Device := Device;
+  Call.List := @List;
+  Result := CallRecoverable(@CallDescribe, @Call, Device^.NodeId, 'class device''s describe');
+end;
+
 function DescribeClassDevice(var Page: TAbiClassDeviceAttributes): LongInt;
 var
   Device: PClassDevice;
@@ -408,8 +441,12 @@ begin
     Exit(ErrorNotFound);
   SummarizeClassSlot(Device^, Device^.NodeId, Page.Device);
   StartAttributeList(List, @Page.Attributes[0], ClassAttributePageSize, LongInt(Page.Skip));
-  if (Device^.Routines <> nil) and Assigned(PClassDeviceRoutines(Device^.Routines)^.Describe) then
-    PClassDeviceRoutines(Device^.Routines)^.Describe(Device, List);
+  if (Device^.Routines <> nil) and Assigned(PClassDeviceRoutines(Device^.Routines)^.Describe) and
+     not DescribeRecoverably(Device, List) then
+  begin
+    DropBusy(Device);
+    Exit(ErrorIo);
+  end;
   DropBusy(Device);
   Page.Count := LongWord(List.Count);
   if AttributeListHasMore(List) then
@@ -432,7 +469,8 @@ begin
   Skip := 0;
   repeat
     StartAttributeList(List, @Items[0], ClassAttributePageSize, Skip);
-    PClassDeviceRoutines(Device^.Routines)^.Describe(Device, List);
+    if not DescribeRecoverably(Device, List) then
+      Exit;
     for Index := 0 to List.Count - 1 do
       if AttributeIs(Items[Index], @Attribute.Name[0]) then
       begin
@@ -448,6 +486,7 @@ var
   Device: PClassDevice;
   Routines: PClassDeviceRoutines;
   Flags: LongWord;
+  Call: TClassCall;
 begin
   Write.Attribute.Name[ClassAttributeNameLength - 1] := #0;
   Write.Attribute.Text[ClassAttributeTextLength - 1] := #0;
@@ -463,7 +502,15 @@ begin
   else if not Administrator and (Flags and ClassAttributeAnyoneWrites = 0) then
     Result := ErrorNotPermitted
   else
-    Result := Routines^.Store(Device, Write.Attribute);
+  begin
+    Call.Device := Device;
+    Call.Attribute := @Write.Attribute;
+    Call.Status := ErrorIo;
+    if CallRecoverable(@CallStore, @Call, Device^.NodeId, 'class device''s store') then
+      Result := Call.Status
+    else
+      Result := ErrorIo;
+  end;
   DropBusy(Device);
 end;
 

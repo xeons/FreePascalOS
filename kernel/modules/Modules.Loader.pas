@@ -103,6 +103,9 @@ function LoadedModuleCount: LongInt;
 function GetLoadedModule(Index: LongInt; out Info: TLoadedModuleInfo): Boolean;
 { The loaded module whose block holds Address; -1 if none. }
 function FindModuleOfAddress(Address: QWord): LongInt;
+{ Address is in a loaded module's code. No lock, no allocation (the
+  exception handler's recovery points ask). }
+function IsModuleCodeAddress(Address: QWord): Boolean;
 { Signatures must verify (driver.require-signature). }
 function ModuleSignaturesRequired: Boolean;
 
@@ -132,7 +135,11 @@ uses
   Modules.Area,
   Runtime.Atomic,
   Debug.KernelSymbols,
-  Debug.Output;
+  Debug.Output,
+  Modules.ProtectionKeys,
+  Kernel.Threads,
+  Kernel.Scheduler,
+  Kernel.Arch.ProtectionKeys;
 
 const
   RequireSignatureOption = 'driver.require-signature';
@@ -242,6 +249,10 @@ type
     { Its manifest, kept to check what its later entries register. }
     Manifest: PChar;
     List: TModuleList;
+    { Its protection key thunks (Modules.ProtectionKeys), a block of
+      their own; 0 without them. }
+    ThunkBlock: QWord;
+    ThunkPages: QWord;
   end;
 
   { What one load holds, freed together whatever step failed. }
@@ -261,6 +272,10 @@ type
     DependencyCount: LongInt;
     LibraryExports: PModuleExport;
     LibraryExportCount: LongInt;
+    { Protection keys on: the thunks for the kernel routines it calls. }
+    ThunkBlock: QWord;
+    ThunkPages: QWord;
+    ThunkCount: QWord;
   end;
 
 var
@@ -415,13 +430,50 @@ begin
   Module.SymbolCount := Kept;
 end;
 
+{ The kernel heap's arena for an allocation from Caller
+  (Memory.KernelHeap, "separated allocations"): a module's code gets
+  its module's (its index and one), anything else the kernel's. No lock,
+  as IsModuleCodeAddress. }
+function ModuleArenaOfCaller(Caller: QWord): LongInt;
+var
+  Index: LongInt;
+  Thread: PThreadControlBlock;
+begin
+  Result := 0;
+  { Through a protection key thunk the allocation returns to the thunks'
+    code: the module's return address is the thread's last thunked
+    call's. }
+  if AddressIsKernelCallReturn(Caller) then
+  begin
+    Thread := CurrentThread;
+    if (Thread = nil) or (Thread^.KernelCalls.Depth = 0) or
+       (Thread^.KernelCalls.Depth > KernelCallStackDepth) then
+      Exit;
+    Caller := Thread^.KernelCalls.Entries[Thread^.KernelCalls.Depth - 1].ReturnAddress;
+  end;
+  if not AddressIsInModuleArea(Caller) then
+    Exit;
+  for Index := 0 to ModuleCount - 1 do
+    if (Caller >= Modules[Index].CodeStart) and (Caller < Modules[Index].CodeEnd) then
+    begin
+      if Index < KernelHeapArenaLimit then
+        Result := Index + 1;
+      Exit;
+    end;
+end;
+
 procedure InitializeModuleLoader;
+var
+  ArenasOn: Boolean;
 begin
   InitializeMutex(LoaderLock);
   InitializeModuleArea;
   ModuleCount := 0;
   LoaderReady := KernelExportTableIsValid;
   SetModuleSymbolRoutines(@FindModuleSymbol, @IsModuleCodeAddress);
+  ArenasOn := SetKernelHeapArenas(@ModuleArenaOfCaller);
+  { pks=on: the kernel's data tagged before any module loads. }
+  InitializeProtectionKeys;
   DebugBeginMessage;
   DebugWriteTag('modules');
   if LoaderReady then
@@ -438,6 +490,13 @@ begin
   else
     DebugWriteLine('no export table: modules cannot be loaded');
   DebugEndMessage;
+  if not ArenasOn then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('modules');
+    DebugWriteLine('no address space for heap arenas: modules allocate from the kernel''s');
+    DebugEndMessage;
+  end;
 end;
 
 function ModuleSignaturesRequired: Boolean;
@@ -655,6 +714,40 @@ end;
 
 { The kernel's export table, then the library modules the module
   depends on (Context: its TLoadWork). }
+{ The thunk for the kernel routine Target (Modules.ProtectionKeys), made
+  when first asked for; Target itself if there is no room. }
+function ThunkFor(var Work: TLoadWork; Target: QWord): QWord;
+var
+  Index: QWord;
+  Place: QWord;
+begin
+  Result := Target;
+  if Work.ThunkBlock = 0 then
+  begin
+    Work.ThunkPages := RoundUpToPage(QWord(Work.Image.SymbolCount) * KernelCallThunkSize) div PageSize;
+    if Work.ThunkPages = 0 then
+      Exit;
+    Work.ThunkBlock := AllocateModuleBlock(Work.ThunkPages);
+    if Work.ThunkBlock = 0 then
+      Exit;
+  end;
+  { Two names of one routine share it. }
+  Index := 0;
+  while Index < Work.ThunkCount do
+  begin
+    Place := Work.ThunkBlock + Index * KernelCallThunkSize;
+    if PQWord(Place + 2)^ = Target then
+      Exit(Place);
+    Inc(Index);
+  end;
+  if (Work.ThunkCount + 1) * KernelCallThunkSize > Work.ThunkPages * PageSize then
+    Exit;
+  Place := Work.ThunkBlock + Work.ThunkCount * KernelCallThunkSize;
+  MakeKernelCallThunk(Place, Target);
+  Inc(Work.ThunkCount);
+  Result := Place;
+end;
+
 function ResolveForModule(Name: PChar; Context: Pointer; out Address: QWord): Boolean;
 var
   Work: ^TLoadWork;
@@ -662,10 +755,15 @@ var
   Hash: QWord;
   Slot: LongInt;
 begin
+  Work := Context;
   Result := FindKernelExport(Name, Address);
   if Result then
+  begin
+    { With protection keys, a call into the kernel's code switches. }
+    if ModuleProtectionKeysAreOn and AddressIsKernelCode(Address) then
+      Address := ThunkFor(Work^, Address);
     Exit;
-  Work := Context;
+  end;
   if Work^.DependencyCount = 0 then
     Exit;
   Hash := HashSymbolName(Name);
@@ -877,7 +975,8 @@ end;
 
 function ProtectRegions(var Work: TLoadWork): Boolean;
 begin
-  Result := ProtectModulePages(Work.Block + Work.Layout.RegionOffset[ModuleRegionCode],
+  Result := ((Work.ThunkBlock = 0) or ProtectModulePages(Work.ThunkBlock, Work.ThunkPages, ModuleProtectionCode)) and
+    ProtectModulePages(Work.Block + Work.Layout.RegionOffset[ModuleRegionCode],
       Work.Layout.RegionSize[ModuleRegionCode] div PageSize, ModuleProtectionCode) and
     ProtectModulePages(Work.Block + Work.Layout.RegionOffset[ModuleRegionReadOnly],
       Work.Layout.RegionSize[ModuleRegionReadOnly] div PageSize, ModuleProtectionReadOnly);
@@ -992,6 +1091,8 @@ begin
   end;
   if not KeepBlock and (Work.Block <> 0) then
     FreeModuleBlock(Work.Block, Work.PageCount);
+  if not KeepBlock and (Work.ThunkBlock <> 0) then
+    FreeModuleBlock(Work.ThunkBlock, Work.ThunkPages);
 end;
 
 function LinkModule(Name: PChar; Contents: PByte; Size: QWord; var Work: TLoadWork): TModuleLoadStatus;
@@ -1130,6 +1231,8 @@ begin
   Modules[Slot].Info.IsLibrary := Work.List.Modules[0].IsLibrary;
   Modules[Slot].Info.FromBootSet := FromBootSet;
   Modules[Slot].PageCount := Work.PageCount;
+  Modules[Slot].ThunkBlock := Work.ThunkBlock;
+  Modules[Slot].ThunkPages := Work.ThunkPages;
   Modules[Slot].LibraryExports := Work.LibraryExports;
   Modules[Slot].LibraryExportCount := Work.LibraryExportCount;
   Modules[Slot].Manifest := Work.Manifest;

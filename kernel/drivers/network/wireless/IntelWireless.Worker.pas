@@ -85,11 +85,21 @@ procedure QueueIntelWork(Device: PIntelDevice; Work: PtrUInt);
 { A driver's stop: the worker ends (cancel_work_sync); False if it did
   not within the time. Passive level, the wireless lock not held. }
 function StopIntelWorker(Device: PIntelDevice): Boolean;
+{ The adapter's 'firmware' health reporter (driver-framework-
+  recovery.md, "Health reporters"), registered at its start. Passive
+  level. }
+procedure RegisterIntelFirmwareReporter(Device: PIntelDevice; Node: Pointer);
+{ The firmware stopped with an error: reported to the reporter, whose
+  recovery restarts it (the worker restarts it without one). Passive
+  or dispatch level. }
+procedure ReportIntelFirmwareError(Device: PIntelDevice; Text: PChar);
 
 implementation
 
 uses
   Runtime.Atomic,
+  Runtime.Text,
+  Io.TextBuffers,
   Kernel.Events,
   Kernel.Mutex,
   Processes.Thread,
@@ -98,6 +108,8 @@ uses
   Kernel.LedgerOwners,
   Debug.Output,
   Wireless.Devices,
+  Io.DeviceNodes,
+  Io.HealthReporters,
   IntelWireless.RestartPolicy,
   IntelWireless.Regulatory,
   IntelWireless.BlockAck;
@@ -146,6 +158,63 @@ begin
   Report(Device, 'the firmware is running again', -1);
   if Device^.Wireless <> nil then
     WirelessFirmwareRecovered(Device^.Wireless);
+end;
+
+{ The reporter's recovery (on the health thread): the restart, under
+  the wireless lock like the worker's. False when the firmware did not
+  come back or failed too often in a row (IntelWireless.RestartPolicy):
+  the device's recovery then restarts the driver around a function
+  reset. }
+function RecoverFirmware(Node: PDeviceNode; Context: Pointer; Why: PChar): Boolean;
+var
+  Device: PIntelDevice;
+begin
+  Device := PIntelDevice(Context);
+  AcquireMutex(WirelessLock);
+  if not Device^.Failed then
+    Result := True
+  else if (Device^.Wireless <> nil) and (not Device^.Wireless^.RadioEnabled or Device^.Wireless^.HardwareBlocked) then
+    { The radio's off: its firmware starts as it is turned on. }
+    Result := True
+  else
+  begin
+    RestartFirmware(Device);
+    Result := Device^.Running;
+  end;
+  ReleaseMutex(WirelessLock);
+end;
+
+procedure DiagnoseFirmware(Node: PDeviceNode; Context: Pointer; Text: PChar; Capacity: PtrUInt);
+var
+  Device: PIntelDevice;
+  Number: TNumberText;
+begin
+  Device := PIntelDevice(Context);
+  if Device^.Running then
+    CopyText(Text, 'firmware running', Capacity)
+  else if Device^.Failed then
+    CopyText(Text, 'firmware failed', Capacity)
+  else
+    CopyText(Text, 'firmware not started', Capacity);
+  AppendText(Text, Capacity, ', restarts in a row: ');
+  AppendText(Text, Capacity, FormatDecimal(Device^.Restarts.Count, Number));
+end;
+
+const
+  FirmwareReporterDescription: THealthReporterDescription = (Name: 'firmware'; Diagnose: @DiagnoseFirmware;
+    Dump: nil; Recover: @RecoverFirmware; GraceMilliseconds: 0; BurstMilliseconds: 0);
+
+procedure RegisterIntelFirmwareReporter(Device: PIntelDevice; Node: Pointer);
+begin
+  Device^.FirmwareReporter := RegisterHealthReporter(PDeviceNode(Node), FirmwareReporterDescription, Device);
+end;
+
+procedure ReportIntelFirmwareError(Device: PIntelDevice; Text: PChar);
+begin
+  if Device^.FirmwareReporter <> nil then
+    ReportHealth(PHealthReporter(Device^.FirmwareReporter), Text)
+  else
+    QueueIntelWork(Device, WorkRestart);
 end;
 
 procedure RunWorker(Context: Pointer);

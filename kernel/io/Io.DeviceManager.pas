@@ -233,7 +233,9 @@ uses
   Io.DeviceStartPlanning,
   Kernel.LedgerOwners,
   Io.ResourceLedger,
-  Io.RuntimePower;
+  Io.RuntimePower,
+  Modules.Area,
+  Kernel.RecoveryPoints;
 
 const
   DisableListLength = 256;
@@ -996,13 +998,40 @@ end;
 
 { The driver's StartDevice as the node's ledger owner (a node bound
   again after its driver's removal is no longer removed). }
+type
+  TStartCall = record
+    Node: PDeviceNode;
+    Driver: PDriverDescription;
+    Status: TDeviceStartStatus;
+  end;
+  PStartCall = ^TStartCall;
+
+procedure CallStartDevice(Argument: Pointer);
+begin
+  PStartCall(Argument)^.Status := PStartCall(Argument)^.Driver^.StartDevice(PStartCall(Argument)^.Node);
+end;
+
+{ A failed start's status code: a fault unwound, or the driver's own
+  failure. }
+function StartFailureStatus(Node: PDeviceNode): LongWord;
+begin
+  if Node^.StartFaulted then
+    Result := DeviceStatusDriverFault
+  else
+    Result := DeviceStatusStartFailedDriver;
+end;
+
 function RunDriverStart(Node: PDeviceNode; Driver: PDriverDescription): TDeviceStartStatus;
 var
   PreviousOwner: LongWord;
+  Call: TStartCall;
 begin
   Inc(StartSequenceCounter);
   Node^.StartSequence := StartSequenceCounter;
   ClearLedgerOwnerRemoved(LongWord(Node^.Id));
+  { A module's driver: its calls run with the module's protection key
+    rights (when they are on). }
+  SetOwnerRunsModuleCode(LongWord(Node^.Id), (QWord(Driver) >= ModuleAreaBase) and (QWord(Driver) < ModuleAreaEnd));
   if Assigned(BeforeStartHook) then
     BeforeStartHook(Node);
   { What the start takes is the node's (Io.ResourceLedger). }
@@ -1012,7 +1041,20 @@ begin
     local_pci_probe; Io.RuntimePower). }
   PrepareRuntimePowerForStart(Node);
   PreviousOwner := EnterLedgerOwner(LongWord(Node^.Id));
-  Result := Driver^.StartDevice(Node);
+  { A fault in the start is unwound here (Kernel.RecoveryPoints): the
+    start failed, and the recovery ladder takes the node. }
+  Call.Node := Node;
+  Call.Driver := Driver;
+  Call.Status := DeviceStartFailed;
+  Node^.StartFaulted := False;
+  if CallRecoverable(@CallStartDevice, @Call, LongWord(Node^.Id), 'start') then
+    Result := Call.Status
+  else
+  begin
+    SetNodeReason(Node, 'a fault in its driver''s start');
+    Node^.StartFaulted := True;
+    Result := DeviceStartFailed;
+  end;
   LeaveLedgerOwner(PreviousOwner);
   FinishRuntimePowerStart(Node, Result = DeviceStartOk);
 end;
@@ -1077,7 +1119,7 @@ begin
       UnlockDeviceTree;
       if Node^.PendingReason[0] = #0 then
         SetNodeReason(Node, 'the driver could not start it');
-      SetDeviceNodeState(Node, DeviceStateFailed, DeviceStatusStartFailedDriver, @Node^.PendingReason[0],
+      SetDeviceNodeState(Node, DeviceStateFailed, StartFailureStatus(Node), @Node^.PendingReason[0],
         DeviceEventStartFailed);
     end;
   end;
@@ -1441,7 +1483,7 @@ begin
     begin
       if Node^.PendingReason[0] = #0 then
         SetNodeReason(Node, 'the driver could not start it again');
-      SetDeviceNodeState(Node, DeviceStateFailed, DeviceStatusStartFailedDriver, @Node^.PendingReason[0],
+      SetDeviceNodeState(Node, DeviceStateFailed, StartFailureStatus(Node), @Node^.PendingReason[0],
         DeviceEventStartFailed);
     end;
   end;

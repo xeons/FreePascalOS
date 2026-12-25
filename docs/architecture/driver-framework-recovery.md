@@ -377,6 +377,251 @@ cost:
   - recovery of USB storage while files are open, which return errors
     and can be reopened.
 
+### As built (phase 9)
+
+What exists, and where it parts from the plan above.
+
+**Failure reports and the ladder** (`Io.DeviceRecovery`,
+`Io.RecoveryPolicy`). `ReportDeviceFailure(Node, Kind, Text)` may be
+called at passive or dispatch level: it puts the report in a
+spin-locked ring of 32 (a second report for a node already queued is
+folded into the first) and wakes the `DeviceRecovery` thread, which
+does everything else. Kinds: a request that did not complete in time,
+a driver call that did not return, a device error, a health
+reporter's escalation, a fault in the driver, a bus error, an
+interrupt storm, an injected failure. The budget is per node: 3
+recoveries in 10 minutes, waiting 1, 2 and 4 s before each; the first
+attempt asks the bus for the function's reset, later ones for the
+bus's. Past the budget the node is **disabled until reboot**
+(`Io.DeviceStopping.DisableFailedNode`: stopped as an unbind where it
+can be, else failed where it stands, its requests failing, fenced and
+held with DEVICE-DISABLED/RECOVERY-LIMIT, or DEVICE-DISABLED/DRIVER-HUNG
+for a call that never returned, the reason in the log, the device
+events and the node). A start a fault unwound fails with
+DEVICE-FAILED/DRIVER-FAULT, and a node its recovery stopped says
+DEVICE-STOPPED/RECOVERING until it starts again. The node's state is in properties, so
+`devices show` and Device Manager read it with no ABI change:
+`recovery.state` (recovering, recovered, disabled), `recovery.count`,
+`recovery.recovered`, `recovery.in-window`, `recovery.last-failure`,
+`recovery.last-detail`.
+
+A restart (`RecoverNodeByRestart`) is the device action restart's
+plan: what depends on the node stopped, its class devices held (disks,
+network adapters, input, audio, serial keep their names and openers),
+its driver stopped and removed, the ledger's check and reclaim, the
+bus's reset, the driver started again, the held requests let through.
+Children whose start failed are tried again once the node is back. A
+node whose driver failed without being stopped (a fault in its start)
+goes through `RecoverFailedNode` instead: its reporters forgotten, its
+class devices held, fenced (bus mastering, the IOMMU, its register
+mappings switched to the fence page), the ledger reclaimed, reset, and
+started again.
+
+Decisions where the design was silent:
+
+- **Restarted as it is.** The plan loads a fresh copy of the module
+  after a fault or a hang; that needs unloading (phase 7). Until then
+  the module's globals survive the restart, the log says so ("a fresh
+  copy of its module needs unloading"), and a driver call that never
+  returned is not recovered at all (its thread is still in the
+  driver): the node is disabled at once.
+- **A fault is allowed a stop.** The driver's code faulted in one
+  call; its stop is called (with its deadline) and usually works.
+- **The bus's reset is the bus's.** Buses register a recovery target
+  and a reset (`RegisterBusRecovery`): PCI's is `Io.PciReset`, USB's
+  a reset on the port of the interface's device. A bus with none
+  (the simulated radio's platform node) is restarted without one.
+- **Dumps stay in memory.** Health reporters' dumps are held per
+  reporter (`health.NAME` says "dump held"); no files under
+  `/var/log/devices` yet.
+
+**PCI function reset** (`Io.PciReset`) is `pci_reset_function`: the
+configuration saved and the function disabled, then the first method
+that works in Linux's order: the device-specific quirks of
+`pci_dev_reset_methods` for the kinds of device recovery meets
+(Samsung's NVMe a804 disabled before its FLR, Intel's 0953 and 0a54
+and Solidigm's f1ac given 250 ms after it; the NIC and graphics
+entries not taken over), ACPI `_RST`, FLR, the advanced features'
+FLR, D3hot and back, the secondary bus reset of its bridge; Linux's
+`quirk_no_flr`, `quirk_no_bus_reset` and `quirk_no_pm_reset` lists;
+restored after. A PCI Express error recovery that asks for a restart
+(phase 9a) reports to the ladder.
+
+**Health reporters** (`Io.HealthReporters`, `Io.HealthPolicy`) are
+devlink's: a driver registers named reporters per node with diagnose,
+dump and recover routines, a grace period and a burst; `ReportHealth`
+from passive or dispatch level; the `Health` thread dumps (once,
+held until cleared), recovers and, as `devlink_health_report` decides
+(an error inside the grace period, or after one not recovered),
+hands the node to the ladder. Reporters are forgotten before their
+driver's stop and found again, counts kept, by its next start. Wired:
+iwlwifi's `firmware` (its recovery is the firmware restart, its
+own budget kept), the simulated radio's `firmware`, Intel graphics'
+`engine` (each engine reset reported; an engine that would not reset
+goes to the ladder). Reported straight to the ladder: ath10k's wedged
+device, rtw88's firmware that keeps crashing or will not restart,
+MediaTek's when there is no chip reporter. MediaTek's MT7921/MT7922
+have a `chip` reporter (`MediatekWireless.Reset`) whose recovery is
+Linux's `mt7921_mac_reset_work` around `mt792x_reset`: an MCU command
+that is not answered (and a failed driver or firmware own) asks for
+it; commands are refused and waiters woken while it runs; the device
+is woken, its interrupts masked, the DMA rings reset and the adapter
+brought up again, up to 10 tries; the connection and keys are dropped
+and the wireless layer told, as `ieee80211_restart_hw` would make it
+reconnect; a grace period of 10 s. Not tested in QEMU (no such
+device). amdgpu has no command submission yet, so no hang to find.
+
+**The request watchdog** (`Io.RequestWatchdog`). Device queues keep
+the time of their driver's last progress; once a second the
+`RequestWatchdog` thread asks the frameworks' checks (disks: 30 s;
+`request.watchdog=MS` for the tests; a quarter in checking mode) and
+reports a stall to the ladder. USB devices whose transfers time out 3
+times in a row are reported by the host controller driver and
+recovered with a reset on their port (`usb_reset_device`).
+
+**Fault injection** (`Io.FaultInjection`, `Io.FaultInjectionRules`):
+`driver.inject=NAME:RULE,...;NAME:...` with `report=REPORTER`,
+`request-lose=N` (the Nth request kept from the driver, ended by the
+drain or a failing queue), `bus-timeout=N`, `fault-in=ROUTINE`,
+`fault-after=N`, `hang-in=ROUTINE`, `alloc-fail=N`, `times=` and
+`delay=`, every one wired: reporters, device queues (`request-lose`,
+`fault-after`: the Nth request's start faults under its point), USB
+transfers, `fault-in` at every recovery point (start, stop, remove,
+request, thread, deferred, health, class), `hang-in` for stop and
+remove (the deadline worker's call never returns: the node is disabled
+as a hung driver), `alloc-fail` (the Nth allocation made for the
+node's ledger owner answers nil).
+
+**Recovery points** (`Kernel.RecoveryPoints`, `RecoveryPoints.s` per
+architecture). `CallWithRecoveryPoint` is a `setjmp`: the callee-saved
+registers and stack pointer kept in a record
+on the caller's stack, the thread's innermost point linked from its
+control block. The exception handler offers every kernel-mode
+exception it would panic on (not NMIs or machine checks) to
+`RecoverFaultAtPoint`, which takes no lock and resumes the thread at
+its point when: the thread runs under one; the fault came at passive
+level with interrupts enabled; the thread holds no more kernel
+mutexes than when it entered the point (a per-thread count kept by
+`Kernel.Mutex`; a mutex the driver took would stay held, so that
+fault is a panic as before); the point's stack is above the fault's;
+and the faulting instruction is in a module's code or a return address
+on the frame-pointer chain up to the point is (a KPI routine the
+module called). The call returns False, the ledger owner put back.
+Points are entered around every driver start (`RunDriverStart`: the
+start fails with "a fault in its driver's start" and the node goes to
+the ladder as a driver fault), every stop and remove (`Io.DriverCalls`'
+deadline worker: a fault answers "failed" and reports a driver fault),
+and the frameworks' entries: request queues' starts and cancels
+(`Io.DeviceQueues`), class operations (`Io.ClassDevices`), health
+routines (`Io.HealthReporters`), deferred calls queued by a node's
+owner (`Kernel.DeferredCalls`, at dispatch level: the point's level
+and spin lock count must match), and drivers' own threads
+(`Processes.Thread.CreateSystemThread` wraps the routine of a thread
+made for a node: a fault ends the thread and reports it). The panic of
+a fault not survived says why ("not survived at its recovery point:
+..."). A thread's mutexes are not released for it, so a fault with one
+held stays a panic.
+
+**The fence page** (`Memory.DeviceMapping.FenceDeviceMemory`,
+`Io.LedgerReclaim.FenceLedgerDeviceMemory`): one page of RAM filled
+with all ones. When a driver may still be running for a node (its
+start faulted, or it is disabled without its stop) its device memory
+mappings in the ledger are switched to the fence page page by page
+instead of being unmapped: its stale pointers read all ones and write
+into the fence page, never the device, and nothing faults. Writes are
+not discarded as planned (that needs instruction decoding on a
+read-only page); a later read may see a write. Its port ranges are
+fenced too (`Hal.PortIo`'s fence bitmap: reads of all ones, writes
+dropped; not where a started node shares them), and bus client calls
+made for it fail (`NodeCallerIsFenced`: USB transfers and control
+requests, I2C transfers), until its driver starts again.
+
+**Separated allocations** (`Memory.KernelHeap`, `Modules.Area`). The
+design was silent on how; this follows Linux's per-cache separation
+(`kmem_cache` per user, `CONFIG_RANDOM_KMALLOC_CACHES`): every module
+gets a heap arena of its own, 128 arenas each with a window of 1 GiB
+reserved in the dynamic region. An allocation's arena is its caller's
+(`Modules.Loader.ModuleArenaOfCaller`: the return address in a
+module's code; the kernel's own is arena 0). An arena's small blocks
+come from slabs of 4 pages followed by an unmapped guard page; its
+large blocks get pages of their own with a guard page before and
+after. Module blocks in the module area have a guard page after each.
+So a module's overrun faults on a guard or stays in its own objects,
+never another module's or the kernel's.
+
+**Protection keys** (`Kernel.Arch.ProtectionKeys`,
+`ProtectionKeys.s`, `Modules.ProtectionKeys`), x86-64 only, built
+from Intel's definition (Linux 7.3 has no kernel PKS user: only user
+pkeys, `arch/x86/mm/pkeys.c`): CPUID.(EAX=7,ECX=0):ECX[31], CR4.PKS
+(bit 24), IA32_PKRS (MSR 0x6E1, AD and WD bits per key as PKRU's),
+the key in bits 62:59 of the page entry, the PK bit (5) of the page
+fault's error code. **Off by default; `pks=on` turns it on** where the
+processor has it. Then the kernel image's data and bss pages carry key
+1, except the pages a module may write by right (those holding an
+exported symbol, the boot processor's block and its static interrupt
+stacks), and a module's code runs with key 1's writes disabled. The
+switches: a recovery point entered for a node a module drives gives
+the module's rights and takes them back however the call ends; every
+interrupt and exception gives the kernel's and restores what it
+interrupted (a quadword below the trap frame); the loader makes a
+thunk for each kernel routine a module calls (MOVABS R11, JMP to the
+common code), which gives the kernel's rights for the call and keeps
+the return address and the caller's rights in the thread's
+`KernelCalls` (32 deep), so arguments on the stack stay where they
+are. A module's write into the kernel's data faults on the key and is
+unwound at its recovery point; kernel code reached from a module
+without a thunk (a routine pointer) gets the kernel's rights at its
+first such fault. Not covered: the physical memory window's alias of
+the same pages, and the kernel heap (modules write the objects they
+are handed). Measured in QEMU's TCG (`-cpu max,+pks`; KVM gives guests
+no PKS, Linux 7.3's VMX has none): a switch of IA32_PKRS about 6900
+to 7400 cycles, a thunked call about 15000 against 70 direct (three
+runs); the whole recovery test passes with it on, no kernel code
+faulting for the module's rights; TCG's numbers say nothing of
+hardware's, which is why it stays behind `pks=on` until measured on
+the MSI (its i9-12900H reports PKS in CPUID).
+
+**Status codes, the reset by hand and health by hand**
+(`shared/Abi.Devices.inc`, DevicesAbiVersion 7):
+DEVICE-FAILED/DRIVER-FAULT (`$0505`), DEVICE-DISABLED/RECOVERY-LIMIT
+(`$0602`), DEVICE-DISABLED/DRIVER-HUNG (`$0603`),
+DEVICE-STOPPED/RECOVERING (`$0B02`); `DeviceActionReset` (6), with
+the kind in `TAbiDeviceAction.ResetKind` (function, bus, none): the
+ladder's restart by hand, outside the node's budget, refused while its
+recovery runs or after it gave up; `ControlDevicesListHealthReporters`
+(812) and `ControlDevicesHealthAction` (813). Commands: `devices reset
+DEVICE --kind=flr|port|bus|none` (power is refused: no power cycle in
+the ladder) and `devices drivers health [DEVICE] [diagnose|dump|recover|clear
+REPORTER]` (diagnose for anyone, the rest root's; recover only in the
+error state, as devlink's).
+
+**Left for phase 7** (it needs unloading): a fresh copy of the module
+at restart, and recovering a call that never returned (until then the
+node is disabled at once).
+
+**Tests.** `make recovery-host-test` (54): the budget and delays, the
+reset escalation, devlink's decisions, the injection rule parser.
+`make recovery-qemu-test` (q35 with NVMe, xHCI with a USB stick,
+QEMU's edu device, the simulated radio; `request.watchdog=3000`): an
+NVMe request lost four times (the watchdog finds the stall, three
+restarts around an FLR with nothing left after each removal, the
+fourth disables it with its reason in `devices show`, its disk failing
+reads); the simulated radio's reporter fired twice (its own recovery,
+then the ladder inside the grace period, `health.firmware` counting
+both); a USB stick's first three transfers timed out (a reset on its
+port, its disk back); the recovery test module's start faulting in its
+own code (a write past its heap block onto the guard page, its blocks
+in its own arena; unwound at its point, the mapping it left on the fence
+page reading all ones, started again by the ladder); its thread and
+deferred call faulting; virtio-rng's start faulting and its stop
+hanging (disabled, DEVICE-DISABLED/DRIVER-HUNG), virtio-blk's 4th
+request faulting, virtio-net's first allocation failing, e1000's stop
+faulting (its port range fenced, then started again), `devices reset
+--kind=none` and `devices drivers health` (55 checks). `make
+recovery-pks-qemu-test` runs the same with `pks=on` in TCG, the test
+module's faulting start writing into the kernel's tagged data instead
+(the value kept, the write unwound at its point).
+
 ## Checking mode and fault injection (added by the survey)
 
 Drivers fail in ways ordinary testing doesn't reach: an allocation

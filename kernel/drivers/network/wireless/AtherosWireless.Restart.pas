@@ -104,7 +104,10 @@ uses
   AtherosWireless.HttTransmit,
   AtherosWireless.Scan,
   AtherosWireless.StationEvents,
-  AtherosWireless.Station;
+  AtherosWireless.Station,
+  Io.DeviceNodes,
+  Io.RecoveryPolicy,
+  Io.DeviceRecovery;
 
 const
   { WMI_PDEV_SUSPEND_AND_DISABLE_INTR; ath10k_wait_for_suspend's 1 * HZ. }
@@ -227,6 +230,9 @@ begin
   Device^.Running := False;
   StopServicing(Device);
   Report(Device, 'device is wedged, will not restart');
+  { Linux stops here; the device's recovery (Io.DeviceRecovery) restarts
+    the driver around a reset of its function. }
+  ReportDeviceFailure(PDeviceNode(Device^.Node), DeviceFailureDeviceError, 'the device is wedged');
 end;
 
 procedure RecoverDevice(Device: PAtherosDevice; Crashed: Boolean);

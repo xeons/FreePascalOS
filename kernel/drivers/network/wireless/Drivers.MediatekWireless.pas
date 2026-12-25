@@ -133,6 +133,7 @@ uses
   MediatekWireless.Worker,
   MediatekWireless.PowerManagement,
   MediatekWireless.Suspend,
+  MediatekWireless.Reset,
   MediatekWireless.AccessPoint,
   MediatekWireless.Teardown,
   Io.PowerManagement,
@@ -230,6 +231,8 @@ begin
     Exit;
   StartMediatekWorker(Adapter);
   RegisterAdapter(Adapter);
+  { hw_init_done: mt792x_reset's requests go to the reset work. }
+  StartMediatekChipReset(Adapter, Adapter^.Node);
   RegisterPowerHandler('mt76', PowerStageDevices, @SuspendMediatekAdapter, @ResumeMediatekAdapter, Adapter);
 end;
 
@@ -421,6 +424,7 @@ begin
   Device^.PacketHandler := @HandleMediatekPacket;
   Device^.WakeRequest := @RequestMediatekWake;
   Device^.HandlerContext := Adapter;
+  Adapter^.Node := Node;
   SayDevice(Device, Model^.Name);
   DebugWrite(', subsystem ');
   DebugWriteHex(PciRead16(Pci, $2C), 4);
@@ -518,6 +522,8 @@ begin
     Exit;
   Device := @Adapter^.Device;
   Adapter^.Stopping := True;
+  { cancel_work_sync(&dev->reset_work). }
+  StopMediatekChipReset(Adapter);
   { cancel_work_sync(&dev->init_work). }
   if not EventIsSignaled(Adapter^.BringUpEnded) and (WithdrawFirmwareRequests(Adapter) = 0) and
     (WaitForEventWithOptions(Adapter^.BringUpEnded, BringUpWaitMilliseconds, False) <> WaitSignaled) then

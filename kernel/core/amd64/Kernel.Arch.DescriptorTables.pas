@@ -88,6 +88,11 @@ procedure ReloadDescriptorTables(var Tables: TProcessorDescriptorTables);
   arrives while running in user mode. }
 procedure SetInterruptKernelStack(StackTop: QWord);
 
+{ The boot processor's static interrupt stacks (Index 0 to 2), each
+  InterruptStackSize bytes: in the kernel's data, which the protection
+  keys leave writable (Kernel.Arch.ProtectionKeys). }
+function BootInterruptStackAt(Index: LongInt): Pointer;
+
 implementation
 
 uses
@@ -117,6 +122,17 @@ var
   BootNonMaskableInterruptStack: TInterruptStack;
   BootMachineCheckStack: TInterruptStack;
 
+
+function BootInterruptStackAt(Index: LongInt): Pointer;
+begin
+  case Index of
+    0: Result := @BootDoubleFaultStack;
+    1: Result := @BootNonMaskableInterruptStack;
+    2: Result := @BootMachineCheckStack;
+  else
+    Result := nil;
+  end;
+end;
 
 procedure EncodeTaskStateDescriptor(Base: QWord; Limit: LongWord;
   out LowHalf: QWord; out HighHalf: QWord);

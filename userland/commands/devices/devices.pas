@@ -104,7 +104,8 @@ uses
   Devices.ManagerKernel,
   Devices.Contents,
   DevicesCommand.Manager,
-  DevicesCommand.Actions;
+  DevicesCommand.Actions,
+  DevicesCommand.Health;
 
 const
   Usage = 'Usage: devices [COMMAND] [OPTION]...'#10 +
@@ -128,6 +129,10 @@ const
     '  rebind DEVICE [DRIVER]  stop its driver and bind DRIVER (or the same)'#10 +
     '  restart DEVICE       stop and start its driver again'#10 +
     '  cycle DEVICE [N]     restart it N times (default 10)'#10 +
+    '  reset DEVICE         restart its driver around a reset of the device'#10 +
+    '                       (--kind=flr, port, bus or none; root)'#10 +
+    '  drivers health [DEVICE] [diagnose|dump|recover|clear REPORTER]'#10 +
+    '                       the drivers'' health reporters (all but diagnose: root)'#10 +
     '  check DRIVER cycle=N cycle every device DRIVER drives'#10 +
     '  find TEXT            the devices that mention TEXT'#10 +
     '  report               write the hardware report with the devices'#10 +
@@ -145,7 +150,8 @@ const
     '      --include-identifiers  report, --json: keep serial numbers and addresses'#10 +
     '      --dry-run              actions: only show what the action affects'#10 +
     '  -y, --yes                  actions: do not ask'#10 +
-    '      --force                actions: the system volume''s disk too'#10;
+    '      --force                actions: the system volume''s disk too'#10 +
+    '      --kind=KIND            reset: flr (the default), port, bus or none'#10;
 
   OptionJson = 1;
   OptionProblems = 2;
@@ -158,6 +164,7 @@ const
   OptionDryRun = 9;
   OptionYes = 10;
   OptionForce = 11;
+  OptionKind = 12;
 
 type
   PDeviceSource = ^TDeviceSource;
@@ -194,7 +201,8 @@ begin
     CommandOption('t', 'seconds', True, OptionSeconds),
     CommandOption(#0, 'dry-run', False, OptionDryRun),
     CommandOption('y', 'yes', False, OptionYes),
-    CommandOption(#0, 'force', False, OptionForce)], Usage);
+    CommandOption(#0, 'force', False, OptionForce),
+    CommandOption(#0, 'kind', True, OptionKind)], Usage);
   Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
@@ -211,6 +219,7 @@ begin
       OptionDryRun: ActionOptions.DryRun := True;
       OptionYes: ActionOptions.Yes := True;
       OptionForce: ActionOptions.Force := True;
+      OptionKind: ActionOptions.ResetKind := Value;
     end;
   Command := 'list';
   for Index := 0 to CommandLine.OperandCount - 1 do
@@ -493,7 +502,7 @@ begin
     CycleDriverDevices(Source, Tree, Operands[0], ActionOptions);
     Exit;
   end;
-  if (Command = 'unbind') or (Command = 'restart') then
+  if (Command = 'unbind') or (Command = 'restart') or (Command = 'reset') then
     NeedOperands(1)
   else
     NeedOperandsBetween(1, 2);
@@ -604,6 +613,22 @@ begin
         Seconds := 0;
       WatchEvents(Source, Tree, Seconds, OptionalDeviceId(Tree));
     end
+    else if (Command = 'drivers') and (Operands.Count > 0) and (Operands[0] = 'health') then
+    begin
+      if Source = nil then
+        Fail(1, 'health reporters are the running system''s');
+      Operands.Delete(0);
+      if Operands.Count > 3 then
+        FailWithUsageHint(Format('extra operand ''%s''', [Operands[3]]));
+      if Operands.Count = 2 then
+        FailWithUsageHint('drivers health DEVICE diagnose|dump|recover|clear needs the REPORTER');
+      if Operands.Count = 0 then
+        ShowHealthReporters(Source, Tree, nil, AsJson)
+      else if Operands.Count = 1 then
+        ShowHealthReporters(Source, Tree, OperandDevice(Tree), AsJson)
+      else
+        RunHealthAction(Source, OperandDevice(Tree), Operands[1], Operands[2], AsJson);
+    end
     else if Command = 'drivers' then
     begin
       NeedOperands(0);
@@ -617,7 +642,7 @@ begin
       ShowDriverRules(Source, Operands[0]);
     end
     else if (Command = 'unbind') or (Command = 'bind') or (Command = 'rebind') or (Command = 'restart') or
-            (Command = 'cycle') or (Command = 'check') then
+            (Command = 'cycle') or (Command = 'check') or (Command = 'reset') then
       RunAction(Source, Tree)
     else if Command = 'rescan' then
     begin

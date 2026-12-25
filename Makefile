@@ -1341,6 +1341,24 @@ module-rules: esp $(SYSTEM_DISK)
 driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# Recovery (docs/architecture/driver-framework-recovery.md): failures
+# injected with driver.inject= - an NVMe request lost (the watchdog, the
+# ladder's FLR restarts, disabled at the fourth), the simulated radio's
+# firmware reporter (its own recovery, then the ladder), a USB stick's
+# transfers timing out (a reset on its port), a fault in the recovery
+# test module's start (unwound at its recovery point, started again).
+.PHONY: recovery-qemu-test
+recovery-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The same with supervisor protection keys on (pks=on; QEMU's TCG, which
+# has PKS, KVM giving guests none): the kernel's data tagged, modules'
+# calls into the kernel through their thunks, the test module's write
+# into the kernel's data faulting on its key.
+.PHONY: recovery-pks-qemu-test
+recovery-pks-qemu-test: esp $(SYSTEM_DISK)
+	PROTECTION_KEYS=1 scripts/test-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # HD Audio codecs as sub-nodes of their controller (docs/architecture/
 # device-nodes.md): three QEMU codecs, each a node with the generic codec
 # driver and its jacks as properties; the controller and one codec
@@ -2449,6 +2467,20 @@ $(RUNTIME_POWER_TEST): tools/RuntimePowerTest/RuntimePowerTest.pas kernel/io/Io.
 .PHONY: runtime-power-host-test
 runtime-power-host-test: $(RUNTIME_POWER_TEST)
 	$(RUNTIME_POWER_TEST)
+
+# Recovery's policies (docs/architecture/driver-framework-recovery.md):
+# the ladder's budget, health reporters' counters as devlink's, and
+# driver.inject='s reading.
+RECOVERY_TEST := build/tools/RecoveryTest
+
+$(RECOVERY_TEST): tools/RecoveryTest/RecoveryTest.pas kernel/io/Io.RecoveryPolicy.pas kernel/io/Io.HealthPolicy.pas \
+		kernel/io/Io.FaultInjectionRules.pas
+	@mkdir -p build/tools/recovery-test-units
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -FEbuild/tools -FUbuild/tools/recovery-test-units $<
+
+.PHONY: recovery-host-test
+recovery-host-test: $(RECOVERY_TEST)
+	$(RECOVERY_TEST)
 
 # The legacy Memory Stick driver (ms_block) over a simulated stick: boot
 # page and register encodings, the scan's map, reads with ECC states,

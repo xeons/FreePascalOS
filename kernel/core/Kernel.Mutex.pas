@@ -108,6 +108,8 @@ begin
       KernelPanicWithCode(PanicSchedulerFailure, 'a mutex waiter woke without the mutex',
         QWord(@Mutex), QWord(Mutex.Inheritance.Owner), QWord(Thread), 0);
   end;
+  if Thread <> nil then
+    Inc(Thread^.HeldKernelMutexes);
 
   ReleaseDispatcherLock(PreviousLevel);
 end;
@@ -133,6 +135,8 @@ begin
     Inc(Mutex.RecursionCount)
   else
     Result := False;
+  if Result and (Thread <> nil) then
+    Inc(Thread^.HeldKernelMutexes);
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
@@ -151,6 +155,8 @@ begin
       QWord(@Mutex), QWord(Mutex.Inheritance.Owner), QWord(CurrentThread), 0);
   end;
 
+  if CurrentThread <> nil then
+    Dec(CurrentThread^.HeldKernelMutexes);
   Dec(Mutex.RecursionCount);
   if Mutex.RecursionCount = 0 then
   begin

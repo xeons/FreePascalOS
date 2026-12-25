@@ -284,6 +284,10 @@ begin
     Exit(I2cBadRequest);
   if not Assigned(Bus^.Transfer) then
     Exit(I2cUnsupported);
+  { A fenced driver's stale call (Io.DeviceStopping's fence): the
+    device is not reached. }
+  if NodeCallerIsFenced then
+    Exit(I2cFailed);
   HoldController(Bus);
   AcquireMutex(Bus^.Turn);
   Result := Bus^.Transfer(Bus, Address, WriteData, WriteLength, ReadData, ReadLength);

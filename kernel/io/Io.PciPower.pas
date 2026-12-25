@@ -115,6 +115,14 @@ function PciFunctionRunWake(Node: PDeviceNode): Boolean;
 function PciFunctionSuspendState(Node: PDeviceNode): Byte;
 { The name of a state. }
 function PciStateName(State: Byte): PChar;
+{ pci_dev_wait: True once Pci's command register reads as something
+  other than all ones, within Timeout milliseconds (the delay doubling
+  from 1 ms). For a reset (Io.PciReset). Passive level. }
+function WaitForPciFunctionReady(Pci: PPciDevice; Timeout: LongWord): Boolean;
+{ pci_bridge_wait_for_secondary_bus for the bridge node Bridge after a
+  reset of its secondary bus; False when the link did not come back or
+  the first function below never answered. Passive level. }
+function WaitForPciSecondaryBus(Bridge: PDeviceNode): Boolean;
 
 implementation
 
@@ -1217,6 +1225,16 @@ begin
     SleepMilliseconds(Delay);
   end;
   Result := WaitUntilReady(First, ResetReadyPollMilliseconds - Delay);
+end;
+
+function WaitForPciFunctionReady(Pci: PPciDevice; Timeout: LongWord): Boolean;
+begin
+  Result := WaitUntilReady(Pci, Timeout);
+end;
+
+function WaitForPciSecondaryBus(Bridge: PDeviceNode): Boolean;
+begin
+  Result := WaitForSecondaryBus(Bridge);
 end;
 
 { The bridge's part after D3cold (pci_pm_bridge_power_up_actions): the

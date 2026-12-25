@@ -60,6 +60,9 @@ type
 function KernelExportTableIsValid: Boolean;
 function KernelInterfaceVersion: QWord;
 function KernelExportCount: QWord;
+{ The address of the export at Index (0 to KernelExportCount - 1, in
+  the table's order). }
+function KernelExportAddressAt(Index: QWord): QWord;
 { The address of an exported symbol; False if the kernel exports none
   of that name. }
 function FindKernelExport(Name: PChar; out Address: QWord): Boolean;
@@ -109,6 +112,13 @@ function Entries: PKernelExportEntry;
 begin
   { The entries start at the next 8-byte boundary after the header. }
   Result := PKernelExportEntry((PtrUInt(@KernelExportTable) + SizeOf(TKernelExportHeader) + 7) and not PtrUInt(7));
+end;
+
+function KernelExportAddressAt(Index: QWord): QWord;
+begin
+  if not KernelExportTableIsValid or (Index >= KernelExportTable.Count) then
+    Exit(0);
+  Result := Entries[Index].Address;
 end;
 
 {$push}{$Q-}{$R-}
