@@ -122,7 +122,7 @@ begin
     EfiConventionalMemory,
     EfiAcpiReclaimMemory, EfiAcpiMemoryNvs,
     LoaderMemoryTypeKernelImage, LoaderMemoryTypeBootData, LoaderMemoryTypePageTables,
-    LoaderMemoryTypeRamDisk:
+    LoaderMemoryTypeRamDisk, LoaderMemoryTypeBootModules:
       Result := True;
   else
     Result := False;
@@ -204,6 +204,8 @@ begin
       Result := MemoryRegionBootPageTables;
     LoaderMemoryTypeRamDisk:
       Result := MemoryRegionRamDisk;
+    LoaderMemoryTypeBootModules:
+      Result := MemoryRegionBootModules;
   else
     Result := MemoryRegionReserved;
   end;

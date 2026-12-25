@@ -358,6 +358,8 @@ procedure RegisterDwc3Driver;
 { Starts the ACPI namespace's ones (PNP0D10/PNP0D15); returns how many
   devices they found. }
 function StartPlatformXhciControllers: Integer;
+{ The same, for the start stage after the I/O system's drivers. }
+procedure StartXhciPlatformControllers;
 
 { A control transfer on endpoint 0: the setup packet's fields, and Length
   bytes of data from or to Buffer (direction from RequestType). }
@@ -5365,6 +5367,11 @@ begin
   { The ACPI namespace's controllers (PNP0D10, PNP0D15). }
   RegisterAcpiPlatformDriver(PlatformControllerDriver, 'xhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
   SetAcpiPlatformDriverStop(PlatformControllerDriver, @StopPlatformXhci, @RemovePlatformXhci, nil, nil);
+end;
+
+procedure StartXhciPlatformControllers;
+begin
+  StartPlatformXhciControllers;
 end;
 
 function StartPlatformXhciControllers: Integer;

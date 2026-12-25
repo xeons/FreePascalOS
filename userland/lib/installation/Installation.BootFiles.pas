@@ -35,6 +35,11 @@
     \FreePascalOS\kernel.elf       the kernel (and the rest of the
                                    folder, but the live medium's
                                    options.txt, menu.txt and reports)
+    \FreePascalOS\boot\            the boot set: the boot-set file and
+                                   the storage, USB and PS/2 modules
+                                   the loader reads with the kernel
+                                   (docs/architecture/boot-set.md),
+                                   copied with the folder
     \FreePascalOS\options.txt      rootpartition=GUID (the new system
                                    volume, so a second system's disk
                                    plugged in is never taken for it),

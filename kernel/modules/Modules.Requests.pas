@@ -24,8 +24,11 @@
   The boot pass (RunModuleBootPass), once the system volume is chosen
   and before the first program starts (Processes.Init), as udev's
   coldplug before the login: /lib/modules/VERSION/modules.index is
-  read, every module of class boot loaded, then every node is looked
-  up in the index and the modules whose rules match it loaded; the
+  read, every module of class system loaded, then every node is looked
+  up in the index and the modules whose rules match it loaded (those
+  of class boot too: one the boot set did not bring, Modules.BootSet,
+  as udev loads what an initramfs lacked); a module's library modules
+  ("depends") are loaded before it; the
   nodes left without a driver that a new driver matches are offered
   again and bound.
 
@@ -36,8 +39,8 @@
   for every device (Linux's modprobe would be, and fail the same way).
 
     driver.builtin-only   no module is loaded at all
-    safemode              none by demand (the boot set: the built-in
-                          drivers)
+    safemode              none by demand (the built-in drivers and the
+                          boot set the loader brought)
     driver.disable=NAMES  these modules are never loaded (as their
                           drivers never bind)
 
@@ -269,18 +272,37 @@ begin
 end;
 
 { Loads index module Position (the index lock held). }
-function LoadIndexModule(Position: LongInt): Boolean;
+const
+  { Library modules depending on library modules, at most this deep. }
+  MaximumDependencyDepth = 4;
+
+function LoadIndexModuleAtDepth(Position: LongInt; Depth: LongInt): Boolean;
 var
   Entry: PModuleListEntry;
   Contents: PByte;
   Size: QWord;
   Status: TModuleLoadStatus;
   FileName: array[0..ModuleNameLength + 8] of Char;
+  Dependency: LongInt;
+  DependencyPosition: LongInt;
 begin
   Entry := @Index.Modules[Position];
   Result := States[Position] = ModuleStateLoaded;
   if States[Position] <> ModuleStateAvailable then
     Exit;
+  { The library modules it links against first, as modprobe loads a
+    module's dependencies (modules.dep) before it. }
+  for Dependency := 0 to Entry^.DependencyCount - 1 do
+  begin
+    DependencyPosition := FindListModule(Index, Entry^.Depends[Dependency]);
+    if (DependencyPosition < 0) or (Depth >= MaximumDependencyDepth) or
+       not LoadIndexModuleAtDepth(DependencyPosition, Depth + 1) then
+    begin
+      Say('a library module it depends on is not there: ', Entry^.Depends[Dependency]);
+      States[Position] := ModuleStateFailed;
+      Exit;
+    end;
+  end;
   if Entry^.FileName <> nil then
     CopyText(@FileName[0], Entry^.FileName, SizeOf(FileName))
   else
@@ -302,6 +324,11 @@ begin
     States[Position] := ModuleStateLoaded
   else
     States[Position] := ModuleStateFailed;
+end;
+
+function LoadIndexModule(Position: LongInt): Boolean;
+begin
+  Result := LoadIndexModuleAtDepth(Position, 0);
 end;
 
 { A module driver.disable= names is never loaded, but a node it would
@@ -369,7 +396,7 @@ begin
   begin
     Position := Index.Rules[Rule].Module;
     if ((States[Position] <> ModuleStateAvailable) and (States[Position] <> ModuleStateDisabled)) or
-       (Index.Modules[Position].LoadClass <> ModuleLoadDemand) then
+       not (Index.Modules[Position].LoadClass in [ModuleLoadDemand, ModuleLoadBoot]) then
       Continue;
     ZeroMemory(@Driver, SizeOf(Driver));
     Table[0] := Index.Rules[Rule].Match;
@@ -614,7 +641,11 @@ begin
   end;
   Loaded := False;
   for Position := 0 to Index.ModuleCount - 1 do
-    if (Index.Modules[Position].LoadClass = ModuleLoadBoot) and LoadIndexModule(Position) then
+    { Class system, and a boot module no rule names that the boot set
+      did not bring (i8042: no node of its own names it). }
+    if ((Index.Modules[Position].LoadClass = ModuleLoadSystem) or
+        ((Index.Modules[Position].LoadClass = ModuleLoadBoot) and (Index.Modules[Position].RuleCount = 0))) and
+       LoadIndexModule(Position) then
       Loaded := True;
   DemandLoading := not KernelOptionIsSet(SafeModeOption);
   if not DemandLoading then

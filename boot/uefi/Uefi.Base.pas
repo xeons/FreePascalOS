@@ -121,6 +121,9 @@ const
   LoaderMemoryTypePageTables = LongWord($80000003);
   { The RAM disk image the loader read (a netbooted system volume). }
   LoaderMemoryTypeRamDisk = LongWord($80000004);
+  { The boot set's module files (Loader.BootSet), kept for the kernel
+    until it has linked them. }
+  LoaderMemoryTypeBootModules = LongWord($80000005);
 
 function EfiIsError(Status: TEfiStatus): Boolean;
 function EfiGuidsAreEqual(const First, Second: TEfiGuid): Boolean;

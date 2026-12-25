@@ -174,6 +174,11 @@ def check_file_systems(label, image, esp_partition, system_partition):
     all_checks.append((label + ': the ESP has \\EFI\\BOOT and \\EFI\\FreePascalOS loaders',
                        '::/EFI/BOOT/BOOTX64.EFI' in listing and '::/EFI/FreePascalOS/BOOTX64.EFI' in listing and
                        '::/FreePascalOS/kernel.elf' in listing))
+    boot_set = run(['mtype', '-i', esp_path, '::/FreePascalOS/boot/boot-set']).stdout
+    boot_modules = re.findall(r'^module (\S+)', boot_set, re.M)
+    all_checks.append((label + ': the ESP has the boot set (\\FreePascalOS\\boot: the boot-set file and its '
+                       'modules)', '::/FreePascalOS/boot/boot-set' in listing and
+                       all('::/FreePascalOS/boot/%s.fmod' % name in listing for name in boot_modules)))
     options = run(['mtype', '-i', esp_path, '::/FreePascalOS/options.txt']).stdout
     all_checks.append((label + ': options.txt names the system partition',
                        ('rootpartition=' + system_partition['uuid']).upper() in options.upper()))

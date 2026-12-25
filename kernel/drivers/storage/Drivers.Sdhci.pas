@@ -90,6 +90,8 @@ procedure RegisterDeviceTreeSdhciDriver;
 { Starts the ACPI namespace's ones (the Pi 3/4's under UEFI) and the
   cards in them; returns how many cards became disks. }
 function StartPlatformSdhciControllers: Integer;
+{ The same, for the start stage after the I/O system's drivers. }
+procedure StartSdhciPlatformControllers;
 
 implementation
 
@@ -772,6 +774,11 @@ begin
   { The Pi 4's ACPI SD hosts (BRCME88C, BCM2847). }
   RegisterAcpiPlatformDriver(PlatformSlotDriver, 'sdhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
   SetAcpiPlatformDriverStop(PlatformSlotDriver, @StopPlatformSlot, @RemovePlatformSlot, nil, nil);
+end;
+
+procedure StartSdhciPlatformControllers;
+begin
+  StartPlatformSdhciControllers;
 end;
 
 function StartPlatformSdhciControllers: Integer;

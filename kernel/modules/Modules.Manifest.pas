@@ -28,6 +28,7 @@
     module usb-video
     file usb-video.fmod
     class demand
+    library
     depends usb-video-core
     firmware intel/ibt-0040-0041.sfi
     rule usb usb:ic0Eisc01
@@ -35,8 +36,13 @@
     rule usb usb:v046Dp0825 device
 
   "class" is the load class: demand (loaded when a device matches a
-  rule), boot (loaded with the boot pass, whatever is there: a driver
-  with no device node, or a library) or disabled (only by name). A
+  rule), boot (the boot set: the UEFI loader reads it from the ESP and
+  the kernel links it before the system volume is there, Modules.
+  BootSet; one the boot set did not bring is loaded at the boot pass
+  as a demand module), system (loaded with the boot pass, whatever is
+  there: a driver with no device node) or disabled (only by name).
+  "library" marks a library module, whose symbols the modules that
+  name it in "depends" are linked against (Modules.Loader). A
   rule is a bus, a rule's text as FormatMatchRule writes it
   (Io.MatchRuleText) and, for USB, "device" when the driver binds
   whole devices rather than interfaces. "#" starts a comment line.
@@ -60,13 +66,15 @@ const
   ModuleMaximumFirmware = 8;
 
 type
-  TModuleLoadClass = (ModuleLoadDemand, ModuleLoadBoot, ModuleLoadDisabled);
+  TModuleLoadClass = (ModuleLoadDemand, ModuleLoadBoot, ModuleLoadSystem, ModuleLoadDisabled);
 
   PModuleListEntry = ^TModuleListEntry;
   TModuleListEntry = record
     Name: PChar;
     FileName: PChar;
     LoadClass: TModuleLoadClass;
+    { A library module: it offers its symbols to its dependents. }
+    IsLibrary: Boolean;
     Depends: array[0..ModuleMaximumDependencies - 1] of PChar;
     DependencyCount: LongInt;
     Firmware: array[0..ModuleMaximumFirmware - 1] of PChar;
@@ -226,6 +234,8 @@ begin
     LoadClass := ModuleLoadDemand
   else if NamesEqual(Text, 'boot') then
     LoadClass := ModuleLoadBoot
+  else if NamesEqual(Text, 'system') then
+    LoadClass := ModuleLoadSystem
   else if NamesEqual(Text, 'disabled') then
     LoadClass := ModuleLoadDisabled
   else
@@ -237,6 +247,7 @@ begin
   case LoadClass of
     ModuleLoadDemand: Result := 'demand';
     ModuleLoadBoot: Result := 'boot';
+    ModuleLoadSystem: Result := 'system';
   else
     Result := 'disabled';
   end;
@@ -267,6 +278,15 @@ begin
     Exit;
   if Line.TooMany then
     Exit(ModuleListTooManyWords);
+  if NamesEqual(Key, 'library') then
+  begin
+    if Line.Count <> 1 then
+      Exit(ModuleListTooManyWords);
+    if List.ModuleCount = 0 then
+      Exit(ModuleListLineOutsideModule);
+    List.Modules[List.ModuleCount - 1].IsLibrary := True;
+    Exit;
+  end;
   if Line.Count < 2 then
     Exit(ModuleListMissingWord);
   if NamesEqual(Key, 'interface') then
@@ -389,7 +409,7 @@ begin
     ModuleListTooManyModules: Result := 'more modules than counted';
     ModuleListTooManyRules: Result := 'more rules than counted';
     ModuleListTooManyDependencies: Result := 'too many dependencies or firmware files';
-    ModuleListBadClass: Result := 'a load class that is not demand, boot or disabled';
+    ModuleListBadClass: Result := 'a load class that is not demand, boot, system or disabled';
     ModuleListBadBus: Result := 'a rule for an unknown bus';
     ModuleListBadRule: Result := 'a rule that is no match rule';
   else

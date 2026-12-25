@@ -83,7 +83,9 @@ uses
   Drivers.IprocRng200,
 {$endif}
   Io.AcpiCoreDrivers,
+{$ifdef BUILTIN_I8042}
   Drivers.Ps2Nodes,
+{$endif}
   Drivers.Bcm2835Watchdog,
   Drivers.DeviceTreePlatform,
   Drivers.VideoCoreMailbox,
@@ -162,7 +164,9 @@ uses
   Drivers.Genet,
   Drivers.PciBridge,
   Drivers.I6300EsbWatchdog,
+{$ifdef BUILTIN_RUNTIME_POWER_TEST}
   Drivers.RuntimePowerTest,
+{$endif}
   Drivers.Rp1,
 {$ifdef CPUX86_64}
   Iommu.EduSelfTest,
@@ -170,9 +174,15 @@ uses
 {$ifdef BUILTIN_INTEL_GPU}
   Drivers.IntelGpu,
 {$endif}
+{$ifdef BUILTIN_AHCI}
   Drivers.Ahci,
+{$endif}
+{$ifdef BUILTIN_VIRTIO_BLK}
   Drivers.VirtioBlock,
+{$endif}
+{$ifdef BUILTIN_NVME}
   Drivers.Nvme,
+{$endif}
 {$ifdef BUILTIN_VIRTIO_NET}
   Drivers.VirtioNet,
 {$endif}
@@ -222,11 +232,15 @@ uses
 {$ifdef BUILTIN_I801}
   Drivers.I801Smbus,
 {$endif}
+{$ifdef BUILTIN_USB_CORE}
   Drivers.Xhci,
+{$endif}
 {$ifdef BUILTIN_USB4}
   Drivers.Usb4HostInterface,
 {$endif}
+{$ifdef BUILTIN_SDHCI}
   Drivers.Sdhci,
+{$endif}
 {$ifdef BUILTIN_BOCHS}
   Drivers.BochsDisplay,
 {$endif}
@@ -237,21 +251,29 @@ uses
   AmdGpu.Probe,
 {$endif}
   Drivers.VirtualGamepads,
+{$ifdef BUILTIN_I8042}
   Drivers.Ps2Keyboard,
   Drivers.Ps2Mouse,
+{$endif}
   Drivers.CoreTemp,
   Drivers.RaspberryPiBoard,
   Drivers.SerialPorts,
+{$ifdef BUILTIN_USB_CORE}
   Drivers.UsbBus,
   Drivers.UsbHubs,
+{$endif}
+{$ifdef BUILTIN_USB_STORAGE}
   Drivers.UsbStorage,
+{$endif}
 {$ifdef BUILTIN_USB_GAMEPADS}
   Drivers.UsbGamepads,
 {$endif}
 {$ifdef BUILTIN_QMK_BACKLIGHT}
   Drivers.QmkKeyboardBacklight,
 {$endif}
+{$ifdef BUILTIN_USB_HID}
   Drivers.UsbHid,
+{$endif}
 {$ifdef BUILTIN_USB_AUDIO}
   Drivers.UsbAudio,
 {$endif}
@@ -264,7 +286,9 @@ uses
 {$ifdef BUILTIN_RTSX_USB}
   Drivers.RtsxUsb,
 {$endif}
+{$ifdef BUILTIN_USB_ISO_TEST}
   Drivers.UsbIsoTestBinding,
+{$endif}
   Drivers.SimulatedRadio,
 {$ifdef BUILTIN_USB4}
   Usb4.ConnectionManager,
@@ -279,7 +303,9 @@ uses
 {$ifdef BUILTIN_USB4}
   Usb4.Domains,
 {$endif}
+{$ifdef BUILTIN_USB_CORE}
   Drivers.UsbReport,
+{$endif}
 {$ifdef BUILTIN_USB4}
   Usb4.Report,
 {$endif}
@@ -290,17 +316,14 @@ uses
   AmdGpu.Report,
 {$endif}
   Bluetooth.HidHost,
+{$ifdef BUILTIN_USB_CORE}
   Relay.UsbDevices,
+{$endif}
   Relay.VirtualUsb,
   Relay.VirtualCamera,
   Io.DriverStartup;
 
 { Start routines whose results the start-up never looked at. }
-
-procedure StartPs2Mouse;
-begin
-  InitializePs2Mouse;
-end;
 
 procedure StartBcm2835Watchdog;
 begin
@@ -322,22 +345,15 @@ begin
   InitializeSimulatedRadio;
 end;
 
-procedure StartXhciPlatformControllers;
-begin
-  StartPlatformXhciControllers;
-end;
-
-procedure StartSdhciPlatformControllers;
-begin
-  StartPlatformSdhciControllers;
-end;
 
 procedure RegisterBuiltinDriverStartups;
 begin
   { Input devices, after the serial console's input. }
   RegisterDriverStartup(DriverStageInput, @InitializeVirtualGamepads);
+{$ifdef BUILTIN_I8042}
   RegisterDriverStartup(DriverStageInput, @StartPs2Keyboard);
   RegisterDriverStartup(DriverStageInput, @StartPs2Mouse);
+{$endif}
   { With the buses: RP1 reported when missing, the processor's own
     sensor where no driver binds one (Intel's). }
   RegisterDriverStartup(DriverStageBuses, @ReportMissingRp1);
@@ -354,9 +370,13 @@ begin
   RegisterDriverStartup(DriverStageSerialPorts, @StartSerialPorts);
   { The USB drivers, with the device manager, which matches the nodes
     of the devices xHCI finds against them by their rules' ranks. }
+{$ifdef BUILTIN_USB_CORE}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbDeviceDriver);
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbHubDriver);
+{$endif}
+{$ifdef BUILTIN_USB_STORAGE}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbStorageDriver);
+{$endif}
   { The game pads' and a Framework module's backlight win over the HID
     driver by their rules (the HID driver's is the generic fallback),
     in whatever order they register. }
@@ -366,7 +386,9 @@ begin
 {$ifdef BUILTIN_QMK_BACKLIGHT}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterQmkBacklightDriver);
 {$endif}
+{$ifdef BUILTIN_USB_HID}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbHidDriver);
+{$endif}
 {$ifdef BUILTIN_USB_AUDIO}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbAudioDriver);
 {$endif}
@@ -382,7 +404,9 @@ begin
 {$endif}
   { A test driver's built-in half (driver.test=usb): QEMU's USB audio
     device bound at boot as a dual-mode driver's device. }
+{$ifdef BUILTIN_USB_ISO_TEST}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbIsoTestDriver);
+{$endif}
   { Devices with no node (the old way), after the I/O system's drivers:
     GENET adapters; with the simradio option the simulated radio (after
     the cards: wlan0 stays the first card's); platform xHCI controllers;
@@ -391,13 +415,19 @@ begin
     disks. }
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartGenetAdapters);
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartSimulatedRadio);
+{$ifdef BUILTIN_USB_CORE}
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartXhciPlatformControllers);
+{$endif}
 {$ifdef BUILTIN_USB4}
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartUsb4);
 {$endif}
+{$ifdef BUILTIN_SDHCI}
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartSdhciPlatformControllers);
+{$endif}
   { A thread per xHCI controller (each ends with its driver's stop). }
+{$ifdef BUILTIN_USB_CORE}
   RegisterDriverStartup(DriverStageThreads, @StartUsbPortWatchers);
+{$endif}
   { The virtual USB devices of the user-mode USB drivers' tests
     (driver.test=usb-virtual). }
   RegisterDriverStartup(DriverStageTestDevices, @StartVirtualUsbDevicesIfAsked);
@@ -423,7 +453,9 @@ begin
   RegisterUsb4PlatformControls;
 {$endif}
   { The drivers' readers for the hardware report (Io.HardwareReports). }
+{$ifdef BUILTIN_USB_CORE}
   RegisterUsbReports;
+{$endif}
 {$ifdef BUILTIN_USB4}
   RegisterUsb4Reports;
 {$endif}
@@ -436,7 +468,9 @@ begin
   { The Bluetooth stack's HID profile (Bluetooth.ProfileDrivers). }
   RegisterBluetoothHidProfile;
   { The USB bus's side of the user-mode driver relay (Relay.Buses). }
+{$ifdef BUILTIN_USB_CORE}
   RegisterRelayUsbBackend;
+{$endif}
   { With the platform's devices (a device tree's). The mailbox's
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;
@@ -452,10 +486,14 @@ begin
   { ACPI devices, bound as their nodes are made (Io.AcpiBus), after the
     namespace is loaded. }
   RegisterAcpiCoreDrivers;
+{$ifdef BUILTIN_I8042}
   RegisterPs2NodeHooks;
+{$endif}
   RegisterSerialPortDrivers;
   RegisterI6300EsbWatchdogDriver;
+{$ifdef BUILTIN_RUNTIME_POWER_TEST}
   RegisterRuntimePowerTestDriver;
+{$endif}
 {$ifdef BUILTIN_K10TEMP}
   RegisterK10TempDriver;
 {$endif}
@@ -521,13 +559,23 @@ begin
   RegisterAcerWmiDriver;
 {$endif}
 {$ifdef CPUAARCH64}
-  RegisterVirtioBlockDriver;
-  RegisterAhciDriver;
-{$else}
-  RegisterAhciDriver;
+{$ifdef BUILTIN_VIRTIO_BLK}
   RegisterVirtioBlockDriver;
 {$endif}
+{$ifdef BUILTIN_AHCI}
+  RegisterAhciDriver;
+{$endif}
+{$else}
+{$ifdef BUILTIN_AHCI}
+  RegisterAhciDriver;
+{$endif}
+{$ifdef BUILTIN_VIRTIO_BLK}
+  RegisterVirtioBlockDriver;
+{$endif}
+{$endif}
+{$ifdef BUILTIN_NVME}
   RegisterNvmeDriver;
+{$endif}
 {$ifdef BUILTIN_VIRTIO_NET}
   RegisterVirtioNetDriver;
 {$endif}
@@ -586,13 +634,17 @@ begin
 {$ifdef BUILTIN_I801}
   RegisterI801SmbusDriver;
 {$endif}
+{$ifdef BUILTIN_USB_CORE}
   RegisterXhciDriver;
+{$endif}
 {$ifdef BUILTIN_USB4}
   RegisterUsb4HostInterfaceDriver;
 {$endif}
   { After the other disks, so their names stay as they were (the ACPI
     SD hosts' driver with the PCI one). }
+{$ifdef BUILTIN_SDHCI}
   RegisterSdhciDriver;
+{$endif}
   { Devices on I2C controllers (nodes the controllers make as they
     start); the Pi 4's ACPI GENET after the PCI network cards. }
 {$ifdef BUILTIN_I2C_HID}
@@ -609,8 +661,12 @@ begin
 {$ifdef BUILTIN_CADENCE_GEM}
   RegisterCadenceGemDriver;
 {$endif}
+{$ifdef BUILTIN_USB_CORE}
   RegisterDwc3Driver;
+{$endif}
+{$ifdef BUILTIN_SDHCI}
   RegisterDeviceTreeSdhciDriver;
+{$endif}
   { With the displays (Drivers.Displays). }
 {$ifdef BUILTIN_BOCHS}
   RegisterBochsDisplayDriver;

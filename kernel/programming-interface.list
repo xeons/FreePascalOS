@@ -349,6 +349,8 @@ Drivers.XhciIsochronous
 Drivers.XhciIsochronousTracking
 # Device speeds and locations the class drivers read.
 Drivers.UsbTopology
+# Whether an interface asks for remote wakeup (the HID driver's).
+Drivers.UsbPower
 
 [library usb-relay]
 # The relay's USB side the class drivers hand interfaces to when their
@@ -405,6 +407,8 @@ Drivers.UsbPointer
 # drivers share.
 Drivers.UsbKeyboard
 Drivers.UsbControlKeys
+# The keyboards' lock lights (sent through each transport's routine).
+Drivers.UsbKeyboardLights
 
 [library gamepad-core]
 # What every game controller transport shares: the protocols and their
