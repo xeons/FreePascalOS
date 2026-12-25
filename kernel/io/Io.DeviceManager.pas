@@ -234,7 +234,6 @@ uses
   Kernel.LedgerOwners,
   Io.ResourceLedger,
   Io.RuntimePower,
-  PendingDevicesAbi,
   Modules.Area,
   Kernel.RecoveryPoints;
 

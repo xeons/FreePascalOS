@@ -58,9 +58,9 @@ unit Io.HealthReporters;
 interface
 
 uses
+  Abi.SystemCalls,
   Io.DeviceNodes,
-  Io.HealthPolicy,
-  PendingDevicesAbi;
+  Io.HealthPolicy;
 
 const
   HealthReporterNameLength = 32;
@@ -131,7 +131,6 @@ function HealthReporterAt(Node: PDeviceNode; Index: LongInt): PHealthReporter;
 implementation
 
 uses
-  Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
   Kernel.SpinLock,

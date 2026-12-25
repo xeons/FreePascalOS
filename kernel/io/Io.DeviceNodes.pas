@@ -450,7 +450,6 @@ uses
   Kernel.Clock,
   Memory.KernelHeap,
   Kernel.LedgerOwners,
-  PendingDevicesAbi,
   Io.DeviceEvents;
 
 var

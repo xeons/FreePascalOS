@@ -61,10 +61,6 @@ uses
   SysUtils,
   Abi.SystemCalls;
 
-{ PENDING ABI: the recovery status codes until Abi.Devices.inc has them
-  (the commit marked ABI-DEPENDENT removes this). }
-{$include PendingDevicesAbi.inc}
-
 function StatusOfDeviceState(State: LongWord): TDeviceStatus;
 begin
   case State of

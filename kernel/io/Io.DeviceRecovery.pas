@@ -121,7 +121,6 @@ function RunDeviceResetAction(var Action: TAbiDeviceAction; Administrator: Boole
 implementation
 
 uses
-  PendingDevicesAbi,
   Runtime.Memory,
   Runtime.Text,
   Kernel.SpinLock,
@@ -507,9 +506,7 @@ var
   DryRun: Boolean;
   Flags: LongWord;
 begin
-  { TAbiDeviceAction.ResetKind (Reserved until Abi.Devices.inc has the
-    recovery additions). }
-  case Action.Reserved of
+  case Action.ResetKind of
     DeviceResetFunction: Strength := RecoveryResetFunction;
     DeviceResetBus: Strength := RecoveryResetBus;
     DeviceResetNone: Strength := RecoveryResetNone;

@@ -581,8 +581,8 @@ faulting for the module's rights; TCG's numbers say nothing of
 hardware's, which is why it stays behind `pks=on` until measured on
 the MSI (its i9-12900H reports PKS in CPUID).
 
-**Status codes, the reset by hand and health by hand.** Pending in
-`shared/PendingDevicesAbi.inc` until applied to `shared/Abi.Devices.inc`:
+**Status codes, the reset by hand and health by hand**
+(`shared/Abi.Devices.inc`, DevicesAbiVersion 7):
 DEVICE-FAILED/DRIVER-FAULT (`$0505`), DEVICE-DISABLED/RECOVERY-LIMIT
 (`$0602`), DEVICE-DISABLED/DRIVER-HUNG (`$0603`),
 DEVICE-STOPPED/RECOVERING (`$0B02`); `DeviceActionReset` (6), with

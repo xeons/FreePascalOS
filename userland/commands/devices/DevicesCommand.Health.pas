@@ -49,11 +49,6 @@ uses
   Devices.ManagerReader,
   DevicesCommand.Manager;
 
-{ PENDING ABI: ControlDevicesListHealthReporters, ControlDevicesHealthAction
-  and their records until Abi.Devices.inc has them (the commit marked
-  ABI-DEPENDENT removes this). }
-{$include PendingDevicesAbi.inc}
-
 function Text(const Chars: array of Char): string;
 begin
   Result := StrPas(PChar(@Chars[0]));

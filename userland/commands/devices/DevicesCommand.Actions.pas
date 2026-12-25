@@ -71,10 +71,6 @@ uses
   Devices.ManagerTexts,
   DevicesCommand.Manager;
 
-{ PENDING ABI: DeviceActionReset and DeviceReset* until Abi.Devices.inc
-  has them (the commit marked ABI-DEPENDENT removes this). }
-{$include PendingDevicesAbi.inc}
-
 { --kind: the design's names (driver-framework-device-manager.md):
   flr, a PCI function's reset (pci_reset_function's choice of FLR and
   the rest); port, a USB device's port reset, the same request; bus, the
@@ -263,10 +259,8 @@ begin
   Action.NodeId := NodeId;
   Action.Action := ActionOf(Command);
   Action.Count := Options.Cycles;
-  { TAbiDeviceAction.ResetKind (Reserved until Abi.Devices.inc has the
-    recovery additions). }
   if Action.Action = DeviceActionReset then
-    Action.Reserved := ResetKindOf(Options.ResetKind);
+    Action.ResetKind := ResetKindOf(Options.ResetKind);
   if Options.Driver <> '' then
     StrPLCopy(PChar(@Action.Driver[0]), Options.Driver, SizeOf(Action.Driver) - 1);
   Action.Flags := DeviceActionDryRun;

@@ -131,7 +131,6 @@ implementation
 
 uses
   Hal.PortIo,
-  PendingDevicesAbi,
   Runtime.Memory,
   Runtime.Text,
   Kernel.Mutex,

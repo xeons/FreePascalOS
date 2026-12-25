@@ -47,7 +47,6 @@ uses
   Io.DeviceStopping,
   Io.DeviceRecovery,
   Io.HealthReporters,
-  PendingDevicesAbi,
   Io.ClassDevices;
 
 const
