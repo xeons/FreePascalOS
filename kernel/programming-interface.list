@@ -129,7 +129,7 @@ Io.PciReset: PciResetMethodsOf ResetPciFunction PciResetMethodName DescribePciRe
 Io.PciPower: PciPowerStateOf PciFunctionSuspendState PciBridgeD3Possible SetUpPciPortRuntimePower PciPortMaySuspend WakePciFunctionFromD3 PciFunctionRunWake PciStateName
 
 [subject other buses]
-Hal.PortIo
+Hal.PortIo: ReadPortByte ReadPortWord ReadPortLongWord WritePortByte WritePortWord WritePortLongWord WaitForPortIo PortIoNeedsWindow UsePortIoWindow SetPortIoWindow
 Hal.SerialPort: SerialConsoleLocation SerialPortInterrupt
 Io.UsbMatching
 Io.I2cBuses

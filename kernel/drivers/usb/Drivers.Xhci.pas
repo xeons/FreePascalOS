@@ -1712,6 +1712,9 @@ function UsbControlTransfer(Device: PUsbDevice; RequestType, Request: Byte; Valu
 var
   Held: PDeviceNode;
 begin
+  { A fenced driver's stale call (recovery's fence): not sent. }
+  if NodeCallerIsFenced then
+    Exit(False);
   Held := HoldForTransfer(Device);
   Result := RunControlTransfer(Device, RequestType, Request, Value, Index, Buffer, Length);
   ReleaseAfterTransfer(Held);
@@ -1868,6 +1871,11 @@ function UsbBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Poin
 var
   Held: PDeviceNode;
 begin
+  if NodeCallerIsFenced then
+  begin
+    Transferred := 0;
+    Exit(UsbTransferFailed);
+  end;
   Held := HoldForTransfer(Device);
   Result := RunBulkTransfer(Device, EndpointAddress, Buffer, Length, Transferred, TimeoutMilliseconds);
   ReleaseAfterTransfer(Held);

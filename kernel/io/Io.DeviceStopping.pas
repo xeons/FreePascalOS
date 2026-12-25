@@ -130,6 +130,7 @@ function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar):
 implementation
 
 uses
+  Hal.PortIo,
   Runtime.Memory,
   Runtime.Text,
   Kernel.Mutex,
@@ -259,11 +260,80 @@ begin
     RememberFenced(Node^.Id);
 end;
 
+{ Another node that is started (or starting) claims ports First ..
+  First + Length - 1 too (i8042's keyboard and mouse share 60h and 64h). }
+function PortsSharedWithStarted(Node: PDeviceNode; First, Length: QWord): Boolean;
+var
+  Index: LongInt;
+  Other: PDeviceNode;
+  Resource: LongInt;
+begin
+  Result := False;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Other := DeviceNodeAt(Index);
+    if (Other = nil) or (Other = Node) or not (Other^.State in [DeviceStateStarted, DeviceStateStarting]) then
+      Continue;
+    for Resource := 0 to Other^.ResourceCount - 1 do
+      if (Other^.Resources[Resource].Kind = DeviceResourcePorts) and
+         (Other^.Resources[Resource].Start < First + Length) and
+         (First < Other^.Resources[Resource].Start + Other^.Resources[Resource].Length) then
+        Exit(True);
+  end;
+end;
+
+{ How many port ranges it fenced (or let through again). }
+function FenceNodePorts(Node: PDeviceNode; Fenced: Boolean): LongInt;
+var
+  Resource: LongInt;
+begin
+  Result := 0;
+  for Resource := 0 to Node^.ResourceCount - 1 do
+    if (Node^.Resources[Resource].Kind = DeviceResourcePorts) and (Node^.Resources[Resource].Start < $10000) and
+       (not Fenced or not PortsSharedWithStarted(Node, Node^.Resources[Resource].Start,
+         Node^.Resources[Resource].Length)) then
+    begin
+      FencePortRange(Word(Node^.Resources[Resource].Start), LongWord(Node^.Resources[Resource].Length), Fenced);
+      Inc(Result);
+    end;
+end;
+
+{ Recovery's fence for a driver that may still run for Node (its call
+  faulted, or never returned; docs/architecture/driver-framework-
+  recovery.md, "Fencing"): its register mappings switched to the fence
+  page, its ports (those no started node shares) read all ones, and bus
+  client calls made as its node fail. }
+procedure FenceStaleDriver(Node: PDeviceNode);
+var
+  Ranges: LongInt;
+begin
+  Node^.Fenced := True;
+  FenceLedgerDeviceMemory(LongWord(Node^.Id));
+  Ranges := FenceNodePorts(Node, True);
+  DebugBeginMessage;
+  DebugWriteTag('recovery');
+  DebugWrite(@Node^.Location[0]);
+  DebugWrite(': fenced: its bus calls fail');
+  if Ranges > 0 then
+  begin
+    DebugWrite(', ');
+    DebugWriteDecimal(Ranges);
+    DebugWrite(' port ranges read all ones');
+  end;
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
 { The device manager's hook before a driver's start. }
 procedure UnfenceBeforeStart(Node: PDeviceNode);
 var
   Index: Integer;
 begin
+  if Node^.Fenced then
+  begin
+    FenceNodePorts(Node, False);
+    Node^.Fenced := False;
+  end;
   for Index := 0 to High(FencedNodes) do
     if FencedNodes[Index] = Node^.Id then
     begin
@@ -1065,8 +1135,9 @@ begin
   HoldClassDevicesOfNode(Owner, ClassHoldWait, 0);
   FenceNode(Node);
   { Threads of its driver may still run: its registers become the fence
-    page's instead of being unmapped under them. }
-  FenceLedgerDeviceMemory(Owner);
+    page's instead of being unmapped under them, its ports and bus calls
+    cut off until the start. }
+  FenceStaleDriver(Node);
   UnregisterPowerHandlersOf(Owner);
   MarkLedgerOwnerRemoved(Owner);
   if CheckRemovedOwner(Owner, 'its driver''s failure') > 0 then
@@ -1119,8 +1190,9 @@ begin
     HoldClassDevicesOfNode(LongWord(Node^.Id), ClassHoldFail, 0);
     SettleClassDevicesOfNode(LongWord(Node^.Id));
     MarkDeviceNodeFailed(Node, Reason);
-    { Its registers are the fence page's from now on. }
-    FenceLedgerDeviceMemory(LongWord(Node^.Id));
+    { Its registers are the fence page's from now on, its ports and bus
+      calls cut off. }
+    FenceStaleDriver(Node);
   end;
   FenceNode(Node);
   HoldDeviceNode(Node, DeviceStatusStartFailedDriver, Reason);

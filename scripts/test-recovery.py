@@ -295,6 +295,8 @@ if shell:
     text, ok = run('devices restart pci/0000:00:11.0 --yes', 90)
     check('fault-in=stop: e1000\'s stop faulted and was unwound',
           wait_for_pattern(r"recovered from a fault in its driver's stop", 30))
+    check('fenced: e1000\'s ports read all ones and its bus calls fail while its driver may run',
+          wait_for_pattern(r'0000:00:11\.0: fenced: its bus calls fail, 1 port ranges read all ones', 30))
     check('fault-in=stop: the ladder started e1000 again',
           wait_for_pattern(r'\[recovery\][^\n]*\(e1000\): recovered', 60))
     text, ok = run('devices unbind pci/0000:00:10.0 --yes', 90)
