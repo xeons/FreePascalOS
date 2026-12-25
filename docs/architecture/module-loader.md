@@ -79,8 +79,10 @@ writes.
 
 ### The modules
 
-On amd64 there are 36 modules (and the loader's five test modules),
-loaded from `/lib/modules`; on arm64 every one is built in.
+On amd64 there are 50 modules (and the loader's five test modules),
+loaded from `/lib/modules`; on arm64 every one of its 50 is built in
+(three are amd64's only: `intel-gpu`, `framework-platform`, `amd-pmc`;
+three arm64's only: `iproc-rng200`, `hdmi-audio`, `cadence-gem`).
 
 | Subject | Modules |
 |---|---|
@@ -88,7 +90,10 @@ loaded from `/lib/modules`; on arm64 every one is built in.
 | Wi-Fi | `iwlwifi`, `rtw88`, `rtw89`, `mt76`, `ath10k` |
 | Bluetooth | `bluetooth-usb` |
 | Sound | `hd-audio` (the controller, the codec drivers and its hardware report reader), `ac97`, `usb-audio` |
-| Displays and GPUs | `bochs`, `virtio-gpu`, `amdgpu` (with its report reader) |
+| Displays and GPUs | `bochs`, `virtio-gpu`, `amdgpu` (with its report reader), `intel-gpu` |
+| Input | `usb-gamepads`, `qmk-backlight`, `acp-pdm` (AMD's digital microphones) |
+| I2C, GPIO, touchpads, sensors | `amd-gpio`, `intel-gpio`, `designware-i2c`, `intel-lpss-i2c`, `i2c-hid`, `hid-sensor-hub` |
+| Platform | `framework-platform` (the Framework laptops' EC, its cells, `framework_laptop`), `amd-pmc`, `usb4`, `virtio-rng`; arm64: `iproc-rng200`, `hdmi-audio`, `cadence-gem` |
 | Cameras, card readers | `usb-video`, `rtsx-usb` |
 | Security | `tpm-crb`, `tpm-tis`, `mei` |
 | Laptop platform | `acpi-wmi`, `asus-wmi`, `wmi-bmof`, `acer-wmi`, `acer-wireless`, `intel-vbtn`, `soc-button-array`, `ucsi-acpi` |
@@ -98,162 +103,77 @@ loaded from `/lib/modules`; on arm64 every one is built in.
 The libraries they share became library units of the KPI list:
 `realtek-gigabit` (the r8169 family's common part), `wireless-helpers`
 (byte helpers and MediaTek's block-ack, reorder and message units,
-which rtw88 uses too), `tpm-core`, `wmi-core`, `int340x`, and virtio's
-used ring joined `virtio-pci`.
+which rtw88 uses too), `tpm-core`, `wmi-core`, `int340x`,
+`designware-i2c-core` (the DesignWare controller's core, which the ACPI
+platform driver and `intel-lpss-pci` register controllers with, as
+Linux's `i2c-designware-core`), `hid-sensor-core`, `qmk-via`,
+`ethernet-phy` (GENET and the Cadence GEM), and virtio's used ring
+joined `virtio-pci`.
 
 Still built in on amd64, and why:
 
 - **the boot set** (phase 6): storage (AHCI, NVMe, virtio-blk, SDHCI),
   USB (xHCI, hub, mass storage, HID) and the PS/2 keyboard, which the
   system volume and the first input need;
-- **drivers whose order against another matters**: `usb-gamepads` and
-  `qmk-backlight` must be registered before `hid` (among equal ranks
-  the earlier registered wins), and AMD's `acp-pdm` after HD Audio (so
-  the codec's input stays `/dev/audioin`); a module registers when it
-  loads, so these wait for ranking that does not depend on
-  registration order;
-- **Intel's GPU driver**, which takes the firmware's pipes over in the
-  console step (`DriverFlagConsoleOnly`) rather than a framebuffer in a
-  BAR; a late takeover of the pipes the firmware lit is still to be
-  written. Bochs's display, whose BAR holds the firmware's framebuffer,
-  takes the console's display over when its module loads (below);
-- **I2C, GPIO and the touchpad** (`designware-i2c`, `intel-lpss-i2c`,
-  `amd-gpio`, `intel-gpio`, `i2c-hid`, `hid-sensor-hub`): demand
-  drivers in the design, but the I2C and GPIO controllers' nodes make
-  their children as they start, and the user-mode I2C and GPIO grants
-  (U4) are tested against them at boot; they move with the boot set's
-  work on supplier links;
-- **the platform's core** (the ACPI drivers of `Io.AcpiCoreDrivers`,
-  the embedded controllers, AMD's PMC, the Framework platform, USB4,
-  the watchdogs, RNGs, serial ports, the device tree's platform
-  drivers): the core in the design, or called through the platform's
-  operations tables before any volume is there;
+- **what the design puts in the core** (`driver-framework.md`, "Core:
+  always in the kernel image"): "the ACPI embedded controller's
+  operation region handler, which AML needs before most of the
+  namespace can be evaluated" (`Io.AcpiCoreDrivers` with the EC, AC,
+  battery, buttons, lid, LPS0 and the other ACPI core devices); "the
+  firmware framebuffer console and the serial debug port, so a failure
+  before any driver is loaded can still be seen" (the serial ports'
+  discovery is the same unit as the console's UART, so the ports for
+  programs stay with it); "the hardware watchdog's feeder and the
+  critical-temperature shutdown path, which must not depend on anything
+  that can be restarting" (the i6300ESB and BCM2835 watchdog drivers,
+  which the feeder drives from the watchdog stage);
+- **arm64's buses and clocks the Pi's boot needs** (built in there in
+  any case): the device tree's platform bus, RP1, the PCIe host, the
+  VideoCore mailbox, the DMA controller, RP1's fan and PWM (the board
+  clocks unit drives the fan) and GENET (started at the I/O stage by a
+  function the kernel calls);
 - **test drivers** (the runtime power test, the IOMMU self test, the
   GPIO simulator, the simulated radio, the virtual gamepads, the USB
   isochronous test binding), which the tests start at boot.
 
-## The build
+**Ranking does not depend on registration order.** A module registers
+when it loads, so the driver chosen for a node must not depend on who
+registered first. As Linux's buses decide: among rules of one rank a
+rule with conditions beats one without, a USB rule naming the vendor
+beats a class rule (an id match over a class match), and only rules
+alike in everything fall to the order. The HID driver's rule is the
+generic fallback (`hid-generic`): a node it holds is bound again when a
+module brings a driver whose rule outranks it (`Modules.Requests`, as
+`__hid_bus_driver_added` reprobes what `hid-generic` holds). Sound's
+input names are given by a rule (`Io.AudioInput`: the codec's input
+first, then digital microphones, then a headset), not by who
+registered first; an input that arrives earlier in that order moves
+the others along.
 
-`BUILTIN=` (a list of module names, or `all`) says which modules are
-built into the kernel; the default is none on amd64 and all on arm64
-(below). For each kernel build, `scripts/build-modules.py`:
+**The platform thread's providers** (`framework-platform`, `amd-pmc`)
+have no node of their own to match (Linux loads them by DMI and ACPI
+aliases): they are `boot` class modules, loaded in every boot pass,
+each finding out whether its machine is there. The platform thread
+starts a controller or idle device registered after its own start
+(`Power.PlatformProviders.SetProviderAddedHook`).
 
-1. **plan**, before the kernel compiles: writes `builtin-modules.inc`;
-   writes `interface-units.inc`, the KPI and library units the kernel
-   must carry for its modules whether or not a built-in driver uses
-   them (so every KPI symbol exists to export); and removes stale
-   objects of units that are now in a module from the kernel's object
-   directory.
-2. the kernel's units compile (a second pass after many units were
-   invalidated: units in a cycle can be left recording each other's
-   old checksums, which the kernel's link does not mind but a module
-   compiled against them would);
-3. **build**: the interface version and the export table; then each
-   module not built in:
-   - compiled against the kernel's `.ppu` files through a generated
-     root unit (`FposModuleRoots`, in a folder of its own: compiled
-     where they lie, the roots would have the kernel's units beside
-     them compiled again); the compile must produce exactly the
-     module's units;
-   - its units linked with `ld -r`, with a generated object holding
-     `.fpos.init`;
-   - stripped (`--strip-debug --strip-unneeded`), so only the symbols
-     relocations need are left;
-   - its undefined symbols checked against the export table (a module
-     using something the kernel does not export fails the build, as
-     `modpost` does);
-   - `.fpos.manifest` added and `.fpos.signature` filled;
-   - installed into `build/ARCH/modules/lib/modules/VERSION/` with
-     `modules.index`.
+**Intel's GPU** loads after the console step, as i915 does after
+`efifb`: when one of its BARs holds the firmware framebuffer it holds
+the firmware's display for its node
+(`Drivers.DisplayHolds.RemoveConflictingFirmwareDisplay`, Linux's
+`aperture_remove_conflicting_pci_devices`), then reads back the state
+the firmware left in the pipes (`intel_modeset_setup_hw_state`) and
+takes the lit pipe over as after a restart, the console moved onto it.
+If the takeover fails the firmware's framebuffer is the console's
+display again; a GPU whose BARs do not hold the firmware framebuffer
+is left to the firmware.
 
-`make system-disk` copies that folder to `/lib/modules/VERSION/` (the
-version is `shared/SystemVersion.pas`'s).
-
-### The file
-
-A `.fmod` is an ELF relocatable object of the target (`ET_REL`), with:
-
-- the units' code and data sections (FPC's per-routine sections);
-- `.fpos.init` (allocated, relocated with the rest): `"FINI"`, version
-  1, a count, then records of {kind, stage, routine address}: 1 a
-  unit's initialization (`INIT$_$UNIT`), 2 its finalization (kept for
-  unload, phase 7), 3 an entry (its stage's index);
-- `.fpos.manifest` (not allocated): the module's index entry, text;
-- `.fpos.signature` (not allocated, 80 bytes): `"FSIG"`, version 1,
-  algorithm 1 (Ed25519), two reserved bytes, the key's id (8 bytes:
-  the start of SHA-256 of the public key), the 64-byte signature.
-
-The signature covers **the whole file with the 80 signature bytes
-zeroed**. Linux appends its signature after the module; keeping it in
-a section means the file stays a valid ELF object any tool reads, and
-the loader finds it the same way as the other sections. `.fpos.exports`
-is not used: there are no library modules yet.
-
-### Manifest and index
-
-Both are lines of words (`Modules.Manifest`): `interface HEX`,
-`module NAME`, `file NAME.fmod`, `class`, `depends`, `firmware`,
-`rule BUS TEXT [device]`, `description ...`, `#` comments.
-`modules.index` is every module's entry after one `interface` line;
-a module's manifest is its own entry. Rules are read back by
-`ParseMatchRule` (`Io.MatchRuleText`), the inverse of
-`FormatMatchRule`, so the index and the drivers' tables are one
-language. `make module-loader-host-test` round-trips every rule kind.
-
-### Signing keys
-
-The build signs with `build/signing/module-signing.secret` (Ed25519,
-made on the first build, its public half beside it) or with the file
-`MODULE_SIGNING_KEY=` names. The public key and its id are part of the
-export table, so the kernel trusts the key of the build it came from,
-as Linux's `certs/signing_key.pem` built into `vmlinux` (and as Linux,
-a key the build made itself unless one is given).
-
-## The export table
-
-Every symbol `kpi-check` allows a module (whole KPI units, the
-routines and variables a partial unit lists, their RTTI and init
-tables, the library units, the runtime's helpers): 29,954 on amd64.
-`Modules.ExportTable` reads it from `KERNEL_EXPORT_TABLE` in
-`.rodata`:
-
-    "KEXP", version 1, interface version (64 bits), count,
-    public key (32 bytes), key id (8 bytes),
-    entries sorted by hash: FNV-1a 64 of the name, address
-
-**Hashes, not names.** Free Pascal's names carry the unit, the
-routine and every parameter's type: the names would be 960 KB, the
-hashes are 460 KB. The build refuses two names with one hash, and
-checks each module's undefined symbols by name against the table it
-writes, so a lookup by hash is exact for every module the build made.
-A foreign module with a name that is not exported but hashes like one
-would link to the wrong symbol: such a module is unsigned, or signed
-by another key, and is refused under `driver.require-signature`.
-
-**The interface version** is Linux's `vermagic`: the first 64 bits of
-SHA-256 over `Unit:interface CRC:indirect CRC` of every KPI and
-library unit's `.ppu` (and `system`, `objpas`). A module whose
-manifest says another version is refused. Changing a KPI unit's
-interface changes it; changing an implementation does not.
-
-## The module area
-
-`0xFFFFFFFFC0000000` to `0xFFFFFFFFFF000000`, above the kernel image
-(`0xFFFFFFFF80000000`) and within 2 GB of all of it, so FPC's `PC32`
-calls and `32S` addresses reach the kernel (the design's requirement;
-Linux's `MODULES_VADDR` on x86-64 is the same place). Blocks are
-whole pages, first fit from a list of free ranges (`Modules.Area`).
-
-A block is mapped read-write, not executable, from fresh zeroed pages
-(the kernel's general pages, so a refused module's are freed again),
-filled and relocated, then each region gets its final protection
-(`module_enable_rodata_ro`, `module_enable_x`):
-
-| Region | Contents | Protection |
-|---|---|---|
-| code | executable sections, then the arm64 veneers | read, execute |
-| read-only data | read-only allocated sections, then arm64's address table | read |
-| data | writable sections, then NOBITS (`.bss`) | read, write, not executable |
+**Controllers that make children** (an I2C bus's devices, a sensor
+hub's collections) are modules too: the boot pass loads until nothing
+more loads (at most eight rounds), so the nodes a controller makes as
+its module's driver starts have their modules loaded and are bound
+before the first program, as Linux's deferred probe and udev's
+coldplug settle.
 
 Regions start on page boundaries, so no page is both writable and
 executable (W^X), and nothing is writable after relocation but data.
@@ -261,7 +181,8 @@ executable (W^X), and nothing is writable after relocation but data.
 ## Loading
 
 `LoadModuleFromMemory` (`Modules.Loader`), one load at a time (the
-loader's mutex, `module_mutex`), in `load_module`'s order:
+loader's mutex, `module_mutex`), in `load_module`'s order but for the
+first two steps:
 
 1. the file is an ELF relocatable object of this machine, with sane
    section and symbol tables (`elf_validity_cache_copy`'s checks);
@@ -287,8 +208,30 @@ loader's mutex, `module_mutex`), in `load_module`'s order:
    a table of the module's own);
 7. `.fpos.init` checked (every routine inside the module's code);
 8. the protections;
-9. the module is listed, then its units' initialization runs, then its
-   entries.
+9. its symbol table read (`add_kallsyms`), the module listed, then its
+   units' initialization runs, then its entries.
+
+Where it differs from Linux, and why:
+
+- **The ELF checks come before the signature.** Linux checks the
+  signature first, on the bare file length, so that nothing parses a
+  file before it is verified. Here the signature is a section, so the
+  section table is read to find it: `OpenModuleImage` bounds-checks
+  every header, table and string before anything is used (the host
+  test feeds it 16 malformed variants), and nothing else of the file is
+  read before the signature verifies.
+- **The entries run under the loader's mutex.** Linux runs a module's
+  init after dropping `module_mutex` (the module is `COMING`). An entry
+  here must not load a module itself (`RequestModule` from an entry
+  would wait on the mutex); none does, and devices it makes are only
+  queued for the requests thread.
+- **An arm64 call with an addend that needs a veneer is refused**
+  (Linux makes a PLT entry per symbol and addend); FPC and GNU as make
+  calls with no addend.
+- **amd64 refuses a field that is not zero** before writing it, as
+  Linux's `apply_relocate_add` does ("existing value is nonzero"): RELA
+  keeps the addend in the record, so a nonzero field is a relocation
+  applied twice or a file that is not what its relocations say.
 
 A failure at any step frees the block and everything else the load
 took: nothing half-loaded stays. After the entries, every driver the
@@ -355,7 +298,9 @@ Options: `driver.builtin-only` (no module is loaded), `safemode`
 (none by demand: the built-in drivers only, as the design's safe
 mode), `driver.disable=NAMES` (these modules are never loaded; their
 drivers' names in the same option still disable the drivers, and a
-node a disabled driver would have bound says so as before),
+node a disabled module would have bound says so as before: a disabled
+stand-in description with the module's index rules registers for it,
+so the node is Disabled naming the module, as with a built-in driver),
 `driver.require-signature`.
 
 ## /dev/modules and the drivers command
@@ -378,9 +323,11 @@ are the command's side.
   manifest's `depends` is there for it.
 - **arm64 builds every module in** (`BUILTIN=all`). Its relocations,
   veneers and GOT slots are checked by the host test (decoded
-  instruction by instruction), but no arm64 machine has loaded a
-  module yet; the Pi boots with the drivers in its image until one
-  has.
+  instruction by instruction), but **loading on real arm64 hardware is
+  untested**: no arm64 machine, QEMU's or the Pi 5, has loaded a
+  module yet. The Pi boots with the drivers in its image until one has;
+  `BUILTIN=` on arm64 makes a module of each (its plan, which checks
+  every module's units, passes).
 - **The boot set** (storage and USB as boot modules the loader passes)
   is phase 6: today the drivers the system volume needs are built in,
   so `/lib/modules` can be read at all.
@@ -397,12 +344,13 @@ are the command's side.
 - `make kernel-crypto-test` (host): Ed25519 verification on RFC
   8032's tests 1 to 3 and altered signatures, keys and messages, and S
   equal to L.
-- `make module-loader-qemu-test` (QEMU, two boots, 33 checks): the
+- `make module-loader-qemu-test` (QEMU, two boots, 35 checks): the
   loader up, the index read, the boot pass loading `bochs`, `e1000` and
-  `i801` for q35's devices and nothing else, the network configured;
-  `module-test` linked in
-  the module area, signature verified, its entry reading its relocated
-  data; a second load not loading; the unsigned module loading with a
+  `i801` for q35's devices and the boot class modules
+  (`framework-platform`, `amd-pmc`) and nothing else, the network
+  configured; `module-test` linked in the module area, signature
+  verified, its entry reading its relocated data, its back trace naming
+  its two routines with the module; a second load not loading; the unsigned module loading with a
   warning; the bad signature, the unknown symbol and the unit outside
   the KPI refused with their lines; `usb-video` loading with its
   driver; a USB audio device plugged in through the monitor bringing
@@ -412,5 +360,20 @@ are the command's side.
   `[devices]` line saying it started, and the unsigned module refused;
   in both boots no driver registered a rule its index entry lacks.
 - `make module-rules` is no test but the rules' source: it boots,
-  loads every module by name and writes the rules the loader names into
-  `kernel/modules.list`.
+  loads every module by name and writes the rules the loader names
+  (those of the boot pass's modules too) into `kernel/modules.list`.
+
+## Module symbols in back traces
+
+The build writes each module's `.fpos.symbols`: its code symbols (read
+from the object before `--strip-unneeded`, demangled as the kernel's
+own table is), each by section index and offset, the final section
+indices filled in once the file is final and before it is signed. The
+loader reads it, before the module's first routine runs, into a table
+sorted by the addresses its sections were placed at. `Debug.KernelSymbols`
+asks the loader for an address outside the kernel's image with no lock
+and no allocation, so it works in a panic: the stack walk follows
+frames through module code, and every back trace (the panic's, the
+ledger's, `WriteCurrentStackTrace`, Linux's `dump_stack`, which is in
+the KPI) writes `Unit.Routine+0x1C [module]` as Linux's
+`%pS` does.

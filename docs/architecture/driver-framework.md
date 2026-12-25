@@ -1356,6 +1356,14 @@ hot-plug path).
   is the fallback if those patches become a burden.
 - **Firmware updates (question 13):** on hold; neither LVFS nor user
   supplied capsules for now.
+- **What phase 5 leaves built in (2026-12-25):** the core list above as
+  written: the ACPI core drivers with the EC's region handler, the
+  serial ports with the debug port, the watchdogs and their feeder,
+  the boot set until phase 6. Every demand driver of the list is a
+  module on amd64; driver ranking no longer depends on registration
+  order (Linux's id over class, `hid-generic` yielding, sound's inputs
+  named by a rule). Module loading on arm64 hardware is untested; arm64
+  builds the modules in until a board has loaded one.
 
 ## Open questions
 
