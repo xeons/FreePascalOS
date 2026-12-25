@@ -92,6 +92,9 @@ function AcpiDeviceWakeState(Node: Pointer): Byte;
 function SetAcpiDeviceWake(Node: Pointer; Enable: Boolean): Boolean;
 { Has a method (acpi_has_method). }
 function AcpiDeviceHasMethod(Node: Pointer; Name: PChar): Boolean;
+{ Evaluates Node's method Name with no arguments (a reset's _RST);
+  False if it has none or it failed. Passive level, a large stack. }
+function RunAcpiDeviceMethod(Node: Pointer; Name: PChar): Boolean;
 { The text of a state ("D3cold"). }
 function AcpiStateName(State: Byte): PChar;
 { How many power resources are known and how many are on now. }
@@ -838,6 +841,15 @@ begin
     Exit(False);
   Enter;
   Result := HasMethod(PAmlNode(Node), Name);
+  Leave;
+end;
+
+function RunAcpiDeviceMethod(Node: Pointer; Name: PChar): Boolean;
+begin
+  if (Node = nil) or not AcpiNamespaceIsLoaded then
+    Exit(False);
+  Enter;
+  Result := HasMethod(PAmlNode(Node), Name) and Run(PAmlNode(Node), Name, nil, 0);
   Leave;
 end;
 

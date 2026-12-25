@@ -2432,6 +2432,20 @@ $(RUNTIME_POWER_TEST): tools/RuntimePowerTest/RuntimePowerTest.pas kernel/io/Io.
 runtime-power-host-test: $(RUNTIME_POWER_TEST)
 	$(RUNTIME_POWER_TEST)
 
+# Recovery's policies (docs/architecture/driver-framework-recovery.md):
+# the ladder's budget, health reporters' counters as devlink's, and
+# driver.inject='s reading.
+RECOVERY_TEST := build/tools/RecoveryTest
+
+$(RECOVERY_TEST): tools/RecoveryTest/RecoveryTest.pas kernel/io/Io.RecoveryPolicy.pas kernel/io/Io.HealthPolicy.pas \
+		kernel/io/Io.FaultInjectionRules.pas
+	@mkdir -p build/tools/recovery-test-units
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -FEbuild/tools -FUbuild/tools/recovery-test-units $<
+
+.PHONY: recovery-host-test
+recovery-host-test: $(RECOVERY_TEST)
+	$(RECOVERY_TEST)
+
 # The legacy Memory Stick driver (ms_block) over a simulated stick: boot
 # page and register encodings, the scan's map, reads with ECC states,
 # writes, the cache, failures and power cuts.
