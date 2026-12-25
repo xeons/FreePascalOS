@@ -191,6 +191,21 @@ type
 procedure SetAudioThreadStarter(Starter: TAudioThreadStarter);
 { For Io.AudioInput: Kind's thread runs, if threads can be made yet. }
 procedure AskForAudioThread(Kind: TAudioThreadKind);
+{ The sound registration lock (docs/architecture/sound.md, "Registering
+  and its lock"), as Linux's sound_mutex over snd_minors[]: it keeps the
+  outputs' and inputs' tables, their numbers and the /dev names that
+  move with them (/dev/audioN, audiomonitorN, audioinN) one
+  registration's at a time. RegisterAudioOutput, UnregisterAudioOutput,
+  RegisterAudioInput and DetachAudioInput take it; an open takes it to
+  find its device's output or input. It nests inside the binding lock
+  (a driver's start registers under it) and outside the device table's
+  and namespace's locks and every lock of the mixer and the capture
+  thread (the placement lock, an output's or input's streams lock),
+  which never take it. Recursive (an output's registration makes its
+  monitor input under it). The start-up's, before any driver starts. }
+procedure InitializeAudioRegistration;
+procedure AcquireAudioRegistration;
+procedure ReleaseAudioRegistration;
 { For the driver: where the output sounds now (AudioRoute*), so the
   mixer runs that route's equalizer. At dispatch level or below. }
 procedure SetAudioOutputRoute(Output: PAudioOutput; Route: LongWord);
@@ -295,6 +310,22 @@ var
   PlacementLock: TMutex;
   { The monitor of what plays on /dev/audio (/dev/audiomonitor). }
   DefaultMonitor: PAudioInput;
+  RegistrationLock: TMutex;
+
+procedure InitializeAudioRegistration;
+begin
+  InitializeMutex(RegistrationLock);
+end;
+
+procedure AcquireAudioRegistration;
+begin
+  AcquireMutex(RegistrationLock);
+end;
+
+procedure ReleaseAudioRegistration;
+begin
+  ReleaseMutex(RegistrationLock);
+end;
 
 function StateOf(Output: PAudioOutput): POutputState;
 begin
@@ -720,8 +751,12 @@ begin
   Stream := CreateAudioStream(AudioOutputRate);
   if Stream = nil then
     Exit(ErrorOutOfMemory);
-  AcquireMutex(PlacementLock);
+  { /dev/audioN is found once CreateDevice listed it, before its
+    registration gave it its output (and let go of this lock). }
+  AcquireAudioRegistration;
   Output := OutputOfDevice(Device);
+  ReleaseAudioRegistration;
+  AcquireMutex(PlacementLock);
   Stream^.FollowsDefault := Output = nil;
   if Output = nil then
     Output := Outputs[DefaultOutput];
@@ -997,13 +1032,11 @@ begin
   end;
 end;
 
-procedure UnregisterAudioOutput(Output: PAudioOutput);
+procedure UnregisterAudioOutputLocked(Output: PAudioOutput);
 var
   State: POutputState;
   Index: Integer;
 begin
-  if Output = nil then
-    Exit;
   State := StateOf(Output);
   AcquireMutex(PlacementLock);
   AcquireMutex(State^.StreamsLock);
@@ -1049,6 +1082,15 @@ begin
   DebugWriteDecimal(State^.Number);
   DebugWriteLine(' went');
   DebugEndMessage;
+end;
+
+procedure UnregisterAudioOutput(Output: PAudioOutput);
+begin
+  if Output = nil then
+    Exit;
+  AcquireAudioRegistration;
+  UnregisterAudioOutputLocked(Output);
+  ReleaseAudioRegistration;
 end;
 
 { The place of an output that went, -1 if none. }
@@ -1177,7 +1219,7 @@ begin
   Result := Output;
 end;
 
-function RegisterAudioOutput(const Routines: TAudioDriverRoutines; Context: Pointer;
+function RegisterAudioOutputLocked(const Routines: TAudioDriverRoutines; Context: Pointer;
   Dma: PDmaAttributes): PAudioOutput;
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }
@@ -1261,6 +1303,16 @@ begin
   Inc(OutputCount);
   LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
   AskForAudioThread(AudioThreadMixer);
+end;
+
+{ Two at once (a Bluetooth headset's from its thread, an HDMI port's from
+  a driver's start) would take the same number and place. }
+function RegisterAudioOutput(const Routines: TAudioDriverRoutines; Context: Pointer;
+  Dma: PDmaAttributes): PAudioOutput;
+begin
+  AcquireAudioRegistration;
+  Result := RegisterAudioOutputLocked(Routines, Context, Dma);
+  ReleaseAudioRegistration;
 end;
 
 var

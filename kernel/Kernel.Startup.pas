@@ -311,6 +311,8 @@ begin
   InitializeTerminalSignals;
   InitializeConsole;
   InitializeIoManager;
+  { Before any driver starts (or Bluetooth's thread) registers sound. }
+  InitializeAudioRegistration;
   InitializeBoundedRequests;
   InitializeDeviceFiles;
   InitializeMemoryDevices;
