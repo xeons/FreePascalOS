@@ -140,16 +140,20 @@ default.
 it: the HID ambient light sensor (`als`, channel `illuminance`, scale
 0.001 lux), through `Io.AmbientLight` for the display's automatic
 brightness; and the HID 3D accelerometers and gravity vectors
-(`accel_3d`, `gravity`: channels `accel_x`, `accel_y`, `accel_z`, one
-shared `in_accel_scale` as Linux's `shared_by_type`, in m/s^2 per raw
-unit, e.g. `0.009806650` for thousandths of g). An accelerometer also
-has `in_accel_mount_matrix` (IIO's text, `1, 0, 0; 0, 1, 0; 0, 0, 1`),
+(`accel_3d`: channels `accel_x`, `accel_y`, `accel_z`, one shared
+`in_accel_scale` as Linux's `shared_by_type`, in m/s^2 per raw unit,
+e.g. `0.009806650` for thousandths of g; `gravity`: `gravity_x` to
+`gravity_z` and `in_gravity_scale`, IIO_GRAVITY's names). An
+accelerometer also has `in_accel_mount_matrix` (`in_gravity_mount_matrix`
+for a gravity vector; IIO's text, `1, 0, 0; 0, 1, 0; 0, 0, 1`),
 this kernel's `mount_matrix_source` (`hwdb`, `mount-matrix`, `ROTM` or
 `default`) and, when the machine's hwdb entry says `ACCEL_LOCATION=base`,
 `label` `accel-base` (none: the display's, as Linux's readers take it).
 See laptop-platform.md, "Motion sensors". A user-mode driver may publish
 up to four sensors through one relay (`Relay.SensorClass`): each
-reading carries the name it was published with.
+reading carries the name it was published with (a second of a type as
+`accel_3d-2`, registered as `accel_3d`). Two sensors of one name on one
+node are two devices; only a held one is claimed back by its name.
 
 ## Radio switches
 

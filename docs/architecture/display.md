@@ -634,14 +634,17 @@ the modes stay the panel's. Turning goes through `ChangeRotation`
 copies a turned screen a panel line at a time (each damaged
 rectangle's place on the panel, `PanelRectangle`; each pixel read from
 the back buffer where the turned picture has it, the pointer blended
-there) and flushes the panel's rectangles; the device's own cursor is
-not used on a turned screen (it cannot be turned). An absolute pointer
+there) and flushes the panel's rectangles (nothing while the back buffer is
+not the panel turned: a panel that came back at another size); the
+device's own cursor is not used on a turned screen (it cannot be
+turned). An absolute pointer
 (the panel's touchscreen) maps across the first screen, its position
 turned as the picture (`TurnPanelPosition`); a touchpad's motion is not
 turned (it is in the base).
 
 The orientation: the display's accelerometer from the sensors class
-(`accel_3d`, else `gravity`, not labelled `accel-base`), read every
+(`accel_3d`, else `gravity` through its `in_gravity_*` attributes, not
+labelled `accel-base`), read every
 250 ms while in tablet mode (`InputSwitchTabletMode` from `/dev/events`,
 which tells the last value to a new reader) and not locked: raw axes
 times `in_accel_scale`, through `in_accel_mount_matrix`, then

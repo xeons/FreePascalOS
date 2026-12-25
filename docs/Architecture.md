@@ -222,6 +222,7 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - Mount matrix and place ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
   - The Acer Spin SP111-31 ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
   - Tablet mode ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Compared with Linux after the fact ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
 - [USB-C ports](architecture/laptop-platform.md#usb-c-ports)
 - [ACPI-WMI](architecture/laptop-platform.md#acpi-wmi)
   - The bus ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
