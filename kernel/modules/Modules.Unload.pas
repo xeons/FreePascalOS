@@ -659,15 +659,18 @@ begin
     FreeNodeList(List);
     Exit;
   end;
-  FreeNodeList(List);
   if UnregisterModuleDrivers(Slot + 1) > 0 then
   begin
-    { A device bound meanwhile (its driver was chosen for it). }
+    { A device bound meanwhile (its driver was chosen for it): the ones
+      let go get their driver back, as when one cannot be let go. }
     SetModuleDriversRetiring(Slot + 1, False);
+    RebindReleased(List^, List^.Count);
+    FreeNodeList(List);
     Action.Outcome := ModuleOutcomeFailed;
     SetReason(Action, 'a device took one of its drivers meanwhile: unload it again');
     Exit;
   end;
+  FreeNodeList(List);
   Action.Outcome := ModuleOutcomeDone;
   if FinishUnload(Slot, Name, True, Action) then
     SetReason(Action, 'unloaded');
