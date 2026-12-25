@@ -23,7 +23,8 @@
   station's reserved pages, rtw_tx_report_handle's V0 and V1 reports,
   rtw_coex_bt_info_notify on canned C2H_BT_INFO payloads, the TX
   descriptor's A-MPDU, RTS and report fields, the ADDBA request and
-  response, ieee80211_start_tx_ba_session's checks and regd.c's map.
+  response, ieee80211_start_tx_ba_session's checks, the block-ack
+  request (ieee80211_rx_h_ctrl) and regd.c's map.
 }
 unit WirelessTest.RealtekAcLink;
 
@@ -43,7 +44,9 @@ uses
   RealtekWirelessAc.BluetoothInfo,
   RealtekWirelessAc.Descriptors,
   RealtekWirelessAc.BlockAckFrames,
-  RealtekWirelessAc.RegulatoryMap;
+  RealtekWirelessAc.RegulatoryMap,
+  Wireless.Adapters,
+  MediatekWireless.Reorder;
 
 function SameBytes(constref Command: TH2cCommand; const Expected: array of Byte): Boolean;
 var
@@ -252,6 +255,73 @@ begin
   Check(not FrameWantsAggregation(@Body[0], SizeOf(Body), 0, False), 'rtw88 BA: not for EAPOL');
 end;
 
+{ ieee80211_rx_h_ctrl's view of a block-ack request, and the reorder
+  buffer it moves (the frames after a hole handed on at once). }
+var
+  BarDelivered: array[0..15] of Word;
+  BarDeliveredCount: Integer;
+
+procedure RecordBarFrame(Context: Pointer; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+begin
+  if BarDeliveredCount <= High(BarDelivered) then
+    BarDelivered[BarDeliveredCount] := Frame[0] or (Word(Frame[1]) shl 8);
+  Inc(BarDeliveredCount);
+end;
+
+procedure TestBlockAckRequest;
+const
+  { A BAR from 02:11:22:33:44:55 to 02:AA:BB:CC:DD:EE: TID 0
+    (control 0x0004: compressed bitmap), start 0x065 << 4. }
+  Request: array[0..19] of Byte = ($84, $00, $00, $00, $02, $AA, $BB, $CC, $DD, $EE, $02, $11, $22, $33, $44, $55,
+    $04, $00, $50, $06);
+var
+  Frame: array[0..19] of Byte;
+  Tid: Byte;
+  Start: Word;
+  ReorderTid: TMediatekReorderTid;
+  Pool: PMediatekReorderPool;
+  Info: TWirelessReceiveInfo;
+  Payload: array[0..1] of Byte;
+  Sequence: Word;
+begin
+  Check(ParseBlockAckRequest(@Request[0], SizeOf(Request), Tid, Start) and (Tid = 0) and (Start = $65),
+    'rtw88 BAR: the TID and starting sequence number');
+  Frame := Request;
+  { TID 6 in the control's top four bits, a protocol version bit set
+    (only the type and subtype count). }
+  Frame[17] := $60;
+  Frame[0] := $85;
+  Check(ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start) and (Tid = 6), 'rtw88 BAR: TID 6');
+  Check(not ParseBlockAckRequest(@Request[0], 19, Tid, Start), 'rtw88 BAR: a runt BAR (RX_DROP_U_RUNT_BAR)');
+  Frame := Request;
+  Frame[0] := $94;
+  Check(not ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start), 'rtw88 BAR: a block ack is no request');
+  Frame[0] := $80;
+  Check(not ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start), 'rtw88 BAR: a beacon is no request');
+  Check(ReasonRequireSetup = 38, 'rtw88 BAR: WLAN_REASON_QSTA_REQUIRE_SETUP');
+  { Frames 0x64 lost, 0x65 to 0x67 held behind it: the request for 0x65
+    gives up on 0x64 and hands the three on at once. }
+  New(Pool);
+  FillChar(Pool^, SizeOf(Pool^), 0);
+  FillChar(Info, SizeOf(Info), 0);
+  StartMediatekReorder(ReorderTid, 0, $63, 64);
+  BarDeliveredCount := 0;
+  for Sequence := $63 to $67 do
+    if Sequence <> $64 then
+    begin
+      Payload[0] := Sequence and $FF;
+      Payload[1] := Sequence shr 8;
+      ReorderMediatekFrame(ReorderTid, Pool^, Sequence, @Payload[0], SizeOf(Payload), Info, 1000, @RecordBarFrame,
+        nil);
+    end;
+  Check((BarDeliveredCount = 1) and (BarDelivered[0] = $63) and (ReorderTid.FrameCount = 3),
+    'rtw88 BAR: three frames held behind the hole');
+  ReleaseMediatekReorderTo(ReorderTid, Pool^, $65, @RecordBarFrame, nil);
+  Check((BarDeliveredCount = 4) and (BarDelivered[1] = $65) and (BarDelivered[3] = $67) and
+    (ReorderTid.FrameCount = 0) and (ReorderTid.Head = $68), 'rtw88 BAR: the window moved past the hole at once');
+  Dispose(Pool);
+end;
+
 procedure TestRegulatory;
 var
   Band2g, Band5g: Byte;
@@ -279,6 +349,7 @@ begin
   TestBluetoothInfo;
   TestDescriptorFields;
   TestBlockAck;
+  TestBlockAckRequest;
   TestRegulatory;
 end;
 

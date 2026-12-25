@@ -324,6 +324,7 @@ begin
   else if AvailableDescriptors(Ring^.WritePointer, Ring^.ReadPointer, Ring^.Entries) = 0 then
   begin
     Ring^.Stopped := True;
+    Inc(Device^.Traffic.ReportTransmitRefused);
     ReleaseSpinLock(Device^.RingLock, Previous);
     Exit;
   end;

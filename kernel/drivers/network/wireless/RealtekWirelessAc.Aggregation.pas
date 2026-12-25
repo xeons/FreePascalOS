@@ -65,7 +65,12 @@
       buffer in the hardware): the access point's ADDBA requests are
       answered (window at most 64, A-MSDU in A-MPDU allowed), its QoS
       data of a session's TID goes through the reorder buffer of
-      MediatekWireless.Reorder, a DELBA ends the session.
+      MediatekWireless.Reorder, a DELBA ends the session, a block-ack
+      request (ieee80211_rx_h_ctrl) releases the held frames up to its
+      starting sequence number at once instead of leaving them to the
+      timeout; a block-ack request, or QoS data under the block-ack
+      policy, for a TID with no session has the worker send one DELBA
+      (WLAN_REASON_QSTA_REQUIRE_SETUP) until a session starts.
   Block-ack action frames from the access point are taken out of the
   receive path (the receive deferred call) and handled by the worker.
 }
@@ -86,6 +91,9 @@ function SetupAggregation(Device: PAcDevice): Boolean;
 { The receive deferred call: True when Frame (a management frame from
   the access point) was a block-ack action frame and is taken. }
 function InterceptBlockAckAction(Device: PAcDevice; Frame: PByte; Length: Integer; Decrypted: Boolean): Boolean;
+{ The receive deferred call: True when Frame (FCS stripped) was a
+  block-ack request, which is taken. }
+function InterceptBlockAckRequest(Device: PAcDevice; Frame: PByte; Length: Integer): Boolean;
 { The receive deferred call: True when the reorder buffer took Frame. }
 function ReorderReceived(Device: PAcDevice; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo): Boolean;
 { The transmit path for a unicast QoS data frame of Tid to the access
@@ -140,6 +148,10 @@ type
     Timeouts: array[0..AggregationTids - 1] of Word;
     Actions: array[0..ActionQueueEntries - 1] of TAcActionFrame;
     ActionCount: Integer;
+    { sta->ampdu_mlme.unexpected_agg: the TIDs a DELBA went out for
+      (until a session starts), and those the worker has yet to send. }
+    Unexpected: array[0..AggregationTids - 1] of Boolean;
+    DeletePending: Byte;
     Frame: array[0..ActionFrameBytes - 1] of Byte;
     Pool: TMediatekReorderPool;
   end;
@@ -216,10 +228,75 @@ begin
   QueueWork(CurrentLink, WorkBlockAck);
 end;
 
+{ Context: nil, or a LongWord that counts the frames handed on. }
 procedure DeliverToLayer(Context: Pointer; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
 begin
+  if Context <> nil then
+    Inc(PLongWord(Context)^);
   if (CurrentLink <> nil) and (CurrentLink^.Wireless <> nil) then
     WirelessFrameReceived(CurrentLink^.Wireless, Frame, Length, Info);
+end;
+
+{ The sequence numbers the head moved over that no frame was handed on
+  for: the frames given up on. }
+function Holes(Before, After: Word; Delivered: LongWord): LongWord;
+var
+  Moved: LongWord;
+begin
+  Moved := (After - Before) and $0FFF;
+  if Moved > Delivered then
+    Result := Moved - Delivered
+  else
+    Result := 0;
+end;
+
+{ ieee80211_send_delba as recipient for a TID with no session: once,
+  from the worker. State^.Lock held. True when the worker has to run. }
+function NoteUnexpectedAggregation(State: PAcReceiveAggregation; Tid: Byte): Boolean;
+begin
+  Result := False;
+  if (Tid >= AggregationTids) or State^.Tids[Tid].Active or State^.Unexpected[Tid] then
+    Exit;
+  State^.Unexpected[Tid] := True;
+  State^.DeletePending := State^.DeletePending or (1 shl Tid);
+  Result := True;
+end;
+
+function InterceptBlockAckRequest(Device: PAcDevice; Frame: PByte; Length: Integer): Boolean;
+var
+  State: PAcReceiveAggregation;
+  Previous: TPriorityLevel;
+  Tid: Byte;
+  StartSequence, Before: Word;
+  Delivered: LongWord;
+  Wake: Boolean;
+begin
+  Result := False;
+  State := ReceiveState(Device);
+  if (State = nil) or not ParseBlockAckRequest(Frame, Length, Tid, StartSequence) then
+    Exit;
+  { Taken whatever happens: mac80211 queues it or drops it. }
+  Result := True;
+  { rx->sta: the access point's, to us. }
+  if not Device^.StationAdded or not SameAddress(Frame + 10, @Device^.Bssid[0]) or
+    not SameAddress(Frame + 4, @Device^.Address[0]) or (Tid >= AggregationTids) then
+    Exit;
+  Wake := False;
+  Previous := AcquireSpinLock(State^.Lock);
+  if State^.Tids[Tid].Active then
+  begin
+    { ieee80211_release_reorder_frames up to the request's start. }
+    Before := State^.Tids[Tid].Head;
+    Delivered := 0;
+    ReleaseMediatekReorderTo(State^.Tids[Tid], State^.Pool, StartSequence, @DeliverToLayer, @Delivered);
+    Inc(Device^.Traffic.ReorderRequests);
+    Inc(Device^.Traffic.ReorderRequestHoles, Holes(Before, State^.Tids[Tid].Head, Delivered));
+  end
+  else
+    Wake := NoteUnexpectedAggregation(State, Tid);
+  ReleaseSpinLock(State^.Lock, Previous);
+  if Wake then
+    QueueWork(CurrentLink, WorkBlockAck);
 end;
 
 function ReorderReceived(Device: PAcDevice; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo): Boolean;
@@ -227,6 +304,7 @@ var
   State: PAcReceiveAggregation;
   Tid: Byte;
   Previous: TPriorityLevel;
+  Wake: Boolean;
 begin
   Result := False;
   State := ReceiveState(Device);
@@ -236,13 +314,28 @@ begin
     ((Frame[1] and 3) <> 2) or ((Frame[4] and 1) <> 0) then
     Exit;
   Tid := Frame[24] and 7;
-  if not State^.Tids[Tid].Active or (((Frame[24] shr 5) and 3) = 1) then
+  { ieee80211_rx_reorder_ampdu: no session, but the block-ack policy
+    (IEEE80211_QOS_CTL_ACK_POLICY_BLOCKACK): one DELBA. }
+  if not State^.Tids[Tid].Active then
+  begin
+    if ((Frame[24] shr 5) and 3) = 3 then
+    begin
+      Previous := AcquireSpinLock(State^.Lock);
+      Wake := NoteUnexpectedAggregation(State, Tid);
+      ReleaseSpinLock(State^.Lock, Previous);
+      if Wake then
+        QueueWork(CurrentLink, WorkBlockAck);
+    end;
+    Exit;
+  end;
+  if ((Frame[24] shr 5) and 3) = 1 then
     Exit;
   Previous := AcquireSpinLock(State^.Lock);
   if State^.Tids[Tid].Active then
   begin
-    ReorderMediatekFrame(State^.Tids[Tid], State^.Pool, (Frame[22] or (Word(Frame[23]) shl 8)) shr 4, Frame, Length, Info,
-      UptimeMilliseconds, @DeliverToLayer, nil);
+    if ReorderMediatekFrame(State^.Tids[Tid], State^.Pool, (Frame[22] or (Word(Frame[23]) shl 8)) shr 4, Frame,
+      Length, Info, UptimeMilliseconds, @DeliverToLayer, nil) = MediatekReorderDropped then
+      Inc(Device^.Traffic.ReorderDropped);
     Result := True;
   end;
   ReleaseSpinLock(State^.Lock, Previous);
@@ -396,6 +489,10 @@ begin
     StopReceiveTid(Device, Request.Tid);
     Previous := AcquireSpinLock(State^.Lock);
     StartMediatekReorder(State^.Tids[Request.Tid], Request.Tid, Request.Ssn, Window);
+    { ___ieee80211_start_rx_ba_session: agg_session_valid set,
+      unexpected_agg cleared. }
+    State^.Unexpected[Request.Tid] := False;
+    State^.DeletePending := State^.DeletePending and not Byte(1 shl Request.Tid);
     ReleaseSpinLock(State^.Lock, Previous);
     Status := StatusSuccess;
     Say(Device, 'RX block-ack session: TID ');
@@ -435,6 +532,9 @@ var
   Count, Index: Integer;
   Previous: TPriorityLevel;
   Now: QWord;
+  DeletePending: Byte;
+  Before: Word;
+  Delivered: LongWord;
 begin
   State := ReceiveState(Device);
   if State = nil then
@@ -444,9 +544,15 @@ begin
   for Index := 0 to Count - 1 do
     Actions[Index] := State^.Actions[Index];
   State^.ActionCount := 0;
+  DeletePending := State^.DeletePending;
+  State^.DeletePending := 0;
   ReleaseSpinLock(State^.Lock, Previous);
   if not Device^.Associated or not Device^.Running then
     Exit;
+  { ieee80211_send_delba(WLAN_BACK_RECIPIENT, QSTA_REQUIRE_SETUP). }
+  for Index := 0 to AggregationTids - 1 do
+    if (DeletePending and (1 shl Index)) <> 0 then
+      SendDelete(Device, Index, False, ReasonRequireSetup);
   for Index := 0 to Count - 1 do
     case Actions[Index].Bytes[1] of
       ActionAddBlockAckRequest: HandleRequest(Device, @Actions[Index].Bytes[0], Actions[Index].Length);
@@ -470,20 +576,34 @@ begin
   Previous := AcquireSpinLock(State^.Lock);
   for Index := 0 to AggregationTids - 1 do
     if State^.Tids[Index].Active then
-      CheckMediatekReorderTimeouts(State^.Tids[Index], State^.Pool, Now, @DeliverToLayer, nil);
+    begin
+      Before := State^.Tids[Index].Head;
+      Delivered := 0;
+      CheckMediatekReorderTimeouts(State^.Tids[Index], State^.Pool, Now, @DeliverToLayer, @Delivered);
+      Inc(Device^.Traffic.ReorderTimeoutHoles, Holes(Before, State^.Tids[Index].Head, Delivered));
+    end;
   ReleaseSpinLock(State^.Lock, Previous);
 end;
 
 procedure EndAggregationSessions(Device: PAcDevice);
 var
   Index: Integer;
+  State: PAcReceiveAggregation;
+  Previous: TPriorityLevel;
 begin
   for Index := 0 to AggregationTids - 1 do
     FillChar(Device^.Aggregation.Transmit[Index], SizeOf(TAcAggregationTid), 0);
-  if ReceiveState(Device) = nil then
+  State := ReceiveState(Device);
+  if State = nil then
     Exit;
   for Index := 0 to AggregationTids - 1 do
     StopReceiveTid(Device, Index);
+  { A new station: no unexpected_agg bits. }
+  Previous := AcquireSpinLock(State^.Lock);
+  for Index := 0 to AggregationTids - 1 do
+    State^.Unexpected[Index] := False;
+  State^.DeletePending := 0;
+  ReleaseSpinLock(State^.Lock, Previous);
 end;
 
 end.

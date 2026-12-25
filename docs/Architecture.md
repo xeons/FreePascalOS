@@ -2371,6 +2371,7 @@ the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, f
   - [rtw88 coexistence](architecture/wireless-rtw88.md#rtw88-coexistence)
   - [rtw88 against Linux](architecture/wireless-rtw88.md#rtw88-against-linux)
   - [rtw88 tests](architecture/wireless-rtw88.md#rtw88-tests)
+  - [rtw88 throughput review (2026-12-24)](architecture/wireless-rtw88.md#rtw88-throughput-review-2026-12-24)
   - [rtw88 on real hardware](architecture/wireless-rtw88.md#rtw88-on-real-hardware)
 
 ### [Realtek Wi-Fi (rtw89)](architecture/wireless-rtw89.md)

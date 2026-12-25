@@ -54,9 +54,10 @@
   with the size ieee80211_send_addba_with_timeout picks), the ADDBA
   response's fields (ieee80211_process_addba_resp), the checks
   ieee80211_start_tx_ba_session makes before a request goes out, and
-  rtw_txq_check_agg's choice of the frames that ask for a session.
-  Pure, for the host test; the receive side's frames are MediatekWireless.
-  BlockAckCommands'.
+  rtw_txq_check_agg's choice of the frames that ask for a session; for
+  the receive side, the block-ack request's TID and starting sequence
+  number (ieee80211_rx_h_ctrl). Pure, for the host test; the receive
+  side's action frames are MediatekWireless.BlockAckCommands'.
 }
 unit RealtekWirelessAc.BlockAckFrames;
 
@@ -82,8 +83,12 @@ const
   AggregationRetriesPeriodMilliseconds = 15000;
   AddBlockAckResponseMilliseconds = 1000;
   AddBlockAckRequestBytes = 24 + 9;
-  { WLAN_REASON_QSTA_NOT_USE. }
+  { WLAN_REASON_QSTA_NOT_USE and WLAN_REASON_QSTA_REQUIRE_SETUP. }
   ReasonStationNotUsing = 37;
+  ReasonRequireSetup = 38;
+  { struct ieee80211_bar without its FCS: frame control, duration, RA,
+    TA, BAR control, starting sequence number. }
+  BlockAckRequestBytes = 20;
 
   { ieee80211_start_tx_ba_session's answers. }
   StartAggregation = 0;
@@ -128,6 +133,11 @@ function CheckAggregationStart(constref Tid: TAcAggregationTid; Now: QWord; Peer
 { rtw_txq_check_agg: may this frame ask for a session on its TID? Frame
   is a QoS data frame of HeaderBytes (its LLC after the header). }
 function FrameWantsAggregation(Frame: PByte; Length, HeaderBytes: Integer; VoiceQueue: Boolean): Boolean;
+{ ieee80211_rx_h_ctrl's reading of a block-ack request (Frame without
+  its FCS): the TID (IEEE80211_BAR_CTRL_TID_INFO_MASK) and the starting
+  sequence number. False for any other frame (ieee80211_is_back_req) or
+  one too short for its fields (RX_DROP_U_RUNT_BAR). }
+function ParseBlockAckRequest(Frame: PByte; Length: Integer; out Tid: Byte; out StartSequence: Word): Boolean;
 
 implementation
 
@@ -220,6 +230,19 @@ begin
   if (Length >= HeaderBytes + 8) and (Frame[HeaderBytes + 6] = $88) and (Frame[HeaderBytes + 7] = $8E) then
     Exit;
   Result := True;
+end;
+
+function ParseBlockAckRequest(Frame: PByte; Length: Integer; out Tid: Byte; out StartSequence: Word): Boolean;
+begin
+  Tid := 0;
+  StartSequence := 0;
+  { IEEE80211_FCTL_FTYPE | IEEE80211_FCTL_STYPE: IEEE80211_FTYPE_CTL
+    (0x0004) | IEEE80211_STYPE_BACK_REQ (0x0080). }
+  Result := (Length >= BlockAckRequestBytes) and ((Frame[0] and $FC) = $84);
+  if not Result then
+    Exit;
+  Tid := GetWord(Frame, 16) shr 12;
+  StartSequence := GetWord(Frame, 18) shr 4;
 end;
 
 end.
