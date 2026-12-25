@@ -246,6 +246,7 @@ var
   PreviousOwner: TLedgerOwner;
   Slot: LongInt;
   Index: LongInt;
+  Kept: Boolean;
   PreviousLevel: TPriorityLevel;
 begin
   EnsureReady;
@@ -258,13 +259,20 @@ begin
   DeviceName[0] := #0;
   AppendText(@DeviceName[0], SizeOf(DeviceName), 'iio:device');
   AppendDecimalText(@DeviceName[0], SizeOf(DeviceName), NextClassDeviceNumber(DeviceClassSensor, 'iio:device'));
-  { A held sensor of this node keeps its name. }
+  { A held sensor of this node keeps its name; one that is not held is
+    another sensor of the same name (a hub's second accel_3d, as Linux
+    has two hid-sensor-accel-3d devices) and gets its own device. }
   AcquireMutex(Lock);
   Slot := -1;
+  Kept := False;
   for Index := 0 to MaximumSensors - 1 do
-    if (Sensors[Index] <> nil) and (Sensors[Index]^.Device <> nil) and
-       (Sensors[Index]^.Device^.Node = Pointer(Node)) and TextIsEqual(@Sensors[Index]^.Name[0], Name) then
-      CopyText(@DeviceName[0], @Sensors[Index]^.Device^.Name[0], SizeOf(DeviceName))
+    if not Kept and (Sensors[Index] <> nil) and (Sensors[Index]^.Device <> nil) and
+       (Sensors[Index]^.Device^.Node = Pointer(Node)) and TextIsEqual(@Sensors[Index]^.Name[0], Name) and
+       ClassDeviceIsHeld(Sensors[Index]^.Device) then
+    begin
+      CopyText(@DeviceName[0], @Sensors[Index]^.Device^.Name[0], SizeOf(DeviceName));
+      Kept := True;
+    end
     else if (Slot < 0) and (Sensors[Index] = nil) then
       Slot := Index;
   ReleaseMutex(Lock);
