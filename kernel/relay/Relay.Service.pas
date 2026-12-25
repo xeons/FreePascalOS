@@ -70,6 +70,8 @@ uses
   Relay.Index,
   Relay.Buses,
   Relay.I2cDevices,
+  Relay.PciDevices,
+  PendingDriversAbi,
   Debug.Output;
 
 type
@@ -168,6 +170,8 @@ begin
   Driver := AddIndexedDriver(Entry^, Error);
   if (Driver <> nil) and (Driver^.MatchCount > 0) and (Driver^.Matches[0].Bus = DeviceBusI2c) then
     RegisterUserModeI2cDriver(Driver)
+  else if (Driver <> nil) and (Driver^.MatchCount > 0) and (Driver^.Matches[0].Bus = DeviceBusPci) then
+    RegisterUserModePciDriver(Driver)
   else if Driver <> nil then
   begin
     if Assigned(RelayUsbBus.RegisterUserModeDriver) then
@@ -187,6 +191,27 @@ begin
   end;
   FreeKernelMemory(Entry);
   WakeAllRelays;
+end;
+
+{ 1.5: a PCI driver's grant policy, before its entry. }
+procedure TakePciPolicy(Message: PChannelMessage);
+var
+  Entry: PAbiDriverServicePciPolicy;
+begin
+  if Message^.Length < SizeOf(TAbiDriverServicePciPolicy) then
+    Exit;
+  Entry := AllocateKernelMemory(SizeOf(TAbiDriverServicePciPolicy));
+  if Entry = nil then
+    Exit;
+  CopyMemory(Entry, @Message^.Data[0], SizeOf(TAbiDriverServicePciPolicy));
+  if not SetPciPolicy(Entry^) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('relay');
+    DebugWriteLine('the PCI grant policy table is full');
+    DebugEndMessage;
+  end;
+  FreeKernelMemory(Entry);
 end;
 
 procedure ReadServiceMessages;
@@ -221,6 +246,8 @@ begin
         TakeHostReport(Body)
       else if Body.Header.Kind = DriverServiceRegisterDriver then
         TakeDriverRegistration(Message)
+      else if Body.Header.Kind = DriverServiceRegisterPciPolicy then
+        TakePciPolicy(Message)
       else if Body.Header.Kind = DriverServiceIndexDone then
       begin
         MarkIndexComplete;

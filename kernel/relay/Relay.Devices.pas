@@ -61,6 +61,8 @@ type
     Usb: TRelayUsbBackend;
     BusBackend: TRelayBusBackend;
     Platform: TRelayPlatformAccess;
+    { A PCI function's grant calls (1.5). }
+    PciGrantCall: TRelayPciGrantCall;
     GrantKinds: LongWord;
     ClassKind: LongWord;
     DualMode: Boolean;
@@ -81,6 +83,7 @@ procedure BlankRelaySetup(out Setup: TRelaySetup);
 implementation
 
 uses
+  PendingDriversAbi,
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,
@@ -245,6 +248,7 @@ begin
   Relay^.Usb := Setup.Usb;
   Relay^.BusBackend := Setup.BusBackend;
   Relay^.Platform := Setup.Platform;
+  Relay^.PciGrantCall := Setup.PciGrantCall;
   Relay^.GrantKinds := Setup.GrantKinds;
   if Relay^.GrantKinds = 0 then
     case Setup.BusKind of
@@ -300,7 +304,8 @@ begin
   if Ready then
   begin
     PrepareRecord(Result, Setup);
-    Ready := (Setup.BusKind = DriverBusResources) or InitializeBusState(Result);
+    Ready := (Setup.BusKind = DriverBusResources) or (Setup.BusKind = DriverBusPciFunction) or
+      InitializeBusState(Result);
     Ready := Ready and InitializeClass(Result);
     if not Ready and not Fresh then
     begin

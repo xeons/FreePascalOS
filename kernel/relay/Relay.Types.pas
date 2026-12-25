@@ -116,8 +116,22 @@ type
       (the test device's ControlRelayTestRaise); ErrorUnsupported for
       the rest, which go to the driver. }
     ClassControl: function(Context: Pointer; Code, Argument: QWord; out Information: Int64): LongInt;
+    { 1.5, nil for devices the driver reaches only by call: a fence's
+      own steps for a device whose registers and DMA the driver reaches
+      directly (a PCI function: bus mastering off, its DMA blocked, its
+      register mappings redirected, its INTx masked), and what follows
+      the reset (the DMA the instance held given back, the DMA unblocked
+      for the next one). }
+    Fence: procedure(Context: Pointer);
+    AfterReset: procedure(Context: Pointer);
   end;
   PRelayedDevice = ^TRelayedDevice;
+
+  { A PCI function's grant calls (1.5, Relay.PciDevices): Information
+    out, or minus an Abi error; Handled False for a code it has none
+    of. ProcessId is the host's (the bound process). Passive level. }
+  TRelayPciGrantCall = function(Context: Pointer; Code: QWord; Data: Pointer; DataBytes: QWord;
+    ProcessId: QWord; out Handled: Boolean): Int64;
 
   { Each report of an interrupt IN endpoint, at dispatch level. }
   TRelayReportHandler = procedure(Context: Pointer; Endpoint: Byte; Data: PByte; Length: LongWord);
@@ -325,7 +339,10 @@ type
     FailureStartRefused,
     FailureInjectedCrash,
     FailureRestartAsked,
-    FailureDeviceGone
+    FailureDeviceGone,
+    { 1.5: the IOMMU caught the device's DMA outside the buffers the
+      host was given. }
+    FailureDmaFault
   );
 
   PRelay = ^TRelay;
@@ -352,6 +369,8 @@ type
     { The other bus grants' (DriverBusI2cDevice, DriverBusHidCollection). }
     BusBackend: TRelayBusBackend;
     Platform: TRelayPlatformAccess;
+    { A PCI function's grant calls (DriverBusPciFunction; nil else). }
+    PciGrantCall: TRelayPciGrantCall;
     { DriverGrant*: what the grant reaches (Device Manager, drivers). }
     GrantKinds: LongWord;
     Bus: Pointer;
@@ -463,6 +482,9 @@ type
 
     { Asked from outside (Relay.Admin), done by the worker. }
     RestartAsked: Boolean;
+    { Set by the IOMMU's fault thread (Relay.PciDevices): the device's
+      DMA faulted; the worker ends the instance. }
+    DmaFaulted: Boolean;
     EnableAsked: Boolean;
     PendingFailure: TRelayFailure;
 

@@ -441,7 +441,12 @@ begin
     ControlGrantAcpiConnectNotify: Result := ConnectAcpiNotify(Grant);
   else
     begin
-      Result := ControlPlatformGrant(Grant^.Relay, Code, Data, DataBytes, Handled);
+      Handled := False;
+      if Assigned(Grant^.Relay^.PciGrantCall) then
+        Result := Grant^.Relay^.PciGrantCall(Grant^.Relay^.Device.Context, Code, Data, DataBytes,
+          Grant^.BoundProcessId, Handled);
+      if not Handled then
+        Result := ControlPlatformGrant(Grant^.Relay, Code, Data, DataBytes, Handled);
       if Result < 0 then
         NoteRefused(Grant, Code, LongInt(-Result));
     end;

@@ -86,6 +86,12 @@ begin
     Relay^.PendingFailure := FailureDeadline;
   if Relay^.PendingFailure <> FailureNone then
     Exit;
+  if Relay^.DmaFaulted and (Relay^.Phase in [PhaseHello..PhaseRunning]) then
+  begin
+    Relay^.DmaFaulted := False;
+    Relay^.PendingFailure := FailureDmaFault;
+    Exit;
+  end;
   if ExpireRequests(Relay, Now) then
   begin
     Relay^.PendingFailure := FailureRequestHang;

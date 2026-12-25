@@ -76,6 +76,7 @@ function StartIntelDmaRemapping(Mode: Integer): Boolean;
 implementation
 
 uses
+  Hal.InterruptRemapping,
   Runtime.Memory,
   Memory.Layout,
   Memory.PhysicalPages,
@@ -834,6 +835,7 @@ begin
   Operations.FlushAfterMap := @FlushAfterMap;
   Operations.AddReservedRegions := @AddReservedRegions;
   Operations.PollFaults := @PollFaults;
+  Operations.RemapsInterrupts := InterruptRemappingKind = RemappingIntel;
   for Index := 0 to IntelUnitCount - 1 do
     EnableIntelQueue(IntelUnitAt(Index)^, False);
   if not StartDmaRemapping(Operations, TDmaRemappingMode(Mode)) then
