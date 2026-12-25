@@ -458,7 +458,6 @@ implementation
 
 uses
   Runtime.Memory,
-  PendingModulesAbi,
   Runtime.Text,
   Kernel.Mutex,
   Kernel.Clock,

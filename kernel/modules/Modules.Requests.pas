@@ -107,7 +107,6 @@ uses
   Modules.Lifetime,
   Modules.Loader,
   Modules.Unload,
-  PendingModulesAbi,
   Debug.Output;
 
 var

@@ -48,10 +48,6 @@ uses
   Sys.Errors,
   SystemSettings.Report;
 
-{ PENDING ABI: module unload and swap until Abi.Devices.inc has them (the
-  commit marked ABI-DEPENDENT removes this). }
-{$include PendingModulesAbi.inc}
-
 const
   DeviceManagerPath = '/dev/devices';
 

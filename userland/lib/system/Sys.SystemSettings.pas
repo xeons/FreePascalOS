@@ -214,7 +214,7 @@ const
   SystemRequestSetEqualizer = 35;
   { ProcessId: a device manager node's id; PlatformValue: the
     ModuleAction* (unload, reload, rollback) for the module whose driver
-    drives it (shared/PendingModulesAbi.inc). Refused (ErrorBusy) as
+    drives it (shared/Abi.Devices.inc). Refused (ErrorBusy) as
     the device manager refuses it, with its reason in the log; one that
     did not go through is ErrorIo. Device Manager's module actions.
     Administrators only. }

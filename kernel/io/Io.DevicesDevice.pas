@@ -39,7 +39,6 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Debug.Output,
-  PendingModulesAbi,
   Modules.Unload,
   Io.Manager,
   Io.Requester,

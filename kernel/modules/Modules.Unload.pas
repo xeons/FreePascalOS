@@ -76,7 +76,7 @@ unit Modules.Unload;
 interface
 
 uses
-  PendingModulesAbi;
+  Abi.SystemCalls;
 
 { After the module loader and the device manager: the recovery ladder's
   fresh copies. }
@@ -94,7 +94,6 @@ function HasPreviousModuleCopy(Name: PChar): Boolean;
 implementation
 
 uses
-  Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,

@@ -85,10 +85,6 @@ uses
   SystemPanels.Administrator,
   DeviceManager.Output;
 
-{ PENDING ABI: module unload and swap until Abi.Devices.inc has them (the
-  commit marked ABI-DEPENDENT removes this). }
-{$include PendingModulesAbi.inc}
-
 const
   Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind', 'reload-module',
     'unload-module');

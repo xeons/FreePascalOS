@@ -192,7 +192,6 @@ uses
   Io.SubFunctions,
   Io.RuntimePower,
   Io.HealthReporters,
-  PendingModulesAbi,
   Io.DeviceSleep,
   Debug.Output;
 

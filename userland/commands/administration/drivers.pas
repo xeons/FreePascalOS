@@ -88,10 +88,6 @@ uses
   Abi.SystemCalls,
   Sys.Kernel;
 
-{ PENDING ABI: module unload and swap until Abi.Devices.inc has them (the
-  commit marked ABI-DEPENDENT removes this). }
-{$include PendingModulesAbi.inc}
-
 const
   RelaysPath = '/dev/relays';
   ModesFolder = '/etc/drivers';
