@@ -2012,6 +2012,7 @@ DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, t
 - [Modules](architecture/driver-framework.md#modules)
   - [Format](architecture/driver-framework.md#format)
   - [Linking at load](architecture/driver-framework.md#linking-at-load)
+    - As built (phase 5) ([in Linking at load](architecture/driver-framework.md#linking-at-load))
   - [FPC specifics](architecture/driver-framework.md#fpc-specifics)
   - [The kernel programming interface](architecture/driver-framework.md#the-kernel-programming-interface)
   - [The line as drawn (phase 4)](architecture/driver-framework.md#the-line-as-drawn-phase-4)
@@ -2227,6 +2228,28 @@ The native side of Java games (Minecraft: Java Edition): GLFW's FreePascalOS pla
   - The window ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
   - Tests ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
 - [The guest test](architecture/java-games.md#the-guest-test)
+
+### [The module loader (phase 5 of the driver framework)](architecture/module-loader.md)
+
+driver modules as built: the module list, .fmod files (ELF relocatable, manifest, entries, Ed25519 signature), the export table and interface version, the module area, linking at load, demand loading from /lib/modules and its index, /dev/modules and drivers modules/load, the decisions taken where the design was silent, and the tests
+
+- [The pieces](architecture/module-loader.md#the-pieces)
+- [The module list](architecture/module-loader.md#the-module-list)
+  - [The modules](architecture/module-loader.md#the-modules)
+- [The build](architecture/module-loader.md#the-build)
+  - [The file](architecture/module-loader.md#the-file)
+  - [Manifest and index](architecture/module-loader.md#manifest-and-index)
+  - [Signing keys](architecture/module-loader.md#signing-keys)
+- [The export table](architecture/module-loader.md#the-export-table)
+  - Hashes, not names ([in The export table](architecture/module-loader.md#the-export-table))
+  - The interface version ([in The export table](architecture/module-loader.md#the-export-table))
+- [The module area](architecture/module-loader.md#the-module-area)
+- [Loading](architecture/module-loader.md#loading)
+  - [The console's display](architecture/module-loader.md#the-consoles-display)
+- [Demand loading](architecture/module-loader.md#demand-loading)
+- [/dev/modules and the drivers command](architecture/module-loader.md#devmodules-and-the-drivers-command)
+- [What is built in, and why](architecture/module-loader.md#what-is-built-in-and-why)
+- [Tests](architecture/module-loader.md#tests)
 
 ### [OpenJDK](architecture/openjdk.md)
 

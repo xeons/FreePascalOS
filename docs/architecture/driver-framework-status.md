@@ -22,12 +22,48 @@ the main note and its other parts (hot swap and recovery are in
 | 3b, the new classes | done: one class device registry (`Io.ClassDevices`: by class, node and name; holds across a restart with claim back and replay, the ledger entry, rundown, events 26 to 28, `/dev/devices` ABI 6 list, describe and set) and on it, in Linux's names and units: power supplies (ACPI battery and ac, `cros-usbpd-charger`, cros-charge-control's end threshold), thermal zones and cooling devices, hardware monitors (`k10temp`, `coretemp`, `cros_ec`, NVMe), lights with triggers and multicolor lights (keyboard backlights, USB keyboards' lock lights, cros-ec's LEDs with chromeos-auto), sensors (HID ambient light), radio switches (Wi-Fi, Bluetooth; airplane mode, `rfkill`), Type-C (UCSI over ACPI; cros-ec with GOOG0014, as Linux), the SCSI command layer (usb-storage BOT, AHCI ATAPI), card hosts and cards (an mmc core behind host operations; SDHCI PCI, platform, brcmstb), entropy sources (the processor's, `virtio-rng`, `iproc-rng200`, with the pool's entropy count). The tray, Settings, `powerstat`, Device Manager and `devices` read the classes. Class devices sit under their device's node (lock lights, radio switches, SCSI devices), SCSI hosts keep their numbers across a restart. Not yet: UAS, a TPM RNG, accelerometers | [device-classes.md](device-classes.md) |
 | 4, the KPI line | done: the grouping (`kernel/programming-interface.list`: 223 KPI units in 26 subjects, the core's units with only the routines drivers may call, 9 library units' sets), `make kpi-check` over the sources and the kernel build's objects both ways (in `make test`; 684 driver units of 24 groups use only the KPI, 1036 core units no driver unit but the built-in table; 0 violations on amd64 and arm64, no exemption list), the frameworks out of `kernel/drivers/` (graphics and displays, the kernel's devices, keyboard translation, the IOMMU's domains), the HID parser to `hid/`; moved across: the watchdogs' reset wait to `Kernel.Clock`, AHCI's page table lookup to `Io.Dma` (`TranslateDmaVirtualAddress`); the core's calls into drivers inverted: start stages (`Io.DriverStartup`) registered by the built-in table, operations tables for the platform's controller, low-power idle device and USB4 controls (`Power.PlatformProviders`), the hardware report (`Io.HardwareReports`), Bluetooth's HID profile (`Bluetooth.ProfileDrivers`), the relay's USB bus (`Relay.Buses`); drivers out of the core (the Pi's clocks, Bluetooth HID, the relay's USB side), the serial class's rings and opens into it | [driver-framework.md](driver-framework.md), "The line as drawn (phase 4)" |
 | 4a, runtime power | done (amdgpu BOCO left off: the driver cannot bring the GPU back from power off): the core (Linux's runtime PM rules in `Io.RuntimePowerEngine`, one worker thread, holds for drivers and around their start and stop, leaked holds counted, a failed resume's restart, `power.runtime` in Device Manager), PCI D-states and PME (`Io.PciPower`), ACPI device power and counted power resources (`Io.AcpiDevicePower`), ports to D3 by `pci_bridge_d3_possible` (hotplug ports kept up), system sleep's direct complete, the standby constraint check (LPS0 function 1), NVMe APST as Linux sets it, USB selective suspend with remote wakeup and xHCI runtime power, LPSS, DesignWare and i801 I2C (1000 ms, held per transfer, set up again on resume; i801's ACPI claim), class holds (network up, KMS display lit, input open, audio playing), resume latency requests and the processor latency limit in the idle state choice; `make runtime-power-host-test` (85) and `make runtime-power-test` (77) | [driver-framework-runtime-power.md](driver-framework-runtime-power.md) |
+| 5, the module loader | done, with libraries in the kernel: ELF relocatable `.fmod` modules from `kernel/modules.list` (roots, entries by stage, load class, rules collected from the drivers' tables), built against the kernel's units, linked with `ld -r`, stripped, signed with Ed25519 and listed in `/lib/modules/VERSION/modules.index`; the export table (the KPI's 29,954 symbols by name hash) and interface version linked into the kernel; the module area within 2 GB of the kernel, W^X after relocation; linking at load in `load_module`'s order with amd64 and arm64 relocations; `driver.require-signature`; demand loading at the boot pass and on each node offered; `/dev/modules`, `drivers modules` and `drivers load`; `BUILTIN=` (all on arm64). 36 modules on amd64: Ethernet, Wi-Fi, Bluetooth, sound, displays and GPUs (Intel's still built in), cameras, card readers, TPM, MEI, the laptop platform's WMI and ACPI drivers, thermal, SMBus. Not yet: library modules, the boot set (phase 6), unload (phase 7), module loading on arm64 hardware | [module-loader.md](module-loader.md) |
 | 7a, DMA remapping | done | [iommu.md](iommu.md) |
 | 9a, hardware error records | done: machine checks on x86-64 with Linux's defaults and quirks (Intel CMCI and LMCE; AMD SMCA, threshold and deferred error interrupts), the adaptive poll and storms, the #MC handler (a panic with the record kept, ending a program, failing a user copy, retiring the page); APEI's GHES sources (polled, SCI/GPIO, NMI), BERT, ERST keeping a fatal record across the reset, EINJ behind `einj=on`; CPER decoding; PCIe AER and DPC where `_OSC` grants them, with recovery through optional driver error routines; the record ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager's errors section. Not done: other sources as records (IOMMU faults, storage, USB), arm64's RAS registers and SDEI, restarting drivers in recovery (phases 3 and 9) | [hardware-errors.md](hardware-errors.md) |
 | U0 to U2, user-mode drivers | done: the relay, rings, grants, driver service and `libdriver` (U0); USB interface grants, the driver index, `qmk-backlight` and `gamepad-vendor` dual mode, in user mode by default (U1); stream pools, isochronous transfers, alternate settings, the camera class relay, `usb-video` dual mode in user mode by default (U2) | [U0 as built](driver-framework-user-mode-u0.md), [U1 as built](driver-framework-user-mode-u1.md), [U2 as built](driver-framework-user-mode-u2.md) |
 | U3, user-mode drivers new anyway | done but raw access: protocol 1.3 (the serial class through the relay, class service drivers); `usb-serial` (CDC ACM, FTDI, CP210x, CH34x); `usb-printer` with the print service (IPP Everywhere: PWG raster, URF, PDF; network printers by URI), `print`, the print dialog, eSCL scanning (`scan`); `goodix-fingerprint` with the fingerprint service, `fingerprint` and login by a touch; `usb-ccid` (T=0, T=1, APDU readers) with the smart card service and `smartcard`. Not built: `/dev/usb` raw access and the libusb port | [U3 as built](driver-framework-user-mode-u3.md) |
 | U4, I2C, GPIO, ACPI and HID-sensor grants | done: protocol 1.4; I2C device grants (transfers and SMBus to the device's own address through the bus ring), its GPIO lines and interrupts, its listed ACPI methods and `_DSM` functions, power and notifications; HID collection grants; SMBus on every I2C bus and Intel's SMBus host (i801); `at24` read only in user mode (`/dev/nvmemN`, seekable); the sensor hub as a sub-node with the dual-mode `hid-sensor-hub` in user mode by default and the sensors class relay; the GPIO simulator and the virtual sensor hub for the tests. Not yet: rematching restarts only USB nodes (a hub bound at boot stays in kernel mode), multi-address chips, the user-mode hub across suspend | [U4 as built](driver-framework-user-mode-u4.md) |
 | the others | not started | |
+
+What phase 5 found:
+
+- **Pascal's tables are code, not data.** Linux takes a module's
+  aliases from its `MODULE_DEVICE_TABLE`, a static array in the
+  object. Most of our match tables are filled when the driver
+  registers, so the index is collected from the drivers themselves:
+  `make module-rules` loads every module and records what the loader
+  says the index lacks, and the same check runs at every load.
+- **Compiling against the kernel's units needs care.** A unit given by
+  its path makes the compiler look for the units it uses beside it
+  first, which compiles the kernel's own units again into the module;
+  the roots are compiled through a generated unit in a folder of its
+  own. After a large invalidation, two units in a cycle
+  (`Kernel.Threads`, `Kernel.Arch.ContextSwitch`) can be left
+  recording each other's old checksums: the kernel links, but a
+  module compiled against them compiles them again, so the kernel is
+  compiled a second time then.
+- **Shared driver units were more than the KPI list said.** Moving 35
+  drivers into modules found five sets two modules shared (the r8169
+  family, Wi-Fi helpers across vendors, the TPM core, WMI blocks,
+  INT340x zones) and a virtio unit the transport used; they became
+  library units.
+- **Registration order is ranking.** A module registers its drivers
+  when it loads, so drivers that must be tried before another of equal
+  rank (game pads before HID) cannot move until ranking stops
+  depending on registration order.
+- **The console's display was decided once.** The driver of the
+  device holding the firmware's framebuffer was started in a console
+  step before the firmware's display was registered; a module comes
+  later, so a driver registering a display on the firmware display's
+  memory now takes that display over, as Linux's aperture helpers do.
+- **The boot list was written too early.** The `[devices]` list is
+  written before the system volume exists; the nodes a module's
+  driver took get their lines again after the boot pass.
 
 What phase 4 found:
 
