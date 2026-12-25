@@ -115,6 +115,12 @@ function PciFunctionRunWake(Node: PDeviceNode): Boolean;
 function PciFunctionSuspendState(Node: PDeviceNode): Byte;
 { The name of a state. }
 function PciStateName(State: Byte): PChar;
+{ Device Manager's Power tab (phase 8): whether the function can wake
+  (device_can_wakeup: PME or its companion's _PRW) and is armed now
+  (a runtime suspend prepared its wake), and the words: "PME from D0,
+  D3hot, D3cold; ACPI wake (_PRW); armed". False for a node without
+  PCI power management or a companion that wakes. }
+function DescribePciWake(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt; out Capable, Armed: Boolean): Boolean;
 { pci_dev_wait: True once Pci's command register reads as something
   other than all ones, within Timeout milliseconds (the delay doubling
   from 1 ms). For a reset (Io.PciReset). Passive level. }
@@ -140,6 +146,7 @@ uses
   Io.AcpiDevicePower,
   Io.RuntimePowerEngine,
   Io.RuntimePower,
+  Io.TextBuffers,
   Debug.Output;
 
 const
@@ -589,6 +596,46 @@ begin
   if Power = nil then
     Exit(PciStateD0);
   Result := TargetState(Node, Power, False);
+end;
+
+function DescribePciWake(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt; out Capable, Armed: Boolean): Boolean;
+var
+  Power: PPciPower;
+  State: Byte;
+  First: Boolean;
+begin
+  Text[0] := #0;
+  Capable := False;
+  Armed := False;
+  Power := PowerOf(PciOfNode(Node));
+  if Power = nil then
+    Exit(False);
+  Capable := CanWakeup(Node, Power);
+  Armed := Power^.WakePrepared;
+  if Power^.PmeSupport <> 0 then
+  begin
+    AppendText(Text, Capacity, 'PME from ');
+    First := True;
+    for State := PciStateD0 to PciStateD3Cold do
+      if (Power^.PmeSupport and (1 shl State)) <> 0 then
+      begin
+        if not First then
+          AppendText(Text, Capacity, ', ');
+        AppendText(Text, Capacity, PciStateName(State));
+        First := False;
+      end;
+  end;
+  if (CompanionOf(Node) <> nil) and AcpiDeviceCanWake(CompanionOf(Node)) then
+  begin
+    if Text[0] <> #0 then
+      AppendText(Text, Capacity, '; ');
+    AppendText(Text, Capacity, 'ACPI wake (_PRW)');
+  end;
+  if not Capable then
+    AppendText(Text, Capacity, 'cannot wake');
+  if Armed then
+    AppendText(Text, Capacity, '; armed');
+  Result := True;
 end;
 
 function PciFunctionRunWake(Node: PDeviceNode): Boolean;

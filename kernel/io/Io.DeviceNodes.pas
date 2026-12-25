@@ -53,6 +53,7 @@ interface
 
 uses
   Abi.SystemCalls,
+  PendingControlAbi,
   Io.DeviceMatching,
   Io.UsbMatching,
   Io.AcpiMatching,
@@ -301,6 +302,28 @@ type
     FirmwarePath: array[0..DevicePropertyTextLength - 1] of Char;
   end;
 
+  { Counted without locks (atomic adds) at any level up to dispatch:
+    the request queues (Io.DeviceQueues), the block gate, the
+    drivers' own counters (RegisterDeviceCounter). Kept across driver
+    restarts: they belong to the device. }
+  TDeviceNodeCounters = record
+    RequestsStarted: Int64;
+    RequestsCompleted: Int64;
+    RequestsFailed: Int64;
+    RequestsTimedOut: Int64;
+    BytesRead: Int64;
+    BytesWritten: Int64;
+    InFlight: Int64;
+    QueueHolds: Int64;
+    { A request queue of its driver's counts its requests (a disk's
+      transfers are then not counted again at the block gate). }
+    CountsRequests: Boolean;
+    Latency: array[0..DeviceLatencyBuckets - 1] of Int64;
+    DriverCounterCount: LongInt;
+    DriverCounterNames: array[0..DeviceMaximumDriverCounters - 1] of array[0..DeviceCounterNameLength - 1] of Char;
+    DriverCounterValues: array[0..DeviceMaximumDriverCounters - 1] of Int64;
+  end;
+
   TDeviceNode = record
     Id: QWord;
     Parent: PDeviceNode;
@@ -399,6 +422,9 @@ type
     { Its last start faulted (unwound at its recovery point): failed
       with DEVICE-FAILED/DRIVER-FAULT. }
     StartFaulted: Boolean;
+    { What the framework counts for it (Io.DeviceCounters; Device
+      Manager's Performance tab). }
+    Counters: TDeviceNodeCounters;
   end;
 
 procedure InitializeDeviceNodes;
@@ -457,7 +483,6 @@ function DeviceStatusCodeText(StatusCode: LongWord): PChar;
 implementation
 
 uses
-  PendingControlAbi,
   Runtime.Memory,
   Runtime.Text,
   Kernel.Mutex,

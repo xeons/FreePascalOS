@@ -62,7 +62,10 @@ uses
   Io.SubFunctions,
   Io.DeviceComposites,
   Io.PciBus,
-  Io.RuntimePower;
+  Io.RuntimePower,
+  PendingControlAbi,
+  Io.DeviceCounters,
+  Io.DevicePowerQueries;
 
 procedure FillSnapshotInfo(out Info: TAbiDevicesSnapshotInfo);
 begin
@@ -330,6 +333,8 @@ begin
     DevicePartHistory: Result := SizeOf(TAbiDeviceHistory);
     DevicePartLedger: Result := SizeOf(TAbiDeviceLedger);
     DevicePartAssembly: Result := SizeOf(TAbiDeviceAssembly);
+    DevicePartPower: Result := SizeOf(TAbiDevicePower);
+    DevicePartCounters: Result := SizeOf(TAbiDeviceCounters);
   else
     Result := 0;
   end;
@@ -364,6 +369,20 @@ begin
     PAbiDeviceLedger(Buffer)^.AfterEntry := AfterEntry;
     PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
     DescribeNodeLedger(Node, PAbiDeviceLedger(Buffer)^, ShowAddresses);
+    Exit(ErrorNone);
+  end;
+  { Power and counters read their own records (the runtime power lock,
+    the counters' atomics), not the tree's. }
+  if Header.Part = DevicePartPower then
+  begin
+    PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
+    DescribeNodePower(Node, PAbiDevicePower(Buffer)^);
+    Exit(ErrorNone);
+  end;
+  if Header.Part = DevicePartCounters then
+  begin
+    PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
+    DescribeNodeCounters(Node, PAbiDeviceCounters(Buffer)^);
     Exit(ErrorNone);
   end;
   if Header.Part = DevicePartAssembly then

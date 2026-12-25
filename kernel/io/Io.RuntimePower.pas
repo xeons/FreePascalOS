@@ -262,6 +262,14 @@ procedure DescribeRuntimePower(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt
 procedure ReadRuntimePowerRecord(Node: PDeviceNode; out Rec: TRuntimePowerRecord);
 { How many nodes take part, how many are suspended now. }
 procedure CountRuntimePower(out Taking, Suspended: LongInt);
+{ Device Manager's Power tab (phase 8): whether power.runtime=off or
+  power.runtime.on= keeps Node up, and who holds it up in words ("2
+  holds: 1 by its classes (open, up, lit, playing), the bus's until its
+  driver takes part; 1 child active"; "kept up: power.runtime.on"; "may
+  power down"). The bus's state ("D3hot") into BusState. }
+function RuntimePowerKeptUpByOption(Node: PDeviceNode): Boolean;
+procedure DescribeRuntimePowerHolders(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt);
+function DescribeRuntimePowerBusState(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt): Boolean;
 
 implementation
 
@@ -1661,6 +1669,105 @@ begin
         Inc(Suspended);
     end;
   DropLock;
+end;
+
+function RuntimePowerKeptUpByOption(Node: PDeviceNode): Boolean;
+begin
+  Result := RuntimeOff or ((Node^.Driver <> nil) and NameInList(@ForcedOn[0], Node^.Driver^.Name));
+end;
+
+function DescribeRuntimePowerBusState(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt): Boolean;
+var
+  Bus: Integer;
+begin
+  Text[0] := #0;
+  Bus := BusOf(Node);
+  Result := (Bus >= 0) and Assigned(Buses[Bus].DescribeState) and Buses[Bus].DescribeState(Node, Text, Capacity);
+end;
+
+procedure DescribeRuntimePowerHolders(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt);
+var
+  Rec: TRuntimePowerRecord;
+  Flags: LongWord;
+  ClassHolds: LongInt;
+  First: Boolean;
+
+  procedure Part(Words: PChar);
+  begin
+    if not First then
+      AppendText(Text, Capacity, ', ');
+    AppendText(Text, Capacity, Words);
+    First := False;
+  end;
+
+begin
+  Text[0] := #0;
+  TakeLock;
+  Rec := Node^.Power;
+  Flags := Node^.PowerFlags;
+  ClassHolds := Node^.PowerClassHolds;
+  DropLock;
+  if RuntimePowerKeptUpByOption(Node) then
+  begin
+    if RuntimeOff then
+      AppendText(Text, Capacity, 'kept up: power.runtime=off')
+    else
+      AppendText(Text, Capacity, 'kept up: power.runtime.on');
+    Exit;
+  end;
+  if (Flags and PowerFlagListed) = 0 then
+  begin
+    AppendText(Text, Capacity, 'its bus does not manage its power');
+    Exit;
+  end;
+  if Rec.DisableDepth > 0 then
+  begin
+    AppendText(Text, Capacity, 'not enabled');
+    if (Flags and PowerFlagDriverTakesPart) = 0 then
+      AppendText(Text, Capacity, ': its driver does not take part');
+    Exit;
+  end;
+  if (Rec.UsageCount <= 0) and (Rec.ActiveChildren <= 0) then
+  begin
+    if Rec.Allowed then
+      AppendText(Text, Capacity, 'nothing holds it: may power down when idle')
+    else
+      AppendText(Text, Capacity, 'nothing holds it, but idle power-down is forbidden ("on")');
+    Exit;
+  end;
+  AppendDecimalText(Text, Capacity, QWord(Rec.UsageCount));
+  if Rec.UsageCount = 1 then
+    AppendText(Text, Capacity, ' hold: ')
+  else
+    AppendText(Text, Capacity, ' holds: ');
+  First := True;
+  if ClassHolds > 0 then
+  begin
+    Part('');
+    AppendDecimalText(Text, Capacity, QWord(ClassHolds));
+    AppendText(Text, Capacity, ' by its classes (open, up, lit, playing)');
+  end;
+  if (Flags and PowerFlagBindHold) <> 0 then
+    Part('the bus''s until its driver takes part');
+  if (Flags and PowerFlagSleepHold) <> 0 then
+    Part('system sleep');
+  if (Flags and PowerFlagStopHold) <> 0 then
+    Part('its driver''s stop');
+  if (Flags and PowerFlagRecovering) <> 0 then
+    Part('a restart after a failed resume');
+  if First then
+    Part('its driver''s');
+  if Rec.ActiveChildren > 0 then
+  begin
+    AppendText(Text, Capacity, '; ');
+    AppendDecimalText(Text, Capacity, QWord(Rec.ActiveChildren));
+    if Rec.ActiveChildren = 1 then
+      AppendText(Text, Capacity, ' child active')
+    else
+      AppendText(Text, Capacity, ' children active');
+  end;
+  if not Rec.Allowed then
+    AppendText(Text, Capacity, '; idle power-down forbidden ("on")');
 end;
 
 procedure DescribeRuntimePower(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt);
