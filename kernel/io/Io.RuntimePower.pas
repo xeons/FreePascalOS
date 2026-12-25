@@ -39,10 +39,11 @@
     (Linux's driver core and local_pci_probe), the node's settings put
     back after the removal and the driver's holds checked (one left is
     a leak, said and given back);
-  - system sleep holds every device up from its start to its end
-    (Io.DeviceSleep), since the drivers' sleep routines expect their
-    devices up: Linux's direct-complete, which leaves runtime suspended
-    devices alone, is not done;
+  - system sleep (Io.DeviceSleep) leaves a device suspended at runtime
+    down when every child with a driver stays down too, its sleep
+    routines skipped (Linux's direct_complete); every other device that
+    takes part is resumed and held from the start to the end, since its
+    driver's sleep routines expect it up;
   - a device that fails to resume is logged and its driver restarted
     (Io.DeviceStopping's restart), in a thread of its own;
   - Device Manager's view: DescribeRuntimePower's line, which
@@ -1298,7 +1299,11 @@ var
   Node: PDeviceNode;
   Children: Boolean;
   StaysDown: Boolean;
+  Down: LongInt;
+  Up: LongInt;
 begin
+  Down := 0;
+  Up := 0;
   TakeLock;
   Count := ListedCount;
   DropLock;
@@ -1328,9 +1333,23 @@ begin
     else
       Node^.PowerFlags := Node^.PowerFlags or PowerFlagSleepHold;
     DropLock;
-    if not StaysDown and not HoldDevicePower(Node) then
-      SayNode(Node, 'could not be resumed for system sleep');
+    if StaysDown then
+      Inc(Down)
+    else
+    begin
+      Inc(Up);
+      if not HoldDevicePower(Node) then
+        SayNode(Node, 'could not be resumed for system sleep');
+    end;
   end;
+  DebugBeginMessage;
+  DebugWriteTag('power');
+  DebugWrite('system sleep: ');
+  DebugWriteDecimal(QWord(Down));
+  DebugWrite(' devices stay suspended (runtime), ');
+  DebugWriteDecimal(QWord(Up));
+  DebugWriteLine(' held up');
+  DebugEndMessage;
 end;
 
 procedure ReleaseDevicePowerAfterSleep;

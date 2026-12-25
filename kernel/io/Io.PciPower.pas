@@ -1152,7 +1152,9 @@ var
   Power: PPciPower;
 begin
   Power := PowerOf(PciOfNode(Node));
-  Result := (Power <> nil) and (Power^.Capability <> 0);
+  { A function without the capability too: D0, or D3cold through its
+    companion (pci_update_current_state). }
+  Result := Power <> nil;
   if Result then
     CopyText(Text, PciStateName(Power^.CurrentState), Capacity);
 end;

@@ -254,9 +254,9 @@ end;
   [version, [uid, minimum D-state], ...]]; the last pair counts. }
 procedure ReadIntelConstraints(constref List: TAmlValue);
 var
-  Index: LongWord;
-  Part: LongWord;
-  Inner: LongWord;
+  Index: LongInt;
+  Part: LongInt;
+  Inner: LongInt;
   Entry: PAmlValue;
   Element: PAmlValue;
   States: PAmlValue;
@@ -266,7 +266,7 @@ var
   Minimum: Int64;
   Number: QWord;
 begin
-  for Index := 0 to List.Package^.Count - 1 do
+  for Index := 0 to LongInt(List.Package^.Count) - 1 do
   begin
     Entry := @List.Package^.Elements[Index];
     if Entry^.Kind <> AmlPackage then
@@ -274,7 +274,7 @@ begin
     Enabled := 0;
     Name := nil;
     States := nil;
-    for Part := 0 to Entry^.Package^.Count - 1 do
+    for Part := 0 to LongInt(Entry^.Package^.Count) - 1 do
     begin
       Element := @Entry^.Package^.Elements[Part];
       case Element^.Kind of
@@ -287,7 +287,7 @@ begin
     if (Enabled = 0) or (States = nil) or (Name = nil) then
       Continue;
     Minimum := -1;
-    for Inner := 0 to States^.Package^.Count - 1 do
+    for Inner := 0 to LongInt(States^.Package^.Count) - 1 do
     begin
       Pair := @States^.Package^.Elements[Inner];
       if (Pair^.Kind <> AmlPackage) or (Pair^.Package^.Count < 2) then
@@ -304,20 +304,20 @@ end;
   states, minimum D-state] entries. }
 procedure ReadAmdConstraints(constref List: TAmlValue);
 var
-  Index: LongWord;
-  Inner: LongWord;
+  Index: LongInt;
+  Inner: LongInt;
   Entry: PAmlValue;
   Info: PAmlValue;
   Enabled: QWord;
   Minimum: QWord;
   Name: PAmlNode;
 begin
-  for Index := 0 to List.Package^.Count - 1 do
+  for Index := 0 to LongInt(List.Package^.Count) - 1 do
   begin
     Entry := @List.Package^.Elements[Index];
     if Entry^.Kind <> AmlPackage then
       Continue;
-    for Inner := 0 to Entry^.Package^.Count - 1 do
+    for Inner := 0 to LongInt(Entry^.Package^.Count) - 1 do
     begin
       Info := @Entry^.Package^.Elements[Inner];
       if (Info^.Kind <> AmlPackage) or (Info^.Package^.Count < 4) then
