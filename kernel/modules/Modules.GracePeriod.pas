@@ -76,8 +76,11 @@ type
   end;
 
 { True if no thread's stack holds a value in Ranges and every thread
-  could be read. }
-function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan): Boolean;
+  could be read. WaitForUserThreads: a user thread still running is not
+  taken as clean (a hung copy: the call that never returned may be a
+  program's, running in the driver on its own processor). }
+function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan;
+  WaitForUserThreads: Boolean = False): Boolean;
 
 implementation
 
@@ -182,6 +185,7 @@ type
     Running: LongInt;
     RunningThreadId: QWord;
     UserRunning: LongInt;
+    UserRunningThreadId: QWord;
   end;
 
 function SwitchCount(Thread: PThreadControlBlock): QWord; inline;
@@ -351,7 +355,10 @@ end;
 procedure NoteRunning(Work: PScanWork; Thread: PThread);
 begin
   if Thread^.IsUserThread then
-    Inc(Work^.UserRunning)
+  begin
+    Inc(Work^.UserRunning);
+    Work^.UserRunningThreadId := Thread^.ControlBlock.ThreadId;
+  end
   else
   begin
     Inc(Work^.Running);
@@ -417,7 +424,8 @@ begin
   UnlockProcessRegistry;
 end;
 
-function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan): Boolean;
+function ScanStacksForModule(constref Ranges: TModuleRanges; out Scan: TStackScan;
+  WaitForUserThreads: Boolean): Boolean;
 var
   Work: TScanWork;
   Attempt: LongInt;
@@ -430,7 +438,8 @@ begin
   Attempt := 0;
   repeat
     ScanOnce(Work);
-    if Scan.Found or ((Work.Running = 0) and ((Work.UserRunning = 0) or (Attempt >= UserRunningRetries))) then
+    if Scan.Found or ((Work.Running = 0) and ((Work.UserRunning = 0) or
+       (not WaitForUserThreads and (Attempt >= UserRunningRetries)))) then
       Break;
     { A thread running elsewhere: its turn to sleep or be switched out
       comes soon unless it spins (a user program's loop is not in a
@@ -441,6 +450,12 @@ begin
   Scan.StillRunning := Work.Running;
   Scan.RunningThreadId := Work.RunningThreadId;
   Result := not Scan.Found and (Work.Running = 0);
+  if WaitForUserThreads and (Work.UserRunning > 0) then
+  begin
+    Inc(Scan.StillRunning, Work.UserRunning);
+    Scan.RunningThreadId := Work.UserRunningThreadId;
+    Result := False;
+  end;
 end;
 
 end.

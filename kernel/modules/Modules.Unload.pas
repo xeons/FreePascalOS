@@ -986,7 +986,10 @@ begin
       if not GetModuleRanges(Slot, Ranges, nil, nil, 0) then
         Continue;
       WaitForModuleGracePeriod;
-      if not ScanStacksForModule(Ranges, Stacks) then
+      { The call that never returned may be a program's thread, running
+        in the copy on a processor of its own: no running thread is
+        taken as clean here. }
+      if not ScanStacksForModule(Ranges, Stacks, True) then
         Continue;
       Say(@Info.Name[0], 'the call left in its old copy returned: the copy goes', nil);
       UnregisterModuleDrivers(Slot + 1);
