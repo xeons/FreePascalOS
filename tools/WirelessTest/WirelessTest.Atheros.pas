@@ -39,6 +39,7 @@ uses
   Wireless.Definitions,
   AtherosWireless.CopyEngine,
   AtherosWireless.Registers,
+  AtherosWireless.BmiMessages,
   AtherosWireless.FirmwareFile,
   AtherosWireless.Regulatory,
   AtherosWireless.WmiConstants,
@@ -144,6 +145,99 @@ begin
     BoolToStr(ExpectMfp, True));
 end;
 
+function ReadWord(const Message: array of Byte; Offset: Integer): LongWord;
+begin
+  Result := LongWord(Message[Offset]) or (LongWord(Message[Offset + 1]) shl 8) or
+    (LongWord(Message[Offset + 2]) shl 16) or (LongWord(Message[Offset + 3]) shl 24);
+end;
+
+{ The messages of ath10k_bmi_fast_download for Length bytes of Data:
+  their count, whether each is well formed (the stream start at Address
+  first, then LZ_DATA of whole words of at most BMI_MAX_DATA_SIZE bytes,
+  the stream start at 0 last) and the payload they carry. }
+function CheckFastDownload(Data: PByte; Length, Address: LongWord; out Payload: TBytes; out Count: Integer): Boolean;
+var
+  Download: TFastDownload;
+  Message: array[0..BmiMessageCapacity - 1] of Byte;
+  MessageLength, DataLength: LongWord;
+  Last: LongWord;
+begin
+  Result := True;
+  Payload := nil;
+  Count := 0;
+  Last := $FFFFFFFF;
+  StartFastDownload(Download, Address, Data, Length);
+  repeat
+    FillChar(Message, SizeOf(Message), $AA);
+    MessageLength := NextFastDownloadMessage(Download, @Message[0]);
+    if MessageLength = 0 then
+      Break;
+    Inc(Count);
+    if MessageLength > BmiMaximumDataSize then
+      Exit(False);
+    if Count = 1 then
+    begin
+      if (MessageLength <> 8) or (ReadWord(Message, 0) <> BmiLzStreamStart) or (ReadWord(Message, 4) <> Address) then
+        Exit(False);
+      Continue;
+    end;
+    Last := ReadWord(Message, 0);
+    if Last = BmiLzStreamStart then
+    begin
+      if (MessageLength <> 8) or (ReadWord(Message, 4) <> 0) then
+        Exit(False);
+      Continue;
+    end;
+    DataLength := ReadWord(Message, 4);
+    if (Last <> BmiLzData) or (DataLength + 8 <> MessageLength) or ((DataLength and 3) <> 0) or (DataLength = 0) then
+      Exit(False);
+    SetLength(Payload, System.Length(Payload) + Integer(DataLength));
+    Move(Message[8], Payload[System.Length(Payload) - Integer(DataLength)], DataLength);
+  until Count > 100000;
+  Result := Last = BmiLzStreamStart;
+end;
+
+procedure TestFastDownload(const Folder: string);
+var
+  Data, Payload: TBytes;
+  Firmware: TAtherosFirmwareFile;
+  Count: Integer;
+  Synthetic: array[0..10] of Byte;
+  Index: Integer;
+  Same: Boolean;
+begin
+  for Index := 0 to High(Synthetic) do
+    Synthetic[Index] := Index + 1;
+  Check(CheckFastDownload(@Synthetic[0], 8, $1234, Payload, Count) and (Count = 3) and (System.Length(Payload) = 8) and
+    (Payload[7] = 8), 'ath10k fast download of 8 bytes: start, one LZ_DATA, start at 0');
+  Check(CheckFastDownload(@Synthetic[0], 11, $1234, Payload, Count) and (Count = 4) and
+    (System.Length(Payload) = 12) and (Payload[8] = 9) and (Payload[10] = 11) and (Payload[11] = 0),
+    'ath10k fast download of 11 bytes: the last 3 in a word padded with a zero');
+  if not LoadFile(Folder + '/ath10k/QCA9377/hw1.0/firmware-6.bin', Data) then
+  begin
+    WriteLn('skip ath10k fast download of the QCA9377 OTP (not in ', Folder, ')');
+    Exit;
+  end;
+  Check(ParseAtherosFirmware(@Data[0], System.Length(Data), Firmware) = FirmwareOk, 'ath10k QCA9377 firmware-6.bin parses');
+  { The OTP element of WLAN.TF.2.1-00021-QCARMSWP-1: 24193 bytes, the
+    third element after the magic (version, timestamp). }
+  Check((Firmware.OtpLength = 24193) and (Firmware.Otp = @Data[68]),
+    'ath10k QCA9377 OTP image: 24193 bytes at offset 68 of firmware-6.bin');
+  Check(CheckFastDownload(Firmware.Otp, Firmware.OtpLength, PatchLoadAddress, Payload, Count),
+    'ath10k fast download of the QCA9377 OTP: well formed');
+  { 1 start, 98 LZ_DATA for the 24192-byte head (97 of 248 bytes, one
+    of 136), 1 for the trailer word, 1 start at 0. }
+  Check(Count = 101, 'ath10k fast download of the QCA9377 OTP: 101 messages (' + IntToStr(Count) + ')');
+  Same := System.Length(Payload) = 24196;
+  if Same then
+  begin
+    Same := CompareByte(Payload[0], Firmware.Otp^, Firmware.OtpLength) = 0;
+    for Index := Integer(Firmware.OtpLength) to 24195 do
+      Same := Same and (Payload[Index] = 0);
+  end;
+  Check(Same, 'ath10k fast download of the QCA9377 OTP carries the image, then 3 zero bytes');
+end;
+
 procedure TestBoardFiles(const Folder: string);
 var
   Data: TBytes;
@@ -179,6 +273,11 @@ begin
     'bus=pci,vendor=168c,device=0042,subsystem-vendor=168c,subsystem-device=334f', Board, BoardLength) = FirmwareOk,
     'ath10k QCA9377 board-2.bin has 168c:334f');
   Check(BoardLength = 8124, 'ath10k QCA9377 board data 8124 bytes');
+  { The Acer Spin SP111-31's module (11ad:08a6): the name the board file
+    is looked up by when the OTP has no board id. }
+  Check((FindAtherosBoardData(@Data[0], Length(Data),
+    'bus=pci,vendor=168c,device=0042,subsystem-vendor=11ad,subsystem-device=08a6', Board, BoardLength) = FirmwareOk) and
+    (BoardLength = 8124), 'ath10k QCA9377 board-2.bin has 11ad:08a6, 8124 bytes');
   Check(FindAtherosBoardData(@Data[0], Length(Data), 'bus=pci,vendor=168c,device=0042,subsystem-vendor=ffff,' +
     'subsystem-device=ffff', Board, BoardLength) <> FirmwareOk, 'ath10k QCA9377 board-2.bin: unknown board refused');
 end;
@@ -287,6 +386,7 @@ begin
   TestFirmware(Folder, 'QCA6174/hw3.0/firmware-6.bin', 'WLAN.RM.4.4.1-00309-', FeatureIgnoreOtpResult, True);
   TestFirmware(Folder, 'QCA6174/hw2.1/firmware-5.bin', 'SW_RM.1.1.1-00157-QCARMSWPZ-1', FeatureIgnoreOtpResult, False);
   TestBoardFiles(Folder);
+  TestFastDownload(Folder);
   TestSmbiosVariant;
   TestRegulatory;
   TestWmiCommands;
