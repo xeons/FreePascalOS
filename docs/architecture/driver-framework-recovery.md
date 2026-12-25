@@ -730,7 +730,9 @@ drain or a failing queue), `bus-timeout=N`, `fault-in=ROUTINE`,
 transfers, `fault-in` at every recovery point (start, stop, remove,
 request, thread, deferred, health, class), `hang-in` for stop and
 remove (the deadline worker's call never returns: the node is disabled
-as a hung driver), `alloc-fail` (the Nth allocation made for the
+as a hung driver) and, with phase 8, for start (the start thread never
+returns, nothing recovers it: the last known good test's stand-in for a
+start that stops the machine), `alloc-fail` (the Nth allocation made for the
 node's ledger owner answers nil).
 
 **Recovery points** (`Kernel.RecoveryPoints`, `RecoveryPoints.s` per
