@@ -248,6 +248,8 @@
 #                   program: stdio, threads, fork/exec, signals, sockets, C++
 #   make docs-check  Check that docs/Architecture.md's section index is
 #                   current (scripts/docs-index.py regenerates it)
+#   make result-name-check  Find functions that read a constant named like
+#                     themselves (their own name is their result there)
 #   make unsigned-loop-check  Find for-loops with an unsigned counter whose bound
 #                   can wrap when a count is zero (for I := 0 to Count - 1)
 #   make kpi-check  Check that drivers (kernel/drivers/) use only the kernel
@@ -910,7 +912,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
+test: touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -974,6 +976,13 @@ kpi-check:
 # count is zero ("for Index := 0 to Count - 1" with a LongWord Index runs
 # four billion times); see docs/architecture/toolchain.md, "Unsigned loop
 # counters".
+.PHONY: result-name-check
+# Functions that read a constant named like themselves: inside a function
+# its own name is its result, so the constant is hidden there
+# (scripts/check-result-names.py).
+result-name-check:
+	@python3 -I scripts/check-result-names.py
+
 .PHONY: unsigned-loop-check
 unsigned-loop-check:
 	@python3 -I scripts/check-unsigned-loops.py
