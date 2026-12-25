@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+# FreePascalOS
+# Copyright (C) 2026 Brandon Scott
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+"""
+Control test (migration phase 8, docs/architecture/driver-framework.md,
+"As built (phase 8)"): the boot menu, safe mode and last known good on
+q35, driven over the serial console.
+
+- Safe mode (the kernel option safemode): the boot set and the modules
+  marked safe only; virtio-net and the display's driver (bochs) are left
+  out, DEVICE-DISABLED/SAFE-MODE with the reason, and nothing loads them
+  later; the USB keyboard (usb-hid, boot set) and PS/2 (i8042) work, the
+  firmware's framebuffer is the console; login and devices info say
+  safe mode is on; /dev/modules says safe-mode on.
+- The boot menu (\\FreePascalOS\\menu.txt with one choice): its built-in
+  entries are listed; S starts safe mode; D opens the driver list from
+  \\FreePascalOS\\boot\\drivers, Space marks its first driver, T types
+  virtio-net, Enter starts with both joined to options.txt's own
+  driver.disable= (rtl8139 kept).
+- Last known good: the recovery test's module hangs in its start
+  (driver.inject=recovery-test:hang-in=start); the machine is stopped
+  there (as a power cut would). The next boot names the module in its
+  log, and with driver.last-known-good=on leaves it out
+  (DEVICE-DISABLED/LAST-KNOWN-GOOD, devices info says why) and starts.
+  The boot after that names nothing: the last one settled.
+
+    test-control.py <esp-directory> <system-disk-image>
+
+Exits with 0 when every check passed.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+esp_directory, system_disk = sys.argv[1], sys.argv[2]
+build_directory = os.path.dirname(esp_directory)
+
+firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
+firmware_variables = '/usr/share/edk2/x64/OVMF_VARS.4m.fd'
+for candidate in ('/usr/share/OVMF/x64/OVMF_CODE.4m.fd', '/usr/share/OVMF/OVMF_CODE.fd'):
+    if not os.path.exists(firmware_code):
+        firmware_code = candidate
+for candidate in ('/usr/share/OVMF/x64/OVMF_VARS.4m.fd', '/usr/share/OVMF/OVMF_VARS.fd'):
+    if not os.path.exists(firmware_variables):
+        firmware_variables = candidate
+
+work = os.path.join(build_directory, 'control-qemu-test')
+shutil.rmtree(work, ignore_errors=True)
+os.makedirs(work)
+checks = []
+logs = []
+SHELL = r'fpos:/\$ '
+
+
+class Machine:
+    def __init__(self, name, options, disk, devices=(), menu=None):
+        self.name = name
+        self.directory = os.path.join(work, name)
+        os.makedirs(self.directory)
+        esp = os.path.join(self.directory, 'esp')
+        shutil.copytree(esp_directory, esp)
+        with open(os.path.join(esp, 'FreePascalOS', 'options.txt'), 'w') as file:
+            file.write(('mode=text autologin=root ' + options + ' ' +
+                        os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
+        if menu is not None:
+            with open(os.path.join(esp, 'FreePascalOS', 'menu.txt'), 'w') as file:
+                file.write(menu)
+        shutil.copy(firmware_variables, os.path.join(self.directory, 'vars.fd'))
+        os.mkfifo(os.path.join(self.directory, 'serial.out'))
+        os.mkfifo(os.path.join(self.directory, 'serial.in'))
+        accelerator = ['-accel', 'kvm'] if os.access('/dev/kvm', os.W_OK) else []
+        self.qemu = subprocess.Popen([
+            'qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '1G', '-smp', '2'] + accelerator + [
+            '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
+            '-drive', 'if=pflash,format=raw,file=' + os.path.join(self.directory, 'vars.fd'),
+            '-drive', 'format=raw,file=fat:rw:' + esp,
+            '-device', 'qemu-xhci,id=xhci,p2=8,p3=8',
+            '-device', 'usb-kbd,bus=xhci.0'] + disk + list(devices) + [
+            '-serial', 'pipe:' + os.path.join(self.directory, 'serial'),
+            '-display', 'none', '-no-reboot'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=open(os.path.join(self.directory, 'qemu-errors.log'), 'wb'))
+        self.serial_out = os.open(os.path.join(self.directory, 'serial.out'), os.O_RDONLY | os.O_NONBLOCK)
+        self.serial_in = None
+        deadline = time.time() + 30
+        while self.serial_in is None and time.time() < deadline and self.qemu.poll() is None:
+            try:
+                descriptor = os.open(os.path.join(self.directory, 'serial.in'), os.O_WRONLY | os.O_NONBLOCK)
+                os.set_blocking(descriptor, True)
+                self.serial_in = os.fdopen(descriptor, 'wb', buffering=0)
+            except OSError:
+                time.sleep(0.1)
+        self.received = bytearray()
+        self.counter = 0
+
+    def collect(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end and self.qemu.poll() is None:
+            try:
+                chunk = os.read(self.serial_out, 65536)
+                if chunk:
+                    self.received.extend(chunk)
+                    continue
+            except BlockingIOError:
+                pass
+            time.sleep(0.05)
+
+    def wait_for(self, pattern, seconds, start=0):
+        end = time.time() + seconds
+        while time.time() < end and self.qemu.poll() is None:
+            self.collect(0.2)
+            if re.search(pattern, self.log()[start:], re.M):
+                return True
+        return re.search(pattern, self.log()[start:], re.M) is not None
+
+    def log(self):
+        return self.received.decode('utf-8', 'replace')
+
+    def send(self, data):
+        for byte in data:
+            try:
+                self.serial_in.write(bytes([byte]))
+            except (BrokenPipeError, AttributeError):
+                return
+            time.sleep(0.02)
+
+    def run(self, command, seconds=60):
+        self.counter += 1
+        marker = 'DONE%d' % self.counter
+        start = len(self.log())
+        self.send(command.encode() + b'; echo ' + marker.encode() + b'-$?\r')
+        self.wait_for(re.escape(marker) + r'-\d', seconds, start + len(command))
+        self.collect(0.3)
+        return self.log()[start:]
+
+    def stop(self):
+        if self.qemu.poll() is None:
+            self.qemu.kill()
+        self.qemu.wait()
+        path = os.path.join(self.directory, 'serial.log')
+        with open(path, 'wb') as output:
+            output.write(self.received)
+        logs.append(path)
+
+
+def check(name, passed):
+    checks.append((name, bool(passed)))
+
+
+def has(text, pattern):
+    return re.search(pattern, text, re.M) is not None
+
+
+def system_disk_arguments(image, snapshot=True):
+    drive = 'if=none,id=system,format=raw,file=' + image
+    if snapshot:
+        drive += ',snapshot=on'
+    return ['-drive', drive, '-device', 'virtio-blk-pci,drive=system']
+
+
+NETWORK = ['-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0']
+
+# --- safe mode -------------------------------------------------------------
+
+machine = Machine('safe-mode', 'safemode', system_disk_arguments(system_disk), NETWORK + ['-vga', 'std'])
+shell = machine.wait_for(SHELL, 240)
+log = machine.log()
+check('safe mode: the kernel says so', has(log, r'\[modules\] safe mode: the boot set and the modules marked safe'))
+check('safe mode: the shell started (the system volume from the boot set)', shell)
+check('safe mode: virtio-net is not loaded', not has(log, r'\[modules\] linked virtio-net '))
+check('safe mode: bochs (the display driver) is not loaded', not has(log, r'\[modules\] linked bochs '))
+check('safe mode: PS/2 from the boot set', has(log, r'\[modules\] linked i8042 at .*from the boot set'))
+check('safe mode: the USB keyboard has its driver (usb-hid, boot set)',
+      has(log, r'\[modules\] linked usb-hid at .*from the boot set'))
+check('safe mode: login says safe mode is on', has(log, r'Safe mode: only the boot set\'s drivers and input run'))
+if shell:
+    output = machine.run('devices show 1af4:1000')
+    check('safe mode: virtio-net\'s device is DEVICE-DISABLED/SAFE-MODE', has(output, r'DEVICE-DISABLED/SAFE-MODE'))
+    check('safe mode: with the reason', has(output, r'not loaded in safe mode'))
+    output = machine.run('devices info')
+    check('safe mode: devices info says so', has(output, r'Safe mode: only the boot set'))
+    output = machine.run('cat /dev/modules')
+    check('safe mode: /dev/modules says safe-mode on', has(output, r'^safe-mode on'))
+    machine.run('sleep 3')
+    check('safe mode: nothing loads virtio-net later', not has(machine.log(), r'\[modules\] linked virtio-net '))
+machine.stop()
+
+# --- the boot menu ------------------------------------------------------------
+
+MENU = 'timeout = 60\nThe usual start | \n'
+# S: safe mode.
+machine = Machine('menu-safe', '', system_disk_arguments(system_disk), NETWORK, MENU)
+listed = machine.wait_for(r'Disable a driver for this boot', 120)
+check('boot menu: the built-in entries are listed with menu.txt\'s',
+      listed and has(machine.log(), r'Safe mode: the boot set and input only') and
+      has(machine.log(), r'The usual start'))
+machine.send(b'S')
+check('boot menu: S starts safe mode', machine.wait_for(r'Boot choice: Safe mode', 30))
+check('boot menu: the kernel got safemode', machine.wait_for(r'\[modules\] safe mode: ', 180))
+machine.stop()
+
+# D: the driver list; Space marks the first, T types one, Enter starts.
+machine = Machine('menu-disable', 'driver.disable=rtl8139', system_disk_arguments(system_disk), NETWORK, MENU)
+listed = machine.wait_for(r'Disable a driver for this boot', 120)
+machine.send(b'D')
+shown = machine.wait_for(r'Disable a driver for this boot\s*\r?\n.*Space marks', 30)
+with open(os.path.join(esp_directory, 'FreePascalOS', 'boot', 'drivers')) as stream:
+    first = [line.split()[0] for line in stream if line.strip() and not line.startswith('#')][0]
+check('boot menu: D shows the driver list from \\FreePascalOS\\boot\\drivers (first: %s)' % first,
+      shown and has(machine.log(), r'\[ \] %s ' % re.escape(first)))
+machine.send(b' ')
+check('boot menu: Space marks it', machine.wait_for(r'\[x\] %s ' % re.escape(first), 20))
+machine.send(b'T')
+machine.wait_for(r'Driver names, separated by commas: ', 20)
+machine.send(b'virtio-net\r')
+machine.wait_for(r'Typed: virtio-net', 20)
+machine.send(b'\r')
+check('boot menu: Enter starts with them',
+      machine.wait_for(r'Boot choice: disable for this boot: %s,virtio-net' % re.escape(first), 30))
+check('boot menu: joined to options.txt\'s driver.disable=',
+      machine.wait_for(r'Options: .*driver\.disable=rtl8139,%s,virtio-net' % re.escape(first), 120))
+shell = machine.wait_for(SHELL, 240)
+check('boot menu: virtio-net is left out', shell and not has(machine.log(), r'\[modules\] linked virtio-net '))
+if shell:
+    output = machine.run('devices show 1af4:1000')
+    check('boot menu: virtio-net\'s device is disabled by driver.disable=',
+          has(output, r'DEVICE-DISABLED/DRIVER-DISABLED'))
+machine.stop()
+
+# --- last known good ------------------------------------------------------------
+
+disk = os.path.join(work, 'system-lkg.img')
+shutil.copy(system_disk, disk)
+HANG = 'driver.test=recovery driver.inject=recovery-test:hang-in=start'
+machine = Machine('lkg-hang', HANG, system_disk_arguments(disk, snapshot=False), ['-device', 'edu'])
+hung = machine.wait_for(r'\[inject\] recovery-test: hang-in', 240)
+check('last known good: the test module hangs in its start', hung)
+# The record is on the disk before the module loads: wait a moment, then
+# stop the machine as a power cut would.
+machine.collect(2)
+machine.stop()
+
+machine = Machine('lkg-next', HANG + ' driver.last-known-good=on', system_disk_arguments(disk, snapshot=False),
+                  ['-device', 'edu'])
+shell = machine.wait_for(SHELL, 240)
+log = machine.log()
+check('last known good: the next boot names the module',
+      has(log, r'\[modules\] last known good: the last boot stopped while recovery-test was starting'))
+check('last known good: and leaves it out (driver.last-known-good=on)',
+      has(log, r'recovery-test was starting: left out for this boot'))
+check('last known good: the machine starts', shell)
+check('last known good: the module did not hang again', not has(log, r'\[inject\] recovery-test: hang-in'))
+if shell:
+    output = machine.run('devices show 1234:11e8')
+    check('last known good: its device is DEVICE-DISABLED/LAST-KNOWN-GOOD',
+          has(output, r'DEVICE-DISABLED/LAST-KNOWN-GOOD'))
+    output = machine.run('devices info')
+    check('last known good: devices info says why',
+          has(output, r'The last start stopped while recovery-test was starting: it is left out for this boot'))
+    output = machine.run('cat /dev/modules')
+    check('last known good: /dev/modules names it', has(output, r'^last-known-good recovery-test disabled'))
+    machine.run('sync')
+machine.stop()
+
+machine = Machine('lkg-after', 'driver.last-known-good=on', system_disk_arguments(disk, snapshot=False))
+shell = machine.wait_for(SHELL, 240)
+check('last known good: the boot after names nothing (the last one settled)',
+      shell and not has(machine.log(), r'\[modules\] last known good: '))
+machine.stop()
+
+failed = False
+for name, passed in checks:
+    print('[control] ' + ('pass: ' if passed else 'FAIL: ') + name)
+    failed = failed or not passed
+if failed:
+    print('[control] serial logs: ' + ' '.join(logs))
+    print('CONTROL TEST FAILED')
+    sys.exit(1)
+shutil.rmtree(work, ignore_errors=True)
+print('CONTROL TEST PASSED: %d checks' % len(checks))

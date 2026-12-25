@@ -71,29 +71,26 @@ uses
 
 const
   ModulesPath = '/dev/modules';
-  ChunkBytes = 16384;
+  { The kernel's whole text (Modules.Requests' ModuleListTextCapacity). }
+  ModulesTextBytes = 16384;
 
+{ One read: the device writes its whole text at each read and does not
+  move on (drivers.pas reads it the same way). }
 function ReadModulesText: string;
 var
   Handle: Int64;
-  Chunk: array[0..ChunkBytes - 1] of Char;
   Got: Int64;
-  Start: Integer;
 begin
   Result := '';
   Handle := KernelOpen(ModulesPath, OpenRead);
   if Handle < 0 then
     Exit;
-  repeat
-    Got := KernelRead(Handle, @Chunk[0], ChunkBytes);
-    if Got > 0 then
-    begin
-      Start := Length(Result);
-      SetLength(Result, Start + Got);
-      Move(Chunk[0], Result[Start + 1], Got);
-    end;
-  until Got <= 0;
+  SetLength(Result, ModulesTextBytes);
+  Got := KernelRead(Handle, @Result[1], ModulesTextBytes);
   KernelClose(Handle);
+  if Got < 0 then
+    Got := 0;
+  SetLength(Result, Got);
 end;
 
 { The words of the line of Text starting with Key and a space, '' if none. }

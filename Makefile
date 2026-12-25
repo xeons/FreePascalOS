@@ -1364,6 +1364,16 @@ recovery-qemu-test: esp $(SYSTEM_DISK)
 module-unload-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-module-unload.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# Control (migration phase 8, docs/architecture/driver-framework.md, "As
+# built (phase 8)"): safe mode (the boot set and the safe modules only,
+# the rest DEVICE-DISABLED/SAFE-MODE), the boot menu's Safe mode and
+# Disable a driver... driven over the serial console, and last known
+# good (a module hanging in its start, the machine stopped, the next
+# boot naming it and leaving it out with driver.last-known-good=on).
+.PHONY: control-qemu-test
+control-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-control.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The same with supervisor protection keys on (pks=on; QEMU's TCG, which
 # has PKS, KVM giving guests none): the kernel's data tagged, modules'
 # calls into the kernel through their thunks, the test module's write

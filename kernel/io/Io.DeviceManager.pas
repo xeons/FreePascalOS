@@ -309,7 +309,9 @@ uses
   Io.ResourceLedger,
   Io.RuntimePower,
   Modules.Area,
-  Kernel.RecoveryPoints;
+  Kernel.RecoveryPoints,
+  Io.FaultInjectionRules,
+  Io.FaultInjection;
 
 const
   DisableListLength = 256;
@@ -1444,6 +1446,10 @@ type
 
 procedure CallStartDevice(Argument: Pointer);
 begin
+  { driver.inject=...:hang-in=start: the start never returns (the last
+    known good test: the machine stops while a module starts). }
+  if HangWanted(PStartCall(Argument)^.Node, InjectionRoutineStart) then
+    HangOnPurpose;
   PStartCall(Argument)^.Status := PStartCall(Argument)^.Driver^.StartDevice(PStartCall(Argument)^.Node);
 end;
 
@@ -1807,17 +1813,9 @@ begin
         DisabledMatches := True
       else
         Result := True;
-  if not Result and DisabledMatches and (Node^.CandidateCount = 0) then
+  if Result or DisabledMatches then
   begin
-    FindCandidates(Node);
-    if (Node^.CandidateCount > 0) and (ChosenIndex(Node) < 0) then
-    begin
-      Code := SayDisabled(Node, @Reason[0], SizeOf(Reason));
-      SetDeviceNodeState(Node, DeviceStateDisabled, Code, @Reason[0], 0);
-    end;
-  end;
-  if Result then
-  begin
+    { The candidates found again, those that declined kept declined. }
     DeclinedCount := 0;
     for Index := 0 to Node^.CandidateCount - 1 do
       if Node^.Candidates[Index].Outcome = DeviceCandidateDeclined then
@@ -1830,6 +1828,20 @@ begin
       for Kept := 0 to DeclinedCount - 1 do
         if Node^.Candidates[Index].DriverIndex = Declined[Kept] then
           Node^.Candidates[Index].Outcome := DeviceCandidateDeclined;
+  end;
+  if not Result and DisabledMatches then
+  begin
+    { Only a disabled driver is left (the others declined, or there
+      were none): that is why it has none, the status says so
+      (driver.disable=, safe mode, last known good). }
+    if (Node^.CandidateCount > 0) and (ChosenIndex(Node) < 0) then
+    begin
+      Code := SayDisabled(Node, @Reason[0], SizeOf(Reason));
+      SetDeviceNodeState(Node, DeviceStateDisabled, Code, @Reason[0], 0);
+    end;
+  end;
+  if Result then
+  begin
     if ChosenIndex(Node) >= 0 then
       SetDeviceNodeState(Node, DeviceStateFound, DeviceStatusNone, nil, 0)
     else

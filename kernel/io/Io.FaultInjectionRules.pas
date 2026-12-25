@@ -271,7 +271,7 @@ begin
   begin
     Rule.Kind := InjectionHangIn;
     if not ReadRoutine(Value, ValueLength, Rule.Routine) or
-       not (Rule.Routine in [InjectionRoutineStop, InjectionRoutineRemove]) then
+       not (Rule.Routine in [InjectionRoutineStart, InjectionRoutineStop, InjectionRoutineRemove]) then
       Exit;
   end
   else if SameText(Text, Equals, 'alloc-fail') then
