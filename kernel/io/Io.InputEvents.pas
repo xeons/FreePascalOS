@@ -25,7 +25,9 @@
   open, the keyboards' characters stop going to the text console (they
   come as events instead), and when it closes they go back. Drivers add
   events from any level, interrupt handlers included (AddInputEvent);
-  nobody listening, they are dropped. Each device gets a source number
+  nobody listening, they are dropped, but each switch's last value
+  (the lid, tablet mode) is kept and told to the next program that
+  opens it. Each device gets a source number
   (NewInputSource) the events carry. Reads return whole events, as many
   as fit and have arrived, waiting for at least one.
 }
@@ -78,6 +80,7 @@ uses
 const
   RingCapacity = 256;
   OwnerOnly = $180; { rw------- }
+  SwitchCodes = 8;
 
 var
   Driver: PDriverObject;
@@ -93,6 +96,11 @@ var
   KeyboardCounters: array[TKeyboardCounter] of TKeyboardCounterRoutine;
   { Signaled while events wait to be read. }
   Ready: TEvent;
+  { Each switch's last value (InputSwitch*; -1 none yet), told again to
+    a new reader: a convertible already folded into a tablet when the
+    display server starts says so once, at boot, when nobody listens. }
+  SwitchValues: array[0..SwitchCodes - 1] of LongInt = (-1, -1, -1, -1, -1, -1, -1, -1);
+  SwitchSources: array[0..SwitchCodes - 1] of Word;
 
 { Moves whole events into Request; Lock held. }
 function TakeEventsLocked(var Request: TIoRequest): QWord;
@@ -150,6 +158,12 @@ procedure AddInputEvent(var Event: TAbiInputEvent);
 var
   WereEnabled: Boolean;
 begin
+  { Plain stores: safe at any level. }
+  if (Event.Kind = InputEventSwitch) and (Event.Code < SwitchCodes) then
+  begin
+    SwitchSources[Event.Code] := Event.Source;
+    SwitchValues[Event.Code] := Event.Value;
+  end;
   if not Taken then
     Exit;
   Event.Time := UptimeMilliseconds;
@@ -192,6 +206,26 @@ end;
 
 { --- The device ------------------------------------------------------------- }
 
+procedure ReplaySwitches;
+var
+  Code: LongWord;
+  Value: LongInt;
+  Event: TAbiInputEvent;
+begin
+  for Code := 0 to SwitchCodes - 1 do
+  begin
+    Value := SwitchValues[Code];
+    if Value < 0 then
+      Continue;
+    FillMemory(@Event, SizeOf(Event), 0);
+    Event.Kind := InputEventSwitch;
+    Event.Source := SwitchSources[Code];
+    Event.Code := Code;
+    Event.Value := Value;
+    AddInputEvent(Event);
+  end;
+end;
+
 function OpenEvents(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   WereEnabled: Boolean;
@@ -211,8 +245,10 @@ begin
   ReleaseSpinLockAtCurrentLevel(Lock);
   RestoreInterrupts(WereEnabled);
   LowerPriorityLevel(PreviousLevel);
-  { The taker hears how many mice there are (Io.PointerDevices). }
+  { The taker hears how many mice there are (Io.PointerDevices), and
+    where the switches stand. }
   AnnouncePointerDevices;
+  ReplaySwitches;
   Result := ErrorNone;
 end;
 
