@@ -47,6 +47,8 @@
                limit of the next boots
     devices    what the Device Manager shows, and buttons that open it
                (by type, the devices without a driver, the resources)
+    problems   whether a dialog shows when a program stops working,
+               and the problem reports kept in /var/crash
 
   PAGE opens that page first. The window can be resized and maximized
   (down to the size the pages were made for; a page taller than the
