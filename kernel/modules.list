@@ -586,6 +586,13 @@ roots Drivers.VirtioGpu
 entry register Drivers.VirtioGpu RegisterVirtioGpuDriver
 rule pci pci:v1AF4d1050
 
+module intel-gpu
+description Intel GPUs (i915)
+arch amd64
+roots Drivers.IntelGpu
+entry register Drivers.IntelGpu RegisterIntelGpuDriver
+rule pci pci:v8086c03
+
 module amdgpu
 description AMD GPUs (amdgpu)
 # AmdGpu.PageTables: the GMC page table entries, not used by the driver

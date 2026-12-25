@@ -69,7 +69,9 @@ interface
 
 { The driver of Intel GPUs (display class, a platform it knows): it only
   takes over the firmware's display, in Drivers.Displays's console step
-  (then the firmware framebuffer is not registered); outside it, it
+  (then the firmware framebuffer is not registered) or, loaded as a
+  module after it, from the firmware's display registered then
+  (Drivers.DisplayHolds.RemoveConflictingFirmwareDisplay); otherwise it
   declines. }
 procedure RegisterIntelGpuDriver;
 
@@ -138,6 +140,7 @@ uses
   Io.DeviceManager,
   Io.PciBus,
   Drivers.DisplayDevice,
+  Drivers.DisplayHolds,
   Drivers.IntelGpuStop,
   Drivers.FirmwareConsole;
 
@@ -555,6 +558,7 @@ var
   Pci: PPciDevice;
   Facts: TIntelPlatformFacts;
   Again: Boolean;
+  Late: Boolean;
 begin
   Pci := PciOfNode(Node);
   if not FindIntelPlatform(Pci^.DeviceId, Facts) then
@@ -565,7 +569,10 @@ begin
   { Started again after its stop: the console's display waits for it,
     and the pipes show the firmware's framebuffer as at boot. }
   Again := ConsoleDisplayAwaitsDriver;
-  if not Again and (not ConsoleTakeoverIsOpen or ConsoleIsTaken) then
+  { Loaded after the console step (a module): the firmware's display is
+    still the console's, on the pipes as the firmware set them. }
+  Late := not Again and not ConsoleTakeoverIsOpen and FirmwareDisplayIsUntaken;
+  if not Again and not Late and (not ConsoleTakeoverIsOpen or ConsoleIsTaken) then
   begin
     SetNodeReason(Node, 'only takes the firmware''s console over');
     Exit(DeviceStartDeclined);
@@ -575,12 +582,27 @@ begin
     SetNodeReason(Node, 'left alone by the graphics options');
     Exit(DeviceStartDeclined);
   end;
+  { i915_driver_probe's aperture_remove_conflicting_pci_devices: the
+    firmware's display is held for this node, so the display emulation's
+    registration takes /dev/display over (ConsoleDisplayAwaitsDriver),
+    as after a restart. Then the takeover reads the pipes back as the
+    firmware left them (intel_modeset_setup_hw_state) and moves the
+    console onto them (the initial plane's framebuffer). }
+  if Late and not RemoveConflictingFirmwareDisplay(Node) then
+  begin
+    SetNodeReason(Node, 'the firmware''s framebuffer is not in this GPU''s memory: left to the firmware');
+    Exit(DeviceStartDeclined);
+  end;
   DisplayLeftAlone := False;
   if TakeConsole(Node, Pci, Facts, FirmwareFramebuffer) then
   begin
     MarkConsoleTaken;
     Exit(DeviceStartOk);
   end;
+  { What did not take the pipes left them as the firmware set them: its
+    framebuffer is the console's display again. }
+  if Late then
+    GiveFirmwareDisplayBack(Node);
   if DisplayLeftAlone then
   begin
     SetNodeReason(Node, 'left alone (intel.display=off)');

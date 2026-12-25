@@ -148,6 +148,8 @@ uses
   Drivers.Rp1,
 {$ifdef CPUX86_64}
   Iommu.EduSelfTest,
+{$endif}
+{$ifdef BUILTIN_INTEL_GPU}
   Drivers.IntelGpu,
 {$endif}
   Drivers.Ahci,
@@ -545,7 +547,7 @@ begin
 {$ifdef BUILTIN_BOCHS}
   RegisterBochsDisplayDriver;
 {$endif}
-{$ifdef CPUX86_64}
+{$ifdef BUILTIN_INTEL_GPU}
   RegisterIntelGpuDriver;
 {$endif}
 {$ifdef BUILTIN_VIRTIO_GPU}

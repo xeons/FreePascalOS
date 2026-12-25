@@ -257,6 +257,7 @@ Graphics.Sharing
 Graphics.SyncObjects
 Graphics.Types
 Drivers.DisplayDevice
+Drivers.DisplayHolds
 Drivers.DisplayModes
 Drivers.Edid
 Drivers.EdidCta
