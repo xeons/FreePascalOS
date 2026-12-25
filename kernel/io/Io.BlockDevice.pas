@@ -647,23 +647,58 @@ end;
 
 { Sends one read or write request for whole blocks to the storage
   device and waits for it. }
+const
+  { Linux's nvme_max_retries (drivers/nvme/host/core.c). }
+  TransferRetriesAfterHold = 5;
+
+{ The disk's holds so far (0 without a gate). }
+function GateHolds(Device: PBlockDevice): QWord;
+begin
+  Result := 0;
+  if Device^.GateReady then
+    Result := DeviceQueueHoldCount(Device^.Gate);
+end;
+
+{ The disk's node stops to start again (a restart, a recovery, a
+  module's reload) or did while the request was in its driver: the
+  request was cut short by the stop, not refused by the disk. }
+function HeldDuring(Device: PBlockDevice; HoldsBefore: QWord): Boolean;
+begin
+  Result := Device^.GateReady and ((GateHolds(Device) <> HoldsBefore) or
+    (DeviceQueueState(Device^.Gate) = DeviceQueueHolding));
+end;
+
 function TransferBlocks(Device: PBlockDevice; Operation: TIoFunction; FirstBlock: QWord;
   BlockCount: LongWord; Buffer: Pointer): Boolean;
 var
   Request: TIoRequest;
+  HoldsBefore: QWord;
+  Retries: LongInt;
 begin
-  FillMemory(@Request, SizeOf(Request), 0);
-  Request.Operation := Operation;
-  Request.Buffer := Buffer;
-  Request.Length := QWord(BlockCount) * Device^.BlockSize;
-  Request.Offset := FirstBlock * Device^.BlockSize;
-  if not EnterGates(Device) then
-    Exit(False);
-  { ledtrig-disk's disk-activity, disk-read and disk-write. }
-  NoteDiskActivity(Operation = IoFunctionWrite);
-  Result := (CallDriverAndWaitBounded(Device^.StorageDevice, Request, False) = ErrorNone) and
-    (QWord(Request.Information) = Request.Length);
-  LeaveGates(Device);
+  Retries := 0;
+  repeat
+    FillMemory(@Request, SizeOf(Request), 0);
+    Request.Operation := Operation;
+    Request.Buffer := Buffer;
+    Request.Length := QWord(BlockCount) * Device^.BlockSize;
+    Request.Offset := FirstBlock * Device^.BlockSize;
+    HoldsBefore := GateHolds(Device);
+    if not EnterGates(Device) then
+      Exit(False);
+    { ledtrig-disk's disk-activity, disk-read and disk-write. }
+    NoteDiskActivity(Operation = IoFunctionWrite);
+    Result := (CallDriverAndWaitBounded(Device^.StorageDevice, Request, False) = ErrorNone) and
+      (QWord(Request.Information) = Request.Length);
+    LeaveGates(Device);
+    { A request its driver's stop cut short is sent again once the node
+      runs again (the gate holds it until then), as blk-mq requeues the
+      requests a controller reset ended and libata's error handler
+      retries the commands it aborted, at most nvme_max_retries (5)
+      times. A hold that ends in failing (an unbind) fails the gate. }
+    if Result or not HeldDuring(Device, HoldsBefore) or (Retries >= TransferRetriesAfterHold) then
+      Break;
+    Inc(Retries);
+  until False;
 end;
 
 { The device's own blocks, below any overlay. }
@@ -905,6 +940,7 @@ var
   Shift: QWord;
   Index: Integer;
   Write: PBlockWrite;
+  HoldsBefore: QWord;
 begin
   for Index := 0 to Count - 1 do
     if not RangeIsValid(Device, Writes[Index].FirstBlock, Writes[Index].BlockCount) then
@@ -935,6 +971,7 @@ begin
     Shift := Shift + Disk^.FirstBlockOnParent;
     Disk := Disk^.Parent;
   end;
+  HoldsBefore := GateHolds(Disk);
   if not EnterGates(Disk) then
     Exit(False);
   { All in flight at once, each a bounded request (or, without memory
@@ -963,6 +1000,18 @@ begin
       Result := False;
   end;
   LeaveGates(Disk);
+  { Writes its driver's stop cut short: again, one by one (each retried
+    as TransferBlocks retries). }
+  if Result or not HeldDuring(Disk, HoldsBefore) then
+    Exit;
+  Result := True;
+  for Index := 0 to Count - 1 do
+  begin
+    Write := @Writes[Index];
+    if ((Write^.Request.Status <> ErrorNone) or (QWord(Write^.Request.Information) <> Write^.Request.Length)) and
+       not TransferBlocks(Disk, IoFunctionWrite, Shift + Write^.FirstBlock, Write^.BlockCount, Write^.Buffer) then
+      Result := False;
+  end;
 end;
 
 function FlushBlockDevice(Device: PBlockDevice): Boolean;
@@ -970,6 +1019,8 @@ var
   Request: TIoRequest;
   Status: LongInt;
   Shift: QWord;
+  HoldsBefore: QWord;
+  Retries: LongInt;
 begin
   if Device^.BypassesOverlay then
     Device := DiskUnder(Device, Shift)
@@ -981,13 +1032,20 @@ begin
     Exit(True);
   if Device^.IsRemoved then
     Exit(False);
-  FillMemory(@Request, SizeOf(Request), 0);
-  Request.Operation := IoFunctionFlush;
-  if not EnterGates(Device) then
-    Exit(False);
-  Status := CallDriverAndWaitBounded(Device^.StorageDevice, Request, False);
-  LeaveGates(Device);
-  Result := (Status = ErrorNone) or (Status = ErrorUnsupported);
+  Retries := 0;
+  repeat
+    FillMemory(@Request, SizeOf(Request), 0);
+    Request.Operation := IoFunctionFlush;
+    HoldsBefore := GateHolds(Device);
+    if not EnterGates(Device) then
+      Exit(False);
+    Status := CallDriverAndWaitBounded(Device^.StorageDevice, Request, False);
+    LeaveGates(Device);
+    Result := (Status = ErrorNone) or (Status = ErrorUnsupported);
+    if Result or not HeldDuring(Device, HoldsBefore) or (Retries >= TransferRetriesAfterHold) then
+      Break;
+    Inc(Retries);
+  until False;
 end;
 
 { The largest discard request: what the disk takes, and never more than
