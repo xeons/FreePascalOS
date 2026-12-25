@@ -222,6 +222,8 @@ end;
 
 procedure AddStation(Device: PAcDevice; constref Peer: TPeerCapabilities; SupportedRates: LongWord;
   Bandwidth: Byte);
+var
+  Index: Integer;
 begin
   Device^.StationPeer := Peer;
   Device^.StationHt := Peer.HasHt;
@@ -233,6 +235,9 @@ begin
   Device^.StationRssiLevel := 0;
   UpdateStation(Device, True);
   SendMediaStatus(Device, Device^.MacId, True);
+  { sta_info_alloc: last_seq_ctrl starts at USHRT_MAX. }
+  for Index := Low(Device^.StationLastSequenceControl) to High(Device^.StationLastSequenceControl) do
+    Device^.StationLastSequenceControl[Index] := $FFFF;
   Device^.StationAdded := True;
   Device^.RateReported := False;
 end;

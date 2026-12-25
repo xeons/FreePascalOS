@@ -23,7 +23,8 @@
   station's reserved pages, rtw_tx_report_handle's V0 and V1 reports,
   rtw_coex_bt_info_notify on canned C2H_BT_INFO payloads, the TX
   descriptor's A-MPDU, RTS and report fields, the ADDBA request and
-  response, ieee80211_start_tx_ba_session's checks and regd.c's map.
+  response, ieee80211_start_tx_ba_session's checks, the block-ack
+  request (ieee80211_rx_h_ctrl) and regd.c's map.
 }
 unit WirelessTest.RealtekAcLink;
 
@@ -43,7 +44,10 @@ uses
   RealtekWirelessAc.BluetoothInfo,
   RealtekWirelessAc.Descriptors,
   RealtekWirelessAc.BlockAckFrames,
-  RealtekWirelessAc.RegulatoryMap;
+  RealtekWirelessAc.RegulatoryMap,
+  Wireless.Adapters,
+  MediatekWireless.BlockAckCommands,
+  MediatekWireless.Reorder;
 
 function SameBytes(constref Command: TH2cCommand; const Expected: array of Byte): Boolean;
 var
@@ -252,6 +256,105 @@ begin
   Check(not FrameWantsAggregation(@Body[0], SizeOf(Body), 0, False), 'rtw88 BA: not for EAPOL');
 end;
 
+{ ieee80211_rx_h_ctrl's view of a block-ack request, and the reorder
+  buffer it moves (the frames after a hole handed on at once). }
+var
+  BarDelivered: array[0..15] of Word;
+  BarDeliveredCount: Integer;
+
+procedure RecordBarFrame(Context: Pointer; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+begin
+  if BarDeliveredCount <= High(BarDelivered) then
+    BarDelivered[BarDeliveredCount] := Frame[0] or (Word(Frame[1]) shl 8);
+  Inc(BarDeliveredCount);
+end;
+
+procedure TestBlockAckRequest;
+const
+  { A BAR from 02:11:22:33:44:55 to 02:AA:BB:CC:DD:EE: TID 0
+    (control 0x0004: compressed bitmap), start 0x065 << 4. }
+  Request: array[0..19] of Byte = ($84, $00, $00, $00, $02, $AA, $BB, $CC, $DD, $EE, $02, $11, $22, $33, $44, $55,
+    $04, $00, $50, $06);
+var
+  Tid: Byte;
+  Start: Word;
+  ReorderTid: TMediatekReorderTid;
+  Pool: PMediatekReorderPool;
+  Info: TWirelessReceiveInfo;
+  Payload: array[0..1] of Byte;
+  Sequence: Word;
+begin
+  { The parser and unexpected_agg are MediatekWireless.BlockAckCommands'
+    (WirelessTest.MediatekBlockAck); here rtw88's use of them. }
+  Check(ParseBlockAckRequest(@Request[0], SizeOf(Request), Tid, Start) and (Tid = 0) and (Start = $65),
+    'rtw88 BAR: the TID and starting sequence number');
+  { Frames 0x64 lost, 0x65 to 0x67 held behind it: the request for 0x65
+    gives up on 0x64 and hands the three on at once. }
+  New(Pool);
+  FillChar(Pool^, SizeOf(Pool^), 0);
+  FillChar(Info, SizeOf(Info), 0);
+  StartMediatekReorder(ReorderTid, 0, $63, 64);
+  BarDeliveredCount := 0;
+  for Sequence := $63 to $67 do
+    if Sequence <> $64 then
+    begin
+      Payload[0] := Sequence and $FF;
+      Payload[1] := Sequence shr 8;
+      ReorderMediatekFrame(ReorderTid, Pool^, Sequence, @Payload[0], SizeOf(Payload), Info, 1000, @RecordBarFrame,
+        nil);
+    end;
+  Check((BarDeliveredCount = 1) and (BarDelivered[0] = $63) and (ReorderTid.FrameCount = 3),
+    'rtw88 BAR: three frames held behind the hole');
+  ReleaseMediatekReorderTo(ReorderTid, Pool^, $65, @RecordBarFrame, nil);
+  Check((BarDeliveredCount = 4) and (BarDelivered[1] = $65) and (BarDelivered[3] = $67) and
+    (ReorderTid.FrameCount = 0) and (ReorderTid.Head = $68), 'rtw88 BAR: the window moved past the hole at once');
+  Dispose(Pool);
+end;
+
+{ ieee80211_rx_h_check_dup on canned headers. }
+procedure TestDuplicates;
+var
+  Last: array[0..16] of Word;
+  Frame: array[0..31] of Byte;
+  Index: Integer;
+begin
+  for Index := 0 to 16 do
+    Last[Index] := $FFFF;
+  { QoS data from the AP (FromDS), TID 5, sequence control 0x1230. }
+  FillChar(Frame, SizeOf(Frame), 0);
+  Frame[0] := $88;
+  Frame[1] := $02;
+  Frame[4] := $02;
+  Frame[22] := $30;
+  Frame[23] := $12;
+  Frame[24] := 5;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[5] = $1230), 'rtw88 dup: the first copy, remembered');
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26), 'rtw88 dup: the same number without the retry bit passes');
+  Frame[1] := $0A;
+  Check(IsDuplicateFrame(Last, @Frame[0], 26), 'rtw88 dup: a retry of the last one is dropped');
+  Frame[24] := 6;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[6] = $1230), 'rtw88 dup: per TID');
+  Frame[24] := $0D;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[13] = $1230), 'rtw88 dup: TID mask 0x0f');
+  { Non-QoS data and management frames share the last entry. }
+  Frame[0] := $08;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24) and (Last[16] = $1230), 'rtw88 dup: non-QoS in the last entry');
+  Frame[0] := $D0;
+  Check(IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: a retried action frame with the same number');
+  { Not checked: QoS null, null, control, group-addressed. }
+  Frame[0] := $C8;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26), 'rtw88 dup: QoS null not checked');
+  Frame[0] := $48;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: null function not checked');
+  Frame[0] := $84;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: control frames not checked');
+  Frame[0] := $08;
+  Frame[4] := $01;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: group-addressed frames not checked');
+  Frame[4] := $02;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 23), 'rtw88 dup: a runt is not checked');
+end;
+
 procedure TestRegulatory;
 var
   Band2g, Band5g: Byte;
@@ -279,6 +382,8 @@ begin
   TestBluetoothInfo;
   TestDescriptorFields;
   TestBlockAck;
+  TestBlockAckRequest;
+  TestDuplicates;
   TestRegulatory;
 end;
 
