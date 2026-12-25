@@ -582,20 +582,28 @@ procedure RequestThreadMain(Context: Pointer);
 var
   Id: QWord;
   Overflowed: Boolean;
+  EverOverflowed: Boolean;
   Loaded: Boolean;
   Node: PDeviceNode;
 begin
   repeat
     WaitForEvent(RequestsWaiting);
     Loaded := False;
+    EverOverflowed := False;
     AcquireMutex(IndexLock);
+    { Each take reads and clears the overflow: the one that saw it must
+      be remembered, not only the last (which finds the queue empty). }
     while TakeRequest(Id, Overflowed) do
     begin
+      if Overflowed then
+        EverOverflowed := True;
       Node := FindDeviceNode(Id);
       if (Node <> nil) and LoadModulesForNode(Node) then
         Loaded := True;
     end;
-    if Overflowed and LoadForEveryNode then
+    if Overflowed then
+      EverOverflowed := True;
+    if EverOverflowed and LoadForEveryNode then
       Loaded := True;
     ReleaseMutex(IndexLock);
     if Loaded then
