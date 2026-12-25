@@ -389,6 +389,40 @@ begin
   Check(Checked(T($DF, 0)) = WmiEventInvalid, 'ath10k layout P2P NoA event under 4 bytes fails');
 end;
 
+{ wmi_tlv_svc_rdy_ev, hal_reg_capabilities, the service bitmap and one
+  wlan_host_mem_req, each behind struct wmi_tlv (length, then tag), as
+  ath10k_wmi_tlv_op_pull_svc_rdy_ev reads them; a second array of
+  structures is not the memory requests. }
+procedure TestServiceReadyEvent;
+var
+  Bytes: TByteArray;
+  Ready: TWmiServiceReady;
+  Refusal: TWmiTlvRefusal;
+begin
+  Bytes := HexToBytes(T($20, 108) + L32($1234) + L32($01000000) + L32(53) + L32($5F414351) + L32($4C4D) + L32(0) +
+    L32(0) + L32(7) + L32(0) + L32(1) + L32($1EF) + L32($338001B2) + L32($FFFA) + L32(0) + L32(30) + L32($20) +
+    L32(0) + L32(0) + L32(1) + Zeros(32) +
+    T($21, 36) + L32($6A) + Zeros(16) + L32(1) + L32(14) + L32(36) + L32(165) +
+    T($10, 16) + 'FF000000' + Zeros(12) +
+    T($12, 20) + T($22, 16) + L32(1) + L32(64) + L32(2) + L32(3) +
+    T($12, 0));
+  Check((ParseServiceReady(@Bytes[0], Length(Bytes), Ready) = WmiEventOk) and (Ready.FirmwareBuild = $1234) and
+    (Ready.RfChainCount = 1) and (Ready.HtCapabilities = $1EF) and (Ready.MaximumTransmitPower = 30) and
+    (Ready.SystemCapabilities = $20) and (Ready.AnnouncedMemoryRequests = 1) and (Ready.EepromRegulatoryDomain = $6A) and
+    (Ready.High5GhzChannel = 165) and (Ready.ServiceBitmapLength = 16) and (Ready.ServiceBitmap[0] = $FF) and
+    (Ready.MemoryRequestCount = 1) and (Ready.MemoryRequests[0].RequestId = 1) and
+    (Ready.MemoryRequests[0].UnitSize = 64) and (Ready.MemoryRequests[0].UnitInfo = 2) and
+    (Ready.MemoryRequests[0].UnitCount = 3), 'ath10k service ready event (length, then tag): every field');
+  Bytes := HexToBytes(T($20, 104) + Zeros(104));
+  Check((ExplainTlvs(@Bytes[0], Length(Bytes), Refusal) = WmiEventInvalid) and (Refusal.Tag = $20) and
+    (Refusal.Length = 104) and (Refusal.Minimum = 108) and (Refusal.Offset = 4),
+    'ath10k service ready under 108 bytes: the refusal names tag 32, length 104, minimum 108');
+  Bytes := HexToBytes(T($21, 36) + Zeros(36));
+  Check((ParseServiceReady(@Bytes[0], Length(Bytes), Ready) = WmiEventProtocol) and
+    (Ready.MissingParts = ServiceReadyPartEvent or ServiceReadyPartBitmap or ServiceReadyPartMemoryRequests),
+    'ath10k service ready without the event, bitmap or requests: EPROTO, the parts named');
+end;
+
 procedure TestHtt;
 var
   Count: Integer;
@@ -455,6 +489,7 @@ begin
   TestPeersAndKeys;
   TestStation;
   TestEventChecks;
+  TestServiceReadyEvent;
   TestHtt;
 end;
 

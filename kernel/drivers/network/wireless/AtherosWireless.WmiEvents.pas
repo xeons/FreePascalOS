@@ -57,6 +57,11 @@ uses
   AtherosWireless.WmiConstants;
 
 const
+  { The parts of the service ready event that must be there. }
+  ServiceReadyPartEvent = 1;
+  ServiceReadyPartRegulatory = 2;
+  ServiceReadyPartBitmap = 4;
+  ServiceReadyPartMemoryRequests = 8;
   WmiEventOk = 0;
   WmiEventInvalid = -22;
   WmiEventProtocol = -71;
@@ -69,6 +74,12 @@ const
   ExtendedServiceBitmapBytes = 16;
 
 type
+  { Where ath10k_wmi_tlv_iter stopped: the byte of the TLV's value, its
+    tag and length, the bytes there were and the policy's minimum. }
+  TWmiTlvRefusal = record
+    Offset, Tag, Length, Left, Minimum: Integer;
+  end;
+
   TWmiMemoryRequest = record
     RequestId: LongWord;
     UnitSize: LongWord;
@@ -96,6 +107,14 @@ type
     MemoryRequests: array[0..MaximumMemoryRequests - 1] of TWmiMemoryRequest;
     ServiceBitmapLength: Integer;
     ServiceBitmap: array[0..ServiceBitmapBytes - 1] of Byte;
+    { Why a parse failed (for the log): the TLV refused (the event's, or
+      the memory requests' at MemoryRequestsOffset), the parts missing
+      (ServiceReadyPart* bits), the ABI words. }
+    Refusal: TWmiTlvRefusal;
+    RefusedInMemoryRequests: Boolean;
+    MemoryRequestsOffset: Integer;
+    MissingParts: LongWord;
+    AbiNamespace: array[0..3] of LongWord;
   end;
 
   TWmiScanEventData = record
@@ -129,6 +148,8 @@ type
 function ReadLe32At(Data: PByte): LongWord; inline;
 { ath10k_wmi_tlv_iter's checks over a whole event. }
 function CheckTlvs(Data: PByte; Length: Integer): Integer;
+{ The same, saying where it stopped. }
+function ExplainTlvs(Data: PByte; Length: Integer; out Refusal: TWmiTlvRefusal): Integer;
 { The last TLV with Tag (its value and length); False if none. }
 function FindTlv(Data: PByte; Length: Integer; Tag: Word; out Value: PByte; out ValueLength: Integer): Boolean;
 
@@ -223,27 +244,50 @@ begin
   end;
 end;
 
-function CheckTlvs(Data: PByte; Length: Integer): Integer;
+function ExplainTlvs(Data: PByte; Length: Integer; out Refusal: TWmiTlvRefusal): Integer;
 var
   Position, TlvLength: Integer;
   Tag: Word;
 begin
+  Refusal.Offset := 0;
+  Refusal.Tag := -1;
+  Refusal.Length := 0;
+  Refusal.Left := 0;
+  Refusal.Minimum := 0;
   Position := 0;
   while Position < Length do
   begin
     if Length - Position < TlvHeaderBytes then
+    begin
+      Refusal.Offset := Position;
+      Refusal.Left := Length - Position;
+      Refusal.Minimum := TlvHeaderBytes;
       Exit(WmiEventInvalid);
+    end;
     { struct wmi_tlv: the length, then the tag. }
     TlvLength := ReadLe16At(Data + Position);
     Tag := ReadLe16At(Data + Position + 2);
     Inc(Position, TlvHeaderBytes);
+    Refusal.Offset := Position;
+    Refusal.Tag := Tag;
+    Refusal.Length := TlvLength;
+    Refusal.Left := Length - Position;
+    Refusal.Minimum := MinimumLength(Tag);
     if TlvLength > Length - Position then
       Exit(WmiEventInvalid);
     if TlvLength < MinimumLength(Tag) then
       Exit(WmiEventInvalid);
     Inc(Position, TlvLength);
   end;
+  Refusal.Tag := -1;
   Result := WmiEventOk;
+end;
+
+function CheckTlvs(Data: PByte; Length: Integer): Integer;
+var
+  Refusal: TWmiTlvRefusal;
+begin
+  Result := ExplainTlvs(Data, Length, Refusal);
 end;
 
 function FindTlv(Data: PByte; Length: Integer; Tag: Word; out Value: PByte; out ValueLength: Integer): Boolean;
@@ -278,11 +322,11 @@ var
   Request: PByte;
 begin
   FillChar(Ready, SizeOf(Ready), 0);
-  Result := CheckTlvs(Data, Length);
+  Result := ExplainTlvs(Data, Length, Ready.Refusal);
   if Result <> WmiEventOk then
     Exit;
   { ath10k_wmi_tlv_svc_rdy_parse: the first array of 32-bit words is the
-    service bitmap. }
+    service bitmap, the first array of structures the memory requests. }
   Event := nil;
   Regulatory := nil;
   Bitmap := nil;
@@ -298,9 +342,11 @@ begin
       TagServiceReady: Event := Data + Position + TlvHeaderBytes;
       TagHalRegulatoryCapabilities: Regulatory := Data + Position + TlvHeaderBytes;
       TagArrayStruct:
+        if Requests = nil then
         begin
           Requests := Data + Position + TlvHeaderBytes;
           RequestsLength := TlvLength;
+          Ready.MemoryRequestsOffset := Position + TlvHeaderBytes;
         end;
       TagArrayUint32:
         if Bitmap = nil then
@@ -311,8 +357,21 @@ begin
     end;
     Inc(Position, TlvHeaderBytes + TlvLength);
   end;
-  if (Event = nil) or (Regulatory = nil) or (Bitmap = nil) or (Requests = nil) then
+  if Event = nil then
+    Ready.MissingParts := Ready.MissingParts or ServiceReadyPartEvent;
+  if Regulatory = nil then
+    Ready.MissingParts := Ready.MissingParts or ServiceReadyPartRegulatory;
+  if Bitmap = nil then
+    Ready.MissingParts := Ready.MissingParts or ServiceReadyPartBitmap;
+  if Requests = nil then
+    Ready.MissingParts := Ready.MissingParts or ServiceReadyPartMemoryRequests;
+  if Ready.MissingParts <> 0 then
     Exit(WmiEventProtocol);
+  Ready.SoftwareVersion0 := ReadLe32At(Event + 4);
+  Ready.AbiNamespace[0] := ReadLe32At(Event + 12);
+  Ready.AbiNamespace[1] := ReadLe32At(Event + 16);
+  Ready.AbiNamespace[2] := ReadLe32At(Event + 20);
+  Ready.AbiNamespace[3] := ReadLe32At(Event + 24);
   if (ReadLe32At(Event + 4) <> WmiAbiVersion0) or (ReadLe32At(Event + 12) <> WmiAbiNamespace0) or
     (ReadLe32At(Event + 16) <> WmiAbiNamespace1) or (ReadLe32At(Event + 20) <> WmiAbiNamespace2) or
     (ReadLe32At(Event + 24) <> WmiAbiNamespace3) then
@@ -339,16 +398,25 @@ begin
   Ready.ServiceBitmapLength := BitmapLength;
   Move(Bitmap^, Ready.ServiceBitmap[0], BitmapLength);
   { ath10k_wmi_tlv_parse_mem_reqs over the array. }
-  Result := CheckTlvs(Requests, RequestsLength);
+  Result := ExplainTlvs(Requests, RequestsLength, Ready.Refusal);
   if Result <> WmiEventOk then
+  begin
+    Ready.RefusedInMemoryRequests := True;
     Exit;
+  end;
   Inner := 0;
   while Inner < RequestsLength do
   begin
     InnerLength := ReadLe16At(Requests + Inner);
     Tag := ReadLe16At(Requests + Inner + 2);
     if Tag <> TagHostMemoryRequest then
+    begin
+      Ready.RefusedInMemoryRequests := True;
+      Ready.Refusal.Offset := Inner + TlvHeaderBytes;
+      Ready.Refusal.Tag := Tag;
+      Ready.Refusal.Length := InnerLength;
       Exit(WmiEventProtocol);
+    end;
     if Ready.MemoryRequestCount >= MaximumMemoryRequests then
       Exit(WmiEventNoMemory);
     Request := Requests + Inner + TlvHeaderBytes;

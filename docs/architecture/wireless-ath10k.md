@@ -227,7 +227,26 @@ the extended board id path stops at reading the id.
 - `ath10k.stage=N`: stop after stage N: 1 the probe, 2 the BMI download,
   3 the WMI service ready, 4 everything up but no adapter registered.
 
+### WMI-TLV framing
+
+Every WMI command and event is a run of `struct wmi_tlv`: a 16-bit
+length, then a 16-bit tag, then the value (the firmware's header word
+has the tag in its high half). The port had them the other way round,
+in its writer, its readers and its own host tests, so the QCA9377's
+service ready event failed the length checks (-22) on the Acer Spin 1;
+the tests now build their headers as Linux does. The service ready
+parse takes the first array of 32-bit words as the service bitmap and
+the first array of structures as the memory requests
+(`ath10k_wmi_tlv_svc_rdy_parse`).
+
 ### Log lines (tag `ath10k`)
+
+- `failed to parse service ready (N, L bytes): ...` (Linux prints only
+  the number): missing parts by name, the ABI words when they differ, or
+  the TLV refused (tag, length, its byte, the bytes left and the
+  policy's minimum; `memory requests at byte B` when it is inside them).
+- `requested memory chunks number exceeds the limit: N`, `failed to
+  allocate the host memory chunks the firmware asked for: N`.
 
 - `01:00.0 168c:0042: chip_id 0x... (revision N), BAR 0 N KiB`: the
   probe worked (the chip answered after the resets).

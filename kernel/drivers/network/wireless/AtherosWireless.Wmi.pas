@@ -316,6 +316,63 @@ begin
   AppendDecimal(Device^.FirmwareVersion, Position, Ready.SoftwareVersion1 and $FFFF);
 end;
 
+{ Why the service ready event was refused (Linux: "failed to parse
+  service ready: N", with the TLV's place in its debug output). }
+procedure ReportServiceReadyRefusal(Device: PAtherosDevice; const Ready: TWmiServiceReady; Status: Integer);
+begin
+  SayDevice(Device, 'failed to parse service ready (');
+  DebugWriteSignedDecimal(Status);
+  DebugWrite(', ');
+  DebugWriteDecimal(Device^.ServiceReadyLength);
+  DebugWrite(' bytes): ');
+  if Ready.MissingParts <> 0 then
+  begin
+    DebugWrite('missing');
+    if (Ready.MissingParts and ServiceReadyPartEvent) <> 0 then
+      DebugWrite(' the event');
+    if (Ready.MissingParts and ServiceReadyPartRegulatory) <> 0 then
+      DebugWrite(' the regulatory capabilities');
+    if (Ready.MissingParts and ServiceReadyPartBitmap) <> 0 then
+      DebugWrite(' the service bitmap');
+    if (Ready.MissingParts and ServiceReadyPartMemoryRequests) <> 0 then
+      DebugWrite(' the memory requests');
+  end
+  else if Status = WmiEventNotSupported then
+  begin
+    DebugWrite('abi 0x');
+    DebugWriteHex(Ready.SoftwareVersion0, 8);
+    DebugWrite(' ns 0x');
+    DebugWriteHex(Ready.AbiNamespace[0], 8);
+    DebugWrite(' 0x');
+    DebugWriteHex(Ready.AbiNamespace[1], 8);
+    DebugWrite(' 0x');
+    DebugWriteHex(Ready.AbiNamespace[2], 8);
+    DebugWrite(' 0x');
+    DebugWriteHex(Ready.AbiNamespace[3], 8);
+  end
+  else
+  begin
+    if Ready.RefusedInMemoryRequests then
+    begin
+      DebugWrite('memory requests at byte ');
+      DebugWriteDecimal(Ready.MemoryRequestsOffset);
+      DebugWrite(', ');
+    end;
+    DebugWrite('tag ');
+    DebugWriteSignedDecimal(Ready.Refusal.Tag);
+    DebugWrite(' length ');
+    DebugWriteDecimal(Ready.Refusal.Length);
+    DebugWrite(' at byte ');
+    DebugWriteDecimal(Ready.Refusal.Offset);
+    DebugWrite(' (');
+    DebugWriteDecimal(Ready.Refusal.Left);
+    DebugWrite(' bytes left, minimum ');
+    DebugWriteDecimal(Ready.Refusal.Minimum);
+    DebugWrite(')');
+  end;
+  SayEnd;
+end;
+
 function WmiWaitServiceReady(Device: PAtherosDevice): Integer;
 var
   Engine: Integer;
@@ -332,11 +389,19 @@ begin
   end;
   Result := ParseServiceReady(@Device^.ServiceReadyData[0], Device^.ServiceReadyLength, Ready);
   if Result <> WmiEventOk then
+  begin
+    ReportServiceReadyRefusal(Device, Ready, Result);
     Exit;
+  end;
   if Ready.AnnouncedMemoryRequests > MaximumMemoryRequests then
+  begin
+    ReportNumber(Device, 'requested memory chunks number exceeds the limit: ', Ready.AnnouncedMemoryRequests);
     Exit(ErrorInvalid);
+  end;
   KeepServiceReady(Device, Ready);
   Result := AllocateHostMemory(Device, Ready);
+  if Result <> 0 then
+    ReportNumber(Device, 'failed to allocate the host memory chunks the firmware asked for: ', Result);
 end;
 
 function WmiSendInit(Device: PAtherosDevice): Integer;
