@@ -578,8 +578,8 @@ begin
   Check((Classes.Count = 1) and (Classes.Classes[0] = DriverClassSensor), 'sensor hub: a sensor class device');
   Check(Driver.Sensor.Found and (Driver.Sensor.ReportId = 3), 'sensor hub: the light sensor at report 3');
   Feature := Bus.Features[3];
-  Check((Length(Feature) = 15) and (Feature[0] = 3) and (Feature[2] = 1) and (Feature[3] = 1) and
-    (Feature[5] or (Feature[6] shl 8) = 250), 'sensor hub: turned on (all events, full power, 250 ms)');
+  Check((Length(Feature) = 15) and (Feature[0] = 3) and (Feature[2] = 2) and (Feature[3] = 2) and
+    (Feature[5] or (Feature[6] shl 8) = 250), 'sensor hub: turned on (all events 2, full power 2, as Linux; 250 ms)');
   Check(Feature[4] = 1, 'sensor hub: the sensor state byte left as the hub had it');
   Check(Bus.Posted >= 1, 'sensor hub: input reads posted');
   for Index := 0 to 2 do
@@ -607,8 +607,8 @@ begin
   Check(Driver.Readings = 2, 'sensor hub: two readings');
   Driver.StopDevice(0);
   Feature := Bus.Features[3];
-  Check((Length(Feature) = 15) and (Feature[2] = 0) and (Feature[3] = 5),
-    'sensor hub: its stop turns it off (no events, power off)');
+  Check((Length(Feature) = 15) and (Feature[2] = 1) and (Feature[3] = 6),
+    'sensor hub: its stop turns it off (no events 1, power off 6)');
   for Index := 0 to 2 do
     Reads[Index].Free;
   Driver.Free;
@@ -619,8 +619,99 @@ begin
   Driver := THidSensorHubDriver.Create;
   Driver.Quiet := True;
   Driver.AddDevice(Bus, 'hid-test', 1, nil);
-  Check(Driver.StartDevice(Classes) = ErrorNoDevice, 'sensor hub: a collection without a light sensor is refused');
+  Check(Driver.StartDevice(Classes) = ErrorNoDevice, 'sensor hub: a collection without a sensor is refused');
   Driver.Free;
+  Bus.Free;
+end;
+
+const
+  { A synthetic 3D accelerometer, report 4: reporting and power state
+    (named arrays counted from 1, as Linux and Windows write them), a
+    32-bit interval; input: the sensor state and three 16-bit axes in
+    thousandths of g. }
+  AccelerometerDescriptor: array[0..182] of Byte = (
+    $05, $20, $09, $73, $A1, $01, $85, $04,
+    $0A, $16, $03, $15, $01, $25, $06, $75, $08, $95, $01, $A1, $02, $0A, $40, $08, $0A, $41, $08, $0A, $42,
+    $08, $0A, $43, $08, $0A, $44, $08, $0A, $45, $08, $B1, $00, $C0,
+    $0A, $19, $03, $15, $01, $25, $06, $75, $08, $95, $01, $A1, $02, $0A, $50, $08, $0A, $51, $08, $0A, $52,
+    $08, $0A, $53, $08, $0A, $54, $08, $0A, $55, $08, $B1, $00, $C0,
+    $0A, $0E, $03, $15, $00, $27, $FF, $FF, $FF, $FF, $75, $20, $95, $01, $55, $00, $B1, $02,
+    $0A, $01, $02, $15, $00, $25, $06, $75, $08, $95, $01, $A1, $02, $0A, $00, $08, $0A, $01, $08, $0A, $02,
+    $08, $0A, $03, $08, $0A, $04, $08, $0A, $05, $08, $0A, $06, $08, $81, $00, $C0,
+    $0A, $53, $04, $16, $01, $80, $26, $FF, $7F, $75, $10, $95, $01, $55, $0D, $81, $02,
+    $0A, $54, $04, $16, $01, $80, $26, $FF, $7F, $75, $10, $95, $01, $55, $0D, $81, $02,
+    $0A, $55, $04, $16, $01, $80, $26, $FF, $7F, $75, $10, $95, $01, $55, $0D, $81, $02,
+    $C0);
+
+procedure TestSensorHubAccelerometer;
+var
+  Bus: TModelHidBus;
+  Driver: THidSensorHubDriver;
+  Completer: TListCompleter;
+  Classes: TClassDeviceList;
+  Reads: array[0..3] of TTestRequest;
+  Event: TAbiDriverSensorEvent;
+  Completion: TCompletion;
+  Feature: TBytes;
+  Combined: array of Byte;
+  Index: LongInt;
+begin
+  { The light sensor's hub with the accelerometer after it. }
+  SetLength(Combined, Length(FrameworkSensorHubDescriptor) + Length(AccelerometerDescriptor));
+  Move(FrameworkSensorHubDescriptor[0], Combined[0], Length(FrameworkSensorHubDescriptor));
+  Move(AccelerometerDescriptor[0], Combined[Length(FrameworkSensorHubDescriptor)], Length(AccelerometerDescriptor));
+  Bus := TModelHidBus.Create(Combined, True);
+  { As the hub answers: no events (1), D4 (6), every 16 ms. }
+  SetLength(Feature, 7);
+  FillChar(Feature[0], 7, 0);
+  Feature[0] := 4;
+  Feature[1] := 1;
+  Feature[2] := 6;
+  Feature[3] := 16;
+  Bus.Features[4] := Feature;
+  Driver := THidSensorHubDriver.Create;
+  Driver.Quiet := True;
+  Completer := TListCompleter.Create;
+  Driver.Completer := Completer;
+  Driver.AddDevice(Bus, 'hid-test', 1, nil);
+  Check(Driver.StartDevice(Classes) = ErrorNone, 'accelerometer: the hub starts');
+  Check(Driver.SensorCount = 2, 'accelerometer: two sensors (als, accel_3d)');
+  Check((Driver.Sensors[1].Name = 'accel_3d') and (Driver.Sensors[1].Accelerometer.Common.ReportId = 4),
+    'accelerometer: accel_3d at report 4');
+  Feature := Bus.Features[4];
+  Check((Length(Feature) = 7) and (Feature[1] = 2) and (Feature[2] = 2) and (Feature[3] = 16),
+    'accelerometer: turned on (all events 2, D0 2: index plus 1, as Linux), the hub''s 16 ms kept');
+  for Index := 0 to 3 do
+  begin
+    Reads[Index] := TTestRequest.Create(20 + Index, DriverRequestRead, DriverControlSensorEvent, 0,
+      SizeOf(TAbiDriverSensorEvent));
+    Driver.StartRequest(Reads[Index].Request);
+  end;
+  Check(Completer.Find(21, Completion), 'accelerometer: two published events');
+  Move(Reads[1].Buffer[0], Event, SizeOf(Event));
+  Check((Event.Kind = DriverSensorEventPublished) and (StrPas(@Event.Name[0]) = 'accel_3d') and
+    (Event.ChannelCount = 3) and (StrPas(@Event.Channels[2].Name[0]) = 'accel_z') and
+    (StrPas(@Event.Channels[0].Scale[0]) = '0.009806650') and (Event.SamplingMilliHertz = 62500),
+    'accelerometer: accel_3d published, axes, scale 0.009806650, 62.5 Hz');
+  { Ready, x 10, y -1000, z 20. }
+  Bus.QueueInput([4, 1, 10, 0, $18, $FC, 20, 0]);
+  Bus.QueueInput([3, 1, 3, $59, $01]);
+  Driver.ServeBus;
+  Check(Completer.Find(22, Completion), 'accelerometer: a reading');
+  Move(Reads[2].Buffer[0], Event, SizeOf(Event));
+  Check((Event.Kind = DriverSensorEventReading) and (StrPas(@Event.Name[0]) = 'accel_3d') and (Event.Mask = 7) and
+    (Event.Values[0] = 10) and (Event.Values[1] = -1000) and (Event.Values[2] = 20),
+    'accelerometer: named accel_3d, raw axes sign extended');
+  Check(Completer.Find(23, Completion), 'accelerometer: the light''s reading after it');
+  Move(Reads[3].Buffer[0], Event, SizeOf(Event));
+  Check((StrPas(@Event.Name[0]) = 'als') and (Event.Values[0] = 345000), 'accelerometer: and it is named als');
+  Driver.StopDevice(0);
+  Feature := Bus.Features[4];
+  Check((Feature[1] = 1) and (Feature[2] = 6), 'accelerometer: its stop turns it off (no events 1, D4 6)');
+  for Index := 0 to 3 do
+    Reads[Index].Free;
+  Driver.Free;
+  Completer.Free;
   Bus.Free;
 end;
 
@@ -631,5 +722,6 @@ begin
   TestAt24;
   TestManifests;
   TestSensorHub;
+  TestSensorHubAccelerometer;
   FinishChecks('I2C driver replay test');
 end.

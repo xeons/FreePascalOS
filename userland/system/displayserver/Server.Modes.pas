@@ -37,10 +37,14 @@ unit Server.Modes;
 interface
 
 uses
+  Server.Rotation,
   Server.Screen;
 
 { ErrorNone or an error code (the mode is not one the display has). }
 function ChangeMode(Screen: PScreen; Width, Height: LongInt): LongInt;
+{ Turns Screen's picture (Server.Screen's TScreenRotation), laid out
+  again as for a new mode of the turned size; ErrorNone or an error. }
+function ChangeRotation(Screen: PScreen; Rotation: TScreenRotation): LongInt;
 
 implementation
 
@@ -62,6 +66,21 @@ begin
     Exit;
   Screen^.ScalePercent := Screen^.NativeScalePercent;
   Screen^.Dpi := Screen^.NativeDpi;
+  FinishScreenChange(Screen, Before, Places, True);
+end;
+
+function ChangeRotation(Screen: PScreen; Rotation: TScreenRotation): LongInt;
+var
+  Places: TWindowPlaces;
+  Before: TScreenState;
+begin
+  if Rotation = Screen^.Rotation then
+    Exit(ErrorNone);
+  RememberWindowPlaces(Places);
+  Before := RememberScreenState(Screen);
+  Result := SetScreenRotation(Screen, Rotation);
+  if Result <> ErrorNone then
+    Exit;
   FinishScreenChange(Screen, Before, Places, True);
 end;
 

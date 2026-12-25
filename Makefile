@@ -1501,8 +1501,10 @@ clock-page-test: $(CLOCK_PAGE_TEST)
 # the clock watchdog's rule (Hal.HpetTable, Hal.HpetMath, Hal.TimerFrequencies),
 # the calibration's bracketed samples and median (Hal.CalibrationSamples).
 # A laptop's platform without the laptop: the ChromeOS EC's host commands
-# and memory map, its LPC transport against a played controller, and the
-# backlight's levels (tools/LaptopPlatformTest).
+# and memory map, its LPC transport against a played controller, the
+# backlight's levels, and motion sensors (a HID accelerometer, its mount
+# matrix, the screen's orientation and the hinge angle)
+# (tools/LaptopPlatformTest).
 LAPTOP_PLATFORM_TEST := build/tools/LaptopPlatformTest
 
 $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
@@ -1510,12 +1512,14 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/drivers/platform/Drivers.ChromeEcCells.pas \
 		kernel/drivers/platform/Drivers.ChromeEcPowerDelivery.pas kernel/drivers/platform/Drivers.AmdPmcMailbox.pas \
 		kernel/drivers/hid/Drivers.HidFieldTable.pas kernel/drivers/hid/Drivers.HidSensors.pas \
+		kernel/io/Io.SensorMountMatrix.pas kernel/io/Io.SwitchStates.pas shared/SensorOrientation.pas \
+		userland/system/displayserver/Server.Rotation.pas userland/lib/drawing/Drawing.Rectangles.pas \
 		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
 		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/laptop-platform-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power \
-		-Fushared -Futools/LaptopPlatformTest -FEbuild/tools -FUbuild/tools/laptop-platform-units \
-		tools/LaptopPlatformTest/LaptopPlatformTest.pas
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power -Fukernel/io \
+		-Fushared -Futools/LaptopPlatformTest -Fuuserland/system/displayserver -Fuuserland/lib/drawing -FEbuild/tools \
+		-FUbuild/tools/laptop-platform-units tools/LaptopPlatformTest/LaptopPlatformTest.pas
 
 laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
 	$(LAPTOP_PLATFORM_TEST)

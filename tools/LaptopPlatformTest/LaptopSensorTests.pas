@@ -93,6 +93,11 @@ begin
   CheckNumber(SelectorValue(Sensor.PowerState, PowerStatePowerOff), 5, 'D4 power off is value 5');
   CheckNumber(SelectorValue(Sensor.ReportingState, ReportingStateAllEvents), 1, 'all events is value 1');
   CheckNumber(SelectorValue(Sensor.ReportingState, $0846), -1, 'a selector past the range has no value');
+  { What Linux writes (hid_sensor_parse_common_attributes forces the
+    minimum to 1): the index plus 1, past the maximum for D4. }
+  CheckNumber(OneBasedSelectorValue(Sensor.PowerState, PowerStateFullPower), 2, 'Linux''s D0 full power is 2');
+  CheckNumber(OneBasedSelectorValue(Sensor.PowerState, PowerStatePowerOff), 6, 'Linux''s D4 power off is 6');
+  CheckNumber(OneBasedSelectorValue(Sensor.ReportingState, ReportingStateAllEvents), 2, 'Linux''s all events is 2');
   CheckNumber(SelectorOfValue(Sensor.InputSensorState, 1), SensorStateReady, 'state value 1 is ready');
 end;
 
@@ -109,13 +114,13 @@ begin
   Report[2] := 5;
   Report[3] := 1;
   Check(PrepareSensorFeature(Sensor, @Report[0], SizeOf(Report), True, 100), 'turning on changes the report');
-  CheckNumber(Report[1], 1, 'reporting state: all events');
-  CheckNumber(Report[2], 1, 'power state: D0');
+  CheckNumber(Report[1], 2, 'reporting state: all events (index 1 plus 1, as Linux)');
+  CheckNumber(Report[2], 2, 'power state: D0 (index 1 plus 1, as Linux)');
   CheckNumber(Report[4] or (Report[5] shl 8), 100, 'interval: 100 ms');
   CheckNumber(Report[3], 1, 'the sensor state byte is left alone');
   Check(PrepareSensorFeature(Sensor, @Report[0], SizeOf(Report), False, 0), 'turning off changes the report');
-  CheckNumber(Report[1], 0, 'reporting state: no events');
-  CheckNumber(Report[2], 5, 'power state: D4');
+  CheckNumber(Report[1], 1, 'reporting state: no events (index 0 plus 1)');
+  CheckNumber(Report[2], 6, 'power state: D4 (index 5 plus 1, past the maximum as Linux writes it)');
   CheckNumber(Report[4], 100, 'turning off keeps the interval');
 end;
 

@@ -23,7 +23,7 @@
 }
 {
   /lib/drivers/hid-sensor-hub/hid-sensor-hub.so: a HID sensor hub's
-  ambient light sensor (HidSensorHub.Driver), the user-mode build of
+  ambient light sensor and accelerometers (HidSensorHub.Driver), the user-mode build of
   the dual-mode hid-sensor-hub driver, loaded by /bin/driverhost.
 }
 library hidsensorhub;

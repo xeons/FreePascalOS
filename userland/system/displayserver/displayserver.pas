@@ -109,7 +109,8 @@ uses
   Server.WindowSettings,
   Server.Responsiveness,
   Server.TitleButtons,
-  Server.Touchpad;
+  Server.Touchpad,
+  Server.AutoRotation;
 
 const
   Usage: PChar = 'Usage: displayserver [--check-moves] [--check-presents] [--statistics]'#10 +
@@ -221,7 +222,7 @@ begin
     NoteWaitBegins;
     Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(
       SettingsWaitTime, ResponsivenessWaitTime), TitleButtonFadeWaitTime), TouchpadWaitTime),
-      SoonerWaitTime(SurfaceReleaseWaitTime, ScreenPresenceWaitTime)));
+      SoonerWaitTime(SoonerWaitTime(SurfaceReleaseWaitTime, ScreenPresenceWaitTime), AutoRotationWaitTime)));
     NoteWaitEnds;
     if (Ready >= 0) and (Ready < Count) then
       ServeReadyHandles(Slice(Handles, Count), LongInt(Ready), ClientsEnd, Count)
@@ -229,6 +230,7 @@ begin
       Break;
     StepTouchpadTimers;
     FollowScreenPresence;
+    StepAutoRotation;
     DeliverSettingsChanges;
     CheckClientsResponding;
     TellShellAboutWindows;
@@ -320,6 +322,7 @@ begin
   ApplyRememberedSettings;
   ApplySystemTheme;
   StartFollowingSettings;
+  StartAutoRotation;
   AddDamage(DesktopBounds);
   PresentPointer;
   Compose;
@@ -329,6 +332,7 @@ begin
   WriteString(StandardOutput, Format('displayserver: %d of %d pointer shapes from %s, %d with pictures'#10,
     [PointerFilesRead, PointerShapeCount, PointerDirectory, PointerPicturesRead]));
   SayPresentation;
+  WriteString(StandardOutput, 'displayserver: display 0 ' + DescribeAutoRotation + #10);
   FlushStream(StandardOutput);
   { Clients can connect now: the session waits for this (when the
     service manager started the server). }

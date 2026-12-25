@@ -96,7 +96,10 @@ uses
   Io.I2cBuses,
   Drivers.HidFieldTable,
   Drivers.HidSensors,
+  Io.SensorMountMatrix,
   Drivers.HidDigitizer,
+  Firmware.AmlValues,
+  Firmware.AmlInterpreter,
   Io.DeviceNodes,
   Io.SubFunctions,
   Io.SubFunctionMatching,
@@ -386,6 +389,120 @@ begin
   Result := SetHidReport(PI2cHidDevice(Context), Kind, Id, Buffer, Length);
 end;
 
+{ A string element's text, cut to Capacity - 1 characters; False if it
+  is no string. }
+function ElementText(constref Element: TAmlValue; Text: PChar; Capacity: LongWord): Boolean;
+var
+  Length: LongWord;
+  Index: LongInt;
+begin
+  Result := False;
+  Text[0] := #0;
+  if Element.Kind <> AmlString then
+    Exit;
+  Length := ValueLength(Element);
+  if Length >= Capacity then
+    Length := Capacity - 1;
+  for Index := 0 to Length - 1 do
+    Text[Index] := Char(ValueData(Element)[Index]);
+  Text[Length] := #0;
+  Result := True;
+end;
+
+{ The accelerometer's mount matrix from the device's firmware, as
+  Linux's IIO reads it: the "mount-matrix" device property (nine
+  strings, iio_read_mount_matrix), else the ROTM method (three strings,
+  iio_read_acpi_mount_matrix). }
+procedure ReadFirmwareMountMatrix(Hid: PI2cHidDevice; Fn: PHidFunction);
+var
+  Value: TAmlValue;
+  Rows: array[0..8, 0..15] of Char;
+  Items: array[0..8] of PChar;
+  Index: LongWord;
+  Found: Boolean;
+begin
+  Found := False;
+  if FindDeviceProperty(Hid^.Device^.Properties, 'mount-matrix', Value) and (Value.Kind = AmlPackage) and
+     (Value.Package^.Count = 9) then
+  begin
+    Found := True;
+    for Index := 0 to 8 do
+    begin
+      Items[Index] := @Rows[Index][0];
+      if not ElementText(Value.Package^.Elements[Index], @Rows[Index][0], SizeOf(Rows[Index])) then
+        Found := False;
+    end;
+    if Found and MountMatrixFromStrings(Items, @Fn^.FirmwareMountMatrix[0], SizeOf(Fn^.FirmwareMountMatrix)) then
+      CopyText(@Fn^.FirmwareMountMatrixSource[0], 'acpi mount-matrix', SizeOf(Fn^.FirmwareMountMatrixSource))
+    else
+      Found := False;
+  end;
+  if Found or (Hid^.Device^.Node = nil) or not AcpiNamespaceIsLoaded then
+    Exit;
+  LockAmlInterpreter;
+  if EvaluatePath(PAmlNode(Hid^.Device^.Node), 'ROTM', nil, 0, Value) then
+  begin
+    if (Value.Kind = AmlPackage) and (Value.Package^.Count = 3) and
+       ElementText(Value.Package^.Elements[0], @Rows[0][0], SizeOf(Rows[0])) and
+       ElementText(Value.Package^.Elements[1], @Rows[1][0], SizeOf(Rows[1])) and
+       ElementText(Value.Package^.Elements[2], @Rows[2][0], SizeOf(Rows[2])) and
+       MountMatrixFromRows(@Rows[0][0], @Rows[1][0], @Rows[2][0], @Fn^.FirmwareMountMatrix[0],
+         SizeOf(Fn^.FirmwareMountMatrix)) then
+      CopyText(@Fn^.FirmwareMountMatrixSource[0], 'acpi ROTM', SizeOf(Fn^.FirmwareMountMatrixSource));
+    ReleaseValue(Value);
+  end;
+  UnlockAmlInterpreter;
+end;
+
+{ The hub's sensors in the log, each with the driver Linux would give
+  it (hid-sensor-hub's HID-SENSOR-<usage> cells). }
+procedure SayHubSensors(Hid: PI2cHidDevice; constref Table: THidFieldTable);
+var
+  List: THidSensorCollections;
+  Index: Integer;
+  Accelerometer: TAccelerometerSensor;
+  Light: TAmbientLightSensor;
+  Usage: Word;
+begin
+  ListHidSensorCollections(Table, List);
+  for Index := 0 to List.Count - 1 do
+  begin
+    Usage := List.Items[Index].Usage;
+    DebugBeginMessage;
+    DebugWriteTag('i2c-hid');
+    DebugWrite(@Hid^.Device^.Path[0]);
+    DebugWrite(': sensor HID-SENSOR-20');
+    DebugWriteHex(Usage, 4);
+    DebugWrite(' (');
+    if List.Items[Index].Kind = HidCollectionPhysical then
+      DebugWrite('physical')
+    else
+      DebugWrite('application');
+    DebugWrite(' collection ');
+    DebugWriteDecimal(List.Items[Index].Collection);
+    DebugWrite('): ');
+    if FindAccelerometer(Table, List.Items[Index].Collection, Accelerometer) then
+    begin
+      DebugWrite(SensorIioName(Usage));
+      DebugWrite(', report ');
+      DebugWriteDecimal(Accelerometer.Common.ReportId);
+    end
+    else if (Usage = SensorTypeAmbientLight) and FindAmbientLightSensor(Table, Light) then
+    begin
+      DebugWrite('als, report ');
+      DebugWriteDecimal(Light.ReportId);
+    end
+    else if Usage = SensorTypeOtherCustom then
+      DebugWrite('a custom sensor: Linux''s hid-sensor-custom (raw fields, no IIO device); not used')
+    else if Usage = SensorTypeCollection then
+      DebugWrite('the hub''s collection')
+    else
+      DebugWrite('not used');
+    DebugWriteLine('');
+    DebugEndMessage;
+  end;
+end;
+
 { A function sub-node for the sensor collections (the whole device: a
   sensor hub is nothing else), as Linux's i2c-hid hands the device to
   hid-sensor-hub. }
@@ -423,6 +540,7 @@ begin
   for Index := 0 to Table.FieldCount - 1 do
     AddHidFunctionReportId(Fn^, Table.Fields[Index].ReportId);
   CopyText(@Fn^.Location[0], @Hid^.Device^.Path[0], SizeOf(Fn^.Location));
+  ReadFirmwareMountMatrix(Hid, Fn);
   FillMemory(@Identity, SizeOf(Identity), 0);
   NameText := HidSensorHubFunction;
   CopyText(@Identity.Name[0], NameText, SizeOf(Identity.Name));
@@ -453,7 +571,6 @@ var
   Table: PHidFieldTable;
   Layout: PTouchpadLayout;
   TableBuilt: Boolean;
-  Sensor: TAmbientLightSensor;
 begin
   Result := False;
   Descriptor := PByte(AllocateKernelMemory(MaximumReportDescriptor));
@@ -476,12 +593,14 @@ begin
         Consumers.Pointer := CreateUsbPointer(Consumers.Description.PointerLayout)
       else
       begin
-        if TableBuilt and FindAmbientLightSensor(Table^, Sensor) then
+        if TableBuilt then
+          SayHubSensors(Hid, Table^);
+        if TableBuilt and HasDrivenHidSensor(Table^) then
           Consumers.SensorHub := MakeSensorHub(Hid, Descriptor, Length, Table^);
         if Consumers.SensorHub <> nil then
           Say(Hid, 'a sensor hub: its collections are hid-sensor-hub''s')
         else
-          Say(Hid, 'neither a touchpad, a pointer nor a light sensor: not used');
+          Say(Hid, 'neither a touchpad, a pointer nor a sensor driven here: not used');
       end;
       Result := (Consumers.Touchpad <> nil) or (Consumers.Pointer <> nil) or (Consumers.SensorHub <> nil);
     end;

@@ -146,7 +146,9 @@ uses
   Server.TouchpadTypes,
   Server.TouchpadShortcuts,
   Server.Touchpad,
-  Sys.Time;
+  Sys.Time,
+  Server.AutoRotation,
+  Server.RememberedSettings;
 
 const
   EventsPath: PChar = '/dev/events';
@@ -767,6 +769,17 @@ begin
     DataDragKey(Event.Code, Event.Value <> 0, KeyboardModifiers);
     Exit;
   end;
+  { The rotate-lock key (a convertible's: intel-vbtn's) locks or frees
+    the screen's rotation, kept for the next start. }
+  if Event.Code = KeyCodeRotateLock then
+  begin
+    if Event.Value <> 0 then
+    begin
+      ToggleRotationLock;
+      RememberRotationLock;
+    end;
+    Exit;
+  end;
   { The shell's keys for the whole desktop come first, whatever window
     is active (Server.Hotkeys). }
   if TakeHotkeyEvent(Event) then
@@ -1029,6 +1042,9 @@ begin
           TakePointerDevices(LongInt(Events[Index].Code), Actions);
           ApplyTouchpadActions(Actions, Events[Index].Time);
         end;
+      InputEventSwitch:
+        if Events[Index].Code = InputSwitchTabletMode then
+          TabletModeSwitched(Events[Index].Value <> 0);
     end;
   end;
 end;

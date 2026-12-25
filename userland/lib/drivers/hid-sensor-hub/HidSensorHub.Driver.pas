@@ -25,14 +25,20 @@
 {
   The hid-sensor-hub package's driver: the user-mode build of the
   dual-mode hid-sensor-hub (Drivers.HidSensorHub), Linux's
-  hid-sensor-hub and hid-sensor-als. It shares the kernel build's
-  descriptor parsing and sensor units (Drivers.HidFieldTable,
-  Drivers.HidSensors). Over its HID grant it finds the ambient light
-  sensor, turns it on (power full, all events, every 250 ms) with a
-  feature report, keeps input reads posted, and publishes the sensor
-  into the sensors class (DriverControlSensorEvent reads: the sensor
-  once, "als" with its illuminance channel, then each reading in
-  thousandths of a lux). Its stop turns the sensor off.
+  hid-sensor-hub with hid-sensor-als and hid-sensor-accel-3d. It shares
+  the kernel build's descriptor parsing and sensor units
+  (Drivers.HidFieldTable, Drivers.HidSensors). Over its HID grant it
+  finds the hub's sensors: an ambient light sensor (turned on with a
+  feature report: power full, all events, every 250 ms) and each 3D
+  accelerometer or gravity vector (power full and all events, the
+  hub's own interval kept, as Linux's _hid_sensor_power_state); it
+  keeps input reads posted, and publishes each sensor into the sensors
+  class (DriverControlSensorEvent reads: each sensor once, "als" with
+  its illuminance channel or "accel_3d" with accel_x, accel_y and
+  accel_z and in_accel_scale from the axes' unit and exponent, then
+  each reading, named by its sensor: lux in thousandths, or the raw
+  axes). A custom sensor (hid-sensor-custom's on Linux, no IIO device)
+  is named in the log and left alone. Its stop turns the sensors off.
 }
 unit HidSensorHub.Driver;
 
@@ -53,21 +59,40 @@ const
   ReportIntervalMilliseconds = 250;
   FeatureCapacity = 64;
   PostedReads = 4;
+  LoggedReadings = 3;
 
 type
+  THubSensorKind = (HubSensorLight, HubSensorAccelerometer);
+
+  THubSensor = record
+    Kind: THubSensorKind;
+    { Its IIO name, the readings' too. }
+    Name: string;
+    Light: TAmbientLightSensor;
+    Accelerometer: TAccelerometerSensor;
+    Readings: QWord;
+    Logged: LongWord;
+    TurnedOn: Boolean;
+  end;
+
   THidSensorHubDriver = class(TDriver)
   private
     FHid: THidCollectionBus;
-    FSensor: TAmbientLightSensor;
+    FSensors: array of THubSensor;
     FEventReads: array of TDriverRequest;
     FEvents: array of TAbiDriverSensorEvent;
     FPublished: Boolean;
     FReadings: QWord;
-    FLogged: LongWord;
-    function SetPower(TurnOn: Boolean): LongInt;
+    FUsesReportIds: Boolean;
+    function SetPower(Index: LongInt; TurnOn: Boolean; out Feature: TBytes): LongInt;
+    procedure FindSensors(const Table: THidFieldTable);
+    procedure Publish(Index: LongInt; const Feature: TBytes);
     procedure Queue(const Event: TAbiDriverSensorEvent);
     procedure SendEvents;
     procedure TakeReport(const Report: TBytes; ReportTime: QWord);
+    function GetLight: TAmbientLightSensor;
+    function GetSensorCount: LongInt;
+    function GetSensorAt(Index: LongInt): THubSensor;
   public
     Quiet: Boolean;
     function Name: string; override;
@@ -80,7 +105,10 @@ type
     procedure Cancel(RequestId: QWord); override;
     procedure ServeBus; override;
     property Readings: QWord read FReadings;
-    property Sensor: TAmbientLightSensor read FSensor;
+    { The light sensor (Found false: none). }
+    property Sensor: TAmbientLightSensor read GetLight;
+    property SensorCount: LongInt read GetSensorCount;
+    property Sensors[Index: LongInt]: THubSensor read GetSensorAt;
   end;
 
 implementation
@@ -103,7 +131,27 @@ end;
 
 function THidSensorHubDriver.Version: string;
 begin
-  Result := '1.0.0';
+  Result := '1.1.0';
+end;
+
+function THidSensorHubDriver.GetLight: TAmbientLightSensor;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(FSensors) do
+    if FSensors[Index].Kind = HubSensorLight then
+      Exit(FSensors[Index].Light);
+  Result := Default(TAmbientLightSensor);
+end;
+
+function THidSensorHubDriver.GetSensorCount: LongInt;
+begin
+  Result := Length(FSensors);
+end;
+
+function THidSensorHubDriver.GetSensorAt(Index: LongInt): THubSensor;
+begin
+  Result := FSensors[Index];
 end;
 
 function THidSensorHubDriver.AddDevice(DeviceBus: TDeviceBus; const Identifier: string; Generation: LongWord;
@@ -115,18 +163,35 @@ begin
   FHid := THidCollectionBus(DeviceBus);
 end;
 
-function THidSensorHubDriver.SetPower(TurnOn: Boolean): LongInt;
+{ The feature report of sensor Index read, changed to turn it on or off
+  and written back; Feature: as the hub has it afterwards (its bytes
+  after the id; empty if it would not say). }
+function THidSensorHubDriver.SetPower(Index: LongInt; TurnOn: Boolean; out Feature: TBytes): LongInt;
 var
   Report: TBytes;
   Body: array[0..FeatureCapacity - 1] of Byte;
   Length: LongWord;
   Start: LongWord;
-  Index: LongInt;
+  Position: LongInt;
+  FeatureId: Byte;
+  FeatureBytes: LongWord;
+  Prepared: Boolean;
 begin
-  Start := Ord(FSensor.UsesReportIds);
+  Feature := nil;
+  Start := Ord(FUsesReportIds);
+  if FSensors[Index].Kind = HubSensorLight then
+  begin
+    FeatureId := FSensors[Index].Light.ReportId;
+    FeatureBytes := FSensors[Index].Light.FeatureBytes;
+  end
+  else
+  begin
+    FeatureId := FSensors[Index].Accelerometer.Common.FeatureId;
+    FeatureBytes := FSensors[Index].Accelerometer.Common.FeatureBytes;
+  end;
   FillChar(Body, SizeOf(Body), 0);
   Length := 0;
-  if (FHid.GetReport(DriverHidReportFeature, FSensor.ReportId, FeatureCapacity + 1, Report) = ErrorNone) and
+  if (FHid.GetReport(DriverHidReportFeature, FeatureId, FeatureCapacity + 1, Report) = ErrorNone) and
      (System.Length(Report) > LongInt(Start)) then
   begin
     Length := System.Length(Report) - Start;
@@ -137,18 +202,111 @@ begin
   else
   begin
     { The hub would not say: built from nothing (as the kernel build). }
-    Length := FSensor.FeatureBytes;
+    Length := FeatureBytes;
     if (Length = 0) or (Length > FeatureCapacity) then
       Length := FeatureCapacity;
   end;
-  if not PrepareSensorFeature(FSensor, @Body[0], Length, TurnOn, ReportIntervalMilliseconds) then
+  if FSensors[Index].Kind = HubSensorLight then
+    Prepared := PrepareSensorFeature(FSensors[Index].Light, @Body[0], Length, TurnOn, ReportIntervalMilliseconds)
+  else
+    Prepared := PrepareCommonFeature(FSensors[Index].Accelerometer.Common, @Body[0], Length, TurnOn, 0);
+  if not Prepared then
     Exit(ErrorUnsupported);
   SetLength(Report, Start + Length);
-  if FSensor.UsesReportIds then
-    Report[0] := FSensor.ReportId;
-  for Index := 0 to LongInt(Length) - 1 do
-    Report[Start + LongWord(Index)] := Body[Index];
-  Result := FHid.SetReport(DriverHidReportFeature, FSensor.ReportId, Report);
+  if FUsesReportIds then
+    Report[0] := FeatureId;
+  for Position := 0 to LongInt(Length) - 1 do
+    Report[Start + LongWord(Position)] := Body[Position];
+  Result := FHid.SetReport(DriverHidReportFeature, FeatureId, Report);
+  if Result <> ErrorNone then
+    Exit;
+  { Read back: what the hub took. }
+  if (FHid.GetReport(DriverHidReportFeature, FeatureId, FeatureCapacity + 1, Report) = ErrorNone) and
+     (System.Length(Report) > LongInt(Start)) then
+    Feature := Copy(Report, Start, System.Length(Report) - LongInt(Start));
+end;
+
+procedure THidSensorHubDriver.FindSensors(const Table: THidFieldTable);
+var
+  List: THidSensorCollections;
+  Index: LongInt;
+  Item: THubSensor;
+  Count: LongInt;
+  Other: LongInt;
+begin
+  FSensors := nil;
+  Item := Default(THubSensor);
+  if FindAmbientLightSensor(Table, Item.Light) then
+  begin
+    Item.Kind := HubSensorLight;
+    Item.Name := 'als';
+    SetLength(FSensors, 1);
+    FSensors[0] := Item;
+  end;
+  ListHidSensorCollections(Table, List);
+  for Index := 0 to List.Count - 1 do
+  begin
+    Item := Default(THubSensor);
+    if FindAccelerometer(Table, List.Items[Index].Collection, Item.Accelerometer) then
+    begin
+      Item.Kind := HubSensorAccelerometer;
+      Item.Name := StrPas(SensorIioName(Item.Accelerometer.Usage));
+      { Two of a name (two accel_3d): the readings tell them apart. }
+      Count := 0;
+      for Other := 0 to High(FSensors) do
+        if (FSensors[Other].Kind = HubSensorAccelerometer) and
+           (FSensors[Other].Accelerometer.Usage = Item.Accelerometer.Usage) then
+          Inc(Count);
+      if Count > 0 then
+        Item.Name := Item.Name + '-' + IntToStr(Count + 1);
+      SetLength(FSensors, Length(FSensors) + 1);
+      FSensors[High(FSensors)] := Item;
+    end
+    else if (List.Items[Index].Usage = SensorTypeOtherCustom) and not Quiet then
+      WriteLn(StdErr, 'hid-sensor-hub: HID-SENSOR-2000e1 (collection ', List.Items[Index].Collection,
+        '): a custom sensor, hid-sensor-custom''s on Linux (raw fields, no IIO device); not used');
+  end;
+end;
+
+procedure THidSensorHubDriver.Publish(Index: LongInt; const Feature: TBytes);
+var
+  Event: TAbiDriverSensorEvent;
+  Axis: LongInt;
+  Scale: array[0..23] of Char;
+  Interval: LongInt;
+  Common: TSensorCommonFields;
+begin
+  Event := Default(TAbiDriverSensorEvent);
+  Event.Size := SizeOf(Event);
+  Event.Kind := DriverSensorEventPublished;
+  SetText(Event.Name, FSensors[Index].Name);
+  if FSensors[Index].Kind = HubSensorLight then
+  begin
+    Event.ChannelCount := 1;
+    SetText(Event.Channels[0].Name, 'illuminance');
+    SetText(Event.Channels[0].Scale, '0.001');
+    Event.SamplingMilliHertz := 1000000 div ReportIntervalMilliseconds;
+    Event.AmbientLight := 1;
+  end
+  else
+  begin
+    Common := FSensors[Index].Accelerometer.Common;
+    FormatScaleNano(FSensors[Index].Accelerometer.ScaleWhole, FSensors[Index].Accelerometer.ScaleNano, @Scale[0],
+      SizeOf(Scale));
+    Event.ChannelCount := AccelerometerAxes;
+    for Axis := 0 to AccelerometerAxes - 1 do
+    begin
+      SetText(Event.Channels[Axis].Name, StrPas(SensorAxisName(FSensors[Index].Accelerometer.Usage, Axis)));
+      SetText(Event.Channels[Axis].Scale, StrPas(@Scale[0]));
+    end;
+    if Common.ReportInterval.Present and (Length(Feature) > 0) then
+    begin
+      Interval := ReadFieldValue(Common.ReportInterval.Field, @Feature[0], Length(Feature));
+      if Interval > 0 then
+        Event.SamplingMilliHertz := LongWord(1000000 div Interval);
+    end;
+  end;
+  Queue(Event);
 end;
 
 function THidSensorHubDriver.StartDevice(out Classes: TClassDeviceList): LongInt;
@@ -156,8 +314,12 @@ var
   Description: TAbiGrantHidDescription;
   Descriptor: TBytes;
   Table: ^THidFieldTable;
-  Found: Boolean;
-  Event: TAbiDriverSensorEvent;
+  Built: Boolean;
+  Index: LongInt;
+  Feature: TBytes;
+  Status: LongInt;
+  Interval: LongInt;
+  Common: TSensorCommonFields;
 begin
   Classes := Default(TClassDeviceList);
   Result := FHid.DescribeHid(Description);
@@ -168,49 +330,76 @@ begin
     Exit;
   New(Table);
   try
-    Found := (Length(Descriptor) > 0) and BuildHidFieldTable(@Descriptor[0], Length(Descriptor), Table^) and
-      FindAmbientLightSensor(Table^, FSensor);
+    Built := (Length(Descriptor) > 0) and BuildHidFieldTable(@Descriptor[0], Length(Descriptor), Table^);
+    if Built then
+    begin
+      FUsesReportIds := Table^.UsesReportIds;
+      FindSensors(Table^);
+    end;
   finally
     Dispose(Table);
   end;
-  if not Found then
+  if Length(FSensors) = 0 then
   begin
-    WriteLn(StdErr, 'hid-sensor-hub: no ambient light sensor in the ', Length(Descriptor), '-byte descriptor');
+    WriteLn(StdErr, 'hid-sensor-hub: no ambient light sensor or accelerometer in the ', Length(Descriptor),
+      '-byte descriptor');
     Exit(ErrorNoDevice);
   end;
-  Result := SetPower(True);
-  if not Quiet then
-    WriteLn(StdErr, 'hid-sensor-hub: ambient light sensor (report ', FSensor.ReportId, '), ',
-      Length(Descriptor), '-byte descriptor: on (', Result, '), every ', ReportIntervalMilliseconds, ' ms');
+  Result := ErrorUnsupported;
+  for Index := 0 to High(FSensors) do
+  begin
+    Status := SetPower(Index, True, Feature);
+    if FSensors[Index].Kind = HubSensorLight then
+    begin
+      if not Quiet then
+        WriteLn(StdErr, 'hid-sensor-hub: ambient light sensor (report ', FSensors[Index].Light.ReportId, '), ',
+          Length(Descriptor), '-byte descriptor: on (', Status, '), every ', ReportIntervalMilliseconds, ' ms');
+    end
+    else if not Quiet then
+    begin
+      Common := FSensors[Index].Accelerometer.Common;
+      Interval := -1;
+      if Common.ReportInterval.Present and (Length(Feature) > 0) then
+        Interval := ReadFieldValue(Common.ReportInterval.Field, @Feature[0], Length(Feature));
+      WriteLn(StdErr, 'hid-sensor-hub: ', FSensors[Index].Name, ' (report ', Common.ReportId, '), ',
+        Length(Descriptor), '-byte descriptor: on (', Status, '), every ', Interval, ' ms, scale ',
+        FSensors[Index].Accelerometer.ScaleWhole, '.', Format('%.9d', [FSensors[Index].Accelerometer.ScaleNano]));
+    end;
+    if Status <> ErrorNone then
+      Continue;
+    FSensors[Index].TurnedOn := True;
+    Publish(Index, Feature);
+    Result := ErrorNone;
+  end;
   if Result <> ErrorNone then
     Exit;
   FHid.PostInputReads(PostedReads);
-  Event := Default(TAbiDriverSensorEvent);
-  Event.Size := SizeOf(Event);
-  Event.Kind := DriverSensorEventPublished;
-  SetText(Event.Name, 'als');
-  Event.ChannelCount := 1;
-  SetText(Event.Channels[0].Name, 'illuminance');
-  SetText(Event.Channels[0].Scale, '0.001');
-  Event.SamplingMilliHertz := 1000000 div ReportIntervalMilliseconds;
-  Event.AmbientLight := 1;
-  Queue(Event);
   FPublished := True;
   Classes.Count := 1;
   Classes.Classes[0] := DriverClassSensor;
 end;
 
 procedure THidSensorHubDriver.StopDevice(Reason: LongWord);
+var
+  Index: LongInt;
+  Feature: TBytes;
 begin
-  if FPublished then
-    SetPower(False);
+  if not FPublished then
+    Exit;
+  for Index := 0 to High(FSensors) do
+    if FSensors[Index].TurnedOn then
+      SetPower(Index, False, Feature);
 end;
 
 procedure THidSensorHubDriver.Queue(const Event: TAbiDriverSensorEvent);
 begin
-  { A few kept: the latest readings matter. }
+  { A few kept: the latest readings matter (never a sensor's
+    publishing). }
   if Length(FEvents) >= 16 then
-    Delete(FEvents, 1, 1);
+    if FEvents[0].Kind = DriverSensorEventReading then
+      Delete(FEvents, 0, 1)
+    else
+      Delete(FEvents, 1, 1);
   SetLength(FEvents, Length(FEvents) + 1);
   FEvents[High(FEvents)] := Event;
   SendEvents;
@@ -240,37 +429,69 @@ var
   MilliLux: LongWord;
   State: Word;
   Event: TAbiDriverSensorEvent;
+  Values: TAccelerationValues;
+  Index: LongInt;
+  Axis: LongInt;
+  Id: Byte;
 begin
   if Length(Report) = 0 then
     Exit;
   Data := @Report[0];
   DataLength := Length(Report);
-  if FSensor.UsesReportIds then
+  Id := 0;
+  if FUsesReportIds then
   begin
-    if Report[0] <> FSensor.ReportId then
-      Exit;
+    Id := Report[0];
     Data := @Report[1];
     DataLength := DataLength - 1;
   end;
-  if not DecodeIlluminance(FSensor, Data, DataLength, MilliLux, State) then
-    Exit;
-  if (State <> SensorStateReady) and (State <> SensorStateUndefined) then
-    Exit;
-  Inc(FReadings);
-  if (FLogged < 3) and not Quiet then
+  for Index := 0 to High(FSensors) do
   begin
-    Inc(FLogged);
-    WriteLn(StdErr, 'hid-sensor-hub: ', MilliLux div 1000, ' lux');
+    if not FSensors[Index].TurnedOn then
+      Continue;
+    Event := Default(TAbiDriverSensorEvent);
+    Event.Size := SizeOf(Event);
+    Event.Kind := DriverSensorEventReading;
+    Event.ReportTime := ReportTime;
+    SetText(Event.Name, FSensors[Index].Name);
+    if FSensors[Index].Kind = HubSensorLight then
+    begin
+      if FUsesReportIds and (Id <> FSensors[Index].Light.ReportId) then
+        Continue;
+      if not DecodeIlluminance(FSensors[Index].Light, Data, DataLength, MilliLux, State) then
+        Exit;
+      if (State <> SensorStateReady) and (State <> SensorStateUndefined) then
+        Exit;
+      if (FSensors[Index].Logged < LoggedReadings) and not Quiet then
+        WriteLn(StdErr, 'hid-sensor-hub: ', MilliLux div 1000, ' lux');
+      Event.ChannelCount := 1;
+      Event.AmbientLight := 1;
+      Event.Mask := 1;
+      Event.Values[0] := MilliLux;
+    end
+    else
+    begin
+      if FUsesReportIds and (Id <> FSensors[Index].Accelerometer.Common.ReportId) then
+        Continue;
+      { Whatever its state says, as Linux's accel_3d_capture_sample
+        (a hub counting its states from 1 would read as "not
+        available"). }
+      if not DecodeAcceleration(FSensors[Index].Accelerometer, Data, DataLength, Values, State) then
+        Exit;
+      if (FSensors[Index].Logged < LoggedReadings) and not Quiet then
+        WriteLn(StdErr, 'hid-sensor-hub: ', FSensors[Index].Name, ' x ', Values[0], ' y ', Values[1], ' z ',
+          Values[2]);
+      Event.ChannelCount := AccelerometerAxes;
+      Event.Mask := (1 shl AccelerometerAxes) - 1;
+      for Axis := 0 to AccelerometerAxes - 1 do
+        Event.Values[Axis] := Values[Axis];
+    end;
+    Inc(FSensors[Index].Logged);
+    Inc(FSensors[Index].Readings);
+    Inc(FReadings);
+    Queue(Event);
+    Exit;
   end;
-  Event := Default(TAbiDriverSensorEvent);
-  Event.Size := SizeOf(Event);
-  Event.Kind := DriverSensorEventReading;
-  Event.ReportTime := ReportTime;
-  Event.ChannelCount := 1;
-  Event.AmbientLight := 1;
-  Event.Mask := 1;
-  Event.Values[0] := MilliLux;
-  Queue(Event);
 end;
 
 procedure THidSensorHubDriver.StartRequest(const Request: TDriverRequest);

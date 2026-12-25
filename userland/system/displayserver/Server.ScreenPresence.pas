@@ -50,6 +50,7 @@ uses
   Sys.Display,
   Sys.Streams,
   Sys.Time,
+  Server.Rotation,
   Server.Screen,
   Server.Composer;
 
@@ -80,16 +81,25 @@ end;
 procedure BringBack(Index: LongInt);
 var
   Screen: PScreen;
+  PanelWidth: LongInt;
+  PanelHeight: LongInt;
 begin
   Screen := @Screens[Index];
   if ReconnectDisplay(Screen^.Device) <> ErrorNone then
     Exit;
-  { The new driver at another size: the screen's is set again. }
-  if ((Screen^.Device.Width <> LongWord(Screen^.BackBuffer.Width)) or
-      (Screen^.Device.Height <> LongWord(Screen^.BackBuffer.Height))) and
-     (SetDisplayMode(Screen^.Device, Screen^.BackBuffer.Width, Screen^.BackBuffer.Height) <> ErrorNone) then
+  { The new driver at another size: the screen's is set again (the
+    panel's: a turned screen's back buffer is turned). }
+  PanelWidth := Screen^.BackBuffer.Width;
+  PanelHeight := Screen^.BackBuffer.Height;
+  if RotationIsQuarter(Screen^.Rotation) then
+  begin
+    PanelWidth := Screen^.BackBuffer.Height;
+    PanelHeight := Screen^.BackBuffer.Width;
+  end;
+  if ((Screen^.Device.Width <> LongWord(PanelWidth)) or (Screen^.Device.Height <> LongWord(PanelHeight))) and
+     (SetDisplayMode(Screen^.Device, PanelWidth, PanelHeight) <> ErrorNone) then
     Say(Format('display %d came back at %ux%u, not its %dx%d', [Index, Screen^.Device.Width,
-      Screen^.Device.Height, Screen^.BackBuffer.Width, Screen^.BackBuffer.Height]));
+      Screen^.Device.Height, PanelWidth, PanelHeight]));
   { The device's cursor is the new driver's: given again. }
   Screen^.HardwareCursorShown := False;
   Screen^.HardwareCursorKey := 0;

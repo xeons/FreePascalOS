@@ -281,9 +281,14 @@ sensor (application collection 0x200041 on usage page 20h) in the field
 table: the feature report's connection type, reporting state, power
 state, sensor state, report interval, sensitivity, maximum and minimum,
 and the input report's sensor state, event and illuminance (usage
-04D1h, with its unit exponent). Named array selectors are written as
-their index plus the field's logical minimum (power D0, reporting "all
-events").
+04D1h, with its unit exponent). The power and reporting states are
+written as Linux's `_hid_sensor_power_state` writes them for every
+sensor: the selector's index plus 1 (`hid_sensor_parse_common_attributes`
+forces `logical_minimum` to 1), so D0 2 and "all events" 2 on the
+Framework's hub (minimum 0), D4 6 and no events 1 to turn it off.
+Until 2026-12 this driver wrote the index plus the field's minimum (D0
+1), which the Framework hub took; the Linux values need a recheck on
+the Framework Laptop 16 itself.
 
 `Drivers.HidAmbientLight`, on the I2C-HID device's thread: the feature
 report read (GET_REPORT, the hub's own values kept), power D0,
@@ -302,6 +307,122 @@ reading (a quarter of the way each time) and maps it on a curve
 backlight at most 5% a second and not for less than 5%; a level the
 person set since (by the keys or the slider) becomes an offset from the
 curve (at most 50%), so their choice is kept relative to the light.
+
+## Motion sensors
+
+A convertible's accelerometers come from the same HID sensor hub
+driver (`hid-sensor-hub`, dual mode: the user-mode package by default,
+`Drivers.HidAccelerometer` in kernel mode), after Linux's
+hid-sensor-hub, hid-sensor-accel-3d and `iio/common/hid-sensors`.
+
+**Finding them** (`Drivers.HidSensors`, host tested with synthetic
+descriptors in `tools/LaptopPlatformTest/LaptopMotionTests.pas`): every
+physical or application collection on the sensor page is a sensor, as
+`sensor_hub_probe` makes one cell `HID-SENSOR-%x` each
+(`ListHidSensorCollections`). An accelerometer (0x200073) or gravity
+vector (0x20007B) has its X, Y and Z inputs (0x453 to 0x455) and the
+common properties `hid_sensor_parse_common_attributes` reads: report
+interval (0x30E), reporting state (0x316), power state (0x319),
+sensitivity (absolute 0x30F or relative 0x311, else the data field's
+`0x1000 | 0x452` modifier), report latency (0x31B), and the input's
+sensor state and event. A field belongs to a sensor by its physical or
+application collection, as `sensor_hub_input_get_attribute_info`
+matches them. The scale is `hid_sensor_format_scale`'s: the axes' unit
+(none: g, so 9.80665; 0x11E0 m/s^2: 1; 0x1A g) times ten to the unit
+exponent, as `in_accel_scale` (`0.009806650` for thousandths of g).
+
+**Turning one on**: the feature report read (GET_REPORT), power state
+D0 and reporting "all events" written as Linux's
+`_hid_sensor_power_state` writes them: the selector's index plus 1,
+whatever the field's logical minimum (`hid_sensor_parse_common_attributes`
+forces `logical_minimum` to 1: hubs made for Windows count their named
+arrays from 1). On the Acer Spin's hub (minimum 0, six power states)
+that is D0 2, all events 2, and D4 6 and no events 1 to turn it off;
+`hid_set_field` checks no range for an unsigned field (the ambient light
+sensor is written the same way). The hub's own report interval kept (Linux writes one only once a client
+sets `sampling_frequency`), read back and logged:
+`[accel] \_SB_.PCI0.I2C5.SHUB: accel_3d (report 1): on, every 16 ms,
+sensitivity 0.050000, state ready`. The sensor stays on and each input
+report is a reading, whatever its sensor state field says (Linux's
+`accel_3d_capture_sample` does not look at it; a hub counting from 1
+would send Ready as "not available") (Linux keeps it off under runtime PM until read and
+then asks for one with a synchronous GET_REPORT). Suspending turns it
+off.
+
+A gravity vector's channels are `gravity_x` to `gravity_z`
+(`in_gravity_x_raw`, `in_gravity_scale`), as hid-sensor-accel-3d's
+`gravity_channels` are IIO_GRAVITY. A hub with two accelerometers has
+two `accel_3d` devices, as on Linux (the user-mode driver publishes
+the second as `accel_3d-2` so its readings are told apart; the relay
+registers it as `accel_3d`).
+
+**Mount matrix and place** (`Io.SensorPlacement`, for both
+builds): systemd's `60-sensor.hwdb` entries for `HID-SENSOR-200073`
+(`Io.SensorMountMatrix`, its table copied from the hwdb file, MIT-0)
+matched against the SMBIOS system vendor, product, board and SKU as
+udev's `dmi:` modalias (spaces dropped); else the hub's ACPI device: a
+`mount-matrix` `_DSD` property (nine strings, `iio_read_mount_matrix`)
+or a `ROTM` method (three strings of -1, 0 and 1,
+`iio_read_acpi_mount_matrix`); else the identity. Linux's
+hid-sensor-accel-3d registers neither: there udev puts the hwdb's
+`ACCEL_MOUNT_MATRIX` in the environment for iio-sensor-proxy. Here the
+kernel does it (no udev; SMBIOS is root's), as `in_accel_mount_matrix`
+with `mount_matrix_source`. `ACCEL_LOCATION=base` becomes the IIO
+`label` `accel-base`; none is the display's.
+
+**The Acer Spin SP111-31** (hub `\_SB_.PCI0.I2C5.SHUB`, MSFT1234,
+HID 6243:0001, 730-byte descriptor): one accelerometer, report 1, in a
+physical collection with no application collection around it (16-bit
+signed axes, exponent -3, no unit: thousandths of g), and a custom
+sensor (0x2000E1, report 2: three signed values and three angles of 0
+to 360). The custom sensor has no LUID property, so Linux binds
+hid-sensor-custom (raw fields in sysfs, no IIO device) and so does
+nothing here: it is named in the log (`sensor HID-SENSOR-2000e1
+(application collection N): custom: Linux's hid-sensor-custom ... not
+used`). The hub's ACPI device has no `_DSD`, `ROTM` or `_ONT`, and the
+hwdb has no entry for the machine (board `Ironhide_AP`): the identity,
+the accelerometer the display's, as on Linux. With one accelerometer
+there is no hinge angle: the hinge needs a base and a display
+accelerometer (worked out by the display server when both are there).
+
+**Tablet mode** comes from intel-vbtn (`INT33D6`, `VGBS`) as the
+tablet-mode switch (`InputSwitchTabletMode`). `Io.InputEvents` keeps
+every switch's last value and tells it to the next program that opens
+`/dev/events` before any other event (evdev gives the state at open
+through `EVIOCGSW`), so a convertible folded before the display server
+starts is a tablet to it. The value is kept and replayed under the
+ring's lock (a switch moving while a reader opens comes after the
+replay), and forgotten when the driver that set it stops
+(`ForgetPlatformKeys`: intel-vbtn, soc-button-array, acer-wmi), as
+Linux's switch state goes with its input device. A switch of it that
+was on is then told off to the reader there is (a last event of 0,
+`Io.SwitchStates`, host tested): on Linux the switch device vanishes
+and GNOME and iio-sensor-proxy take tablet mode as off, so here the
+display server leaves tablet mode and turns the screen back.
+
+**Compared with Linux after the fact** (a separate reviewer, against
+Linux 7.3.7's hid-sensor-hub.c, hid-sensor-attributes.c,
+hid-sensor-trigger.c and hid-sensor-accel-3d.c, the host's
+60-sensor.hwdb and 60-sensor.rules): the collection listing, the
+field-to-sensor matching, the unit table and `adjust_exponent_nano`,
+`convert_from_vtf_format`, the sensitivity's fallback to the
+`0x1000 | 0x452` modifier, the scale text, the power and reporting
+values and the hwdb entries (all 26 `HID-SENSOR-200073` lines, matched
+as udev's `dmi:` globs) match. Fixed then: readings no longer dropped
+by sensor state; a gravity vector's channels named as IIO_GRAVITY's; a
+hub's second accelerometer no longer taking the first's IIO device;
+the switch replay's ordering and a gone device's switches. Kept
+differences: the sensor stays on (Linux powers it under runtime PM
+only while read); one SET_REPORT carries both states (Linux sends one
+per field, ending at the same report); the hub's ACPI `mount-matrix` or
+`ROTM` is used when the hwdb has nothing (Linux's hid-sensor-accel-3d
+reads neither, so there the identity); `ACCEL_LOCATION=base` becomes
+the IIO label (udev gives it iio-sensor-proxy as a property); no
+`in_accel_offset`, `in_accel_hysteresis` or buffer; a physical
+collection's power state is not required (Linux fails the probe
+without one); ROTM rows with more than three numbers are refused
+(Linux's `sscanf` reads the first three). The display server turns the screen only in tablet
+mode (display.md, "Screen rotation").
 
 ## USB-C ports
 

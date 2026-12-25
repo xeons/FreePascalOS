@@ -279,6 +279,11 @@ Io.Lights
 Io.LightColors
 Io.KeyboardBacklight
 Io.AmbientLight
+# IIO devices (an accelerometer's mount matrix and place: the machine's
+# hwdb entry or its firmware's, Io.SensorPlacement).
+Io.Sensors
+Io.SensorMountMatrix
+Io.SensorPlacement
 Io.RadioSwitches
 Io.TypecConnectors
 Io.TypecStates

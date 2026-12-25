@@ -26,6 +26,16 @@
   is the quantity in IIO's units: lux, m/s^2, degrees), the reading's
   age, and the sampling frequency in Hz.
 
+  Channels of one type with an axis each ("accel_x", "accel_y",
+  "accel_z") share their scale, as IIO's info_mask_shared_by_type has
+  it: one in_accel_scale (in_gravity_scale for a gravity vector's
+  gravity_x to gravity_z). An accelerometer has its mount matrix
+  (in_accel_mount_matrix or in_gravity_mount_matrix, IIO's "1, 0, 0; 0, 1, 0; 0, 0, 1"), this
+  kernel's mount_matrix_source (where it came from:
+  Io.SensorMountMatrix), and when its place is known a label
+  ("accel-base", "accel-display": IIO's label, which iio-sensor-proxy
+  reads).
+
   A driver registers its sensor and channels, then reports raw values
   from its thread (passive level; a spin lock keeps a reading whole).
   The sensor is held across its driver's restart (claimed back with its
@@ -63,6 +73,10 @@ type
     LastTime: QWord;
     { Thousandths of a Hz; 0 unknown. }
     SamplingMilliHertz: LongWord;
+    { '' when the sensor has none. }
+    MountMatrix: array[0..47] of Char;
+    MountMatrixSource: array[0..SensorTextLength - 1] of Char;
+    LabelText: array[0..SensorTextLength - 1] of Char;
   end;
 
 { Name: the IIO name ("als"). Passive level. }
@@ -72,6 +86,10 @@ procedure UnregisterSensor(Sensor: PSensor);
   ("0.001000"); its index, -1 if full. }
 function AddSensorChannel(Sensor: PSensor; Name, Scale: PChar): LongInt;
 procedure SetSensorSampling(Sensor: PSensor; MilliHertz: LongWord);
+{ The accelerometer's mount matrix (IIO's text) and where it came from. }
+procedure SetSensorMountMatrix(Sensor: PSensor; Matrix, Source: PChar);
+{ IIO's label ("accel-base", "accel-display"). }
+procedure SetSensorLabel(Sensor: PSensor; LabelText: PChar);
 { A reading of one channel; Complete: the last channel of a reading. }
 procedure ReportSensorValue(Sensor: PSensor; Channel: LongInt; Raw: Int64; Complete: Boolean);
 
@@ -109,15 +127,39 @@ begin
   ReleaseSpinLock(ReadingLock, PreviousLevel);
 end;
 
+{ The type of a channel with an axis ("accel" of "accel_x"), into
+  Kind; False if it has none. }
+function ChannelType(Name: PChar; Kind: PChar; Capacity: LongWord): Boolean;
+var
+  Length: LongWord;
+begin
+  Result := False;
+  Length := 0;
+  while Name[Length] <> #0 do
+    Inc(Length);
+  if (Length < 3) or (Name[Length - 2] <> '_') or not (Name[Length - 1] in ['x', 'y', 'z']) then
+    Exit;
+  if Length - 2 >= Capacity then
+    Exit;
+  CopyText(Kind, Name, Length - 1);
+  Result := True;
+end;
+
 procedure Describe(Device: PClassDevice; var List: TClassAttributeList);
 var
   Copy: TSensor;
   Index: LongInt;
   Name: array[0..ClassAttributeNameLength - 1] of Char;
   Text: array[0..ClassAttributeTextLength - 1] of Char;
+  Kind: array[0..SensorTextLength - 1] of Char;
+  Previous: array[0..SensorTextLength - 1] of Char;
+  Typed: Boolean;
 begin
   CopyReading(PSensor(Device^.ClassData), Copy);
   AddTextAttribute(List, 'name', @Copy.Name[0]);
+  if Copy.LabelText[0] <> #0 then
+    AddTextAttribute(List, 'label', @Copy.LabelText[0]);
+  Previous[0] := #0;
   for Index := 0 to Copy.ChannelCount - 1 do
   begin
     Name[0] := #0;
@@ -125,11 +167,35 @@ begin
     AppendText(@Name[0], SizeOf(Name), @Copy.Channels[Index].Name[0]);
     AppendText(@Name[0], SizeOf(Name), '_raw');
     AddIntegerAttribute(List, @Name[0], Copy.Channels[Index].Raw);
+    Typed := ChannelType(@Copy.Channels[Index].Name[0], @Kind[0], SizeOf(Kind));
+    { The type's scale once, with its first axis. }
+    if Typed and TextIsEqual(@Kind[0], @Previous[0]) then
+      Continue;
     Name[0] := #0;
     AppendText(@Name[0], SizeOf(Name), 'in_');
-    AppendText(@Name[0], SizeOf(Name), @Copy.Channels[Index].Name[0]);
+    if Typed then
+    begin
+      AppendText(@Name[0], SizeOf(Name), @Kind[0]);
+      CopyText(@Previous[0], @Kind[0], SizeOf(Previous));
+    end
+    else
+      AppendText(@Name[0], SizeOf(Name), @Copy.Channels[Index].Name[0]);
     AppendText(@Name[0], SizeOf(Name), '_scale');
     AddTextAttribute(List, @Name[0], @Copy.Channels[Index].Scale[0]);
+  end;
+  if Copy.MountMatrix[0] <> #0 then
+  begin
+    { Named for the axes' type, as IIO's IIO_SHARED_BY_TYPE mount
+      matrix: in_accel_mount_matrix, in_gravity_mount_matrix. }
+    Name[0] := #0;
+    AppendText(@Name[0], SizeOf(Name), 'in_');
+    if Previous[0] <> #0 then
+      AppendText(@Name[0], SizeOf(Name), @Previous[0])
+    else
+      AppendText(@Name[0], SizeOf(Name), 'accel');
+    AppendText(@Name[0], SizeOf(Name), '_mount_matrix');
+    AddTextAttribute(List, @Name[0], @Copy.MountMatrix[0]);
+    AddTextAttribute(List, 'mount_matrix_source', @Copy.MountMatrixSource[0]);
   end;
   if Copy.SamplingMilliHertz <> 0 then
   begin
@@ -180,6 +246,7 @@ var
   PreviousOwner: TLedgerOwner;
   Slot: LongInt;
   Index: LongInt;
+  Kept: Boolean;
   PreviousLevel: TPriorityLevel;
 begin
   EnsureReady;
@@ -192,13 +259,20 @@ begin
   DeviceName[0] := #0;
   AppendText(@DeviceName[0], SizeOf(DeviceName), 'iio:device');
   AppendDecimalText(@DeviceName[0], SizeOf(DeviceName), NextClassDeviceNumber(DeviceClassSensor, 'iio:device'));
-  { A held sensor of this node keeps its name. }
+  { A held sensor of this node keeps its name; one that is not held is
+    another sensor of the same name (a hub's second accel_3d, as Linux
+    has two hid-sensor-accel-3d devices) and gets its own device. }
   AcquireMutex(Lock);
   Slot := -1;
+  Kept := False;
   for Index := 0 to MaximumSensors - 1 do
-    if (Sensors[Index] <> nil) and (Sensors[Index]^.Device <> nil) and
-       (Sensors[Index]^.Device^.Node = Pointer(Node)) and TextIsEqual(@Sensors[Index]^.Name[0], Name) then
-      CopyText(@DeviceName[0], @Sensors[Index]^.Device^.Name[0], SizeOf(DeviceName))
+    if not Kept and (Sensors[Index] <> nil) and (Sensors[Index]^.Device <> nil) and
+       (Sensors[Index]^.Device^.Node = Pointer(Node)) and TextIsEqual(@Sensors[Index]^.Name[0], Name) and
+       ClassDeviceIsHeld(Sensors[Index]^.Device) then
+    begin
+      CopyText(@DeviceName[0], @Sensors[Index]^.Device^.Name[0], SizeOf(DeviceName));
+      Kept := True;
+    end
     else if (Slot < 0) and (Sensors[Index] = nil) then
       Slot := Index;
   ReleaseMutex(Lock);
@@ -252,6 +326,29 @@ procedure SetSensorSampling(Sensor: PSensor; MilliHertz: LongWord);
 begin
   if Sensor <> nil then
     Sensor^.SamplingMilliHertz := MilliHertz;
+end;
+
+procedure SetSensorMountMatrix(Sensor: PSensor; Matrix, Source: PChar);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if Sensor = nil then
+    Exit;
+  PreviousLevel := AcquireSpinLock(ReadingLock);
+  CopyText(@Sensor^.MountMatrix[0], Matrix, SizeOf(Sensor^.MountMatrix));
+  CopyText(@Sensor^.MountMatrixSource[0], Source, SizeOf(Sensor^.MountMatrixSource));
+  ReleaseSpinLock(ReadingLock, PreviousLevel);
+end;
+
+procedure SetSensorLabel(Sensor: PSensor; LabelText: PChar);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if Sensor = nil then
+    Exit;
+  PreviousLevel := AcquireSpinLock(ReadingLock);
+  CopyText(@Sensor^.LabelText[0], LabelText, SizeOf(Sensor^.LabelText));
+  ReleaseSpinLock(ReadingLock, PreviousLevel);
 end;
 
 procedure ReportSensorValue(Sensor: PSensor; Channel: LongInt; Raw: Int64; Complete: Boolean);

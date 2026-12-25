@@ -35,6 +35,13 @@
   light" (off by default) lets the kernel follow the light, and the
   sensor's reading is shown; the slider then sets the level relative to
   the light.
+
+  A convertible's first display turns with the device in tablet mode
+  (the display server's Server.AutoRotation, from its accelerometer):
+  "Lock rotation" keeps it as it is, at once and for the next start
+  (RequestSetRotationLock with DisplayRemember: Display/RotationLock);
+  the rotate-lock key does the same. Without an accelerometer it is
+  off and says so.
 }
 unit ControlPanel.DisplayPage;
 
@@ -70,6 +77,8 @@ type
     FBacklight: TLabel;
     FAutomatic: TCheckBox;
     FAmbient: TLabel;
+    FRotationLock: TCheckBox;
+    FRotation: TLabel;
     FModeList: array of TDisplayMode;
     FLoadedMode: LongInt;
     FLoadedScale: LongInt;
@@ -81,6 +90,8 @@ type
     procedure BrightnessMoved(Sender: TControl);
     procedure BrightnessReleased(Sender: TControl);
     procedure AutomaticChanged(Sender: TControl);
+    procedure LoadRotation;
+    procedure RotationLockChanged(Sender: TControl);
   protected
     procedure LoadSettings; override;
   public
@@ -96,6 +107,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Windowing.Protocol,
   Sys.Platform,
   Sys.SystemSettings,
   Controls.Text,
@@ -170,6 +182,55 @@ begin
   FAmbient.ShowsMnemonic := False;
   FAmbient.SetBounds(ControlLeft, BrightnessTop + 80, PageWidth - ControlLeft - PageMargin, 18);
   FAmbient.Anchors := StretchAcross;
+  FRotationLock := TCheckBox.Create(Self);
+  FRotationLock.Text := '&Lock rotation';
+  FRotationLock.SetBounds(ControlLeft, BrightnessTop + 108, 240, 18);
+  FRotationLock.OnChange := @RotationLockChanged;
+  FRotation := TLabel.Create(Self);
+  FRotation.ShowsMnemonic := False;
+  FRotation.SetBounds(ControlLeft, BrightnessTop + 130, PageWidth - ControlLeft - PageMargin, 18);
+  FRotation.Anchors := StretchAcross;
+  FRotation.WordWrap := True;
+end;
+
+function RotationText(Rotation: LongWord): string;
+begin
+  case Rotation of
+    DisplayRotationLeftUp: Result := 'turned with its left side up';
+    DisplayRotationRightUp: Result := 'turned with its right side up';
+    DisplayRotationBottomUp: Result := 'upside down';
+  else
+    Result := 'as built';
+  end;
+end;
+
+procedure TDisplayPage.LoadRotation;
+var
+  Information: TDisplayInformation;
+begin
+  FRotationLock.OnChange := nil;
+  if not DescribeDisplay(0, Information) or not Information.CanRotate then
+  begin
+    FRotationLock.Enabled := False;
+    FRotationLock.Checked := False;
+    FRotation.Text := 'No accelerometer: the screen does not turn by itself.';
+  end
+  else
+  begin
+    FRotationLock.Enabled := True;
+    FRotationLock.Checked := Information.RotationLocked;
+    FRotation.Text := Format('Display 1 turns with the device as a tablet; now %s.',
+      [RotationText(Information.Rotation)]);
+  end;
+  FRotationLock.OnChange := @RotationLockChanged;
+end;
+
+procedure TDisplayPage.RotationLockChanged(Sender: TControl);
+var
+  Information: TDisplayInformation;
+begin
+  if SetRotationLock(FRotationLock.Checked, Information, True) then
+    Say('kept rotation lock ' + BoolToStr(Information.RotationLocked, 'on', 'off'));
 end;
 
 procedure TDisplayPage.LoadBrightness;
@@ -328,6 +389,7 @@ begin
   FDisplays.ItemIndex := Chosen;
   LoadDisplay;
   LoadBrightness;
+  LoadRotation;
 end;
 
 procedure TDisplayPage.SetDisplay(ModeIndex, ScaleIndex: LongInt; Remember: Boolean);
@@ -386,6 +448,8 @@ begin
   SayControlPlace('display-brightness', Window, FBrightness);
   SayControlPlace('display-auto-brightness', Window, FAutomatic);
   Say('display-ambient ' + FAmbient.Text);
+  SayControlPlace('display-rotation-lock', Window, FRotationLock);
+  Say('display-rotation ' + FRotation.Text);
 end;
 
 end.

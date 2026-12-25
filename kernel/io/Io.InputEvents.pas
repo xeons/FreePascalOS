@@ -25,7 +25,11 @@
   open, the keyboards' characters stop going to the text console (they
   come as events instead), and when it closes they go back. Drivers add
   events from any level, interrupt handlers included (AddInputEvent);
-  nobody listening, they are dropped. Each device gets a source number
+  nobody listening, they are dropped, but each switch's last value
+  (the lid, tablet mode) is kept and told to the next program that
+  opens it, before anything else (as evdev's EVIOCGSW gives the state
+  at open), until the device that set it is gone (ForgetInputSource:
+  a switch of it that was on is then told off, Io.SwitchStates). Each device gets a source number
   (NewInputSource) the events carry. Reads return whole events, as many
   as fit and have arrived, waiting for at least one.
 }
@@ -46,6 +50,11 @@ function NewInputSource: Word;
 function InputIsTaken: Boolean;
 { Queues Event (its time is filled in). Any level. }
 procedure AddInputEvent(var Event: TAbiInputEvent);
+{ The device numbered Source is gone (its driver stopped): the switch
+  values it gave are no longer told to a new reader, and the reader
+  there is hears each of them that was on turned off (0), as Linux's
+  clients take a vanished switch device. Any level. }
+procedure ForgetInputSource(Source: Word);
 
 type
   { The keyboards' counts the input test reads at the end
@@ -72,6 +81,7 @@ uses
   Kernel.DeferredCalls,
   Kernel.Clock,
   Io.Manager,
+  Io.SwitchStates,
   Io.PointerDevices,
   Debug.Output;
 
@@ -93,6 +103,12 @@ var
   KeyboardCounters: array[TKeyboardCounter] of TKeyboardCounterRoutine;
   { Signaled while events wait to be read. }
   Ready: TEvent;
+  { Each switch's last value (InputSwitch*; -1 none yet), told again to
+    a new reader: a convertible already folded into a tablet when the
+    display server starts says so once, at boot, when nobody listens.
+    Kept and read under Lock, so what a new reader is told and what
+    comes after it are in order. }
+  Switches: TSwitchStates;
 
 { Moves whole events into Request; Lock held. }
 function TakeEventsLocked(var Request: TIoRequest): QWord;
@@ -150,11 +166,17 @@ procedure AddInputEvent(var Event: TAbiInputEvent);
 var
   WereEnabled: Boolean;
 begin
-  if not Taken then
-    Exit;
   Event.Time := UptimeMilliseconds;
   WereEnabled := SaveAndDisableInterrupts;
   AcquireSpinLockAtCurrentLevel(Lock);
+  if Event.Kind = InputEventSwitch then
+    NoteSwitch(Switches, Event.Code, Event.Source, Event.Value);
+  if not Taken then
+  begin
+    ReleaseSpinLockAtCurrentLevel(Lock);
+    RestoreInterrupts(WereEnabled);
+    Exit;
+  end;
   if RingCount < RingCapacity then
   begin
     Ring[(RingStart + RingCount) mod RingCapacity] := Event;
@@ -192,13 +214,76 @@ end;
 
 { --- The device ------------------------------------------------------------- }
 
+{ A switch event into the ring; Lock held. }
+procedure QueueSwitchLocked(Code: LongWord; Source: Word; Value: LongInt; Time: QWord);
+var
+  Event: TAbiInputEvent;
+begin
+  if RingCount >= RingCapacity then
+  begin
+    Inc(Dropped);
+    Exit;
+  end;
+  FillMemory(@Event, SizeOf(Event), 0);
+  Event.Kind := InputEventSwitch;
+  Event.Source := Source;
+  Event.Code := Code;
+  Event.Value := Value;
+  Event.Time := Time;
+  Ring[(RingStart + RingCount) mod RingCapacity] := Event;
+  Inc(RingCount);
+end;
+
+procedure ForgetInputSource(Source: Word);
+var
+  WereEnabled: Boolean;
+  Code: LongWord;
+  WereOn: LongWord;
+  Now: QWord;
+  Queued: Boolean;
+begin
+  Now := UptimeMilliseconds;
+  Queued := False;
+  WereEnabled := SaveAndDisableInterrupts;
+  AcquireSpinLockAtCurrentLevel(Lock);
+  WereOn := ForgetSwitchSource(Switches, Source);
+  { The reader hears a switch that was on turned off with its device,
+    as Linux's clients take a switch device that vanished (tablet mode
+    off: the display server turns the screen back). }
+  if Taken then
+    for Code := 0 to SwitchStateCodes - 1 do
+      if (WereOn and (LongWord(1) shl Code)) <> 0 then
+      begin
+        QueueSwitchLocked(Code, Source, 0, Now);
+        Queued := True;
+      end;
+  ReleaseSpinLockAtCurrentLevel(Lock);
+  RestoreInterrupts(WereEnabled);
+  if Queued then
+    QueueDeferredCall(CompleteReads);
+end;
+
+{ Each switch's last value into the empty ring for a new reader, as
+  evdev's EVIOCGSW gives the state at open; Lock held, so a switch
+  moving meanwhile comes after it, not before. }
+procedure ReplaySwitchesLocked(Time: QWord);
+var
+  Code: LongWord;
+begin
+  for Code := 0 to SwitchStateCodes - 1 do
+    if SwitchValue(Switches, Code) >= 0 then
+      QueueSwitchLocked(Code, SwitchSource(Switches, Code), SwitchValue(Switches, Code), Time);
+end;
+
 function OpenEvents(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   WereEnabled: Boolean;
   PreviousLevel: TPriorityLevel;
+  Now: QWord;
 begin
   if Taken then
     Exit(ErrorBusy);
+  Now := UptimeMilliseconds;
   { At dispatch level, so resetting the event (which takes the
     dispatcher lock) cannot switch threads with the lock held. }
   PreviousLevel := RaisePriorityLevel(DispatchLevel);
@@ -207,11 +292,15 @@ begin
   RingStart := 0;
   RingCount := 0;
   ResetEvent(Ready);
+  { The taker hears where the switches stand first. }
+  ReplaySwitchesLocked(Now);
   Taken := True;
   ReleaseSpinLockAtCurrentLevel(Lock);
   RestoreInterrupts(WereEnabled);
   LowerPriorityLevel(PreviousLevel);
-  { The taker hears how many mice there are (Io.PointerDevices). }
+  if RingCount > 0 then
+    QueueDeferredCall(CompleteReads);
+  { And how many mice there are (Io.PointerDevices). }
   AnnouncePointerDevices;
   Result := ErrorNone;
 end;
@@ -251,6 +340,7 @@ var
   Device: PDeviceObject;
 begin
   InitializeSpinLock(Lock);
+  InitializeSwitchStates(Switches);
   InitializeEvent(Ready, EventKindNotification, False);
   InitializeRequestQueue(WaitingReads);
   InitializeDeferredCall(CompleteReads, @CompleteWaitingReads, nil);

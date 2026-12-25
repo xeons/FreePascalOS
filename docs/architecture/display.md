@@ -620,6 +620,49 @@ tells a display's size, scale, DPI and place on the desktop
 change a display); `displaymode` alone prints every display.
 `Windowing.Displays` in libwindowing wraps these requests.
 
+**Screen rotation** (`Server.Rotation`, `Server.AutoRotation`): the
+first display of a convertible turns with the device in tablet mode,
+as iio-sensor-proxy and the desktop do on Linux. The screen keeps a
+`Rotation` (normal, left-up: the picture a quarter anticlockwise on the
+panel, xrandr's "left"; right-up: a quarter clockwise; bottom-up); its
+back buffer and its place on the desktop are the turned size (a
+1366 x 768 panel held upright is 768 x 1366), so windows, the pointer
+and programs see an upright screen; `EventWelcome`,
+`EventScaleChanged` and `EventDisplayDescribed` give the turned size,
+the modes stay the panel's. Turning goes through `ChangeRotation`
+(`Server.Modes`), laid out again as for a new mode. `Server.Presentation`
+copies a turned screen a panel line at a time (each damaged
+rectangle's place on the panel, `PanelRectangle`; each pixel read from
+the back buffer where the turned picture has it, the pointer blended
+there) and flushes the panel's rectangles. A screen, turned or not, is not
+presented while its back buffer is not the panel (turned): a panel
+that came back at another size and whose mode could not be set again
+shows nothing rather than having the copy run past its lines; the
+device's own cursor is not used on a turned screen (it cannot be
+turned). An absolute pointer
+(the panel's touchscreen) maps across the first screen, its position
+turned as the picture (`TurnPanelPosition`); a touchpad's motion is not
+turned (it is in the base).
+
+The orientation: the display's accelerometer from the sensors class
+(`accel_3d`, else `gravity` through its `in_gravity_*` attributes, not
+labelled `accel-base`), read every
+250 ms while in tablet mode (`InputSwitchTabletMode` from `/dev/events`,
+which tells the last value to a new reader) and not locked: raw axes
+times `in_accel_scale`, through `in_accel_mount_matrix`, then
+`shared/SensorOrientation`: iio-sensor-proxy's approach as its
+documentation describes it (its source is not here), the gravity
+vector's angles out of the screen along x and y, 35 degrees to turn
+and 5 more between two orientations of one axis. Leaving tablet mode
+turns the screen back to normal. With a base accelerometer too the
+hinge angle is logged. The lock (`Display/RotationLock`, followed live;
+`RequestSetRotationLock` with `DisplayRemember`; the Settings Display
+page's "Lock rotation"; the rotate-lock key, `KeyCodeRotateLock`, from
+intel-vbtn) keeps the picture as it is. `EventDisplayDescribed`'s flags
+carry `DisplayCanRotate`, `DisplayRotationLocked` and the rotation
+(`DisplayRotationMask`). Not in `<freepascalos/windowing.h>` yet (the
+C header lives with mlibc).
+
 The shell (`Server.Shell`): one program may register as the shell
 (`RequestRegisterShell`, answered by `EventShellRegistered`; a second is
 refused while the first lives). It hears about every top-level window
