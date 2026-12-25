@@ -1048,7 +1048,7 @@ $(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURC
 # Programs that need more libraries than the usual three.
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
-GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest) \
+GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest crashtest) \
 	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlgallery terminal calculator imageviewer)
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage -lcompression \
 	-ldrawing
