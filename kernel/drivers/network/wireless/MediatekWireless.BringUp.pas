@@ -72,8 +72,10 @@
     - MAC_INIT_CTRL, the country (CLC, channel domain, rate power
       limits: the world until another is known), SET_RX_PATH on channel
       1, the radio LED;
-    - the station interface (DEV_INFO_UPDATE, the BSS's basic record)
-      and deep sleep ("KeepFullPwr", off with mt7921.powersave=off).
+    - the station interface (DEV_INFO_UPDATE, the BSS's basic record),
+      deep sleep ("KeepFullPwr", off with mt7921.powersave=off) and the
+      receive filter (SET_RX_FILTER with MT7921_FILTER_ENABLE:
+      mt7921_configure_filter once the interface is up).
 }
 unit MediatekWireless.BringUp;
 
@@ -317,6 +319,14 @@ begin
   Clear(Adapter);
   Send(Adapter, McuCeCommand(McuCeChipConfig), BuildDeepSleep(@Adapter^.CommandBuffer[0], Adapter^.PowerSaveAllowed),
     False);
+  { The interface is up: mac80211's ieee80211_configure_filter (from
+    the netdev's set_rx_mode) calls mt7921_configure_filter, which sends
+    SET_RX_FILTER in filter mode (1) with MT7921_FILTER_ENABLE and none
+    of FIF_FCSFAIL, FIF_CONTROL, FIF_OTHER_BSS (a station interface asks
+    for none), not waiting for the answer. Linux sends the same again
+    on multicast list changes; the flags are the same every time. }
+  Clear(Adapter);
+  Send(Adapter, McuCeCommand(McuCeSetRxFilter), BuildRxFilter(@Adapter^.CommandBuffer[0], RxFilterEnable, 0, 0), False);
   Result := True;
 end;
 
