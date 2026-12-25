@@ -3134,7 +3134,7 @@ DEVICES_TEST := build/tools/DevicesTest
 DEVICES_TEST_UNITS := build/tools/devices-test-units
 DEVICES_TEST_SOURCES := $(wildcard tools/DevicesTest/*.pas tools/DevicesTest/stubs/*.pas) tools/CryptoTest/TestChecks.pas \
 	$(wildcard userland/lib/devices/*.pas) $(filter-out %/Json.Contents.pas,$(wildcard userland/lib/json/*.pas)) \
-	shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc)
+	shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard shared/Pending*.inc)
 
 $(DEVICES_TEST): $(DEVICES_TEST_SOURCES)
 	@mkdir -p $(DEVICES_TEST_UNITS)

@@ -151,7 +151,7 @@ def plan(arguments):
                         'roots': module.roots, 'units': [unit.name for unit in module.units],
                         'paths': [unit.path for unit in module.units], 'entries': module.entries,
                         'class': module.load_class, 'rules': module.rules, 'firmware': module.firmware,
-                        'test': module.test, 'library': module.is_library,
+                        'test': module.test, 'library': module.is_library, 'safe': module.safe,
                         'depends': [other for other in module.depends if other not in builtin_names]})
     write_if_changed(os.path.join(arguments.generated, 'builtin-modules.inc'), '\n'.join(lines) + '\n')
     # For Modules.BootSet: the boot set this kernel expects from the
@@ -380,6 +380,8 @@ def manifest_text(module, interface, version):
     lines.append(f'version {version}')
     if module.get('library'):
         lines.append('library')
+    if module.get('safe'):
+        lines.append('safe')
     for other in module.get('depends', []):
         lines.append('depends ' + other)
     for path in module['firmware']:

@@ -27,7 +27,10 @@
   becomes a candidate, the candidates are ranked (Io.DeviceMatching) and
   the best one that is not disabled is chosen. driver.disable=NAME[,...]
   disables drivers by name: their candidates lose, and a node whose
-  only candidates are disabled is DeviceStateDisabled.
+  only candidates are disabled is DeviceStateDisabled. The module
+  loader disables more for one boot (DisableDriverForThisBoot): safe
+  mode's modules left out, and the module last known good names; their
+  nodes say which (DEVICE-DISABLED/SAFE-MODE, /LAST-KNOWN-GOOD).
 
   BindDevices starts what may start: a node with a chosen driver whose
   service runs (MarkDeviceServiceReady) and whose suppliers (its parent,
@@ -58,6 +61,28 @@ const
   DisableOption = 'driver.disable';
 
 procedure InitializeDeviceManager;
+
+type
+  { Why a driver is disabled. }
+  TDriverDisableReason = (
+    DriverNotDisabled,
+    { driver.disable= names it. }
+    DriverDisabledByOption,
+    { Safe mode leaves its module out (Modules.Requests). }
+    DriverDisabledBySafeMode,
+    { Its module was being started when the machine last stopped, and
+      driver.last-known-good=on leaves it out (Modules.LastKnownGood). }
+    DriverDisabledByLastKnownGood);
+
+{ Name (a driver's, which a module's stand-in shares with its module)
+  is disabled for this boot for Reason; before its driver registers
+  (a driver registered already keeps what it had). At most 32 names. }
+procedure DisableDriverForThisBoot(Name: PChar; Reason: TDriverDisableReason);
+{ Why Name is disabled, DriverNotDisabled if it is not. }
+function DriverDisableReason(Name: PChar): TDriverDisableReason;
+{ The status code (DEVICE-DISABLED/...) and the words for Reason. }
+function DisabledStatusCode(Reason: TDriverDisableReason): LongWord;
+function DisableReasonText(Reason: TDriverDisableReason): PChar;
 
 type
   { What the frameworks above nodes (Io.SubFunctions,
@@ -265,6 +290,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  PendingControlAbi,
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,
@@ -288,6 +314,8 @@ uses
 const
   DisableListLength = 256;
   MaximumHookSets = 4;
+  MaximumBootDisables = 32;
+  BootDisableNameLength = 48;
 
 type
   TStartPlan = record
@@ -317,6 +345,13 @@ var
   DriverCount: LongInt;
   ServicesReady: set of TDeviceService;
   DisableList: array[0..DisableListLength - 1] of Char;
+  { The names disabled for this boot by the module loader, and why
+    (written before binding, read under the bind lock or before). }
+  BootDisables: array[0..MaximumBootDisables - 1] of record
+    Name: array[0..BootDisableNameLength - 1] of Char;
+    Reason: TDriverDisableReason;
+  end;
+  BootDisableCount: LongInt;
   { The bind loop's working memory (the bind lock held). }
   Plan: PStartPlan;
   HookSets: array[0..MaximumHookSets - 1] of TDeviceManagerHooks;
@@ -419,6 +454,48 @@ begin
   Result := False;
 end;
 
+function DriverDisableReason(Name: PChar): TDriverDisableReason;
+var
+  Index: LongInt;
+begin
+  if NameIsDisabled(Name) then
+    Exit(DriverDisabledByOption);
+  for Index := 0 to BootDisableCount - 1 do
+    if TextIsEqual(@BootDisables[Index].Name[0], Name) then
+      Exit(BootDisables[Index].Reason);
+  Result := DriverNotDisabled;
+end;
+
+procedure DisableDriverForThisBoot(Name: PChar; Reason: TDriverDisableReason);
+begin
+  if (Name = nil) or (Reason = DriverNotDisabled) or (DriverDisableReason(Name) <> DriverNotDisabled) or
+     (BootDisableCount >= MaximumBootDisables) then
+    Exit;
+  CopyText(@BootDisables[BootDisableCount].Name[0], Name, BootDisableNameLength);
+  BootDisables[BootDisableCount].Reason := Reason;
+  Inc(BootDisableCount);
+end;
+
+function DisabledStatusCode(Reason: TDriverDisableReason): LongWord;
+begin
+  case Reason of
+    DriverDisabledBySafeMode: Result := DeviceStatusDisabledSafeMode;
+    DriverDisabledByLastKnownGood: Result := DeviceStatusDisabledLastKnownGood;
+  else
+    Result := DeviceStatusDisabledDriver;
+  end;
+end;
+
+function DisableReasonText(Reason: TDriverDisableReason): PChar;
+begin
+  case Reason of
+    DriverDisabledBySafeMode: Result := 'safe mode';
+    DriverDisabledByLastKnownGood: Result := 'last known good: it was starting when the machine last stopped';
+  else
+    Result := 'driver.disable=';
+  end;
+end;
+
 function DriverModuleOf(Driver: PDriverDescription): LongInt;
 var
   Query: TDriverModuleQuery;
@@ -468,7 +545,7 @@ begin
     begin
       Driver^.Order := DriverOrderCounter;
       Inc(DriverOrderCounter);
-      Driver^.Disabled := NameIsDisabled(Driver^.Name);
+      Driver^.Disabled := DriverDisableReason(Driver^.Name) <> DriverNotDisabled;
       Driver^.Checked := DriverIsChecked(Driver^.Name);
       Driver^.BoundCount := 0;
       Driver^.Module := DriverModuleOf(Driver);
@@ -865,24 +942,52 @@ begin
   OrderCandidates(Node^.Candidates, Node^.CandidateCount);
   for Index := 0 to Node^.CandidateCount - 1 do
     if Node^.Candidates[Index].Disabled then
-      CopyText(@Node^.CandidateText[Index][0], 'disabled by driver.disable=', NodeCandidateTextLength)
+    begin
+      CopyText(@Node^.CandidateText[Index][0], 'disabled by ', NodeCandidateTextLength);
+      AppendText(@Node^.CandidateText[Index][0], NodeCandidateTextLength,
+        DisableReasonText(DriverDisableReason(Drivers[Node^.Candidates[Index].DriverIndex]^.Name)));
+    end
     else
       Node^.CandidateText[Index][0] := #0;
 end;
 
-procedure SayDisabled(Node: PDeviceNode; Reason: PChar; Capacity: PtrUInt);
+{ Says why Node's driver is disabled in Reason and returns the status
+  code: the first disabled candidate's reason. }
+function SayDisabled(Node: PDeviceNode; Reason: PChar; Capacity: PtrUInt): LongWord;
 var
   Index: LongInt;
+  Name: PChar;
+  Why: TDriverDisableReason;
 begin
   Reason[0] := #0;
-  AppendText(Reason, Capacity, 'its driver is disabled (driver.disable=');
+  Result := DeviceStatusDisabledDriver;
   for Index := 0 to Node^.CandidateCount - 1 do
     if Node^.Candidates[Index].Disabled then
     begin
-      AppendText(Reason, Capacity, Drivers[Node^.Candidates[Index].DriverIndex]^.Name);
-      Break;
+      Name := Drivers[Node^.Candidates[Index].DriverIndex]^.Name;
+      Why := DriverDisableReason(Name);
+      Result := DisabledStatusCode(Why);
+      case Why of
+        DriverDisabledBySafeMode:
+          begin
+            AppendText(Reason, Capacity, 'safe mode: ');
+            AppendText(Reason, Capacity, Name);
+            AppendText(Reason, Capacity, ' is not loaded in safe mode');
+          end;
+        DriverDisabledByLastKnownGood:
+          begin
+            AppendText(Reason, Capacity, 'last known good: ');
+            AppendText(Reason, Capacity, Name);
+            AppendText(Reason, Capacity, ' was starting when the machine last stopped; left out this boot');
+          end;
+      else
+        AppendText(Reason, Capacity, 'its driver is disabled (driver.disable=');
+        AppendText(Reason, Capacity, Name);
+        AppendText(Reason, Capacity, ')');
+      end;
+      Exit;
     end;
-  AppendText(Reason, Capacity, ')');
+  AppendText(Reason, Capacity, 'its driver is disabled (driver.disable=)');
 end;
 
 { No driver matches: the kernel has it itself (Io.KernelHandledDevices),
@@ -901,6 +1006,7 @@ end;
 procedure OfferDeviceNode(Node: PDeviceNode);
 var
   Reason: array[0..DeviceStatusTextLength - 1] of Char;
+  Code: LongWord;
 begin
   if Assigned(OfferHook) then
     OfferHook(Node);
@@ -912,8 +1018,8 @@ begin
     SayNoMatch(Node)
   else if ChosenIndex(Node) < 0 then
   begin
-    SayDisabled(Node, @Reason[0], SizeOf(Reason));
-    SetDeviceNodeState(Node, DeviceStateDisabled, DeviceStatusDisabledDriver, @Reason[0], 0);
+    Code := SayDisabled(Node, @Reason[0], SizeOf(Reason));
+    SetDeviceNodeState(Node, DeviceStateDisabled, Code, @Reason[0], 0);
   end;
   ReleaseMutex(BindLock);
 end;
@@ -1684,6 +1790,7 @@ var
   DeclinedCount: LongInt;
   DisabledMatches: Boolean;
   Reason: array[0..DeviceStatusTextLength - 1] of Char;
+  Code: LongWord;
 begin
   Result := False;
   AcquireMutex(BindLock);
@@ -1705,8 +1812,8 @@ begin
     FindCandidates(Node);
     if (Node^.CandidateCount > 0) and (ChosenIndex(Node) < 0) then
     begin
-      SayDisabled(Node, @Reason[0], SizeOf(Reason));
-      SetDeviceNodeState(Node, DeviceStateDisabled, DeviceStatusDisabledDriver, @Reason[0], 0);
+      Code := SayDisabled(Node, @Reason[0], SizeOf(Reason));
+      SetDeviceNodeState(Node, DeviceStateDisabled, Code, @Reason[0], 0);
     end;
   end;
   if Result then
@@ -1764,6 +1871,7 @@ var
   Index: LongInt;
   Found: Boolean;
   Reason: array[0..DeviceStatusTextLength - 1] of Char;
+  Code: LongWord;
 begin
   AcquireMutex(BindLock);
   if Node^.State = DeviceStateRemoved then
@@ -1784,8 +1892,8 @@ begin
     SayNoMatch(Node)
   else if ChosenIndex(Node) < 0 then
   begin
-    SayDisabled(Node, @Reason[0], SizeOf(Reason));
-    SetDeviceNodeState(Node, DeviceStateDisabled, DeviceStatusDisabledDriver, @Reason[0], 0);
+    Code := SayDisabled(Node, @Reason[0], SizeOf(Reason));
+    SetDeviceNodeState(Node, DeviceStateDisabled, Code, @Reason[0], 0);
   end
   else
     SetDeviceNodeState(Node, DeviceStateFound, DeviceStatusNone, nil, 0);

@@ -457,6 +457,7 @@ function DeviceStatusCodeText(StatusCode: LongWord): PChar;
 implementation
 
 uses
+  PendingControlAbi,
   Runtime.Memory,
   Runtime.Text,
   Kernel.Mutex,
@@ -818,6 +819,8 @@ begin
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
     DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
     DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
+    DeviceStatusDisabledSafeMode: Result := 'DEVICE-DISABLED/SAFE-MODE';
+    DeviceStatusDisabledLastKnownGood: Result := 'DEVICE-DISABLED/LAST-KNOWN-GOOD';
   else
     Result := 'DEVICE-UNKNOWN';
   end;

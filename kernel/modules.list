@@ -18,6 +18,10 @@
 # is there; at the boot pass a boot module the boot set did not bring
 # loads by its rules as a demand module.
 #
+# "safe" marks a module safe mode (the kernel option safemode) loads by
+# demand too: besides the boot set, only input and what it needs (a
+# touchpad's I2C and GPIO controllers), as Windows' SafeBoot\Minimal.
+#
 # Stages: register (with the drivers' registration), or a start stage of
 # Io.DriverStartup: input, buses, board-firmware, watchdog, serial-ports,
 # usb-drivers, io-system-started, threads, test-devices, modules-loaded.
@@ -851,6 +855,7 @@ rule sub sub:acp.pdm-dma
 
 module amd-gpio
 description AMD GPIO controllers (pinctrl-amd)
+safe
 roots Drivers.AmdGpio
 entry register Drivers.AmdGpio RegisterAmdGpioDriver
 rule acpi acpi:AMDI0030
@@ -858,6 +863,7 @@ rule acpi acpi:AMD0030
 
 module intel-gpio
 description Intel PCH GPIO communities (pinctrl-intel)
+safe
 roots Drivers.IntelGpio
 entry register Drivers.IntelGpio RegisterIntelGpioDriver
 rule acpi acpi:INT34C5
@@ -870,6 +876,7 @@ rule acpi acpi:INT3453
 
 module designware-i2c
 description Synopsys DesignWare I2C controllers on ACPI (i2c-designware-platform)
+safe
 roots Drivers.DesignWareI2c
 entry register Drivers.DesignWareI2c RegisterDesignWareI2cDriver
 rule acpi acpi:AMDI0010
@@ -878,6 +885,7 @@ rule acpi acpi:AMDI0019
 
 module intel-lpss-i2c
 description Intel LPSS I2C controllers on PCI (intel-lpss-pci)
+safe
 roots Drivers.IntelLpssI2c
 entry register Drivers.IntelLpssI2c RegisterIntelLpssI2cDriver
 rule pci pci:v8086d0AAC
@@ -1050,6 +1058,7 @@ rule pci pci:v8086d31C6
 
 module i2c-hid
 description HID over I2C: touchpads, touch screens (i2c-hid-acpi)
+safe
 roots Drivers.I2cHid
 entry register Drivers.I2cHid RegisterI2cHidDriver
 rule i2c acpi:ACPI0C50

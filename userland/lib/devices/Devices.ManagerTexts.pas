@@ -61,6 +61,10 @@ uses
   SysUtils,
   Abi.SystemCalls;
 
+{ PENDING ABI: phase 8's status codes until Abi.Devices.inc has them
+  (the commit marked ABI-DEPENDENT removes this). }
+{$include PendingControlAbi.inc}
+
 function StatusOfDeviceState(State: LongWord): TDeviceStatus;
 begin
   case State of
@@ -130,6 +134,8 @@ begin
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
     DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
     DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
+    DeviceStatusDisabledSafeMode: Result := 'DEVICE-DISABLED/SAFE-MODE';
+    DeviceStatusDisabledLastKnownGood: Result := 'DEVICE-DISABLED/LAST-KNOWN-GOOD';
   else
     Result := Format('DEVICE-STATUS/%.4x', [Code]);
   end;

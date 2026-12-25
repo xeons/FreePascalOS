@@ -41,6 +41,8 @@ The list's lines:
                                      units are its roots) and offers
                                      their symbols to the modules that
                                      use them, which depend on it
+    safe                             safe mode loads it by demand too
+                                     (input and what it needs)
     arch amd64|arm64...              (default both)
     rule BUS TEXT [device]           a match rule (Io.MatchRuleText)
     firmware PATH
@@ -82,6 +84,7 @@ class Module:
         self.rules = []
         self.firmware = []
         self.test = None
+        self.safe = False
         self.units = []
         self.libraries = []
         # The library modules its units use (module_units fills it).
@@ -138,6 +141,11 @@ def read_module_list(path=MODULE_LIST):
                 problems.append(f'{place}: a library line names [library] sets')
                 continue
             current.libraries.extend(rest)
+        elif key == 'safe':
+            if rest:
+                problems.append(f'{place}: safe takes no words')
+                continue
+            current.safe = True
         elif key == 'arch':
             current.arches = rest
         elif key == 'rule':
