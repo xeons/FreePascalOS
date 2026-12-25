@@ -374,7 +374,8 @@ begin
   Check(Checked(T($24, 24) + Zeros(23)) = WmiEventInvalid, 'ath10k layout TLV longer than the event fails');
   Check(Checked(T($11, 0) + '0000') = WmiEventInvalid, 'ath10k layout short header fails');
   Check(Checked(T($11, 0)) = WmiEventOk, 'ath10k layout empty byte array passes');
-  Check(Checked(T($20, 104) + Zeros(104)) = WmiEventInvalid, 'ath10k layout service ready under 108 bytes fails');
+  Check(Checked(T($20, 100) + Zeros(100)) = WmiEventInvalid, 'ath10k layout service ready under 104 bytes fails');
+  Check(Checked(T($20, 104) + Zeros(104)) = WmiEventOk, 'ath10k layout service ready of 104 bytes (sizeof wmi_tlv_svc_rdy_ev) passes');
   Check(Checked(T($2C, 40) + Zeros(40)) = WmiEventOk, 'ath10k layout mgmt rx header 40 bytes passes');
   Check(Checked(T($23, 32) + Zeros(32)) = WmiEventInvalid, 'ath10k layout ready under 36 bytes fails');
   Check(Checked(T($E6, 16) + Zeros(16)) = WmiEventInvalid, 'ath10k layout tx pause under 20 bytes fails');
@@ -391,21 +392,22 @@ end;
 
 { wmi_tlv_svc_rdy_ev, hal_reg_capabilities, the service bitmap and one
   wlan_host_mem_req, each behind struct wmi_tlv (length, then tag), as
-  ath10k_wmi_tlv_op_pull_svc_rdy_ev reads them; a second array of
-  structures is not the memory requests. }
+  ath10k_wmi_tlv_op_pull_svc_rdy_ev reads them; the memory requests are
+  the last array of structures, the service bitmap the first array of
+  words. }
 procedure TestServiceReadyEvent;
 var
   Bytes: TByteArray;
   Ready: TWmiServiceReady;
   Refusal: TWmiTlvRefusal;
 begin
-  Bytes := HexToBytes(T($20, 108) + L32($1234) + L32($01000000) + L32(53) + L32($5F414351) + L32($4C4D) + L32(0) +
+  Bytes := HexToBytes(T($20, 104) + L32($1234) + L32($01000000) + L32(53) + L32($5F414351) + L32($4C4D) + L32(0) +
     L32(0) + L32(7) + L32(0) + L32(1) + L32($1EF) + L32($338001B2) + L32($FFFA) + L32(0) + L32(30) + L32($20) +
-    L32(0) + L32(0) + L32(1) + Zeros(32) +
+    L32(0) + L32(0) + L32(1) + Zeros(28) +
     T($21, 36) + L32($6A) + Zeros(16) + L32(1) + L32(14) + L32(36) + L32(165) +
-    T($10, 16) + 'FF000000' + Zeros(12) +
+    T($10, 16) + 'FF000000' + Zeros(12) + T($12, 0) +
     T($12, 20) + T($22, 16) + L32(1) + L32(64) + L32(2) + L32(3) +
-    T($12, 0));
+    T($10, 4) + Zeros(4));
   Check((ParseServiceReady(@Bytes[0], Length(Bytes), Ready) = WmiEventOk) and (Ready.FirmwareBuild = $1234) and
     (Ready.RfChainCount = 1) and (Ready.HtCapabilities = $1EF) and (Ready.MaximumTransmitPower = 30) and
     (Ready.SystemCapabilities = $20) and (Ready.AnnouncedMemoryRequests = 1) and (Ready.EepromRegulatoryDomain = $6A) and
@@ -413,10 +415,10 @@ begin
     (Ready.MemoryRequestCount = 1) and (Ready.MemoryRequests[0].RequestId = 1) and
     (Ready.MemoryRequests[0].UnitSize = 64) and (Ready.MemoryRequests[0].UnitInfo = 2) and
     (Ready.MemoryRequests[0].UnitCount = 3), 'ath10k service ready event (length, then tag): every field');
-  Bytes := HexToBytes(T($20, 104) + Zeros(104));
+  Bytes := HexToBytes(T($20, 100) + Zeros(100));
   Check((ExplainTlvs(@Bytes[0], Length(Bytes), Refusal) = WmiEventInvalid) and (Refusal.Tag = $20) and
-    (Refusal.Length = 104) and (Refusal.Minimum = 108) and (Refusal.Offset = 4),
-    'ath10k service ready under 108 bytes: the refusal names tag 32, length 104, minimum 108');
+    (Refusal.Length = 100) and (Refusal.Minimum = 104) and (Refusal.Offset = 4),
+    'ath10k service ready under 104 bytes: the refusal names tag 32, length 100, minimum 104');
   Bytes := HexToBytes(T($21, 36) + Zeros(36));
   Check((ParseServiceReady(@Bytes[0], Length(Bytes), Ready) = WmiEventProtocol) and
     (Ready.MissingParts = ServiceReadyPartEvent or ServiceReadyPartBitmap or ServiceReadyPartMemoryRequests),

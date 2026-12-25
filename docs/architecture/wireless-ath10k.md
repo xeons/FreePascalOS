@@ -236,8 +236,12 @@ in its writer, its readers and its own host tests, so the QCA9377's
 service ready event failed the length checks (-22) on the Acer Spin 1;
 the tests now build their headers as Linux does. The service ready
 parse takes the first array of 32-bit words as the service bitmap and
-the first array of structures as the memory requests
-(`ath10k_wmi_tlv_svc_rdy_parse`).
+the last array of structures as the memory requests
+(`ath10k_wmi_tlv_svc_rdy_parse`). The service ready structure's policy
+minimum is `sizeof(struct wmi_tlv_svc_rdy_ev)`, 104 bytes (21 words and
+five 4-byte board infos); the port asked for 108, which would have
+refused a firmware that sends exactly the structure even with the
+header order right.
 
 ### Log lines (tag `ath10k`)
 

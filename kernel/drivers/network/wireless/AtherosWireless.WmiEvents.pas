@@ -174,7 +174,8 @@ uses
 
 const
   TlvHeaderBytes = 4;
-  TagServiceReadyMinimum = 108;
+  { sizeof(struct wmi_tlv_svc_rdy_ev): 21 words and hw_bd_info[5]. }
+  TagServiceReadyMinimum = 104;
   TagHalRegulatoryMinimum = 36;
   TagHostMemoryRequestMinimum = 16;
   TagReadyMinimum = 36;
@@ -326,7 +327,7 @@ begin
   if Result <> WmiEventOk then
     Exit;
   { ath10k_wmi_tlv_svc_rdy_parse: the first array of 32-bit words is the
-    service bitmap, the first array of structures the memory requests. }
+    service bitmap, the last array of structures the memory requests. }
   Event := nil;
   Regulatory := nil;
   Bitmap := nil;
@@ -342,7 +343,6 @@ begin
       TagServiceReady: Event := Data + Position + TlvHeaderBytes;
       TagHalRegulatoryCapabilities: Regulatory := Data + Position + TlvHeaderBytes;
       TagArrayStruct:
-        if Requests = nil then
         begin
           Requests := Data + Position + TlvHeaderBytes;
           RequestsLength := TlvLength;
