@@ -157,6 +157,26 @@ const
   ExpressTypeRootPort = $4;
   ExpressTypeUpstream = $5;
   ExpressTypeDownstream = $6;
+  { PCI_EXP_TYPE_PCIE_BRIDGE (pcie_downstream_port counts it). }
+  ExpressTypeToPciBridge = $8;
+  ExpressFlagsVersion = $000F;
+  { PCI_EXP_LNKCAP, PCI_EXP_LNKSTA, PCI_EXP_LNKCAP2 and their bits. }
+  ExpressLinkCapabilities = $0C;
+  ExpressLinkStatus = $12;
+  ExpressLinkCapabilities2 = $2C;
+  ExpressLinkSpeedMask = $0000000F;
+  ExpressLinkSpeed5GT = 2;
+  ExpressLinkActiveReporting = $00100000;
+  ExpressLinkActive = $2000;
+  { LNKCAP2's Supported Link Speeds Vector from 8 GT/s up. }
+  ExpressLinkSpeedsAbove5GT = $000000F8;
+  { pci.h's PCI_RESET_WAIT, PCIE_LINK_RETRAIN_TIMEOUT_MS; conventional
+    PCI's Tpvrh + Trhfa. }
+  ResetWaitMilliseconds = 1000;
+  LinkTrainMilliseconds = 1000;
+  LinkPollMilliseconds = 10;
+  LinkDetectMilliseconds = 20;
+  ConventionalBusWaitMilliseconds = 1000;
   { pci.h: PCI_PM_D3HOT_WAIT, PCI_PM_D3COLD_WAIT; pci.c: PME_TIMEOUT,
     PCIE_RESET_READY_POLL_MS. }
   D3HotWaitMilliseconds = 10;
@@ -1094,15 +1114,130 @@ begin
   Result := RuntimePowerDone;
 end;
 
+{ The first function below Bridge and pci_bus_max_d3cold_delay: 100 ms
+  if any function below has the power management capability (its
+  d3cold_delay, pci_pm_init's PCI_PM_D3COLD_WAIT), else 0. }
+function FirstChildAndDelay(Bridge: PDeviceNode; out First: PPciDevice): LongWord;
+var
+  Child: PDeviceNode;
+  Power: PPciPower;
+begin
+  Result := 0;
+  First := nil;
+  Child := Bridge^.FirstChild;
+  while Child <> nil do
+  begin
+    if (Child^.Bus = DeviceBusPci) and (PciOfNode(Child) <> nil) and (Child^.State <> DeviceStateRemoved) then
+    begin
+      if First = nil then
+        First := PciOfNode(Child);
+      Power := PowerOf(PciOfNode(Child));
+      if (Power <> nil) and (Power^.Capability <> 0) then
+        Result := D3ColdWaitMilliseconds;
+    end;
+    Child := Child^.NextSibling;
+  end;
+end;
+
+{ pcie_wait_for_link_status for an active link: Data Link Layer Link
+  Active within PCIE_LINK_RETRAIN_TIMEOUT_MS. }
+function WaitForLinkActive(Pci: PPciDevice; Offset: Word): Boolean;
+var
+  Waited: LongWord;
+begin
+  Waited := 0;
+  repeat
+    if (PciRead16(Pci, Offset + ExpressLinkStatus) and ExpressLinkActive) <> 0 then
+      Exit(True);
+    if Waited >= LinkTrainMilliseconds then
+      Exit(False);
+    SleepMilliseconds(LinkPollMilliseconds);
+    Inc(Waited, LinkPollMilliseconds);
+  until False;
+end;
+
+{ pci_bridge_wait_for_secondary_bus: the functions below a bridge that
+  came out of D3cold given the time PCI Express asks (100 ms, after the
+  link is up on a port faster than 5 GT/s), then waited for until their
+  configuration space answers (pci_dev_wait). False when the link did not
+  come up or the first function never answered. }
+function WaitForSecondaryBus(Node: PDeviceNode): Boolean;
+var
+  Pci: PPciDevice;
+  First: PPciDevice;
+  Delay: LongWord;
+  PortType: Word;
+  Flags: Word;
+  Offset: Word;
+  LinkCapabilities: LongWord;
+  LinkCapabilities2: LongWord;
+  ActiveReporting: Boolean;
+begin
+  Result := True;
+  Pci := PciOfNode(Node);
+  if (Pci = nil) or Pci^.Removed then
+    Exit;
+  Delay := FirstChildAndDelay(Node, First);
+  if (First = nil) or (Delay = 0) then
+    Exit;
+  PortType := ExpressTypeOf(Pci, Flags, Offset);
+  if Offset = 0 then
+  begin
+    { Conventional PCI and PCI-X. }
+    SleepMilliseconds(ConventionalBusWaitMilliseconds + Delay);
+    Exit;
+  end;
+  if not (PortType in [ExpressTypeRootPort, ExpressTypeDownstream, ExpressTypeToPciBridge]) then
+    Exit;
+  LinkCapabilities := PciRead32(Pci, Offset + ExpressLinkCapabilities);
+  LinkCapabilities2 := 0;
+  if (Flags and ExpressFlagsVersion) >= 2 then
+    LinkCapabilities2 := PciRead32(Pci, Offset + ExpressLinkCapabilities2);
+  ActiveReporting := (LinkCapabilities and ExpressLinkActiveReporting) <> 0;
+  { pcie_get_speed_cap: the speeds vector when there is one. }
+  if ((LinkCapabilities2 <> 0) and ((LinkCapabilities2 and ExpressLinkSpeedsAbove5GT) = 0)) or
+     ((LinkCapabilities2 = 0) and ((LinkCapabilities and ExpressLinkSpeedMask) <= ExpressLinkSpeed5GT)) then
+  begin
+    SleepMilliseconds(Delay);
+    if WaitUntilReady(First, ResetWaitMilliseconds - Delay) then
+      Exit(True);
+    { Link active reporting tells a function that is gone. }
+    if not ActiveReporting or ((PciRead16(Pci, Offset + ExpressLinkStatus) and ExpressLinkActive) = 0) then
+      Exit(False);
+    Exit(WaitUntilReady(First, ResetReadyPollMilliseconds - ResetWaitMilliseconds));
+  end;
+  { pcie_wait_for_link_delay: without link active reporting 1000 ms more. }
+  if not ActiveReporting then
+    SleepMilliseconds(LinkTrainMilliseconds + Delay)
+  else
+  begin
+    SleepMilliseconds(LinkDetectMilliseconds);
+    if not WaitForLinkActive(Pci, Offset) then
+      Exit(False);
+    SleepMilliseconds(Delay);
+  end;
+  Result := WaitUntilReady(First, ResetReadyPollMilliseconds - Delay);
+end;
+
 { The bridge's part after D3cold (pci_pm_bridge_power_up_actions): the
-  secondary bus given its time, what is below asked to resume. }
+  secondary bus given its time, what is below asked to resume; if the
+  link did not come back, nothing below is resumed (Linux marks it
+  disconnected). }
 procedure BridgePowerUpActions(Node: PDeviceNode);
 var
   Child: PDeviceNode;
 begin
   if (Node^.PciHeaderType and $7F) <> 1 then
     Exit;
-  SleepMilliseconds(D3ColdWaitMilliseconds);
+  if not WaitForSecondaryBus(Node) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('pci');
+    DebugWrite(@Node^.Location[0]);
+    DebugWriteLine(': the link below did not come back after D3cold; what is below is not resumed');
+    DebugEndMessage;
+    Exit;
+  end;
   Child := Node^.FirstChild;
   while Child <> nil do
   begin
