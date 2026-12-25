@@ -50,6 +50,11 @@
   controller that does not snoop), handed over at bus addresses: behind
   the Pi 5's PCIe bridge those differ from physical ones.
 
+  Power: like Linux, no runtime suspend; autonomous power state
+  transitions (APST) are set up from Identify after the I/O queues and
+  after each reset (Drivers.NvmeApst, Linux's nvme_configure_apst), so
+  the drive drops into its non-operational states by itself when idle.
+
   Discard requests become Dataset Management commands with the
   deallocate attribute, one range each, on controllers that report the
   command (ONCS bit 2).
@@ -104,6 +109,7 @@ uses
   Objects.Manager,
   Drivers.NvmeQueues,
   Drivers.NvmeQueueMemory,
+  Drivers.NvmeApst,
   Debug.Output,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -200,6 +206,9 @@ type
     { The controller takes Dataset Management (deallocate). }
     SupportsDeallocate: Boolean;
     Model: array[0..40] of Char;
+    { What APST is set up from (Drivers.NvmeApst), kept from Identify:
+      set up again after each reset, as Linux's nvme_init_ctrl_finish. }
+    Apst: TNvmeApstFacts;
     { Bus addresses, as the controller is given them. }
     ScratchPage: PByte;
     ScratchPageBusAddress: QWord;
@@ -783,9 +792,57 @@ begin
     CpuRelax;
 end;
 
+{ nvme_configure_apst: the table Drivers.NvmeApst plans, sent with Set
+  Features (the scratch page holds it); said once, after the command,
+  when Report. }
+procedure ConfigureApst(Controller: PNvmeController; Report: Boolean);
+var
+  Plan: TNvmeApstPlan;
+  Command: TNvmeCommand;
+  Sent: Boolean;
+  Index: LongInt;
+begin
+  PlanNvmeApst(Controller^.Apst, NvmeMaximumLatencyOption, Plan);
+  if Plan.Skip then
+    Exit;
+  for Index := 0 to NvmeMaximumPowerStates - 1 do
+    PQWord(Controller^.ScratchPage)[Index] := Plan.Table[Index];
+  ClearCommand(Command);
+  Command.OpcodeAndIdentifier := AdminSetFeatures;
+  Command.DataPointer1 := Controller^.ScratchPageBusAddress;
+  Command.CommandDword10 := NvmeFeatureAutonomousPowerStates;
+  Command.CommandDword11 := Ord(Plan.Enable);
+  Sent := RunAdminCommand(Controller, Command);
+  if not Report and Sent then
+    Exit;
+  DebugBeginMessage;
+  DebugWriteTag('nvme');
+  DebugWrite(@Controller^.Model[0]);
+  if not Sent then
+    DebugWrite(': failed to set APST')
+  else if not Plan.Enable then
+    DebugWrite(': APST off')
+  else if Plan.DeepestTarget < 0 then
+    DebugWrite(': APST on, no non-operational state to go to')
+  else
+  begin
+    DebugWrite(': APST on, deepest state PS');
+    DebugWriteDecimal(QWord(Plan.DeepestTarget));
+    DebugWrite(', longest round trip ');
+    DebugWriteDecimal(Plan.LongestLatency);
+    DebugWrite(' us');
+  end;
+  if (Controller^.Apst.Quirks and NvmeQuirkNoApst) <> 0 then
+    DebugWrite(' (quirk: no APST)');
+  if (Controller^.Apst.Quirks and NvmeQuirkNoDeepestState) <> 0 then
+    DebugWrite(' (quirk: not the deepest state)');
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
 { Empty queues, the admin queue (disabling the controller first, which
   ends every command it had), then the I/O queues again (the namespaces
-  and everything else are still known). }
+  and everything else are still known), and APST as it was. }
 function ResetController(Controller: PNvmeController): Boolean;
 begin
   WriteRegister32(Controller, RegisterConfiguration, 0);
@@ -793,6 +850,8 @@ begin
   ResetQueuePair(Controller^.Admin);
   ResetQueuePair(Controller^.Io);
   Result := ProgramAdminQueue(Controller) and CreateIoQueues(Controller);
+  if Result then
+    ConfigureApst(Controller, False);
 end;
 
 { Waking reset it: set up again as after a timeout. }
@@ -1117,6 +1176,7 @@ begin
     Exit;
   end;
   ReadControllerIdentity(Controller);
+  ReadNvmeApstFacts(Controller^.ScratchPage, Pci^.VendorId, Pci^.DeviceId, Controller^.Apst);
   AddNodeRecord(DriverRecordNvmeController, Node, nil, -1, Controller^.ScratchPage, IdentifyBytes);
   if not CreateIoQueues(Controller) then
   begin
@@ -1124,6 +1184,7 @@ begin
     FreeController(Controller);
     Exit;
   end;
+  ConfigureApst(Controller, True);
   Result := 0;
   { Interrupt driven requests need the recovery thread (else they are
     polled, and recovered from in place). }
