@@ -110,6 +110,7 @@ Cross toolchain, the FreePascalOS FPC target, linking, line info, packages, Laza
 
 - [Toolchain approach](architecture/toolchain.md#toolchain-approach)
 - [Unsigned loop counters](architecture/toolchain.md#unsigned-loop-counters)
+- [Inline routines and incremental builds](architecture/toolchain.md#inline-routines-and-incremental-builds)
 - [Checked builds](architecture/toolchain.md#checked-builds)
 - [Warnings](architecture/toolchain.md#warnings)
 - [Native Free Pascal](architecture/toolchain.md#native-free-pascal)
