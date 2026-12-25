@@ -1392,7 +1392,16 @@ hot-plug path).
    the build signs with a key kept outside the repository, with
    `driver.require-signature` off in development images.
 4. **Kept handles across a swap** for disks and sound: in the first
-   swap phase, or later?
+   swap phase, or later? Decided, in the first (phase 7): a disk's
+   handles stay open across a swap or a restart, its requests wait at
+   its gate and a transfer, a batch of writes or a flush the stop cut
+   short is sent again (at most 5 times, NVMe's `nvme_max_retries`, as
+   blk-mq requeues what a reset ended); an audio output is held, its
+   streams, `/dev` entry and the default kept, writes and drains
+   waiting, and the next registration of its node takes it back
+   ([driver-framework-recovery.md](driver-framework-recovery.md), "As
+   built (phase 7)"; [stop-and-start.md](stop-and-start.md), "Class
+   holds").
 5. **arm64 module area range** and the veneer cost, if the kernel grows
    past 128 MB of code (no concern at 15 MB).
 6. **Scope of the first framework release.** The survey adds runtime

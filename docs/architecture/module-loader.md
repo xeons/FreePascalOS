@@ -270,9 +270,15 @@ the module for such a device (Linux's `modpost` makes the aliases from
 the tables, so it cannot drift; here the list is written by hand and
 checked at load instead).
 
-Modules are not unloaded: their drivers stop and start as the device
-manager says, their code stays. Unload, with rundown and the grace
-period, is phase 7.
+Modules are unloaded and swapped since phase 7 (`drivers unload`,
+`drivers reload`, `drivers rollback`; each load is a copy with a copy
+number and its file's hash, its references and a state): its devices
+are let go or moved, its unit finalizations run in reverse, a grace
+period passes, the stacks and the kernel's memory are scanned for
+pointers into it, and then its heap arena, block, thunks and tables
+are given back, or the copy is kept and reported
+([driver-framework-recovery.md](driver-framework-recovery.md), "As
+built (phase 7)").
 
 ### The console's display
 
