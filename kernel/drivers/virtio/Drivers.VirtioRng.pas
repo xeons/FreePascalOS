@@ -23,6 +23,12 @@
   request at a time from the entropy source thread, polled with short
   sleeps (up to a second); an entropy source "virtio_rng.N" of the
   default quality, as Linux registers it.
+
+  Dual mode (docs/architecture/driver-framework-user-mode-u5.md): its
+  user-mode build is the virtio-rng package (DriverClassRandom through
+  the relay, Relay.RandomClass); the kernel's stays the default, as the
+  design keeps hardware random numbers in the kernel
+  (driver.mode=virtio-rng:user runs the package).
 }
 unit Drivers.VirtioRng;
 
@@ -49,9 +55,13 @@ uses
   Io.PciBus,
   Io.TextBuffers,
   Io.EntropySources,
+  PendingDriversAbi,
+  Relay.Index,
+  Relay.PciDevices,
   Drivers.VirtioPci;
 
 const
+  RngDriverName = 'virtio-rng';
   VirtioDeviceTypeEntropy = 4;
   TransitionalEntropyDeviceId = $1005;
   BufferBytes = 4096;
@@ -107,6 +117,12 @@ var
   Accepted: QWord;
 begin
   Result := DeviceStartFailed;
+  if DualModeDriverRunsInUserMode(RngDriverName) then
+  begin
+    if BindPciNodeToRelay(Node, RngDriverName, DriverClassRandom, True) then
+      Result := DeviceStartOk;
+    Exit;
+  end;
   Rng := AllocateZeroedKernelMemory(SizeOf(TVirtioRng));
   if Rng = nil then
     Exit;
@@ -139,6 +155,8 @@ function StopRng(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
 var
   Rng: PVirtioRng;
 begin
+  if NodeIsBoundToPciRelay(Node) then
+    Exit(StopPciRelayBinding(Node));
   Rng := PVirtioRng(Node^.DriverContext);
   if Rng <> nil then
   begin
@@ -154,6 +172,11 @@ procedure RemoveRng(Node: PDeviceNode);
 var
   Rng: PVirtioRng;
 begin
+  if NodeIsBoundToPciRelay(Node) then
+  begin
+    Node^.DriverContext := nil;
+    Exit;
+  end;
   Rng := PVirtioRng(Node^.DriverContext);
   if Rng = nil then
     Exit;
@@ -169,9 +192,12 @@ begin
   Matches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeEntropy, nil);
   Matches[1] := PciDeviceMatch(VirtioVendorId, TransitionalEntropyDeviceId, nil);
   Matches[2] := EndOfMatches;
-  RegisterPciDriver(Description, 'virtio-rng', @Matches[0], DeviceServiceIoSystem, @StartRng);
+  RegisterPciDriver(Description, RngDriverName, @Matches[0], DeviceServiceIoSystem, @StartRng);
   Description.StopDevice := @StopRng;
   Description.RemoveDevice := @RemoveRng;
+  { Dual mode: the kernel's by default (hardware random numbers stay in
+    the kernel), the virtio-rng package with driver.mode=virtio-rng:user. }
+  RegisterDualModeDriver(RngDriverName, DriverClassRandom, False);
 end;
 
 end.

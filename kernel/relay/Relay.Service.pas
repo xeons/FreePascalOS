@@ -210,6 +210,11 @@ begin
     DebugWriteTag('relay');
     DebugWriteLine('the PCI grant policy table is full');
     DebugEndMessage;
+  end
+  else
+  begin
+    Entry^.Name[DriverNameLength - 1] := #0;
+    PciPolicyArrived(@Entry^.Name[0]);
   end;
   FreeKernelMemory(Entry);
 end;

@@ -95,6 +95,13 @@ function StopPciRelayBinding(Node: PDeviceNode): Boolean;
 { The driver service registered a user-mode only driver of PCI
   functions: its description is registered with the device manager. }
 procedure RegisterUserModePciDriver(Driver: PIndexedDriver);
+{ Whether Node's driver context is a relay binding of this unit (a
+  dual-mode built-in's start chose user mode). }
+function NodeIsBoundToPciRelay(Node: PDeviceNode): Boolean;
+{ The driver service sent the PCI policy of the driver Name: a function
+  bound before it came (a dual-mode built-in at boot, before the
+  service ran) takes it now, with the DMA and ports it grants. }
+procedure PciPolicyArrived(Name: PChar);
 
 implementation
 
@@ -235,6 +242,9 @@ type
     MappedSomething: Boolean;
     Fenced: Boolean;
     Refused: array[0..RefusalBitsWords - 1] of LongWord;
+    { The driver service's policy for it was there (else it is taken
+      when it comes, before the driver's entry: PciPolicyArrived). }
+    PolicyLoaded: Boolean;
   end;
 
 var
@@ -246,6 +256,7 @@ var
   LineOperations: TInterruptSourceOperations;
 
 procedure MakeBindingsReady; forward;
+function GrantKindsOf(Binding: PPciBinding): LongWord; forward;
 
 function RelayOfPciNode(NodeId: QWord): PRelay;
 var
@@ -259,6 +270,11 @@ begin
        (Bindings[Index].Relay <> nil) then
       Exit(Bindings[Index].Relay);
 end;
+
+var
+  { Taken by a binding while it reads its policy and makes its relay,
+    and by PciPolicyArrived. }
+  PolicyLock: TMutex;
 
 function ClaimBinding: PPciBinding;
 var
@@ -649,7 +665,7 @@ begin
       Pages[Index - 1] := AllocateZeroedPhysicalPage(PageUsageGeneral);
       if Pages[Index - 1] = 0 then
       begin
-        for Taken := 1 to Index - 1 do
+        for Taken := 1 to Index - 1 do { unsigned-loop: Index is at least 1 here }
           FreePhysicalPage(Pages[Taken - 1]);
         Exit;
       end;
@@ -1551,7 +1567,9 @@ begin
   Binding^.Message.Hardware := False;
   WriteCommand(Binding);
   FillMemory(@Binding^.Policy, SizeOf(Binding^.Policy), 0);
-  if FindPciPolicy(DriverName, Entry) then
+  AcquireMutex(PolicyLock);
+  Binding^.PolicyLoaded := FindPciPolicy(DriverName, Entry);
+  if Binding^.PolicyLoaded then
     LoadPciWritePolicy(Binding^.Policy, Entry);
   ReadLayout(Binding);
   ReadMessageTables(Binding);
@@ -1592,13 +1610,7 @@ begin
   Setup.ClassKind := ClassKind;
   Setup.DualMode := DualMode;
   Setup.WaitForDriver := not DriverIsInstalled(DriverName);
-  Setup.GrantKinds := DriverGrantPci or DriverGrantRegisters;
-  if (Binding^.MessageKind <> GrantPciMessageNone) or Binding^.HasLine then
-    Setup.GrantKinds := Setup.GrantKinds or DriverGrantInterrupts;
-  if Binding^.DmaMode <> GrantDmaNone then
-    Setup.GrantKinds := Setup.GrantKinds or DriverGrantDma;
-  if (Binding^.Policy.Rights and DriverPciRightPorts) <> 0 then
-    Setup.GrantKinds := Setup.GrantKinds or DriverGrantPorts;
+  Setup.GrantKinds := GrantKindsOf(Binding);
   Setup.Device.Context := Binding;
   Setup.Device.Describe := @DescribeDevice;
   Setup.Device.ReadRegister := @ReadRegisterOf;
@@ -1620,6 +1632,7 @@ begin
   Relay := CreateRelayFromSetup(Setup);
   if Relay = nil then
   begin
+    ReleaseMutex(PolicyLock);
     SetDmaFaultHandler(Pci, nil, nil);
     LeaveGrantDmaDomain(Pci);
     Binding^.InUse := False;
@@ -1630,9 +1643,48 @@ begin
   if Indexed <> nil then
     Inc(Indexed^.BoundCount);
   Binding^.Relay := Relay;
+  ReleaseMutex(PolicyLock);
   Node^.DriverContext := Binding;
   ReportBound(Binding, DriverName);
   Result := True;
+end;
+
+function GrantKindsOf(Binding: PPciBinding): LongWord;
+begin
+  Result := DriverGrantPci or DriverGrantRegisters;
+  if (Binding^.MessageKind <> GrantPciMessageNone) or Binding^.HasLine then
+    Result := Result or DriverGrantInterrupts;
+  if Binding^.DmaMode <> GrantDmaNone then
+    Result := Result or DriverGrantDma;
+  if (Binding^.Policy.Rights and DriverPciRightPorts) <> 0 then
+    Result := Result or DriverGrantPorts;
+end;
+
+procedure PciPolicyArrived(Name: PChar);
+var
+  Index: LongInt;
+  Binding: PPciBinding;
+  Entry: TAbiDriverServicePciPolicy;
+begin
+  if not BindingsReady or not FindPciPolicy(Name, Entry) then
+    Exit;
+  AcquireMutex(PolicyLock);
+  for Index := 0 to MaximumBindings - 1 do
+  begin
+    Binding := @Bindings[Index];
+    { Its relay waits for the driver (the entry comes after the policy):
+      no host has the grant yet. }
+    if Binding^.InUse and not Binding^.Gone and not Binding^.PolicyLoaded and (Binding^.Relay <> nil) and
+       TextIsEqual(@Binding^.Relay^.DriverName[0], Name) then
+    begin
+      LoadPciWritePolicy(Binding^.Policy, Entry);
+      Binding^.PolicyLoaded := True;
+      if Binding^.DmaMode = GrantDmaNone then
+        ChooseDma(Binding);
+      Binding^.Relay^.GrantKinds := GrantKindsOf(Binding);
+    end;
+  end;
+  ReleaseMutex(PolicyLock);
 end;
 
 function StopPciRelayBinding(Node: PDeviceNode): Boolean;
@@ -1670,6 +1722,15 @@ begin
   else
     DropAllBuffers(Binding, Binding^.ResetFailed);
   Node^.DriverContext := nil;
+end;
+
+function NodeIsBoundToPciRelay(Node: PDeviceNode): Boolean;
+var
+  Context: PtrUInt;
+begin
+  Context := PtrUInt(Node^.DriverContext);
+  Result := BindingsReady and (Context >= PtrUInt(@Bindings[0])) and
+    (Context < PtrUInt(@Bindings[0]) + SizeOf(Bindings));
 end;
 
 { --- User-mode only drivers ------------------------------------------------------------ }
@@ -1741,6 +1802,7 @@ begin
     Exit;
   InitializeSpinLock(BindingsLock);
   InitializeMutex(DescriptionLock);
+  InitializeMutex(PolicyLock);
   MessageOperations.Mask := @NoMask;
   MessageOperations.Unmask := @NoMask;
   MessageOperations.IsAsserting := @NeverAsserting;

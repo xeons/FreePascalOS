@@ -1,0 +1,22 @@
+# virtio-input in user mode (U5): keyboards, mice and tablets on the
+# virtio PCI transport, the kernel's input through the relay
+# (Relay.InputClass). User mode only.
+name = "virtio-input"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "Linux 7.3 drivers/virtio/virtio_input.c, drivers/virtio/virtio_pci_modern_dev.c"
+mode = ["user"]
+protocol = "1.5"
+host = "per-device"
+memory-limit = "8M"
+
+[[match]]
+bus = "pci"
+id = ["pci:v1AF4d1052"]
+
+[grant]
+kind = "pci-function"
+dma = true
+
+[publishes]
+classes = ["input"]

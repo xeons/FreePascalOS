@@ -1,0 +1,23 @@
+# virtio-rng's user-mode build (U5): the entropy device on the virtio PCI
+# transport, an entropy source through the relay (Relay.RandomClass).
+# Dual mode, the kernel's build the default: hardware random numbers stay
+# in the kernel unless driver.mode=virtio-rng:user.
+name = "virtio-rng"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "Linux 7.3 drivers/char/hw_random/virtio-rng.c, drivers/virtio/virtio_pci_modern_dev.c"
+mode = ["kernel", "user"]
+protocol = "1.5"
+host = "per-device"
+memory-limit = "8M"
+
+[[match]]
+bus = "pci"
+id = ["pci:v1AF4d1044", "pci:v1AF4d1005"]
+
+[grant]
+kind = "pci-function"
+dma = true
+
+[publishes]
+classes = ["random"]

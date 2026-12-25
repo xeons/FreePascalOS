@@ -96,6 +96,7 @@ implementation
 uses
   Runtime.Memory,
   Abi.SystemCalls,
+  PendingDriversAbi,
   DriverRings,
   Kernel.Events,
   Kernel.SpinLock,
@@ -150,7 +151,8 @@ begin
     camera's next frame): no deadline. }
   if (Request^.ControlCode = DriverControlClassEvent) or (Request^.ControlCode = DriverControlCameraEvent) or
      (Request^.ControlCode = DriverControlCameraFill) or (Request^.ControlCode = DriverControlSerialEvent) or
-     (Request^.ControlCode = DriverControlSerialReceive) then
+     (Request^.ControlCode = DriverControlSerialReceive) or (Request^.ControlCode = DriverControlInputEvent) or
+     (Request^.ControlCode = DriverControlBlockEvent) then
     Exit(0);
   { A piece of a serial port's bytes may wait for the other end (RTS/CTS). }
   if Request^.ControlCode = DriverControlSerialTransmit then
