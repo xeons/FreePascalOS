@@ -249,6 +249,8 @@ header order right.
   the number): missing parts by name, the ABI words when they differ, or
   the TLV refused (tag, length, its byte, the bytes left and the
   policy's minimum; `memory requests at byte B` when it is inside them).
+- `the ready event was refused (N, L bytes): tag T length L` when the
+  unified ready wait times out because the ready event failed its parse.
 - `requested memory chunks number exceeds the limit: N`, `failed to
   allocate the host memory chunks the firmware asked for: N`.
 

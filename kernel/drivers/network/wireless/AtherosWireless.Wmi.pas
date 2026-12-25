@@ -116,6 +116,8 @@ var
   BodyLength, Index: Integer;
   Address: TWmiAddressBytes;
   Zero: Boolean;
+  Refusal: TWmiTlvRefusal;
+  ReadyStatus: Integer;
 begin
   if Length < WmiCommandHeaderBytes then
     Exit;
@@ -133,7 +135,19 @@ begin
         SignalEvent(Device^.ServiceReadyDone);
       end;
     WmiReadyEvent:
-      if ParseReady(Body, BodyLength, Address, Status) = WmiEventOk then
+      begin
+      ReadyStatus := ParseReady(Body, BodyLength, Address, Status);
+      if ReadyStatus <> WmiEventOk then
+      begin
+        { Linux warns and leaves unified_ready waiting: the boot thread
+          says why when the wait ends. }
+        ExplainTlvs(Body, BodyLength, Refusal);
+        Device^.ReadyRefusedStatus := ReadyStatus;
+        Device^.ReadyRefusedLength := BodyLength;
+        Device^.ReadyRefusedTag := Refusal.Tag;
+        Device^.ReadyRefusedTlvLength := Refusal.Length;
+      end
+      else
       begin
         { ath10k_wmi_event_ready: the MAC address unless one is set. }
         Zero := True;
@@ -143,6 +157,7 @@ begin
         if Zero then
           Device^.MacAddress := Address;
         SignalEvent(Device^.UnifiedReadyDone);
+      end;
       end;
     WmiServiceAvailableEvent:
       ParseServiceAvailable(Body, BodyLength, Device^.Services);
@@ -422,6 +437,7 @@ begin
     Parameters.Chunks[Index].Length := Device^.HostMemory[Index].Length;
   end;
   ResetEvent(Device^.UnifiedReadyDone);
+  Device^.ReadyRefusedStatus := 0;
   Buffer := WmiBegin(Device);
   Result := WmiSend(Device, WmiInitCommand, BuildInit(Buffer, Parameters));
 end;
@@ -429,7 +445,21 @@ end;
 function WmiWaitUnifiedReady(Device: PAtherosDevice): Integer;
 begin
   if WaitForEventWithOptions(Device^.UnifiedReadyDone, WmiUnifiedReadyMilliseconds, False) <> WaitSignaled then
+  begin
+    if Device^.ReadyRefusedStatus <> 0 then
+    begin
+      SayDevice(Device, 'the ready event was refused (');
+      DebugWriteSignedDecimal(Device^.ReadyRefusedStatus);
+      DebugWrite(', ');
+      DebugWriteDecimal(Device^.ReadyRefusedLength);
+      DebugWrite(' bytes): tag ');
+      DebugWriteSignedDecimal(Device^.ReadyRefusedTag);
+      DebugWrite(' length ');
+      DebugWriteDecimal(Device^.ReadyRefusedTlvLength);
+      SayEnd;
+    end;
     Exit(ErrorTimedOut);
+  end;
   Result := 0;
 end;
 

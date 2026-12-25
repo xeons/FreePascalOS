@@ -249,6 +249,14 @@ type
     ServiceReadyDone: TEvent;
     ServiceReadyData: array[0..ServiceReadyCapacity - 1] of Byte;
     ServiceReadyLength: Integer;
+    { A ready event that was refused (its parse status, 0 if none; its
+      length; the TLV's tag at the refusal, -1 for none, and length):
+      kept by the receive path, said by the boot thread on the wait's
+      timeout. }
+    ReadyRefusedStatus: Integer;
+    ReadyRefusedLength: Integer;
+    ReadyRefusedTag: Integer;
+    ReadyRefusedTlvLength: Integer;
     ServiceReady: TWmiServiceReady;
     Services: TWmiServices;
     UnifiedReadyDone: TEvent;
