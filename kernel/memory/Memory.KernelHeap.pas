@@ -944,6 +944,17 @@ begin
   end;
 end;
 
+{ A module arena's slab page is mapped: RefillArenaClass moves NextSlab
+  past a slab before it maps it outside the heap lock, and leaves it
+  unmapped (a hole below NextSlab) when the mapping fails, so a walk up
+  to NextSlab meets pages that are not (yet) there. }
+function SlabPageIsMapped(Page: QWord): Boolean;
+var
+  Physical: TPhysicalAddress;
+begin
+  Result := TranslateVirtualAddress(Page, Physical);
+end;
+
 { Calls Visit for each allocated block of the small block page Page (all
   of one size class: the first block's header says which). }
 procedure VisitSmallBlockPage(Page: PByte; Arena: LongInt; Visit: TKernelHeapBlockVisitor; Context: Pointer);
@@ -1026,7 +1037,8 @@ begin
       Page := Slab;
       while Page < Slab + SlabPages * PageSize do
       begin
-        VisitSmallBlockPage(PByte(Page), Arena, Visit, Context);
+        if SlabPageIsMapped(Page) then
+          VisitSmallBlockPage(PByte(Page), Arena, Visit, Context);
         Page := Page + PageSize;
       end;
       Slab := Slab + (SlabPages + 1) * PageSize;
@@ -1092,7 +1104,8 @@ begin
     while Page < Slab + SlabPages * PageSize do
     begin
       Header := PBlockHeader(Page);
-      if (Header^.SizeClass < SizeClassCount) and ((Header^.Magic = HeaderMagicSmallAllocated) or
+      if SlabPageIsMapped(Page) and (Header^.SizeClass < SizeClassCount) and
+         ((Header^.Magic = HeaderMagicSmallAllocated) or
          (Header^.Magic = HeaderMagicFree) or (Header^.Magic = HeaderMagicQuarantined)) then
       begin
         BlockSize := SizeClassBytes[Header^.SizeClass];
