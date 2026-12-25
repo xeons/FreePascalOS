@@ -136,9 +136,12 @@ implementation
 uses
   IntelWireless.Bytes;
 
+{ ieee80211_sn_less: ((sn1 - sn2) & IEEE80211_SN_MASK) >
+  (IEEE80211_SN_MODULO >> 1); two numbers 2048 apart are not less
+  either way. }
 function SequenceNumberLess(First, Second: Word): Boolean;
 begin
-  Result := ((First - Second) and $0FFF) > $07FF;
+  Result := ((First - Second) and $0FFF) > $0800;
 end;
 
 function SequenceNumberAdd(Value, Count: Word): Word;

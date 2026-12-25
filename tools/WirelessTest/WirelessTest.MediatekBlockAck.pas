@@ -256,6 +256,21 @@ begin
   ReleaseMediatekReorderTo(ReorderTid, Pool, $70, @Record_, nil);
   Check((Delivered = '105 ') and (ReorderTid.Head = $70) and (ReorderTid.FrameCount = 0),
     'BAR: a request past the held frames empties the buffer');
+  { ieee80211_sn_less at half the sequence space: 2048 apart is not less
+    either way, so such a request moves nothing; 2047 ahead it does. }
+  Check(not SequenceNumberLess(0, 2048) and not SequenceNumberLess(2048, 0) and SequenceNumberLess(0, 2047) and
+    SequenceNumberLess(4095, 0) and not SequenceNumberLess(0, 4095), 'ieee80211_sn_less at the edges');
+  ReleaseMediatekReorderTo(ReorderTid, Pool, $70 + 2048, @Record_, nil);
+  Check(ReorderTid.Head = $70, 'BAR: a request 2048 ahead moves nothing');
+  ReleaseMediatekReorderTo(ReorderTid, Pool, $70 + 2047, @Record_, nil);
+  Check(ReorderTid.Head = $70 + 2047, 'BAR: a request 2047 ahead moves the window');
+  { A frame 2048 ahead of the head is beyond the window, not old. }
+  StartMediatekReorder(ReorderTid, 0, 10, 8);
+  Offer(ReorderTid, 10, 0);
+  Delivered := '';
+  Check((Offer(ReorderTid, 11 + 2048, 0) = MediatekReorderHeld) and (ReorderTid.Head = 11 + 2048 - 8 + 1),
+    'a frame 2048 ahead moves the window');
+  StopMediatekReorder(ReorderTid, Pool);
 end;
 
 procedure TestMediatekBlockAck;
