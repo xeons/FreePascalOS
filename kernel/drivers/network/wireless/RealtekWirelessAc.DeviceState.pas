@@ -153,6 +153,17 @@ type
     { Data frames handed over since the scan's last channel step (the
       scan's stand-in for qdisc_all_tx_empty). }
     ScanStepFrames: LongWord;
+    { The link report's counts since its last line (the worker's, not
+      rtw88's): unicast data frames sent and refused for a full ring,
+      unicast data from the access point and how many of those were
+      retransmissions (the retry bit), the beacons, the frames the
+      reorder buffer dropped (old or duplicates), and the sequence
+      numbers it gave up on (holes) when a held frame timed out or a
+      block-ack request moved its window. }
+    ReportTransmitFrames, ReportTransmitRefused: LongWord;
+    ReportReceiveFrames, ReportReceiveRetries: LongWord;
+    ReportBeacons, ReportWatchdogs: LongWord;
+    ReorderDropped, ReorderTimeoutHoles, ReorderRequestHoles, ReorderRequests: LongWord;
   end;
 
   { The rest of rtw_coex_stat and rtw_coex_dm (what RealtekWirelessAc.

@@ -87,6 +87,9 @@ begin
 end;
 
 procedure TestConnectRules;
+var
+  Repetition: Byte;
+  ClockOffset: Word;
 begin
   Check(ChooseConnectStep(True, 0, 5000) = ConnectUseLink, 'a link that is up is used');
   Check(ChooseConnectStep(True, 4000, 5000) = ConnectUseLink, 'even while another comes in');
@@ -96,6 +99,16 @@ begin
   Check(ChooseConnectStep(False, 0, 5000) = ConnectPage, 'otherwise the device is paged');
   Check(ChooseAlreadyExistsStep(True) = AlreadyUseLink, '0Bh with a link up: it is used');
   Check(ChooseAlreadyExistsStep(False) = AlreadyWaitForLink, '0Bh without: its Connection Complete is waited for');
+  { hci_acl_create_conn_sync's page parameters. }
+  ChoosePageParameters(1000, 1000 + InquiryEntryAgeMilliseconds, 1, $1234, Repetition, ClockOffset);
+  Check((Repetition = 1) and (ClockOffset = $9234), 'a 60 s old inquiry result gives its mode and offset (valid bit set)');
+  ChoosePageParameters(1000, 1001 + InquiryEntryAgeMilliseconds, 1, $1234, Repetition, ClockOffset);
+  Check((Repetition = 2) and (ClockOffset = 0), 'an older one: R2, no offset');
+  ChoosePageParameters(0, 5000, 0, 0, Repetition, ClockOffset);
+  Check((Repetition = 2) and (ClockOffset = 0), 'no inquiry result (a paired device after boot): R2, no offset');
+  Check(AclPacketTypes($FF) = $CC18, '3- and 5-slot controller: DM1 DH1 DM3 DH3 DM5 DH5');
+  Check(AclPacketTypes($00) = $0018, 'a 1-slot controller: DM1 DH1');
+  Check((AllowRoleSwitch($20) = 1) and (AllowRoleSwitch($DF) = 0), 'role switch allowed only with LMP_RSWITCH');
 end;
 
 end.

@@ -57,6 +57,7 @@ const
   OpAuthenticationRequested = $0411;
   OpSetConnectionEncryption = $0413;
   OpRemoteNameRequest = $0419;
+  OpRemoteNameRequestCancel = $041A;
   OpReadRemoteFeatures = $041B;
   OpIoCapabilityRequestReply = $042B;
   OpUserConfirmationRequestReply = $042C;

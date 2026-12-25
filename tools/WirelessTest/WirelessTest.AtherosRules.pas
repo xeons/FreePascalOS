@@ -115,23 +115,23 @@ begin
     Frame[Index] := Index;
   Length := BuildManagementTransmitSend(@Buffer[0], 0, 5, $12345678, @Frame[0], 24);
   Check(Length = 4 + 28 + 4 + 24, 'ath10k mgmt tx send length (24-byte frame)');
-  CheckBytes(@Buffer[0], 36, 'A6011C00' + '00000000' + '05000000' + '00000000' + '7856341200000000' + '18000000' +
-    '18000000' + '11001800', 'ath10k mgmt tx send command and byte array header');
+  CheckBytes(@Buffer[0], 36, '1C00A601' + '00000000' + '05000000' + '00000000' + '7856341200000000' + '18000000' +
+    '18000000' + '18001100', 'ath10k mgmt tx send command and byte array header');
   CheckBytes(@Buffer[36], 4, '00010203', 'ath10k mgmt tx send frame copy');
   Length := BuildManagementTransmitSend(@Buffer[0], 0, 1, 0, @Frame[0], 70);
   Check((Length = 4 + 28 + 4 + 64) and (Buffer[24] = 70) and (Buffer[28] = 64),
     'ath10k mgmt tx send copies 64 bytes (WMI_TLV_MGMT_TX_FRAME_MAX_LEN)');
   Length := BuildManagementTransmitSend(@Buffer[0], 0, 1, 0, @Frame[0], 30);
   Check((Length = 4 + 28 + 4 + 32) and (Buffer[28] = 32), 'ath10k mgmt tx send buf_len rounded up to 4');
-  Event := HexToBytes('A7011400' + '03000000' + '00000000' + '00000000' + '00000000' + '00000000');
+  Event := HexToBytes('1400A701' + '03000000' + '00000000' + '00000000' + '00000000' + '00000000');
   Check(ParseManagementCompletion(@Event[0], System.Length(Event), Completions) and (Completions.Count = 1) and
     (Completions.DescriptorIds[0] = 3) and (Completions.Statuses[0] = 0), 'ath10k mgmt tx completion desc 3 ok');
-  Event := HexToBytes('28020400' + '02000000' + '10000800' + '07000000' + '09000000' + '10000800' + '00000000' +
+  Event := HexToBytes('04002802' + '02000000' + '08001000' + '07000000' + '09000000' + '08001000' + '00000000' +
     '01000000');
   Check(ParseManagementBundle(@Event[0], System.Length(Event), Completions) and (Completions.Count = 2) and
     (Completions.DescriptorIds[0] = 7) and (Completions.DescriptorIds[1] = 9) and (Completions.Statuses[0] = 0) and
     (Completions.Statuses[1] = 1), 'ath10k mgmt tx bundle 2 reports');
-  Event := HexToBytes('28020400' + '02000000' + '10000800' + '07000000' + '09000000');
+  Event := HexToBytes('04002802' + '02000000' + '08001000' + '07000000' + '09000000');
   Check(not ParseManagementBundle(@Event[0], System.Length(Event), Completions), 'ath10k bundle without statuses: EPROTO');
 end;
 

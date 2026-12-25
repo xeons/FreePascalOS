@@ -55,8 +55,8 @@
   response's fields (ieee80211_process_addba_resp), the checks
   ieee80211_start_tx_ba_session makes before a request goes out, and
   rtw_txq_check_agg's choice of the frames that ask for a session.
-  Pure, for the host test; the receive side's frames are MediatekWireless.
-  BlockAckCommands'.
+  Pure, for the host test; the receive side's frames (action frames and
+  block-ack requests) are MediatekWireless.BlockAckCommands'.
 }
 unit RealtekWirelessAc.BlockAckFrames;
 

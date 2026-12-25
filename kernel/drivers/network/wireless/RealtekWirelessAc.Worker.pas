@@ -56,7 +56,12 @@
   2 s watchdog (rtw_watch_dog_work): the busy traffic flag, the
   throughput, LPS left for the dynamic mechanism and entered again when
   the link is quiet, the coexistence's status check, the beacon loss
-  check.
+  check; and, while associated, a link report of its own (not rtw88's)
+  every 10 s when the link carries traffic, every 60 s when it does not:
+  the firmware's TX rate, the last RX rate, the RSSI, the frames sent
+  and refused, received and retransmitted, the reorder buffer's holes,
+  the beacons, the throughput, LPS and the coexistence's table and
+  TDMA.
 }
 unit RealtekWirelessAc.Worker;
 
@@ -81,6 +86,7 @@ uses
   Wireless.Devices,
   Debug.Output,
   RealtekWirelessAc.Device,
+  RealtekWirelessAc.RateSelection,
   RealtekWirelessAc.Phy,
   RealtekWirelessAc.InitialGain,
   RealtekWirelessAc.PowerTracking,
@@ -105,6 +111,11 @@ const
   EwmaWeightShift = 1;
   { 2000000 / 1024: the watchdog's period in TU. }
   WatchdogTimeUnits = 1953;
+  { The link report: every ReportBusyWatchdogs runs (10 s) when more
+    than LeisureThreshold frames went each way per run on average,
+    every ReportQuietWatchdogs (60 s) otherwise. }
+  ReportBusyWatchdogs = 5;
+  ReportQuietWatchdogs = 30;
 
 { ewma_tp_add, then ewma_tp_read. }
 function AddAverage(var Internal: LongWord; Value: LongWord): LongWord;
@@ -143,6 +154,139 @@ begin
     end;
   end;
   Device^.Traffic.BeaconLoss := Lost;
+end;
+
+{ A rate in 100 kbit/s as "65.0". }
+procedure WriteRate(Rate: LongWord);
+begin
+  DebugWriteDecimal(Rate div 10);
+  DebugWrite('.');
+  DebugWriteDecimal(Rate mod 10);
+end;
+
+procedure ClearReport(Device: PAcDevice);
+begin
+  with Device^.Traffic do
+  begin
+    ReportTransmitFrames := 0;
+    ReportTransmitRefused := 0;
+    ReportReceiveFrames := 0;
+    ReportReceiveRetries := 0;
+    ReportBeacons := 0;
+    ReportWatchdogs := 0;
+    ReorderDropped := 0;
+    ReorderTimeoutHoles := 0;
+    ReorderRequestHoles := 0;
+    ReorderRequests := 0;
+  end;
+end;
+
+{ The link report (once a watchdog run is done). Every value is read
+  before the line is begun. }
+procedure ReportLink(Device: PAcDevice; Received: LongWord);
+var
+  Frames, Expected, TransmitBitrate: LongWord;
+  TransmitFrames, Refused, ReceiveFrames, Retries, Beacons, Runs: LongWord;
+  Dropped, TimeoutHoles, RequestHoles, Requests: LongWord;
+  ReceiveBitrate, TransmitMbps, ReceiveMbps: LongWord;
+  Rssi, Rate, Table, Tdma: Byte;
+  Reported, Leisure, BluetoothOff: Boolean;
+begin
+  if not Device^.Associated or not Device^.StationAdded then
+  begin
+    ClearReport(Device);
+    Exit;
+  end;
+  Inc(Device^.Traffic.ReportBeacons, Received);
+  Inc(Device^.Traffic.ReportWatchdogs);
+  Runs := Device^.Traffic.ReportWatchdogs;
+  Frames := Device^.Traffic.ReportTransmitFrames + Device^.Traffic.ReportReceiveFrames;
+  if Runs < ReportBusyWatchdogs then
+    Exit;
+  if (Runs < ReportQuietWatchdogs) and (Frames <= Runs * LeisureThreshold) then
+    Exit;
+  { No with: its fields (Beacons among them) would hide the locals. }
+  TransmitFrames := Device^.Traffic.ReportTransmitFrames;
+  Refused := Device^.Traffic.ReportTransmitRefused;
+  ReceiveFrames := Device^.Traffic.ReportReceiveFrames;
+  Retries := Device^.Traffic.ReportReceiveRetries;
+  Beacons := Device^.Traffic.ReportBeacons;
+  Dropped := Device^.Traffic.ReorderDropped;
+  TimeoutHoles := Device^.Traffic.ReorderTimeoutHoles;
+  RequestHoles := Device^.Traffic.ReorderRequestHoles;
+  Requests := Device^.Traffic.ReorderRequests;
+  TransmitMbps := Device^.Traffic.TransmitThroughput;
+  ReceiveMbps := Device^.Traffic.ReceiveThroughput;
+  if Device^.Traffic.BeaconInterval <> 0 then
+    Expected := Runs * ((WatchdogTimeUnits + Device^.Traffic.BeaconInterval - 1) div Device^.Traffic.BeaconInterval)
+  else
+    Expected := 0;
+  ClearReport(Device);
+  Reported := Device^.RateReported;
+  Rate := Device^.ReportedRate;
+  TransmitBitrate := 0;
+  if Reported then
+    TransmitBitrate := DescriptorRateBitrate(Rate, Device^.ReportedBandwidth, Device^.ReportedShortGi);
+  ReceiveBitrate := Device^.LastReceiveRate;
+  Rssi := Device^.StationRssiAverage shr 10;
+  Leisure := Device^.PowerSave.Leisure;
+  Table := Device^.CoexTable;
+  Tdma := Device^.CoexTdma;
+  BluetoothOff := Device^.CoexBluetoothDisabled;
+  Say(Device, 'link: TX ');
+  if Reported then
+  begin
+    WriteRate(TransmitBitrate);
+    DebugWrite(' Mbit/s (rate 0x');
+    DebugWriteHex(Rate, 2);
+    DebugWrite(')');
+  end
+  else
+    DebugWrite('rate not reported yet');
+  DebugWrite(', RX ');
+  WriteRate(ReceiveBitrate);
+  DebugWrite(' Mbit/s, RSSI ');
+  DebugWriteDecimal(Rssi);
+  DebugWrite('; ');
+  DebugWriteDecimal(Runs * 2);
+  DebugWrite(' s: TX ');
+  DebugWriteDecimal(TransmitFrames);
+  DebugWrite(' frames (');
+  DebugWriteDecimal(Refused);
+  DebugWrite(' ring full), RX ');
+  DebugWriteDecimal(ReceiveFrames);
+  DebugWrite(' (');
+  DebugWriteDecimal(Retries);
+  DebugWrite(' retransmitted), reorder: ');
+  DebugWriteDecimal(TimeoutHoles);
+  DebugWrite(' lost by timeout, ');
+  DebugWriteDecimal(RequestHoles);
+  DebugWrite(' by ');
+  DebugWriteDecimal(Requests);
+  DebugWrite(' BARs, ');
+  DebugWriteDecimal(Dropped);
+  DebugWrite(' dropped; beacons ');
+  DebugWriteDecimal(Beacons);
+  DebugWrite(' of ');
+  DebugWriteDecimal(Expected);
+  DebugWrite('; ');
+  DebugWriteDecimal(ReceiveMbps);
+  DebugWrite('/');
+  DebugWriteDecimal(TransmitMbps);
+  DebugWrite(' Mbit/s RX/TX; LPS ');
+  if Leisure then
+    DebugWrite('on')
+  else
+    DebugWrite('off');
+  DebugWrite('; coex table ');
+  DebugWriteDecimal(Table);
+  DebugWrite(' TDMA ');
+  DebugWriteDecimal(Tdma);
+  if BluetoothOff then
+    DebugWrite(', Bluetooth off')
+  else
+    DebugWrite(', Bluetooth on');
+  SayEnd;
 end;
 
 { rtw_watch_dog_work. }
@@ -187,6 +331,7 @@ begin
   if Device^.PowerSave.Enabled and Device^.Associated and not LinkActive and not Device^.Traffic.BeaconLoss then
     EnterLeisure(Device);
   Inc(Device^.WatchdogCount);
+  ReportLink(Device, Received);
 end;
 
 procedure RunWorker(Context: Pointer);

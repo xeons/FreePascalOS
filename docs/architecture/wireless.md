@@ -794,6 +794,74 @@ hardware.**
   entry, then STA_REC_BA) and answers (window up to 64, A-MSDU in
   A-MPDU) or refuses (delayed block ack). Transmit sessions are not
   started yet: frames to the access point go unaggregated.
+  Block-ack requests (BAR) from the access point to us are taken before
+  the 802.11 layer (which drops control frames): with a session, the
+  TID's held frames up to the BAR's starting sequence number are handed
+  on, then those in order after it (`mt76_rx_aggr_check_ctl`:
+  `mt76_rx_aggr_release_frames`, `mt76_rx_aggr_release_head`). Without
+  one, a BAR or QoS data under the block-ack policy has the worker send
+  one DELBA (recipient, `WLAN_REASON_QSTA_REQUIRE_SETUP` 38) per TID
+  until a session starts or the station goes (mac80211's
+  `ieee80211_rx_h_ctrl` and `ieee80211_rx_reorder_ampdu`, which run
+  after mt76's reordering since mt76 sets `SUPPORTS_REORDERING_BUFFER`;
+  `unexpected_agg` cleared at `___ieee80211_start_rx_ba_session`).
+  Before 2026-12-24 BARs reached the 802.11 layer and were dropped
+  there, so each frame the access point gave up on held its TID for the
+  reorder timeout (100 ms, 40 ms from TID 4), and no DELBA went out.
+  The parser and the `unexpected_agg` bits
+  (`MediatekWireless.BlockAckCommands`: `ParseBlockAckRequest`,
+  `TUnexpectedBlockAck`) are shared with rtw88. Deliberate
+  differences: a QoS null frame never counts as unexpected aggregation
+  (mac80211 checks before excluding it; 802.11 allows QoS null only
+  under normal or no ack); a BAR whose RA is not our address is
+  ignored (mac80211 looks the station up by TA only); a BAR for TIDs
+  8-15 (TSPEC streams, which this driver never sets up) is dropped
+  without the DELBA mac80211's 16-bit `agg_session_valid` would send;
+  BAR events
+  (`drv_event_callback`) and the session timer have no use here (the
+  sessions have no inactivity timeout).
+  SET_RX_FILTER (since 2026-12-25): once the station interface is up
+  the bring-up sends what mac80211's `ieee80211_configure_filter` has
+  `mt7921_configure_filter` send: `mt7921_mcu_set_rxfilter` in filter
+  mode 1 with `fif` = `MT7921_FILTER_ENABLE` (BIT(31)) and none of
+  `MT7921_FILTER_FCSFAIL` (BIT(2)), `_CONTROL` (BIT(5)), `_OTHER_BSS`
+  (BIT(6)) - a station interface asks for no FIF_FCSFAIL, FIF_CONTROL
+  or FIF_OTHER_BSS and this driver has no monitor mode - with no
+  bit_map or bit_op, not awaiting the answer. Linux sends the same
+  command again whenever the netdev's multicast list changes
+  (`ieee80211_reconfig_filter`) and after a hardware restart; the
+  flags never differ for a station, so once is the same state. As in
+  Linux, the firmware's own filter then decides whether a BAR reaches
+  the host.
+
+  The after-pass (2026-12-25, a second reviewer against Linux 7.3.7's
+  mac80211 rx.c/agg-rx.c/ht.c and mt76 agg-rx.c) found and fixed: the
+  reorder buffer compared sequence numbers as "2048 or more behind"
+  instead of `ieee80211_sn_less`'s "more than 2048", so a BAR or frame
+  exactly 2048 ahead was taken as old; a held frame timed out at its
+  timeout instead of strictly after (`time_after32`); the received QoS
+  data's TID was masked with 7, not `IEEE80211_QOS_CTL_TID_MASK`
+  (0x0f), so TID 8-15 frames went into TID 0-7's buffer (they now pass
+  untouched); SET_RX_FILTER above. Matched as in Linux: the BAR parse
+  (`control >> 12`, `start_seq_num >> 4`, 20 bytes), release to the
+  start then from the head and in sequence order, a BAR behind or at
+  the head changing nothing, the DELBA's bytes (category 3, action 2,
+  initiator bit 11 clear, TID in 15:12, reason 38, DA/BSSID the AP),
+  `unexpected_agg` set once per TID and cleared only at a session start
+  (and with a new station), the reorder lock held around every buffer
+  change with the worker's timeouts and the receive path, frames freed
+  exactly once. Duplicate detection (also 2026-12-25): mac80211's
+  `ieee80211_rx_h_check_dup` on the access point's frames once
+  associated, skipped (as mt76's `RX_FLAG_DUP_VALIDATED`) for unicast
+  QoS data, not QoS null, not no-ack, of a TID with a session, whose
+  copies the reorder buffer drops; a retry repeating the last sequence
+  control of its TID (or of the non-QoS frames) is dropped,
+  `last_seq_ctrl` from USHRT_MAX at association; control, extension,
+  null-function and group-addressed frames unchecked. Before, open
+  networks handed retransmitted copies to IP (the replay check covers
+  protected frames only). `IsDuplicateFrame` and
+  `ReorderValidatesDuplicates` are `MediatekWireless.BlockAckCommands`'
+  (rtw88 uses the first), host-tested in `WirelessTest.MediatekBlockAck`.
 - `MediatekWireless.Worker`: a thread per adapter ("mt76-work"):
   block-ack requests, the reorder timeouts, runtime power management.
 - `MediatekWireless.PowerManagement`: runtime power management (mt792x's
@@ -851,7 +919,11 @@ information's layouts.
 Later checks: the HE records and the BSS's HE request,
 linux-firmware's CLC tables (both MT7922 power tables, the US and world
 rules), SET_CLC, the CLC answer, the rate power batches, the block-ack
-commands, the ADDBA/DELBA frames and the reorder buffer's cases, the
+commands, the ADDBA/DELBA frames and the reorder buffer's cases, BARs
+(TID, start, runts, BA and beacons refused), `unexpected_agg` (once
+per TID, TIDs 0-7, cleared by a session start), the DELBA with reason
+38, the window a BAR moves on TID 4 (to the start, then the head; an
+old BAR; one past the held frames), the
 suspend commands, the beacon offload, a client's capabilities and the
 MT7925's address map (878 checks with the other drivers').
 

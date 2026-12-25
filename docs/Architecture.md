@@ -2366,6 +2366,7 @@ the ath10k port for QCA9377, QCA6174 and QCA6164: probe and bring-up order, firm
   - [Crash recovery and system sleep](architecture/wireless-ath10k.md#crash-recovery-and-system-sleep)
   - [Firmware files](architecture/wireless-ath10k.md#firmware-files)
   - [Options](architecture/wireless-ath10k.md#options)
+  - [WMI-TLV framing](architecture/wireless-ath10k.md#wmi-tlv-framing)
   - [Log lines (tag `ath10k`)](architecture/wireless-ath10k.md#log-lines-tag-ath10k)
   - [What the port leaves out (and why)](architecture/wireless-ath10k.md#what-the-port-leaves-out-and-why)
 
@@ -2402,6 +2403,7 @@ the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, f
   - [rtw88 coexistence](architecture/wireless-rtw88.md#rtw88-coexistence)
   - [rtw88 against Linux](architecture/wireless-rtw88.md#rtw88-against-linux)
   - [rtw88 tests](architecture/wireless-rtw88.md#rtw88-tests)
+  - [rtw88 throughput review (2026-12-24)](architecture/wireless-rtw88.md#rtw88-throughput-review-2026-12-24)
   - [rtw88 on real hardware](architecture/wireless-rtw88.md#rtw88-on-real-hardware)
 
 ### [Realtek Wi-Fi (rtw89)](architecture/wireless-rtw89.md)

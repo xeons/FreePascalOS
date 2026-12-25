@@ -279,6 +279,10 @@ type
     StationShortGi: Boolean;
     StationAmpduFactor, StationAmpduDensity: Byte;
     StationAdded: Boolean;
+    { sta->last_seq_ctrl (IEEE80211_NUM_TIDS + 1): the access point's
+      last sequence control per TID, then for its non-QoS frames;
+      ieee80211_rx_h_check_dup drops a retry that repeats it. }
+    StationLastSequenceControl: array[0..16] of Word;
     StationPeer: TPeerCapabilities;
     StationSupportedRates: LongWord;
     StationDataRate: Byte;

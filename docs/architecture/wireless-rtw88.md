@@ -187,8 +187,17 @@ TID as rtw88's BLOCK_BA. Operational sessions set AGG_EN,
 MAX_AGG_NUM (`(BIT(2) << ampdu_factor) - 1`) and AMPDU_DEN. RX: ADDBA
 requests are answered (TID ≥ 8 or no HT: 37; delayed policy or a window
 over 64: 38; window 0 → 64; the same token again: success only with the
-same timeout) and reordered with `MediatekWireless.Reorder`; DELBA
-from the peer ends either side. Under MFP the BA action frames go and
+same timeout) and reordered with `MediatekWireless.Reorder`; a
+block-ack request (BAR, `ieee80211_rx_h_ctrl`) releases the TID's held
+frames up to its starting sequence number at once (before 2026-12-24
+BARs were dropped with the other control frames, so every frame the AP
+gave up on stalled the TID for the 100 ms timeout); a BAR, or QoS data
+under the block-ack policy, for a TID without a session sends one DELBA
+(recipient, `QSTA_REQUIRE_SETUP` 38) until a session starts
+(`unexpected_agg`). The BAR parser and the `unexpected_agg` bits are
+`MediatekWireless.BlockAckCommands`' (`ParseBlockAckRequest`,
+`TUnexpectedBlockAck`), shared with the MT7921 driver. DELBA from the
+peer ends either side. Under MFP the BA action frames go and
 come protected (hardware CCMP). RTS: only over the RTS threshold
 (mac80211's default, off).
 
@@ -204,6 +213,32 @@ coex status check, the RSSI info H2C, false alarms and DIG, CCK PD
 (2.4 GHz), the RA update every 8 s, the RRSR, power tracking; beacon
 loss (fewer than half the beacons the interval promised); enter LPS when
 power save is on, associated, not busy and no beacon loss.
+
+The link report (ours, not rtw88's) follows each watchdog run while
+associated: a line every 10 s when more than 50 frames per 2 s went
+through on average, every 60 s otherwise:
+
+```
+[rtw88] 02:00.0 10ec:C821: link: TX 65.0 Mbit/s (rate 0x13), RX 72.2 Mbit/s, RSSI 62; 10 s: TX 5210 frames (0 ring full), RX 8120 (310 retransmitted), reorder: 2 lost by timeout, 5 by 4 BARs, 0 dropped; beacons 98 of 100; 9/1 Mbit/s RX/TX; LPS off; coex table 2 TDMA 0, Bluetooth off
+```
+
+TX is the firmware's RA report (`rate not reported yet` before the
+first), RX the last data frame from the AP (mac80211's `last_rate`:
+data-present frames only, since 2026-12-24 not beacons); RX
+"retransmitted" counts unicast data with the retry bit (the AP's
+retries as heard); "lost" are sequence numbers the reorder buffer gave
+up on, by its timeout or by a BAR; "dropped" are old or duplicate
+frames; the Mbit/s pair is the watchdog's throughput EWMA
+(`RTW_TP_SHIFT`); the coexistence's table and TDMA cases are
+`table_sant_8821c` / `tdma_sant_8821c` indexes. The firmware reports no
+TX retries to rtw88, so the line has none.
+
+Measuring: `wget -O /dev/null URL` (a large file on a fast server, or
+one served from a machine on the LAN with `python3 -m http.server`)
+prints the average speed when done (`(1.23MB/s) - '/dev/null' saved`)
+and a running one meanwhile; /dev/null keeps the eMMC out of it. Read
+the link report lines of the same minutes in the boot log
+(`/var/log/boot-N.log`).
 
 ### rtw88 power saving
 
@@ -303,6 +338,9 @@ Left out on purpose:
 | Holding frames while an ADDBA is out | mac80211 queues the TID's frames until the response; here they go out as single MPDUs meanwhile |
 | The RX BA session's inactivity timeout | the AP's timeout is 0 in practice; a DELBA or a new join ends the session |
 | Reorder release timeouts | `MediatekWireless.Reorder`'s (100 ms below TID 4, 40 ms from 4; A-MSDUs over 2400 bytes are not held) instead of mac80211's 100 ms |
+| After a BAR | the in-order frames after its start go on at once (mt76's `mt76_rx_aggr_check_ctl`); mac80211 hands them on with the next frame or the reorder timer |
+| A fragmented MPDU in a session | mac80211 ends the RX session; APs do not fragment inside A-MPDUs |
+| BSS choice between bands | the layer's score (signal, +6 dB for 5 GHz above -70 dBm, +9 for 6 GHz) instead of wpa_supplicant's throughput estimate |
 | `ieee80211_restart_hw` | recovery reconnects through the 802.11 layer instead of replaying mac80211's saved state |
 | Data frames during a scan | mac80211 stops the queues off channel; here the layer's frames still go (counted, so the scan goes home sooner) |
 | An unbind/stop (`rtw_pci_remove`) | the driver framework has no stop for this bus driver yet |
@@ -310,7 +348,7 @@ Left out on purpose:
 ### rtw88 tests
 
 `make wireless-test` checks the pure parts (52 checks in
-`tools/WirelessTest/WirelessTest.RealtekAc.pas`, 66 in
+`tools/WirelessTest/WirelessTest.RealtekAc.pas`, 86 in
 `WirelessTest.RealtekAcLink.pas`): SET_PWR_MODE for LPS enter and leave,
 RSVD_PAGE, QUERY_BT_MP_INFO and IGNORE_WLAN_ACTION byte for byte; the
 reserved pages' layout (pages 0-6, offsets, size, over size); TX report
@@ -319,7 +357,10 @@ ACL busy and a re-enable, the same report skipped, a short one,
 inquiry/page with a relink, a BT IQK failure) with the profiles and
 `COEX_ALGO_A2DP`; AGG_EN/SPE_RPT/AMPDU_DEN/MAX_AGG_NUM and the RTS
 fields; the ADDBA request's bytes, responses, the session start checks
-and the frames that ask for one; regd's map (US, JP, GB, TV's split
+and the frames that ask for one; the BAR's TID and start and the
+reorder window it moves past a hole (the parser's own cases are in
+`WirelessTest.MediatekBlockAck`); duplicate detection per TID and for
+non-QoS frames, and the frames it leaves alone; regd's map (US, JP, GB, TV's split
 domains, the last entry, an unprogrammed efuse). The first file: the efuse map's one-
 and two-byte headers, the 8821C offsets and defaults, the firmware
 file's header and sizes (when `make wifi-firmware` has fetched it), TX
@@ -327,6 +368,62 @@ descriptor words for a management frame and for every field, RX
 descriptors and both PHY status pages (Linux's `db_invert_table`
 included: -30 dBm reads as RSSI 60, as in Linux), the PHY table
 branches, the RA mask and rate ID for HT and 11b peers, and bit rates.
+
+### rtw88 throughput review (2026-12-24)
+
+The Asus was "a little slow" on 2.4 GHz HT20 (-45 dBm, MCS 7 at
+association; ~9 Mbit/s RX while browsing). Compared again with Linux
+7.3.7, line by line:
+
+- Beacon loss: counted as `rtw_rx_phy_stat` does (beacons of our BSSID
+  with a PHY status, no CRC/ICV error, after the station is added) and
+  checked as `rtw_sw_beacon_loss_check`; the 9 of 20 lines came from
+  2 s windows spent in LPS (the firmware sleeps between beacons; with
+  the Bluetooth side on, coex TDMA takes the shared antenna too), and
+  Linux holds LPS off the same way. Not a counting artefact. The firmware
+  has no BCN_FILTER feature, so no CQM offload; the 802.11 layer does
+  the connection monitor.
+- Rates: mask 0x000FF010 = OFDM 6M (`RA_MASK_OFDM_IN_HT_2G`) + MCS 0-7,
+  CCK removed by `rtw_rate_mask_rssi` level 1; rate ID 3
+  (`BGN_20M_1SS`); RA_INFO and RSSI_MONITOR bit for bit; data frames
+  without USE_RATE (firmware RA), the data rate MCS 7, SGI from the
+  peer's SGI_20, no LDPC/STBC (the 8821C has neither TX STBC nor RX
+  LDPC); MAX_AGG_NUM and AMPDU_DEN as `get_tx_ampdu_factor/density`; the
+  RA report C2H handled. All as Linux.
+- LPS: entered only when ≤ 50 frames each way in 2 s and no beacon loss,
+  left at every watchdog and before every TX kick (deep mode), rlbm 1,
+  smart_ps 2, LCLK: as Linux.
+- Data path: rings (BE 256, others 128, RX 512 × 11478), interrupt
+  masks, the RX loop, the ring stop/wake thresholds (< 2, > 4) as
+  `pci.c`; PCIe has no RX aggregation in rtw88 (`dynamic_rx_agg` NULL).
+- Found and fixed: BARs were never acted on (above), the unexpected
+  aggregation DELBA was missing, and the RX rate included beacons (and,
+  until the after-pass below, group-addressed data).
+- 5 GHz: the user's "Terminator" had one BSS heard (2.4 GHz); the layer
+  would prefer a same-SSID 5 GHz BSS within 6 dB.
+
+After-pass (2026-12-25, a second reviewer, Linux 7.3.7's mac80211
+rx.c, agg-rx.c and ht.c): fixed the reorder buffer's sequence number
+compare (`ieee80211_sn_less` is "more than 2048 behind"; it was "2048 or
+more", so a BAR or frame exactly 2048 ahead counted as old), the
+timeout taken strictly after (`time_after32`), the QoS TID mask (0x0f,
+not 7: TID 8-15 frames went into TID 0-7's buffer, now they pass), the
+RX rate from unicast data only (`ieee80211_rx_h_sta_process` skips a
+multicast addr1), and added mac80211's duplicate detection
+(`ieee80211_rx_h_check_dup`, which rtw88 relies on: a retry repeating
+the AP's last sequence control of its TID, or of its non-QoS frames, is
+dropped; `last_seq_ctrl` from USHRT_MAX at the station's add; control,
+extension, null-function and group-addressed frames unchecked;
+`IsDuplicateFrame`, since shared with mt7921 in
+`MediatekWireless.BlockAckCommands`, host-tested).
+Before, open networks handed retransmitted copies to IP. Matched: the
+BAR parse and the release up to its start, the DELBA's bytes (recipient,
+reason 38, protected under MFP), `unexpected_agg` once per TID and
+cleared at a session start and with a new station, the reorder lock
+against the worker's timeouts, no frame released twice. The link line
+comes from the worker thread (never the receive deferred call), every
+value read before the line opens, no wait or I/O inside it, at most
+every 10 s (5 watchdog runs) with traffic and every 60 s (30) without.
 
 ### rtw88 on real hardware
 

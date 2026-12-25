@@ -55,7 +55,10 @@
   RX_FLAG_DECRYPTED), the signal from the PHY status; the access
   point's frames feed its RSSI average and its beacons the watchdog's
   beacon count (rtw_rx_addr_match, rtw_rx_phy_stat); the unicast data
-  counted for the watchdog; block-ack action frames go to
+  counted for the watchdog (and the link report, with its
+  retransmissions); the access point's duplicates dropped
+  (mac80211's ieee80211_rx_h_check_dup); block-ack requests and action
+  frames go to
   RealtekWirelessAc.Aggregation and the QoS data of a block-ack session
   through its reorder buffer.
 }
@@ -82,6 +85,7 @@ uses
   RealtekWirelessAc.RateSelection,
   RealtekWirelessAc.Station,
   RealtekWirelessAc.Link,
+  MediatekWireless.BlockAckCommands,
   RealtekWirelessAc.Aggregation;
 
 const
@@ -121,6 +125,10 @@ begin
   begin
     Inc(Device^.Traffic.ReceiveUnicastBytes, Length);
     Inc(Device^.Traffic.ReceiveCount);
+    { The link report's: and the retransmissions (IEEE80211_FCTL_RETRY). }
+    Inc(Device^.Traffic.ReportReceiveFrames);
+    if (Frame[1] and $08) <> 0 then
+      Inc(Device^.Traffic.ReportReceiveRetries);
   end;
   { mac80211 drops RX_FLAG_FAILED_FCS_CRC frames. }
   if Status^.CrcError then
@@ -152,10 +160,23 @@ begin
         Inc(Device^.Traffic.Beacons);
       AddStationRssi(Device, Status^.Rssi);
       Device^.LastSignal := Info.SignalDbm;
-      if Info.Rate <> 0 then
-        Device^.LastReceiveRate := Info.Rate;
     end;
   end;
+  { ieee80211_rx_h_check_dup for the access point's frames (rx->sta);
+    rtw88 leaves it to mac80211 (no RX_FLAG_DUP_VALIDATED). }
+  if Device^.StationAdded and SameAddress(Frame + 10, @Device^.Bssid[0]) and
+    IsDuplicateFrame(Device^.StationLastSequenceControl, Frame, Length) then
+    Exit;
+  { ieee80211_rx_h_sta_process: the station's last_rate, from its frames
+    that carry data (ieee80211_is_data_present) to a unicast address,
+    not its beacons or its group-addressed data (sent at a basic rate). }
+  if ((Frame[0] and $4C) = $08) and ((Frame[4] and 1) = 0) and (Info.Rate <> 0) and Device^.StationAdded and
+    SameAddress(Frame + 10, @Device^.Bssid[0]) then
+    Device^.LastReceiveRate := Info.Rate;
+  { ieee80211_rx_h_ctrl: a block-ack request moves its TID's reorder
+    window; the 802.11 layer drops control frames. }
+  if InterceptBlockAckRequest(Device, Frame, Length) then
+    Exit;
   if InterceptBlockAckAction(Device, Frame, Length, Status^.Decrypted) then
     Exit;
   if ReorderReceived(Device, Frame, Length, Info) then

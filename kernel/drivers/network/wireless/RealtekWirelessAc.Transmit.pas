@@ -215,6 +215,7 @@ begin
     Exit;
   Inc(Device^.Traffic.TransmitUnicastBytes, Length);
   Inc(Device^.Traffic.TransmitCount);
+  Inc(Device^.Traffic.ReportTransmitFrames);
 end;
 
 function IsNullFrame(Frame: PByte): Boolean; inline;

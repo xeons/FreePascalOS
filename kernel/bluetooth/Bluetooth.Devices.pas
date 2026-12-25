@@ -53,8 +53,11 @@ type
     { BluetoothDeviceFound, ...IsHid, ...IsAudio, ...IsLowEnergy,
       ...IsBrEdr (the rest are worked out when listed). }
     Flags: LongWord;
+    { From the last inquiry result (at InquiryAt; 0 if none), the clock
+      offset as the event gave it. }
     PageScanRepetition: Byte;
     ClockOffset: Word;
+    InquiryAt: QWord;
     LastSeen: QWord;
     Key: TAbiBluetoothKey;
     NameAsked: Boolean;

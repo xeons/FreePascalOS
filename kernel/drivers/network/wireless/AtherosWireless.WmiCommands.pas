@@ -183,10 +183,12 @@ begin
   Data[3] := Value shr 24;
 end;
 
+{ struct wmi_tlv: the length first, then the tag (the firmware's header
+  word has the tag in its high half). }
 procedure PutTlv(Data: PByte; Tag, Length: Word); inline;
 begin
-  PutLe16(Data, Tag);
-  PutLe16(Data + 2, Length);
+  PutLe16(Data, Length);
+  PutLe16(Data + 2, Tag);
 end;
 
 procedure PutAddress(Data: PByte; const Address: TWmiAddress);
