@@ -113,6 +113,246 @@ disks and sound.
   the node is marked failed and the old module stays loaded, never
   unloaded. Correctness beats freeing memory.
 
+### As built (phase 7)
+
+What exists of unloading and swapping, and where it parts from the
+plan above. Linux 7.3.7 was read first (`kernel/module/main.c`:
+`delete_module`, `try_stop_module`, `free_module`, `try_module_get`,
+`module_put`; `drivers/base/dd.c`: `__device_release_driver`;
+`block/blk-mq.c`: freeze, quiesce, requeue; `drivers/nvme/host/core.c`:
+`nvme_max_retries`, `nvme_decide_disposition`).
+
+**Module copies** (`Modules.Loader`, `Modules.Lifetime`). Every load is a
+copy with a slot of its own, kept until the copy is freed: a state
+(live; replacing, while a swap runs; going; kept; hung), a copy number
+(one sequence for the boot) and the first 8 bytes of the SHA-512 of its
+file (the manifest's `version` is the system's, the same for every
+build of a module, so it cannot tell copies apart), its references, its
+library users, the time it was loaded and a note (why it is kept).
+`ReferenceModule` and `DereferenceModule` are `try_module_get` (fails
+unless the copy is live or replacing) and `module_put` (never below
+zero). `Modules.Lifetime` holds the rules without kernel uses (states'
+moves, references, the decision, what a value points at), tested on the
+host (`make module-unload-host-test`, 46 checks). Drivers name the copy
+that registered them (`TDriverDescription.Module`, from the address of
+the description, or for a framework's own description of a module's
+driver the address it gives with `SetDriverOwnerAddress`: the ACPI
+platform drivers); the slot of an unregistered driver is reused; a
+retiring driver (its copy being replaced or unloaded) is found by name
+by nobody and takes only the nodes chosen for it.
+
+**The decision** (`DecideModuleChange`, in `delete_module`'s order): not
+loaded (ENOENT); a library others link against, its users named
+(`-EWOULDBLOCK`, "Other modules depend on us"); not live, or a swap of
+it running (EBUSY); registered no driver and has no unit finalization
+has entries but registered no driver of the device manager's (Linux's
+init without exit: what its entries set up, a provider, a hook, an
+interrupt handler, a thread, nothing undoes: `i8042`, `amd-pmc`); a rollback without a previous copy; an unload of the
+system volume's driver ("the system volume is on disk1: reboot to
+replace this driver, or reload it (its requests are held)"); a device of
+it whose driver cannot stop (its refusal); references held
+(`try_stop_module`); and during system sleep the change waits for the
+resume (`Io.DeviceSleep`'s transition lock, Linux's
+`lock_system_sleep`, taken by `SuspendDevices` until `ResumeDevices`
+ends).
+
+**Unloading** (`Modules.Unload`, one change at a time under its lock):
+its drivers retire; each device is let go as an unbind
+(`ReleaseNodeForUnload`: the plan's dependents first, class devices
+failed, the ledger's check) and waits with DEVICE-NO-DRIVER/
+MODULE-UNLOADED, bound again when a module with a driver for it loads;
+a device that cannot be let go gives every one let go its driver back
+and nothing is unloaded. Then its drivers are unregistered (the
+frameworks are told, `AddDriverGoingRoutine`: USB interface drivers'
+stop entries, ACPI platform drivers' slots), the copy goes (going), its
+unit finalizations run (the build writes them in reverse init order),
+the grace period passes, and the copy is checked:
+
+- *the grace period* (`Modules.GracePeriod`): the thread runs once on
+  every processor; the kernel never preempts code at a raised level, so
+  whatever ran there (an interrupt handler, a deferred call, a timer
+  routine, a reader of the module table) has returned: `synchronize_rcu`
+  on a kernel without preemption;
+- *the stacks*: every thread of every process, the live part of its
+  kernel stack and the returns of its calls through the protection key
+  thunks. A return address into the copy counts where a call is still
+  under way: on the thread's frame chain (every routine keeps one,
+  `-OoNOSTACKFRAME`) or as an interrupt frame's interrupted address (the
+  kernel code selector above it); elsewhere in a live frame it is left
+  from an earlier call. A pointer to one of its routines or into its data
+  or heap counts anywhere. A thread running on another processor is
+  read again after 10 ms, 50 times (a kernel thread still running leaves
+  the check open: the copy is kept); a user thread running is clean
+  after 5 (its calls into a driver passed the queue or the rundown the
+  unload drained). Ended threads are not read;
+- *the references* (`Modules.References`): every aligned word of the
+  kernel's data and bss, of every block of the kernel heap and of the
+  other modules' arenas, and of the other copies' data. A routine's start,
+  or an address in its data, thunks, the used part of its heap arena or
+  one of its large blocks, keeps the copy. Skipped: the loader's and the
+  heap's own tables, the copy's symbol and export tables, every thread's
+  kernel stack (the stacks were read above), the boot interrupt stacks,
+  the processors' idle stacks and the profiler's last sample of each
+  processor. The kernel heap's pages are read through the physical
+  memory window, so each skipped range mapped elsewhere (a large block,
+  a stack) is skipped at its pages' window addresses too; the skips are
+  sorted and merged, found by a binary search. Up to 8 values found are
+  logged, with the module whose heap or data holds them
+  (`[modules] usb-hid: kept by 0x... (a routine) at 0x..., +16 in a heap
+  block of 152 bytes (usb-core's heap)`).
+
+Nothing found: its heap arena is given back (`ReleaseKernelHeapArena`;
+blocks it never freed are counted, reported with their bytes and the
+nodes that took them, and freed with it), then after a second grace
+period its code and data block, thunks, symbol and export tables
+(`FreeModuleCopy`). Something found: the copy is **kept** (mapped,
+never reused, its note saying why: `thread 140 (printservice) is inside
+it (its code at 0x...)`), and the module reaper (a thread, every 5 s)
+looks at it again 12 times, freeing it once clean. The unload's answer
+says which (`done`, `unloaded, its memory kept`).
+
+**Swapping** (`drivers reload NAME`, `ReplaceCopy`). The module's file is
+read again (or with `--image` the bytes the copy was loaded from, which
+each copy keeps); the old copy's drivers retire and it is replacing; the
+new copy is loaded beside it (its drivers take the names); each device
+moves on its own (`SwapNodeDriver`: stopped as a restart, its class
+devices held with requests waiting, DEVICE-STOPPED/SWAPPING, started on
+the new copy's driver of the same name, the held requests replayed). A
+device the new copy does not start goes back to the old copy at once
+(its failed start cleaned up as a failed start), then every device moved
+goes back and the new copy is dropped: **rolled back**. A device moved
+already with its supplier (a USB interface its function's driver claims,
+bound again by the new copy's probe) is not moved again. All moved: the
+old copy's image is kept as the previous one (`drivers rollback NAME`
+loads it as a new copy, the same way), the old copy is unregistered and
+goes as an unload does (kept if referenced).
+
+Disks and sound keep their handles across a swap (the design's open
+question 4, decided for phase 7): the disk's gate holds its requests,
+and a transfer, a batch of writes or a flush the stop cut short is sent
+again once the gate opens (at most 5 times, `nvme_max_retries`, as
+blk-mq requeues what a reset ended); an audio output is held
+(`Io.AudioOutput`): its streams, its `/dev` entry and the default stay,
+writes and drains wait, and the next registration of its node takes it
+back (stop-and-start.md, "Class holds"). Network interfaces were kept
+already (the adapter detached and reattached).
+
+**What cannot be swapped, as built**: the core; a library others use; a
+module without an exit; an unload of the system volume's driver (its
+reload is allowed: its requests are held, the read under way finishes,
+programs keep loading); a driver whose stop is refused, or whose stop
+does not return within the deadline: the device is disabled
+(DEVICE-DISABLED/DRIVER-HUNG), the unload not done, the module stays
+loaded and live. A restart or a swap of the system disk's controller
+under the mounted root keeps working (the phase 9 review's case: the
+held gate and the retries), tested by `devices restart` of q35's AHCI
+with `--force` while `dd` reads the system disk.
+
+**Recovery's fresh copy** (phase 9's leftovers). The recovery ladder's
+restart of a device whose driver faulted, hung or lost a request starts
+it on a **fresh copy** of its module (`SetFreshModuleRecovery`,
+`RecoverOnFreshCopy`): the module's file read again (or the bytes the
+copy was loaded from, when the file cannot be read: a storage driver
+whose disk is the one failing), the device swapped to it around the
+ladder's reset, the module's other devices moved too. A call that never
+returned: the device is failed where it stands (no call into the old
+copy), started on the fresh copy, and the old copy is **hung**: never
+freed while the call may still return, freed by the reaper once no
+thread is inside it and no device is bound to it. A built-in driver,
+or a stop that hung while the device was being let go (an unbind, an
+unload), is disabled as before. The system volume's node is never given
+up: past its budget each failure is recovered with the longest delay
+and the bus's reset (`DecideBeyondBudget`).
+
+**Commands and the interface.** `drivers unload NAME [--dry-run]`,
+`drivers reload NAME [--image]`, `drivers rollback NAME`,
+`drivers cycle NAME COUNT` (unload and load COUNT times, the kernel's
+pages before and after: its heap, tables and the module area's pages)
+and `drivers copies` (every copy, its state, number, hash, drivers,
+devices, references and note); `/dev/modules` takes `unload`, `reload`,
+`reload-image`, `rollback` and `cycle NAME COUNT` from root and lists
+each copy's number, hash, state and references, and the last change's
+result. The ABI (shared/Abi.Devices.inc, DevicesAbiVersion 8):
+ControlDevicesModuleAction (814, `TAbiModuleAction`: the action, flags,
+count, name in; outcome, devices moved, leaked blocks and bytes, old and
+new copy numbers, pages before and after, the reason out) and
+ControlDevicesListModules (815, `TAbiModuleList` of `TAbiModuleSummary`);
+status codes DEVICE-NO-DRIVER/MODULE-UNLOADED ($0704) and
+DEVICE-STOPPED/SWAPPING ($0B03); device events DeviceEventDriverLoaded
+and DeviceEventDriverUnloaded carry the module's name and the copy
+(node nil). Device Manager reads the same controls.
+
+**Compared with Linux 7.3.7 after** (`delete_module`, `free_module`):
+the order of the refusals is `delete_module`'s (root only, as
+`CAP_SYS_MODULE`; ENOENT; a module others depend on, EWOULDBLOCK; not
+live, EBUSY; an init without an exit, EBUSY; `try_stop_module`'s
+references); `free_module`'s removal from the lists the lock-free
+readers walk (`list_del_rcu`, `mod_tree_remove`), `synchronize_rcu`, then
+the memory is `FreeModuleCopy`'s order. Linux calls `mod->exit()`,
+whose `pci_unregister_driver` and the like unbind the devices, then
+the GOING notifier; here the devices are let go first and the drivers
+unregistered (the frameworks told) before the unit finalizations run:
+the same state when the memory goes. An init without an exit is a
+Free Pascal module whose entries registered no driver (a unit's
+finalization is no exit: most undo nothing they registered). Linux
+takes no system sleep lock in `delete_module` (module loading is held
+off during suspend through the frozen user-mode helper); here a change
+waits for the resume, so that no device is moved while devices sleep.
+
+**Differences from Linux, kept.** Linux trusts `module_put`'s count and
+frees after `synchronize_rcu`; a pointer left after `rmmod` is a use
+after free. Here the count is the first gate and the scans the second:
+a copy something still points into is kept, never freed, and reported.
+Linux has no swap; `rmmod` then `modprobe` fails every open file of the
+device. Linux's `delete_module` can force (`O_TRUNC`, tainting); there
+is no force here.
+
+**What the scans found in the modules** (each fixed where it was a
+lifetime bug, not the module's fault): power handlers' and ACPI port
+watches' entries left behind by a removal (cleared); USB interface
+drivers' stop entries and ACPI platform drivers' slots never let go
+(the driver going routines); AHCI leaking an empty ATAPI port's memory,
+device object and SCSI registration at every start (now kept as a port
+of the controller in the SCSI class, as Linux keeps an empty sr
+device: `KeepEmptyPacketPort`; a port given up on is `AbandonPort`'s);
+thread objects keeping their start routine after the thread ended
+(cleared); the device manager's action plan, one block reused by every
+action, keeping the driver descriptions of the last one (cleared when
+the action ends); a detached network adapter keeping its driver's
+routines and context until the next start (they go once its calls have
+drained, its kind stays); a stop that failed or did not return keeping
+its driver's binding count, so that its module's drivers could never be
+unregistered (given back, `ReleaseFailedStopBinding`); the unloader's
+own list of devices naming the new copy's drivers while a rolled back
+copy was scanned (cleared before); a node's match candidates closed up
+over or found again leaving the old entries' match pointers past the
+list's end (cleared); xHCI's isochronous streams and interrupt pipes
+keeping a closed endpoint's driver routines and context (cleared at
+close, `ReleaseIsochronousStream`).
+
+Kept at their unload in the QEMU test, by what they register: `bochs`
+(the console keeps the display with its routines until the next
+driver's) and `framework-platform` (its platform controller table, which
+the platform layer has no unregistration for; the platform thread was
+in its poll routine), both freed by the reaper a few seconds later;
+`i801` (a pointer into its data in a device node's page, not yet named).
+WMI block drivers' slots (`Drivers.WmiBlocks`) are not let go yet.
+Refused: `usb-core` (a library its users link against), `i8042`,
+`amd-pmc` and `usb-iso-test` (entries without a driver), `ahci` (the
+system volume's).
+
+**Tests.** `make module-unload-host-test` (the lifetime rules, 48),
+`make recovery-host-test` (the system volume's node past its budget),
+`make module-unload-qemu-test` (scripts/test-module-unload.py, two
+boots): 86 checks. With `MODULE_CYCLES=100 MODULE_CYCLES_ALL=1` each of
+recovery-test, virtio-net and usb-audio unloads and loads 100 times with
+the kernel's pages at most a dozen higher after (14612 to 14623, 14614
+to 14626, 14626 to 14637: the log and the heap's growth, not copies),
+and every other loaded module is cycled once (unloaded, kept with its
+reason, or refused). The recovery, driver rebind, device classes,
+suspend to idle, audio registration, USB nodes, module loader and boot
+set QEMU tests pass with it.
+
 ## Recovery
 
 Hot swap replaces a driver that works. Recovery replaces one that has
@@ -424,7 +664,8 @@ Decisions where the design was silent:
   the module's globals survive the restart, the log says so ("a fresh
   copy of its module needs unloading"), and a driver call that never
   returned is not recovered at all (its thread is still in the
-  driver): the node is disabled at once.
+  driver): the node is disabled at once. (Phase 7 did both: "As built
+  (phase 7)", "Recovery's fresh copy".)
 - **A fault is allowed a stop.** The driver's code faulted in one
   call; its stop is called (with its deadline) and usually works.
 - **The bus's reset is the bus's.** Buses register a recovery target
@@ -597,7 +838,7 @@ error state, as devlink's).
 
 **Left for phase 7** (it needs unloading): a fresh copy of the module
 at restart, and recovering a call that never returned (until then the
-node is disabled at once).
+node is disabled at once). Both done there ("As built (phase 7)").
 
 **Tests.** `make recovery-host-test` (54): the budget and delays, the
 reset escalation, devlink's decisions, the injection rule parser.
@@ -714,6 +955,10 @@ system disk's AHCI request took over the test's 3 s
 and the shell could no longer load `dd`. A spurious watchdog on the
 system disk is the test's tight limit meeting a loaded host, but what
 an AHCI restart does to the volume mounted on it is worth its own look.
+Looked at in phase 7: the requests the restart cut short are sent again
+once the disk's gate opens, and `make module-unload-qemu-test` restarts
+and reloads AHCI under the mounted root while `dd` reads the system disk
+and then loads programs ("As built (phase 7)").
 
 ## Checking mode and fault injection (added by the survey)
 

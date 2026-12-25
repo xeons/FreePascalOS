@@ -29,6 +29,23 @@
   makes a thread, which queues a deferred call: with driver.inject=
   recovery-test:fault-in=thread,fault-in=deferred they fault on purpose
   (Kernel.RecoveryPoints), are unwound, and the ladder restarts it.
+
+  Unloading and swapping (make module-unload-qemu-test, migration phase
+  7): with driver.test=recoveryunload the device's starts and stops,
+  counted in its node (recovery-test.starts, recovery-test.stops, so
+  every copy of the module sees the same count), follow the test's
+  script:
+  - the 2nd start (a reload's new copy) fails: the reload rolls back;
+  - the 2nd stop (an unload) leaves three heap blocks allocated: the
+    unload reports them and frees them with the copy's heap;
+  - the 4th start leaves the address of one of its routines in the
+    kernel's data (the protection key probe word): the next unload keeps
+    the copy; the 5th start clears it and the reaper frees the kept one;
+  - the 4th and 5th stops sleep in this module's own code for
+    HangSeconds, past the stop's deadline: a restart's has the ladder
+    start the device on a fresh copy, the old copy kept while the call
+    is inside it and freed once it returns; an unload's leaves the
+    device disabled and the module loaded.
 }
 unit Drivers.RecoveryTest;
 
@@ -73,13 +90,22 @@ var
   Matches: array[0..1] of TDeviceMatch;
   Description: TDriverDescription;
   Registers: PByte;
-  StaleRegisters: PByte;
-  FaultedOnce: Boolean;
-  { driver.test=recoverypks wrote into the kernel's data. }
-  ProbeWritten: Boolean;
   Deferred: TDeferredCall;
   DeferredRan: Boolean;
   ThreadDone: Boolean;
+  { The leaking stop's blocks (in this copy's own data: not a reference
+    from outside). }
+  Leaked: array[0..2] of Pointer;
+
+const
+  HangSeconds = 25;
+  { recoveryunload's script (the counts at which each happens). }
+  FailingStart = 2;
+  LeakingStop = 2;
+  ReferringStart = 4;
+  ClearingStart = 5;
+  FirstHangingStop = 4;
+  LastHangingStop = 5;
 
 procedure Say(Node: PDeviceNode; Text: PChar);
 begin
@@ -95,10 +121,19 @@ end;
   own code (the fault-in= rules fault before the driver's code runs):
   it writes past the end of its large heap block, into the guard page
   after it (its separated allocations). }
-function FaultWanted: Boolean;
+{ What one start leaves for the next is kept on the node: the ladder
+  starts the device on a fresh copy of this module, whose variables
+  start again from zero (as a Linux module's after modprobe). }
+function NodeValue(Node: PDeviceNode; Name: PChar): Int64;
 begin
-  Result := not FaultedOnce and DriverTestOptionHas('recoveryfault');
-  FaultedOnce := True;
+  if not ReadNodeIntegerProperty(Node, Name, Result) then
+    Result := 0;
+end;
+
+function FaultWanted(Node: PDeviceNode): Boolean;
+begin
+  Result := (NodeValue(Node, 'recovery-test.faulted') = 0) and DriverTestOptionHas('recoveryfault');
+  SetNodeIntegerProperty(Node, 'recovery-test.faulted', 1);
 end;
 
 { At dispatch level: no logging. }
@@ -132,13 +167,24 @@ begin
   ThreadDone := True;
 end;
 
+{ recoveryunload's count Name of Node, counted one more. }
+function CountOnNode(Node: PDeviceNode; Name: PChar): Int64;
+begin
+  if not ReadNodeIntegerProperty(Node, Name, Result) then
+    Result := 0;
+  Inc(Result);
+  SetNodeIntegerProperty(Node, Name, Result);
+end;
+
 function StartRecoveryTest(Node: PDeviceNode): TDeviceStartStatus;
 var
+  Starts: Int64;
   Pci: PPciDevice;
   Bar: TPciBar;
   Identification: LongWord;
   Small, Large: PByte;
   Faulting: Boolean;
+  StaleRegisters: PByte;
 begin
   Result := DeviceStartFailed;
   Pci := PciOfNode(Node);
@@ -146,6 +192,7 @@ begin
     Exit;
   { The instance that faulted left its mapping: recovery switched it to
     the fence page, which reads all ones. }
+  StaleRegisters := PByte(PtrUInt(NodeValue(Node, 'recovery-test.stale-registers')));
   if StaleRegisters <> nil then
   begin
     DebugBeginMessage;
@@ -155,7 +202,7 @@ begin
     DebugWriteHex(PLongWord(StaleRegisters + EduIdentification)^, 8);
     DebugWriteLine('');
     DebugEndMessage;
-    StaleRegisters := nil;
+    SetNodeIntegerProperty(Node, 'recovery-test.stale-registers', 0);
   end;
   PciEnableDevice(Pci, False);
   Registers := MapDeviceMemory(Bar.PhysicalAddress, EduRegisterBytes);
@@ -181,9 +228,9 @@ begin
   { driver.test=recoverypks (with pks=on): the start that would write
     past its block writes into the kernel's data instead, which its
     protection key keeps it from; the next start sees the value kept. }
-  if ProbeWritten then
+  if NodeValue(Node, 'recovery-test.probe-written') <> 0 then
   begin
-    ProbeWritten := False;
+    SetNodeIntegerProperty(Node, 'recovery-test.probe-written', 0);
     if ProtectionKeyProbeAddress^ = 0 then
     begin
       Say(Node, 'the kernel''s data kept its value: the write faulted on its protection key');
@@ -198,12 +245,12 @@ begin
     else
       Say(Node, 'the kernel''s data was changed: its protection key did not hold');
   end;
-  Faulting := FaultWanted;
+  Faulting := FaultWanted(Node);
   if Faulting and DriverTestOptionHas('recoverypks') and ModuleProtectionKeysAreOn then
   begin
     Say(Node, 'driver.test=recoverypks: its start writes into the kernel''s data');
-    StaleRegisters := Registers;
-    ProbeWritten := True;
+    SetNodeIntegerProperty(Node, 'recovery-test.stale-registers', Int64(PtrUInt(Registers)));
+    SetNodeIntegerProperty(Node, 'recovery-test.probe-written', 1);
     ProtectionKeyProbeAddress^ := $DEAD;
   end
   else if Faulting then
@@ -212,7 +259,7 @@ begin
     { What the next start looks at; the mapping stays the faulted
       start's, left for recovery to fence (the blocks are lost to the
       fault, as a faulted driver's are until its module is unloaded). }
-    StaleRegisters := Registers;
+    SetNodeIntegerProperty(Node, 'recovery-test.stale-registers', Int64(PtrUInt(Registers)));
     { The block's pages end PageBytes - 16 bytes after the last whole
       page its data starts in; the next page is the guard. }
     PByte(Large)[((LargeProbeBytes + HeapBlockHeaderBytes + PageBytes - 1) div PageBytes) * PageBytes -
@@ -228,6 +275,26 @@ begin
     Registers := nil;
     Exit;
   end;
+  Starts := 0;
+  if DriverTestOptionHas('recoveryunload') then
+    Starts := CountOnNode(Node, 'recovery-test.starts');
+  if Starts = FailingStart then
+  begin
+    Say(Node, 'driver.test=recoveryunload: this start fails');
+    UnmapDeviceMemory(Registers, EduRegisterBytes);
+    Registers := nil;
+    Exit;
+  end;
+  if Starts = ReferringStart then
+  begin
+    Say(Node, 'driver.test=recoveryunload: it leaves a routine''s address in the kernel''s data');
+    ProtectionKeyProbeAddress^ := QWord(@RunDeferred);
+  end
+  else if Starts = ClearingStart then
+  begin
+    Say(Node, 'driver.test=recoveryunload: it clears the address it left');
+    ProtectionKeyProbeAddress^ := 0;
+  end;
   Say(Node, 'running');
   InitializeDeferredCall(Deferred, @RunDeferred, nil);
   ThreadDone := False;
@@ -239,7 +306,30 @@ end;
 function StopRecoveryTest(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
 var
   Waited: LongInt;
+  Stops: Int64;
+  Index: LongInt;
 begin
+  Stops := 0;
+  if DriverTestOptionHas('recoveryunload') then
+    Stops := CountOnNode(Node, 'recovery-test.stops');
+  if (Stops >= FirstHangingStop) and (Stops <= LastHangingStop) then
+  begin
+    Say(Node, 'driver.test=recoveryunload: its stop sleeps in its own code, past its deadline');
+    Waited := 0;
+    while Waited < HangSeconds * 10 do
+    begin
+      SleepMilliseconds(100);
+      Inc(Waited);
+    end;
+    Say(Node, 'its hung stop returns');
+    Exit(True);
+  end;
+  if Stops = LeakingStop then
+  begin
+    for Index := 0 to High(Leaked) do
+      Leaked[Index] := AllocateKernelMemory(100);
+    Say(Node, 'driver.test=recoveryunload: its stop leaves three blocks allocated');
+  end;
   { Its thread ends by itself (or faulted, and ended at its point). }
   Waited := 0;
   while not ThreadDone and (Waited < 200) do

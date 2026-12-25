@@ -250,6 +250,8 @@ begin
   FActionItems[ActionEnable] := Menu.Add('&Enable Device...', @ActionChosen);
   FActionItems[ActionRestart] := Menu.Add('Re&start Device...', @ActionChosen);
   FActionItems[ActionRebind] := Menu.Add('Re&bind Driver...', @ActionChosen);
+  FActionItems[ActionReloadModule] := Menu.Add('Re&load Driver Module...', @ActionChosen);
+  FActionItems[ActionUnloadModule] := Menu.Add('&Unload Driver Module...', @ActionChosen);
   for Kind := Low(TDeviceManagerAction) to High(TDeviceManagerAction) do
     FActionItems[Kind].Tag := Ord(Kind);
   Menu.AddSeparator;

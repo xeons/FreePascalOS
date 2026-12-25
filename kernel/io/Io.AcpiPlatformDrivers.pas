@@ -80,6 +80,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Runtime.Memory,
   Io.AcpiMatching,
   Io.DeviceManager;
 
@@ -97,6 +98,7 @@ type
 var
   Slots: array[0..MaximumAcpiPlatformDrivers - 1] of TAcpiPlatformSlot;
   SlotCount: Integer;
+  GoingRoutineAdded: Boolean;
 
 { An ACPI or PNP id: four to eight capitals, digits and underscores
   ("PNP0501", "AMDI0010", the pseudo id "LNXCPU"); anything else
@@ -218,21 +220,52 @@ begin
     end;
 end;
 
+{ A module's platform driver went (Io.DeviceManager's driver going
+  routine): its slot is cleared (nothing of the module stays in it) and
+  free for the next. }
+procedure ForgetPlatformDriver(Driver: PDriverDescription);
+var
+  Index: Integer;
+begin
+  for Index := 0 to SlotCount - 1 do
+    if @Slots[Index].Description = Driver then
+      ZeroMemory(@Slots[Index], SizeOf(Slots[Index]));
+end;
+
 procedure RegisterAcpiPlatformDriver(constref Driver: TPlatformDriver; Name: PChar; Bus: LongWord;
   Service: TDeviceService);
 var
   Slot: PAcpiPlatformSlot;
+  Index: Integer;
 begin
-  if SlotCount >= MaximumAcpiPlatformDrivers then
-    Exit;
-  Slot := @Slots[SlotCount];
-  Inc(SlotCount);
+  if not GoingRoutineAdded then
+  begin
+    AddDriverGoingRoutine(@ForgetPlatformDriver);
+    GoingRoutineAdded := True;
+  end;
+  Slot := nil;
+  for Index := 0 to SlotCount - 1 do
+    if Slots[Index].Platform = nil then
+    begin
+      Slot := @Slots[Index];
+      Break;
+    end;
+  if Slot = nil then
+  begin
+    if SlotCount >= MaximumAcpiPlatformDrivers then
+      Exit;
+    Slot := @Slots[SlotCount];
+    Inc(SlotCount);
+  end;
   Slot^.Platform := @Driver;
   BuildAcpiMatches(Bus, Driver.Ids, @Slot^.Matches[0], Length(Slot^.Matches));
   if Name = nil then
     Name := Driver.Name;
   RegisterBusDriver(Slot^.Description, Bus, Name, @Slot^.Matches[0], Service, @StartPlatformNode);
   Slot^.Description.BusRoutine := Slot;
+  { The description is the module's that registered it (unregistered
+    with it, its nodes swapped with it). }
+  SetDriverOwnerAddress(Slot^.Description, @Driver);
 end;
 
 end.

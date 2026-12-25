@@ -52,6 +52,27 @@
                                    index's others (available, failed or
                                    disabled)
   drivers load NAME                loads the index's module NAME
+  drivers unload NAME [--dry-run]  unloads module NAME: its devices are
+                                   unbound (DEVICE-NO-DRIVER/
+                                   MODULE-UNLOADED), its memory freed
+                                   once nothing points into it (else
+                                   kept, and why); refused for a library
+                                   in use, the system volume's driver
+                                   (reload it instead) and drivers that
+                                   cannot stop
+  drivers reload NAME [--image]    replaces module NAME by a new copy (its
+                                   file read again, or with --image the
+                                   bytes it was loaded from): each device
+                                   moves, its requests held; one that
+                                   does not start rolls every device
+                                   back to the old copy
+  drivers rollback NAME            brings back the copy a reload replaced
+  drivers cycle NAME COUNT         unloads and loads NAME COUNT times and
+                                   says the kernel's memory before and
+                                   after (pages)
+  drivers copies                   the loaded module copies: state (live,
+                                   replacing, kept, hung), copy number,
+                                   image hash, devices, references
 
   Exit status 1 on an error. The subcommands are those of the Device
   Manager design's drivers command (driver-framework-device-manager.md,
@@ -72,6 +93,7 @@ const
   ModesFolder = '/etc/drivers';
   ModesFile = '/etc/drivers/modes';
   ModulesPath = '/dev/modules';
+  DevicesPath = '/dev/devices';
   ModuleListCapacity = 16384;
 
 var
@@ -416,6 +438,106 @@ begin
   WriteLn('loaded ', Name);
 end;
 
+function OpenDevices: Int64;
+begin
+  Result := KernelOpen(DevicesPath, OpenRead);
+  if Result < 0 then
+    Fail(Format('cannot open %s (error %d)', [DevicesPath, -Result]));
+end;
+
+function OutcomeName(Outcome: LongWord): string;
+begin
+  case Outcome of
+    ModuleOutcomeDone: Result := 'done';
+    ModuleOutcomeRefused: Result := 'refused';
+    ModuleOutcomeRolledBack: Result := 'rolled back';
+    ModuleOutcomeKept: Result := 'unloaded, its memory kept';
+    ModuleOutcomeNotLoaded: Result := 'not loaded';
+  else
+    Result := 'failed';
+  end;
+end;
+
+procedure ChangeModule(Action: LongWord; const Name: string; Flags, Count: LongWord);
+var
+  Handle: Int64;
+  Request: TAbiModuleAction;
+  Answer: Int64;
+  Line: string;
+begin
+  FillChar(Request, SizeOf(Request), 0);
+  Request.Action := Action;
+  Request.Flags := Flags;
+  Request.Count := Count;
+  StrPLCopy(@Request.Name[0], Name, SizeOf(Request.Name) - 1);
+  Handle := OpenDevices;
+  Answer := KernelControlHandleWithData(Handle, ControlDevicesModuleAction, @Request, SizeOf(Request),
+    ControlDataIn or ControlDataOut);
+  KernelClose(Handle);
+  if Answer < 0 then
+    Fail(Format('%s: error %d', [Name, -Answer]));
+  Line := Name + ': ' + OutcomeName(Request.Outcome);
+  if Request.Nodes > 0 then
+    Line := Line + Format(', %d devices', [Request.Nodes]);
+  if (Request.OldCopy > 0) and (Request.NewCopy > 0) then
+    Line := Line + Format(', copy %d replaced copy %d', [Request.NewCopy, Request.OldCopy]);
+  if Request.LeakedBlocks > 0 then
+    Line := Line + Format(', %d heap blocks (%d bytes) it did not free, freed with its heap',
+      [Request.LeakedBlocks, Request.LeakedBytes]);
+  if Action = ModuleActionCycle then
+    Line := Line + Format(', %d cycles, kernel pages %d before, %d after', [Request.Cycles,
+      Request.MemoryBefore, Request.MemoryAfter]);
+  if Request.Reason[0] <> #0 then
+    Line := Line + ' (' + StrPas(@Request.Reason[0]) + ')';
+  WriteLn(Line);
+  if Request.Outcome in [ModuleOutcomeRefused, ModuleOutcomeFailed, ModuleOutcomeNotLoaded] then
+    Halt(1);
+end;
+
+function CopyStateName(State: LongWord): string;
+begin
+  case State of
+    ModuleCopyStateLive: Result := 'live';
+    ModuleCopyStateReplacing: Result := 'replacing';
+    ModuleCopyStateGoing: Result := 'going';
+    ModuleCopyStateKept: Result := 'kept';
+    ModuleCopyStateHung: Result := 'hung';
+  else
+    Result := '?';
+  end;
+end;
+
+procedure ShowCopies;
+var
+  Handle: Int64;
+  List: ^TAbiModuleList;
+  Answer: Int64;
+  Index: LongInt;
+  Entry: PAbiModuleSummary;
+  Line: string;
+begin
+  New(List);
+  Handle := OpenDevices;
+  Answer := KernelControlHandleWithData(Handle, ControlDevicesListModules, List, SizeOf(List^), ControlDataOut);
+  KernelClose(Handle);
+  if Answer < 0 then
+    Fail(Format('cannot list the module copies (error %d)', [-Answer]));
+  for Index := 0 to LongInt(List^.Count) - 1 do
+  begin
+    Entry := @List^.Modules[Index];
+    Line := Format('%-24s %-9s copy %-4d %.16x %d drivers %d devices %d references', [StrPas(@Entry^.Name[0]),
+      CopyStateName(Entry^.State), Entry^.Copy, Entry^.ImageHash, Entry^.Drivers, Entry^.Nodes,
+      Entry^.References]);
+    if (Entry^.Flags and ModuleCopyFlagPrevious) <> 0 then
+      Line := Line + ', previous copy kept';
+    if Entry^.Note[0] <> #0 then
+      Line := Line + ' (' + StrPas(@Entry^.Note[0]) + ')';
+    WriteLn(Line);
+  end;
+  WriteLn(Format('%d copies, %d unloaded so far, %d kept', [List^.Total, List^.Unloaded, List^.Kept]));
+  Dispose(List);
+end;
+
 var
   Verb: string;
 
@@ -429,6 +551,41 @@ begin
   if (Verb = 'load') and (ParamCount = 2) then
   begin
     LoadModule(ParamStr(2));
+    Exit;
+  end;
+  if (Verb = 'unload') and (ParamCount = 2) then
+  begin
+    ChangeModule(ModuleActionUnload, ParamStr(2), 0, 0);
+    Exit;
+  end;
+  if (Verb = 'unload') and (ParamCount = 3) and (ParamStr(3) = '--dry-run') then
+  begin
+    ChangeModule(ModuleActionUnload, ParamStr(2), ModuleActionDryRun, 0);
+    Exit;
+  end;
+  if (Verb = 'reload') and (ParamCount = 2) then
+  begin
+    ChangeModule(ModuleActionReload, ParamStr(2), 0, 0);
+    Exit;
+  end;
+  if (Verb = 'reload') and (ParamCount = 3) and (ParamStr(3) = '--image') then
+  begin
+    ChangeModule(ModuleActionReload, ParamStr(2), ModuleActionFromImage, 0);
+    Exit;
+  end;
+  if (Verb = 'rollback') and (ParamCount = 2) then
+  begin
+    ChangeModule(ModuleActionRollback, ParamStr(2), 0, 0);
+    Exit;
+  end;
+  if (Verb = 'cycle') and (ParamCount = 3) then
+  begin
+    ChangeModule(ModuleActionCycle, ParamStr(2), 0, StrToIntDef(ParamStr(3), 1));
+    Exit;
+  end;
+  if (Verb = 'copies') and (ParamCount = 1) then
+  begin
+    ShowCopies;
     Exit;
   end;
   Relays := KernelOpen(RelaysPath, OpenRead or OpenWrite);
@@ -458,5 +615,6 @@ begin
     ClearLatency
   else
     Fail('usage: drivers [list] | trace ID on|off|show | restart ID | inject ID RULES|clear | enable ID | index | ' +
-      'mode NAME user|kernel | latency [clear] | modules | load NAME');
+      'mode NAME user|kernel | latency [clear] | modules | load NAME | unload NAME [--dry-run] | ' +
+      'reload NAME [--image] | rollback NAME | cycle NAME COUNT | copies');
 end.

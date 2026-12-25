@@ -240,8 +240,8 @@ var
 begin
   GetPageUsageCounts(Counts);
   Result := Counts[PageUsageKernelImage] + Counts[PageUsageBootData] + Counts[PageUsagePageTable] +
-    Counts[PageUsageFrameDatabase] + Counts[PageUsageKernelHeap] + Counts[PageUsageKernelStack] +
-    Counts[PageUsageGeneral];
+    Counts[PageUsageFrameDatabase] + Counts[PageUsageKernelHeap] + Counts[PageUsageKernelHeapLarge] +
+    Counts[PageUsageModuleHeap] + Counts[PageUsageKernelStack] + Counts[PageUsageGeneral];
 end;
 
 procedure RegisterKeptPagesQuery(Query: TKeptPagesQuery);

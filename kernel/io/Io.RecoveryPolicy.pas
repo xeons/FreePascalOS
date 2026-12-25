@@ -105,14 +105,19 @@ function RecoveriesInWindow(var Budget: TRecoveryBudget; Now: QWord): LongInt;
   in the device disabled; how long to wait first and which reset. }
 function DecideRecovery(var Budget: TRecoveryBudget; Now: QWord): TRecoveryDecision;
 procedure NoteRecoveryOutcome(var Budget: TRecoveryBudget; Succeeded: Boolean);
+{ A device the system volume is on, past its budget (DecideRecovery said
+  no): recovered again anyway, never given up (migration phase 7), after
+  the longest delay of the budget and with the bus's reset; counted in
+  Total, not in the window. }
+function DecideBeyondBudget(var Budget: TRecoveryBudget): TRecoveryDecision;
 
 { The driver's StopDevice may be called and what it took reclaimed: no
   thread of the device is still inside it. A fault was unwound at its
   recovery point (the module's code can be called again, and a fault in
   its stop is caught the same way); a routine that did not return still
-  runs in the driver, whose memory cannot be freed under it until a
-  fresh copy of the module can take over (unloading, migration phase
-  7). }
+  runs in the driver, whose memory cannot be freed under it: a fresh
+  copy of the module takes over, the old one kept until that routine
+  returns (Modules.Unload, migration phase 7). }
 function FailureAllowsStop(Kind: TDeviceFailureKind): Boolean;
 { The failure may have damaged the driver's data: a fresh copy of its
   module is wanted. }
@@ -179,6 +184,16 @@ begin
     Result.Reset := RecoveryResetBus;
   Budget.Times[Budget.Count] := Now;
   Inc(Budget.Count);
+  Inc(Budget.Total);
+end;
+
+function DecideBeyondBudget(var Budget: TRecoveryBudget): TRecoveryDecision;
+begin
+  Budget.GaveUp := False;
+  Result.Proceed := True;
+  Result.DelayMilliseconds := QWord(RecoveryFirstDelayMilliseconds) shl (RecoveryLimit - 1);
+  Result.Attempt := RecoveryLimit;
+  Result.Reset := RecoveryResetBus;
   Inc(Budget.Total);
 end;
 

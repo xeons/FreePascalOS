@@ -54,7 +54,7 @@ uses
   Io.DeviceNodes;
 
 const
-  MaximumDeviceDrivers = 128;
+  MaximumDeviceDrivers = 512;
   DisableOption = 'driver.disable';
 
 procedure InitializeDeviceManager;
@@ -90,9 +90,52 @@ procedure RegisterBusDriver(var Driver: TDriverDescription; Bus: LongWord; Name:
 { RegisterBusDriver for a PCI driver. }
 procedure RegisterPciDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
   Service: TDeviceService; Start: TStartDeviceRoutine);
+{ The driver slots used so far (a slot an unloaded module's driver left
+  holds a vacant description: no name, no rules). }
 function DeviceDriverCount: LongInt;
 function DeviceDriverAt(Index: LongInt): PDriverDescription;
+{ The registered driver named Name (not a retiring one), nil if none. }
 function FindDeviceDriver(Name: PChar): PDriverDescription;
+
+type
+  { The module copy (the loader's slot and one) whose code or data holds
+    Address; 0 for the kernel's. Lock free. }
+  TDriverModuleQuery = function(Address: QWord): LongInt;
+
+{ The module loader's: which module copy registers a driver. }
+procedure SetDriverModuleQuery(Query: TDriverModuleQuery);
+{ Module's driver named Name, nil if it has none. }
+function FindModuleDriver(Module: LongInt; Name: PChar): PDriverDescription;
+{ How many drivers Module registered, and how many nodes they drive. }
+procedure CountModuleDrivers(Module: LongInt; out Count, Bound: LongInt);
+{ Module's drivers retire (a swap to another copy: they keep the nodes
+  chosen for them and take no others) or come back (the swap rolled
+  back). }
+procedure SetModuleDriversRetiring(Module: LongInt; Retiring: Boolean);
+{ Module's drivers leave the driver list (the module is being
+  unloaded): every node forgets them as candidates and choices, their
+  slots are vacant for later drivers. A driver that still drives a node
+  is left (the count of those is returned; the caller stops its nodes
+  first). }
+function UnregisterModuleDrivers(Module: LongInt): LongInt;
+type
+  { A framework's: Driver is unregistered (its module goes); what the
+    framework keeps for it (a stop routine registered with it, a slot of
+    its table) goes, as a driver's module_exit in Linux undoes its
+    usb_register. Called with no lock of the device manager's held. }
+  TDriverGoingRoutine = procedure(Driver: PDriverDescription);
+{ At most MaximumDriverGoingRoutines; a module's framework removes its
+  routine in its unit's finalization. }
+procedure AddDriverGoingRoutine(Routine: TDriverGoingRoutine);
+procedure RemoveDriverGoingRoutine(Routine: TDriverGoingRoutine);
+{ A framework registering a driver description of its own (in its table)
+  for a driver of a module: the description is that module's (Address is
+  in it), unregistered with it. After RegisterBusDriver. }
+procedure SetDriverOwnerAddress(var Driver: TDriverDescription; Address: Pointer);
+{ The nodes whose driver is one of Module's (started, stopped or failed
+  with it), at most Capacity of them; the count found (it may be more
+  than Capacity). }
+function FindModuleNodes(Module: LongInt; Nodes: PPDeviceNode; Capacity: LongInt): LongInt;
 
 { For buses: a published node is matched against the drivers. }
 procedure OfferDeviceNode(Node: PDeviceNode);
@@ -111,6 +154,11 @@ procedure RemoveDeviceNode(Node: PDeviceNode);
 { For drivers that finish starting later (in a thread of their own):
   the started Node could not be brought up after all. }
 procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);
+{ Node's stop failed or did not return (it stays failed with its
+  driver): the binding it counted is given back, as a stop that ended
+  gives it back with its driver (an unload or a swap waits for no
+  device). }
+procedure ReleaseFailedStopBinding(Node: PDeviceNode);
 { Supplier (nil: a firmware object that is no node, named by
   FirmwarePath) supplies Consumer. A link that would close a cycle is
   kept with DeviceLinkDroppedCycle and not waited on (logged once). }
@@ -253,9 +301,18 @@ type
   PStartPlan = ^TStartPlan;
 
 var
+  { What an unloaded module's driver slot holds: no name, bus 0 (no node
+    is of it), no rules. }
+  VacantDriver: TDriverDescription;
+  DriverModuleQuery: TDriverModuleQuery = nil;
+  { Registration order (ties between equal rules), never reused. }
+  DriverOrderCounter: LongInt;
   BeforeStartHook: TNodeRoutine;
   StartSequenceCounter: QWord;
   BindLock: TMutex;
+  { The frameworks' driver going routines (taken alone: a driver's
+    registration may add one under the bind lock). }
+  GoingLock: TMutex;
   Drivers: array[0..MaximumDeviceDrivers - 1] of PDriverDescription;
   DriverCount: LongInt;
   ServicesReady: set of TDeviceService;
@@ -328,7 +385,11 @@ begin
   InitializeDeviceEvents;
   InitializeDeviceNodes;
   InitializeMutex(BindLock);
+  InitializeMutex(GoingLock);
   DriverCount := 0;
+  DriverOrderCounter := 0;
+  ZeroMemory(@VacantDriver, SizeOf(VacantDriver));
+  VacantDriver.Name := '';
   ServicesReady := [];
   if not GetKernelOptionValue(DisableOption, @DisableList[0], SizeOf(DisableList)) then
     DisableList[0] := #0;
@@ -358,9 +419,39 @@ begin
   Result := False;
 end;
 
+function DriverModuleOf(Driver: PDriverDescription): LongInt;
+var
+  Query: TDriverModuleQuery;
+begin
+  Result := 0;
+  Query := DriverModuleQuery;
+  if not Assigned(Query) then
+    Exit;
+  if Driver^.OwnerAddress <> nil then
+    Result := Query(QWord(Driver^.OwnerAddress));
+  if Result = 0 then
+    Result := Query(QWord(Driver));
+  if (Result = 0) and Assigned(Driver^.StartDevice) then
+    Result := Query(QWord(Pointer(Driver^.StartDevice)));
+end;
+
+{ A free slot: a vacant one, else the next; -1 if the list is full. }
+function FreeDriverSlot: LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to DriverCount - 1 do
+    if Drivers[Index] = @VacantDriver then
+      Exit(Index);
+  if DriverCount < MaximumDeviceDrivers then
+    Exit(DriverCount);
+  Result := -1;
+end;
+
 procedure RegisterDeviceDriver(Driver: PDriverDescription);
 var
   Locked: Boolean;
+  Slot: LongInt;
 begin
   { Once binding runs, a module's entry registers its drivers while
     other threads bind: the list changes under the binding lock (which
@@ -368,17 +459,233 @@ begin
   Locked := BindingStarted;
   if Locked then
     AcquireMutex(BindLock);
-  if (Driver <> nil) and (DriverCount < MaximumDeviceDrivers) and (FindDeviceDriver(Driver^.Name) = nil) then
+  { A name may be registered again only by the copy replacing a retiring
+    driver's module (FindDeviceDriver leaves retiring ones out). }
+  if (Driver <> nil) and (FindDeviceDriver(Driver^.Name) = nil) then
   begin
-    Driver^.Order := DriverCount;
-    Driver^.Disabled := NameIsDisabled(Driver^.Name);
-    Driver^.Checked := DriverIsChecked(Driver^.Name);
-    Driver^.BoundCount := 0;
-    Drivers[DriverCount] := Driver;
-    Inc(DriverCount);
+    Slot := FreeDriverSlot;
+    if Slot >= 0 then
+    begin
+      Driver^.Order := DriverOrderCounter;
+      Inc(DriverOrderCounter);
+      Driver^.Disabled := NameIsDisabled(Driver^.Name);
+      Driver^.Checked := DriverIsChecked(Driver^.Name);
+      Driver^.BoundCount := 0;
+      Driver^.Module := DriverModuleOf(Driver);
+      Driver^.Retiring := False;
+      Drivers[Slot] := Driver;
+      if Slot = DriverCount then
+        Inc(DriverCount);
+    end;
   end;
   if Locked then
     ReleaseMutex(BindLock);
+end;
+
+procedure SetDriverModuleQuery(Query: TDriverModuleQuery);
+begin
+  DriverModuleQuery := Query;
+end;
+
+function FindModuleDriver(Module: LongInt; Name: PChar): PDriverDescription;
+var
+  Index: LongInt;
+begin
+  Result := nil;
+  if Module = 0 then
+    Exit;
+  AcquireMutex(BindLock);
+  for Index := 0 to DriverCount - 1 do
+    if (Drivers[Index]^.Module = Module) and (Drivers[Index] <> @VacantDriver) and
+       TextIsEqual(Drivers[Index]^.Name, Name) then
+    begin
+      Result := Drivers[Index];
+      Break;
+    end;
+  ReleaseMutex(BindLock);
+end;
+
+procedure CountModuleDrivers(Module: LongInt; out Count, Bound: LongInt);
+var
+  Index: LongInt;
+begin
+  Count := 0;
+  Bound := 0;
+  if Module = 0 then
+    Exit;
+  AcquireMutex(BindLock);
+  for Index := 0 to DriverCount - 1 do
+    if (Drivers[Index] <> @VacantDriver) and (Drivers[Index]^.Module = Module) then
+    begin
+      Inc(Count);
+      Inc(Bound, Drivers[Index]^.BoundCount);
+    end;
+  ReleaseMutex(BindLock);
+end;
+
+procedure SetModuleDriversRetiring(Module: LongInt; Retiring: Boolean);
+var
+  Index: LongInt;
+begin
+  if Module = 0 then
+    Exit;
+  AcquireMutex(BindLock);
+  for Index := 0 to DriverCount - 1 do
+    if (Drivers[Index] <> @VacantDriver) and (Drivers[Index]^.Module = Module) then
+      Drivers[Index]^.Retiring := Retiring;
+  ReleaseMutex(BindLock);
+end;
+
+{ The bind lock held: Node forgets driver slot Slot (its candidates
+  close up, its choice is cleared). }
+procedure ForgetDriverSlotOfNode(Node: PDeviceNode; Slot: LongInt);
+var
+  Index: LongInt;
+  Kept: LongInt;
+begin
+  if Node^.ChosenDriver = Drivers[Slot] then
+    Node^.ChosenDriver := nil;
+  Kept := 0;
+  for Index := 0 to Node^.CandidateCount - 1 do
+    if Node^.Candidates[Index].DriverIndex <> Slot then
+    begin
+      if Kept <> Index then
+      begin
+        Node^.Candidates[Kept] := Node^.Candidates[Index];
+        Node^.CandidateText[Kept] := Node^.CandidateText[Index];
+      end;
+      Inc(Kept);
+    end;
+  { The entries closed up over are cleared: their match pointed into the
+    module going (the reference scan reads the whole node). }
+  for Index := Kept to Node^.CandidateCount - 1 do
+  begin
+    ZeroMemory(@Node^.Candidates[Index], SizeOf(Node^.Candidates[Index]));
+    Node^.CandidateText[Index][0] := #0;
+  end;
+  Node^.CandidateCount := Kept;
+end;
+
+const
+  MaximumDriverGoingRoutines = 8;
+  { A module's drivers (the largest registers a few dozen). }
+  MaximumGoneAtOnce = 128;
+
+var
+  DriverGoingRoutines: array[0..MaximumDriverGoingRoutines - 1] of TDriverGoingRoutine;
+
+procedure AddDriverGoingRoutine(Routine: TDriverGoingRoutine);
+var
+  Index: LongInt;
+begin
+  AcquireMutex(GoingLock);
+  for Index := 0 to MaximumDriverGoingRoutines - 1 do
+    if DriverGoingRoutines[Index] = nil then
+    begin
+      DriverGoingRoutines[Index] := Routine;
+      Break;
+    end;
+  ReleaseMutex(GoingLock);
+end;
+
+procedure RemoveDriverGoingRoutine(Routine: TDriverGoingRoutine);
+var
+  Index: LongInt;
+begin
+  AcquireMutex(GoingLock);
+  for Index := 0 to MaximumDriverGoingRoutines - 1 do
+    if DriverGoingRoutines[Index] = Routine then
+      DriverGoingRoutines[Index] := nil;
+  ReleaseMutex(GoingLock);
+end;
+
+{ The frameworks are told of each driver unregistered (the table no
+  longer names it). }
+procedure TellDriversGoing(Gone: PPDriverDescription; Count: LongInt);
+var
+  Index: LongInt;
+  Routine: LongInt;
+  Going: array[0..MaximumDriverGoingRoutines - 1] of TDriverGoingRoutine;
+begin
+  AcquireMutex(GoingLock);
+  Going := DriverGoingRoutines;
+  ReleaseMutex(GoingLock);
+  for Index := 0 to Count - 1 do
+    for Routine := 0 to MaximumDriverGoingRoutines - 1 do
+      if Assigned(Going[Routine]) then
+        Going[Routine](Gone[Index]);
+end;
+
+function UnregisterModuleDrivers(Module: LongInt): LongInt;
+var
+  Index: LongInt;
+  NodeIndex: LongInt;
+  Node: PDeviceNode;
+  Gone: array[0..MaximumGoneAtOnce - 1] of PDriverDescription;
+  GoneCount: LongInt;
+begin
+  Result := 0;
+  GoneCount := 0;
+  if Module = 0 then
+    Exit;
+  AcquireMutex(BindLock);
+  for Index := 0 to DriverCount - 1 do
+  begin
+    if (Drivers[Index] = @VacantDriver) or (Drivers[Index]^.Module <> Module) then
+      Continue;
+    if Drivers[Index]^.BoundCount > 0 then
+    begin
+      Inc(Result);
+      Continue;
+    end;
+    LockDeviceTree;
+    for NodeIndex := 0 to DeviceNodeCount - 1 do
+    begin
+      Node := DeviceNodeAt(NodeIndex);
+      if Node = nil then
+        Continue;
+      ForgetDriverSlotOfNode(Node, Index);
+      { A node its driver failed on (not counted as bound) forgets it
+        too: nothing may point into the module's memory once it goes. }
+      if Node^.Driver = Drivers[Index] then
+      begin
+        Node^.Driver := nil;
+        Node^.Match := nil;
+        Node^.DriverContext := nil;
+      end;
+    end;
+    UnlockDeviceTree;
+    if GoneCount < MaximumGoneAtOnce then
+    begin
+      Gone[GoneCount] := Drivers[Index];
+      Inc(GoneCount);
+    end;
+    Drivers[Index] := @VacantDriver;
+  end;
+  ReleaseMutex(BindLock);
+  TellDriversGoing(@Gone[0], GoneCount);
+end;
+
+function FindModuleNodes(Module: LongInt; Nodes: PPDeviceNode; Capacity: LongInt): LongInt;
+var
+  Index: LongInt;
+  Node: PDeviceNode;
+begin
+  Result := 0;
+  if Module = 0 then
+    Exit;
+  LockDeviceTree;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    if (Node = nil) or (Node^.Driver = nil) or (Node^.Driver^.Module <> Module) or
+       (Node^.State = DeviceStateRemoved) then
+      Continue;
+    if Result < Capacity then
+      Nodes[Result] := Node;
+    Inc(Result);
+  end;
+  UnlockDeviceTree;
 end;
 
 procedure SetDeviceOfferHook(Hook: TNodeRoutine);
@@ -406,6 +713,14 @@ begin
   RegisterDeviceDriver(@Driver);
 end;
 
+procedure SetDriverOwnerAddress(var Driver: TDriverDescription; Address: Pointer);
+begin
+  AcquireMutex(BindLock);
+  Driver.OwnerAddress := Address;
+  Driver.Module := DriverModuleOf(@Driver);
+  ReleaseMutex(BindLock);
+end;
+
 procedure RegisterPciDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
   Service: TDeviceService; Start: TStartDeviceRoutine);
 begin
@@ -429,7 +744,8 @@ var
   Index: LongInt;
 begin
   for Index := 0 to DriverCount - 1 do
-    if TextIsEqual(Drivers[Index]^.Name, Name) then
+    if (Drivers[Index] <> @VacantDriver) and not Drivers[Index]^.Retiring and
+       TextIsEqual(Drivers[Index]^.Name, Name) then
       Exit(Drivers[Index]);
   Result := nil;
 end;
@@ -511,8 +827,14 @@ var
   Candidate: TMatchCandidate;
 begin
   Node^.CandidateCount := 0;
+  { No match of an earlier list is left past the new one's end. }
+  ZeroMemory(@Node^.Candidates, SizeOf(Node^.Candidates));
   for Index := 0 to DriverCount - 1 do
   begin
+    { A retiring driver (its module being swapped) takes only the nodes
+      chosen for it. }
+    if Drivers[Index]^.Retiring and (Node^.ChosenDriver <> Drivers[Index]) then
+      Continue;
     Match := MatchOf(Drivers[Index], Node, Rank, Score);
     if (Match = nil) or (Node^.CandidateCount >= DeviceMaximumCandidates) then
       Continue;
@@ -616,6 +938,14 @@ begin
   RuntimePowerNodeRemoved(Node);
   { Its sub-nodes go with it; composites lose a part. }
   RunNodeHooks(Node, HookNodeRemoved);
+end;
+
+procedure ReleaseFailedStopBinding(Node: PDeviceNode);
+begin
+  AcquireMutex(BindLock);
+  if (Node^.Driver <> nil) and (Node^.Driver^.BoundCount > 0) then
+    Dec(Node^.Driver^.BoundCount);
+  ReleaseMutex(BindLock);
 end;
 
 procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);
@@ -1305,7 +1635,7 @@ begin
     Best := Node^.Candidates[Bound];
     for Index := 0 to DriverCount - 1 do
     begin
-      if Drivers[Index]^.Disabled or IsCandidateOf(Node, Index) then
+      if Drivers[Index]^.Disabled or Drivers[Index]^.Retiring or IsCandidateOf(Node, Index) then
         Continue;
       Match := MatchOf(Drivers[Index], Node, Rank, Score);
       if Match = nil then
@@ -1364,7 +1694,8 @@ begin
   end;
   DisabledMatches := False;
   for Index := 0 to DriverCount - 1 do
-    if not IsCandidateOf(Node, Index) and (MatchOf(Drivers[Index], Node, Rank, Score) <> nil) then
+    if not Drivers[Index]^.Retiring and not IsCandidateOf(Node, Index) and
+       (MatchOf(Drivers[Index], Node, Rank, Score) <> nil) then
       if Drivers[Index]^.Disabled then
         DisabledMatches := True
       else

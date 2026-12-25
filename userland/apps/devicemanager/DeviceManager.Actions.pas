@@ -21,7 +21,12 @@
   docs/architecture/driver-framework-device-manager.md): Disable (its
   driver stopped and taken away), Enable (the best driver bound),
   Restart (stopped and started with the same driver) and Rebind
-  (stopped, then the best match bound again).
+  (stopped, then the best match bound again); and on the module of its
+  driver (migration phase 7, driver-framework-recovery.md, "As built
+  (phase 7)"): Reload Driver Module (a new copy of the module replaces
+  the running one, every device of it moved with its requests held,
+  rolled back if one does not start) and Unload Driver Module (its
+  devices let go, its memory freed once nothing points into it).
 
   Each first asks the device manager what it would affect (a dry run,
   which anyone may make) and shows it: the devices it reaches, the
@@ -32,6 +37,13 @@
   asked to go on, root acts at once and anyone else as an administrator
   through the system settings service (SystemRequestDeviceAction,
   their password asked once).
+
+  A module action first asks whether the module may change (a dry run)
+  and shows the refusal (the system volume's driver, a library in use,
+  a driver that cannot stop), else asks to go on; root acts at once and
+  anyone else through the system settings service
+  (SystemRequestModuleAction). It says "module KEY ID NAME: done",
+  "... refused: TEXT", "... not done: TEXT" or "... cancelled".
 
   Says "action KEY ID SEVERITY affected N users N" after the dry run,
   then "action KEY ID done", "action KEY ID not done: TEXT",
@@ -50,7 +62,8 @@ uses
   Devices.Source;
 
 type
-  TDeviceManagerAction = (ActionDisable, ActionEnable, ActionRestart, ActionRebind);
+  TDeviceManagerAction = (ActionDisable, ActionEnable, ActionRestart, ActionRebind, ActionReloadModule,
+    ActionUnloadModule);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 { The action's key from the command line ("restart"), True if known. }
@@ -73,12 +86,14 @@ uses
   DeviceManager.Output;
 
 const
-  Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind');
+  Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind', 'reload-module',
+    'unload-module');
   Titles: array[TDeviceManagerAction] of string = ('Disable Device', 'Enable Device', 'Restart Device',
-    'Rebind Driver');
-  GoCaptions: array[TDeviceManagerAction] of string = ('&Disable', '&Enable', '&Restart', 'Re&bind');
+    'Rebind Driver', 'Reload Driver Module', 'Unload Driver Module');
+  GoCaptions: array[TDeviceManagerAction] of string = ('&Disable', '&Enable', '&Restart', 'Re&bind', 'Re&load',
+    '&Unload');
   KernelActions: array[TDeviceManagerAction] of LongWord = (DeviceActionUnbind, DeviceActionBind,
-    DeviceActionRestart, DeviceActionRebind);
+    DeviceActionRestart, DeviceActionRebind, ModuleActionReload, ModuleActionUnload);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 begin
@@ -212,6 +227,107 @@ begin
     Failure := RefusalText(Error);
 end;
 
+function AskAboutModule(Source: TDeviceSource; var Action: TAbiModuleAction): LongInt;
+begin
+  if (Source = nil) or (Source.DeviceManager = nil) then
+    Exit(ErrorNotFound);
+  Result := Source.DeviceManager.Control(ControlDevicesModuleAction, Action, SizeOf(Action));
+end;
+
+function OutcomeWords(Outcome: LongWord): string;
+begin
+  case Outcome of
+    ModuleOutcomeDone: Result := 'done';
+    ModuleOutcomeKept: Result := 'done (its memory is kept: something still points into it)';
+    ModuleOutcomeRolledBack: Result := 'rolled back to the running copy';
+    ModuleOutcomeRefused: Result := 'refused';
+    ModuleOutcomeNotLoaded: Result := 'not a module''s driver';
+  else
+    Result := 'failed';
+  end;
+end;
+
+{ The module of Node's driver: asked whether it may change, then
+  changed. }
+function RunModuleChange(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
+  Kind: TDeviceManagerAction): Boolean;
+var
+  Action: TAbiModuleAction;
+  Options: TChoiceBoxOptions;
+  Request: TSystemSettingsRequest;
+  Error: LongInt;
+  Prefix: string;
+  ModuleName: string;
+begin
+  Result := False;
+  Prefix := Format('module %s %s', [Keys[Kind], Node.Id]);
+  FillChar(Action, SizeOf(Action), 0);
+  Action.Action := KernelActions[Kind];
+  Action.Flags := ModuleActionDryRun or ModuleActionOfNode;
+  Action.Count := LongWord(Node.KernelId);
+  Error := AskAboutModule(Source, Action);
+  if Error <> ErrorNone then
+  begin
+    Say(Prefix + ' refused: ' + RefusalText(Error));
+    ShowMessageBox(Titles[Kind], 'The device manager did not answer: ' + RefusalText(Error), MessageOk, SignError,
+      Owner);
+    Exit;
+  end;
+  ModuleName := Chars(Action.Name);
+  if Action.Outcome <> ModuleOutcomeDone then
+  begin
+    Say(Prefix + ' ' + ModuleName + ' refused: ' + Chars(Action.Reason));
+    ShowMessageBox(Titles[Kind], 'The driver module of ' + Node.Name + ' (' + ModuleName + ') cannot change now:' +
+      LineEnding + LineEnding + Chars(Action.Reason), MessageOk, SignWarning, Owner);
+    Exit;
+  end;
+  SetLength(Options.Captions, 2);
+  Options.Captions[0] := GoCaptions[Kind];
+  Options.Captions[1] := 'Cancel';
+  Options.CancelIndex := 1;
+  Options.CheckBoxText := '';
+  Options.Checked := False;
+  Options.OnShowing := nil;
+  Prefix := Prefix + ' ' + ModuleName;
+  if ShowChoiceBox(Titles[Kind], Titles[Kind] + ': ' + ModuleName + ', the driver module of ' + Node.Name +
+     LineEnding + LineEnding + 'Every device it drives stops while it changes; their requests wait.', Options,
+     SignQuestion, Owner) <> 0 then
+  begin
+    Say(Prefix + ': cancelled');
+    Exit;
+  end;
+  if RunningAsRoot then
+  begin
+    Action.Flags := ModuleActionOfNode;
+    Action.Count := LongWord(Node.KernelId);
+    Error := AskAboutModule(Source, Action);
+    Result := (Error = ErrorNone) and (Action.Outcome in [ModuleOutcomeDone, ModuleOutcomeKept]);
+    if Error <> ErrorNone then
+      Say(Prefix + ': not done: ' + RefusalText(Error))
+    else
+      Say(Prefix + ': ' + OutcomeWords(Action.Outcome) + ' ' + Chars(Action.Reason));
+    if not Result then
+      ShowMessageBox(Titles[Kind], Titles[Kind] + ' did not go through: ' + OutcomeWords(Action.Outcome) + LineEnding +
+        LineEnding + Chars(Action.Reason), MessageOk, SignError, Owner);
+    Exit;
+  end;
+  Request := NewSystemSettingsRequest(SystemRequestModuleAction);
+  Request.ProcessId := Node.KernelId;
+  Request.PlatformValue := KernelActions[Kind];
+  Error := SendAsAdministrator(Owner, Request);
+  Result := Error = ErrorNone;
+  if Result then
+    Say(Prefix + ': done')
+  else if Error = ErrorInterrupted then
+    Say(Prefix + ': cancelled')
+  else
+  begin
+    Say(Prefix + ': not done: ' + RefusalText(Error));
+    ShowMessageBox(Titles[Kind], Titles[Kind] + ' did not go through: ' + RefusalText(Error), MessageOk, SignError,
+      Owner);
+  end;
+end;
+
 function RunDeviceAction(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
   Kind: TDeviceManagerAction): Boolean;
 var
@@ -222,6 +338,8 @@ var
   Prefix: string;
 begin
   Result := False;
+  if Kind in [ActionReloadModule, ActionUnloadModule] then
+    Exit(RunModuleChange(Owner, Source, Node, Kind));
   Prefix := Format('action %s %s', [Keys[Kind], Node.Id]);
   FillChar(Action, SizeOf(Action), 0);
   Action.NodeId := Node.KernelId;

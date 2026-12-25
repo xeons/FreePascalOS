@@ -311,6 +311,50 @@ begin
   FreeKernelMemory(Port);
 end;
 
+{ A port SetUpDisk gives up on after its device object: its engine
+  stopped (it points at the port's memory), the disk that was never
+  registered and the device object let go, its memory (and an ATAPI
+  device's SCSI registration) freed. Without this every start leaked
+  them (the ledger's check found them after each removal: an empty
+  ATAPI drive's port, the CD drive QEMU's q35 has). }
+procedure AbandonPort(Port: PAhciPort; Disk: PBlockDevice);
+begin
+  StopPort(Port);
+  { A parked disk this start claimed back stays parked: the start's
+    settling fails it. }
+  if (Disk <> nil) and Disk^.Parked then
+    Disk^.Claimed := False
+  else if Disk <> nil then
+    DereferenceObject(Disk);
+  if Port^.Device <> nil then
+  begin
+    Port^.Device^.Extension := nil;
+    DereferenceObject(Port^.Device);
+    Port^.Device := nil;
+  end;
+  FreePortMemory(Port);
+end;
+
+{ An ATAPI drive with no readable medium (an empty tray) stays a port
+  of the controller, as Linux keeps an empty drive as its sr device:
+  in the SCSI class (its INQUIRY, sense and counts), its engine running
+  for the class's commands, stopped and freed with the controller's
+  other ports. It has no disk: the block device and its device object
+  are let go (a parked one this start claimed back stays parked, for
+  the start's settling to fail it). }
+procedure KeepEmptyPacketPort(Port: PAhciPort; Disk: PBlockDevice);
+begin
+  Port^.IsPacketDevice := True;
+  Port^.QueueDepth := 0;
+  if Disk^.Parked then
+    Disk^.Claimed := False
+  else
+    DereferenceObject(Disk);
+  Port^.Device^.Extension := nil;
+  DereferenceObject(Port^.Device);
+  Port^.Device := nil;
+end;
+
 { Sets up the disk on port PortNumber of Node's controller (Dma: the
   controller's DMA attributes); returns its port, or nil. }
 function SetUpDisk(Node: PDeviceNode; Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
@@ -343,12 +387,18 @@ begin
     Exit;
   end;
   if not CreateAhciDevice(Port) then
+  begin
+    AbandonPort(Port, nil);
     Exit;
+  end;
 
   GenerateDiskName(@Name[0]);
   Disk := CreateBlockDevice(@Name[0]);
   if Disk = nil then
+  begin
+    AbandonPort(Port, nil);
     Exit;
+  end;
   { Nothing else uses the port yet, so no lock is needed. }
   if IsPacket then
   begin
@@ -358,14 +408,18 @@ begin
       DebugWriteTag('ahci');
       DebugWrite('Port ');
       DebugWriteDecimal(PortNumber);
-      DebugWriteLine(': ATAPI device without a readable medium, left alone');
+      DebugWriteLine(': ATAPI device without a readable medium: in the SCSI class, no disk');
       DebugEndMessage;
-      Exit;
+      KeepEmptyPacketPort(Port, Disk);
+      Exit(Port);
     end;
   end
   else if not IdentifyDisk(Port, Disk,
     (ReadRegister(Registers, RegisterCapabilities) and CapabilityNativeCommandQueuing) <> 0) then
+  begin
+    AbandonPort(Port, Disk);
     Exit;
+  end;
   Port^.BlockSize := Disk^.BlockSize;
   Port^.BlockCount := Disk^.BlockCount;
   Port^.Device^.SizeInBytes := BlockDeviceSizeInBytes(Disk);

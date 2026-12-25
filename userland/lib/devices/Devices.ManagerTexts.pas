@@ -128,6 +128,8 @@ begin
     DeviceStatusRecoveryLimit: Result := 'DEVICE-DISABLED/RECOVERY-LIMIT';
     DeviceStatusDriverHung: Result := 'DEVICE-DISABLED/DRIVER-HUNG';
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
+    DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
+    DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
   else
     Result := Format('DEVICE-STATUS/%.4x', [Code]);
   end;

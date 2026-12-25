@@ -76,6 +76,19 @@
   the audio ledger entry) is given back, the rest is the system's (the
   resource ledger, docs/architecture/resource-ledger.md).
 
+  Kept across a restart or a swap (migration phase 7, the design's open
+  question 4: docs/architecture/driver-framework-recovery.md, "As built
+  (phase 7)"): when its node stops to start again (a restart, a
+  recovery, a module's reload) the output is held (the class hold,
+  Io.DeviceClassHolds) before its driver's removal unregisters it. A held
+  output that goes keeps everything but the driver's: its streams stay
+  on it (/dev/audio's too: the default does not move), its /dev entry
+  stays listed, writes wait instead of failing, and the next output the
+  same node registers takes it back (same number, streams, volume and
+  monitor) and plays on from the streams' queues. If the node's start
+  does not register it again (SettleClassDevicesOfNode), it goes as
+  above: the streams that follow the default move, the others fail.
+
   Equalizer. Each output has an equalizer for each of its routes
   (AudioRoute*: an HD Audio codec's speakers, headphones and line out;
   the main route for an output with one), off until the system settings
@@ -237,6 +250,7 @@ uses
   Io.AudioEqualizer,
   Io.Lights,
   Io.RuntimePower,
+  Io.DeviceClassHolds,
   Debug.Output;
 
 type
@@ -278,6 +292,9 @@ type
     { Its device went (UnregisterAudioOutput): nothing plays, its place
       is taken by the next output registered. }
     IsGone: Boolean;
+    { Its node stopped to start again: gone, it waits for that node's
+      next registration (see the unit's comment). }
+    Held: Boolean;
     { The ring's pages are DMA buffers (registered with attributes). }
     RingIsDma: Boolean;
     { Guards Equalizers, Route and EqualizerChanged (the controls and the
@@ -321,9 +338,12 @@ begin
   Result := Integer(AtomicLoad(PublishedOutputCount));
 end;
 
+procedure RegisterOutputHolds; forward;
+
 procedure InitializeAudioRegistration;
 begin
   InitializeMutex(RegistrationLock);
+  RegisterOutputHolds;
 end;
 
 procedure AcquireAudioRegistration;
@@ -719,7 +739,7 @@ begin
     if PAudioOutput(Stream^.Output) <> Output then
       Continue;
     { A paused stream would never empty, nor one whose output went. }
-    if Stream^.Paused or State^.IsGone then
+    if Stream^.Paused or (State^.IsGone and not State^.Held) then
       Exit;
     if (StreamQueuedBytes(Stream) = 0) and
        (not State^.IsPlaying or (State^.Played > Stream^.LastSoundPeriod)) then
@@ -820,6 +840,17 @@ begin
       mixer, if there is another output). }
     if StateOf(OutputOfStream(Stream))^.IsGone then
     begin
+      { Held for its node's next driver: the write waits for it. }
+      if StateOf(OutputOfStream(Stream))^.Held then
+      begin
+        if WaitForEventWithOptions(Stream^.SpaceFreed, 100, True) = WaitAlerted then
+        begin
+          if Done = 0 then
+            Result := ErrorInterrupted;
+          Break;
+        end;
+        Continue;
+      end;
       if Done = 0 then
         Result := ErrorNoDevice;
       Break;
@@ -1041,10 +1072,11 @@ begin
   end;
 end;
 
+procedure FinishGoneOutput(Output: PAudioOutput); forward;
+
 procedure UnregisterAudioOutputLocked(Output: PAudioOutput);
 var
   State: POutputState;
-  Index: Integer;
 begin
   State := StateOf(Output);
   AcquireMutex(PlacementLock);
@@ -1069,6 +1101,35 @@ begin
   Output^.Context := nil;
   FreeAudioRing(Output, State^.RingIsDma);
   ReleaseMutex(State^.StreamsLock);
+  ReleaseMutex(PlacementLock);
+  LedgerGive(DeviceLedgerAudio, PtrUInt(Output));
+  if State^.Held then
+  begin
+    { Its streams and /dev entry wait for its node's next driver: the
+      entry is the kernel's meanwhile (the check after the removal
+      finds nothing of the node's left), the next driver's again. }
+    if Output^.Device <> nil then
+      LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Output^.Device), LedgerOwnerKernel);
+    DebugBeginMessage;
+    DebugWriteTag('audio');
+    DebugWrite('audio');
+    DebugWriteDecimal(State^.Number);
+    DebugWriteLine(' held for its driver''s return');
+    DebugEndMessage;
+    Exit;
+  end;
+  FinishGoneOutput(Output);
+end;
+
+{ What follows an output's going (the registration lock held): the
+  default moves, /dev/audioN leaves, its streams' writes fail. }
+procedure FinishGoneOutput(Output: PAudioOutput);
+var
+  State: POutputState;
+  Index: Integer;
+begin
+  State := StateOf(Output);
+  AcquireMutex(PlacementLock);
   { The default moves to another output (the mixer moves the streams of
     /dev/audio to it at its next pass). }
   if Outputs[DefaultOutput] = Output then
@@ -1082,7 +1143,6 @@ begin
   if Output^.Device <> nil then
     UnlistDevice(Output^.Device);
   Output^.Device := nil;
-  LedgerGive(DeviceLedgerAudio, PtrUInt(Output));
   SignalEvent(State^.PeriodDone);
   SignalEvent(MixerWake);
   DebugBeginMessage;
@@ -1108,9 +1168,79 @@ var
   Index: Integer;
 begin
   for Index := 0 to OutputCount - 1 do
-    if StateOf(Outputs[Index])^.IsGone then
+    if StateOf(Outputs[Index])^.IsGone and not StateOf(Outputs[Index])^.Held then
       Exit(Index);
   Result := -1;
+end;
+
+{ The place of an output held for Node, -1 if none. }
+function HeldOutputPlace(Node: LongWord): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to OutputCount - 1 do
+    if StateOf(Outputs[Index])^.IsGone and StateOf(Outputs[Index])^.Held and
+       (StateOf(Outputs[Index])^.OwnerNode = Node) then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ The class hold (Io.DeviceClassHolds): for a restart, Node's outputs are
+  held (their going keeps their streams); for an unbind nothing changes
+  (they go when the driver's removal unregisters them). }
+function HoldOutputsOfNode(Node: LongWord; Mode: TClassHoldMode; Milliseconds: QWord): Boolean;
+var
+  Index: Integer;
+begin
+  Result := True;
+  if Mode <> ClassHoldWait then
+    Exit;
+  AcquireAudioRegistration;
+  for Index := 0 to OutputCount - 1 do
+    if not StateOf(Outputs[Index])^.IsGone and (StateOf(Outputs[Index])^.OwnerNode = Node) then
+      StateOf(Outputs[Index])^.Held := True;
+  ReleaseAudioRegistration;
+end;
+
+{ Node's driver started (or none will): an output still held for it
+  goes as an unplugged one; one its driver kept (it did not go) is no
+  longer held. }
+procedure SettleOutputsOfNode(Node: LongWord);
+var
+  Index: Integer;
+  State: POutputState;
+begin
+  AcquireAudioRegistration;
+  for Index := 0 to OutputCount - 1 do
+  begin
+    State := StateOf(Outputs[Index]);
+    if not State^.Held or (State^.OwnerNode <> Node) then
+      Continue;
+    State^.Held := False;
+    if State^.IsGone then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('audio');
+      DebugWrite('audio');
+      DebugWriteDecimal(State^.Number);
+      DebugWriteLine(': its node''s driver did not register it again');
+      DebugEndMessage;
+      FinishGoneOutput(Outputs[Index]);
+    end;
+  end;
+  ReleaseAudioRegistration;
+end;
+
+const
+  OutputHoldRoutines: TClassHoldRoutines = (
+    Name: 'audio outputs';
+    Hold: @HoldOutputsOfNode;
+    Settle: @SettleOutputsOfNode;
+    DescribeUsers: nil);
+
+procedure RegisterOutputHolds;
+begin
+  RegisterClassHolds(@OutputHoldRoutines);
 end;
 
 { Every route's equalizer off, the main route sounding. }
@@ -1205,18 +1335,38 @@ var
   Output: PAudioOutput;
   State: POutputState;
   Taken: Boolean;
+  WasHeld: Boolean;
   Name: array[0..15] of Char;
 begin
   Result := nil;
   Output := Outputs[Place];
   State := StateOf(Output);
   AcquireMutex(State^.StreamsLock);
+  WasHeld := State^.Held;
   Taken := TakeGoneOutput(Output, Routines, Context, Dma);
   if Taken then
+  begin
     State^.OwnerNode := CurrentLedgerOwner;
+    State^.Held := False;
+  end;
   ReleaseMutex(State^.StreamsLock);
   if not Taken then
     Exit;
+  if WasHeld and (Output^.Device <> nil) then
+  begin
+    { Its /dev entry stayed: the streams on it play on. }
+    LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Output^.Device), CurrentLedgerOwner);
+    if Assigned(Routines.SetVolume) then
+      Routines.SetVolume(Context, State^.MasterVolume);
+    DebugBeginMessage;
+    DebugWriteTag('audio');
+    DebugWrite('audio');
+    DebugWriteDecimal(State^.Number);
+    DebugWriteLine(' taken back by its node''s driver');
+    DebugEndMessage;
+    SignalEvent(MixerWake);
+    Exit(Output);
+  end;
   CopyText(@Name[0], 'audio', SizeOf(Name));
   Name[5] := Char(Ord('0') + Place);
   Name[6] := #0;
@@ -1242,7 +1392,7 @@ var
 begin
   Result := nil;
   Owner := CurrentLedgerOwner;
-  if (OutputCount = MaximumOutputs) and (GoneOutputPlace < 0) then
+  if (OutputCount = MaximumOutputs) and (GoneOutputPlace < 0) and (HeldOutputPlace(Owner) < 0) then
     Exit;
   if AudioDriver = nil then
   begin
@@ -1254,6 +1404,13 @@ begin
     AudioDriver := CreateDriver('audio', Dispatch);
     InitializeEvent(MixerWake, EventKindSynchronization, False);
     InitializeMutex(PlacementLock);
+  end;
+  if HeldOutputPlace(Owner) >= 0 then
+  begin
+    Result := ReuseGoneOutput(HeldOutputPlace(Owner), Routines, Context, Dma);
+    if Result <> nil then
+      LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
+    Exit;
   end;
   if GoneOutputPlace >= 0 then
   begin

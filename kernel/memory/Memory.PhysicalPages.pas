@@ -110,7 +110,17 @@ type
     PageUsageQuarantined,
     { Taken out of use for good: the memory reported an uncorrected
       error in it (RetirePhysicalPage; docs/architecture/hardware-errors.md). }
-    PageUsageRetired
+    PageUsageRetired,
+    { The kernel heap's large blocks (their own pages, mapped in the
+      dynamic region): kernel heap memory as PageUsageKernelHeap, which
+      is the small blocks' pages, kept apart so that the module
+      unloader's reference scan (Modules.References) knows a page holds
+      one block's data rather than blocks of a size class. }
+    PageUsageKernelHeapLarge,
+    { The modules' heap arenas (Memory.KernelHeap, "separated
+      allocations"): their slabs and large blocks, given back with the
+      arena when the module is unloaded. Kernel heap memory too. }
+    PageUsageModuleHeap
   );
 
   TPageRetirement = (
@@ -220,6 +230,15 @@ function PhysicalPageHolderCount(PhysicalAddress: TPhysicalAddress): QWord;
 function MappedFilePageCount: QWord;
 
 function PageUsageOf(PhysicalAddress: TPhysicalAddress): TPageUsage;
+
+type
+  TPhysicalFrameVisitor = procedure(PhysicalAddress: TPhysicalAddress; Context: Pointer);
+
+{ Calls Visit for every page whose use is Usage now. No lock: a page may
+  change its use while the walk goes (the module unloader's reference
+  scan reads what it finds through the physical memory window and
+  copes). Passive level. }
+procedure VisitPhysicalPagesOfUsage(Usage: TPageUsage; Visit: TPhysicalFrameVisitor; Context: Pointer);
 
 { Takes the page holding PhysicalAddress out of use for good (a memory
   error: Linux's memory_failure keeps the page off its free lists the
@@ -1121,6 +1140,19 @@ begin
     Result := PageUsageReserved
   else
     Result := FrameDatabase[Frame].Usage;
+end;
+
+procedure VisitPhysicalPagesOfUsage(Usage: TPageUsage; Visit: TPhysicalFrameVisitor; Context: Pointer);
+var
+  Frame: QWord;
+begin
+  Frame := 0;
+  while Frame < FrameCount do
+  begin
+    if FrameDatabase[Frame].Usage = Usage then
+      Visit(Frame shl PageShift, Context);
+    Inc(Frame);
+  end;
 end;
 
 procedure GetPhysicalMemoryStatistics(out Statistics: TPhysicalMemoryStatistics);

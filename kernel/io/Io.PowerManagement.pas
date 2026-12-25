@@ -87,6 +87,7 @@ function DevicesAreSuspended: Boolean;
 implementation
 
 uses
+  Runtime.Memory,
   Kernel.LedgerOwners,
   Kernel.Mutex,
   Debug.Output;
@@ -162,6 +163,18 @@ begin
   ReleaseMutex(HandlerLock);
 end;
 
+{ The entries past Count left by a compaction: cleared, so no copy of a
+  dropped handler's routines stays behind (the reference scan at a
+  module's unload, Modules.References, would take it for one in use). }
+procedure ClearHandlersFrom(Count: Integer);
+begin
+  while Count < HandlerCount do
+  begin
+    ZeroMemory(@Handlers[Count], SizeOf(Handlers[Count]));
+    Inc(Count);
+  end;
+end;
+
 function UnregisterPowerHandlersOf(Owner: LongWord): Integer;
 var
   Index: Integer;
@@ -181,6 +194,7 @@ begin
       Handlers[Kept] := Handlers[Index];
       Inc(Kept);
     end;
+  ClearHandlersFrom(Kept);
   HandlerCount := Kept;
   ReleaseMutex(HandlerLock);
 end;
@@ -204,6 +218,7 @@ begin
       Handlers[Kept] := Handlers[Index];
       Inc(Kept);
     end;
+  ClearHandlersFrom(Kept);
   HandlerCount := Kept;
   ReleaseMutex(HandlerLock);
 end;

@@ -95,6 +95,9 @@ type
     Node: Pointer;
     { The current stall was reported (cleared by progress). }
     StallReported: Boolean;
+    { Holds so far (HoldDeviceQueue): a request that failed while one
+      began is retried by its class (Io.BlockDevice.TransferBlocks). }
+    HoldCount: QWord;
     { request-lose's requests. }
     Lost: array[0..3] of PIoRequest;
     LostCount: LongInt;
@@ -125,6 +128,8 @@ function DrainDeviceQueue(var Queue: TDeviceQueue; Milliseconds: QWord): Boolean
 procedure ReleaseDeviceQueue(var Queue: TDeviceQueue);
 
 function DeviceQueueState(var Queue: TDeviceQueue): TDeviceQueueState;
+{ How many times the queue was held so far. }
+function DeviceQueueHoldCount(var Queue: TDeviceQueue): QWord;
 function DeviceQueueInDriver(var Queue: TDeviceQueue): LongInt;
 { How long the driver has had requests without completing one (0:
   none in it). }
@@ -441,7 +446,17 @@ var
 begin
   PreviousLevel := AcquireSpinLock(Queue.Lock);
   Queue.Counts.State := DeviceQueueHolding;
+  Inc(Queue.HoldCount);
   ResetEvent(Queue.NotHolding);
+  ReleaseSpinLock(Queue.Lock, PreviousLevel);
+end;
+
+function DeviceQueueHoldCount(var Queue: TDeviceQueue): QWord;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Queue.Lock);
+  Result := Queue.HoldCount;
   ReleaseSpinLock(Queue.Lock, PreviousLevel);
 end;
 

@@ -108,9 +108,12 @@ again (or not), and describe their users for the impact.
   reattached when a driver of the same node registers an adapter
   again; the interface (`eth0`), its addresses and sockets stay.
   The interface and adapter records are the kernel's, not the node's.
-- **Audio** (`Io.AudioOutput`, `Io.AudioInput`): an output is
-  unregistered (its streams move to the default output) and the next
-  output takes its place and number; an input is detached
+- **Audio** (`Io.AudioOutput`, `Io.AudioInput`): an output is held
+  across a restart or a swap (phase 7): marked held by the class hold,
+  a held output that goes keeps its streams, its `/dev` entry and the
+  default, writes and drains wait, and the node's next registration
+  takes it back; settled without one it goes as an unplugged output
+  (its streams move to the default output). An input is detached
   (`DetachAudioInput`: capture stops, its ring is freed, readers wait)
   and taken again by the next driver of the same node.
 - **Input devices** (`Io.InputClassHolds`): a driver registers each
@@ -301,7 +304,7 @@ them.
 | rtl8139 | receive and transmit off, line interrupt disconnected | ring, buffers | |
 | NVMe | queue held and drained, controller shut down and disabled, recovery thread ended | queue pairs, pages, namespaces' device objects, registers mapping | sequential device queue |
 | AHCI | ports quiet (no command, nothing waiting), recovery threads ended, ports stopped, MSI disconnected | port memory, device objects, registers mapping | the system volume's controller only with `--force` |
-| HD Audio | output unregistered, input detached, streams halted, controller in reset | stream lists, registers mapping | |
+| HD Audio | output unregistered (held: its streams wait), input detached, streams halted, controller in reset | stream lists, registers mapping | the output held across the restart (phase 7) |
 | AC'97 | output unregistered, box reset, line interrupt disconnected | descriptor list | |
 | i8042 (keyboard port, PNP0303) | port off and its interrupt bit cleared under polling, IRQ 1 disconnected (`DisconnectIsaLineInterrupt`), routine detached, held keys let go | nothing (the device and its translation state are the kernel's) | started again: the first port set up by polling, the second left as it is; `/dev/keyboard` kept |
 | i8042 (mouse port, PNP0F13 and the other aux ids) | second port off (interrupt bit, clock), IRQ 12 disconnected, buttons let go | nothing | the keyboard port goes on |
@@ -328,7 +331,7 @@ them.
 | hub | under the port lock every port's device taken away (behind it first); a device whose drivers the plan stopped keeps its nodes | the hub's record | the devices behind it are its interface's consumers (a link), so their drivers stop first and their nodes are kept; the restart settles after the hub's first port pass (`AwaitChildren`), so their disks come back as themselves |
 | usb-storage | the disk marked gone (transfers fail with no device), its interface's endpoints closed | the device object dereferenced, the record | the disk parked under its interface node: same name, volumes, open files, given back only to the same medium (vendor, product, capacity) |
 | hid | held keys released (a release event each), the keyboard, pointer and control keys left in their pools, the interrupt IN pipe closed | the record | the keyboard is an input device of the node; the next start on the node takes the same `usbkeyboardN` (its readers, the console's attachment) |
-| audio (USB) | output unregistered (streams move to the default), the isochronous endpoint closed | the record | as HD Audio: the next output takes its place |
+| audio (USB) | output unregistered (held: its streams wait), the isochronous endpoint closed | the record | as HD Audio: the next registration of the node takes the held output back (its number, streams, `/dev` entry) |
 | video (UVC) | the camera leaves `/dev` (streaming stops, a program streaming gets its error), as on an unplug | nothing (the record is the kernel's: a device file may point into it) | made again on start |
 | bluetooth (btusb) | the transport sends nothing more, the controller's thread ends (connections dropped) and is waited for (its `Ended` event, at most 8 s: every wait of the thread ends on `Gone`; only an ACPI reset method running stays) | the record (kept as the kernel's if the thread did not end) | the controller record is taken again by the next start |
 | gamepad, gamepad-vendor | the gamepad host stopped and unregistered | the record | in user mode: its relay's stop |

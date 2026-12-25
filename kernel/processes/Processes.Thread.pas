@@ -321,6 +321,11 @@ begin
     Thread^.SystemStartRoutine(Thread^.SystemStartContext)
   else
     CallRecoverable(TRecoverableRoutine(Thread^.SystemStartRoutine), Thread^.SystemStartContext, 0, 'thread');
+  { The object may outlive the routine (a handle to it still open): it
+    names no routine of a module that may be unloaded meanwhile
+    (Modules.References would keep the module for it). }
+  Thread^.SystemStartRoutine := nil;
+  Thread^.SystemStartContext := nil;
   SignalEvent(Thread^.ExitEvent);
 end;
 

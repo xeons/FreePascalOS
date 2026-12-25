@@ -319,6 +319,16 @@ end;
 
 { --- A driver's stop --------------------------------------------------- }
 
+procedure ForgetAdapterDriver(Adapter: PNetworkAdapter);
+var
+  Kind: LongWord;
+begin
+  Kind := Adapter^.Routines.Kind;
+  ZeroMemory(@Adapter^.Routines, SizeOf(Adapter^.Routines));
+  Adapter^.Routines.Kind := Kind;
+  Adapter^.Context := nil;
+end;
+
 function HoldAdapters(Node: LongWord; Mode: TClassHoldMode; Milliseconds: QWord): Boolean;
 var
   Index: Integer;
@@ -346,6 +356,12 @@ begin
       end;
       SleepMilliseconds(1);
     end;
+    { No call is in the driver and none starts (it is detached): its
+      routines and context go, its kind stays (the driver's next start
+      finds the adapter by it), so that nothing names a module unloaded
+      or swapped meanwhile. }
+    if Adapter^.CallsInDriver = 0 then
+      ForgetAdapterDriver(Adapter);
     LedgerHandOver(DeviceLedgerNetworkAdapter, PtrUInt(Adapter), LedgerOwnerKernel);
     NetworkLinkChanged(Adapter);
     DebugBeginMessage;

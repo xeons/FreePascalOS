@@ -96,7 +96,8 @@ begin
   Usage.ProgramImageMemory := Counts[PageUsageProgramImage] * PageSize;
   Usage.SectionMemory := Counts[PageUsageSection] * PageSize;
   Usage.BlockCacheMemory := Counts[PageUsageBlockCache] * PageSize;
-  Usage.KernelHeapMemory := Counts[PageUsageKernelHeap] * PageSize;
+  Usage.KernelHeapMemory := (Counts[PageUsageKernelHeap] + Counts[PageUsageKernelHeapLarge] +
+    Counts[PageUsageModuleHeap]) * PageSize;
   Usage.KernelStackMemory := Counts[PageUsageKernelStack] * PageSize;
   Usage.PageTableMemory := Counts[PageUsagePageTable] * PageSize;
   Usage.KernelImageMemory := (Counts[PageUsageKernelImage] + Counts[PageUsageBootData] +

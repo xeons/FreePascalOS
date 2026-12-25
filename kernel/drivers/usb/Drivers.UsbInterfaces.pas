@@ -172,11 +172,14 @@ type
 var
   StopEntries: array[0..MaximumStoppingDrivers - 1] of TStopEntry;
   StopEntryCount: Integer;
+  GoingRoutineAdded: Boolean;
 
 function StopEntryOf(Driver: PDriverDescription): Integer;
 var
   Index: Integer;
 begin
+  if Driver = nil then
+    Exit(-1);
   for Index := 0 to StopEntryCount - 1 do
     if StopEntries[Index].Driver = Driver then
       Exit(Index);
@@ -267,12 +270,44 @@ begin
   Node^.DriverContext := nil;
 end;
 
+{ Driver's module goes (Io.DeviceManager's driver going routine): its
+  entry is let go (left vacant, so a lookup running meanwhile never sees
+  another driver's entry move under it). }
+function VacantStopEntry: Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to StopEntryCount - 1 do
+    if StopEntries[Index].Driver = nil then
+      Exit(Index);
+  Result := -1;
+end;
+
+procedure ForgetUsbInterfaceDriver(Driver: PDriverDescription);
+var
+  Entry: Integer;
+begin
+  Entry := StopEntryOf(Driver);
+  if Entry < 0 then
+    Exit;
+  StopEntries[Entry].Stop := nil;
+  StopEntries[Entry].Remove := nil;
+  StopEntries[Entry].Driver := nil;
+end;
+
 procedure SetUsbInterfaceDriverStop(var Driver: TDriverDescription; Stop: TUsbInterfaceStop;
   Remove: TUsbInterfaceRemove);
 var
   Entry: Integer;
 begin
+  if not GoingRoutineAdded then
+  begin
+    AddDriverGoingRoutine(@ForgetUsbInterfaceDriver);
+    GoingRoutineAdded := True;
+  end;
   Entry := StopEntryOf(@Driver);
+  if Entry < 0 then
+    Entry := VacantStopEntry;
   if Entry < 0 then
   begin
     if StopEntryCount = MaximumStoppingDrivers then
@@ -497,4 +532,7 @@ begin
     WriteInterfaceLine(Device, Index);
 end;
 
+finalization
+  if GoingRoutineAdded then
+    RemoveDriverGoingRoutine(@ForgetUsbInterfaceDriver);
 end.

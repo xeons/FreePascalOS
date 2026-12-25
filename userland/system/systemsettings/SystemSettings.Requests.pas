@@ -260,6 +260,7 @@ begin
     SystemRequestSetTimeSync: Result := SetTimeSyncRequest(Request);
     SystemRequestSetHardwareClockLocalTime: Result := SetHardwareClockLocalTimeRequest(Request);
     SystemRequestDeviceAction: Result := DeviceActionRequest(Request);
+    SystemRequestModuleAction: Result := ModuleActionRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

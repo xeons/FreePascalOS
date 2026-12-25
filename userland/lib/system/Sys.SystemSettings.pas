@@ -212,6 +212,13 @@ const
     hardware and route (Sound/Equalizer/IDENTITY/ROUTE). Anyone, as the
     volume. }
   SystemRequestSetEqualizer = 35;
+  { ProcessId: a device manager node's id; PlatformValue: the
+    ModuleAction* (unload, reload, rollback) for the module whose driver
+    drives it (shared/Abi.Devices.inc). Refused (ErrorBusy) as
+    the device manager refuses it, with its reason in the log; one that
+    did not go through is ErrorIo. Device Manager's module actions.
+    Administrators only. }
+  SystemRequestModuleAction = 36;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;
