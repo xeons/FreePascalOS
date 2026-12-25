@@ -59,7 +59,12 @@ uses
   Firmware.AmlInterpreter;
 
 const
-  MaximumFieldBytes = 4096;
+  { The longest field read or written as one buffer. ACPICA sets no
+    limit (acpi_ex_read_data_from_field allocates the field's length);
+    firmware has fields over 4 KiB: Acer's WMI mailbox (\_SB.PCI0.WMID's
+    WMIB, 33056 bits, which every WMID call writes and reads). The 64 KiB
+    here keep a malformed table's field from taking the heap. }
+  MaximumFieldBytes = 64 * 1024;
   { Fields reached through fields (index and bank fields over index and
     bank fields): each level reaches the one below at least twice, so a
     chain of them is exponential. Firmware uses one or two levels. }

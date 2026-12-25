@@ -308,6 +308,11 @@ begin
     DebugWrite('; MMC: ');
     DebugWrite(Failure.Mmc);
   end;
+  { What the host offered: its capabilities and voltage windows. }
+  DebugWrite('; capabilities 0x');
+  DebugWriteHex(Slot^.Host.Capabilities, 8);
+  DebugWrite(', ocr_avail 0x');
+  DebugWriteHex(Slot^.Mmc.OcrAvailable, 8);
   if SlotIsRemovable(Slot) then
     DebugWriteLine('); tried again when a card is put in')
   else

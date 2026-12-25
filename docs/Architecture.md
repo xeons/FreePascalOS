@@ -1450,6 +1450,14 @@ Heap checking, library fuzzing, logging, back traces and crash reports, hangs, n
   - Testing it ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
   - User crash reports ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
   - User back traces ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
+- [Crash records](architecture/diagnostics.md#crash-records)
+  - What makes a record ([in Crash records](architecture/diagnostics.md#crash-records))
+  - The record ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Writing ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Reading ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Userland ([in Crash records](architecture/diagnostics.md#crash-records))
+  - The history ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Testing it ([in Crash records](architecture/diagnostics.md#crash-records))
 - [Diagnosing hangs](architecture/diagnostics.md#diagnosing-hangs)
 - [Diagnostics over the network](architecture/diagnostics.md#diagnostics-over-the-network)
   - The log in memory ([in Diagnostics over the network](architecture/diagnostics.md#diagnostics-over-the-network))
@@ -1503,6 +1511,7 @@ USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID,
 - [Bluetooth](architecture/bluetooth.md#bluetooth-1)
 - [Bluetooth transport over USB](architecture/bluetooth.md#bluetooth-transport-over-usb)
 - [Intel firmware setup](architecture/bluetooth.md#intel-firmware-setup)
+- [Qualcomm ROME setup](architecture/bluetooth.md#qualcomm-rome-setup)
 - [HCI core](architecture/bluetooth.md#hci-core)
 - [Voice links and the hands-free audio gateway](architecture/bluetooth.md#voice-links-and-the-hands-free-audio-gateway)
 - [Linux parity audit (Intel over USB, HCI init)](architecture/bluetooth.md#linux-parity-audit-intel-over-usb-hci-init)
@@ -1575,6 +1584,7 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 
 - [The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1)
   - The Start menu ([in The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1))
+- [The crash dialog](architecture/desktop-shell.md#the-crash-dialog)
 
 ### [Device classes (kernel)](architecture/device-classes.md)
 

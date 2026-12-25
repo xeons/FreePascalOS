@@ -1122,6 +1122,14 @@ retroarch-test: esp $(SYSTEM_DISK)
 # makes (scripts/make-media-clips.py into build/media-clips): pictures,
 # sound, seeking, pausing, frame steps, full screen, the playlist,
 # subtitles, a clean end; also run by make test.
+# The crash dialog: programs going wrong on purpose (crashtest) on the
+# desktop, the dialog's name, reason, back trace, Save report and
+# Restart, a service's crash without a dialog, out of memory, the
+# reports in /var/crash (scripts/test-crash-dialog.py).
+.PHONY: crash-dialog-test
+crash-dialog-test: esp $(SYSTEM_DISK)
+	scripts/test-crash-dialog.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 .PHONY: media-player-test
 media-player-test: esp $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -2332,7 +2340,7 @@ RTSX_USB_TEST := build/tools/RtsxUsbTest
 
 $(RTSX_USB_TEST): tools/RtsxUsbTest/RtsxUsbTest.pas kernel/drivers/storage/Drivers.RtsxUsb.Commands.pas \
 		kernel/drivers/storage/Drivers.RtsxUsb.Registers.pas kernel/drivers/mmc/Drivers.Mmc.SdSwitch.pas \
-		kernel/drivers/mmc/Drivers.Memstick.Protocol.pas
+		kernel/drivers/mmc/Drivers.Memstick.Protocol.pas kernel/drivers/storage/Drivers.Sdhci.Registers.pas
 	@mkdir -p build/tools/rtsx-usb-test-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/storage -Fukernel/drivers/mmc -FEbuild/tools \
 		-FUbuild/tools/rtsx-usb-test-units $<

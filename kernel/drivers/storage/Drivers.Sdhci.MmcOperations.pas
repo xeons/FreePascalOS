@@ -125,9 +125,9 @@ begin
   end;
   if Previous.PowerMode = MmcPowerModeOff then
   begin
-    { Bus power, 3.3 V signalling, one bit, legacy timing, the
-      identification clock. }
-    Result := PowerUpCard(Host);
+    { Bus power at ios.vdd, 3.3 V signalling, one bit, legacy timing,
+      the identification clock. }
+    Result := PowerUpCard(Host, Wanted.Vdd);
     Host^.Timing := Ord(MmcTimingLegacy);
     { mmc_set_initial_signal_voltage: Intel's _DSM hears of 3.3 V. }
     NotifyIntelSignalVoltage(Host, False);
@@ -140,6 +140,9 @@ begin
     ActualHertz := Host^.ClockHertz;
     Exit;
   end;
+  { sdhci_set_power: a new supply voltage while powered. }
+  if (Wanted.Vdd <> Previous.Vdd) and (BusPowerOfVdd(Wanted.Vdd) <> 0) then
+    SetBusPower(Host, Wanted.Vdd);
   if Wanted.BusWidth <> Previous.BusWidth then
     SetBusWidth(Host, BusLines(Wanted.BusWidth));
   { The clock before the timing (sdhci_set_ios's order). }
@@ -190,11 +193,8 @@ begin
     Mmc^.MinimumHertz := Sdhci^.BaseClockHertz div 2046
   else
     Mmc^.MinimumHertz := Sdhci^.BaseClockHertz div 256;
-  { MMC_VDD_32_33 | MMC_VDD_33_34, or MMC_VDD_29_30 | MMC_VDD_30_31. }
-  if CardVoltageBits(Sdhci) = PowerVoltage33 then
-    Mmc^.OcrAvailable := LongWord($00300000)
-  else
-    Mmc^.OcrAvailable := LongWord($00060000);
+  { ocr_avail: every voltage the capabilities name. }
+  Mmc^.OcrAvailable := SlotVoltageWindows(Sdhci);
   Mmc^.MaximumRequestBytes := SdhciBounceBytes;
   SetUpSdhciUhs(Sdhci, Mmc);
 end;

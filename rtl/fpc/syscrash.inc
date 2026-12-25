@@ -43,6 +43,21 @@
   The modules come from the kernel (CallGetProcessModules), so this
   holds wherever they were loaded. scripts/symbolize.py turns such a
   report into routine names.
+
+  The same program also leaves a crash report, for the desktop's crash
+  dialog and the log service (docs/architecture/diagnostics.md, "Crash
+  records"): an unhandled exception (SysUtils notes its class, message
+  and frames, NoteCrashException) or a runtime error ends with a write
+  to /dev/crashes,
+
+    Kind: exception
+    ExitStatus: 217
+    Message: EAccessViolation: Access violation
+    Address: 0x0000000000412345
+    Address: 0x0000000000412400
+
+  and the kernel adds who the program is, its modules, the addresses'
+  routines and the processor exception it last had.
 }
 
 const
@@ -51,6 +66,29 @@ const
 var
   CrashModules: array[0..CrashModuleCapacity - 1] of TAbiModuleInformation;
   BackTraceWasWritten: Boolean = False;
+
+const
+  CrashAddressCapacity = 32;
+  CrashReportCapacity = 4096;
+
+var
+  CrashAddresses: array[0..CrashAddressCapacity - 1] of QWord;
+  CrashAddressCount: LongInt = 0;
+  CrashExceptionText: ShortString = '';
+  CrashExceptionNoted: Boolean = False;
+  CrashReportWritten: Boolean = False;
+  CrashReport: array[0..CrashReportCapacity - 1] of Char;
+  CrashReportLength: LongInt;
+
+procedure NoteCrashAddress(Address: QWord);
+begin
+  if CrashAddressCount < CrashAddressCapacity then
+  begin
+    CrashAddresses[CrashAddressCount] := Address;
+    Inc(CrashAddressCount);
+  end;
+end;
+
 
 function FetchCrashModules: LongInt;
 var
@@ -99,6 +137,10 @@ var
 begin
   BackTraceWasWritten := True;
   Address := QWord(PtrUInt(Addr));
+  { A runtime error's back trace: kept for the crash report (an
+    exception's frames were noted already). }
+  if not CrashExceptionNoted then
+    NoteCrashAddress(Address);
   Text := '  $' + HexStr(Address, 16);
   Count := FetchCrashModules;
   Index := 0;
@@ -145,4 +187,85 @@ begin
       HexStr(CrashModules[Index].Limit, 16) + ' ' + ModuleNameText(CrashModules[Index]) + LineEnding);
     Inc(Index);
   end;
+end;
+
+procedure NoteCrashException(const Text: ShortString; Address: CodePointer; FrameCount: LongInt;
+  Frames: PCodePointer);
+var
+  Index: LongInt;
+begin
+  if CrashExceptionNoted then
+    Exit;
+  CrashExceptionNoted := True;
+  CrashExceptionText := Text;
+  CrashAddressCount := 0;
+  NoteCrashAddress(QWord(PtrUInt(Address)));
+  Index := 0;
+  while (Index < FrameCount) and (Frames <> nil) do
+  begin
+    NoteCrashAddress(QWord(PtrUInt(Frames[Index])));
+    Inc(Index);
+  end;
+end;
+
+procedure AddToCrashReport(const Text: ShortString);
+var
+  Index: LongInt;
+begin
+  Index := 1;
+  while (Index <= Length(Text)) and (CrashReportLength < CrashReportCapacity) do
+  begin
+    CrashReport[CrashReportLength] := Text[Index];
+    Inc(CrashReportLength);
+    Inc(Index);
+  end;
+end;
+
+function DecimalText(Value: LongInt): ShortString;
+var
+  Text: ShortString;
+begin
+  Str(Value, Text);
+  DecimalText := Text;
+end;
+
+{ The report of a program ending with an unhandled exception or a
+  runtime error (above); System_exit calls it first. }
+procedure WriteCrashReport;
+var
+  Handle: Int64;
+  Index: LongInt;
+begin
+  if CrashReportWritten or (ExitCode = 0) then
+    Exit;
+  if not CrashExceptionNoted and ((ErrorAddr = nil) or (ExitCode < 200) or (ExitCode > 255)) then
+    Exit;
+  CrashReportWritten := True;
+  CrashReportLength := 0;
+  if CrashExceptionNoted then
+  begin
+    AddToCrashReport('Kind: exception' + LineEnding);
+    AddToCrashReport('Message: ' + CrashExceptionText + LineEnding);
+  end
+  else
+  begin
+    AddToCrashReport('Kind: runtime-error' + LineEnding);
+    AddToCrashReport('Message: Runtime error ' + DecimalText(ExitCode) + LineEnding);
+    AddToCrashReport('RuntimeError: ' + DecimalText(ExitCode) + LineEnding);
+    { The runtime's own back trace named the error's address first. }
+    if CrashAddressCount = 0 then
+      NoteCrashAddress(QWord(PtrUInt(ErrorAddr)));
+  end;
+  AddToCrashReport('ExitStatus: ' + DecimalText(ExitCode) + LineEnding);
+  Index := 0;
+  while Index < CrashAddressCount do
+  begin
+    AddToCrashReport('Address: 0x' + HexStr(CrashAddresses[Index], 16) + LineEnding);
+    Inc(Index);
+  end;
+  Handle := SystemCall(CallOpen, QWord(PChar('/dev/crashes')), OpenWrite, 0, 0, 0, 0);
+  if Handle < 0 then
+    Exit;
+  SystemCall(CallWrite, QWord(Handle), QWord(@CrashReport[0]), QWord(CrashReportLength), 0, 0, 0);
+  SystemCall(CallClose, QWord(Handle), 0, 0, 0, 0, 0);
 end;

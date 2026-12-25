@@ -96,6 +96,8 @@ begin
     Result := 'device-processor'
   else if PageName = 'devices' then
     Result := 'app-device-manager'
+  else if PageName = 'problems' then
+    Result := 'dialog-warning'
   else
     Result := 'app-control-panel';
 end;

@@ -30,7 +30,8 @@ Panel's Bluetooth page, the taskbar's Bluetooth icon).
   Bluetooth.HidInput     reports into the HID stack (keyboards, pointers, keys, gamepads)
   Bluetooth.Controller   command queue and credits, ACL queue, receive ring
 =========== transport routines (Bluetooth.Controller.TBluetoothTransport) ===========
-  Drivers.BluetoothUsb (class E0/01/01, Intel ids)      IntelBluetooth.Setup (firmware download)
+  Drivers.BluetoothUsb (class E0/01/01, Intel ids)      IntelBluetooth.Setup (firmware download),
+                                                         QualcommBluetooth.Setup (ROME rampatch, NVM)
 ```
 
 The pure parts are separate units with no kernel dependencies, tested on
@@ -195,6 +196,35 @@ The firmware files: `scripts/bluetooth-firmware.list` (the AX210's
 of the same generations), fetched by `make bluetooth-firmware` into
 `~/Downloads/sources/linux-firmware` and copied to the system disk's
 `/lib/firmware/intel` with `LICENCE.ibt-firmware`; never committed.
+
+## Qualcomm ROME setup
+
+btusb's `BTUSB_QCA_ROME` ids (twenty of them: QCA6174 and QCA9377 combo
+cards' Bluetooth, e.g. 04CA:3015 on the Acer Spin SP111-31) get
+`QualcommBluetooth.Setup` (btusb_main.c's `btusb_setup_qca`) before the
+standard initialization: the target version by vendor request 09h
+(`struct qca_version`, 20 bytes), its ROM in `qca_devices_table`
+(`QualcommBluetooth.Rules`; an unknown ROM with a high half needs
+nothing, any other is refused), the status by vendor request 05h, then
+without `QCA_PATCH_UPDATED` (80h) `qca/rampatch_usb_<rom>.bin` -
+refused unless its `qca_rampatch_version` names the same ROM and a
+patch no older than the controller's - and without `QCA_SYSCFG_UPDATED`
+(40h) `qca/nvm_usb_<rom>[_gf][_<board>].bin` (the board id when the
+flag says multi-NVM; QCA2066's subdirectory). A file goes down as
+`btusb_setup_qca_download_fw` sends it: its header (28 bytes for ROM
+0302h's rampatch, 4 for an NVM) by vendor request 01h on endpoint 0,
+20 ms, then 4 KiB packets on bulk OUT 02h with 3 s each. Quirks:
+wideband speech, simultaneous discovery, and the enhanced synchronous
+connection setup broken (`HCI_QUIRK_BROKEN_ENHANCED_SETUP_SYNC_CONN`:
+SCO falls back to Setup Synchronous Connection, `EnhancedSetupUsable`).
+Closing sends HCI Reset (`btusb_shutdown_qca`). Differences: btusb runs
+it at every open (`setup_on_usb`), here at each start, resume and USB
+reset (a radio off and on keeps the patch: the status bits say so); the
+rampatch's size is checked before its version is read; no `set_bdaddr`,
+no bt_en GPIO reset (USB cards have none). Before December 2026 the
+controller ran from its ROM, unpatched. The files
+(`rampatch_usb_00000302.bin`, `nvm_usb_00000302.bin`,
+`LICENSE.QualcommAtheros-ath10k`) are in `scripts/bluetooth-firmware.list`.
 
 ## HCI core
 

@@ -47,7 +47,8 @@ through the devices command, checking that
   binds;
 - a second COM port (serial8250) writes before and after its restart;
 - an SD card (sdhci-pci) reads after a restart, rebind and bind, and
-  fails while unbound;
+  fails while unbound; an eMMC (QEMU's emmc) on a second sdhci-pci is an
+  MMC disk and reads after its controller's restart;
 - the later parts (scripts/driver_rebind_groups.py): the wireless
   layer's unregister path on the simulated radio's node (FPOS0003 in
   tools/DriverRebindTest/rebind-devices.asl), joined to wifisim's
@@ -103,7 +104,7 @@ with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as opti
                    test_drivers).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
-for name in ('blk', 'nvme', 'sata', 'stick', 'hubstick', 'sd'):
+for name in ('blk', 'nvme', 'sata', 'stick', 'hubstick', 'sd', 'emmc'):
     with open(os.path.join(work, name + '.img'), 'wb') as image:
         # A recognizable first block for the reads.
         image.write(b'REBIND-' + name.encode() + b'\n' + bytes(512 - 8 - len(name)))
@@ -163,8 +164,12 @@ if 'pci' in parts:
 if 'display' in parts:
     machine += groups.DISPLAY_DEVICES
 if 'sdhci' in parts:
-    machine += ['-device', 'sdhci-pci', '-drive', 'if=none,id=sd,format=raw,file=' + os.path.join(work, 'sd.img'),
-                '-device', 'sd-card,drive=sd']
+    # Two controllers at known places: an SD card on the first, an eMMC
+    # on the second (each card goes on the first free bus).
+    machine += ['-device', 'sdhci-pci,addr=0x1c', '-drive',
+                'if=none,id=sd,format=raw,file=' + os.path.join(work, 'sd.img'), '-device', 'sd-card,drive=sd',
+                '-device', 'sdhci-pci,addr=0x1d', '-drive',
+                'if=none,id=emmc,format=raw,file=' + os.path.join(work, 'emmc.img'), '-device', 'emmc,drive=emmc']
 monitor_path = os.path.join(work, 'monitor.socket')
 machine += ['-monitor', 'unix:%s,server,nowait' % monitor_path]
 # The console's COM port is the first; the second (serial8250's) is
@@ -376,7 +381,7 @@ if shell and 'net' in parts:
 
 def find_disk(label):
     """The /dev disk whose first block starts with REBIND-label."""
-    for number in range(8):
+    for number in range(12):
         text, ok = run('head -c 16 /dev/disk%d' % number, 20)
         if ok and ('REBIND-' + label) in text:
             return 'disk%d' % number
@@ -683,7 +688,7 @@ if shell and 'sdhci' in parts:
     disk = find_disk('sd')
     check('sdhci: its card is a disk', disk is not None)
     if disk is not None:
-        device = '1b36:0007'
+        device = 'pci/0000:00:1c.0'
         type_line('dd if=/dev/%s of=/dev/null bs=4096 count=4096 > /tmp/dd-sd.log 2>&1 &' % disk)
         collect(0.5)
         for command in ('restart', 'rebind'):
@@ -701,6 +706,17 @@ if shell and 'sdhci' in parts:
         action('bind', device, 'sdhci')
         check('sdhci: started after the bind', started(device))
         check('sdhci: its card reads after the bind', reads(disk))
+    emmc = find_disk('emmc')
+    check('sdhci: the eMMC is a disk', emmc is not None)
+    check('sdhci: the eMMC came up as an MMC card',
+          re.search(r'\[sdhci\] disk[0-9]+: MMC card ', received.decode('utf-8', 'replace')) is not None)
+    if emmc is not None:
+        device = 'pci/0000:00:1d.0'
+        start = len(received)
+        action('restart', device, 'sdhci eMMC')
+        removal_check('sdhci eMMC restart', start)
+        check('sdhci: the eMMC controller started again', started(device))
+        check('sdhci: the eMMC reads after the restart', reads(emmc))
 
 screen_path = os.path.join(work, 'screen.ppm')
 

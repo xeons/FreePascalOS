@@ -47,9 +47,18 @@ uses
   Objects.Manager,
   Processes.Process,
   Processes.PosixState,
-  Processes.DebugState;
+  Processes.DebugState,
+  Kernel.Arch.TrapFrame;
 
 type
+  TDispatchedFault = record
+    Frame: TTrapFrame;
+    { Abi Exception*, and the address a page fault was at (0 for others). }
+    Code: LongWord;
+    FaultAddress: QWord;
+    At: QWord;
+  end;
+
   PThread = ^TThread;
   TThread = record
     ControlBlock: TThreadControlBlock;
@@ -105,6 +114,11 @@ type
     { The frame of the system call the thread is in (its user registers),
       nil outside system calls. }
     SystemCallFrame: Pointer;
+    { The last processor exception handed to the program's dispatcher
+      (Processes.UserExceptions): its registers, code and address, and
+      when (uptime milliseconds; 0: none). A crash report the runtime
+      writes after it (Processes.CrashRecords) names them. }
+    LastFault: TDispatchedFault;
     { Its signal mask and the signals sent to it (Processes.Signals). }
     Posix: TThreadPosixState;
     { Where a debugger finds its registers (Processes.DebugEvents). }

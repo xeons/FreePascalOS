@@ -141,3 +141,4 @@ gpe 2 level FALSE
 operators: ab0x01,0x02
 log: AML debug: hi
 operators: TST2 1
+operators: TST3 4132

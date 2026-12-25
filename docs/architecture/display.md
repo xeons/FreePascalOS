@@ -834,7 +834,9 @@ the other side, or dragging it away by its title bar gives that back
 (a maximized window dragged by its title bar too), the pointer at the
 same place along the title bar. The shell snaps windows from the
 keyboard (`ManageSnapLeft`, `ManageSnapRight`,
-`ManageMaximizeVertically`; `ShellWindowSnapped` in their state) and
+`ManageMaximizeVertically`; `ShellWindowSnapped` in their state; a
+full-screen window has `ShellWindowFullScreen`, so the shell puts no
+dialog of its own in front of a game) and
 places them (`ManagePlace`: cascading, tiling). Shaking a window by its
 title bar (`Server.ShakeDetector`: three turns of strokes of at least
 24 units within 800 ms) minimizes every other window of the programs on

@@ -89,8 +89,8 @@ const
   { References followed by a store (a name holding a reference to a
     name holding a reference...). }
   MaximumReferenceHops = 8;
-  { The longest field (Firmware.AmlFields reads at most 4 KiB). }
-  MaximumFieldBits = 4096 * 8;
+  { The longest field (Firmware.AmlFields' MaximumFieldBytes, 64 KiB). }
+  MaximumFieldBits = 64 * 1024 * 8;
   MaximumLocals = 8;
   MaximumArguments = 7;
 

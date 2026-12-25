@@ -633,9 +633,9 @@ $(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
 # kernel's builds of dual-mode drivers share (kernel/drivers/gamepads,
 # Drivers.QmkVia), and its manifest, driver.toml, copied beside it as
 # <name>.toml (installed as /lib/drivers/<name>/driver.toml).
-# kernel/io: the device manager's Drivers.UsbFunctionInterfaces, which
-# the USB video driver's and the test driver's streams parse with (in
-# the core since the relay's USB side moved to the usb group).
+# kernel/io for Drivers.UsbFunctionInterfaces (a pure parser, in the
+# kernel's core since the relay's streams parse with it), which usb-video's
+# Drivers.UvcMetadata and the isochronous test driver use.
 DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/io
 # The print service's protocol, which the USB printer driver speaks.
 DRIVER_EXTRA_UNITS_usb-printer := -Fuuserland/system/printservice
@@ -1051,7 +1051,7 @@ $(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURC
 # Programs that need more libraries than the usual three.
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
-GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest) \
+GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest crashtest) \
 	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlgallery terminal calculator imageviewer)
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage -lcompression \
 	-ldrawing
@@ -1078,13 +1078,13 @@ $(GRAPHICAL_SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS
 $(GRAPHICAL_SOUND_PROGRAMS): $(CONTROLS_LIBRARY) $(AUDIO_LIBRARY)
 # The desktop asks Bluetooth's pairing questions with libsystempanels'
 # dialogs (SystemPanels.BluetoothPairing).
-$(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_LIBRARIES := -lsystempanels -lcontrols -lwindowing -lconfiguration -lfont \
-	-limage -lcompression -ldrawing -laudio
+$(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_LIBRARIES := -lsystempanels -llogging -ljson -lcontrols -lwindowing \
+	-lconfiguration -lfont -limage -lcompression -ldrawing -laudio
 $(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) \
-	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS)
-$(USER_PROGRAM_OUTPUT)/desktop: $(SYSTEM_PANELS_LIBRARY)
+	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS) -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
+$(USER_PROGRAM_OUTPUT)/desktop: $(SYSTEM_PANELS_LIBRARY) $(LOGGING_LIBRARY)
 # The Control Panel and the task manager share libsystempanels (the
 # Control Panel sets the sound outputs too).
 SYSTEM_PANEL_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,controlpanel taskmanager)
