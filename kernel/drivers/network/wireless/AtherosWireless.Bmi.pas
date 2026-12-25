@@ -127,7 +127,7 @@ end;
 function BmiGetTargetInformation(Device: PAtherosDevice; out Version, TargetType: LongWord): Integer;
 var
   Command: TCommand;
-  Response: array[0..7] of Byte;
+  Response: array[0..BmiTargetInfoResponseBytes - 1] of Byte;
   Length: LongWord;
 begin
   Version := 0;
@@ -135,14 +135,17 @@ begin
   if Device^.BmiDoneSent then
     Exit(ErrorBusy);
   PutLe32(@Command[0], BmiGetTargetInfo);
+  { The answer is bmi_resp.get_target_info: its length word (12), then
+    the version and the type. }
   Length := SizeOf(Response);
   Result := ExchangeBmi(Device, @Command[0], 4, @Response[0], Length);
   if Result <> 0 then
     Exit;
-  if Length < SizeOf(Response) then
+  if not DecodeBmiTargetInformation(@Response[0], Length, Version, TargetType) then
+  begin
+    ReportNumber(Device, 'invalid get_target_info response length ', Length);
     Exit(ErrorIo);
-  Version := GetLe32(@Response[0]);
-  TargetType := GetLe32(@Response[4]);
+  end;
 end;
 
 function BmiReadMemory(Device: PAtherosDevice; Address: LongWord; Buffer: PByte; Length: LongWord): Integer;

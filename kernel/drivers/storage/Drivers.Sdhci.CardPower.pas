@@ -36,10 +36,10 @@ uses
   FreeHostBuffers then (its interrupt disconnected) gives its DMA
   buffers back. }
 procedure ShutDownHost(Host: PSdhciHost);
-{ Turns bus power on at 3.3 V (3.0 V if that is all it has), signals at
-  3.3 V, clocks the card for identification and enables the status bits
-  (and their interrupt, if UsesInterrupts). }
-function PowerUpCard(Host: PSdhciHost): Boolean;
+{ Turns bus power on at the supply voltage Vdd (an OCR bit: the mmc
+  core's ios.vdd), signals at 3.3 V, clocks the card for identification
+  and enables the status bits (and their interrupt, if UsesInterrupts). }
+function PowerUpCard(Host: PSdhciHost; Vdd: Integer): Boolean;
 procedure PowerDownCard(Host: PSdhciHost);
 { Programs the card clock at Hertz or the fastest rate below it; 0
   stops it (sdhci_set_clock with clock 0). }
@@ -49,8 +49,11 @@ function SetCardClock(Host: PSdhciHost; Hertz: LongWord): Boolean;
 procedure SetBusWidth(Host: PSdhciHost; Lines: Integer);
 { Pulses the card's reset line (QuirkIntelHardwareReset). }
 procedure ResetCardByLine(Host: PSdhciHost);
-{ PowerVoltage33 or PowerVoltage30: the bus power the slot gives. }
-function CardVoltageBits(Host: PSdhciHost): Byte;
+{ The slot's ocr_avail (Drivers.Sdhci.Registers'
+  VoltageWindowsOfCapabilities with QuirkVoltage33Only). }
+function SlotVoltageWindows(Host: PSdhciHost): LongWord;
+{ sdhci_set_power at Vdd while powered (bus power on at its voltage). }
+procedure SetBusPower(Host: PSdhciHost; Vdd: Integer);
 procedure SetHighSpeedTiming(Host: PSdhciHost; HighSpeed: Boolean);
 
 function CardIsInserted(Host: PSdhciHost): Boolean;
@@ -68,14 +71,9 @@ uses
 const
   ClockStableTimeoutMilliseconds = 20;
 
-function CardVoltageBits(Host: PSdhciHost): Byte;
+function SlotVoltageWindows(Host: PSdhciHost): LongWord;
 begin
-  if ((Host^.Capabilities and CapabilityVoltage33) <> 0) or
-     ((Host^.Quirks.Flags and QuirkVoltage33Only) <> 0) or
-     ((Host^.Capabilities and CapabilityVoltage30) = 0) then
-    Result := PowerVoltage33
-  else
-    Result := PowerVoltage30;
+  Result := VoltageWindowsOfCapabilities(Host^.Capabilities, (Host^.Quirks.Flags and QuirkVoltage33Only) <> 0);
 end;
 
 procedure PowerDownCard(Host: PSdhciHost);
@@ -127,9 +125,25 @@ begin
   SleepMilliseconds(1);
 end;
 
-function PowerUpCard(Host: PSdhciHost): Boolean;
+procedure SetBusPower(Host: PSdhciHost; Vdd: Integer);
 var
   Voltage: Byte;
+begin
+  { sdhci_set_power_noreg: the register cleared, then the voltage and
+    bus power in one write. A controller given a voltage its
+    capabilities do not name may leave bus power off (Apollo Lake's and
+    Gemini Lake's eMMC hosts have 1.8 V only); then no command goes
+    out, not even CMD0. }
+  Voltage := BusPowerOfVdd(Vdd);
+  if Voltage = 0 then
+    Voltage := BusPowerOfVdd(HighestVddOf(SlotVoltageWindows(Host)));
+  SdhciWrite8(Host, SdhciPowerControl, 0);
+  SdhciWrite8(Host, SdhciPowerControl, Voltage or PowerBusOn);
+  if (Host^.Quirks.Flags and QuirkIntelPowerRetry) <> 0 then
+    RetryBusPower(Host);
+end;
+
+function PowerUpCard(Host: PSdhciHost; Vdd: Integer): Boolean;
 begin
   { A card left signalling at 1.8 V by whoever ran before only comes
     back to 3.3 V through losing power: off for a moment first. }
@@ -140,11 +154,7 @@ begin
       HostControl2DriverTypeMask or HostControl2ExecuteTuning or HostControl2TunedClock));
   Host^.Signalling180 := False;
   SleepMilliseconds(10);
-  Voltage := CardVoltageBits(Host);
-  SdhciWrite8(Host, SdhciPowerControl, Voltage);
-  SdhciWrite8(Host, SdhciPowerControl, Voltage or PowerBusOn);
-  if (Host^.Quirks.Flags and QuirkIntelPowerRetry) <> 0 then
-    RetryBusPower(Host);
+  SetBusPower(Host, Vdd);
   SdhciWrite8(Host, SdhciHostControl1, 0);
   SdhciWrite8(Host, SdhciTimeoutControl, TimeoutLongest);
   SdhciWrite32(Host, SdhciInterruptStatus, InterruptsUsed);

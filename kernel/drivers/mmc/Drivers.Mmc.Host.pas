@@ -152,6 +152,9 @@ type
 
   TMmcIos = record
     PowerMode: TMmcPowerMode;
+    { The supply voltage, as the OCR bit of its window (ios.vdd: fls(ocr)
+      - 1 of mmc_power_up's OCR; 0 when off). }
+    Vdd: Integer;
     ClockHertz: LongWord;
     BusWidth: TMmcBusWidth;
     Timing: TMmcTiming;
@@ -183,7 +186,9 @@ type
     { The slowest clock it makes (f_min). }
     MinimumHertz: LongWord;
     { The OCR's voltage windows the host powers cards at (ocr_avail):
-      MMC_VDD_32_33 | MMC_VDD_33_34 for 3.3 V. }
+      MMC_VDD_32_33 | MMC_VDD_33_34 for 3.3 V, MMC_VDD_29_30 |
+      MMC_VDD_30_31 for 3.0 V, MMC_VDD_165_195 for 1.8 V (an eMMC
+      host's). mmc_power_up powers at the highest. }
     OcrAvailable: LongWord;
     { The most current it gives at each supply voltage, in mA
       (max_current_330, _300, _180). }
@@ -348,6 +353,7 @@ begin
   Host^.Signal180 := False;
   DisableRetune(Host);
   Wanted.PowerMode := MmcPowerModeOn;
+  Wanted.Vdd := Host^.Vdd;
   Wanted.ClockHertz := InitialHertz;
   Wanted.BusWidth := MmcBusWidth1;
   Wanted.Timing := MmcTimingLegacy;
@@ -367,6 +373,7 @@ begin
   Host^.Vdd := 0;
   Host^.Signal180 := False;
   Wanted.PowerMode := MmcPowerModeOff;
+  Wanted.Vdd := 0;
   Wanted.ClockHertz := 0;
   Wanted.BusWidth := MmcBusWidth1;
   Wanted.Timing := MmcTimingLegacy;

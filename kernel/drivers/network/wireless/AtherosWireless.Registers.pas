@@ -206,6 +206,10 @@ const
   BmiReadSocRegister = 6;
   BmiWriteSocRegister = 7;
   BmiGetTargetInfo = 8;
+  { bmi_resp.get_target_info: le32 len, version, type. }
+  BmiTargetInfoResponseBytes = 12;
+  BmiTargetInfoVersionOffset = 4;
+  BmiTargetInfoTypeOffset = 8;
   BmiLzStreamStart = 13;
   BmiLzData = 14;
   BmiMaximumDataSize = 256;
@@ -311,8 +315,30 @@ function AtherosChipSupported(DeviceId: Word; ChipId: LongWord): Boolean;
 function AtherosIramBanks(DeviceId: Word; ChipId: LongWord): LongWord;
 { The registers of copy engine Engine. }
 function CopyEngineBase(Engine: Integer): LongWord;
+{ ath10k_bmi_get_target_info's reading of the answer (Length bytes came):
+  False (-EIO, "invalid get_target_info response length") when it is
+  shorter than bmi_resp.get_target_info, else its version and type (the
+  words after the length word). }
+function DecodeBmiTargetInformation(Response: PByte; Length: LongWord; out Version, TargetType: LongWord): Boolean;
 
 implementation
+
+function ReadLe32(Data: PByte): LongWord;
+begin
+  Result := LongWord(Data[0]) or (LongWord(Data[1]) shl 8) or (LongWord(Data[2]) shl 16) or
+    (LongWord(Data[3]) shl 24);
+end;
+
+function DecodeBmiTargetInformation(Response: PByte; Length: LongWord; out Version, TargetType: LongWord): Boolean;
+begin
+  Version := 0;
+  TargetType := 0;
+  Result := Length >= BmiTargetInfoResponseBytes;
+  if not Result then
+    Exit;
+  Version := ReadLe32(Response + BmiTargetInfoVersionOffset);
+  TargetType := ReadLe32(Response + BmiTargetInfoTypeOffset);
+end;
 
 function FindAtherosChip(DeviceId: Word; TargetVersion: LongWord): PAtherosChip;
 var

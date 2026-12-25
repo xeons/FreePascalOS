@@ -1511,6 +1511,7 @@ USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID,
 - [Bluetooth](architecture/bluetooth.md#bluetooth-1)
 - [Bluetooth transport over USB](architecture/bluetooth.md#bluetooth-transport-over-usb)
 - [Intel firmware setup](architecture/bluetooth.md#intel-firmware-setup)
+- [Qualcomm ROME setup](architecture/bluetooth.md#qualcomm-rome-setup)
 - [HCI core](architecture/bluetooth.md#hci-core)
 - [Voice links and the hands-free audio gateway](architecture/bluetooth.md#voice-links-and-the-hands-free-audio-gateway)
 - [Linux parity audit (Intel over USB, HCI init)](architecture/bluetooth.md#linux-parity-audit-intel-over-usb-hci-init)

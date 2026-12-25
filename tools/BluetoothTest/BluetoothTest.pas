@@ -45,6 +45,7 @@ uses
   BluetoothTest.Core,
   BluetoothTest.Intel,
   BluetoothTest.IntelRules,
+  BluetoothTest.Qualcomm,
   BluetoothTest.InitPlan,
   BluetoothTest.Open,
   BluetoothTest.Sco,
@@ -68,6 +69,7 @@ begin
   TestIntelVersions;
   TestIntelSecureSend(FirmwareDirectory);
   TestIntelRules(FirmwareDirectory);
+  TestQualcommSetup(FirmwareDirectory);
   TestInitPlan;
   TestControllerOpen;
   TestVoiceLinks;

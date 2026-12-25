@@ -76,6 +76,10 @@ const
   BluetoothQuirkStrictDuplicateFilter = $0008;
   BluetoothQuirkSimultaneousDiscovery = $0010;
   BluetoothQuirkNonPersistentDiagnostics = $0020;
+  { HCI_QUIRK_BROKEN_ENHANCED_SETUP_SYNC_CONN: SCO uses Setup
+    Synchronous Connection though the controller lists the enhanced
+    command (Qualcomm ROME: it does not work with HSP/HFP mSBC). }
+  BluetoothQuirkBrokenEnhancedSetupSync = $0040;
 
 type
   PBluetoothController = ^TBluetoothController;

@@ -207,6 +207,65 @@ const
     bits). }
   AdmaPieceBytes = 32 * 1024;
 
+const
+  { The OCR's voltage windows (mmc.h's MMC_VDD_*). }
+  OcrVdd165To195 = LongWord($00000080);
+  OcrVdd29To31 = LongWord($00060000);
+  OcrVdd32To34 = LongWord($00300000);
+
+{ sdhci_setup_host's ocr_avail: the OCR windows of the voltages the
+  capabilities name (3.3 V MMC_VDD_32_33 | MMC_VDD_33_34, 3.0 V
+  MMC_VDD_29_30 | MMC_VDD_30_31, 1.8 V MMC_VDD_165_195); 3.3 V alone for
+  Only33 (a slot whose capabilities name no voltage) or capabilities
+  that name none. }
+function VoltageWindowsOfCapabilities(Capabilities: LongWord; Only33: Boolean): LongWord;
+{ sdhci_get_vdd_value: the power control register's voltage for the OCR
+  bit Vdd (PowerVoltage18, 30 or 33), 0 for a bit SDHCI has none for. }
+function BusPowerOfVdd(Vdd: Integer): Byte;
+{ fls(Windows) - 1, as mmc_power_up makes ios.vdd (0 for none). }
+function HighestVddOf(Windows: LongWord): Integer;
+
 implementation
+
+function VoltageWindowsOfCapabilities(Capabilities: LongWord; Only33: Boolean): LongWord;
+begin
+  Result := 0;
+  if Only33 then
+    Exit(OcrVdd32To34);
+  if (Capabilities and CapabilityVoltage33) <> 0 then
+    Result := Result or OcrVdd32To34;
+  if (Capabilities and CapabilityVoltage30) <> 0 then
+    Result := Result or OcrVdd29To31;
+  if (Capabilities and CapabilityVoltage18) <> 0 then
+    Result := Result or OcrVdd165To195;
+  { Linux refuses such a host ("Hardware doesn't report any support
+    voltages"); this driver has always given it 3.3 V. }
+  if Result = 0 then
+    Result := OcrVdd32To34;
+end;
+
+function BusPowerOfVdd(Vdd: Integer): Byte;
+begin
+  case Vdd of
+    { MMC_VDD_165_195; MMC_VDD_20_21 (no 2.0 V in SDHCI: 1.8 V). }
+    7, 8:
+      Result := PowerVoltage18;
+    { MMC_VDD_29_30, MMC_VDD_30_31. }
+    17, 18:
+      Result := PowerVoltage30;
+    { MMC_VDD_32_33, MMC_VDD_33_34, MMC_VDD_34_35, MMC_VDD_35_36. }
+    20, 21, 22, 23:
+      Result := PowerVoltage33;
+  else
+    Result := 0;
+  end;
+end;
+
+function HighestVddOf(Windows: LongWord): Integer;
+begin
+  Result := 31;
+  while (Result > 0) and ((Windows and (LongWord(1) shl Result)) = 0) do
+    Dec(Result);
+end;
 
 end.

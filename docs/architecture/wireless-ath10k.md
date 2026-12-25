@@ -76,7 +76,12 @@ SDIO and USB variants, and WCN3990 (SNOC, QMI).
    PCIe config flags, IRAM banks, early allocation, interconnect state),
    target CPU woken.
 2. BMI get target info; `ath10k_init_hw_params` by PCI id and target
-   version (unknown: "Unsupported hardware version").
+   version (unknown: "Unsupported hardware version"). The answer is
+   `bmi_resp.get_target_info`: a length word (12), then the version and
+   the type; shorter than 12 bytes is -EIO. (Reading the version from
+   the first word gave "Unsupported hardware version: 0x0000000C" on an
+   Acer Spin 1 with a QCA9377 hw1.1; `DecodeBmiTargetInformation` in
+   `Registers`, host-tested.)
 3. firmware-6.bin down to firmware-2.bin, the first that parses; it must
    be WMI TLV.
 4. Board id from OTP (BMI_PARAM_GET_EEPROM_BOARD_ID), -EOPNOTSUPP ignored.

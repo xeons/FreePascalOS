@@ -449,7 +449,13 @@ controller and waited out. Its interrupt only queues a deferred call; the
 `dmi_use_low_level_irq` models (Acer SW5-012, SW5-017, One S1003, Lenovo
 60073 version 1051) it is not driven ("Only EV_KEY allowed for IRQ
 buttons", as gpio-keys refuses there). The Apollo Lake (`INT3452`) and
-Gemini Lake (`INT3453`) pads are `Drivers.IntelGpio`'s.
+Gemini Lake (`INT3453`) pads are `Drivers.IntelGpio`'s. A device without
+GPIO resources is declined as `soc_button_probe` declines it
+(`gpiod_count` < 0: "no GPIO attached, ignoring...", -ENODEV, no probe
+deferral): the Acer Spin SP111-31's `\_SB.PCI0.LPCB.EC0.CIND` has no
+`_CRS` at all, its tablet mode comes from `INT33D6` (intel-vbtn's
+`VGBS`). Its `INT33D4` (`DIND`, `_CID` PNP0C70, a dock sensor) has no
+Linux driver and stays without one.
 
 **ACPI fans** (`Drivers.AcpiFan`, `Firmware.AcpiFanStates`; Linux's
 fan_core.c, fan_attr.c, fan_hwmon.c): `PNP0C0B` and Intel's `INT3404`,
@@ -504,7 +510,12 @@ features in Linux's table (IOSF DTS is Braswell's only).
 
 **Acer notebooks** (`Drivers.AcerWmi` with `Drivers.AcerWmiQuirks`,
 `Drivers.AcerWmiAmw0`, `Drivers.AcerWmiWmid`, `Drivers.AcerWmiKeys`;
-acer-wmi.c's `acer_wmi_init` and all four interfaces). Bound to
+acer-wmi.c's `acer_wmi_init` and all four interfaces). Every WMID call
+goes through the firmware's mailbox field (`\_SB.PCI0.WMID`'s `WMIB`,
+33056 bits); until December 2026 the AML interpreter refused fields over
+4 KiB, so on the Acer Spin SP111-31 the RF button and Launch Manager
+calls failed ("AML: store failed", "Cannot enable Launch Manager mode")
+and the driver did not load, as Linux's does not when that call fails. Bound to
 `WMID_GUID1` (6AF4F258-...), `WMID_GUID3` (61EF69EA-...) or `AMW0_GUID1`
 (67C3371D-...). The blacklist (Aspire One AOA110/AOA150) stops it; with
 `AMW0_GUID1` the vendor must be Acer, Gateway or Packard Bell or a quirk

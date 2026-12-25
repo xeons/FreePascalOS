@@ -27,7 +27,9 @@
   current limit choice, the SCR, as Linux's sd.c and sd_ops.c) and the
   Memory Stick protocol (Drivers.Memstick.Protocol: the register window,
   the identity match, the parameter register, the attribute table and
-  the system and device information, as memstick.c and mspro_block.c).
+  the system and device information, as memstick.c and mspro_block.c);
+  and the SDHCI driver's supply voltage (Drivers.Sdhci.Registers:
+  ocr_avail from the capabilities and sdhci_get_vdd_value, as sdhci.c).
 
   Prints every failed check and exits with 1 if there was one.
 }
@@ -40,7 +42,8 @@ uses
   Drivers.RtsxUsb.Registers,
   Drivers.RtsxUsb.Commands,
   Drivers.Mmc.SdSwitch,
-  Drivers.Memstick.Protocol;
+  Drivers.Memstick.Protocol,
+  Drivers.Sdhci.Registers;
 
 var
   Failures: Integer = 0;
@@ -437,6 +440,33 @@ begin
     (Device.SectorsPerTrack = 63), 'device information');
 end;
 
+{ sdhci_setup_host's ocr_avail and mmc_power_up's ios.vdd (fls - 1),
+  then the power control register's voltage for it. }
+procedure TestSdhciVoltage;
+const
+  { Capabilities naming 1.8 V alone, as an Intel Apollo Lake or Gemini
+    Lake eMMC host's do (made up apart from the voltage bits). }
+  OnlyOneEight = LongWord(1) shl 26;
+  { QEMU's sdhci-pci (3.3 V and 1.8 V). }
+  QemuCapabilities = LongWord($057834B4);
+var
+  Windows: LongWord;
+begin
+  Windows := VoltageWindowsOfCapabilities(OnlyOneEight, False);
+  Check(Windows = $00000080, 'sdhci: a 1.8 V host offers MMC_VDD_165_195 only');
+  Check(HighestVddOf(Windows) = 7, 'sdhci: its ios.vdd is bit 7');
+  Check(BusPowerOfVdd(HighestVddOf(Windows)) = PowerVoltage18, 'sdhci: powered at 1.8 V (SDHCI_POWER_180)');
+  Windows := VoltageWindowsOfCapabilities(QemuCapabilities, False);
+  Check(Windows = $00300080, 'sdhci: QEMU''s host offers 3.3 V and 1.8 V');
+  Check(BusPowerOfVdd(HighestVddOf(Windows)) = PowerVoltage33, 'sdhci: QEMU''s host powered at 3.3 V');
+  Windows := VoltageWindowsOfCapabilities(LongWord(1) shl 25, False);
+  Check((Windows = $00060000) and (BusPowerOfVdd(HighestVddOf(Windows)) = PowerVoltage30), 'sdhci: 3.0 V only');
+  Check(VoltageWindowsOfCapabilities(0, False) = $00300000, 'sdhci: no voltage named: 3.3 V');
+  Check(VoltageWindowsOfCapabilities(OnlyOneEight, True) = $00300000, 'sdhci: QuirkVoltage33Only: 3.3 V');
+  Check((BusPowerOfVdd(8) = PowerVoltage18) and (BusPowerOfVdd(18) = PowerVoltage30) and
+    (BusPowerOfVdd(23) = PowerVoltage33) and (BusPowerOfVdd(15) = 0), 'sdhci_get_vdd_value');
+end;
+
 begin
   TestCommandBuffer;
   TestSequences;
@@ -452,6 +482,7 @@ begin
   TestScr;
   TestMemstickRegisters;
   TestMemstickAttributes;
+  TestSdhciVoltage;
   WriteLn('rtsx-usb-test: ', Checks, ' checks, ', Failures, ' failed');
   if Failures > 0 then
     Halt(1);

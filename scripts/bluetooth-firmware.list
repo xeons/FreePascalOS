@@ -31,3 +31,9 @@ intel/ibt-19-0-4.sfi                        LICENCE.ibt-firmware
 intel/ibt-19-0-4.ddc                        LICENCE.ibt-firmware
 intel/ibt-20-1-3.sfi                        LICENCE.ibt-firmware
 intel/ibt-20-1-3.ddc                        LICENCE.ibt-firmware
+
+# Qualcomm ROME (QualcommBluetooth.Setup, btusb's BTUSB_QCA_ROME): the
+# QCA9377's and QCA6174's Bluetooth (04CA:3015 on the Acer Spin
+# SP111-31), ROM 0302h: its rampatch and NVM.
+qca/rampatch_usb_00000302.bin               LICENSE.QualcommAtheros-ath10k
+qca/nvm_usb_00000302.bin                    LICENSE.QualcommAtheros-ath10k
