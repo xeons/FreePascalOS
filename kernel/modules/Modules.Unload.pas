@@ -1053,18 +1053,19 @@ begin
      (ModuleUserCount(Slot, nil, 0) > 0) then
     Exit;
   CopyText(@Name[0], @Info.Name[0], SizeOf(Name));
-  Image := CopyOfImage(Slot, Size);
-  if Image = nil then
-    Exit;
   AcquireMutex(ChangeLock);
   LockSystemSleep;
-  { Again under the lock: a change may have run meanwhile. }
-  if not GetLoadedModule(Slot, Info) or (Info.State <> ModuleCopyLive) or (Node^.Driver = nil) or
-     (Node^.Driver^.Module <> Slot + 1) then
+  { Again under the lock: a change may have run meanwhile. The bytes are
+    copied only now: an unload running meanwhile frees the copy's
+    image with the copy. }
+  Image := nil;
+  if GetLoadedModule(Slot, Info) and (Info.State = ModuleCopyLive) and (Node^.Driver <> nil) and
+     (Node^.Driver^.Module = Slot + 1) then
+    Image := CopyOfImage(Slot, Size);
+  if Image = nil then
   begin
     UnlockSystemSleep;
     ReleaseMutex(ChangeLock);
-    FreeKernelMemory(Image);
     Exit;
   end;
   Say(@Name[0], 'a fresh copy for the recovery of ', @Node^.Location[0]);
