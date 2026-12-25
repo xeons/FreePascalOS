@@ -1323,6 +1323,16 @@ module-rules: esp $(SYSTEM_DISK)
 driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# Recovery (docs/architecture/driver-framework-recovery.md): failures
+# injected with driver.inject= - an NVMe request lost (the watchdog, the
+# ladder's FLR restarts, disabled at the fourth), the simulated radio's
+# firmware reporter (its own recovery, then the ladder), a USB stick's
+# transfers timing out (a reset on its port), a fault in the recovery
+# test module's start (unwound at its recovery point, started again).
+.PHONY: recovery-qemu-test
+recovery-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # HD Audio codecs as sub-nodes of their controller (docs/architecture/
 # device-nodes.md): three QEMU codecs, each a node with the generic codec
 # driver and its jacks as properties; the controller and one codec

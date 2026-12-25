@@ -954,6 +954,26 @@ begin
   end;
 end;
 
+{ Node's children whose start failed (an interface whose driver could
+  not start while its device's transfers timed out) are started again
+  with it. }
+procedure RetryFailedChildren(Node: PDeviceNode);
+var
+  Child: PDeviceNode;
+  Any: Boolean;
+begin
+  Any := False;
+  Child := Node^.FirstChild;
+  while Child <> nil do
+  begin
+    if (Child^.State = DeviceStateFailed) and (Child^.HeldStatus = 0) and PrepareNodeForBinding(Child) then
+      Any := True;
+    Child := Child^.NextSibling;
+  end;
+  if Any then
+    BindDevices;
+end;
+
 function RecoverNodeByRestart(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
   Capacity: PtrUInt): TRecoveryRestartOutcome;
 var
@@ -1005,6 +1025,8 @@ begin
   if Assigned(Reset) and Plan^.Stopped[0] and (Node^.State <> DeviceStateRemoved) then
     Reset(Node, Context);
   StartPlan(True, nil);
+  if TargetStarted then
+    RetryFailedChildren(Node);
   SettlePlan;
   if TargetStarted then
     Result := RecoveryRestartRecovered
