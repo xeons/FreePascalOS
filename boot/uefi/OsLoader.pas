@@ -23,8 +23,10 @@
     1. Find the framebuffer and the ACPI tables.
     2. Read the options and the kernel executable from the boot volume,
        or from a server when booting from the network
-       (Loader.NetworkBoot), and load the kernel; a network boot also
-       reads the system volume's image into memory (the RAM disk).
+       (Loader.NetworkBoot), and load the kernel; then the boot set,
+       the driver modules the kernel links before it has a disk
+       (Loader.BootSet); a network boot also reads the system volume's
+       image into memory (the RAM disk).
     3. Allocate the boot information record and the kernel boot stack.
     4. Build the initial page tables.
     5. Capture the final memory map and exit boot services.
@@ -48,6 +50,7 @@ uses
   Loader.Options,
   Loader.BootMenu,
   Loader.NetworkBoot,
+  Loader.BootSet,
   Loader.KernelImage,
   Loader.Graphics,
   Loader.MemoryMap,
@@ -296,6 +299,7 @@ begin
   BootInformation^.KernelImage.VirtualBase := KernelImage.VirtualBase;
   BootInformation^.KernelImage.SizeInBytes := KernelImage.SizeInBytes;
 
+  LoadBootSet(BootInformation^, BootingFromNetwork);
   if BootingFromNetwork then
     LoadSystemImage(BootInformation^);
 

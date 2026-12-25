@@ -364,7 +364,8 @@ begin
     MemoryRegionKernelImage,
     MemoryRegionBootData,
     MemoryRegionBootPageTables,
-    MemoryRegionRamDisk:
+    MemoryRegionRamDisk,
+    MemoryRegionBootModules:
       Result := True;
   else
     Result := False;
@@ -380,6 +381,8 @@ begin
     MemoryRegionBootPageTables: Result := PageUsagePageTable;
     { The RAM disk's storage, a driver's for good (Drivers.RamDisk). }
     MemoryRegionRamDisk: Result := PageUsageGeneral;
+    { The boot set's files, until Modules.BootSet has linked them. }
+    MemoryRegionBootModules: Result := PageUsageGeneral;
   else
     Result := PageUsageReserved;
   end;

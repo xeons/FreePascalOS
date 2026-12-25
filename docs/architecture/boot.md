@@ -17,6 +17,10 @@ Part of the architecture notes; the index of every section is in
      "Network boot"), shows the boot menu if the boot volume has one
      (see "The boot menu") and copies the kernel's segments into one
      physically contiguous block,
+   - reads the boot set: `\FreePascalOS\boot\boot-set` and the
+     driver modules it names (storage, USB, PS/2), which the kernel
+     links before it has a disk; a missing or damaged one is named on
+     the screen (see [boot-set.md](boot-set.md)),
    - allocates the boot information record and a 64 KiB boot stack,
    - builds page tables: the physical memory window (never executable),
      an identity mapping of the same range, and the kernel image (4 KiB

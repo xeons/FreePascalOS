@@ -87,7 +87,9 @@ function HostIsIdle(Host: PGamepadHost): Boolean;
 procedure UnregisterGamepadHost(Host: PGamepadHost);
 { Woken from suspend to RAM: the setup is sent again. }
 procedure RestartGamepadHost(Host: PGamepadHost);
-{ Before any transport starts a host. }
+{ Before any transport starts a host: the built-in virtual controllers
+  call it at the input stage, the USB and Bluetooth transports (modules,
+  loaded later) again, which does nothing once done. }
 procedure InitializeGamepadHosts;
 
 implementation
@@ -117,6 +119,7 @@ var
   HostsLock: TSpinLock;
   WorkQueued: TEvent;
   ThreadStarted: PtrUInt;
+  HostsInitialized: PtrUInt;
   { The thread's passes over the hosts, begun and ended. }
   PassesBegun: Int64;
   PassesEnded: Int64;
@@ -401,6 +404,9 @@ end;
 
 procedure InitializeGamepadHosts;
 begin
+  { Once: a second call would reset the event the thread waits on. }
+  if AtomicExchange(HostsInitialized, 1) <> 0 then
+    Exit;
   InitializeSpinLock(HostsLock);
   InitializeEvent(WorkQueued, EventKindSynchronization, False);
   LatencyPath := FindLatencyPath('gamepad', EventLatencyKernelMode);

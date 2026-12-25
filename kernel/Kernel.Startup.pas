@@ -173,6 +173,7 @@ uses
   Drivers.PseudoTerminalDevices,
   Drivers.DiskStatistics,
   Drivers.RamDisk,
+  Modules.BootSet,
   Io.Pipes,
   Io.HardwareErrorRecords,
   Io.HardwareErrorService,
@@ -714,6 +715,8 @@ begin
     boot processor's settings. }
   EnableProcessorProtection;
   RecordBootRamDisk(BootInformation^);
+  { The boot set's modules the loader read (linked in InitializeBuses). }
+  RecordBootSet(BootInformation^);
   { The memory map, the firmware's framebuffer and SMBIOS, for the
     hardware report once the boot data is gone. }
   KeepBootFacts(BootInformation^);

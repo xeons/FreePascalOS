@@ -343,6 +343,9 @@ if booted:
           b'.pkg.tar.zst' in machine.output_of('ls /var/cache/installer/packages', 'PACKAGES2'))
     check('the boot files for the installed system are there',
           b'kernel.elf' in machine.output_of('ls /var/cache/installer/esp/FreePascalOS', 'ESP'))
+    check('with the boot set (the boot-set file and its modules)',
+          b'boot-set' in machine.output_of('ls /var/cache/installer/esp/FreePascalOS/boot', 'BOOTSET') and
+          b'module ahci' in machine.output_of('cat /var/cache/installer/esp/FreePascalOS/boot/boot-set', 'SETFILE'))
     check('the image says its version', machine.run('cat /etc/live-image', '.'))
 machine.finish()
 
