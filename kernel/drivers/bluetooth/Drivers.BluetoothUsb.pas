@@ -38,7 +38,9 @@
   (IntelBluetooth.Rules): those of the Bluetooth class (the device's or
   the interface's), with the Intel ids and their quirk flags taken to
   IntelBluetooth.Setup; any other Intel device with a Bluetooth
-  interface is left alone.
+  interface is left alone. btusb's Qualcomm ROME ids (BTUSB_QCA_ROME:
+  QCA6174 and QCA9377 cards, e.g. 04CA:3015) get the rampatch and NVM
+  download of QualcommBluetooth.Setup.
 
   A command not answered in time has the controller reset (hdev->reset
   of btusb's Intel devices): the platform's ACPI reset method if the
@@ -84,6 +86,8 @@ uses
   Bluetooth.Thread,
   IntelBluetooth.Rules,
   IntelBluetooth.Setup,
+  QualcommBluetooth.Rules,
+  QualcommBluetooth.Setup,
   Debug.Output;
 
 const
@@ -429,7 +433,9 @@ begin
   { The interface being probed: its radio switch's node. }
   Controller^.Node := Usb^.ProbingNode;
   if Transport^.IsIntel then
-    UseIntelSetup(Controller, Flags, Usb);
+    UseIntelSetup(Controller, Flags, Usb)
+  else if IsQcaRomeDevice(Vendor, Product) then
+    UseQualcommSetup(Controller, Usb);
   if not UsbOpenBulkOut(Usb, BulkOut.Address, BulkOut.MaximumPacket) then
   begin
     WriteProblem(Usb, 'the ACL OUT endpoint could not be opened');

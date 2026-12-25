@@ -202,7 +202,8 @@ begin
 end;
 
 { hci_setup_sync: the next parameter entry, by the enhanced command
-  if the controller lists it. }
+  if the controller lists it and it is not broken
+  (enhanced_sync_conn_capable). }
 function SendSetup(Link: PScoLink): Boolean;
 var
   Controller: PBluetoothController;
@@ -214,7 +215,7 @@ begin
   Controller := BluetoothController;
   if (Controller = nil) or not NextScoParameters(Link^.Attempt, Parameters) then
     Exit;
-  if (Controller^.Init.Commands[29] and $08) <> 0 then
+  if EnhancedSetupUsable(Controller^.Init.Commands[29], Controller^.Quirks, BluetoothQuirkBrokenEnhancedSetupSync) then
   begin
     BuildEnhancedSetupSynchronous(Link^.Connection^.Handle, Link^.Codec, Parameters, @Command[0]);
     Result := QueueCommand(OpEnhancedSetupSynchronousConnection, @Command[0], EnhancedSetupSynchronousLength);
