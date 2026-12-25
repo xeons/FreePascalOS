@@ -149,6 +149,15 @@ begin
   Action := DecideHealthReport(Counters, 22000);
   Check(Action.Aborted, 'burst: the error not recovered aborts');
 
+  { The first recovery soon after boot (before the burst period has
+    gone by since 0) is stamped: the grace period counts from it. }
+  InitializeHealthCounters(Counters, True, False, 1000, 500);
+  DecideHealthReport(Counters, 200);
+  NoteHealthRecovery(Counters, True, 300);
+  Check(Counters.LastRecovery = 300, 'burst: the first recovery after boot is stamped');
+  Action := DecideHealthReport(Counters, 1600);
+  Check(Action.Aborted, 'burst: inside the burst and grace after the first recovery, aborted');
+
   { Without a recover routine: the grace is dropped (devlink refuses
     it), every report goes to the ladder. }
   InitializeHealthCounters(Counters, False, True, 1000, 500);
