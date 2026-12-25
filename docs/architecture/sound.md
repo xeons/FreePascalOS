@@ -290,9 +290,18 @@ driver starts. Under it:
 Nothing under the registration lock takes the binding lock (no
 registration asks for a module or binds a driver; `RequestModule`
 refuses under the binding lock anyway). The mixer and the capture
-thread never take it: they read the tables without it (an entry is
-written before the count grows and is never taken out), so neither
-waits for a registration nor a registration for them. Under it only the
+thread never take it: they read the tables without it, so neither
+waits for a registration nor a registration for them. An entry is
+never taken out of a table (a gone output keeps its place), and a count
+is published as Linux's `smp_store_release` / `smp_load_acquire` pair
+does it: the registration writes the entry and its records, then stores
+the count with release (`AtomicStore`: `stlr` on arm64, a plain store
+on x86-64); every reader loads it with acquire (`AtomicLoad`: `ldar`,
+a plain load), so a reader that sees the count sees the entry. Without
+that the Pi 5's cores could see the count before the entry. What the
+registration writes after publishing (an input's ring and routines) is
+read only under the input's streams lock, and only once a reader opened
+it. Under it only the
 registering driver's own routines are called (its volume, its gain, an
 input taken back starting again for its readers), so a driver must not
 wait there for another thread that registers sound; Bluetooth's thread
@@ -553,13 +562,20 @@ output N.
   output's period event and looks again when the stream moves (the mover
   signals every output's event after moving). All of it runs on threads;
   the drivers' interrupts only queue deferred calls, as before.
-- **Outputs that come and go.** Outputs are never unregistered (a USB
-  headset's output stays, with nothing behind it, until the next boot),
-  so there is no output to fall back from in the kernel. Bluetooth
-  headphones, whose output is always there, are routed by the Bluetooth
-  service, which makes them the default while they stream and gives the
-  default back when they stop; streams of `/dev/audio` move with it
-  both ways.
+- **Outputs that come and go.** An output whose device goes (a USB
+  headset unplugged, an HD Audio codec or HDMI port whose driver stops
+  or is removed, an AC'97 controller's) is unregistered
+  (`UnregisterAudioOutput`): its playback stops, its driver's routines
+  are not called again, its ring is freed and `/dev/audioN` leaves
+  `/dev`. If it was the default, the default moves to the first output
+  still there, and the streams that follow the default move with it at
+  the mixer's next pass; writes on a stream of `/dev/audioN` itself fail
+  (`ErrorNoDevice`). Its place, records and monitor stay, and the next
+  output registered takes them again (`audioN` once more; with no gone
+  place it is a new number). Bluetooth headphones, whose output is
+  always there, are routed by the Bluetooth service, which makes them
+  the default while they stream and gives the default back when they
+  stop; streams of `/dev/audio` move with it both ways.
 
 In user space, `libaudio` holds `Audio.Device` (format, volume, writing,
 draining), `Audio.Outputs` (the outputs there are, their volumes, mutes
