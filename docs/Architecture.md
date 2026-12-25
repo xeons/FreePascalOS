@@ -1858,6 +1858,11 @@ DRAFT: hot swap (the resource ledger, rundown protection, the grace period, swap
     - Status codes, the reset by hand and health by hand ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
     - Left for phase 7 ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
     - Tests ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+  - [Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9)
+    - Matches ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
+    - Fixed ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
+    - Differences kept ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
+    - Tests after the review ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
 - [Checking mode and fault injection (added by the survey)](architecture/driver-framework-recovery.md#checking-mode-and-fault-injection-added-by-the-survey)
   - Fault injection ([in Checking mode and fault injection (added by the survey)](architecture/driver-framework-recovery.md#checking-mode-and-fault-injection-added-by-the-survey))
 

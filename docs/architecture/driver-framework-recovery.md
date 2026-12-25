@@ -622,6 +622,99 @@ recovery-pks-qemu-test` runs the same with `pks=on` in TCG, the test
 module's faulting start writing into the kernel's tagged data instead
 (the value kept, the write unwound at its point).
 
+### Review after phase 9
+
+A second reading against Linux 7.3.7 (`drivers/pci/pci.c`,
+`drivers/pci/quirks.c`, `net/devlink/health.c`, mt76's
+`mt7921/mac.c`, `mt7921/pci_mac.c`, `mt792x_dma.c`, `mt792x_mac.c`)
+and Intel's SDM.
+
+**Matches.** `pci_reset_fn_methods`' order and probes; `pcie_flr`
+(pending transactions waited for 100, 200, 400 ms; BCR_FLR; 100 ms;
+`pci_dev_wait` doubling from 1 ms to `PCIE_RESET_READY_POLL_MS`,
+60 s, on the command register); `pci_af_flr` (the status bit shifted
+into the control word); `pci_pm_reset` (No_Soft_Reset, D0 only, 10 ms
+after each write); `pci_reset_secondary_bus` (2 ms of reset) and
+`pci_bridge_wait_for_secondary_bus`; `pci_parent_bus_reset`'s alone on
+its bus; `pci_dev_save_and_disable`'s command register (INTx disable
+alone); the quirk lists (`quirk_no_flr`, `quirk_no_bus_reset`,
+`quirk_nvidia_no_bus_reset`, `nvme_disable_and_flr`'s CAP.TO in
+500 ms steps and 100 ms polls, `delay_250ms_after_flr`). devlink's
+`devlink_health_report` and `devlink_health_recover_abort` (the
+previous state, the burst, grace plus burst), `recovery_done`'s stamp
+kept inside a burst, a manual recover only in the error state.
+mt76's `mt792x_reset` conditions, `mt7921_mac_reset_work`'s ten tries
+and `mt7921e_mac_reset`'s order (driver own, interrupts off,
+MT76_MCU_RESET and the waiters woken, `mt792x_wpdma_reset(force)`
+with the WFSYS reset at 0x18000140, interrupts back, driver own,
+firmware, EEPROM, MAC init, start). PKS: CPUID.(EAX=7,ECX=0):ECX[31],
+CR4 bit 24 (the secondary processors copy the boot processor's CR4),
+IA32_PKRS 0x6E1 with AD at bit 2k and WD at 2k+1, the key in PTE bits
+62:59, the PK bit (5) of the page fault's error code; the interrupt
+entry's save and restore of the rights.
+
+**Fixed.**
+- A kernel double fault was offered to the recovery points; the SDM
+  (vol. 3A 6.15, interrupt 8) says its saved CS and RIP are undefined
+  and the program cannot be restarted: never resumed now.
+- Shared locks (`Kernel.SharedLocks`) were not counted with the
+  thread's mutexes, so a fault in kernel code a module called while it
+  held one (a volume list, a handle table) was unwound with the lock
+  held for good: they count now, and such a fault stays a panic.
+- The FLR's Immediate Readiness was read after setting BCR_FLR, when a
+  resetting function may answer all ones (the bit set) and the 100 ms
+  were skipped; it is read before, as Linux's `imm_ready` from
+  enumeration, with `quirk_no_imm_ready` (Samsung a80c, a80d).
+- A secondary bus reset (and PCI Express error recovery's link reset)
+  under a hot plug port took the link down; a rescan meanwhile (the
+  USB4 tunnel manager's, `devices rescan`) saw the link down with
+  functions below and stopped and removed the function being
+  recovered. Linux's `pciehp_reset_slot` masks the slot's link events
+  for this; here the resets are counted begun and ended and a link
+  seen down while one runs is left alone.
+- A driver call that never returned, reported while another failure of
+  the node was still queued, was folded into it, and the ladder then
+  called the stop of a driver a thread was still inside; it replaces
+  the queued kind now.
+- A reset by hand and the ladder's recovery of the same node could both
+  pass the state check before the action lock, and the second
+  `RecoverFailedNode` fenced and reclaimed the driver the first had
+  just started; the check is made again under the lock.
+- devlink's burst test was true before the first recovery when the
+  clock (milliseconds since boot) was below the burst period, leaving
+  the first recovery unstamped; no burst before a first recovery now
+  (recovery-host-test, 56).
+
+**Differences kept.**
+- Configuration restore after a reset is the first 256 bytes written
+  back (as after suspend), not `pci_restore_state`'s capability by
+  capability; the extended capabilities (AER, LTR, L1 substates, ACS,
+  resizable BAR) are not restored. None of the drivers recovery meets
+  resizes BARs or depends on them after a restart.
+- `pci_pm_reset` uses 10 ms, not the device's quirked `d3hot_delay`;
+  a function not in D0 tries the next method instead of ending the
+  reset (Linux's -EINVAL).
+- quirk_no_pm_reset's Mellanox Spectrum entries are not taken over (no
+  such switch here).
+- devlink skips the dump of an aborted report; here it is taken (the
+  ladder wants it), as the design says.
+- mt76's `mt7921_regd_change(phy, "00")` after the reset is left to the
+  bring-up's own country setting.
+- PKS: between the thunk's write of the processor block's copy and its
+  WRMSR an interrupt finds the new value and keeps the module's rights
+  in the MSR for its handler; the handler's first write into tagged
+  data gets the kernel's rights through the protection key fault, so it
+  costs a fault, not a panic.
+
+**Tests after the review:** recovery-host-test 56 of 56,
+recovery-qemu-test 55 of 55, recovery-pks-qemu-test 59 of 59. A first
+recovery-qemu-test run on a host at load 45 failed 6 NVMe checks: the
+system disk's AHCI request took over the test's 3 s
+`request.watchdog`, the ladder restarted AHCI under the mounted root,
+and the shell could no longer load `dd`. A spurious watchdog on the
+system disk is the test's tight limit meeting a loaded host, but what
+an AHCI restart does to the volume mounted on it is worth its own look.
+
 ## Checking mode and fault injection (added by the survey)
 
 Drivers fail in ways ordinary testing doesn't reach: an allocation
