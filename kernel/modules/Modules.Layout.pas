@@ -73,7 +73,8 @@ type
 { Places Image's allocated sections: SectionOffsets (SectionCount
   entries, the caller's) receives each section's offset from the block's
   start, or ModuleSectionNotPlaced. False if a section's alignment is
-  more than a page or its size makes the block too large. }
+  more than a page, a section is both writable and executable, or the
+  sizes make the block too large. }
 function LayOutModule(constref Image: TModuleImage; SectionOffsets: PQWord; VeneerCount,
   AddressTableCount: LongWord; out Layout: TModuleLayout): Boolean;
 { The region a placed section is in. }
@@ -129,6 +130,10 @@ begin
     if (Region = ModuleRegionData) and ((Section^.SectionType <> ElfSectionNoBits) <> WithBytes) then
       Continue;
     if Section^.Alignment > ModuleLayoutPageSize then
+      Exit;
+    { Linux's module_enforce_rwx_sections: a section both written and
+      executed has no region (no page is both). }
+    if ((Section^.Flags and ElfSectionFlagWrite) <> 0) and ((Section^.Flags and ElfSectionFlagExecute) <> 0) then
       Exit;
     if Section^.Size > MaximumModuleBytes then
       Exit;
