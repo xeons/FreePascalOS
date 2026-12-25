@@ -252,7 +252,11 @@ begin
   if (Length < 26) or ((Frame[0] and $8C) <> $88) or (Frame[0] = $C8) or ((Frame[1] and 3) <> 2) or
     ((Frame[4] and 1) <> 0) or (Adapter^.ReorderPool = nil) then
     Exit;
-  Tid := Frame[24] and 7;
+  { IEEE80211_QOS_CTL_TID_MASK (0x0f): TIDs 8-15 (TSPEC streams) never
+    have a session here; they pass as they are. }
+  Tid := Frame[24] and $0F;
+  if Tid >= BlockAckTids then
+    Exit;
   { ieee80211_rx_reorder_ampdu: no session, but the block-ack policy
     (IEEE80211_QOS_CTL_ACK_POLICY_BLOCKACK): one DELBA. }
   if not Adapter^.Reorder[Tid].Active then
