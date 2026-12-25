@@ -350,9 +350,12 @@ def main():
         copy = os.path.join(work, name + '.o')
         with open(object_path, 'rb') as source, open(copy, 'wb') as target:
             target.write(source.read())
-        elf, addresses, output, status, text = link(program, work, name, copy, 'amd64')
+        machine = 'arm64' if Elf(copy).machine == 183 else 'amd64'
+        elf, addresses, output, status, text = link(program, work, name, copy, machine)
         check(status == 0, '%s (%s) links: %s' % (name, object_path, text.strip()))
-        if status == 0:
+        if status == 0 and machine == 'arm64':
+            decode_arm64(name, elf, output)
+        elif status == 0:
             compare_with_ld(work, name, elf, addresses, output)
 
     elf, addresses, output, status, text = link(program, work, 'sample-amd64-far', objects['sample-amd64-far'],

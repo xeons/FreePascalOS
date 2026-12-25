@@ -1501,7 +1501,7 @@ $(MODULE_LOADER_TEST): tools/ModuleLoaderTest/ModuleLoaderTest.pas $(wildcard ke
 
 module-loader-host-test: $(MODULE_LOADER_TEST)
 	python3 -I tools/ModuleLoaderTest/run-module-loader-test.py $(MODULE_LOADER_TEST) build/tools/module-loader-work \
-		$(wildcard $(MODULE_DIRECTORY)/lib/modules/*/*.fmod)
+		$(wildcard build/amd64/modules/lib/modules/*/*.fmod build/arm64/modules/lib/modules/*/*.fmod)
 
 # The region tree of user address spaces (Processes.RegionTree) on the
 # host, against a plain list doing the same the slow way.

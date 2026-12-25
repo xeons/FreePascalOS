@@ -349,7 +349,9 @@ are the command's side.
   range, unknown symbols, common symbols, bad sections, 20 malformed
   ELF variants), index parsing and 10 bad indexes, 35 rule round trips
   and 6 invalid rules; with the built modules present it also links
-  each `.fmod` and compares it with GNU ld's (250 checks).
+  each amd64 `.fmod` and compares it with GNU ld's, and links each
+  arm64 one (built with `ARCH=arm64 BUILTIN=`) and decodes every
+  relocated field (13605 checks with amd64's modules, 78278 with both).
 - `make kernel-crypto-test` (host): Ed25519 verification on RFC
   8032's tests 1 to 3 and altered signatures, keys and messages, S
   equal to L, and keys that are no canonical encoding or of small
