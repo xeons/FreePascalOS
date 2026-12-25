@@ -145,6 +145,13 @@ function ReadClockPageTime(Which: LongWord; out Nanoseconds: Int64): Boolean;
   lines instead, call this through exeinfo). }
 procedure NoteModuleBackTrace;
 
+{ Notes an unhandled exception (SysUtils's handler: its class and
+  message, where it was raised and its frames) for the crash report a
+  program that ends with an error writes as its last words
+  (syscrash.inc). }
+procedure NoteCrashException(const Text: ShortString; Address: CodePointer; FrameCount: LongInt;
+  Frames: PCodePointer);
+
 { The Abi error of the last failed file or thread operation of this
   thread (for SysUtils.GetLastOSError). }
 function GetLastSystemError: LongInt;
@@ -312,6 +319,7 @@ end;
 
 procedure System_exit;
 begin
+  WriteCrashReport;
   WriteCrashModuleList;
   RunFinalizers;
   while True do

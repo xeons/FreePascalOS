@@ -885,8 +885,31 @@ begin
   Result := IncludeTrailingPathDelimiter(Result);
 end;
 
+var
+  ExceptProcBeforeCrashNote: TExceptProc;
+
+{ An unhandled exception: its class, message and frames are noted for
+  the crash report the program writes as it ends (rtl/fpc/syscrash.inc),
+  then SysUtils's handler reports it as before. }
+procedure NoteUnhandledException(Obj: TObject; Addr: CodePointer; FrameCount: LongInt; Frame: PCodePointer);
+var
+  Text: ShortString;
+begin
+  if Obj is Exception then
+    Text := Obj.ClassName + ': ' + Copy(Exception(Obj).Message, 1, 200)
+  else if Obj <> nil then
+    Text := 'an exception of class ' + Obj.ClassName
+  else
+    Text := 'an exception';
+  NoteCrashException(Text, Addr, FrameCount, Frame);
+  if Assigned(ExceptProcBeforeCrashNote) then
+    ExceptProcBeforeCrashNote(Obj, Addr, FrameCount, Frame);
+end;
+
 initialization
   InitExceptions;
+  ExceptProcBeforeCrashNote := TExceptProc(ExceptProc);
+  ExceptProc := @NoteUnhandledException;
 {$ifdef CPUAARCH64}
   ErrorProcBeforeFloat := ErrorProc;
   ErrorProc := @ClearFloatExceptionThenRaise;
