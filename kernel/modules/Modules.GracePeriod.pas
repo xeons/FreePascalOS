@@ -22,7 +22,8 @@
   "As built (phase 7)").
 
   - WaitForModuleGracePeriod: the calling thread runs once on every
-    processor online (Power.EveryProcessor). The kernel does not preempt
+    processor online (Power.EveryProcessor; a processor it did not reach
+    is tried again until it does). The kernel does not preempt
     code running at a raised level, so whatever ran there when the wait
     began (an interrupt handler, a deferred call, a timer routine, a
     lock-free reader of the module table: back traces, the arenas'
@@ -89,11 +90,13 @@ uses
 {$endif}
   Kernel.Scheduler,
   Kernel.Processors,
+  Kernel.ProcessorSets,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Processes.Process,
   Processes.Thread,
-  Power.EveryProcessor;
+  Power.EveryProcessor,
+  Debug.Output;
 
 const
   MaximumFrames = 256;
@@ -104,14 +107,69 @@ const
   RunningRetries = 50;
   UserRunningRetries = 5;
   RunningRetryMilliseconds = 10;
+  { Tries after which a grace period still waiting says so (once). }
+  GraceStallAttempts = 100;
 
-procedure Nothing(Context: Pointer);
+{ Runs on the processor it notes (the thread's affinity is that one
+  processor's while it runs). }
+procedure NoteProcessor(Context: Pointer);
 begin
+  IncludeProcessor(PProcessorSet(Context)^, CurrentProcessor^.Index);
 end;
 
-procedure WaitForModuleGracePeriod;
+{ A processor whatever ran there must have left: online and taking
+  threads. One taken off scheduling (SetProcessorSchedulable) has given
+  its threads, timed waits and interrupts to the others and only idles,
+  as Linux's RCU counts an offline processor quiescent. }
+function ProcessorNeedsGrace(Index: LongWord): Boolean;
+var
+  Processor: PProcessor;
 begin
-  RunOnEveryProcessor(@Nothing, nil);
+  Processor := ProcessorByIndex(Index);
+  Result := (Processor <> nil) and Processor^.IsOnline and not Processor^.SchedulingOffline;
+end;
+
+{ RunOnEveryProcessor gives up on a processor it does not reach within
+  its yields (it runs the routine on the others): the grace period is
+  over only once this thread ran on every processor that needs it, so
+  the ones missed are tried again, as synchronize_rcu waits for every
+  processor's quiescent state however long it takes. }
+procedure WaitForModuleGracePeriod;
+var
+  Visited: TProcessorSet;
+  Index: LongWord;
+  Missing: LongInt;
+  Attempt: LongInt;
+begin
+  Visited := EmptyProcessorSet;
+  Attempt := 0;
+  repeat
+    RunOnEveryProcessor(@NoteProcessor, @Visited);
+    Missing := -1;
+    Index := 0;
+    while Index < ProcessorTotal do
+    begin
+      if ProcessorNeedsGrace(Index) and not ProcessorSetHas(Visited, Index) then
+      begin
+        Missing := LongInt(Index);
+        Break;
+      end;
+      Inc(Index);
+    end;
+    if Missing < 0 then
+      Exit;
+    Inc(Attempt);
+    if Attempt = GraceStallAttempts then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('modules');
+      DebugWrite('the grace period waits for processor ');
+      DebugWriteDecimal(QWord(Missing));
+      DebugWriteLine(': this thread does not get to run there');
+      DebugEndMessage;
+    end;
+    SleepMilliseconds(RunningRetryMilliseconds);
+  until False;
 end;
 
 type
