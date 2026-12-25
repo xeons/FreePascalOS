@@ -64,7 +64,9 @@ function LoadModuleByName(Name: PChar): Boolean;
   loads the index's module Name now, once the boot pass ran (the
   modules-loaded start stage and later). True if it is loaded (or was
   already); False before the boot pass, under driver.builtin-only or
-  if there is no such module. Passive level, no locks held. }
+  if there is no such module, and from a driver's start or with the
+  binding lock held (refused: a module's entries register their drivers
+  under it). Passive level, no locks held. }
 function RequestModule(Name: PChar): Boolean;
 
 implementation
@@ -679,6 +681,17 @@ begin
   Result := False;
   if not BootPassDone then
     Exit;
+  { From a driver's start (the binding lock held): the module thread
+    may hold the index and loader locks and wait for the binding lock
+    in an entry registering its drivers, so waiting for either here
+    (ModuleIsLoaded takes the loader's) would close the circle. Linux's
+    request_module from a probe waits for modprobe the same way, and is
+    discouraged for it. }
+  if DeviceBindingIsHeldHere then
+  begin
+    Say('a module asked for while a driver starts (the binding lock held) is not loaded: ', Name);
+    Exit;
+  end;
   if ModuleIsLoaded(Name) then
     Exit(True);
   Result := LoadModuleByName(Name);

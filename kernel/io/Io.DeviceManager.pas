@@ -143,6 +143,10 @@ function StartDeviceNodeNow(Node: PDeviceNode): Boolean;
   recursively; never while waiting for a lock a driver's start takes. }
 procedure AcquireDeviceBinding;
 procedure ReleaseDeviceBinding;
+{ True if the current thread holds the binding lock (it is starting a
+  driver, or a bus holds binding): Modules.Requests' RequestModule
+  refuses then, since a module's entry registers its drivers under it. }
+function DeviceBindingIsHeldHere: Boolean;
 { For a bus driver making children (a USB device's interfaces, the
   devices on a hub): offers nothing, but starts the offered Node at
   once in this thread, trying its candidates in order until one starts
@@ -1138,6 +1142,11 @@ end;
 procedure ReleaseDeviceBinding;
 begin
   ReleaseMutex(BindLock);
+end;
+
+function DeviceBindingIsHeldHere: Boolean;
+begin
+  Result := MutexIsOwnedByCurrentThread(BindLock);
 end;
 
 procedure StartBusChildNow(Node: PDeviceNode);
