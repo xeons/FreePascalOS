@@ -45,6 +45,8 @@ const
   ProcessorSystemCallStackOffset = 16;
   ProcessorUserStackScratchOffset = 24;
   ProcessorPriorityLevelOffset = 32;
+  { IA32_PKRS as the running code has it (Kernel.Arch.ProtectionKeys). }
+  ProcessorProtectionKeyRightsOffset = 40;
 
 { Makes Block the current processor's block (GS base), with the user's
   GS base 0. Call once per processor, after its segment registers were

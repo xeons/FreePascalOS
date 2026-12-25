@@ -104,6 +104,7 @@ uses
   Kernel.Panic,
   Debug.Output,
   Kernel.Arch.UserCopy,
+  Kernel.Arch.ProtectionKeys,
   Kernel.Arch.ModelSpecificAccess;
 
 const
@@ -119,6 +120,7 @@ const
   PageFaultUser = 4;
   PageFaultReservedBit = 8;
   PageFaultInstructionFetch = 16;
+  PageFaultProtectionKey = 32;
 
   ExceptionNames: array[0..31] of PChar = (
     'divide error',
@@ -293,6 +295,8 @@ begin
     DebugWrite(', user mode');
   if (ErrorCode and PageFaultReservedBit) <> 0 then
     DebugWrite(', reserved bit set');
+  if (ErrorCode and PageFaultProtectionKey) <> 0 then
+    DebugWrite(', protection key');
   DebugWriteLine(')');
 end;
 
@@ -360,6 +364,12 @@ begin
     end;
 
   if (Vector = VectorNonMaskableInterrupt) and NonMaskableInterruptWasClaimed(Frame) then
+    Exit;
+
+  { Kernel code that ran with a module's protection key rights: given
+    the kernel's (a module's own write goes on to its recovery point). }
+  if (Vector = VectorPageFault) and ((Frame^.ErrorCode and PageFaultProtectionKey) <> 0) and
+     not ArchFrameIsFromUserMode(Frame) and HandleProtectionKeyFault(Frame) then
     Exit;
 
   if Vector = VectorPageFault then

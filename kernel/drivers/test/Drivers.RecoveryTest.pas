@@ -53,6 +53,7 @@ uses
   Relay.Index,
   Memory.DeviceMapping,
   Memory.KernelHeap,
+  Modules.ProtectionKeys,
   Debug.Output;
 
 const
@@ -74,6 +75,8 @@ var
   Registers: PByte;
   StaleRegisters: PByte;
   FaultedOnce: Boolean;
+  { driver.test=recoverypks wrote into the kernel's data. }
+  ProbeWritten: Boolean;
   Deferred: TDeferredCall;
   DeferredRan: Boolean;
   ThreadDone: Boolean;
@@ -135,6 +138,7 @@ var
   Bar: TPciBar;
   Identification: LongWord;
   Small, Large: PByte;
+  Faulting: Boolean;
 begin
   Result := DeviceStartFailed;
   Pci := PciOfNode(Node);
@@ -174,7 +178,35 @@ begin
   end
   else
     Say(Node, 'its blocks are in the kernel''s heap');
-  if FaultWanted then
+  { driver.test=recoverypks (with pks=on): the start that would write
+    past its block writes into the kernel's data instead, which its
+    protection key keeps it from; the next start sees the value kept. }
+  if ProbeWritten then
+  begin
+    ProbeWritten := False;
+    if ProtectionKeyProbeAddress^ = 0 then
+    begin
+      Say(Node, 'the kernel''s data kept its value: the write faulted on its protection key');
+      DebugBeginMessage;
+      DebugWriteTag('recovery-test');
+      DebugWrite(@Node^.Location[0]);
+      DebugWrite(': kernel code given the kernel''s rights by a fault so far: ');
+      DebugWriteDecimal(ProtectionKeyFaultsOpenedCount);
+      DebugWriteLine('');
+      DebugEndMessage;
+    end
+    else
+      Say(Node, 'the kernel''s data was changed: its protection key did not hold');
+  end;
+  Faulting := FaultWanted;
+  if Faulting and DriverTestOptionHas('recoverypks') and ModuleProtectionKeysAreOn then
+  begin
+    Say(Node, 'driver.test=recoverypks: its start writes into the kernel''s data');
+    StaleRegisters := Registers;
+    ProbeWritten := True;
+    ProtectionKeyProbeAddress^ := $DEAD;
+  end
+  else if Faulting then
   begin
     Say(Node, 'driver.test=recoveryfault: its start writes past its heap block into the guard page');
     { What the next start looks at; the mapping stays the faulted

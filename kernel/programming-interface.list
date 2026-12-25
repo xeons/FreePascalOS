@@ -346,6 +346,9 @@ Relay.Buses: RegisterRelayUsbBus AddRelayNodeLookup RelayOfNode
 # Linux's request_module: a module loaded by name, for what needs a
 # driver no device brought (the tests' virtual camera).
 Modules.Requests: RequestModule
+# Supervisor protection keys (pks=on): whether they are on, and the
+# recovery test's quadword in the kernel's tagged data.
+Modules.ProtectionKeys: ModuleProtectionKeysAreOn ProtectionKeyProbeAddress ProtectionKeyFaultsOpenedCount
 
 [library usb-core]
 # The USB host stack the USB function drivers outside kernel/drivers/usb

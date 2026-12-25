@@ -235,6 +235,7 @@ uses
   Io.ResourceLedger,
   Io.RuntimePower,
   PendingDevicesAbi,
+  Modules.Area,
   Kernel.RecoveryPoints;
 
 const
@@ -1029,6 +1030,9 @@ begin
   Inc(StartSequenceCounter);
   Node^.StartSequence := StartSequenceCounter;
   ClearLedgerOwnerRemoved(LongWord(Node^.Id));
+  { A module's driver: its calls run with the module's protection key
+    rights (when they are on). }
+  SetOwnerRunsModuleCode(LongWord(Node^.Id), (QWord(Driver) >= ModuleAreaBase) and (QWord(Driver) < ModuleAreaEnd));
   if Assigned(BeforeStartHook) then
     BeforeStartHook(Node);
   { What the start takes is the node's (Io.ResourceLedger). }

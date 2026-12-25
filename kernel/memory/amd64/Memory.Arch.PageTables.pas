@@ -138,6 +138,12 @@ function TranslateInAddressSpace(Root: TPhysicalAddress; VirtualAddress: QWord;
 function QueryPageInAddressSpace(Root: TPhysicalAddress; VirtualAddress: QWord;
   out PhysicalAddress: TPhysicalAddress; out IsCopyOnWrite: Boolean): Boolean;
 
+{ The supervisor protection key (0-15, bits 62:59 of the entry) of the
+  kernel page at VirtualAddress (a 4 KiB one), this processor's cached
+  translation dropped; False if it is not mapped by a 4 KiB entry. Before
+  the other processors start (Kernel.Arch.ProtectionKeys). }
+function SetKernelPageProtectionKey(VirtualAddress: QWord; Key: LongWord): Boolean;
+
 { Makes Root the active address space of this processor. }
 type
   { Invalidates Address in the other processors' translation caches:
@@ -180,6 +186,9 @@ const
   PatEntryFourShift = 32;
   PatWriteCombining = 1;
   EntryNoExecute = QWord(1) shl 63;
+  { A supervisor page's protection key (Linux's _PAGE_BIT_PKEY_BIT0..3). }
+  EntryProtectionKeyShift = 59;
+  EntryProtectionKeyMask = QWord($F) shl 59;
 
   EntryAddressMask = QWord($000FFFFFFFFFF000);
 
@@ -484,6 +493,28 @@ begin
   if UnmapRunInTable(KernelTopLevelTable, StartAddress, PageCount, True, PhysicalPages) and
      Assigned(RemoteInvalidation) then
     RemoteInvalidation(0, StartAddress, PageCount);
+end;
+
+function SetKernelPageProtectionKey(VirtualAddress: QWord; Key: LongWord): Boolean;
+var
+  Level: Integer;
+  Table: PPageTable;
+  Index: Integer;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := False;
+  if Key > 15 then
+    Exit;
+  PreviousLevel := AcquireSpinLock(PageTableLock);
+  if (FindEntry(KernelTopLevelTable, VirtualAddress, Level) <> 0) and (Level = 1) then
+  begin
+    Table := FindPageTable(KernelTopLevelTable, VirtualAddress, False);
+    Index := TableIndex(VirtualAddress, 1);
+    Table^[Index] := (Table^[Index] and not EntryProtectionKeyMask) or (QWord(Key) shl EntryProtectionKeyShift);
+    InvalidateTlbEntry(VirtualAddress);
+    Result := True;
+  end;
+  ReleaseSpinLock(PageTableLock, PreviousLevel);
 end;
 
 function UnmapKernelPage(VirtualAddress: QWord): TPhysicalAddress;

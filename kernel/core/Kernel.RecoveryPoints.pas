@@ -80,6 +80,12 @@ type
     Description: PChar;
     FaultAddress: QWord;
     InstructionAddress: QWord;
+    { Supervisor protection keys (Kernel.Arch.ProtectionKeys): the
+      rights at the point, given back however the call ends, and the
+      thread's thunked kernel calls then (an unwound call leaves its
+      own behind). }
+    Rights: QWord;
+    KernelCallDepth: QWord;
   end;
 
   { A fault survived at Point in a call for Owner (a ledger owner: the
@@ -108,6 +114,10 @@ procedure SetInjectedFaultQuery(Query: TInjectedFaultQuery);
 procedure InitializeRecoveryPoints;
 procedure SetRecoverableCodeQuery(Query: TRecoverableCodeQuery);
 procedure SetRecoveredFaultReport(Report: TRecoveredFaultReport);
+{ Owner (a ledger owner: a device node's id) is driven by a module's
+  driver: with protection keys on, its recoverable calls run with the
+  module's rights. Set when its driver starts (Io.DeviceManager). }
+procedure SetOwnerRunsModuleCode(Owner: LongWord; Runs: Boolean);
 { The log line of a fault survived at Point (passive level, after the
   call returned False). What: the call ("start"). }
 procedure SayRecoveredFault(constref Point: TRecoveryPoint; Location: PChar; What: PChar);
@@ -122,6 +132,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Arch.Cpu,
   Kernel.Arch.Exceptions,
+  Kernel.Arch.ProtectionKeys,
   Kernel.LedgerOwners,
   Runtime.Atomic,
   Debug.Output;
@@ -132,11 +143,14 @@ const
   { The point's stack pointer is at most this far above the fault's
     (a kernel stack, or the interrupt stack deferred calls run on). }
   MaximumUnwindBytes = 1024 * 1024;
+  { Owners (node ids) below this can run with a module's rights. }
+  ModuleOwnerLimit = 4096;
 
 var
   CodeQuery: TRecoverableCodeQuery = nil;
   FaultReport: TRecoveredFaultReport = nil;
   Recovered: Int64;
+  ModuleOwners: array[0..ModuleOwnerLimit div 64 - 1] of QWord;
 
 function ArchCallWithRecoveryPoint(Routine: TRecoverableRoutine; Argument: Pointer; Point: PRecoveryPoint): QWord;
   external name 'ArchCallWithRecoveryPoint';
@@ -158,7 +172,28 @@ begin
   Result := (Address >= QWord(@ArchFaultOnPurpose)) and (Address < QWord(@ArchFaultOnPurposeEnd));
 end;
 
-function CallWithRecoveryPoint(Routine: TRecoverableRoutine; Argument: Pointer; var Point: TRecoveryPoint): Boolean;
+procedure SetOwnerRunsModuleCode(Owner: LongWord; Runs: Boolean);
+var
+  Bit: QWord;
+begin
+  if Owner >= ModuleOwnerLimit then
+    Exit;
+  Bit := QWord(1) shl (Owner mod 64);
+  if Runs then
+    ModuleOwners[Owner div 64] := ModuleOwners[Owner div 64] or Bit
+  else
+    ModuleOwners[Owner div 64] := ModuleOwners[Owner div 64] and not Bit;
+end;
+
+function OwnerRunsModuleCode(Owner: LongWord): Boolean;
+begin
+  Result := (Owner < ModuleOwnerLimit) and ((ModuleOwners[Owner div 64] and (QWord(1) shl (Owner mod 64))) <> 0);
+end;
+
+{ CallWithRecoveryPoint; ModuleRights: Routine runs with a module's
+  protection key rights (when they are on). }
+function CallAtPoint(Routine: TRecoverableRoutine; Argument: Pointer; var Point: TRecoveryPoint;
+  ModuleRights: Boolean): Boolean;
 var
   Thread: PThreadControlBlock;
 begin
@@ -178,8 +213,18 @@ begin
   Point.Description := nil;
   Point.FaultAddress := 0;
   Point.InstructionAddress := 0;
+  Point.Rights := CurrentProtectionKeyRights;
+  Point.KernelCallDepth := Thread^.KernelCalls.Depth;
   Thread^.RecoveryPoint := @Point;
+  if ModuleRights and ProtectionKeysAreOn then
+    SetProtectionKeyRights(ModuleProtectionKeyRights);
   Result := ArchCallWithRecoveryPoint(Routine, Argument, @Point) <> 0;
+  if ProtectionKeysAreOn then
+  begin
+    if CurrentProtectionKeyRights <> Point.Rights then
+      SetProtectionKeyRights(Point.Rights);
+    Thread^.KernelCalls.Depth := Point.KernelCallDepth;
+  end;
   Thread^.RecoveryPoint := Point.Previous;
   if not Result then
   begin
@@ -187,6 +232,11 @@ begin
     Thread^.LedgerOwner := Point.LedgerOwner;
     AtomicIncrement(Recovered);
   end;
+end;
+
+function CallWithRecoveryPoint(Routine: TRecoverableRoutine; Argument: Pointer; var Point: TRecoveryPoint): Boolean;
+begin
+  Result := CallAtPoint(Routine, Argument, Point, False);
 end;
 
 function CallRecoverable(Routine: TRecoverableRoutine; Argument: Pointer; Owner: LongWord; What: PChar): Boolean;
@@ -202,7 +252,7 @@ begin
   end;
   if Assigned(InjectionQuery) and InjectionQuery(Owner, What) then
     Routine := @ArchFaultOnPurpose;
-  Result := CallWithRecoveryPoint(Routine, Argument, Point);
+  Result := CallAtPoint(Routine, Argument, Point, OwnerRunsModuleCode(Owner));
   if Result then
     Exit;
   if Assigned(FaultReport) then
@@ -252,7 +302,9 @@ begin
         (FramePointer + 16 <= Limit) and (Walked < MaximumFrameWalk) do
   begin
     ReturnAddress := PQWord(FramePointer + 8)^;
-    if CodeQuery(ReturnAddress) then
+    { A kernel routine a module called through its protection key
+      thunk returns to the thunks' code, not the module. }
+    if CodeQuery(ReturnAddress) or AddressIsKernelCallReturn(ReturnAddress) then
       Exit(True);
     if PQWord(FramePointer)^ <= FramePointer then
       Break;

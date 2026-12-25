@@ -79,8 +79,13 @@ INJECT = ('nvme:request-lose=25,times=4;'
           'e1000:fault-in=stop,times=1;'
           'virtio-blk:fault-after=4,times=1;'
           'virtio-net:alloc-fail=1,times=1')
+# PROTECTION_KEYS=1 (make recovery-pks-qemu-test): the same with
+# supervisor protection keys on (pks=on, QEMU's TCG with PKS), the test
+# driver's faulting start writing into the kernel's data instead.
+PROTECTION_KEYS = os.environ.get('PROTECTION_KEYS') == '1'
+TEST_OPTIONS = 'recovery,recoveryfault,recoverypks pks=on' if PROTECTION_KEYS else 'recovery,recoveryfault'
 with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
-    options.write(('mode=text autologin=root driver.test=recovery,recoveryfault request.watchdog=3000 driver.inject=' + INJECT +
+    options.write(('mode=text autologin=root driver.test=' + TEST_OPTIONS + ' request.watchdog=3000 driver.inject=' + INJECT +
                    ' ' + os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
@@ -109,8 +114,12 @@ machine = ['-drive', 'if=none,id=nv,format=raw,file=' + os.path.join(work, 'nvme
            '-acpitable', 'file=' + table]
 
 accelerator = ['-accel', 'kvm'] if os.environ.get('ACCEL') == 'kvm' and os.access('/dev/kvm', os.W_OK) else []
+# KVM does not give guests PKS (Linux 7.3's VMX has no PKS support): TCG.
+if PROTECTION_KEYS:
+    accelerator = []
 qemu = subprocess.Popen([
-    'qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '2G', '-smp', '2'] + accelerator + [
+    'qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max,+pks' if PROTECTION_KEYS else 'max', '-m', '2G',
+    '-smp', '2'] + accelerator + [
     '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
     '-drive', 'if=pflash,format=raw,file=' + os.path.join(work, 'vars.fd'),
     '-drive', 'format=raw,file=fat:rw:' + os.path.join(work, 'esp'),
@@ -270,8 +279,18 @@ if shell:
     # --- A fault in module code --------------------------------------------
     check('separated allocations: the test module\'s blocks are in its own heap arena',
           wait_for_pattern(r'\[recovery-test\][^\n]*its blocks are in its own heap arena', 60))
-    check('separated allocations: its write past its block faulted on the guard page',
-          wait_for_pattern(r'recoveryfault: its start writes past its heap block', 30))
+    if PROTECTION_KEYS:
+        check('protection keys: on, the kernel\'s data pages tagged',
+              re.search(r'\[pks\] on: \d+ kernel data pages carry key 1', log()) is not None)
+        found = re.search(r'\[pks\] a switch of IA32_PKRS takes[^\n]*', log())
+        check('protection keys: the switch measured', found is not None)
+        if found:
+            print('[recovery] ' + found.group(0), flush=True)
+        check('protection keys: the test module writes into the kernel\'s data',
+              wait_for_pattern(r'recoverypks: its start writes into the kernel\'s data', 30))
+    else:
+        check('separated allocations: its write past its block faulted on the guard page',
+              wait_for_pattern(r'recoveryfault: its start writes past its heap block', 30))
     check('module fault: the start faulted and was unwound at its recovery point',
           wait_for_pattern(r'recovered from a fault in its driver', 60))
     check('module fault: the ladder started it again',
@@ -281,6 +300,14 @@ if shell:
     check('module fault: the faulted start\'s mapping reads all ones',
           wait_for_pattern(r"faulted start's mapping reads 0x(?i:ffffffff)", 30))
     check('module fault: the test driver runs', wait_for_pattern(r'\[recovery-test\][^\n]*running', 30))
+    if PROTECTION_KEYS:
+        check('protection keys: the kernel\'s data kept its value (the write faulted on its key)',
+              wait_for_pattern(r'the kernel\'s data kept its value: the write faulted on its protection key', 30))
+        found = re.search(r'kernel code given the kernel\'s rights by a fault so far: \d+', log())
+        if found:
+            print('[recovery] ' + found.group(0), flush=True)
+        check('protection keys: the fault was a protection key fault',
+              re.search(r'recovered from a fault in its driver\'s start[^\n]*address 0x', log()) is not None)
 
     # --- The rest of driver.inject= ------------------------------------------
     check('thread: the test driver\'s thread faulted on purpose and was unwound',
