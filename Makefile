@@ -614,13 +614,14 @@ $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FOR
 		--generated $(MODULE_GENERATED_DIRECTORY) --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
 		$(addprefix --unit-directory ,$(KERNEL_UNIT_DIRECTORIES))
 	$(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas
-	@# Units recompiled in a cycle (Kernel.Threads and
+	@# Units compiled in a cycle (Kernel.Threads and
 	@# Kernel.Arch.ContextSwitch) can be left recording each other's old
-	@# checksums after many were removed; the kernel's link does not mind,
-	@# but a module compiled against them would see them compile again. A
-	@# second pass makes them agree (it recompiles only those).
-	@if [ -s $(KERNEL_OBJECT_DIRECTORY)/invalidated.txt ]; then \
-		echo "$(TARGET_FPC) (second pass)"; $(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas; fi
+	@# checksums, after many were removed and in a build from nothing
+	@# alike; the kernel's link does not mind, but a module compiled
+	@# against them would see them compile again. A second pass makes
+	@# them agree (it recompiles only those, under a second when nothing
+	@# else changed).
+	@echo "$(TARGET_FPC) (second pass)"; $(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas
 	python3 -I scripts/build-modules.py build --plan $(MODULE_GENERATED_DIRECTORY)/modules-plan.json \
 		--fpc "$(TARGET_FPC)" --flags "$(KERNEL_FLAGS)" --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
 		--rtl $(RTL_KERNEL_DIRECTORY) --output $(MODULE_DIRECTORY) --version $(SYSTEM_VERSION) \
