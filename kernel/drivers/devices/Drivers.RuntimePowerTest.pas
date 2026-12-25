@@ -75,7 +75,8 @@ uses
   Io.AcpiDevicePower,
   Drivers.Xhci,
   Io.I2cBuses,
-  Io.I2cSmbus,
+  Kernel.LatencyLimits,
+  Runtime.Memory,
   Runtime.Text,
   Relay.Index,
   Debug.Output;
@@ -300,6 +301,58 @@ begin
     'usb: tablet and xHCI down again after the wakeup');
 end;
 
+{ A class's hold (an interface up, a display lit...) and the latency
+  constraints, on the test device (suspended, 200 ms delay). }
+procedure RunClassAndLatencyChecks;
+var
+  Node: PDeviceNode;
+  Request: TDeviceLatencyRequest;
+  ProcessorRequest: TProcessorLatencyRequest;
+  Waited: Int64;
+begin
+  Node := TestNode;
+  Check(WaitForStatus(Node, RuntimePowerSuspended) >= 0, 'class: the test device suspended first');
+  HoldDeviceForClass(LongWord(Node^.Id));
+  Check(WaitForStatus(Node, RuntimePowerActive) >= 0, 'class: a class hold resumes the device');
+  SleepMilliseconds(IdleDelayMilliseconds * 3);
+  Check(StatusOf(Node) = RuntimePowerActive, 'class: held by its class past the delay');
+  ReleaseDeviceForClass(LongWord(Node^.Id));
+  Waited := WaitForStatus(Node, RuntimePowerSuspended);
+  Check(Waited >= 0, 'class: suspended once the class let go');
+  ReleaseDeviceForClass(LongWord(Node^.Id));
+  Check(Node^.PowerClassHolds = 0, 'class: a release without a hold is ignored');
+
+  { dev_pm_qos: 0 keeps it up, any other value lets it suspend. }
+  ZeroMemory(@Request, SizeOf(Request));
+  Check(DeviceResumeLatency(Node) = ResumeLatencyNoConstraint, 'latency: no constraint at first');
+  Check(HoldDevicePower(Node), 'latency: the device held up');
+  Check(AddDeviceLatencyRequest(Node, Request, 0), 'latency: a 0 us resume latency request added');
+  Check(not AddDeviceLatencyRequest(Node, Request, 0), 'latency: the same request not added twice');
+  Check(DeviceResumeLatency(Node) = 0, 'latency: the constraint is 0 us');
+  ReleaseDevicePower(Node);
+  SleepMilliseconds(IdleDelayMilliseconds * 3);
+  Check(StatusOf(Node) = RuntimePowerActive, 'latency: a 0 us constraint keeps it from suspending');
+  UpdateDeviceLatencyRequest(Request, 500);
+  Check(DeviceResumeLatency(Node) = 500, 'latency: the request updated to 500 us');
+  RequestDevicePowerIdle(Node);
+  Check(WaitForStatus(Node, RuntimePowerSuspended) >= 0, 'latency: suspended under a 500 us constraint');
+  RemoveDeviceLatencyRequest(Request);
+  Check(DeviceResumeLatency(Node) = ResumeLatencyNoConstraint, 'latency: no constraint after the removal');
+
+  { cpu_latency_qos. }
+  ZeroMemory(@ProcessorRequest, SizeOf(ProcessorRequest));
+  Check(ProcessorLatencyLimitMicroseconds = ProcessorLatencyDefaultMicroseconds,
+    'latency: the processor limit at its default (2000 s)');
+  Check(AddProcessorLatencyRequest(ProcessorRequest, 0), 'latency: a 0 us processor request added');
+  Check(ProcessorLatencyLimitNanoseconds = 0, 'latency: the processor limit is 0');
+  SleepMilliseconds(50);
+  UpdateProcessorLatencyRequest(ProcessorRequest, 20);
+  Check(ProcessorLatencyLimitNanoseconds = 20000, 'latency: the processor limit follows the update (20 us)');
+  RemoveProcessorLatencyRequest(ProcessorRequest);
+  Check((ProcessorLatencyLimitMicroseconds = ProcessorLatencyDefaultMicroseconds) and
+    (ProcessorLatencyRequestCount = 0), 'latency: the processor limit back at its default');
+end;
+
 { The i801 SMBus host of q35 (8086:2930): suspended between
   transactions (i801_probe's 1000 ms, each transaction held). }
 procedure RunI2cChecks;
@@ -311,7 +364,7 @@ var
   Bus: PI2cBus;
   Index: Integer;
   Node: PDeviceNode;
-  Data: array[0..SmbusDataCapacity] of Byte;
+  Data: array[0..DriverSmbusBlockMaximum + 2] of Byte;
   DataLength: LongWord;
   Outcome: TI2cResult;
   Transfers: QWord;
@@ -437,6 +490,7 @@ begin
   Check(StartCount > Starts, 'driver restarted after the failed resume');
   Check(WaitForStatus(TestNode, RuntimePowerSuspended) >= 0, 'restarted device suspended again');
 
+  RunClassAndLatencyChecks;
   RunUsbChecks;
   RunI2cChecks;
 

@@ -68,6 +68,12 @@
   used, as Linux uses tick-broadcast only for CPUs that enter a
   CPUIDLE_FLAG_TIMER_STOP state (and hpet_select_clockevents makes no
   per-CPU HPET clockevents with ARAT).
+
+  The processor latency limit (Kernel.LatencyLimits, Linux's
+  cpu_latency_qos) bounds the choice: no state whose exit latency is past
+  it, as the menu and teo governors stop at the first such state; with a
+  limit of 0 the halt only. Suspend to idle's deepest state ignores it
+  (cpuidle_enter_s2idle).
 }
 unit Kernel.IdleStates;
 
@@ -138,6 +144,7 @@ uses
   Kernel.Clock,
   Kernel.Arch.IdleStates,
   Kernel.BroadcastTimer,
+  Kernel.LatencyLimits,
   Kernel.Options,
   Runtime.Text,
   Hal.Platform,
@@ -228,8 +235,9 @@ begin
 end;
 
 { The deepest state worth entering for a stay of Expected nanoseconds
-  (only states whose timer runs, unless TimerMayStop). }
-function ChooseState(Expected: QWord; TimerMayStop: Boolean): Integer;
+  (only states whose timer runs, unless TimerMayStop), none whose exit
+  latency is past LatencyLimit (nanoseconds). }
+function ChooseState(Expected: QWord; TimerMayStop: Boolean; LatencyLimit: QWord): Integer;
 var
   Count: Integer;
   Index: Integer;
@@ -239,6 +247,10 @@ begin
   Index := 1;
   while Index < Count do
   begin
+    { menu_select: the states are in order; the first too slow to
+      leave ends the search. }
+    if States[Index].ExitLatencyNanoseconds > LatencyLimit then
+      Break;
     if (States[Index].TargetResidencyNanoseconds <= Expected) and
        (TimerMayStop or ((States[Index].Flags and IdleStateStopsTimer) = 0)) then
       Result := Index;
@@ -248,7 +260,7 @@ end;
 
 { A consistent copy of the state worth entering for a stay of Expected
   nanoseconds, and its number. }
-function TakeState(Expected: QWord; TimerMayStop: Boolean; out State: TIdleState): Integer;
+function TakeState(Expected: QWord; TimerMayStop: Boolean; LatencyLimit: QWord; out State: TIdleState): Integer;
 var
   Sequence: PtrUInt;
 begin
@@ -259,7 +271,7 @@ begin
       CpuRelax;
       Continue;
     end;
-    Result := ChooseState(Expected, TimerMayStop);
+    Result := ChooseState(Expected, TimerMayStop, LatencyLimit);
     State := States[Result];
     FullMemoryBarrier;
   until AtomicLoad(TableSequence) = Sequence;
@@ -281,6 +293,7 @@ var
   State: TIdleState;
   TimerMayStop: Boolean;
   StopsTimer: Boolean;
+  LatencyLimit: QWord;
 begin
   { The idle thread never leaves its processor. }
   Processor := CurrentProcessor;
@@ -317,9 +330,13 @@ begin
     if Expected > SiblingBusyStayNanoseconds then
       Expected := SiblingBusyStayNanoseconds;
   end;
+  LatencyLimit := ProcessorLatencyLimitNanoseconds;
   if DeepestRequested and (Expected > 0) then
+  begin
     Expected := High(QWord);
-  Chosen := TakeState(Expected, TimerMayStop, State);
+    LatencyLimit := High(QWord);
+  end;
+  Chosen := TakeState(Expected, TimerMayStop, LatencyLimit, State);
   Inc(Processor^.IdleStateEntries[Chosen]);
   StopsTimer := TimerMayStop and (ForceBroadcast or ((State.Flags and IdleStateStopsTimer) <> 0));
   if StopsTimer then

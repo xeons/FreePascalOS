@@ -47,7 +47,8 @@
     slack is the thread's;
   - irq_safe devices and memalloc_noio do not exist;
   - the resume latency constraint is a number in the record
-    (ResumeLatencyMicroseconds, Power.LatencyConstraints sets it); 0
+    (ResumeLatencyMicroseconds, Io.RuntimePower's resume latency
+    requests set it); 0
     forbids a suspend as __dev_pm_qos_resume_latency(dev) == 0 does;
   - device links count once per link (SupplierHeld), where Linux's
     rpm_active may count more; a consumer never holds a link twice
