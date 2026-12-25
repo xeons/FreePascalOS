@@ -1140,6 +1140,9 @@ rule that one driver owns a device's power policy.
 
 ### Runtime power
 
+What is built of this is in
+[driver-framework-runtime-power.md](driver-framework-runtime-power.md).
+
 Every node has a **power use count** and an **idle delay**.
 
 - `HoldDevicePower(Node)` raises the count and, if the device is
@@ -1284,7 +1287,7 @@ for a description of the present.
 | IOMMU | interrupt and DMA remapping (docs/architecture/iommu.md): domains, groups, reserved regions, faults, fencing; off on real hardware by default; graphics in identity domains | the node's DMA service on it, user-mode grants, GPU drivers mapping | 7a for the rest |
 | Firmware files | `Io.Firmware`: candidate lists, `updates/` first, optional files, a resume cache, the node's properties (file, size, CRC-32) and events, the buffer a ledger entry (`RequestDeviceFirmware`); drivers still use the one-name `RequestFirmware` | candidate lists, optional files, the manifest's list, a resume cache, recorded versions | 2 (done but the manifest's list, which comes with modules) |
 | System sleep | `RegisterPowerHandler` with five stages (`Io.PowerManagement`) | tree and link order with four phases; drivers' `Suspend` and `Resume` | 3 |
-| Runtime power | none in the framework; a few drivers manage their own device (the AMD GPU's platform power, the USB4 host interface) | use counts, idle delays, power domains, wake | 4a |
+| Runtime power | the core, PCI D-states and PME, ACPI power resources, PCI ports, direct complete, the standby constraint check and NVMe APST ([driver-framework-runtime-power.md](driver-framework-runtime-power.md)); USB selective suspend, xHCI, I2C, amdgpu BOCO, class holds and latency requests not yet | use counts, idle delays, power domains, wake | 4a (done but those) |
 | Recovery | per driver: the Intel Wi-Fi firmware restart; USB re-enumeration; bounded requests; interrupt storm masking; hardware watchdogs | health reporters and one ladder | 9 |
 | Hardware errors | hardware error records ([hardware-errors.md](hardware-errors.md)): x86 machine checks (banks, CMCI, AMD's threshold and deferred interrupts, the poll, the #MC handler), APEI (HEST's generic sources, BERT, ERST, EINJ), PCIe AER and DPC with driver error routines; one ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager. Recovery that needs a driver stopped and started waits for a restart routine (`SetPciRecoveryRestart`); IOMMU faults, storage and USB errors are not records yet; arm64's RAS registers and SDEI are not read | the rest of the sources as records; recovery through the node's ladder | 9a (done but for those), 3 and 9 |
 | Classes | block, network, wireless, sound, input, gamepads, cameras, graphics, backlight, keyboard backlight, ambient light, thermal zones, batteries exist, each with its own registration style | one registration shape taking the node; new classes from the survey | 1 onward, class by class |
