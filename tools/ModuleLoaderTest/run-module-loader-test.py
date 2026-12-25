@@ -221,6 +221,12 @@ def decode_arm64(name, elf, output):
             found = word(place, 8)
         elif kind == 260:
             found = (word(place, 8) + place) & mask
+        elif kind == 258:
+            found = word(place)
+        elif kind == 259:
+            found = word(place, 2)
+        elif kind == 262:
+            found = (sign_extend(word(place, 2), 16) + place) & mask
         elif kind == 261:
             found = (sign_extend(word(place), 32) + place) & mask
         elif kind in (282, 283):
@@ -232,7 +238,7 @@ def decode_arm64(name, elf, output):
         elif kind == 274:
             immediate = ((instruction >> 5) & 0x7FFFF) << 2 | (instruction >> 29) & 3
             found = (place + sign_extend(immediate, 21)) & mask
-        elif kind in (275, 311):
+        elif kind in (275, 276, 311):
             immediate = ((instruction >> 5) & 0x7FFFF) << 2 | (instruction >> 29) & 3
             found = ((place & ~0xFFF) + (sign_extend(immediate, 21) << 12)) & mask
             target &= ~0xFFF

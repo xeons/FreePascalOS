@@ -14,3 +14,6 @@ dist/
 !boot/native/arm64/*.s
 !rtl/fpc/*.s
 __pycache__/
+
+# The module loader host test's sample objects.
+!tools/ModuleLoaderTest/*.s
