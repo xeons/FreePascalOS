@@ -55,6 +55,17 @@ function SuspendDevices: Boolean;
 { Resumes what SuspendDevices suspended. }
 procedure ResumeDevices;
 
+{ The system's sleep and a module change (Modules.Unload) one at a time,
+  as Linux's lock_system_sleep (system_transition_mutex): a change asked
+  for while devices sleep waits for their resume, a sleep asked for
+  while a change runs waits for it. SuspendDevices takes it and
+  ResumeDevices gives it back (it gives it back itself when it fails). }
+procedure InitializeSystemSleepLock;
+procedure LockSystemSleep;
+procedure UnlockSystemSleep;
+{ Devices are suspended (or being suspended or resumed) now. }
+function SystemSleepRunning: Boolean;
+
 implementation
 
 uses
@@ -65,6 +76,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceSleepOrder,
   Io.RuntimePower,
+  Kernel.Mutex,
   Debug.Output;
 
 const
@@ -280,7 +292,46 @@ begin
   SuspendedNodes := 0;
 end;
 
+var
+  TransitionLock: TMutex;
+  SleepRunning: Boolean;
+
+procedure InitializeSystemSleepLock;
+begin
+  InitializeMutex(TransitionLock);
+  SleepRunning := False;
+end;
+
+procedure LockSystemSleep;
+begin
+  AcquireMutex(TransitionLock);
+end;
+
+procedure UnlockSystemSleep;
+begin
+  ReleaseMutex(TransitionLock);
+end;
+
+function SystemSleepRunning: Boolean;
+begin
+  Result := SleepRunning;
+end;
+
+function SuspendDevicesLocked: Boolean; forward;
+
 function SuspendDevices: Boolean;
+begin
+  LockSystemSleep;
+  SleepRunning := True;
+  Result := SuspendDevicesLocked;
+  if not Result then
+  begin
+    SleepRunning := False;
+    UnlockSystemSleep;
+  end;
+end;
+
+function SuspendDevicesLocked: Boolean;
 var
   Position: LongInt;
   Node: PDeviceNode;
@@ -394,6 +445,11 @@ begin
   NoInterruptsDone := False;
   LateDone := False;
   ReleaseDevicePowerAfterSleep;
+  if SleepRunning then
+  begin
+    SleepRunning := False;
+    UnlockSystemSleep;
+  end;
   if Slowest.Name <> nil then
   begin
     DebugBeginMessage;

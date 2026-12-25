@@ -118,7 +118,7 @@ function RecoverNodeByRestart(Node: PDeviceNode; Reset: TRecoveryResetRoutine; C
   took is reclaimed, the function fenced and Reset run, and the node is
   started again. Passive level. }
 function RecoverFailedNode(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
-  Capacity: PtrUInt): TRecoveryRestartOutcome;
+  Capacity: PtrUInt; Chosen: PDriverDescription = nil): TRecoveryRestartOutcome;
 { The ladder gave up on Node: with CallStop, it and what depends on it
   stop (its class devices failed, as an unbind; the dependents wait for
   it); without (its driver did not return), nothing of its driver is
@@ -126,6 +126,42 @@ function RecoverFailedNode(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Cont
   nothing starts it again this boot. Returns the leaks found. Passive
   level. }
 function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar): LongWord;
+
+{ --- Module changes (Modules.Unload; docs/architecture/
+  driver-framework-recovery.md, "As built (phase 7)") --- }
+
+type
+  TNodeSwapOutcome = (
+    NodeSwapped,
+    { The new driver did not start it: the old one drives it again. }
+    NodeSwapRolledBack,
+    { Not done: its driver (or a dependent's) cannot stop, or the node
+      is not started (Reason). Nothing changed. }
+    NodeSwapRefused,
+    { Its driver's stop failed: the node is failed (its recovery's). }
+    NodeSwapStopFailed,
+    { Neither the new driver nor the old one started it again. }
+    NodeSwapNotStarted);
+
+{ Node or what stops with it holds the system volume (its disk's name in
+  Disk). }
+function NodePlanHoldsSystemVolume(Node: PDeviceNode; Disk: PChar; Capacity: PtrUInt): Boolean;
+{ Node and what depends on it stop, their class devices held (requests
+  wait, a sound stream pauses), and Node starts with New, Reset run
+  between (nil: none); if New does not start it, Old does (rolled back).
+  A failed node (not held) is started with New the same way, as its
+  recovery. The held requests are let through once it runs. Passive
+  level. }
+function SwapNodeDriver(Node: PDeviceNode; New, Old: PDriverDescription; Reset: TRecoveryResetRoutine;
+  Context: Pointer; Reason: PChar; Capacity: PtrUInt): TNodeSwapOutcome;
+{ Node's driver goes (its module is being unloaded): Node and what
+  depends on it stop as at an unbind (its class devices fail), and Node
+  is left without a driver (DEVICE-NO-DRIVER/MODULE-UNLOADED) until a
+  module with a driver for it is loaded; its dependents wait. A node its
+  driver failed on is left the same way, nothing of its driver called.
+  False (Reason) if a driver of the plan cannot stop or its stop failed.
+  Passive level. }
+function ReleaseNodeForUnload(Node: PDeviceNode; Reason: PChar; Capacity: PtrUInt): Boolean;
 
 implementation
 
@@ -156,12 +192,18 @@ uses
   Io.SubFunctions,
   Io.RuntimePower,
   Io.HealthReporters,
+  PendingModulesAbi,
+  Io.DeviceSleep,
   Debug.Output;
 
 const
   { TAbiDeviceAction.Flags, the kernel's own: a restart that is its
     recovery's (the stopped node says DEVICE-STOPPED/RECOVERING). }
   ActionForRecovery = $80000000;
+  { A swap's stop (DEVICE-STOPPED/SWAPPING) and an unload's
+    (DEVICE-NO-DRIVER/MODULE-UNLOADED). }
+  ActionForSwap = $40000000;
+  ActionForUnload = $20000000;
 
 const
   MaximumPlanNodes = 128;
@@ -181,6 +223,16 @@ var
   ActionLock: TMutex;
   Plan: PActionPlan;
   FencedNodes: array[0..63] of QWord;
+
+{ Ends an action: the plan is cleared before the lock is let go, so that
+  no driver description of a module unloaded later stays named in it
+  (Modules.References would find it and keep the module). }
+procedure ReleaseActions;
+begin
+  if Plan <> nil then
+    ZeroMemory(Plan, SizeOf(TActionPlan));
+  ReleaseMutex(ActionLock);
+end;
 
 function NodeCanStop(Node: PDeviceNode): Boolean;
 begin
@@ -580,6 +632,7 @@ end;
 { Leaves Node failed (a deadline missed or a stop refused). }
 procedure FailStop(Node: PDeviceNode; StatusCode: LongWord; Reason: PChar; var Action: TAbiDeviceAction);
 begin
+  ReleaseFailedStopBinding(Node);
   SetDeviceNodeState(Node, DeviceStateFailed, StatusCode, Reason, DeviceEventStartFailed);
   SetReason(Action, @Node^.Location[0]);
   AppendReason(Action, ': ');
@@ -684,7 +737,13 @@ begin
     Plan^.Stopped[Index] := True;
     if Index = 0 then
     begin
-      if Action.Action = DeviceActionUnbind then
+      if (Action.Flags and ActionForUnload) <> 0 then
+        ForgetNodeDriver(Node, DeviceStateNoDriver, DeviceStatusNoDriverModuleUnloaded,
+          'its driver''s module was unloaded')
+      else if (Action.Flags and ActionForSwap) <> 0 then
+        ForgetNodeDriver(Node, DeviceStateStopped, DeviceStatusStoppedForSwap,
+          'stopped for its driver''s module to be replaced')
+      else if Action.Action = DeviceActionUnbind then
         ForgetNodeDriver(Node, DeviceStateUnbound, DeviceStatusUnboundByAdministrator, 'unbound by the administrator')
       else if (Action.Flags and ActionForRecovery) <> 0 then
         ForgetNodeDriver(Node, DeviceStateStopped, DeviceStatusRecovering, 'stopped for its recovery')
@@ -880,7 +939,7 @@ begin
     else if not DryRun then
       if DoAction(Action, Target, Chosen) then
         Action.Done := 1;
-    ReleaseMutex(ActionLock);
+    ReleaseActions;
     Exit;
   end;
   if Target^.State <> DeviceStateStarted then
@@ -889,7 +948,7 @@ begin
     AppendReason(Action, DeviceStateName(Target^.State));
     AppendReason(Action, ')');
     Action.Severity := DeviceImpactRefused;
-    ReleaseMutex(ActionLock);
+    ReleaseActions;
     Exit;
   end;
   BuildPlan(Target);
@@ -898,14 +957,14 @@ begin
   if DryRun or (Action.Severity = DeviceImpactRefused) or
      ((Action.Severity = DeviceImpactForcedOnly) and ((Action.Flags and DeviceActionForce) = 0)) then
   begin
-    ReleaseMutex(ActionLock);
+    ReleaseActions;
     Exit;
   end;
   SayNode(Target, 'an action of the administrator''s begins');
   if DoAction(Action, Target, Chosen) then
     Action.Done := 1;
   Action.Generation := DeviceTreeGeneration;
-  ReleaseMutex(ActionLock);
+  ReleaseActions;
 end;
 
 { Something of Node's plan still runs a driver. }
@@ -980,7 +1039,7 @@ begin
     end;
     Result := Action^.Leaks;
   end;
-  ReleaseMutex(ActionLock);
+  ReleaseActions;
   FreeKernelMemory(Action);
 end;
 
@@ -1018,7 +1077,7 @@ begin
     SettlePlan;
   end;
   Result := Action^.Leaks;
-  ReleaseMutex(ActionLock);
+  ReleaseActions;
   FreeKernelMemory(Action);
 end;
 
@@ -1088,7 +1147,7 @@ begin
   if Node^.State <> DeviceStateStarted then
   begin
     CopyText(Reason, 'it is not started', Capacity);
-    ReleaseMutex(ActionLock);
+    ReleaseActions;
     FreeKernelMemory(Action);
     Exit;
   end;
@@ -1100,7 +1159,7 @@ begin
   begin
     { Something of the plan cannot stop: nothing is stopped. }
     CopyText(Reason, @Action^.Reason[0], Capacity);
-    ReleaseMutex(ActionLock);
+    ReleaseActions;
     FreeKernelMemory(Action);
     Exit;
   end;
@@ -1112,7 +1171,7 @@ begin
     CopyText(Reason, @Action^.Reason[0], Capacity);
     StartPlan(False, nil);
     SettlePlan;
-    ReleaseMutex(ActionLock);
+    ReleaseActions;
     FreeKernelMemory(Action);
     Exit(RecoveryRestartStopFailed);
   end;
@@ -1129,14 +1188,15 @@ begin
     CopyText(Reason, @PlanNode(0)^.StatusText[0], Capacity);
     Result := RecoveryRestartNotStarted;
   end;
-  ReleaseMutex(ActionLock);
+  ReleaseActions;
   FreeKernelMemory(Action);
 end;
 
 function RecoverFailedNode(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
-  Capacity: PtrUInt): TRecoveryRestartOutcome;
+  Capacity: PtrUInt; Chosen: PDriverDescription): TRecoveryRestartOutcome;
 var
   Owner: LongWord;
+  Saved: PDriverDescription;
 begin
   Result := RecoveryRestartRefused;
   if Capacity > 0 then
@@ -1153,7 +1213,7 @@ begin
   if (Node^.State <> DeviceStateFailed) or (Node^.HeldStatus <> 0) then
   begin
     CopyText(Reason, 'it is not failed', Capacity);
-    ReleaseMutex(ActionLock);
+    ReleaseActions;
     Exit;
   end;
   Owner := LongWord(Node^.Id);
@@ -1172,9 +1232,14 @@ begin
   if Assigned(Reset) then
     Reset(Node, Context);
   { No BoundCount to give back: a failed start never counted, a failed
-    stop gave its count back (MarkDeviceNodeFailed). }
+    stop gave its count back (FailStop, MarkDeviceNodeFailed). }
+  Saved := Node^.ChosenDriver;
+  if Chosen <> nil then
+    Node^.ChosenDriver := Chosen;
   if PrepareNodeForBinding(Node) then
     BindDevices;
+  if Chosen <> nil then
+    Node^.ChosenDriver := Saved;
   if Node^.State = DeviceStateStarted then
     RetryFailedChildren(Node);
   SettleClassDevicesOfNode(Owner);
@@ -1185,7 +1250,7 @@ begin
     CopyText(Reason, @Node^.StatusText[0], Capacity);
     Result := RecoveryRestartNotStarted;
   end;
-  ReleaseMutex(ActionLock);
+  ReleaseActions;
 end;
 
 function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar): LongWord;
@@ -1227,14 +1292,258 @@ begin
     HoldDeviceNode(Node, DeviceStatusRecoveryLimit, Reason)
   else
     HoldDeviceNode(Node, DeviceStatusDriverHung, Reason);
-  ReleaseMutex(ActionLock);
+  ReleaseActions;
   if Action <> nil then
     FreeKernelMemory(Action);
+end;
+
+{ --- Module changes ------------------------------------------------------------ }
+
+function PlanHoldsSystemVolumeLocked(Disk: PChar; Capacity: PtrUInt): Boolean;
+var
+  Index: LongInt;
+  Users: array[0..DeviceActionMaximumUsers - 1] of TAbiDeviceUser;
+  Found: LongInt;
+  User: LongInt;
+begin
+  Result := False;
+  for Index := 0 to Plan^.Stop.Count - 1 do
+  begin
+    Found := DescribeClassUsersOfNode(LongWord(PlanNode(Index)^.Id), @Users[0], Length(Users));
+    for User := 0 to Found - 1 do
+      if Users[User].Kind = DeviceUserSystemVolume then
+      begin
+        CopyText(Disk, @Users[User].Name[0], Capacity);
+        Exit(True);
+      end;
+  end;
+end;
+
+function NodePlanHoldsSystemVolume(Node: PDeviceNode; Disk: PChar; Capacity: PtrUInt): Boolean;
+var
+  Action: PAbiDeviceAction;
+begin
+  Result := False;
+  if Capacity > 0 then
+    Disk[0] := #0;
+  if (Node = nil) or (Node^.State = DeviceStateRemoved) then
+    Exit;
+  Action := AllocateActionAndPlan;
+  if Action = nil then
+    Exit;
+  AcquireMutex(ActionLock);
+  BuildPlan(Node);
+  Result := PlanHoldsSystemVolumeLocked(Disk, Capacity);
+  ReleaseActions;
+  FreeKernelMemory(Action);
+end;
+
+{ What a driver's failed start left (its ledger's), fenced and taken
+  back: as RecoverFailedNode before its start. }
+procedure CleanUpFailedStart(Node: PDeviceNode);
+var
+  Owner: LongWord;
+begin
+  Owner := LongWord(Node^.Id);
+  ForgetNodeHealthReporters(Node);
+  FenceNode(Node);
+  FenceStaleDriver(Node);
+  UnregisterPowerHandlersOf(Owner);
+  MarkLedgerOwnerRemoved(Owner);
+  if CheckRemovedOwner(Owner, 'its new driver''s failed start') > 0 then
+    ReclaimLedgerOwner(Owner);
+end;
+
+{ Node (its plan's target, stopped) starts with Driver; True if it did.
+  Its choice of driver is the one it had (nil, the administrator's)
+  once it runs. }
+function StartTargetWith(Node: PDeviceNode; Driver: PDriverDescription; Saved: PDriverDescription;
+  Old: PDriverDescription): Boolean;
+begin
+  StartPlan(True, Driver);
+  Result := TargetStarted;
+  if (Saved = Old) and (Saved <> nil) then
+    Node^.ChosenDriver := Driver
+  else
+    Node^.ChosenDriver := Saved;
+end;
+
+function SwapFailedNode(Node: PDeviceNode; New, Old: PDriverDescription; Reset: TRecoveryResetRoutine;
+  Context: Pointer; Reason: PChar; Capacity: PtrUInt): TNodeSwapOutcome;
+begin
+  if RecoverFailedNode(Node, Reset, Context, Reason, Capacity, New) = RecoveryRestartRecovered then
+    Exit(NodeSwapped);
+  { Not started by the new copy either: as it was, failed, for its
+    recovery. }
+  Result := NodeSwapNotStarted;
+end;
+
+function SwapNodeDriver(Node: PDeviceNode; New, Old: PDriverDescription; Reset: TRecoveryResetRoutine;
+  Context: Pointer; Reason: PChar; Capacity: PtrUInt): TNodeSwapOutcome;
+var
+  Action: PAbiDeviceAction;
+  Saved: PDriverDescription;
+  Why: array[0..DeviceStatusTextLength - 1] of Char;
+begin
+  Result := NodeSwapRefused;
+  if Capacity > 0 then
+    Reason[0] := #0;
+  if (Node = nil) or (New = nil) then
+    Exit;
+  if (Node^.State = DeviceStateFailed) and (Node^.HeldStatus = 0) then
+    Exit(SwapFailedNode(Node, New, Old, Reset, Context, Reason, Capacity));
+  if Node^.State <> DeviceStateStarted then
+  begin
+    CopyText(Reason, 'it is not started (', Capacity);
+    AppendText(Reason, Capacity, DeviceStateName(Node^.State));
+    AppendText(Reason, Capacity, ')');
+    Exit;
+  end;
+  if not NodeCanStop(Node) then
+  begin
+    CopyText(Reason, NodeStopRefusal(Node), Capacity);
+    Exit;
+  end;
+  Action := AllocateActionAndPlan;
+  if Action = nil then
+  begin
+    CopyText(Reason, 'out of memory', Capacity);
+    Exit;
+  end;
+  AcquireMutex(ActionLock);
+  if Node^.State <> DeviceStateStarted then
+  begin
+    CopyText(Reason, 'it is not started', Capacity);
+    ReleaseActions;
+    FreeKernelMemory(Action);
+    Exit;
+  end;
+  BuildPlan(Node);
+  Action^.Action := DeviceActionRebind;
+  Action^.Flags := ActionForSwap;
+  ComputeImpact(Action^, True);
+  if Action^.Severity = DeviceImpactRefused then
+  begin
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+    ReleaseActions;
+    FreeKernelMemory(Action);
+    Exit;
+  end;
+  Action^.Reason[0] := #0;
+  SayNode(Node, 'its driver''s module is being replaced: it stops, its requests held');
+  Saved := Node^.ChosenDriver;
+  if not StopPlan(Action^) then
+  begin
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+    StartPlan(False, nil);
+    SettlePlan;
+    ReleaseActions;
+    FreeKernelMemory(Action);
+    Exit(NodeSwapStopFailed);
+  end;
+  if Assigned(Reset) and Plan^.Stopped[0] and (Node^.State <> DeviceStateRemoved) then
+    Reset(Node, Context);
+  if StartTargetWith(Node, New, Saved, Old) then
+  begin
+    RetryFailedChildren(Node);
+    SettlePlan;
+    ReleaseActions;
+    FreeKernelMemory(Action);
+    Exit(NodeSwapped);
+  end;
+  { The new copy's driver did not start it: the old one does again, the
+    requests still held. }
+  CopyText(@Why[0], @Node^.StatusText[0], SizeOf(Why));
+  CopyText(Reason, 'the new copy''s driver did not start it: ', Capacity);
+  AppendText(Reason, Capacity, @Why[0]);
+  SayNode(Node, @Reason[0]);
+  if Node^.State = DeviceStateFailed then
+    CleanUpFailedStart(Node);
+  if (Old <> nil) and (Node^.State <> DeviceStateRemoved) then
+  begin
+    Node^.ChosenDriver := Old;
+    if PrepareNodeForBinding(Node) then
+      BindDevices;
+    Node^.ChosenDriver := Saved;
+  end;
+  if TargetStarted then
+  begin
+    RetryFailedChildren(Node);
+    Result := NodeSwapRolledBack;
+  end
+  else
+    Result := NodeSwapNotStarted;
+  SettlePlan;
+  ReleaseActions;
+  FreeKernelMemory(Action);
+end;
+
+function ReleaseNodeForUnload(Node: PDeviceNode; Reason: PChar; Capacity: PtrUInt): Boolean;
+var
+  Action: PAbiDeviceAction;
+begin
+  Result := False;
+  if Capacity > 0 then
+    Reason[0] := #0;
+  if (Node = nil) or (Node^.State = DeviceStateRemoved) then
+    Exit(True);
+  Action := AllocateActionAndPlan;
+  if Action = nil then
+  begin
+    CopyText(Reason, 'out of memory', Capacity);
+    Exit;
+  end;
+  AcquireMutex(ActionLock);
+  if Node^.State <> DeviceStateStarted then
+  begin
+    { Its driver failed on it (or it is held, disabled): nothing of the
+      driver is called; what it took is fenced and taken back, and the
+      node waits for another driver (a held one stays held). }
+    ForgetNodeHealthReporters(Node);
+    HoldClassDevicesOfNode(LongWord(Node^.Id), ClassHoldFail, 0);
+    SettleClassDevicesOfNode(LongWord(Node^.Id));
+    if Node^.State = DeviceStateFailed then
+      CleanUpFailedStart(Node);
+    if Node^.HeldStatus = 0 then
+      SetDeviceNodeState(Node, DeviceStateNoDriver, DeviceStatusNoDriverModuleUnloaded,
+        'its driver''s module was unloaded', DeviceEventDriverUnbound);
+    ReleaseActions;
+    FreeKernelMemory(Action);
+    Exit(True);
+  end;
+  if not NodeCanStop(Node) then
+  begin
+    CopyText(Reason, NodeStopRefusal(Node), Capacity);
+    ReleaseActions;
+    FreeKernelMemory(Action);
+    Exit;
+  end;
+  BuildPlan(Node);
+  Action^.Action := DeviceActionUnbind;
+  Action^.Flags := ActionForUnload;
+  ComputeImpact(Action^, False);
+  if Action^.Severity = DeviceImpactRefused then
+  begin
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+    ReleaseActions;
+    FreeKernelMemory(Action);
+    Exit;
+  end;
+  Action^.Reason[0] := #0;
+  Result := StopPlan(Action^);
+  if not Result then
+    CopyText(Reason, @Action^.Reason[0], Capacity);
+  { The dependents wait for it. }
+  StartPlan(False, nil);
+  SettlePlan;
+  ReleaseActions;
+  FreeKernelMemory(Action);
 end;
 
 procedure InitializeDeviceStopping;
 begin
   InitializeMutex(ActionLock);
+  InitializeSystemSleepLock;
   SetBeforeStartHook(@UnfenceBeforeStart);
   RegisterBlockDeviceHolds;
   RegisterNetworkAdapterHolds;

@@ -81,6 +81,14 @@ begin
   Decision := DecideRecovery(Budget, Now + 3600000);
   Check(not Decision.Proceed, 'budget: given up until reboot');
   Check((Budget.Total = 3) and (Budget.Succeeded = 1), 'budget: totals');
+  { The system volume's node past its budget (migration phase 7): not
+    given up, the longest delay and the bus's reset, each time. }
+  Decision := DecideBeyondBudget(Budget);
+  Check(Decision.Proceed and not Budget.GaveUp and (Decision.DelayMilliseconds = 4000) and
+    (Decision.Reset = RecoveryResetBus) and (Decision.Attempt = RecoveryLimit) and (Budget.Total = 4),
+    'budget: the system volume''s node is recovered past its budget');
+  Decision := DecideRecovery(Budget, Now + 3600001);
+  Check(Decision.Proceed, 'budget: and its next failure is recovered again (the old ones left the window)');
 
   { The window slides: a recovery 10 minutes old no longer counts. }
   ResetRecoveryBudget(Budget);

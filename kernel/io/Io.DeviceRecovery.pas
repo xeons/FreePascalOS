@@ -59,9 +59,18 @@
   pre_reset). Devices joined by a partner link are recovered with it.
 
   A failure that may have damaged the driver's data (a fault in its
-  code, a hang) would have a fresh copy of its module loaded: that
-  needs unloading (migration phase 7), so the same copy is started
-  again, its data as the fault left it; the log says so.
+  code, a request that hung) has a fresh copy of its module loaded
+  (migration phase 7, Modules.Unload): every device of the module moves
+  to the fresh copy (their requests held), the failed one with its
+  reset, and the old copy is unloaded. A call into the driver that never
+  returned no longer disables the node at once: the node is fenced and
+  left by its driver without a call into it, the fresh copy starts it,
+  and the old copy is kept loaded (hung) until that call returns. A
+  built-in driver is started again as it is.
+
+  The node the system volume is on is never disabled past its budget:
+  without it the system cannot load a program, so its recovery goes on
+  (each attempt after the longest delay, with the bus's reset).
 }
 unit Io.DeviceRecovery;
 
@@ -72,6 +81,7 @@ interface
 uses
   Abi.SystemCalls,
   Io.DeviceNodes,
+  Io.DeviceStopping,
   Io.RecoveryPolicy;
 
 type
@@ -105,6 +115,17 @@ procedure StartDeviceRecovery;
 procedure ReportDeviceFailure(Node: PDeviceNode; Kind: TDeviceFailureKind; Text: PChar);
 procedure RegisterBusRecovery(Bus: LongWord; Target: TBusRecoveryTarget; Reset: TBusResetRoutine);
 procedure SetRecoveryHealthRoutines(Dump: TRecoveryDumpRoutine; Outcome: TRecoveryOutcomeRoutine);
+
+type
+  { Modules.Unload's: Node (its driver a module's) recovered on a fresh
+    copy of its module (Hung: a call into its driver never returned, so
+    nothing of that copy is called for Node). False if it does not
+    apply (a built-in driver, a library others link against): the
+    ladder restarts the node as it is. }
+  TFreshModuleRecovery = function(Node: PDeviceNode; Hung: Boolean; Reset: TRecoveryResetRoutine;
+    Context: Pointer; Reason: PChar; Capacity: PtrUInt; out Outcome: TRecoveryRestartOutcome): Boolean;
+
+procedure SetFreshModuleRecovery(Routine: TFreshModuleRecovery);
 { False if Node never failed. }
 function DescribeNodeRecovery(Node: PDeviceNode; out Summary: TNodeRecoverySummary): Boolean;
 { Recovery gave up on Node (disabled until reboot). }
@@ -135,7 +156,6 @@ uses
   Io.TextBuffers,
   Io.DeviceEvents,
   Io.DeviceManager,
-  Io.DeviceStopping,
   Io.DriverCalls,
   Io.PciBus,
   Io.PciReset,
@@ -492,14 +512,29 @@ begin
     Result := nil;
 end;
 
+var
+  FreshRecovery: TFreshModuleRecovery;
+
+procedure SetFreshModuleRecovery(Routine: TFreshModuleRecovery);
+begin
+  FreshRecovery := Routine;
+end;
+
 function RestartWithReset(Node: PDeviceNode; Strength: TRecoveryResetKind; out Outcome: TRecoveryRestartOutcome;
-  Reason: PChar; Capacity: PtrUInt): Boolean;
+  Reason: PChar; Capacity: PtrUInt; Fresh: Boolean = False): Boolean;
 var
   Reset: TResetContext;
 begin
   Reset.Strength := Strength;
   Reset.Text[0] := #0;
   Reset.Done := False;
+  if Fresh and Assigned(FreshRecovery) and
+     FreshRecovery(Node, False, @ResetForRecovery, @Reset, Reason, Capacity, Outcome) then
+  begin
+    if Reset.Text[0] <> #0 then
+      SayNode(Node, @Reset.Text[0], nil);
+    Exit(Outcome = RecoveryRestartRecovered);
+  end;
   if Node^.State = DeviceStateFailed then
     Outcome := RecoverFailedNode(Node, @ResetForRecovery, @Reset, Reason, Capacity)
   else
@@ -641,17 +676,46 @@ begin
   UnlockDeviceTree;
 
   { A driver that did not return cannot be stopped, nor its memory freed
-    under it: only a fresh copy of its module could take over. }
+    under it: a fresh copy of its module takes over, the old one kept
+    until the call returns. }
   if not FailureAllowsStop(Failure.Kind) then
   begin
     Item^.InProgress := True;
-    GiveUp(Target, Item, 'its driver did not return (a fresh copy of its module needs unloading, migration phase 7)',
-      False);
+    Reason[0] := #0;
+    if Assigned(FreshRecovery) and FreshRecovery(Target, True, nil, nil, @Reason[0], SizeOf(Reason), Outcome) then
+    begin
+      NoteRecoveryOutcome(Item^.Budget, Outcome = RecoveryRestartRecovered);
+      Item^.InProgress := False;
+      if Outcome = RecoveryRestartRecovered then
+      begin
+        Inc(RecoveredCount);
+        SayNode(Target, 'recovered on a fresh copy of its module (the old copy is kept until its call returns)',
+          nil);
+        SetStateProperty(Target, 'recovered');
+        PostStep(Target, DeviceEventRecoveryStep, 'recovered on a fresh module copy');
+        if Assigned(OutcomeRoutine) then
+          OutcomeRoutine(Target, True);
+        Exit;
+      end;
+      Inc(FailedCount);
+      SayNode(Target, 'not recovered on a fresh copy of its module: ', @Reason[0]);
+      Item^.InProgress := True;
+    end;
+    GiveUp(Target, Item, 'its driver did not return (a built-in driver, or a fresh copy of its module did not '
+      + 'start it)', False);
     Item^.InProgress := False;
     Exit;
   end;
 
   Decision := DecideRecovery(Item^.Budget, UptimeMilliseconds);
+  { The system volume's node is not given up on: without it nothing
+    loads a program, so the recovery goes on, slowly. }
+  if not Decision.Proceed and NodePlanHoldsSystemVolume(Target, @Reason[0], SizeOf(Reason)) then
+  begin
+    SayNode(Target, 'past its recovery budget, but the system volume is on it: recovery goes on, disk ',
+      @Reason[0]);
+    Decision := DecideBeyondBudget(Item^.Budget);
+  end;
   if not Decision.Proceed then
   begin
     Item^.InProgress := True;
@@ -682,13 +746,10 @@ begin
 
   if FrameworkFound(Failure.Kind) and Assigned(DumpRoutine) then
     DumpRoutine(Target, DeviceFailureKindName(Failure.Kind));
-  if FailureWantsFreshModule(Failure.Kind) then
-    SayNode(Target, 'its driver is started again as it is: a fresh copy of its module needs unloading ',
-      '(migration phase 7)');
-
   Partner := PartnerOf(Target);
   Reason[0] := #0;
-  Recovered := RestartWithReset(Target, Decision.Reset, Outcome, @Reason[0], SizeOf(Reason));
+  Recovered := RestartWithReset(Target, Decision.Reset, Outcome, @Reason[0], SizeOf(Reason),
+    FailureWantsFreshModule(Failure.Kind));
   if Partner <> nil then
   begin
     SayNode(Partner, 'recovered with its partner ', @Target^.Location[0]);
