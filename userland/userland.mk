@@ -633,7 +633,10 @@ $(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
 # kernel's builds of dual-mode drivers share (kernel/drivers/gamepads,
 # Drivers.QmkVia), and its manifest, driver.toml, copied beside it as
 # <name>.toml (installed as /lib/drivers/<name>/driver.toml).
-DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fukernel/drivers/hid
+# kernel/io: the device manager's Drivers.UsbFunctionInterfaces, which
+# the USB video driver's and the test driver's streams parse with (in
+# the core since the relay's USB side moved to the usb group).
+DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/io
 # The print service's protocol, which the USB printer driver speaks.
 DRIVER_EXTRA_UNITS_usb-printer := -Fuuserland/system/printservice
 $(USER_DRIVER_OUTPUT)/usb-printer.so: $(wildcard userland/system/printservice/Print.Protocol.pas)
