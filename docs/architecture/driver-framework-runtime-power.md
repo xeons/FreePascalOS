@@ -130,8 +130,10 @@ Differences kept on purpose:
   `_PRx` or `_PSx`, D0 and D3hot always, D3cold only with `_PR3`;
 - every PCI function's companion initialized as it is attached
   (`acpi_bus_init_power`: its state read, the resources of that state
-  counted), so a resource shared with a port is not turned off under
-  another device when the port suspends;
+  counted), and every ACPI platform device whose `_PR0` names
+  resources once the namespace is loaded, so a resource shared with a
+  port or a controller is not turned off under another device when
+  that one suspends;
 - power resources counted per user: `_ON` when the first takes it,
   `_OFF` after the last lets go, a list turned on in order and off in
   reverse, a failure undone;
@@ -377,7 +379,10 @@ NVMe's option: `nvme.ps-max-latency-us=N` (Linux's
   (`tools/RuntimePowerTest/runtime-power.asl`: the port's companion with
   a power resource for D0 and D3hot, an LPS0 device with one
   constraint). The idle device goes to D3hot after its 200 ms, the
-  port after it to D3cold with the power resource off; a hold brings
+  port after it to D3hot through its companion (QEMU's port has no
+  power management capability, so `d3cold_allowed` is off as in Linux,
+  and `_PR3`'s resource stays on; a port with the capability goes to
+  D3cold with the resource off); a hold brings
   both back with the command register and BARs restored; a release
   waits the delay; a failed resume is reported and the driver
   restarted; Device Manager shows both; a restart leaves no hold;
@@ -391,6 +396,81 @@ NVMe's option: `nvme.ps-max-latency-us=N` (Linux's
   resuming both, a remote wakeup (the tablet moved through QMP) resuming
   it, both down again; and q35's i801 suspending between transactions
   1000 ms after the last. 77 checks.
+
+## The independent after-pass (second reviewer)
+
+Each area was read again against Linux 7.3.7 by a reviewer who had not
+written it. What was changed, and why:
+
+- **PCI `d3cold_allowed`**: it was set for every function; Linux's
+  `pci_pm_init` sets it only when the function has the power management
+  capability. A function without one let the port above it go to D3
+  (`pci_dev_check_d3cold` refuses) and reached D3cold through its
+  companion (`acpi_pci_choose_state` caps it at D3hot). Now as Linux.
+  QEMU's `pcie-root-port` has no capability, so the test's port now
+  goes to D3hot through its companion; the D3cold checks stay for a port
+  with the capability (real root ports have it).
+- **A bridge out of D3cold** slept a fixed 100 ms and then asked what is
+  below to resume. Linux's `pci_bridge_wait_for_secondary_bus`: nothing
+  without functions below (or none with a `d3cold_delay`), 100 ms and
+  then `pci_dev_wait` for the first function at up to 5 GT/s (Data Link
+  Layer Link Active checked before the long wait), the link up first
+  (`pcie_wait_for_link_delay`) above 5 GT/s, 1100 ms on conventional
+  PCI; a link that does not come back leaves what is below unresumed
+  (Linux marks it disconnected). A Gen3 or Gen4 link slower than 100 ms
+  to train would have had its functions read all ones and be restarted.
+  Not reached by the QEMU test (its port has no D3cold).
+- **ACPI power resources of platform devices**: only PCI companions
+  were initialized from boot; Linux's `acpi_bus_attach` runs
+  `acpi_bus_init_power` for every present device. A power resource that
+  an I2C controller's companion shared with the touchpad's (or any
+  platform device's) `_PR0` had only the controller's count, so the
+  controller's D3 turned it off under the touchpad. Now every ACPI
+  platform device whose `_PR0` names resources is initialized once the
+  namespace is loaded (`InitializeAcpiPlatformDevicePower`).
+
+Compared and found to match: the state machine (`rpm_idle`,
+`rpm_suspend`, `rpm_resume`, the checks' order, autosuspend and the
+timer, deferred resumes, parents, no-callback devices, supplier holds,
+allow, forbid, `update_autosuspend`, `get_if_active`/`get_if_in_use`);
+`pci_power_up`, `pci_set_low_power_state`, `__pci_set_power_state`,
+`pci_target_state`, `__pci_enable_wake`, `pci_pme_active`,
+`pci_pme_restore`, `pci_check_pme_status`, the PME scan,
+`pci_pm_runtime_suspend`/`_resume`/`_idle`, `pci_bridge_d3_possible`
+and the port driver's policy; `acpi_device_set_power`,
+`acpi_power_transition`, the power resource counting,
+`acpi_device_init_power` (no `_PS0` without `_PSC` or resources),
+`acpi_dev_pm_get_state` and `acpi_pm_device_sleep_state` for S0, wake
+arming; the LPS0 constraint parsing; `usb_new_device`'s forbid and the
+hub's allow, `autosuspend_check`, the `XHCI_DEFAULT_PM_RUNTIME_ALLOW`
+ids, `xhci_suspend`'s order; `intel_lpss_suspend`/`_resume` (64
+registers at 200h, reset 0 then 7), `i2c_dw_runtime_suspend`,
+`i2c_dw_init` (the SMBus mask at CCh), the `i2c_dw_isr_master` check;
+i801's claim; `nvme_configure_apst` and its quirks (PCI ids, models,
+the DMI checks are exact matches as `dmi_match`); the latency limits
+and the idle choice (`menu_select`'s break at the first state too slow);
+amdgpu (BOCO really off: only a log line, its node never takes part).
+
+Further differences found and kept (safe, or documented above):
+
+- a failed runtime resume sets the failure flag here (Linux 7.3.7's
+  `rpm_resume` does not set `runtime_error`; only a failed suspend
+  does) because the driver is restarted, which clears it;
+- `__pm_runtime_set_status` is refused here while runtime power is on
+  even with the failure flag set (Linux allows it then); the stop path
+  disables first;
+- a disabled device's resume answers "active" when its status is active
+  (Linux also wants `last_status` active);
+- `pci_pm_runtime_resume` goes on to the driver when the function does
+  not come to D0; here the resume fails and the driver is restarted;
+- `pci_target_state`'s D1/D2 `pci_no_d1d2` fallback and
+  `pci_dev_check_d3cold`'s `device_may_wakeup` test are not modelled
+  (no device here asks for D1 or D2 from `_S0W`, and no system wakeup
+  setting exists per device);
+- `__pm_runtime_disable` waits for a step in progress (the barrier);
+  here a disable while the thread runs a device's routine does not wait
+  for it;
+- with a processor latency limit of 0 the halt is chosen (Linux polls).
 
 ## What is left of 4a
 

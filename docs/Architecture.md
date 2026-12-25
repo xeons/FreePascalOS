@@ -1835,6 +1835,7 @@ Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker 
 - [Drivers](architecture/driver-framework-runtime-power.md#drivers)
   - [Policy defaults against Linux](architecture/driver-framework-runtime-power.md#policy-defaults-against-linux)
 - [Tests](architecture/driver-framework-runtime-power.md#tests)
+- [The independent after-pass (second reviewer)](architecture/driver-framework-runtime-power.md#the-independent-after-pass-second-reviewer)
 - [What is left of 4a](architecture/driver-framework-runtime-power.md#what-is-left-of-4a)
 
 ### [Driver framework: status and migration plan (DRAFT design)](architecture/driver-framework-status.md)
