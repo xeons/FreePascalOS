@@ -257,6 +257,13 @@ begin
   end;
 end;
 
+{ True if the loader read the boot-set file (all of it, or the modules
+  it takes of a longer one). }
+function SetFileWasRead: Boolean;
+begin
+  Result := (SetState = BootSetRead) or (SetState = BootSetTooManyModules);
+end;
+
 function LoaderStateText(State: LongWord): PChar;
 begin
   case State of
@@ -294,7 +301,7 @@ begin
     OutcomeDisabled: AppendText(Text, Capacity, 'disabled by driver.disable=');
     OutcomeBuiltinOnly: AppendText(Text, Capacity, 'not linked: driver.builtin-only');
     OutcomeNotInFile:
-      if SetState = BootSetRead then
+      if SetFileWasRead then
         AppendText(Text, Capacity, 'not in the boot set the loader read')
       else
         AppendText(Text, Capacity, 'missing: the loader read no boot set');
@@ -373,7 +380,11 @@ begin
       else
         SayLine('no boot set: every boot module is built into this kernel', nil);
     BootSetUnreadable:
-      SayMissingSet('the loader could not read \FreePascalOS\boot\boot-set');
+      if ExpectedBootSetText[0] <> #0 then
+        SayMissingSet('the loader could not read \FreePascalOS\boot\boot-set')
+      else
+        SayLine('the loader could not read \FreePascalOS\boot\boot-set; every boot module is built into this ' +
+          'kernel', nil);
     BootSetTooManyModules:
       SayLine('the boot set names more modules than the loader takes: the first ones were read', nil);
   end;
@@ -427,7 +438,7 @@ begin
   Problems := 0;
   for Index := 0 to EntryCount - 1 do
   begin
-    if (Index >= LoaderEntryCount) and (SetState = BootSetRead) then
+    if (Index >= LoaderEntryCount) and SetFileWasRead then
       SayEntry(Entries[Index]);
     if IsProblem(Entries[Index]) then
       Inc(Problems);
