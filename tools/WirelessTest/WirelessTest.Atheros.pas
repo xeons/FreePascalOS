@@ -38,6 +38,7 @@ uses
   TestChecks,
   Wireless.Definitions,
   AtherosWireless.CopyEngine,
+  AtherosWireless.Registers,
   AtherosWireless.FirmwareFile,
   AtherosWireless.Regulatory,
   AtherosWireless.WmiConstants,
@@ -90,6 +91,34 @@ begin
   Check(MapServiceToPipe($0100, Uplink, Downlink) and (Uplink = 3) and (Downlink = 2), 'ath10k WMI control: pipes 3/2');
   Check(MapServiceToPipe($0300, Uplink, Downlink) and (Uplink = 4) and (Downlink = 1), 'ath10k HTT data: pipes 4/1');
   Check(MapServiceToPipe($0001, Uplink, Downlink) and (Uplink = 0) and (Downlink = 1), 'ath10k HTC control: pipes 0/1');
+end;
+
+{ BMI_GET_TARGET_INFO's answer (bmi_resp.get_target_info: le32 len,
+  version, type; the type made up) and the hw_params entry it selects. }
+procedure TestTargetInformation;
+const
+  Hw11: array[0..11] of Byte = ($0C, 0, 0, 0, $01, $00, $02, $05, $07, 0, 0, 0);
+  Hw10: array[0..11] of Byte = ($0C, 0, 0, 0, $00, $00, $02, $05, $07, 0, 0, 0);
+var
+  Version, TargetType: LongWord;
+  Chip: PAtherosChip;
+begin
+  Check(DecodeBmiTargetInformation(@Hw11[0], SizeOf(Hw11), Version, TargetType) and (Version = $05020001) and
+    (TargetType = 7), 'ath10k target info: the version after the length word');
+  Chip := FindAtherosChip(Qca9377DeviceId, Version);
+  Check((Chip <> nil) and (StrPas(Chip^.Name) = 'qca9377 hw1.1') and (StrPas(Chip^.Directory) = 'ath10k/QCA9377/hw1.0')
+    and Chip^.EnablesPll and Chip^.DiagDownload and (Chip^.TargetCpuFrequency = 176000000),
+    'ath10k QCA9377 hw1.1 from target version 0x05020001');
+  Check(not DecodeBmiTargetInformation(@Hw11[0], 8, Version, TargetType),
+    'ath10k target info: an answer shorter than 12 bytes refused');
+  Check(DecodeBmiTargetInformation(@Hw10[0], SizeOf(Hw10), Version, TargetType), 'ath10k target info hw1.0');
+  Chip := FindAtherosChip(Qca9377DeviceId, Version);
+  Check((Chip <> nil) and (StrPas(Chip^.Name) = 'qca9377 hw1.0') and not Chip^.EnablesPll and not Chip^.DiagDownload,
+    'ath10k QCA9377 hw1.0 from target version 0x05020000');
+  { The length word itself is no version (it was read as one). }
+  Check(FindAtherosChip(Qca9377DeviceId, $0000000C) = nil, 'ath10k: version 0xC matches no chip');
+  Check(AtherosChipSupported(Qca9377DeviceId, $003821FF) and (AtherosIramBanks(Qca9377DeviceId, $003821FF) = 9),
+    'ath10k QCA9377 chip id 0x003821ff (revision 1): supported, 9 IRAM banks');
 end;
 
 procedure TestFirmware(const Folder, Path, Version: string; Feature: Integer; ExpectMfp: Boolean);
@@ -162,11 +191,17 @@ const
     $F8, $09, $01, $00, $00, $00, $00, $00, $01, Ord('B'), Ord('D'), Ord('F'), Ord('_'), Ord('T'), Ord('E'),
     Ord('S'), Ord('T'), $00, $00,
     $7F, $04, $02, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00);
+  Short: array[0..20] of Byte = ($F8, $09, $01, $00, $00, $00, $00, $00, $01, Ord('B'), Ord('D'), Ord('F'), $00,
+    $00, $7F, $04, $02, $00, $00, $00, $00);
 var
   Variant: array[0..BoardVariantCapacity - 1] of Char;
 begin
   Check(FindAtherosBoardVariant(@Table[0], 31, @Variant[0], SizeOf(Variant)) and (StrPas(@Variant[0]) = 'TEST'),
     'ath10k SMBIOS 0xF8 variant TEST');
+  { Enabled, but its string is "BDF" without the underscore of
+    ATH10K_SMBIOS_BDF_EXT_MAGIC: "bdf variant magic does not match". }
+  Check(not FindAtherosBoardVariant(@Short[0], SizeOf(Short), @Variant[0], SizeOf(Variant)) and (Variant[0] = #0),
+    'ath10k SMBIOS 0xF8 "BDF": no variant');
 end;
 
 procedure TestRegulatory;
@@ -247,6 +282,7 @@ end;
 procedure TestAtheros(const Folder: string);
 begin
   TestCopyEngineTables;
+  TestTargetInformation;
   TestFirmware(Folder, 'QCA9377/hw1.0/firmware-6.bin', 'WLAN.TF.2.1-00021-QCARMSWP-1', FeatureIgnoreOtpResult, False);
   TestFirmware(Folder, 'QCA6174/hw3.0/firmware-6.bin', 'WLAN.RM.4.4.1-00309-', FeatureIgnoreOtpResult, True);
   TestFirmware(Folder, 'QCA6174/hw2.1/firmware-5.bin', 'SW_RM.1.1.1-00157-QCARMSWPZ-1', FeatureIgnoreOtpResult, False);
