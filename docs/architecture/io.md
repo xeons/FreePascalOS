@@ -415,11 +415,25 @@ memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
   (`Drivers.Sdhci.IntelDsm`, intel_dsm: F6C13EA5-...-29F7E8D5BD61,
   revision 0, function 0's mask) is called after each signal voltage
   switch (function 3 for 1.8 V, 4 for 3.3 V), as
-  `intel_start_signal_voltage_switch`; the result is ignored. Not done:
-  LTR, drive strength selection, presets, CQHCI, HS200/HS400.
+  `intel_start_signal_voltage_switch`; the result is ignored. Before
+  anything else the function's ACPI companion's `_PS0` runs, if it has
+  one (`RunSlotCompanionPowerOn`; Linux's `pci_pm_init` syncs the
+  platform state of every function already in D0 with
+  `platform_pci_set_power_state(D0)`, which evaluates `_PS0` from an
+  unknown state): Apollo Lake's `\_SB.PCI0.SDHA` clears its power
+  gating enables there (DPGE, I3EN, the PMC's gating bits), left set by
+  the firmware. Not done: LTR, drive strength selection, presets,
+  CQHCI, HS200/HS400.
 - **The host** (`Drivers.Sdhci.Host`: registers, status, reset and buffers;
   `Drivers.Sdhci.CardPower`: power, clock, bus width, switches;
-  `Drivers.Sdhci.Commands`: commands and data): reset, 3.3 V bus power (the card
+  `Drivers.Sdhci.Commands`: commands and data): reset, bus power at the
+  supply voltage the mmc core chose (`ios.vdd`, the highest window of
+  ocr_avail: `sdhci_get_vdd_value`, then `sdhci_set_power_noreg`'s
+  clear and one write of voltage and power; a controller asked for a
+  voltage its capabilities do not name may leave bus power off, and
+  then not even CMD0 completes - Apollo Lake's and Gemini Lake's eMMC
+  hosts name 1.8 V only, and were given 3.3 V until December 2026;
+  the card
   is powered off a moment first, so a card left at 1.8 V by whoever ran
   before comes back to 3.3 V signalling; host control 2's UHS mode,
   driver type, tuning bits and 1.8 V enable are cleared), the card clock from the base clock (the 10-bit divider of
@@ -461,7 +475,9 @@ memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
   one user at a time). `Drivers.Sdhci.MmcOperations` is SDHCI's
   `sdhci_ops` (4-bit data, SD and MMC high speed where the controller
   has it, non-removable without card detect, f_min the base clock over
-  the largest divider, ocr_avail the 3.3 V window, the bounce buffer as
+  the largest divider, ocr_avail the windows of every voltage the
+  capabilities name (3.3 V, 3.0 V, 1.8 V; 3.3 V when they name none or
+  `QuirkVoltage33Only`), the bounce buffer as
   the largest request; 8-bit data and the reset line where the slot's
   kind says; the UHS-I operations `SwitchSignalVoltage`, `CardBusy`,
   `ExecuteTuning` where the host has them). The core's power cycle,

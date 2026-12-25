@@ -308,6 +308,11 @@ begin
     DebugWrite('; MMC: ');
     DebugWrite(Failure.Mmc);
   end;
+  { What the host offered: its capabilities and voltage windows. }
+  DebugWrite('; capabilities 0x');
+  DebugWriteHex(Slot^.Host.Capabilities, 8);
+  DebugWrite(', ocr_avail 0x');
+  DebugWriteHex(Slot^.Mmc.OcrAvailable, 8);
   if SlotIsRemovable(Slot) then
     DebugWriteLine('); tried again when a card is put in')
   else
@@ -603,6 +608,9 @@ begin
     Exit;
   Slot^.Pci := Pci;
   Slot^.Node := Node;
+  { The platform's D0 first, as Linux's PCI core gives every function
+    with an ACPI companion before its driver probes. }
+  RunSlotCompanionPowerOn(Pci^.Segment, Pci^.Bus, Pci^.Device, Pci^.FunctionNumber);
   PciEnableDevice(Pci, True);
   Slot^.RegistersBytes := SdhciRegisterSpan;
   Slot^.Host.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, SdhciRegisterSpan));

@@ -2308,7 +2308,7 @@ RTSX_USB_TEST := build/tools/RtsxUsbTest
 
 $(RTSX_USB_TEST): tools/RtsxUsbTest/RtsxUsbTest.pas kernel/drivers/storage/Drivers.RtsxUsb.Commands.pas \
 		kernel/drivers/storage/Drivers.RtsxUsb.Registers.pas kernel/drivers/mmc/Drivers.Mmc.SdSwitch.pas \
-		kernel/drivers/mmc/Drivers.Memstick.Protocol.pas
+		kernel/drivers/mmc/Drivers.Memstick.Protocol.pas kernel/drivers/storage/Drivers.Sdhci.Registers.pas
 	@mkdir -p build/tools/rtsx-usb-test-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/storage -Fukernel/drivers/mmc -FEbuild/tools \
 		-FUbuild/tools/rtsx-usb-test-units $<
