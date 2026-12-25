@@ -25,7 +25,7 @@
 #                   session as it normally starts; report pass/fail
 #   make aml-test   Run the kernel's AML interpreter on the host against captured
 #                   QEMU DSDTs and compare what it finds with the expected output
-#   make kernel-crypto-test  The kernel's AES (XTS, CTS-CBC), SHA-512, HMAC and HKDF
+#   make kernel-crypto-test  The kernel's AES (XTS, CTS-CBC), SHA-512, HMAC and HKDF, Ed25519 verification
 #                   on the host against known answers
 #   make file-system-image-test  The ext, FAT, exFAT and NTFS drivers on the host against
 #                   disk images damaged on purpose and at random
