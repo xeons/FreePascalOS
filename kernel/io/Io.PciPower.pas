@@ -90,6 +90,12 @@ procedure InitializePciPower;
 { pci_pm_init's runtime part for a new node (Io.PciBus): active,
   forbidden, runtime power on; PME off. }
 procedure PreparePciNodePower(Node: PDeviceNode);
+{ The function's companion was just attached (Io.PciBus): its ACPI
+  power state read and the power resources of that state counted, as
+  Linux's scan does for every device (acpi_bus_init_power), so that a
+  resource it shares with a port is not turned off under it when the
+  port suspends. }
+procedure PreparePciCompanionPower(Node: PDeviceNode);
 { The function's state as this unit last set or read it. }
 function PciPowerStateOf(Pci: PPciDevice): Byte;
 { Whether the port may go to D3 (pci_bridge_d3_possible). }
@@ -1174,6 +1180,12 @@ begin
   ForbidDevicePowerDown(Node);
   SetDevicePowerActive(Node);
   EnableDevicePower(Node);
+end;
+
+procedure PreparePciCompanionPower(Node: PDeviceNode);
+begin
+  if (Node <> nil) and (Node^.FirmwareCompanion <> nil) then
+    AcpiDevicePowerState(Node^.FirmwareCompanion);
 end;
 
 procedure InitializePciPower;

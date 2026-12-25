@@ -600,7 +600,10 @@ begin
       BuildPath(Companion, Path);
     UnlockAmlInterpreter;
     if Companion <> nil then
+    begin
       AttachCompanion(Node, Companion, Path);
+      PreparePciCompanionPower(Node);
+    end;
   end;
 end;
 

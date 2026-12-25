@@ -31,7 +31,10 @@
 
   A device's facts are gathered the first time it is asked about
   (Linux: at the namespace scan) and its state initialized then
-  (acpi_bus_init_power: the resources of the state it is in counted).
+  (acpi_bus_init_power: the resources of the state it is in counted);
+  every PCI function's companion is asked about as it is attached
+  (Io.PciPower.PreparePciCompanionPower), so the resources the PCI
+  devices share are counted from boot.
   Power resources are counted only by the devices this unit manages:
   Firmware.AcpiFans and system sleep's wake arming (Io.AcpiWake) turn
   theirs on and off themselves, as before; unused resources are never
@@ -104,7 +107,8 @@ uses
   Firmware.AcpiDeviceWalk;
 
 const
-  MaximumDevices = 128;
+  { Every PCI function's companion is counted from boot (Io.PciPower). }
+  MaximumDevices = 256;
   MaximumResources = 64;
   MaximumListed = 8;
   ResourceStateOff = 0;

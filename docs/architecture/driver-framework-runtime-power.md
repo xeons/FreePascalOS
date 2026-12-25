@@ -128,6 +128,10 @@ Differences kept on purpose:
 - power flags as `acpi_bus_get_power_flags` reads them: manageable with
   `_PS0` or `_PR0`, `_PSC` read explicitly, each state valid with its
   `_PRx` or `_PSx`, D0 and D3hot always, D3cold only with `_PR3`;
+- every PCI function's companion initialized as it is attached
+  (`acpi_bus_init_power`: its state read, the resources of that state
+  counted), so a resource shared with a port is not turned off under
+  another device when the port suspends;
 - power resources counted per user: `_ON` when the first takes it,
   `_OFF` after the last lets go, a list turned on in order and off in
   reverse, a failure undone;
