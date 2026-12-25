@@ -797,6 +797,32 @@ A missing symbol, a relocation that doesn't fit or a failed signature
 check stops the load with a log line naming what failed. Nothing
 half-loaded stays.
 
+**As built (phase 5)**, in [module-loader.md](module-loader.md), with
+these decisions where this design was silent, each Linux's way where
+Linux has one:
+
+- the signature is a section (`.fpos.signature`) over the whole file
+  with its own bytes zeroed, not bytes appended after the object, so a
+  module stays an ELF object every tool reads;
+- an unsigned module, or one signed by a key the kernel does not have,
+  loads with a log line unless `driver.require-signature`; a signature
+  that does not verify is refused always (Linux's `EKEYREJECTED`);
+- the build makes its own signing key on the first build unless
+  `MODULE_SIGNING_KEY=` names one, and the kernel trusts the key its
+  own build used (it is in the export table), as Linux's
+  `signing_key.pem`;
+- the export table holds hashes of the names, not the names (half the
+  size; the build refuses collisions and checks every module's
+  undefined symbols by name);
+- library units stay in the kernel for now instead of library modules;
+- the index rules are the drivers' tables as `FormatMatchRule` writes
+  them, collected from the running drivers (`make module-rules`), and a
+  module whose driver registers a rule its index entry lacks is logged;
+- the boot pass (Linux's coldplug) runs when the system volume is
+  chosen and before the first program; later nodes are looked up as the
+  buses offer them;
+- modules are never unloaded until phase 7.
+
 ### FPC specifics
 
 Pascal units make this harder than C, and the design has to handle it:
@@ -1330,6 +1356,14 @@ hot-plug path).
   is the fallback if those patches become a burden.
 - **Firmware updates (question 13):** on hold; neither LVFS nor user
   supplied capsules for now.
+- **What phase 5 leaves built in (2026-12-25):** the core list above as
+  written: the ACPI core drivers with the EC's region handler, the
+  serial ports with the debug port, the watchdogs and their feeder,
+  the boot set until phase 6. Every demand driver of the list is a
+  module on amd64; driver ranking no longer depends on registration
+  order (Linux's id over class, `hid-generic` yielding, sound's inputs
+  named by a rule). Module loading on arm64 hardware is untested; arm64
+  builds the modules in until a board has loaded one.
 
 ## Open questions
 

@@ -142,6 +142,11 @@ function DisplayCount: LongInt;
   starting (the current ledger owner): its driver started again takes
   the console back rather than a display of its own. }
 function ConsoleDisplayAwaitsDriver: Boolean;
+{ The console's display is still the firmware's framebuffer, with no
+  driver: a driver of the device holding it takes it over when it
+  registers a display on the same memory (a module loaded after the
+  console step). }
+function FirmwareDisplayIsUntaken: Boolean;
 { What display Number (0: /dev/display) is like, for the hardware
   report; False if there is none. }
 function DescribeDisplay(Number: LongInt; out Description: TAbiDisplayDescription): Boolean;
@@ -176,6 +181,18 @@ function ConsoleDisplayAwaitsDriver: Boolean;
 begin
   Result := (RegisteredDisplayCount > 0) and DisplayIsDetached(Displays[0]) and
     (CurrentLedgerOwner <> LedgerOwnerKernel) and (Displays[0]^.OwnerNode = CurrentLedgerOwner);
+end;
+
+function FirmwareDisplayIsUntaken: Boolean;
+begin
+  Result := (RegisteredDisplayCount > 0) and not DisplayIsDetached(Displays[0]) and
+    (Displays[0]^.Adapter.DriverName <> nil) and TextIsEqual(Displays[0]^.Adapter.DriverName, 'firmware');
+end;
+
+function FirmwareDisplayIsTakenBy(const Adapter: TDisplayAdapter): Boolean;
+begin
+  Result := (CurrentLedgerOwner <> LedgerOwnerKernel) and FirmwareDisplayIsUntaken and
+    (Adapter.FramebufferPhysical = Displays[0]^.Adapter.FramebufferPhysical);
 end;
 
 function DisplayOfDevice(Device: PDeviceObject): PDisplay;
@@ -555,6 +572,16 @@ begin
   if Display <> nil then
   begin
     ReattachDisplay(Display, Adapter);
+    Exit(True);
+  end;
+  { A driver whose display is the firmware's framebuffer, started after
+    the console step (its module loaded later): it takes the firmware's
+    display over rather than making a second one on the same memory, as
+    Linux's aperture helpers remove the firmware's framebuffer device
+    for the driver of the device that holds it. }
+  if FirmwareDisplayIsTakenBy(Adapter) then
+  begin
+    ReattachDisplay(Displays[0], Adapter, ': taken over from the firmware by its driver');
     Exit(True);
   end;
   if RegisteredDisplayCount = MaximumDisplays then

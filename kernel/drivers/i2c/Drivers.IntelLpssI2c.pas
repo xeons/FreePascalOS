@@ -96,7 +96,7 @@ uses
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Drivers.IntelLpssPlatforms,
-  Drivers.DesignWareI2c,
+  Drivers.DesignWareI2cCore,
   Drivers.DesignWareI2cTransfers,
   Debug.Output,
   Io.DeviceMatching,

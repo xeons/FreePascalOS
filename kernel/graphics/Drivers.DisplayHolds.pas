@@ -53,14 +53,32 @@ unit Drivers.DisplayHolds;
 interface
 
 uses
+  Io.DeviceNodes,
   Drivers.DisplayDevice,
   Drivers.DisplayRecords;
 
 { At start, before the display drivers (Drivers.Displays). }
 procedure RegisterDisplayHolds;
 { Display, detached, is driven again through Adapter (its node's new
-  driver registering it). Passive level. }
-procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter);
+  driver registering it), or the firmware's display is taken over by
+  the driver of the device holding its framebuffer (Message says so).
+  Passive level. }
+procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter; Message: PChar = nil);
+
+{ Linux's aperture_remove_conflicting_pci_devices, for a display driver
+  started after the console step (its module loaded later) on Node: if
+  the console's display is still the firmware's framebuffer and one of
+  Node's memory ranges (its BARs) holds that framebuffer, the firmware's
+  display is held for Node, as a restart holds a driver's (the console
+  draws into its copy, programs' mappings see a stand-in page), so the
+  driver's RegisterDisplay takes /dev/display back as a restarted
+  driver does (ConsoleDisplayAwaitsDriver) rather than making a second
+  display on the same screen. False (nothing done) otherwise. Passive
+  level. }
+function RemoveConflictingFirmwareDisplay(Node: PDeviceNode): Boolean;
+{ The driver Node's firmware display was held for did not take it: the
+  firmware's framebuffer is the console's display again, as it was. }
+procedure GiveFirmwareDisplayBack(Node: PDeviceNode);
 
 implementation
 
@@ -80,6 +98,7 @@ uses
   Processes.DeviceMappings,
   Debug.Output,
   Debug.FramebufferConsole,
+  Io.DeviceManager,
   Drivers.DisplaySettings;
 
 var
@@ -217,7 +236,7 @@ begin
   end;
 end;
 
-procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter);
+procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter; Message: PChar);
 var
   Pitch: QWord;
 begin
@@ -248,7 +267,63 @@ begin
     SetConsoleDisplayLost(False);
     DebugEndMessage;
   end;
-  SayDisplay(Display, ': its driver is back');
+  if Message = nil then
+    Message := ': its driver is back';
+  SayDisplay(Display, Message);
+end;
+
+var
+  { The firmware's display as it was before a driver's late start held
+    it, and for which node. }
+  FirmwareAdapter: TDisplayAdapter;
+  FirmwareHeldFor: LongWord;
+
+function RemoveConflictingFirmwareDisplay(Node: PDeviceNode): Boolean;
+var
+  Display: PDisplay;
+  PreviousOwner: TLedgerOwner;
+begin
+  Result := False;
+  if not FirmwareDisplayIsUntaken then
+    Exit;
+  Display := Displays[0];
+  if not NodeHoldsAddress(Node, Display^.Adapter.FramebufferPhysical) then
+    Exit;
+  FirmwareAdapter := Display^.Adapter;
+  FirmwareHeldFor := LongWord(Node^.Id);
+  Display^.HeldWidth := Display^.Adapter.Width;
+  Display^.HeldHeight := Display^.Adapter.Height;
+  AtomicExchange(Display^.State, DisplayHeld);
+  WaitForCalls(Display, 1000);
+  DebugBeginMessage;
+  SetConsoleDisplayLost(True);
+  DebugEndMessage;
+  RedirectMappings(Display);
+  if Display^.IsOpen then
+    Display^.MappingLost := True;
+  Inc(Display^.Detachments);
+  Display^.OwnerNode := LongWord(Node^.Id);
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  LedgerHandOver(DeviceLedgerDisplay, PtrUInt(Display), LedgerOwnerKernel);
+  LeaveLedgerOwner(PreviousOwner);
+  SayDisplay(Display, ': the firmware''s framebuffer, held for the driver of the device that holds it');
+  Result := True;
+end;
+
+procedure GiveFirmwareDisplayBack(Node: PDeviceNode);
+var
+  Display: PDisplay;
+  PreviousOwner: TLedgerOwner;
+begin
+  if (RegisteredDisplayCount = 0) or (FirmwareHeldFor = 0) or (FirmwareHeldFor <> LongWord(Node^.Id)) then
+    Exit;
+  Display := Displays[0];
+  FirmwareHeldFor := 0;
+  if not DisplayIsDetached(Display) or (Display^.OwnerNode <> LongWord(Node^.Id)) then
+    Exit;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  ReattachDisplay(Display, FirmwareAdapter, ': the firmware''s framebuffer again (its driver did not take it)');
+  LeaveLedgerOwner(PreviousOwner);
 end;
 
 var

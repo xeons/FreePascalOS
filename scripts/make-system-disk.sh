@@ -67,6 +67,9 @@
 #                   LINUX_FIRMWARE_DIRECTORY, when there is one
 #                   (scripts/fetch-gpu-firmware.sh), with linux-firmware's
 #                   licences and a WHENCE for each list
+#   /lib/modules/VERSION  the kernel's modules (KERNEL_MODULE_DIRECTORY,
+#                   build/ARCH/modules/lib/modules: scripts/build-modules.py),
+#                   the signed .fmod files and their modules.index
 #   /tmp, /home
 #
 # The image is a whole disk with a GPT partition table and one partition,
@@ -116,6 +119,11 @@ if [[ -n "${AUTHORIZED_KEYS:-}" ]]; then
 fi
 cp "$user_build_directory"/bin/* "$staging_directory/bin/"
 cp "$user_build_directory"/lib/*.so "$staging_directory/lib/"
+# The kernel's modules (/lib/modules/<version>/).
+if [[ -n "${KERNEL_MODULE_DIRECTORY:-}" && -d "$KERNEL_MODULE_DIRECTORY" ]]; then
+    mkdir -p "$staging_directory/lib/modules"
+    cp -r "$KERNEL_MODULE_DIRECTORY"/. "$staging_directory/lib/modules/"
+fi
 # User-mode driver packages (/lib/drivers/<name>/: the library, which
 # /bin/driverhost loads, and its manifest, driver.toml, which the driver
 # service reads into the driver index).

@@ -525,7 +525,7 @@ begin
   Routines.Stop := @StopCapture;
   Routines.Position := @CapturePosition;
   Routines.SetGain := @SetGain;
-  Acp^.Input := RegisterAudioInput(Routines, Acp, @Acp^.Dma);
+  Acp^.Input := RegisterAudioInput(Routines, Acp, AudioInputRankDigitalMicrophones, @Acp^.Dma);
   if Acp^.Input = nil then
   begin
     Report('the sound framework took no more inputs');

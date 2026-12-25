@@ -4,8 +4,10 @@
 The KPI is the set of kernel units a driver may use, listed by subject in
 kernel/programming-interface.list (docs/architecture/driver-framework.md,
 "The kernel programming interface"). Every other kernel unit is internal.
-A driver unit is a unit under kernel/drivers/; its group is its directory
-there (kernel/drivers/graphics/intel is the group graphics/intel), which
+A driver unit is a unit under kernel/drivers/; its group is its module
+(kernel/modules.list, scripts/kernel_modules.py: "module usb-video"),
+or, for a unit in no module yet, its directory there
+(kernel/drivers/graphics/intel is the group graphics/intel), which
 stands for the module it becomes. A driver unit may use:
 
   - the units of its own group;
@@ -211,6 +213,7 @@ class Unit:
         self.name = os.path.basename(path)[:-4]
         self.key = self.name.lower()
         self._words = None
+        self.module = None
 
     @property
     def words(self):
@@ -224,7 +227,11 @@ class Unit:
 
     @property
     def group(self):
-        return os.path.dirname(os.path.relpath(self.path, DRIVERS)) if self.is_driver else None
+        if not self.is_driver:
+            return None
+        if self.module is not None:
+            return 'module ' + self.module
+        return os.path.dirname(os.path.relpath(self.path, DRIVERS))
 
     @property
     def relative(self):
@@ -369,13 +376,17 @@ class Checker:
                                          f'a unit of the driver group {target.group}')
         return checked
 
-    def check_objects(self, drivers, directory, nm):
+    def check_objects(self, drivers, directory, nm, module_objects=None, broken=()):
         units_by_symbol = {}
         for key, found in self.units.items():
             units_by_symbol[key.upper()] = key
         checked = skipped = 0
         for driver in drivers:
             obj = os.path.join(directory, driver.name + '.o')
+            if driver.module is not None and module_objects:
+                if driver.module in broken:
+                    continue
+                obj = os.path.join(module_objects, driver.module, driver.name + '.o')
             if not os.path.isfile(obj):
                 continue
             if os.path.getmtime(obj) < os.path.getmtime(driver.path):
@@ -428,6 +439,7 @@ def parse_symbol(symbol):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--objects', help='the kernel build\'s object directory')
+    parser.add_argument('--module-objects', help='the modules\' object directories\' folder (build/ARCH/modules/units)')
     parser.add_argument('--no-objects', action='store_true')
     parser.add_argument('--nm', default='nm')
     parser.add_argument('--summary', action='store_true')
@@ -435,6 +447,16 @@ def main():
 
     units = find_units()
     entries, problems = read_list(LIST)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import kernel_modules
+    modules, module_problems = kernel_modules.read_module_list()
+    problems += module_problems
+    owner, module_problems = kernel_modules.module_units(modules, sys.modules[__name__])
+    problems += module_problems
+    for key, name in owner.items():
+        for unit in units.get(key, []):
+            unit.module = name
+    broken = {module.name for module in modules if module.test in ('unknown-symbol', 'outside-kpi')}
     for key, (name, kind, symbols, number, spelled) in sorted(entries.items(), key=lambda item: item[1][3]):
         place = f'kernel/programming-interface.list:{number}'
         found = units.get(key)
@@ -469,7 +491,10 @@ def main():
                     directory = folder
                     break
         if directory and os.path.isdir(directory):
-            checked, skipped = checker.check_objects(drivers, directory, arguments.nm)
+            module_objects = arguments.module_objects
+            if module_objects is None:
+                module_objects = os.path.join(os.path.dirname(directory), 'modules', 'units')
+            checked, skipped = checker.check_objects(drivers, directory, arguments.nm, module_objects, broken)
             core_checked = checker.check_core_objects(core, directory, arguments.nm)
             object_note = (f', {checked} driver objects and {core_checked} core objects in '
                            f'{os.path.relpath(directory, ROOT)}')

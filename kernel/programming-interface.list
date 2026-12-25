@@ -257,6 +257,7 @@ Graphics.Sharing
 Graphics.SyncObjects
 Graphics.Types
 Drivers.DisplayDevice
+Drivers.DisplayHolds
 Drivers.DisplayModes
 Drivers.Edid
 Drivers.EdidCta
@@ -301,6 +302,9 @@ Kernel.Options: KernelOptionIsSet GetKernelOptionValue GetKernelOptionNumber
 Kernel.Panic:
 Kernel.Random: FillRandom RandomQWord
 Debug.Output: DebugBeginMessage DebugEndMessage DebugWrite DebugWriteCharacter DebugWriteDecimal DebugWriteSignedDecimal DebugWriteHex DebugWriteSize DebugWriteLine DebugWriteTag
+# Linux's dump_stack: the caller's back trace in the log, a module's
+# routines named with their module.
+Debug.StackTrace: WriteCurrentStackTrace
 Io.BootLogFile
 Objects.Manager: ReferenceObject DereferenceObject
 # A driver's command in the kernel debug shell (netcards, board).
@@ -328,6 +332,11 @@ Processes.Handles: InsertHandle
 Processes.Process:
 Relay.Buses: RegisterRelayUsbBus AddRelayNodeLookup RelayOfNode
 
+[subject modules]
+# Linux's request_module: a module loaded by name, for what needs a
+# driver no device brought (the tests' virtual camera).
+Modules.Requests: RequestModule
+
 [library usb-core]
 # The USB host stack the USB function drivers outside kernel/drivers/usb
 # use (Bluetooth, the Realtek card reader): the bus, descriptors,
@@ -338,6 +347,53 @@ Drivers.UsbInterfaces
 Drivers.Xhci
 Drivers.XhciIsochronous
 Drivers.XhciIsochronousTracking
+# Device speeds and locations the class drivers read.
+Drivers.UsbTopology
+
+[library usb-relay]
+# The relay's USB side the class drivers hand interfaces to when their
+# user-mode twin runs them (dual-mode drivers), its raw access and the
+# rematching after the driver index.
+Relay.UsbDevices
+Relay.UsbRaw
+Relay.Rematching
+
+[library designware-i2c-core]
+# The DesignWare I2C controller as a bus master (Linux's
+# i2c-designware-core), which the ACPI controllers' driver and Intel's
+# LPSS PCI driver both register their controllers with.
+Drivers.DesignWareI2cCore
+Drivers.DesignWareI2cTransfers
+Drivers.DesignWareI2cRegisters
+Drivers.DesignWareI2cTiming
+Drivers.DesignWareI2cWaiting
+
+[library hid-sensor-core]
+# HID sensor usages and report fields (Linux's hid-sensor-iio-common),
+# which I2C-HID (finding a sensor hub's collections) and the sensor hub
+# driver share.
+Drivers.HidFieldTable
+Drivers.HidSensors
+
+[library ethernet-phy]
+# The Ethernet PHY's management (Linux's phylib), which the GENET and
+# Cadence GEM drivers share.
+Drivers.EthernetPhy
+
+[library qmk-via]
+# QMK's VIA protocol (the raw HID commands a Framework keyboard module's
+# backlight takes), which the backlight driver and the tests' virtual
+# QMK keyboard share.
+Drivers.QmkVia
+
+[library uvc-core]
+# The USB video class's descriptors, controls, modes and payload
+# assembly, which the kernel's camera driver and the tests' virtual
+# camera share.
+Drivers.UvcControls
+Drivers.UvcDescriptors
+Drivers.UvcModes
+Drivers.UvcPayload
 
 [library hid-core]
 # The HID report descriptor parser and the report decoders the USB, I2C
@@ -378,8 +434,10 @@ Drivers.NetworkBuffers
 Drivers.NetworkCards
 
 [library virtio-pci]
-# The virtio transport over PCI.
+# The virtio transport over PCI, and the used ring's checks every
+# virtio driver's queues make.
 Drivers.VirtioPci
+Drivers.VirtioUsedRing
 
 [library i8042]
 # The PS/2 controller and keyboard the laptop platform drivers filter.
@@ -393,3 +451,33 @@ Drivers.VideoCoreMailbox
 [library bcm2712-dma]
 # The Raspberry Pi 5's DMA channels.
 Drivers.Bcm2712Dma
+
+[library realtek-gigabit]
+# What the r8169 family's drivers share (RTL8111/8168 and RTL8125): the
+# registers, the descriptor rings and the chip's common start.
+Drivers.RealtekGigabit
+Drivers.RealtekGigabit.Registers
+Drivers.RealtekGigabit.Rings
+
+[library wireless-helpers]
+# The byte helpers and the MediaTek block-ack, reorder and message
+# units the Wi-Fi drivers of several vendors share.
+IntelWireless.Bytes
+MediatekWireless.Messages
+MediatekWireless.BlockAckCommands
+MediatekWireless.Reorder
+
+[library tpm-core]
+# The TPM command transport and chip layer the CRB and TIS interfaces
+# share.
+Drivers.TpmTransport
+Drivers.TpmChips
+
+[library wmi-core]
+# The WMI data blocks the WMI bus and its drivers share.
+Drivers.WmiBlocks
+
+[library int340x]
+# The INT340x thermal zones the sensor and processor thermal drivers
+# share.
+Drivers.Int340xZones

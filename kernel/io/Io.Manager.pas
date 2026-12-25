@@ -277,6 +277,9 @@ function CreateDevice(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mod
 
 { Takes a named device off the list (out of /dev). }
 procedure UnlistDevice(Device: PDeviceObject);
+{ A listed device takes the name NewName in /dev and \Device (its
+  handles stay open). False if the name is taken. }
+function RenameDevice(Device: PDeviceObject; NewName: PChar): Boolean;
 
 { Named devices only. }
 function FindDevice(Name: PChar): PDeviceObject;
@@ -493,6 +496,21 @@ begin
   DetachObjectName(Device);
   if Listed then
     LedgerGive(DeviceLedgerDeviceFile, PtrUInt(Device));
+end;
+
+function RenameDevice(Device: PDeviceObject; NewName: PChar): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  Result := FindDeviceLocked(NewName) = nil;
+  if Result then
+    CopyText(@Device^.Name[0], NewName, DeviceNameLength);
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+  if not Result then
+    Exit;
+  DetachObjectName(Device);
+  NameDeviceInNamespace(Device);
 end;
 
 function FindDevice(Name: PChar): PDeviceObject;

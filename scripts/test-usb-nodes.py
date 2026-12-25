@@ -27,8 +27,10 @@ behind it, and checks through the serial shell and the devices command:
   audio control interface disabled with its driver named;
 - the tree: the devices below the xHCI function's node, the interfaces
   below their device, the mouse below the hub;
-- a keyboard interface's binding: the game pad driver tried first and
-  declined, hid won by its interface class rule (usb:ic03, a class);
+- a keyboard interface's binding: hid won by its interface class rule,
+  the generic fallback (usb:ic03, Linux's hid-generic); the game pad
+  driver's HID rule (usb:ic03isc00, no boot interface) is no candidate
+  of a boot keyboard;
 - the drivers list (audio disabled) and a driver's rules;
 - a USB disk plugged in through QEMU's monitor (device_add) gets nodes
   bound to usb and usb-storage and its disk appears; unplugged
@@ -257,10 +259,10 @@ if shell:
                    connected_to('usb/' + mouse_location) == 'usb/' + hub_location))
     if keyboard_location is not None:
         text, ok = run('devices show usb/' + keyboard_location, 'SHOW')
-        checks.append(('the keyboard interface was bound to hid by its interface class rule',
-                       ok and 'hid was chosen by its rule usb:ic03 (class)' in text))
-        checks.append(('the game pad driver was tried first and declined',
-                       re.search(r'declined\s+gamepad by usb:ic03 \(class\)', text) is not None))
+        checks.append(('the keyboard interface was bound to hid by its fallback rule',
+                       ok and 'hid was chosen by its rule usb:ic03 (fallback)' in text))
+        checks.append(('the game pad driver is no candidate of a boot keyboard',
+                       ok and re.search(r'\bgamepad by usb:', text) is None))
         checks.append(('its identifiers name the interface class', 'usb:ic03isc01ip01' in text))
         checks.append(('and its vendor and product', '0627:0001' in text))
         checks.append(('and its properties the interface', 'usb.interface-class: 3' in text))

@@ -1462,9 +1462,15 @@ $(FIRST_BOOT_STAMP):
 	@rm -f $(BUILD_DIRECTORY)/first-boot-yes.stamp $(BUILD_DIRECTORY)/first-boot-no.stamp
 	@touch $@
 
-$(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
+# The kernel's modules go on the system volume (/lib/modules/VERSION): the
+# stamp changes when one of them does (scripts/build-modules.py).
+$(MODULE_DIRECTORY)/modules.stamp: $(KERNEL_ELF) ;
+
+$(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh \
+		$(MODULE_DIRECTORY)/modules.stamp $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
 		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS)
 	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
 		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" FIRST_BOOT="$(FIRST_BOOT)" PORTS_IMAGE_ROOT="$(SYSTEM_DISK_PORTS_ROOT)" \
+		KERNEL_MODULE_DIRECTORY="$(MODULE_DIRECTORY)/lib/modules" \
 		scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@

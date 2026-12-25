@@ -25,7 +25,7 @@
 #                   session as it normally starts; report pass/fail
 #   make aml-test   Run the kernel's AML interpreter on the host against captured
 #                   QEMU DSDTs and compare what it finds with the expected output
-#   make kernel-crypto-test  The kernel's AES (XTS, CTS-CBC), SHA-512, HMAC and HKDF
+#   make kernel-crypto-test  The kernel's AES (XTS, CTS-CBC), SHA-512, HMAC and HKDF, Ed25519 verification
 #                   on the host against known answers
 #   make file-system-image-test  The ext, FAT, exFAT and NTFS drivers on the host against
 #                   disk images damaged on purpose and at random
@@ -51,6 +51,8 @@
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
 #   make driver-rebind-qemu-test  Drivers restarted, rebound, unbound and bound while in use; nothing left in the ledger
+#   make module-loader-qemu-test  Driver modules loaded: signed, unsigned, refused (bad signature, unknown
+#                   symbol, outside the KPI), usb-video by name, usb-audio on hot plug and at boot
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
@@ -403,6 +405,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/core kernel/core/$(ARCH) \
 	kernel/memory kernel/memory/$(ARCH) \
 	kernel/objects \
+	kernel/modules \
 	kernel/processes kernel/processes/$(ARCH) \
 	kernel/firmware kernel/firmware/$(ARCH) \
 	kernel/io \
@@ -452,6 +455,10 @@ LOADER_FLAGS := $(COMMON_FLAGS) $(LOADER_TARGET) -WR -Xs \
 	-Fu$(RTL_LOADER_DIRECTORY) $(addprefix -Fu,$(LOADER_UNIT_DIRECTORIES)) \
 	-FU$(LOADER_OBJECT_DIRECTORY) -FE$(BUILD_DIRECTORY)
 
+# What scripts/build-modules.py writes for the kernel's compile and link
+# (the modules built in, the export table): below, "The kernel's modules".
+MODULE_GENERATED_DIRECTORY := $(BUILD_DIRECTORY)/kernel-generated
+
 # -g      debug information (for GDB through QEMU)
 # -Cg-    no position independent code
 # -Cn     compile only, the kernel is linked with ld below
@@ -459,14 +466,33 @@ LOADER_FLAGS := $(COMMON_FLAGS) $(LOADER_TARGET) -WR -Xs \
 #         a panic can walk the frames for its back trace
 KERNEL_FLAGS := $(COMMON_FLAGS) $(KERNEL_TARGET) -g -Cg- -Cn -OoNOSTACKFRAME $(RUNTIME_CHECK_FLAGS) \
 	-Fu$(RTL_KERNEL_DIRECTORY) $(addprefix -Fu,$(KERNEL_UNIT_DIRECTORIES)) \
-	-FU$(KERNEL_OBJECT_DIRECTORY)
+	-Fi$(MODULE_GENERATED_DIRECTORY) -FU$(KERNEL_OBJECT_DIRECTORY)
+
+# The kernel's modules (kernel/modules.list, docs/architecture/
+# module-loader.md). BUILTIN= names the modules built into the kernel
+# image (BUILTIN=all: every one, one image as before phase 5); the others
+# are built as signed .fmod files for /lib/modules/VERSION on the system
+# volume (MODULE_DIRECTORY, which the system disk copies) and loaded when
+# a device needs them. arm64 builds every module in: its relocations are
+# checked on the host (make module-loader-host-test), not yet on a
+# machine. The signing key is made on the first build unless
+# MODULE_SIGNING_KEY names one (keep a release key outside the tree).
+ifeq ($(ARCH),arm64)
+BUILTIN ?= all
+else
+BUILTIN ?=
+endif
+MODULE_DIRECTORY := $(BUILD_DIRECTORY)/modules
+MODULE_SIGNING_KEY ?= build/signing/module-signing.secret
+KERNEL_EXPORTS := $(MODULE_GENERATED_DIRECTORY)/exports
+SYSTEM_VERSION := $(shell sed -n "s/.*SystemVersionText = '\(.*\)';.*/\1/p" shared/SystemVersion.pas)
 
 KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check tpm-test mei-test intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
+.PHONY: module-loader-host-test interrupt-handler-check tpm-test mei-test intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -570,7 +596,7 @@ KERNEL_FLAGS_STAMP := $(KERNEL_OBJECT_DIRECTORY)/flags.stamp
 define link-kernel
 	$(LD) -nostdlib -static --gc-sections -z max-page-size=4096 \
 		-T $(KERNEL_LINKER_SCRIPT) -o $(1) \
-		$(KERNEL_OBJECT_DIRECTORY)/*.o $(RTL_KERNEL_DIRECTORY)/system.o $(2)
+		$(KERNEL_OBJECT_DIRECTORY)/*.o $(RTL_KERNEL_DIRECTORY)/system.o $(KERNEL_EXPORTS).o $(2)
 endef
 
 $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FORCE
@@ -579,8 +605,28 @@ $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FOR
 		rm -f $(KERNEL_OBJECT_DIRECTORY)/*.ppu; echo "$(KERNEL_FLAGS)" > $(KERNEL_FLAGS_STAMP); fi
 	@# FPC recompiles only the direct users of a changed interface: the
 	@# indirect ones (and the users of inline routines) are removed here.
-	@python3 scripts/invalidate-stale-units.py $(KERNEL_OBJECT_DIRECTORY) $(KERNEL_UNIT_DIRECTORIES)
+	@python3 scripts/invalidate-stale-units.py $(KERNEL_OBJECT_DIRECTORY) $(KERNEL_UNIT_DIRECTORIES) \
+		> $(KERNEL_OBJECT_DIRECTORY)/invalidated.txt && cat $(KERNEL_OBJECT_DIRECTORY)/invalidated.txt
+	@# Which modules are built in, the units the kernel carries for the
+	@# others; then, the kernel compiled, the modules against its units and
+	@# the export table its link takes (scripts/build-modules.py).
+	python3 -I scripts/build-modules.py plan --arch $(ARCH) --builtin "$(BUILTIN)" \
+		--generated $(MODULE_GENERATED_DIRECTORY) --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
+		$(addprefix --unit-directory ,$(KERNEL_UNIT_DIRECTORIES))
 	$(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas
+	@# Units recompiled in a cycle (Kernel.Threads and
+	@# Kernel.Arch.ContextSwitch) can be left recording each other's old
+	@# checksums after many were removed; the kernel's link does not mind,
+	@# but a module compiled against them would see them compile again. A
+	@# second pass makes them agree (it recompiles only those).
+	@if [ -s $(KERNEL_OBJECT_DIRECTORY)/invalidated.txt ]; then \
+		echo "$(TARGET_FPC) (second pass)"; $(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas; fi
+	python3 -I scripts/build-modules.py build --plan $(MODULE_GENERATED_DIRECTORY)/modules-plan.json \
+		--fpc "$(TARGET_FPC)" --flags "$(KERNEL_FLAGS)" --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
+		--rtl $(RTL_KERNEL_DIRECTORY) --output $(MODULE_DIRECTORY) --version $(SYSTEM_VERSION) \
+		--key $(MODULE_SIGNING_KEY) --exports $(KERNEL_EXPORTS).s --nm $(NM) --ld $(LD) \
+		--objcopy $(OBJCOPY) --as "$(TARGET_AS)"
+	$(TARGET_AS) -o $(KERNEL_EXPORTS).o $(KERNEL_EXPORTS).s
 	python3 scripts/make-kernel-symbols.py --empty $(KERNEL_SYMBOLS_DIRECTORY)/empty.s
 	$(TARGET_AS) -o $(KERNEL_SYMBOLS_DIRECTORY)/empty.o $(KERNEL_SYMBOLS_DIRECTORY)/empty.s
 	$(call link-kernel,$(KERNEL_UNSYMBOLIZED_ELF),$(KERNEL_SYMBOLS_DIRECTORY)/empty.o)
@@ -920,7 +966,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
+test: module-loader-host-test touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1258,6 +1304,19 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 # second COM port and an SD card. DRIVERS= picks parts
 # (net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci);
 # TEST_KERNEL_OPTIONS=driver.check=all for checking mode.
+.PHONY: module-loader-qemu-test
+module-loader-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-module-loader.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The modules' match rules in kernel/modules.list, taken from their
+# drivers' tables: boots, loads every module by name and writes the
+# rules the loader says their index entries lack (docs/architecture/
+# module-loader.md, "The module list"). Run after changing a driver's
+# table; the kernel is built again with the index that has them.
+.PHONY: module-rules
+module-rules: esp $(SYSTEM_DISK)
+	scripts/test-module-loader.py --collect-rules $(ESP_DIRECTORY) $(SYSTEM_DISK) kernel/modules.list
+
 .PHONY: driver-rebind-qemu-test
 driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -1286,7 +1345,7 @@ hwreport-qemu-test: esp $(SYSTEM_DISK)
 
 # USB devices and interfaces as device nodes in QEMU: the [devices]
 # list's USB part, the tree below the xHCI function, a keyboard
-# interface's candidates (gamepad declined, hid by its class rule),
+# interface's candidates (hid by its fallback class rule, no gamepad),
 # driver.disable=audio, and a USB disk and a keyboard plugged in and
 # out through QEMU's monitor, their nodes bound and removed, with the
 # events (docs/architecture/device-nodes.md, "USB").
@@ -1427,6 +1486,21 @@ aml-test: $(AML_TEST) $(AML_MALFORMED)/CASES
 		{ echo "AML TEST FAILED: $$machine (diff tools/AmlTest/qemu-$$machine.expected build/tools/aml-$$machine.out)"; exit 1; }; \
 	done; echo "AML TEST PASSED: $(AML_TEST_MACHINES)"
 	timeout 300 $(AML_TEST) --malformed $(AML_MALFORMED)
+
+# The module loader's plain units (kernel/modules) on the host: relocations
+# compared with GNU ld's link of the same objects, arm64's decoded, and the
+# refusals (docs/architecture/module-loader.md, "Tests").
+MODULE_LOADER_TEST := build/tools/ModuleLoaderTest
+
+$(MODULE_LOADER_TEST): tools/ModuleLoaderTest/ModuleLoaderTest.pas $(wildcard kernel/modules/Modules.*.pas) \
+		kernel/io/Io.MatchRuleText.pas shared/Elf64.pas
+	@mkdir -p build/tools/module-loader-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/modules -Fukernel/io -Fushared -FEbuild/tools \
+		-FUbuild/tools/module-loader-units $<
+
+module-loader-host-test: $(MODULE_LOADER_TEST)
+	python3 -I tools/ModuleLoaderTest/run-module-loader-test.py $(MODULE_LOADER_TEST) build/tools/module-loader-work \
+		$(wildcard $(MODULE_DIRECTORY)/lib/modules/*/*.fmod)
 
 # The region tree of user address spaces (Processes.RegionTree) on the
 # host, against a plain list doing the same the slow way.

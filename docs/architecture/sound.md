@@ -102,10 +102,14 @@ Recording (`Io.AudioInput`, `Io.CaptureStreams`) mirrors playing:
   loopback capture elsewhere, it only delivers while the output plays.
   `/dev/audiomonitor` records what `/dev/audio` plays: the mixer feeds it
   the periods of whichever output that is now.
-- **No default input.** Inputs are numbered as they register
-  (`/dev/audioin`, then `/dev/audioin1`...) and nothing chooses one, so
-  `/dev/audioin` is simply the first input's file; an input alias like
-  `/dev/audio`'s would need a default input setting first.
+- **Input names by a rule.** Inputs are numbered by kind, not by who
+  registered first, since a driver may be a module loaded later: an
+  HD Audio codec's inputs first, then digital microphones (AMD's ACP
+  PDM), then a headset (Bluetooth hands-free); among one kind, in the
+  order they came. An input that arrives ahead of others in that order
+  renames them (`[sound] /dev/audioin is /dev/audioin1 now`), as udev
+  names by rules. There is still no default input setting: an alias
+  like `/dev/audio`'s would need one.
 
 The Intel HD Audio driver (`hd-audio`, `Drivers.HdAudio`) resets the
 controller, finds its codecs and makes each a function sub-node

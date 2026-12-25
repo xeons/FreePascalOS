@@ -35,8 +35,10 @@
 
   One of each; a table registered again replaces the one before.
   Registered from the built-in table (Io.BuiltinDrivers) before the
-  platform thread starts; a routine left nil is skipped (its control
-  answers ErrorUnsupported).
+  platform thread starts, or by a module loaded in the boot pass after
+  it started: the thread is told (SetProviderAddedHook) and starts the
+  new controller or idle device as it would have at its own start. A
+  routine left nil is skipped (its control answers ErrorUnsupported).
 }
 unit Power.PlatformProviders;
 
@@ -103,9 +105,14 @@ type
     ApproveDevice: function(Uid: QWord): LongInt;
   end;
 
+  TProviderAddedHook = procedure;
+
 procedure RegisterPlatformController(constref Operations: TPlatformControllerOperations);
 procedure RegisterLowPowerIdleDevice(constref Operations: TLowPowerIdleOperations);
 procedure RegisterUsb4Controls(constref Operations: TUsb4ControlOperations);
+
+{ The platform thread's: called after a table is registered. }
+procedure SetProviderAddedHook(Hook: TProviderAddedHook);
 
 { The core's side: the tables as registered (all nil without a driver). }
 function PlatformController: TPlatformControllerOperations;
@@ -118,15 +125,25 @@ var
   Controller: TPlatformControllerOperations;
   IdleDevice: TLowPowerIdleOperations;
   Usb4: TUsb4ControlOperations;
+  ProviderAdded: TProviderAddedHook;
+
+procedure SetProviderAddedHook(Hook: TProviderAddedHook);
+begin
+  ProviderAdded := Hook;
+end;
 
 procedure RegisterPlatformController(constref Operations: TPlatformControllerOperations);
 begin
   Controller := Operations;
+  if Assigned(ProviderAdded) then
+    ProviderAdded();
 end;
 
 procedure RegisterLowPowerIdleDevice(constref Operations: TLowPowerIdleOperations);
 begin
   IdleDevice := Operations;
+  if Assigned(ProviderAdded) then
+    ProviderAdded();
 end;
 
 procedure RegisterUsb4Controls(constref Operations: TUsb4ControlOperations);

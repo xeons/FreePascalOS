@@ -44,7 +44,8 @@ uses
   Cryptography.Aes,
   Cryptography.AesModes,
   Cryptography.Sha512,
-  Cryptography.Hkdf;
+  Cryptography.Hkdf,
+  Cryptography.Ed25519;
 
 var
   Failures: Integer = 0;
@@ -329,11 +330,66 @@ begin
     '0be87de1011e6342781b08ab011f12107a4c08eb07a5d9e0b6cce65d31463010', 'fscrypt per-file key');
 end;
 
+{ RFC 8032, section 7.1, tests 1 to 3 and 1024 (the module loader's
+  signatures), and the changes that must fail. }
+procedure Ed25519Tests;
+const
+  PublicKeys: array[0..2] of string = (
+    'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+    '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c',
+    'fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025');
+  Messages: array[0..2] of string = ('', '72', 'af82');
+  Signatures: array[0..2] of string = (
+    'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b',
+    '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00',
+    '6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a');
+var
+  Index: Integer;
+  PublicKey, Message, Signature, Changed: TBytes;
+  Empty: Byte;
+  MessagePointer: PByte;
+begin
+  Empty := 0;
+  for Index := 0 to 2 do
+  begin
+    PublicKey := FromHex(PublicKeys[Index]);
+    Message := FromHex(Messages[Index]);
+    Signature := FromHex(Signatures[Index]);
+    if Length(Message) > 0 then
+      MessagePointer := @Message[0]
+    else
+      MessagePointer := @Empty;
+    Check(Ed25519Verify(@PublicKey[0], MessagePointer, Length(Message), @Signature[0]),
+      Format('Ed25519 test %d verifies', [Index + 1]));
+    Changed := Copy(Signature);
+    Changed[5] := Changed[5] xor 1;
+    Check(not Ed25519Verify(@PublicKey[0], MessagePointer, Length(Message), @Changed[0]),
+      Format('Ed25519 test %d: a changed R fails', [Index + 1]));
+    Changed := Copy(Signature);
+    Changed[40] := Changed[40] xor $10;
+    Check(not Ed25519Verify(@PublicKey[0], MessagePointer, Length(Message), @Changed[0]),
+      Format('Ed25519 test %d: a changed S fails', [Index + 1]));
+    Check(not Ed25519Verify(@PublicKey[0], @Empty, 1, @Signature[0]),
+      Format('Ed25519 test %d: another message fails', [Index + 1]));
+    Changed := Copy(PublicKey);
+    Changed[0] := Changed[0] xor 2;
+    Check(not Ed25519Verify(@Changed[0], MessagePointer, Length(Message), @Signature[0]),
+      Format('Ed25519 test %d: another key fails', [Index + 1]));
+  end;
+  { S = L (not below the group order) must be refused. }
+  PublicKey := FromHex(PublicKeys[0]);
+  Signature := FromHex(Signatures[0]);
+  Changed := FromHex('edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010');
+  Move(Changed[0], Signature[32], 32);
+  Check(not Ed25519Verify(@PublicKey[0], @Empty, 0, @Signature[0]), 'Ed25519: S equal to L fails');
+end;
+
 begin
   AesTests;
   XtsTests;
   CtsTests;
   HashTests;
+  Ed25519Tests;
   if Failures > 0 then
   begin
     WriteLn(Format('KERNEL CRYPTO TEST FAILED: %d of %d', [Failures, Checks]));
