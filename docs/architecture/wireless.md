@@ -820,11 +820,39 @@ hardware.**
   BAR events
   (`drv_event_callback`) and the session timer have no use here (the
   sessions have no inactivity timeout).
-  Open question for real hardware: mac80211's `configure_filter` makes
-  mt7921 send SET_RX_FILTER with `MT7921_FILTER_ENABLE` (BIT(31), no
-  FIF_CONTROL) when the interface comes up; this driver never sends
-  it and relies on the firmware's default filter, which has to pass a
-  BAR to the host for any of this to run (mt76 relies on the same).
+  SET_RX_FILTER (since 2026-12-25): once the station interface is up
+  the bring-up sends what mac80211's `ieee80211_configure_filter` has
+  `mt7921_configure_filter` send: `mt7921_mcu_set_rxfilter` in filter
+  mode 1 with `fif` = `MT7921_FILTER_ENABLE` (BIT(31)) and none of
+  `MT7921_FILTER_FCSFAIL` (BIT(2)), `_CONTROL` (BIT(5)), `_OTHER_BSS`
+  (BIT(6)) - a station interface asks for no FIF_FCSFAIL, FIF_CONTROL
+  or FIF_OTHER_BSS and this driver has no monitor mode - with no
+  bit_map or bit_op, not awaiting the answer. Linux sends the same
+  command again whenever the netdev's multicast list changes
+  (`ieee80211_reconfig_filter`) and after a hardware restart; the
+  flags never differ for a station, so once is the same state. As in
+  Linux, the firmware's own filter then decides whether a BAR reaches
+  the host.
+
+  The after-pass (2026-12-25, a second reviewer against Linux 7.3.7's
+  mac80211 rx.c/agg-rx.c/ht.c and mt76 agg-rx.c) found and fixed: the
+  reorder buffer compared sequence numbers as "2048 or more behind"
+  instead of `ieee80211_sn_less`'s "more than 2048", so a BAR or frame
+  exactly 2048 ahead was taken as old; a held frame timed out at its
+  timeout instead of strictly after (`time_after32`); the received QoS
+  data's TID was masked with 7, not `IEEE80211_QOS_CTL_TID_MASK`
+  (0x0f), so TID 8-15 frames went into TID 0-7's buffer (they now pass
+  untouched); SET_RX_FILTER above. Matched as in Linux: the BAR parse
+  (`control >> 12`, `start_seq_num >> 4`, 20 bytes), release to the
+  start then from the head and in sequence order, a BAR behind or at
+  the head changing nothing, the DELBA's bytes (category 3, action 2,
+  initiator bit 11 clear, TID in 15:12, reason 38, DA/BSSID the AP),
+  `unexpected_agg` set once per TID and cleared only at a session start
+  (and with a new station), the reorder lock held around every buffer
+  change with the worker's timeouts and the receive path, frames freed
+  exactly once. Left: mt7921 frames outside a session get no duplicate
+  check (mac80211's `ieee80211_rx_h_check_dup`; the replay check
+  covers protected networks).
 - `MediatekWireless.Worker`: a thread per adapter ("mt76-work"):
   block-ack requests, the reorder timeouts, runtime power management.
 - `MediatekWireless.PowerManagement`: runtime power management (mt792x's

@@ -340,7 +340,6 @@ Left out on purpose:
 | Reorder release timeouts | `MediatekWireless.Reorder`'s (100 ms below TID 4, 40 ms from 4; A-MSDUs over 2400 bytes are not held) instead of mac80211's 100 ms |
 | After a BAR | the in-order frames after its start go on at once (mt76's `mt76_rx_aggr_check_ctl`); mac80211 hands them on with the next frame or the reorder timer |
 | A fragmented MPDU in a session | mac80211 ends the RX session; APs do not fragment inside A-MPDUs |
-| Duplicate detection (`ieee80211_rx_h_check_dup`) | the 802.11 layer has none; CCMP's replay check drops retransmitted copies on protected networks, TCP the rest |
 | BSS choice between bands | the layer's score (signal, +6 dB for 5 GHz above -70 dBm, +9 for 6 GHz) instead of wpa_supplicant's throughput estimate |
 | `ieee80211_restart_hw` | recovery reconnects through the 802.11 layer instead of replaying mac80211's saved state |
 | Data frames during a scan | mac80211 stops the queues off channel; here the layer's frames still go (counted, so the scan goes home sooner) |
@@ -349,7 +348,7 @@ Left out on purpose:
 ### rtw88 tests
 
 `make wireless-test` checks the pure parts (52 checks in
-`tools/WirelessTest/WirelessTest.RealtekAc.pas`, 74 in
+`tools/WirelessTest/WirelessTest.RealtekAc.pas`, 86 in
 `WirelessTest.RealtekAcLink.pas`): SET_PWR_MODE for LPS enter and leave,
 RSVD_PAGE, QUERY_BT_MP_INFO and IGNORE_WLAN_ACTION byte for byte; the
 reserved pages' layout (pages 0-6, offsets, size, over size); TX report
@@ -360,7 +359,8 @@ inquiry/page with a relink, a BT IQK failure) with the profiles and
 fields; the ADDBA request's bytes, responses, the session start checks
 and the frames that ask for one; the BAR's TID and start and the
 reorder window it moves past a hole (the parser's own cases are in
-`WirelessTest.MediatekBlockAck`); regd's map (US, JP, GB, TV's split
+`WirelessTest.MediatekBlockAck`); duplicate detection per TID and for
+non-QoS frames, and the frames it leaves alone; regd's map (US, JP, GB, TV's split
 domains, the last entry, an unprogrammed efuse). The first file: the efuse map's one-
 and two-byte headers, the 8821C offsets and defaults, the firmware
 file's header and sizes (when `make wifi-firmware` has fetched it), TX
@@ -397,9 +397,32 @@ association; ~9 Mbit/s RX while browsing). Compared again with Linux
   masks, the RX loop, the ring stop/wake thresholds (< 2, > 4) as
   `pci.c`; PCIe has no RX aggregation in rtw88 (`dynamic_rx_agg` NULL).
 - Found and fixed: BARs were never acted on (above), the unexpected
-  aggregation DELBA was missing, and the RX rate included beacons.
+  aggregation DELBA was missing, and the RX rate included beacons (and,
+  until the after-pass below, group-addressed data).
 - 5 GHz: the user's "Terminator" had one BSS heard (2.4 GHz); the layer
   would prefer a same-SSID 5 GHz BSS within 6 dB.
+
+After-pass (2026-12-25, a second reviewer, Linux 7.3.7's mac80211
+rx.c, agg-rx.c and ht.c): fixed the reorder buffer's sequence number
+compare (`ieee80211_sn_less` is "more than 2048 behind"; it was "2048 or
+more", so a BAR or frame exactly 2048 ahead counted as old), the
+timeout taken strictly after (`time_after32`), the QoS TID mask (0x0f,
+not 7: TID 8-15 frames went into TID 0-7's buffer, now they pass), the
+RX rate from unicast data only (`ieee80211_rx_h_sta_process` skips a
+multicast addr1), and added mac80211's duplicate detection
+(`ieee80211_rx_h_check_dup`, which rtw88 relies on: a retry repeating
+the AP's last sequence control of its TID, or of its non-QoS frames, is
+dropped; `last_seq_ctrl` from USHRT_MAX at the station's add; control,
+extension, null-function and group-addressed frames unchecked;
+`IsDuplicateFrame` in `RealtekWirelessAc.BlockAckFrames`, host-tested).
+Before, open networks handed retransmitted copies to IP. Matched: the
+BAR parse and the release up to its start, the DELBA's bytes (recipient,
+reason 38, protected under MFP), `unexpected_agg` once per TID and
+cleared at a session start and with a new station, the reorder lock
+against the worker's timeouts, no frame released twice. The link line
+comes from the worker thread (never the receive deferred call), every
+value read before the line opens, no wait or I/O inside it, at most
+every 10 s (5 watchdog runs) with traffic and every 60 s (30) without.
 
 ### rtw88 on real hardware
 
