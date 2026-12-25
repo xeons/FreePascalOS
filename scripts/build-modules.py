@@ -694,7 +694,17 @@ def write_boot_set(arguments, planned, interface, install):
     for name in names:
         with open(os.path.join(install, name + '.fmod'), 'rb') as stream:
             install_if_changed(os.path.join(folder, name + '.fmod'), stream.read())
-    kept = {name + '.fmod' for name in names} | {'boot-set'}
+    # The boot menu's "Disable a driver..." list (boot/uefi/
+    # Loader.BootMenu.pas): every module a device can bring, with its
+    # description; not the test modules or those loaded only by name.
+    listed = [module for module in planned['modules']
+              if not module['builtin'] and module['class'] in ('boot', 'demand', 'system') and not module.get('test')
+              and not module['name'].endswith('-test')]
+    drivers = ['# The driver modules the boot menu offers to disable for one boot',
+               '# (driver.disable=); written by scripts/build-modules.py from kernel/modules.list.']
+    drivers += [f'{module["name"]} {module["description"]}'.rstrip() for module in listed]
+    install_if_changed(os.path.join(folder, 'drivers'), ('\n'.join(drivers) + '\n').encode())
+    kept = {name + '.fmod' for name in names} | {'boot-set', 'drivers'}
     for stale in os.listdir(folder):
         if stale not in kept:
             os.remove(os.path.join(folder, stale))
