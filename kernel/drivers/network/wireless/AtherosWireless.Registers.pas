@@ -197,21 +197,23 @@ const
   PcieStateConfigurationFlags = 32;
   PcieConfigurationEnableL1 = $00000001;
 
-  { BMI (bmi.h). }
-  BmiDone = 1;
-  BmiReadMemory = 2;
-  BmiWriteMemory = 3;
-  BmiExecute = 4;
-  BmiSetAppStart = 5;
-  BmiReadSocRegister = 6;
-  BmiWriteSocRegister = 7;
-  BmiGetTargetInfo = 8;
+  { BMI (bmi.h, enum bmi_cmd_id). Named apart from the Bmi* routines:
+    inside a function its own name is its result, so a command named
+    like its routine sent the result (0) instead. }
+  BmiCommandDone = 1;
+  BmiCommandReadMemory = 2;
+  BmiCommandWriteMemory = 3;
+  BmiCommandExecute = 4;
+  BmiCommandSetAppStart = 5;
+  BmiCommandReadSocRegister = 6;
+  BmiCommandWriteSocRegister = 7;
+  BmiCommandGetTargetInfo = 8;
   { bmi_resp.get_target_info: le32 len, version, type. }
   BmiTargetInfoResponseBytes = 12;
   BmiTargetInfoVersionOffset = 4;
   BmiTargetInfoTypeOffset = 8;
-  BmiLzStreamStart = 13;
-  BmiLzData = 14;
+  BmiCommandLzStreamStart = 13;
+  BmiCommandLzData = 14;
   BmiMaximumDataSize = 256;
   BmiTimeoutMilliseconds = 3000;
   BmiParameterGetEepromBoardId = $10;

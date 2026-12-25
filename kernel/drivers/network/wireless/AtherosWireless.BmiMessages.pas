@@ -37,7 +37,8 @@
 }
 
 {
-  ath10k_bmi_fast_download's messages (bmi.c, without
+  The bootloader's messages (bmi.c's struct bmi_cmd), and
+  ath10k_bmi_fast_download's (without
   bmi_large_size_download, which no PCI chip has): BMI_LZ_STREAM_START
   at the address; the data rounded down to whole words in BMI_LZ_DATA
   messages of BMI_MAX_DATA_SIZE bytes with their header
@@ -62,6 +63,7 @@ const
   BmiLzDataLimit = BmiMaximumDataSize - BmiLzDataHeaderBytes;
   { The room a message needs. }
   BmiMessageCapacity = BmiMaximumDataSize;
+  BmiWriteMemoryHeaderBytes = 12;
 
 type
   TFastDownloadStage = (FastDownloadStart, FastDownloadHead, FastDownloadTrailer, FastDownloadClose,
@@ -74,6 +76,18 @@ type
     Trailer: array[0..3] of Byte;
     Stage: TFastDownloadStage;
   end;
+
+{ The other commands (bmi.c's struct bmi_cmd): the message's length.
+  BMI_WRITE_MEMORY's header only: its data follows at
+  BmiWriteMemoryHeaderBytes. }
+function BuildDoneMessage(Message: PByte): LongWord;
+function BuildGetTargetInfoMessage(Message: PByte): LongWord;
+function BuildReadMemoryMessage(Message: PByte; Address, Length: LongWord): LongWord;
+function BuildWriteMemoryHeader(Message: PByte; Address, Length: LongWord): LongWord;
+function BuildExecuteMessage(Message: PByte; Address, Parameter: LongWord): LongWord;
+function BuildSetAppStartMessage(Message: PByte; Address: LongWord): LongWord;
+function BuildReadSocRegisterMessage(Message: PByte; Address: LongWord): LongWord;
+function BuildWriteSocRegisterMessage(Message: PByte; Address, Value: LongWord): LongWord;
 
 procedure StartFastDownload(out Download: TFastDownload; Address: LongWord; Data: PByte; Length: LongWord);
 { The next message into Message (BmiMessageCapacity bytes): its length,
@@ -88,6 +102,64 @@ begin
   Data[1] := (Value shr 8) and $FF;
   Data[2] := (Value shr 16) and $FF;
   Data[3] := Value shr 24;
+end;
+
+function BuildDoneMessage(Message: PByte): LongWord;
+begin
+  PutLe32(Message, BmiCommandDone);
+  Result := 4;
+end;
+
+function BuildGetTargetInfoMessage(Message: PByte): LongWord;
+begin
+  PutLe32(Message, BmiCommandGetTargetInfo);
+  Result := 4;
+end;
+
+function BuildReadMemoryMessage(Message: PByte; Address, Length: LongWord): LongWord;
+begin
+  PutLe32(Message, BmiCommandReadMemory);
+  PutLe32(Message + 4, Address);
+  PutLe32(Message + 8, Length);
+  Result := 12;
+end;
+
+function BuildWriteMemoryHeader(Message: PByte; Address, Length: LongWord): LongWord;
+begin
+  PutLe32(Message, BmiCommandWriteMemory);
+  PutLe32(Message + 4, Address);
+  PutLe32(Message + 8, Length);
+  Result := BmiWriteMemoryHeaderBytes;
+end;
+
+function BuildExecuteMessage(Message: PByte; Address, Parameter: LongWord): LongWord;
+begin
+  PutLe32(Message, BmiCommandExecute);
+  PutLe32(Message + 4, Address);
+  PutLe32(Message + 8, Parameter);
+  Result := 12;
+end;
+
+function BuildSetAppStartMessage(Message: PByte; Address: LongWord): LongWord;
+begin
+  PutLe32(Message, BmiCommandSetAppStart);
+  PutLe32(Message + 4, Address);
+  Result := 8;
+end;
+
+function BuildReadSocRegisterMessage(Message: PByte; Address: LongWord): LongWord;
+begin
+  PutLe32(Message, BmiCommandReadSocRegister);
+  PutLe32(Message + 4, Address);
+  Result := 8;
+end;
+
+function BuildWriteSocRegisterMessage(Message: PByte; Address, Value: LongWord): LongWord;
+begin
+  PutLe32(Message, BmiCommandWriteSocRegister);
+  PutLe32(Message + 4, Address);
+  PutLe32(Message + 8, Value);
+  Result := 12;
 end;
 
 procedure StartFastDownload(out Download: TFastDownload; Address: LongWord; Data: PByte; Length: LongWord);
@@ -108,7 +180,7 @@ end;
 
 function LzStreamStart(Message: PByte; Address: LongWord): LongWord;
 begin
-  PutLe32(Message, BmiLzStreamStart);
+  PutLe32(Message, BmiCommandLzStreamStart);
   PutLe32(Message + 4, Address);
   Result := 8;
 end;
@@ -117,7 +189,7 @@ function LzData(Message: PByte; Data: PByte; Length: LongWord): LongWord;
 var
   Index: LongWord;
 begin
-  PutLe32(Message, BmiLzData);
+  PutLe32(Message, BmiCommandLzData);
   PutLe32(Message + 4, Length);
   for Index := 1 to Length do
     Message[BmiLzDataHeaderBytes + Index - 1] := Data[Index - 1];
