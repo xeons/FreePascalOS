@@ -27,9 +27,9 @@ power resource, an LPS0 device with one constraint).
 
 Checks:
   1. the driver's own checks (idle device to D3hot after its delay, the
-     port down after its only child and in D3cold through its power
-     resource, a hold bringing both back with the configuration
-     restored, the delay after a release, a failed resume reported and
+     port down after its only child and in D3hot through its companion
+     (no power management capability: no D3cold, as Linux), a hold
+     bringing both back with the configuration restored, the delay after a release, a failed resume reported and
      the driver restarted): every [rtpm-test] line PASS;
   2. Device Manager's view: devices show gives power.runtime for both;
   3. a restart of the device: no runtime power hold left over (leak);
@@ -261,7 +261,9 @@ check(ok and 'suspended' in line and ('D3hot' in line or 'D3cold' in line), 'dev
 text, ok = run('devices show ' + port)
 line = property_line(text, 'power.runtime')
 print('     ' + port + ': ' + line, flush=True)
-check(ok and 'suspended D3cold' in line, 'devices show: the root port suspended in D3cold')
+# QEMU's root port has no power management capability: D3hot through
+# its companion (Linux's d3cold_allowed is off without one).
+check(ok and 'suspended D3hot' in line, 'devices show: the root port suspended in D3hot')
 
 # 3. A restart: no hold left over.
 start = len(received)

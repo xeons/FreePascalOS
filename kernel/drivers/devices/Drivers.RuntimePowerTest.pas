@@ -35,8 +35,10 @@
     - released, it stays up for the delay and goes down after;
     - with the test SSDT (tools/RuntimePowerTest/runtime-power.asl) the
       port's companion has a power resource for D0 and D3hot (_PR0,
-      _PR3): the port goes to D3cold with the resource off, and back to
-      D0 with it on;
+      _PR3): the port goes to D3hot through it with the resource kept
+      on (QEMU's port has no power management capability, so Linux's
+      d3cold_allowed is off; a port with one goes to D3cold with the
+      resource off), and back to D0 with it on;
     - a hold that the driver's resume fails is reported, and the driver
       is restarted (the failed resume's recovery);
     - USB selective suspend, with QEMU's usb-tablet on a qemu-xhci
@@ -437,9 +439,21 @@ begin
       Check(StateOf(Port) = PciStateD3Hot, 'root port in D3hot (PMCSR)');
     if (PortCompanion <> nil) and AcpiDeviceUsesPowerResources(PortCompanion) then
     begin
-      Check(AcpiDevicePowerState(PortCompanion) = AcpiStateD3Cold, 'root port companion in D3cold');
-      CountAcpiPowerResources(Known, TurnedOn);
-      Check((Known >= 1) and (TurnedOn = 0), 'root port power resource off');
+      if StateOf(Port) <> PciStateUnknown then
+      begin
+        { A port with the capability: D3cold, the resource off. }
+        Check(AcpiDevicePowerState(PortCompanion) = AcpiStateD3Cold, 'root port companion in D3cold');
+        CountAcpiPowerResources(Known, TurnedOn);
+        Check((Known >= 1) and (TurnedOn = 0), 'root port power resource off');
+      end
+      else
+      begin
+        { Without it Linux's pci_pm_init leaves d3cold_allowed off:
+          D3hot through the companion (_PS3), _PR3's resource kept on. }
+        Check(AcpiDevicePowerState(PortCompanion) = AcpiStateD3Hot, 'root port companion in D3hot (no d3cold_allowed)');
+        CountAcpiPowerResources(Known, TurnedOn);
+        Check((Known >= 1) and (TurnedOn >= 1), 'root port power resource kept on for D3hot (_PR3)');
+      end;
     end;
   end;
 
