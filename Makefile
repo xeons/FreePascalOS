@@ -1328,6 +1328,16 @@ topology-test: esp
 panic-trace-test: esp
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
 
+# Not part of make test: runtime power on QEMU (docs/architecture/
+# driver-framework-runtime-power.md): a test driver's device behind a
+# root port suspends after its delay to D3hot, the port to D3cold through
+# the test SSDT's power resource; holds, the configuration restored, a
+# failed resume's restart, Device Manager's view, no leaked holds, and
+# suspend to idle with the standby constraint check (ACCEL=kvm for KVM).
+.PHONY: runtime-power-test
+runtime-power-test: esp $(SYSTEM_DISK)
+	scripts/test-runtime-power.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # Not part of make test: suspends to idle three times, woken by a timer,
 # a key and the power button (ACCEL=kvm for KVM).
 .PHONY: suspend-idle-test
