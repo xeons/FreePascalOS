@@ -32,8 +32,13 @@
   direct calls were, so the core names no driver.
 
   The routines of a stage run in the order they were registered, on the
-  start-up thread; they may sleep, wait and take mutexes. Registration
-  happens before the first stage runs and is not locked.
+  start-up thread; they may sleep, wait and take mutexes. A module's
+  entries are registered here when the module is linked before their
+  stage (the boot set's, Modules.Loader), with a context, and called at
+  once when it has passed, as Linux runs a built-in driver's initcall
+  at its level and a module's init at load. DriverStageRegistration is
+  the built-in drivers' registration (Io.BuiltinDrivers), after which
+  the start-up runs it for the modules' "register" entries.
 }
 unit Io.DriverStartup;
 
@@ -69,44 +74,146 @@ type
     { After the boot pass loaded the modules the devices there need
       (Modules.Requests), before the first program: what asks for a
       module by name (the tests' virtual camera, usb-video's). }
-    DriverStageModulesLoaded);
+    DriverStageModulesLoaded,
+    { With the drivers' registration, before the buses make their nodes
+      (Io.Startup.InitializeBuses, after Io.BuiltinDrivers'): the boot
+      set's "register" entries. The modules' list (scripts/
+      kernel_modules.py, STAGES) has the stages in this order. }
+    DriverStageRegistration);
 
   TDriverStartupRoutine = procedure;
+  TDriverStartupContextRoutine = procedure(Context: Pointer);
 
 { Runs Routine when Stage comes; in registration order within a stage. }
 procedure RegisterDriverStartup(Stage: TDriverStartupStage; Routine: TDriverStartupRoutine);
-{ Runs Stage's routines (the kernel's start-up). }
+{ A module's entry: registered for Stage with its context if the stage
+  has not begun to run (True), else False and the caller calls it now.
+  The check and the registration are one step, so no routine is missed
+  by a stage that starts meanwhile. }
+function DeferDriverStartup(Stage: TDriverStartupStage; Routine: TDriverStartupContextRoutine;
+  Context: Pointer): Boolean;
+{ Runs Stage's routines (the kernel's start-up), those registered while
+  it runs too. }
 procedure RunDriverStartup(Stage: TDriverStartupStage);
+{ True once Stage has begun to run: a routine for it is called at once
+  rather than registered. }
+function DriverStartupStageHasRun(Stage: TDriverStartupStage): Boolean;
 
 implementation
 
 uses
-  Kernel.Panic;
+  Kernel.Panic,
+  Kernel.SpinLock,
+  Kernel.PriorityLevel;
 
 const
-  MaximumStartupRoutines = 64;
+  MaximumStartupRoutines = 128;
+
+type
+  TStartupRoutine = record
+    Plain: TDriverStartupRoutine;
+    WithContext: TDriverStartupContextRoutine;
+    Context: Pointer;
+    Stage: TDriverStartupStage;
+  end;
 
 var
-  Routines: array[0..MaximumStartupRoutines - 1] of TDriverStartupRoutine;
-  Stages: array[0..MaximumStartupRoutines - 1] of TDriverStartupStage;
+  Routines: array[0..MaximumStartupRoutines - 1] of TStartupRoutine;
   RoutineCount: Integer;
+  StageRan: array[TDriverStartupStage] of Boolean;
+  { Modules may register from the module thread while a stage runs. }
+  RoutinesLock: TSpinLock;
+  LockReady: Boolean;
+
+procedure PrepareLock;
+begin
+  { The first registration is on the start-up thread, before any other
+    thread registers. }
+  if not LockReady then
+  begin
+    InitializeSpinLock(RoutinesLock);
+    LockReady := True;
+  end;
+end;
+
+{ Adds a routine; False (nothing added) when OnlyBeforeStage and the
+  stage has begun to run. }
+function AddRoutine(Stage: TDriverStartupStage; Plain: TDriverStartupRoutine;
+  WithContext: TDriverStartupContextRoutine; Context: Pointer; OnlyBeforeStage: Boolean): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PrepareLock;
+  PreviousLevel := AcquireSpinLock(RoutinesLock);
+  if OnlyBeforeStage and StageRan[Stage] then
+  begin
+    ReleaseSpinLock(RoutinesLock, PreviousLevel);
+    Exit(False);
+  end;
+  if RoutineCount >= MaximumStartupRoutines then
+  begin
+    ReleaseSpinLock(RoutinesLock, PreviousLevel);
+    KernelPanicWithCode(PanicInitializationFailed, 'too many driver start routines', 0, 0, 0, 0);
+  end;
+  Routines[RoutineCount].Plain := Plain;
+  Routines[RoutineCount].WithContext := WithContext;
+  Routines[RoutineCount].Context := Context;
+  Routines[RoutineCount].Stage := Stage;
+  Inc(RoutineCount);
+  ReleaseSpinLock(RoutinesLock, PreviousLevel);
+  Result := True;
+end;
 
 procedure RegisterDriverStartup(Stage: TDriverStartupStage; Routine: TDriverStartupRoutine);
 begin
-  if RoutineCount >= MaximumStartupRoutines then
-    KernelPanicWithCode(PanicInitializationFailed, 'too many driver start routines', 0, 0, 0, 0);
-  Routines[RoutineCount] := Routine;
-  Stages[RoutineCount] := Stage;
-  Inc(RoutineCount);
+  AddRoutine(Stage, Routine, nil, nil, False);
+end;
+
+function DeferDriverStartup(Stage: TDriverStartupStage; Routine: TDriverStartupContextRoutine;
+  Context: Pointer): Boolean;
+begin
+  Result := AddRoutine(Stage, nil, Routine, Context, True);
+end;
+
+function DriverStartupStageHasRun(Stage: TDriverStartupStage): Boolean;
+begin
+  Result := StageRan[Stage];
 end;
 
 procedure RunDriverStartup(Stage: TDriverStartupStage);
 var
   Index: Integer;
+  Entry: TStartupRoutine;
+  PreviousLevel: TPriorityLevel;
+  Found: Boolean;
 begin
-  for Index := 0 to RoutineCount - 1 do
-    if Stages[Index] = Stage then
-      Routines[Index]();
+  PrepareLock;
+  PreviousLevel := AcquireSpinLock(RoutinesLock);
+  StageRan[Stage] := True;
+  ReleaseSpinLock(RoutinesLock, PreviousLevel);
+  Index := 0;
+  repeat
+    { Each routine copied out under the lock and called without it. }
+    PreviousLevel := AcquireSpinLock(RoutinesLock);
+    Found := False;
+    while (Index < RoutineCount) and not Found do
+    begin
+      if Routines[Index].Stage = Stage then
+      begin
+        Entry := Routines[Index];
+        Found := True;
+      end;
+      Inc(Index);
+    end;
+    ReleaseSpinLock(RoutinesLock, PreviousLevel);
+    if Found then
+    begin
+      if Assigned(Entry.Plain) then
+        Entry.Plain()
+      else
+        Entry.WithContext(Entry.Context);
+    end;
+  until not Found;
 end;
 
 end.
