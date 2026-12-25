@@ -501,6 +501,9 @@ begin
     SetIdleWakeCheck(@CheckIdleWake);
   end;
   FindLowPowerStandbyDevice;
+  { Device Manager's Power tab shows each device's constraint before any
+    suspend. }
+  ReadStandbyConstraints;
 end;
 
 { What was found, in one line: "[platform] lid yes, AC adapters 1,

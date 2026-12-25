@@ -31,7 +31,9 @@
     fault-in=      every recovery point's call (Kernel.RecoveryPoints:
                    start, stop, remove, request, thread, deferred,
                    health, class), through its injection query
-    hang-in=       StopDevice and RemoveDevice (Io.DriverCalls)
+    hang-in=       StopDevice and RemoveDevice (Io.DriverCalls), and
+                   StartDevice (Io.DeviceManager: the last known
+                   good test's hang while a module starts)
     alloc-fail=    the kernel heap (Memory.KernelHeap's hook)
     bus-timeout=   USB's transfers (Drivers.Xhci)
 

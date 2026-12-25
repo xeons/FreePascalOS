@@ -24,9 +24,8 @@
 
 
 {
-  The three views of the Device Manager and the devices command, as
-  trees of items any front end can show (a tree control, indented text,
-  JSON):
+  The views of the Device Manager and the devices command, as trees of
+  items any front end can show (a tree control, indented text, JSON):
 
   - By type: the class groups in their order, then the devices of each
     (a device in several groups is under each; USB interfaces are parts
@@ -35,6 +34,15 @@
     hardware connects them.
   - By resource: memory ranges, I/O ports, interrupts (each vector with
     its count and owners), bus numbers and GPIO pins, sorted by address.
+  - By driver: each driver and the devices it holds, then the devices
+    with no driver ("what would unloading it stop?").
+  - By dependency: each supplier (a parent bus is left out: By
+    connection shows those) and the devices that need it, with the
+    link's kind ("why is this waiting?").
+  - By power: active, idle and powered down, kept up, not managed by
+    its bus, each device with what holds it (Devices.PowerTexts).
+  - Problems: only the devices that need attention, the most recent
+    change first.
 
   The filter keeps the devices whose name, identifier, driver, location
   or a property contains the search text, and those with the asked
@@ -51,10 +59,12 @@ uses
   Classes,
   SysUtils,
   Contnrs,
-  Devices.Model;
+  Devices.Model,
+  Devices.PowerTexts;
 
 type
-  TDeviceView = (ViewByType, ViewByConnection, ViewByResource);
+  TDeviceView = (ViewByType, ViewByConnection, ViewByResource, ViewByDriver, ViewByDependency, ViewByPower,
+    ViewProblems);
 
   TDeviceFilter = record
     { Words that must all appear (any case). }
@@ -115,6 +125,10 @@ begin
   case View of
     ViewByType: Result := 'By type';
     ViewByConnection: Result := 'By connection';
+    ViewByDriver: Result := 'By driver';
+    ViewByDependency: Result := 'By dependency';
+    ViewByPower: Result := 'By power';
+    ViewProblems: Result := 'Problems';
   else
     Result := 'By resource';
   end;
@@ -125,6 +139,10 @@ begin
   case View of
     ViewByType: Result := 'type';
     ViewByConnection: Result := 'connection';
+    ViewByDriver: Result := 'driver';
+    ViewByDependency: Result := 'dependency';
+    ViewByPower: Result := 'power';
+    ViewProblems: Result := 'problems';
   else
     Result := 'resource';
   end;
@@ -396,6 +414,185 @@ begin
   end;
 end;
 
+{ A group item under Root, found by key or made. }
+function GroupItemOf(Root: TDeviceViewItem; const Key, Title: string): TDeviceViewItem;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Root.Count - 1 do
+    if Root[Index].Key = Key then
+      Exit(Root[Index]);
+  Result := Root.Add(Title);
+  Result.IsGroup := True;
+  Result.Key := Key;
+end;
+
+procedure CountGroups(Root: TDeviceViewItem);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Root.Count - 1 do
+  begin
+    SortChildren(Root[Index]);
+    Root[Index].Detail := IntToStr(Root[Index].Count);
+  end;
+end;
+
+procedure BuildByDriver(Tree: TDeviceTree; Root: TDeviceViewItem; constref Filter: TDeviceFilter);
+var
+  Index: Integer;
+  Node: TDeviceNode;
+  Group: TDeviceViewItem;
+  NoDriver: TDeviceViewItem;
+begin
+  NoDriver := nil;
+  for Index := 0 to Tree.Count - 1 do
+  begin
+    Node := Tree[Index];
+    if not IsListedDevice(Tree, Node) or not NodeMatches(Node, Filter) then
+      Continue;
+    if (Node.Driver <> '') and not Node.DriverImplied then
+    begin
+      Group := GroupItemOf(Root, 'driver/' + Node.Driver, Node.Driver);
+      NodeItem(Group, Node).Detail := StatusName(Node.Status);
+    end
+    else if Node.Status in [StatusNoDriver, StatusDisabled, StatusFailed, StatusWaiting] then
+    begin
+      if NoDriver = nil then
+      begin
+        NoDriver := TDeviceViewItem.Create;
+        NoDriver.Text := 'No driver';
+        NoDriver.IsGroup := True;
+        NoDriver.Key := 'group/no-driver';
+      end;
+      NodeItem(NoDriver, Node);
+    end;
+  end;
+  SortChildren(Root);
+  if NoDriver <> nil then
+    Root.FChildren.Add(NoDriver);
+  CountGroups(Root);
+end;
+
+procedure BuildByDependency(Tree: TDeviceTree; Root: TDeviceViewItem; constref Filter: TDeviceFilter);
+var
+  Index: Integer;
+  Link: Integer;
+  Node: TDeviceNode;
+  Supplier: TDeviceNode;
+  Group: TDeviceViewItem;
+  Item: TDeviceViewItem;
+  Title: string;
+begin
+  for Index := 0 to Tree.Count - 1 do
+  begin
+    Node := Tree[Index];
+    if not NodeMatches(Node, Filter) then
+      Continue;
+    for Link := 0 to High(Node.Links) do
+    begin
+      if not Node.Links[Link].Supplier or (Node.Links[Link].Kind = 'parent') then
+        Continue;
+      Supplier := nil;
+      if Node.Links[Link].OtherId <> '' then
+        Supplier := Tree.Find(Node.Links[Link].OtherId);
+      if Supplier <> nil then
+        Title := NodeTitle(Supplier)
+      else if Node.Links[Link].OtherName <> '' then
+        Title := Node.Links[Link].OtherName + ' (no node)'
+      else
+        Title := 'an unknown supplier';
+      Group := GroupItemOf(Root, 'supplier/' + Node.Links[Link].OtherId + '/' + Node.Links[Link].OtherName, Title);
+      Group.IsGroup := Supplier = nil;
+      Group.Node := Supplier;
+      Item := NodeItem(Group, Node);
+      Item.Detail := Node.Links[Link].Kind;
+      if Node.Links[Link].Notes <> '' then
+        Item.Detail := Item.Detail + ', ' + Node.Links[Link].Notes;
+      Item.Key := Node.Id + '/' + Group.Key;
+    end;
+  end;
+  SortChildren(Root);
+  for Index := 0 to Root.Count - 1 do
+  begin
+    SortChildren(Root[Index]);
+    if Root[Index].Node <> nil then
+      Root[Index].Detail := Format('%d needing it', [Root[Index].Count])
+    else
+      Root[Index].Detail := IntToStr(Root[Index].Count);
+  end;
+end;
+
+procedure BuildByPower(Tree: TDeviceTree; Root: TDeviceViewItem; constref Filter: TDeviceFilter);
+var
+  Group: TPowerGroup;
+  GroupItem: TDeviceViewItem;
+  Index: Integer;
+  Node: TDeviceNode;
+  Item: TDeviceViewItem;
+begin
+  for Group := Low(TPowerGroup) to High(TPowerGroup) do
+  begin
+    GroupItem := nil;
+    for Index := 0 to Tree.Count - 1 do
+    begin
+      Node := Tree[Index];
+      if (Node.KernelId = 0) or not IsListedDevice(Tree, Node) or not NodeMatches(Node, Filter) or
+         (PowerGroupOf(Node) <> Group) then
+        Continue;
+      if GroupItem = nil then
+      begin
+        GroupItem := Root.Add(PowerGroupName(Group));
+        GroupItem.IsGroup := True;
+        GroupItem.Key := 'power/' + PowerGroupKey(Group);
+      end;
+      Item := NodeItem(GroupItem, Node);
+      if Group in [PowerGroupActive, PowerGroupKeptUp] then
+        Item.Detail := Node.Power.Holders
+      else
+        Item.Detail := PowerStateText(Node);
+    end;
+    if GroupItem <> nil then
+    begin
+      SortChildren(GroupItem);
+      GroupItem.Detail := IntToStr(GroupItem.Count);
+    end;
+  end;
+end;
+
+function CompareRecent(First, Second: Pointer): Integer;
+var
+  A, B: TDeviceNode;
+begin
+  A := TDeviceViewItem(First).Node;
+  B := TDeviceViewItem(Second).Node;
+  if A.StateTime > B.StateTime then
+    Exit(-1);
+  if A.StateTime < B.StateTime then
+    Exit(1);
+  Result := CompareText(A.Name, B.Name);
+end;
+
+procedure BuildProblems(Tree: TDeviceTree; Root: TDeviceViewItem; constref Filter: TDeviceFilter);
+var
+  Index: Integer;
+  Node: TDeviceNode;
+  Item: TDeviceViewItem;
+begin
+  for Index := 0 to Tree.Count - 1 do
+  begin
+    Node := Tree[Index];
+    if (Node = Tree.Root) or (Node.Bus = BusGroup) or not NodeNeedsAttention(Node) or
+       not NodeMatches(Node, Filter) then
+      Continue;
+    Item := NodeItem(Root, Node);
+    Item.Detail := StatusName(Node.Status);
+    if Node.StatusCode <> '' then
+      Item.Detail := Item.Detail + ' ' + Node.StatusCode;
+  end;
+  Root.FChildren.Sort(@CompareRecent);
+end;
+
 function BuildView(Tree: TDeviceTree; View: TDeviceView; constref Filter: TDeviceFilter): TDeviceViewItem;
 begin
   Result := TDeviceViewItem.Create;
@@ -403,6 +600,10 @@ begin
     ViewByType: BuildByType(Tree, Result, Filter);
     ViewByConnection: AddConnection(Result, Tree.Root, Filter);
     ViewByResource: BuildByResource(Tree, Result, Filter);
+    ViewByDriver: BuildByDriver(Tree, Result, Filter);
+    ViewByDependency: BuildByDependency(Tree, Result, Filter);
+    ViewByPower: BuildByPower(Tree, Result, Filter);
+    ViewProblems: BuildProblems(Tree, Result, Filter);
   end;
 end;
 

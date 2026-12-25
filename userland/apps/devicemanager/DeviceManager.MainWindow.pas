@@ -191,6 +191,7 @@ begin
   inherited Create(ProgramName, 60, 40, 960, 640);
   IconName := 'app-device-manager';
   FSource := Source;
+  CountersReader := Source.DeviceManager;
   FDeviceTree := TDeviceTree.Create;
   FRates := TStringList.Create;
   FCounts := TStringList.Create;
@@ -252,6 +253,9 @@ begin
   FActionItems[ActionRebind] := Menu.Add('Re&bind Driver...', @ActionChosen);
   FActionItems[ActionReloadModule] := Menu.Add('Re&load Driver Module...', @ActionChosen);
   FActionItems[ActionUnloadModule] := Menu.Add('&Unload Driver Module...', @ActionChosen);
+  Menu.AddSeparator;
+  FActionItems[ActionAllowIdle] := Menu.Add('Allow &Idle Power-Down', @ActionChosen);
+  FActionItems[ActionKeepUp] := Menu.Add('&Keep Powered Up', @ActionChosen);
   for Kind := Low(TDeviceManagerAction) to High(TDeviceManagerAction) do
     FActionItems[Kind].Tag := Ord(Kind);
   Menu.AddSeparator;
@@ -335,7 +339,7 @@ function TDeviceManagerWindow.WantsRates: Boolean;
 begin
   { The resources' interrupt rates, and a sensor's readings (an
     accelerometer's axes, a thermal zone's temperature) as they move. }
-  Result := (FView = ViewByResource) or (FDetail.Page = PageResources) or
+  Result := (FView in [ViewByResource, ViewByPower]) or (FDetail.Page in [PageResources, PagePower, PagePerformance]) or
     ((FTreePane.Chosen <> nil) and not FTreePane.Chosen.IsGroup and (FTreePane.Chosen.Node <> nil) and
      (GroupSensors in FTreePane.Chosen.Node.Groups));
 end;
@@ -591,7 +595,8 @@ begin
   SayControlPlace('report', Self, FReportButton);
   SayControlPlace('timeline', Self, FTimeline);
   for View := Low(TDeviceView) to High(TDeviceView) do
-    SayControlPlace('view-' + ViewKey(View), Self, FViewButtons[View]);
+    if FViewButtons[View] <> nil then
+      SayControlPlace('view-' + ViewKey(View), Self, FViewButtons[View]);
 end;
 
 procedure TDeviceManagerWindow.Start(View: TDeviceView; const DeviceId: string; Page: TDevicePage;

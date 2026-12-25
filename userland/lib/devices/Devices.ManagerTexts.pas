@@ -130,6 +130,8 @@ begin
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
     DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
     DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
+    DeviceStatusDisabledSafeMode: Result := 'DEVICE-DISABLED/SAFE-MODE';
+    DeviceStatusDisabledLastKnownGood: Result := 'DEVICE-DISABLED/LAST-KNOWN-GOOD';
   else
     Result := Format('DEVICE-STATUS/%.4x', [Code]);
   end;

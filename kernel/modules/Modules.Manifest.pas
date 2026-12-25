@@ -41,6 +41,9 @@
   BootSet; one the boot set did not bring is loaded at the boot pass
   as a demand module), system (loaded with the boot pass, whatever is
   there: a driver with no device node) or disabled (only by name).
+  "safe" marks a module safe mode loads by demand too (input and what
+  it needs: the I2C and GPIO controllers below a touchpad), as Windows'
+  SafeBoot\Minimal lists the drivers safe mode starts.
   "library" marks a library module, whose symbols the modules that
   name it in "depends" are linked against (Modules.Loader). A
   rule is a bus, a rule's text as FormatMatchRule writes it
@@ -75,6 +78,8 @@ type
     LoadClass: TModuleLoadClass;
     { A library module: it offers its symbols to its dependents. }
     IsLibrary: Boolean;
+    { Loaded by demand in safe mode too. }
+    SafeMode: Boolean;
     Depends: array[0..ModuleMaximumDependencies - 1] of PChar;
     DependencyCount: LongInt;
     Firmware: array[0..ModuleMaximumFirmware - 1] of PChar;
@@ -278,13 +283,16 @@ begin
     Exit;
   if Line.TooMany then
     Exit(ModuleListTooManyWords);
-  if NamesEqual(Key, 'library') then
+  if NamesEqual(Key, 'library') or NamesEqual(Key, 'safe') then
   begin
     if Line.Count <> 1 then
       Exit(ModuleListTooManyWords);
     if List.ModuleCount = 0 then
       Exit(ModuleListLineOutsideModule);
-    List.Modules[List.ModuleCount - 1].IsLibrary := True;
+    if Key^ = 'l' then
+      List.Modules[List.ModuleCount - 1].IsLibrary := True
+    else
+      List.Modules[List.ModuleCount - 1].SafeMode := True;
     Exit;
   end;
   if Line.Count < 2 then

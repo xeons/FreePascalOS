@@ -95,6 +95,8 @@ type
     Node: Pointer;
     { The current stall was reported (cleared by progress). }
     StallReported: Boolean;
+    { Its requests are counted for Node (Io.DeviceCounters). }
+    CountsRequests: Boolean;
     { Holds so far (HoldDeviceQueue): a request that failed while one
       began is retried by its class (Io.BlockDevice.TransferBlocks). }
     HoldCount: QWord;
@@ -149,6 +151,7 @@ uses
   Io.DeviceNodes,
   Io.FaultInjectionRules,
   Io.FaultInjection,
+  Io.DeviceCounters,
   Kernel.RecoveryPoints;
 
 procedure InitializeDeviceQueue(out Queue: TDeviceQueue; Name: PChar; Mode: TDeviceQueueMode; Limit: LongInt;
@@ -170,6 +173,11 @@ begin
   Queue.Node := nil;
   if CurrentLedgerOwner <> LedgerOwnerKernel then
     Queue.Node := FindDeviceNode(CurrentLedgerOwner);
+  { A queue that hands requests over counts them for the node
+    (Io.DeviceCounters); a gate (no start routine, not manual) does not. }
+  Queue.CountsRequests := (Start <> nil) or (Mode = DeviceQueueManual);
+  if Queue.CountsRequests and (Queue.Node <> nil) then
+    PDeviceNode(Queue.Node)^.Counters.CountsRequests := True;
   Queue.StallReported := False;
   Queue.LostCount := 0;
 end;
@@ -250,6 +258,8 @@ begin
     ReleaseSpinLock(Queue.Lock, PreviousLevel);
     if Request = nil then
       Exit;
+    if Queue.CountsRequests then
+      CountRequestFinished(PDeviceNode(Queue.Node), Request^, ErrorTimedOut);
     CompleteRequest(Request^, ErrorTimedOut);
   until False;
 end;
@@ -276,6 +286,8 @@ var
   Call: TQueueStartCall;
   Owner: LongWord;
 begin
+  if Queue.CountsRequests then
+    CountRequestStarted(PDeviceNode(Queue.Node), Request^);
   if LoseRequest(Queue, Request) then
   begin
     if Queue.Node <> nil then
@@ -307,6 +319,8 @@ begin
     PreviousLevel := AcquireSpinLock(Queue.Lock);
     LeaveDriverLocked(Queue);
     ReleaseSpinLock(Queue.Lock, PreviousLevel);
+    if Queue.CountsRequests then
+      CountRequestFinished(PDeviceNode(Queue.Node), Request^, Result);
   end;
 end;
 
@@ -387,6 +401,8 @@ begin
   PreviousLevel := AcquireSpinLock(Queue.Lock);
   LeaveDriverLocked(Queue);
   ReleaseSpinLock(Queue.Lock, PreviousLevel);
+  if Queue.CountsRequests then
+    CountRequestFinished(PDeviceNode(Queue.Node), Request, Status);
   CompleteRequest(Request, Status);
   DispatchWaiting(Queue);
 end;
@@ -405,6 +421,8 @@ begin
       EnterDriverLocked(Queue);
   end;
   ReleaseSpinLock(Queue.Lock, PreviousLevel);
+  if (Result <> nil) and Queue.CountsRequests then
+    CountRequestStarted(PDeviceNode(Queue.Node), Result^);
 end;
 
 function EnterDeviceQueue(var Queue: TDeviceQueue): LongInt;
@@ -447,6 +465,7 @@ begin
   PreviousLevel := AcquireSpinLock(Queue.Lock);
   Queue.Counts.State := DeviceQueueHolding;
   Inc(Queue.HoldCount);
+  CountQueueHold(PDeviceNode(Queue.Node));
   ResetEvent(Queue.NotHolding);
   ReleaseSpinLock(Queue.Lock, PreviousLevel);
 end;

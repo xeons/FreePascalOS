@@ -54,6 +54,7 @@ uses
   Devices.ManagerSource,
   Devices.EventStream,
   Devices.Views,
+  Devices.PowerTexts,
   Devices.Json,
   Devices.KernelLog,
   Devices.TextOutput,

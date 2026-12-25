@@ -1062,6 +1062,93 @@ machine last crashed or lost power is named in the next boot log. With a
 setting on, it is disabled automatically for one boot, and the desktop
 says so.
 
+### As built (phase 8)
+
+**The boot menu** (`boot/uefi/Loader.BootMenu.pas`) always has two
+entries of its own after `\FreePascalOS\menu.txt`'s choices: **Safe
+mode** (adds `safemode`) and **Disable a driver...**. With a menu.txt
+the menu shows as before (its timeout counts down; any key stops it);
+without one it shows only when a key is waiting as the loader starts
+(Esc, F8, the space bar, any key), with "Start FreePascalOS" first, so
+an ordinary boot costs nothing. Keys only: Up, Down and Enter, 1 to 9
+for menu.txt's choices, S and D. The driver list comes from
+`\FreePascalOS\boot\drivers`, written by `scripts/build-modules.py`
+beside the boot set from `kernel/modules.list` (every boot, demand and
+system module but the test modules, `NAME DESCRIPTION`), and carried
+wherever the boot set is (images, the installed ESP, USB sticks).
+Space marks, T types names (comma separated; for a driver the list
+does not have, or a volume without the file), Enter starts with them
+joined to options.txt's own `driver.disable=` (`Loader.Options`'s
+`MergeListOption`: one word, `driver.disable=rtl8139,ahci,virtio-net`),
+Esc goes back. The menu is drawn as text through the firmware's console,
+which firmware draws on its graphical screen and copies to a serial
+console: one menu for both, as systemd-boot has (Windows' F8 menu is
+text too). It changes nothing on disk.
+
+**Safe mode** (`safemode`, `Modules.Requests`): the boot set as always,
+then only the modules `kernel/modules.list` marks `safe` (the keyword,
+like `library`: i2c-hid and what an I2C touchpad or keyboard needs,
+designware-i2c, intel-lpss-i2c, amd-gpio, intel-gpio; USB and PS/2
+input are in the boot set already), none of class `system`, and no
+other demand module, at boot or later. The display stays on the
+firmware's framebuffer (no GPU module loads). Every device whose driver
+is left out is DEVICE-DISABLED/SAFE-MODE with "safe mode: NAME is not
+loaded in safe mode" (`Io.DeviceManager`'s reasons for a driver
+disabled for one boot: `driver.disable=`, safe mode, last known good,
+each its own status code and words). Windows' SafeBoot\Minimal list is
+the same idea (a fixed set of drivers by group); Linux has no safe mode
+of its own (`modprobe.blacklist=` and `init=` are the tools). The
+desktop's four corners say "Safe mode" and a balloon says what was left
+out; login says it before its first prompt and `devices info` after its
+counts (`Sys.DriverBootState`); `/dev/modules` says `safe-mode on`.
+
+**Last known good** (`Modules.LastKnownGood`): the boot pass and the
+module thread now load one module at a time, each with its devices
+bound before the next (the module's starts are the risky part), and
+before each load a 64-byte record "starting NAME" is written in place
+and synced to the disk (the file system's journal commit); "settled"
+once the pass is done. Kept in `/var/lib/drivers/last-start` on the
+system volume, or `\FreePascalOS\logs\last-start` on a live medium's
+ESP (where its boot logs go); a RAM disk keeps none. A file, not a UEFI
+variable: a write per module load would wear the firmware's flash, and
+Windows keeps its boot status in a file too (bootstat.dat); a variable
+is also unreachable from a network boot. The next boot reads it first:
+a record that still says "starting" names the module in the boot log
+("[modules] last known good: the last boot stopped while NAME was
+starting: ..."), and with `driver.last-known-good=on` (default off, as
+the design asks) the module is left out for that boot only,
+DEVICE-DISABLED/LAST-KNOWN-GOOD, `/dev/modules` saying
+`last-known-good NAME disabled` (or `named` without the setting); the
+desktop's balloon, login and `devices info` say so. The setting is
+Control Panel's Devices and drivers page (the boot volume's options
+file, through the system settings service, which now accepts
+`driver.last-known-good`). Boot modules are not covered: a crash while
+one starts is before the system volume; the boot menu's Disable a
+driver... is for them. Windows' last known good restores a whole
+control set; this leaves out one module, closer to its automatic
+driver rollback after a failed boot.
+
+**Device Manager's M4 kernel side** (`Io.DevicePowerQueries`,
+`Io.DeviceCounters`): DevicePartPower (the runtime power record, who
+holds the device up in words, the bus's state, wake from PCI PME and
+the companion's `_PRW` and whether armed, the firmware's standby
+constraint and what the last suspend to idle found: the list is now
+read at boot), DevicePartCounters (each node's requests through its
+queues or, for a disk whose driver has none, the block gate: started,
+completed, failed, timed out, bytes, in flight, latency in power-of-two
+microsecond buckets; queue holds, its vectors' interrupts, suspends,
+resumes, recoveries, and up to eight counters a driver registers,
+`RegisterDeviceCounter`), and DeviceActionPowerPolicy (allow or forbid
+idle power-down, Linux's `power/control`, root only). Counted with
+atomic adds and no lock. The user side is in the Device Manager part,
+"M2 to M6 as built (phase 8)".
+
+Tests: `make control-qemu-test` (safe mode, the boot menu driven over
+the serial console, last known good with the recovery test's module
+hanging in its start: `driver.inject=recovery-test:hang-in=start`, now
+also honoured by StartDevice); `make devices-test` (the power part and
+the new views).
+
 ### Commands and the Device Manager
 
 Seeing and changing all of this is a part of its own:

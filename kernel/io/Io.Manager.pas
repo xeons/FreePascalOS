@@ -177,6 +177,9 @@ type
       level (at most DispatchLevel). It must not complete the request
       itself unless it can be sure nobody else does. }
     CancelRoutine: TCompletionRoutine;
+    { When a request queue gave it to the driver (ClockNanoseconds), for
+      the node's latency counts (Io.DeviceCounters); 0 when not. }
+    CountedSince: QWord;
   end;
 
   { Requests a driver holds until it can finish them. }

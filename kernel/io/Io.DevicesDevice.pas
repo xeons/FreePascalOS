@@ -48,7 +48,8 @@ uses
   Io.DeviceStopping,
   Io.DeviceRecovery,
   Io.HealthReporters,
-  Io.ClassDevices;
+  Io.ClassDevices,
+  Io.DevicePowerQueries;
 
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }
@@ -141,6 +142,8 @@ begin
     ControlDevicesAction:
       if not RecordIs(Request, SizeOf(TAbiDeviceAction)) then
         Result := ErrorInvalidArgument
+      else if PAbiDeviceAction(Request.Buffer)^.Action = DeviceActionPowerPolicy then
+        Result := RunPowerPolicyAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
       else if PAbiDeviceAction(Request.Buffer)^.Action = DeviceActionReset then
         Result := RunDeviceResetAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
       else
