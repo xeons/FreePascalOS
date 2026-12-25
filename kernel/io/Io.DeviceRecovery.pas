@@ -70,6 +70,7 @@ unit Io.DeviceRecovery;
 interface
 
 uses
+  Abi.SystemCalls,
   Io.DeviceNodes,
   Io.RecoveryPolicy;
 
@@ -110,11 +111,17 @@ function DescribeNodeRecovery(Node: PDeviceNode; out Summary: TNodeRecoverySumma
 function NodeRecoveryGaveUp(Node: PDeviceNode): Boolean;
 { For the tests: recoveries done, given up. }
 procedure CountRecoveries(out Recovered, GaveUp, Failed: LongWord);
+{ ControlDevicesAction's DeviceActionReset (devices reset DEVICE
+  --kind=KIND): the impact is a restart's (computed as one); then the
+  ladder's restart with that reset, by hand: not counted against the
+  node's budget, refused while its recovery runs or after it gave up.
+  Passive level. }
+function RunDeviceResetAction(var Action: TAbiDeviceAction; Administrator: Boolean): LongInt;
 
 implementation
 
 uses
-  Abi.SystemCalls,
+  PendingDevicesAbi,
   Runtime.Memory,
   Runtime.Text,
   Kernel.SpinLock,
@@ -488,6 +495,87 @@ begin
   if Reset.Text[0] <> #0 then
     SayNode(Node, @Reset.Text[0], nil);
   Result := Outcome = RecoveryRestartRecovered;
+end;
+
+function RunDeviceResetAction(var Action: TAbiDeviceAction; Administrator: Boolean): LongInt;
+var
+  Node: PDeviceNode;
+  Target: PDeviceNode;
+  Item: PNodeRecovery;
+  Strength: TRecoveryResetKind;
+  Outcome: TRecoveryRestartOutcome;
+  DryRun: Boolean;
+  Flags: LongWord;
+begin
+  { TAbiDeviceAction.ResetKind (Reserved until Abi.Devices.inc has the
+    recovery additions). }
+  case Action.Reserved of
+    DeviceResetFunction: Strength := RecoveryResetFunction;
+    DeviceResetBus: Strength := RecoveryResetBus;
+    DeviceResetNone: Strength := RecoveryResetNone;
+  else
+    Exit(ErrorInvalidArgument);
+  end;
+  DryRun := (Action.Flags and DeviceActionDryRun) <> 0;
+  if not DryRun and not Administrator then
+    Exit(ErrorNotPermitted);
+  Node := FindDeviceNode(Action.NodeId);
+  if Node = nil then
+    Exit(ErrorNotFound);
+  Target := TargetOf(Node);
+  { The impact: a restart's (always a dry run here). }
+  Flags := Action.Flags;
+  Action.Action := DeviceActionRestart;
+  Action.Flags := Flags or DeviceActionDryRun;
+  if Target^.State = DeviceStateFailed then
+  begin
+    { A failed node has nothing started to stop: the restart's impact
+      is nil. }
+    FillMemory(@Action.Reason[0], SizeOf(Action.Reason), 0);
+    Action.Severity := DeviceImpactNone;
+    Action.AffectedCount := 0;
+    Action.UserCount := 0;
+    Action.Done := 0;
+    Result := ErrorNone;
+  end
+  else
+  begin
+    Action.NodeId := Target^.Id;
+    Result := RunDeviceAction(Action, Administrator);
+  end;
+  Action.Action := DeviceActionReset;
+  Action.Flags := Flags;
+  Action.NodeId := Node^.Id;
+  if (Result <> ErrorNone) or DryRun or (Action.Severity = DeviceImpactRefused) or
+     ((Action.Severity = DeviceImpactForcedOnly) and ((Flags and DeviceActionForce) = 0)) then
+    Exit;
+  Item := RecordOf(Target);
+  if (Item = nil) or Item^.InProgress or Item^.Budget.GaveUp then
+  begin
+    if (Item <> nil) and Item^.Budget.GaveUp then
+      CopyText(@Action.Reason[0], 'its recovery gave up: disabled until reboot', SizeOf(Action.Reason))
+    else
+      CopyText(@Action.Reason[0], 'its recovery is running', SizeOf(Action.Reason));
+    Action.Severity := DeviceImpactRefused;
+    Exit;
+  end;
+  Item^.InProgress := True;
+  SayNode(Target, 'a reset by hand: ', RecoveryResetKindName(Strength));
+  Action.Reason[0] := #0;
+  if RestartWithReset(Target, Strength, Outcome, @Action.Reason[0], SizeOf(Action.Reason)) then
+  begin
+    Action.Done := 1;
+    if Strength = RecoveryResetNone then
+      CopyText(@Action.Reason[0], 'restarted without a reset', SizeOf(Action.Reason))
+    else
+    begin
+      CopyText(@Action.Reason[0], 'restarted around a ', SizeOf(Action.Reason));
+      AppendText(@Action.Reason[0], SizeOf(Action.Reason), RecoveryResetKindName(Strength));
+      AppendText(@Action.Reason[0], SizeOf(Action.Reason), ' reset');
+    end;
+    SayNode(Target, 'recovered', nil);
+  end;
+  Item^.InProgress := False;
 end;
 
 procedure Recover(var Failure: TPendingFailure);

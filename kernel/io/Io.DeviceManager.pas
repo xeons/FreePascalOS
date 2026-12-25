@@ -234,6 +234,7 @@ uses
   Kernel.LedgerOwners,
   Io.ResourceLedger,
   Io.RuntimePower,
+  PendingDevicesAbi,
   Kernel.RecoveryPoints;
 
 const
@@ -1010,6 +1011,16 @@ begin
   PStartCall(Argument)^.Status := PStartCall(Argument)^.Driver^.StartDevice(PStartCall(Argument)^.Node);
 end;
 
+{ A failed start's status code: a fault unwound, or the driver's own
+  failure. }
+function StartFailureStatus(Node: PDeviceNode): LongWord;
+begin
+  if Node^.StartFaulted then
+    Result := DeviceStatusDriverFault
+  else
+    Result := DeviceStatusStartFailedDriver;
+end;
+
 function RunDriverStart(Node: PDeviceNode; Driver: PDriverDescription): TDeviceStartStatus;
 var
   PreviousOwner: LongWord;
@@ -1032,11 +1043,13 @@ begin
   Call.Node := Node;
   Call.Driver := Driver;
   Call.Status := DeviceStartFailed;
+  Node^.StartFaulted := False;
   if CallRecoverable(@CallStartDevice, @Call, LongWord(Node^.Id), 'start') then
     Result := Call.Status
   else
   begin
     SetNodeReason(Node, 'a fault in its driver''s start');
+    Node^.StartFaulted := True;
     Result := DeviceStartFailed;
   end;
   LeaveLedgerOwner(PreviousOwner);
@@ -1103,7 +1116,7 @@ begin
       UnlockDeviceTree;
       if Node^.PendingReason[0] = #0 then
         SetNodeReason(Node, 'the driver could not start it');
-      SetDeviceNodeState(Node, DeviceStateFailed, DeviceStatusStartFailedDriver, @Node^.PendingReason[0],
+      SetDeviceNodeState(Node, DeviceStateFailed, StartFailureStatus(Node), @Node^.PendingReason[0],
         DeviceEventStartFailed);
     end;
   end;
@@ -1467,7 +1480,7 @@ begin
     begin
       if Node^.PendingReason[0] = #0 then
         SetNodeReason(Node, 'the driver could not start it again');
-      SetDeviceNodeState(Node, DeviceStateFailed, DeviceStatusStartFailedDriver, @Node^.PendingReason[0],
+      SetDeviceNodeState(Node, DeviceStateFailed, StartFailureStatus(Node), @Node^.PendingReason[0],
         DeviceEventStartFailed);
     end;
   end;

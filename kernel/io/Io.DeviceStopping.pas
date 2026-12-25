@@ -131,6 +131,7 @@ implementation
 
 uses
   Hal.PortIo,
+  PendingDevicesAbi,
   Runtime.Memory,
   Runtime.Text,
   Kernel.Mutex,
@@ -157,6 +158,11 @@ uses
   Io.RuntimePower,
   Io.HealthReporters,
   Debug.Output;
+
+const
+  { TAbiDeviceAction.Flags, the kernel's own: a restart that is its
+    recovery's (the stopped node says DEVICE-STOPPED/RECOVERING). }
+  ActionForRecovery = $80000000;
 
 const
   MaximumPlanNodes = 128;
@@ -681,6 +687,8 @@ begin
     begin
       if Action.Action = DeviceActionUnbind then
         ForgetNodeDriver(Node, DeviceStateUnbound, DeviceStatusUnboundByAdministrator, 'unbound by the administrator')
+      else if (Action.Flags and ActionForRecovery) <> 0 then
+        ForgetNodeDriver(Node, DeviceStateStopped, DeviceStatusRecovering, 'stopped for its recovery')
       else
         ForgetNodeDriver(Node, DeviceStateStopped, DeviceStatusStoppedForRestart, 'stopped to start again');
     end
@@ -834,6 +842,7 @@ begin
   Action.UserCount := 0;
   if (Action.Action < DeviceActionUnbind) or (Action.Action > DeviceActionCycle) then
     Exit(ErrorInvalidArgument);
+  Action.Flags := Action.Flags and not ActionForRecovery;
   DryRun := (Action.Flags and DeviceActionDryRun) <> 0;
   if not DryRun and not Administrator then
     Exit(ErrorNotPermitted);
@@ -1077,6 +1086,7 @@ begin
   AcquireMutex(ActionLock);
   BuildPlan(Node);
   Action^.Action := DeviceActionRestart;
+  Action^.Flags := ActionForRecovery;
   ComputeImpact(Action^, True);
   if Action^.Severity = DeviceImpactRefused then
   begin
@@ -1195,7 +1205,11 @@ begin
     FenceStaleDriver(Node);
   end;
   FenceNode(Node);
-  HoldDeviceNode(Node, DeviceStatusStartFailedDriver, Reason);
+  { Past its budget, or a call that never returned (no stop called). }
+  if CallStop then
+    HoldDeviceNode(Node, DeviceStatusRecoveryLimit, Reason)
+  else
+    HoldDeviceNode(Node, DeviceStatusDriverHung, Reason);
   ReleaseMutex(ActionLock);
   if Action <> nil then
     FreeKernelMemory(Action);

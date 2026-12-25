@@ -242,6 +242,20 @@ if shell:
     text, ok = run('devices show ' + radio)
     check('health: health.firmware counts two errors', ok and re.search(r'health\.firmware[^\n]*2 errors', text))
     check('health: recovery.state says recovered', ok and re.search(r'recovery\.state[^\n]*recovered', text))
+    text, ok = run('devices drivers health')
+    check('drivers health: lists the radio\'s firmware reporter, healthy, with its two errors',
+          ok and re.search(r'firmware\s+healthy[^\n]*\s2\s', text) is not None)
+    text, ok = run('devices drivers health %s diagnose firmware' % radio)
+    check('drivers health: diagnose runs the reporter\'s diagnose', ok and 'on the medium' in text)
+    text, ok = run('devices drivers health %s dump firmware' % radio)
+    check('drivers health: dump takes and shows its dump', ok and 'no firmware to dump' in text)
+    text, ok = run('devices drivers health %s --json' % radio)
+    check('drivers health: the dump is held', ok and re.search(r'"dumpHeld"\s*:\s*true', text) is not None)
+    text, ok = run('devices drivers health %s clear firmware' % radio)
+    check('drivers health: clear lets it go', ok and 'clear: done' in text)
+    text, ok = run('devices drivers health %s recover firmware' % radio)
+    check('drivers health: recover by hand is refused when healthy (devlink\'s rule)',
+          not ok and 'not done' in text)
 
     # --- USB: three transfers timed out, the port reset -------------------
     check('usb: three transfers timed out', count(r'\[inject\][^\n]*usb-storage: bus-timeout') >= 3)
@@ -303,11 +317,21 @@ if shell:
           wait_for_pattern(r'0000:00:11\.0: fenced: its bus calls fail, 1 port ranges read all ones', 30))
     check('fault-in=stop: the ladder started e1000 again',
           wait_for_pattern(r'\[recovery\][^\n]*\(e1000\): recovered', 60))
+    text, ok = run('devices reset pci/0000:00:11.0 --kind=none --yes', 90)
+    check('devices reset: e1000 restarted around a reset by hand (--kind=none)',
+          ok and 'reset: done, restarted without a reset' in text and
+          wait_for_pattern(r'\[recovery\][^\n]*\(e1000\): a reset by hand: none', 10))
+    text, ok = run('devices reset pci/0000:00:11.0 --kind=power --yes', 30)
+    check('devices reset: --kind=power is refused (not in the ladder yet)', not ok and 'power cycle' in text)
+    text, ok = run('devices show pci/0000:00:11.0')
+    check('devices reset: e1000 runs afterwards', ok and re.search(r'Status:[^\n]*Started', text) is not None)
     text, ok = run('devices unbind pci/0000:00:10.0 --yes', 90)
     check('hang-in=stop: virtio-rng\'s stop hung',
           wait_for_pattern(r'inject\][^\n]*virtio-rng: hang-in', 30))
     check('hang-in=stop: disabled until reboot (a call that never returned)',
           wait_for_pattern(r'\[recovery\][^\n]*\(virtio-rng\)[^\n]*disabled until reboot', 60))
+    text, ok = run('devices show pci/0000:00:10.0')
+    check('hang-in=stop: its status code is DEVICE-DISABLED/DRIVER-HUNG', ok and 'DEVICE-DISABLED/DRIVER-HUNG' in text)
 
     # --- The hung NVMe request -----------------------------------------------
     disk = None
@@ -335,6 +359,7 @@ if shell:
           re.search(r'\[recovery\][^\n]*disabled until reboot: it failed 4 times', log()) is not None)
     text, ok = run('devices show 1b36:0010')
     check('nvme: devices shows it failed, with why', ok and 'disabled until reboot' in text)
+    check('nvme: its status code is DEVICE-DISABLED/RECOVERY-LIMIT', ok and 'DEVICE-DISABLED/RECOVERY-LIMIT' in text)
     if disk is not None:
         text, ok = run('head -c 16 /dev/' + disk, 30)
         check('nvme: its disk fails now', not (ok and 'RECOVER-' in text))

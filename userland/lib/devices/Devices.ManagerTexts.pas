@@ -61,6 +61,10 @@ uses
   SysUtils,
   Abi.SystemCalls;
 
+{ PENDING ABI: the recovery status codes until Abi.Devices.inc has them
+  (the commit marked ABI-DEPENDENT removes this). }
+{$include PendingDevicesAbi.inc}
+
 function StatusOfDeviceState(State: LongWord): TDeviceStatus;
 begin
   case State of
@@ -124,6 +128,10 @@ begin
     DeviceStatusStopFailed: Result := 'DEVICE-FAILED/STOP-FAILED';
     DeviceStatusStoppedForRestart: Result := 'DEVICE-STOPPED/RESTARTING';
     DeviceStatusUnboundByAdministrator: Result := 'DEVICE-UNBOUND/BY-ADMINISTRATOR';
+    DeviceStatusDriverFault: Result := 'DEVICE-FAILED/DRIVER-FAULT';
+    DeviceStatusRecoveryLimit: Result := 'DEVICE-DISABLED/RECOVERY-LIMIT';
+    DeviceStatusDriverHung: Result := 'DEVICE-DISABLED/DRIVER-HUNG';
+    DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
   else
     Result := Format('DEVICE-STATUS/%.4x', [Code]);
   end;

@@ -45,6 +45,9 @@ uses
   Io.DeviceQueries,
   Io.PciHotplug,
   Io.DeviceStopping,
+  Io.DeviceRecovery,
+  Io.HealthReporters,
+  PendingDevicesAbi,
   Io.ClassDevices;
 
 const
@@ -136,8 +139,20 @@ begin
       else
         Result := ErrorInvalidArgument;
     ControlDevicesAction:
-      if RecordIs(Request, SizeOf(TAbiDeviceAction)) then
-        Result := RunDeviceAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
+      if not RecordIs(Request, SizeOf(TAbiDeviceAction)) then
+        Result := ErrorInvalidArgument
+      else if PAbiDeviceAction(Request.Buffer)^.Action = DeviceActionReset then
+        Result := RunDeviceResetAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
+      else
+        Result := RunDeviceAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator);
+    ControlDevicesListHealthReporters:
+      if RecordIs(Request, SizeOf(TAbiHealthReporterList)) then
+        ListHealthReportersForUser(PAbiHealthReporterList(Request.Buffer)^)
+      else
+        Result := ErrorInvalidArgument;
+    ControlDevicesHealthAction:
+      if RecordIs(Request, SizeOf(TAbiHealthAction)) then
+        Result := RunHealthActionForUser(PAbiHealthAction(Request.Buffer)^, RequesterIsAdministrator)
       else
         Result := ErrorInvalidArgument;
     ControlDevicesListClassDevices:

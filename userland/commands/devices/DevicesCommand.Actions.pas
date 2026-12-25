@@ -19,7 +19,8 @@
 {
   The devices command's actions (migration phase 3, M3:
   docs/architecture/stop-and-start.md): unbind, bind, rebind, restart
-  and cycle a device's driver. Each first shows what the action affects
+  and cycle a device's driver, and reset a device around a restart of
+  its driver (recovery, phase 9: driver-framework-recovery.md). Each first shows what the action affects
   (the kernel computes it: the devices that stop with it through the
   tree and the dependency links, who uses their disks, volumes and
   network interfaces, and a severity), then does it: at once for none
@@ -47,9 +48,11 @@ type
     Cycles: LongWord;
     { bind, rebind: the driver (empty: the device manager's choice). }
     Driver: string;
+    { reset: --kind (flr, port, bus, none; empty: flr). }
+    ResetKind: string;
   end;
 
-{ Command is unbind, bind, rebind, restart or cycle. }
+{ Command is unbind, bind, rebind, restart, cycle or reset. }
 procedure RunDeviceActionCommand(Source: TDeviceSource; Node: TDeviceNode; const Command: string;
   constref Options: TDeviceActionOptions);
 { drivers check NAME cycle=N: cycles every device NAME drives. }
@@ -68,6 +71,30 @@ uses
   Devices.ManagerTexts,
   DevicesCommand.Manager;
 
+{ PENDING ABI: DeviceActionReset and DeviceReset* until Abi.Devices.inc
+  has them (the commit marked ABI-DEPENDENT removes this). }
+{$include PendingDevicesAbi.inc}
+
+{ --kind: the design's names (driver-framework-device-manager.md):
+  flr, a PCI function's reset (pci_reset_function's choice of FLR and
+  the rest); port, a USB device's port reset, the same request; bus, the
+  bridge's secondary bus reset; none, a restart alone. power is not
+  there yet (no D3cold cycle in the ladder). }
+function ResetKindOf(const Kind: string): LongWord;
+begin
+  Result := DeviceResetFunction;
+  if (Kind = '') or (Kind = 'flr') or (Kind = 'function') or (Kind = 'port') then
+    Result := DeviceResetFunction
+  else if Kind = 'bus' then
+    Result := DeviceResetBus
+  else if Kind = 'none' then
+    Result := DeviceResetNone
+  else if Kind = 'power' then
+    Fail(ExitRefused, 'reset --kind=power: a power cycle is not in the recovery ladder yet')
+  else
+    Fail(1, Format('''%s'' is not a reset kind (flr, port, bus, none)', [Kind]));
+end;
+
 function ActionOf(const Command: string): LongWord;
 begin
   if Command = 'unbind' then
@@ -78,6 +105,8 @@ begin
     Result := DeviceActionRebind
   else if Command = 'restart' then
     Result := DeviceActionRestart
+  else if Command = 'reset' then
+    Result := DeviceActionReset
   else
     Result := DeviceActionCycle;
 end;
@@ -234,6 +263,10 @@ begin
   Action.NodeId := NodeId;
   Action.Action := ActionOf(Command);
   Action.Count := Options.Cycles;
+  { TAbiDeviceAction.ResetKind (Reserved until Abi.Devices.inc has the
+    recovery additions). }
+  if Action.Action = DeviceActionReset then
+    Action.Reserved := ResetKindOf(Options.ResetKind);
   if Options.Driver <> '' then
     StrPLCopy(PChar(@Action.Driver[0]), Options.Driver, SizeOf(Action.Driver) - 1);
   Action.Flags := DeviceActionDryRun;
@@ -274,6 +307,8 @@ begin
   begin
     if Action.Action = DeviceActionCycle then
       WriteLn(Format('%s: done, %d cycles, %d leaks', [Command, Action.Cycles, Action.Leaks]))
+    else if Action.Action = DeviceActionReset then
+      WriteLn(Format('%s: done, %s', [Command, Text(Action.Reason)]))
     else
       WriteLn(Format('%s: done, %d leaks', [Command, Action.Leaks]));
   end;

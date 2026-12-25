@@ -59,7 +59,8 @@ interface
 
 uses
   Io.DeviceNodes,
-  Io.HealthPolicy;
+  Io.HealthPolicy,
+  PendingDevicesAbi;
 
 const
   HealthReporterNameLength = 32;
@@ -117,6 +118,12 @@ function DiagnoseHealthReporter(Reporter: PHealthReporter; Text: PChar; Capacity
 function RecoverHealthReporterByHand(Reporter: PHealthReporter): Boolean;
 { Node's reporter of Name, nil if none. }
 function FindHealthReporter(Node: PDeviceNode; Name: PChar): PHealthReporter;
+{ ControlDevicesListHealthReporters and ControlDevicesHealthAction
+  (devices drivers health): a page of the reporters (one node's, or
+  every node's), and a person's diagnose, dump, recovery or clearing of
+  one reporter (all but the diagnose root's). Passive level. }
+procedure ListHealthReportersForUser(var List: TAbiHealthReporterList);
+function RunHealthActionForUser(var Action: TAbiHealthAction; Administrator: Boolean): LongInt;
 { Node's reporters (for Device Manager's health tab, the tests). }
 function HealthReporterCount(Node: PDeviceNode): LongInt;
 function HealthReporterAt(Node: PDeviceNode; Index: LongInt): PHealthReporter;
@@ -605,6 +612,122 @@ begin
   end;
   ReleaseMutex(RoutinesLock);
   PublishState(Reporter);
+end;
+
+procedure DescribeForUser(Reporter: PHealthReporter; out Summary: TAbiHealthReporterSummary);
+begin
+  FillMemory(@Summary, SizeOf(Summary), 0);
+  Summary.NodeId := Reporter^.NodeId;
+  CopyText(@Summary.Name[0], @Reporter^.Name[0], SizeOf(Summary.Name));
+  if Reporter^.Counters.State = HealthStateError then
+    Summary.Flags := Summary.Flags or DeviceHealthInError;
+  if Reporter^.Counters.DumpHeld then
+    Summary.Flags := Summary.Flags or DeviceHealthDumpHeld;
+  if Assigned(Reporter^.Description.Diagnose) then
+    Summary.Flags := Summary.Flags or DeviceHealthCanDiagnose;
+  if Reporter^.Counters.HasDump then
+    Summary.Flags := Summary.Flags or DeviceHealthCanDump;
+  if Reporter^.Counters.HasRecover then
+    Summary.Flags := Summary.Flags or DeviceHealthCanRecover;
+  if Reporter^.Counters.AutoRecover then
+    Summary.Flags := Summary.Flags or DeviceHealthAutoRecover;
+  if Reporter^.Active then
+    Summary.Flags := Summary.Flags or DeviceHealthActive;
+  Summary.Errors := Reporter^.Counters.ErrorCount;
+  Summary.Recoveries := Reporter^.Counters.RecoveryCount;
+  Summary.Escalations := Reporter^.Counters.Escalations;
+  Summary.LastRecoveryTime := Reporter^.Counters.LastRecovery;
+  if Reporter^.Counters.DumpHeld then
+    Summary.DumpTime := Reporter^.LastDumpTime;
+  Summary.GraceMilliseconds := Reporter^.Counters.GraceMilliseconds;
+end;
+
+procedure ListHealthReportersForUser(var List: TAbiHealthReporterList);
+var
+  Index: LongInt;
+begin
+  List.Count := 0;
+  List.More := 0;
+  List.Next := List.AfterIndex;
+  AcquireMutex(RoutinesLock);
+  Index := LongInt(List.AfterIndex);
+  while Index < ReporterCount do
+  begin
+    if (List.NodeId = 0) or (Reporters[Index]^.NodeId = List.NodeId) then
+    begin
+      if List.Count = DeviceHealthPageSize then
+      begin
+        List.More := 1;
+        Break;
+      end;
+      DescribeForUser(Reporters[Index], List.Reporters[List.Count]);
+      Inc(List.Count);
+    end;
+    Inc(Index);
+  end;
+  List.Next := LongWord(Index);
+  ReleaseMutex(RoutinesLock);
+  List.Generation := DeviceTreeGeneration;
+end;
+
+function RunHealthActionForUser(var Action: TAbiHealthAction; Administrator: Boolean): LongInt;
+var
+  Node: PDeviceNode;
+  Reporter: PHealthReporter;
+  Name: array[0..DeviceHealthNameLength] of Char;
+begin
+  Action.Done := 0;
+  Action.Text[0] := #0;
+  if (Action.Action < DeviceHealthDiagnose) or (Action.Action > DeviceHealthClearDump) then
+    Exit(ErrorInvalidArgument);
+  if (Action.Action <> DeviceHealthDiagnose) and not Administrator then
+    Exit(ErrorNotPermitted);
+  Node := FindDeviceNode(Action.NodeId);
+  if Node = nil then
+    Exit(ErrorNotFound);
+  CopyText(@Name[0], @Action.Name[0], SizeOf(Name));
+  Reporter := FindHealthReporter(Node, @Name[0]);
+  if Reporter = nil then
+    Exit(ErrorNotFound);
+  Result := ErrorNone;
+  case Action.Action of
+    DeviceHealthDiagnose:
+      if DiagnoseHealthReporter(Reporter, @Action.Text[0], SizeOf(Action.Text)) then
+        Action.Done := 1
+      else
+        CopyText(@Action.Text[0], 'no diagnose (or its driver does not run)', SizeOf(Action.Text));
+    DeviceHealthDump:
+      begin
+        AcquireMutex(RoutinesLock);
+        if not Reporter^.Counters.DumpHeld then
+          TakeDumpLocked(Reporter, 'asked for by hand');
+        if Reporter^.Counters.DumpHeld then
+        begin
+          CopyText(@Action.Text[0], @Reporter^.LastDump[0], SizeOf(Action.Text));
+          Action.Done := 1;
+        end
+        else
+          CopyText(@Action.Text[0], 'no dump (or its driver does not run)', SizeOf(Action.Text));
+        ReleaseMutex(RoutinesLock);
+        PublishState(Reporter);
+      end;
+    DeviceHealthRecover:
+      if RecoverHealthReporterByHand(Reporter) then
+        Action.Done := 1
+      else
+        CopyText(@Action.Text[0], 'not recovered (it is not in error, it has no recovery, or it failed)',
+          SizeOf(Action.Text));
+    DeviceHealthClearDump:
+      begin
+        AcquireMutex(RoutinesLock);
+        ClearHealthDump(Reporter^.Counters);
+        Reporter^.LastDump[0] := #0;
+        ReleaseMutex(RoutinesLock);
+        PublishState(Reporter);
+        Action.Done := 1;
+      end;
+  end;
+  Action.Text[High(Action.Text)] := #0;
 end;
 
 { --- The thread ---------------------------------------------------------------- }

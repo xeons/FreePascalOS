@@ -383,6 +383,9 @@ type
       fenced" (NodeCallerIsFenced), its ports read all ones. Cleared
       before its next start. }
     Fenced: Boolean;
+    { Its last start faulted (unwound at its recovery point): failed
+      with DEVICE-FAILED/DRIVER-FAULT. }
+    StartFaulted: Boolean;
   end;
 
 procedure InitializeDeviceNodes;
@@ -447,6 +450,7 @@ uses
   Kernel.Clock,
   Memory.KernelHeap,
   Kernel.LedgerOwners,
+  PendingDevicesAbi,
   Io.DeviceEvents;
 
 var
@@ -796,6 +800,10 @@ begin
     DeviceStatusStopFailed: Result := 'DEVICE-FAILED/STOP-FAILED';
     DeviceStatusStoppedForRestart: Result := 'DEVICE-STOPPED/RESTARTING';
     DeviceStatusUnboundByAdministrator: Result := 'DEVICE-UNBOUND/BY-ADMINISTRATOR';
+    DeviceStatusDriverFault: Result := 'DEVICE-FAILED/DRIVER-FAULT';
+    DeviceStatusRecoveryLimit: Result := 'DEVICE-DISABLED/RECOVERY-LIMIT';
+    DeviceStatusDriverHung: Result := 'DEVICE-DISABLED/DRIVER-HUNG';
+    DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
   else
     Result := 'DEVICE-UNKNOWN';
   end;
