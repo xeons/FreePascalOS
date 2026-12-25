@@ -150,8 +150,8 @@ const
     (Vendor: $1E49; Device: $0041),  { ZHITAI TiPro7000 }
     (Vendor: $025E; Device: $F1AC)); { SOLIDIGM P44 pro }
 
-{ string_matches: Match is a prefix of the space padded Model. }
-function ModelStarts(constref Facts: TNvmeApstFacts; Match: PChar): Boolean;
+{ string_matches: the space padded Model is Match, the rest spaces. }
+function ModelIs(constref Facts: TNvmeApstFacts; Match: PChar): Boolean;
 var
   Index: LongInt;
 begin
@@ -159,6 +159,12 @@ begin
   while Match[Index] <> #0 do
   begin
     if (Index >= NvmeIdentifyModelLength) or (Facts.Model[Index] <> Match[Index]) then
+      Exit(False);
+    Inc(Index);
+  end;
+  while Index < NvmeIdentifyModelLength do
+  begin
+    if Facts.Model[Index] <> ' ' then
       Exit(False);
     Inc(Index);
   end;
@@ -201,11 +207,11 @@ begin
     if (NoDeepestStateIds[Index].Vendor = Facts.PciVendor) and (NoDeepestStateIds[Index].Device = Facts.PciDevice) then
       Result := Result or NvmeQuirkNoDeepestState;
   { core_quirks (Identify's vendor and model). }
-  if (Facts.Vendor = $1179) and ModelStarts(Facts, 'THNSF5256GPUK TOSHIBA') then
+  if (Facts.Vendor = $1179) and ModelIs(Facts, 'THNSF5256GPUK TOSHIBA') then
     Result := Result or NvmeQuirkNoApst;
-  if (Facts.Vendor = $1E0F) and ModelStarts(Facts, 'KCD6XVUL6T40') then
+  if (Facts.Vendor = $1E0F) and ModelIs(Facts, 'KCD6XVUL6T40') then
     Result := Result or NvmeQuirkNoApst;
-  if (Facts.Vendor = $144D) and ModelStarts(Facts, 'Samsung Portable SSD X5') then
+  if (Facts.Vendor = $144D) and ModelIs(Facts, 'Samsung Portable SSD X5') then
     Result := Result or NvmeQuirkNoDeepestState;
   { check_vendor_combination_bug. }
   if (Facts.PciVendor = $144D) and (Facts.PciDevice = $A802) then
