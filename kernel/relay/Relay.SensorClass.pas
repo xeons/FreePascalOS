@@ -133,16 +133,35 @@ begin
     Result := PHidFunction(Node^.BusDevice);
 end;
 
-procedure Place(Item: PRelaySensor; Node: PDeviceNode);
+{ The IIO name of a sensor published as Name: Name without the "-N" a
+  driver adds to tell a second sensor of one type apart ("accel_3d-2":
+  "accel_3d", as Linux names every hid-sensor-accel-3d device). }
+procedure IioNameOf(Name: PChar; IioName: PChar; Capacity: LongWord);
+var
+  Length: LongWord;
+  Cut: LongWord;
+begin
+  CopyText(IioName, Name, Capacity);
+  Length := 0;
+  while IioName[Length] <> #0 do
+    Inc(Length);
+  Cut := Length;
+  while (Cut > 0) and (IioName[Cut - 1] in ['0'..'9']) do
+    Dec(Cut);
+  if (Cut > 1) and (Cut < Length) and (IioName[Cut - 1] = '-') then
+    IioName[Cut - 1] := #0;
+end;
+
+procedure Place(Item: PRelaySensor; Node: PDeviceNode; IioName: PChar);
 var
   Hub: PHidFunction;
 begin
   Hub := SensorHubOf(Node);
   if Hub = nil then
     Exit;
-  if TextIsEqual(@Item^.Name[0], 'accel_3d') then
+  if TextIsEqual(IioName, 'accel_3d') then
     PlaceHidAccelerometer(Item^.Sensor, Hub, HidAccelerometerUsage)
-  else if TextIsEqual(@Item^.Name[0], 'gravity') then
+  else if TextIsEqual(IioName, 'gravity') then
     PlaceHidAccelerometer(Item^.Sensor, Hub, HidGravityUsage);
 end;
 
@@ -156,6 +175,7 @@ var
   Item: PRelaySensor;
   Node: PDeviceNode;
   Name: array[0..DriverSensorNameLength - 1] of Char;
+  IioName: array[0..DriverSensorNameLength - 1] of Char;
   Scale: array[0..15] of Char;
 begin
   CopyText(@Name[0], @Event.Name[0], DriverSensorNameLength);
@@ -178,7 +198,8 @@ begin
   CopyText(@Item^.Name[0], @Name[0], DriverSensorNameLength);
   Node := FindDeviceNode(State^.Relay^.NodeId);
   PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
-  Item^.Sensor := RegisterSensor(Node, @Item^.Name[0]);
+  IioNameOf(@Item^.Name[0], @IioName[0], SizeOf(IioName));
+  Item^.Sensor := RegisterSensor(Node, @IioName[0]);
   if Item^.Sensor <> nil then
   begin
     Count := Event.ChannelCount;
@@ -196,7 +217,7 @@ begin
     end;
     if Event.SamplingMilliHertz <> 0 then
       SetSensorSampling(Item^.Sensor, Event.SamplingMilliHertz);
-    Place(Item, Node);
+    Place(Item, Node, @IioName[0]);
   end;
   if (Event.AmbientLight <> 0) and not Item^.AmbientLight then
     Item^.AmbientLight := RegisterAmbientLightSensor(@Item^.Name[0], Node);
