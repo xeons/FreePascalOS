@@ -87,6 +87,15 @@ procedure RegisterDesignWareI2cDriver;
 function RegisterDesignWareController(Device: PPlatformDevice; Node: Pointer; Registers: PByte; PhysicalStart: QWord;
   constref Timing: TDesignWarePlatformTiming; PreparePlatform: TDesignWarePlatformPrepare;
   PlatformContext: Pointer): PDesignWareI2c;
+{ Runtime power (Linux's i2c_dw_runtime_suspend and _resume): the
+  controller disabled with its interrupts masked and cleared
+  (i2c_dw_disable), and set up again as before (i2c_dw_init: its counts,
+  SDA hold, control and FIFO thresholds) on resume. A controller not set
+  up yet is left alone. The resume does the whole setup again if the
+  controller does not answer as one (it lost power). Passive level, no
+  transfer running (transfers hold its node: Io.I2cBuses). }
+procedure SuspendDesignWareController(Controller: PDesignWareI2c);
+function ResumeDesignWareController(Controller: PDesignWareI2c): Boolean;
 { A driver's stop: the bus unregistered (False: a device on it still
   has its driver), the controller disabled, its interrupt disconnected. }
 function StopDesignWareController(Controller: PDesignWareI2c): Boolean;
@@ -120,6 +129,9 @@ uses
   Io.DeviceManager,
   Io.AcpiMatching,
   Io.AcpiPlatformDrivers,
+  Io.AcpiDevicePower,
+  Io.RuntimePowerEngine,
+  Io.RuntimePower,
   Drivers.DesignWareI2cRegisters,
   Drivers.DesignWareI2cTiming,
   Debug.Output;
@@ -128,6 +140,8 @@ const
   NewerAmdClock = 150000;
   OlderAmdClock = 133000;
   MinimumFifoDepth = 2;
+  { dw_i2c_plat_probe's pm_runtime_set_autosuspend_delay. }
+  AutosuspendMilliseconds = 1000;
 
 type
   TTimingSource = (TimingComputed, TimingFromFirmware);
@@ -309,13 +323,51 @@ begin
 end;
 
 { The bus's prepare routine: the controller set up as a master at Speed. }
+{ i2c_dw_init's part: disabled, the counts and SDA hold written, the
+  controller a master with repeated starts, its FIFO thresholds set and
+  its interrupts masked and cleared. False if it stays enabled. SdaHold
+  is the value written (0: none). }
+function ProgramDesignWare(Controller: PDesignWareI2c; out SdaHold: LongWord): Boolean;
+var
+  Control: LongWord;
+begin
+  SdaHold := 0;
+  if not DisableDwController(Controller) then
+    Exit(False);
+  WriteDwRegister(Controller, DwSmbusInterruptMask, 0);
+  if Controller^.Timing.Mode = I2cModeStandard then
+  begin
+    WriteDwRegister(Controller, DwStandardHighCount, Controller^.Timing.HighCount);
+    WriteDwRegister(Controller, DwStandardLowCount, Controller^.Timing.LowCount);
+    Control := DwControlSpeedStandard;
+  end
+  else
+  begin
+    WriteDwRegister(Controller, DwFastHighCount, Controller^.Timing.HighCount);
+    WriteDwRegister(Controller, DwFastLowCount, Controller^.Timing.LowCount);
+    Control := DwControlSpeedFast;
+  end;
+  if Controller^.ComponentVersion >= DwVersionWithSdaHold then
+  begin
+    SdaHold := SdaHoldRegister(ReadDwRegister(Controller, DwSdaHold), Controller^.Timing.SdaHold,
+      Controller^.ClockKilohertz);
+    WriteDwRegister(Controller, DwSdaHold, SdaHold);
+  end;
+  WriteDwRegister(Controller, DwControl, Control or DwControlMaster or DwControlRestartEnable or
+    DwControlTargetDisable);
+  WriteDwRegister(Controller, DwTransmitThreshold, Controller^.TransmitDepth div 2);
+  WriteDwRegister(Controller, DwReceiveThreshold, 0);
+  WriteDwRegister(Controller, DwInterruptMask, 0);
+  ReadDwRegister(Controller, DwClearInterrupts);
+  Result := True;
+end;
+
 function PrepareDesignWare(Bus: PI2cBus; Speed: LongWord): Boolean;
 var
   Controller: PDesignWareI2c;
   Version: LongWord;
   Source: TTimingSource;
   HoldSource: THoldSource;
-  Control: LongWord;
   SdaHold: LongWord;
   PreviousOwner: TLedgerOwner;
 begin
@@ -331,6 +383,7 @@ begin
     Exit;
   end;
   Version := ReadDwRegister(Controller, DwComponentVersion);
+  Controller^.ComponentVersion := Version;
   ReadFifoDepths(Controller);
   ComputeTimingWithFalls(SpeedModeOf(Speed), Controller^.ClockKilohertz, Controller^.SdaFallNanoseconds,
     Controller^.SclFallNanoseconds, Controller^.Timing);
@@ -345,36 +398,11 @@ begin
     Controller^.Timing.SdaHold := SdaHoldCounts(Controller^.ClockKilohertz, Controller^.SdaHoldNanoseconds);
     HoldSource := HoldFromPlatform;
   end;
-  if not DisableDwController(Controller) then
+  if not ProgramDesignWare(Controller, SdaHold) then
   begin
     ReportFailure(Controller, 'the controller stays enabled: status', ReadDwRegister(Controller, DwEnableStatus));
     Exit;
   end;
-  if Controller^.Timing.Mode = I2cModeStandard then
-  begin
-    WriteDwRegister(Controller, DwStandardHighCount, Controller^.Timing.HighCount);
-    WriteDwRegister(Controller, DwStandardLowCount, Controller^.Timing.LowCount);
-    Control := DwControlSpeedStandard;
-  end
-  else
-  begin
-    WriteDwRegister(Controller, DwFastHighCount, Controller^.Timing.HighCount);
-    WriteDwRegister(Controller, DwFastLowCount, Controller^.Timing.LowCount);
-    Control := DwControlSpeedFast;
-  end;
-  SdaHold := 0;
-  if Version >= DwVersionWithSdaHold then
-  begin
-    SdaHold := SdaHoldRegister(ReadDwRegister(Controller, DwSdaHold), Controller^.Timing.SdaHold,
-      Controller^.ClockKilohertz);
-    WriteDwRegister(Controller, DwSdaHold, SdaHold);
-  end;
-  WriteDwRegister(Controller, DwControl, Control or DwControlMaster or DwControlRestartEnable or
-    DwControlTargetDisable);
-  WriteDwRegister(Controller, DwTransmitThreshold, Controller^.TransmitDepth div 2);
-  WriteDwRegister(Controller, DwReceiveThreshold, 0);
-  WriteDwRegister(Controller, DwInterruptMask, 0);
-  ReadDwRegister(Controller, DwClearInterrupts);
   { Once (a resume prepares the bus again), as the controller's node. }
   if (Controller^.Device^.Resources.InterruptCount > 0) and not Controller^.InterruptConnected then
   begin
@@ -425,11 +453,49 @@ begin
   Controller^.Bus.Name := 'designware-i2c';
   Controller^.Bus.Device := Device;
   Controller^.Bus.Node := Node;
+  Controller^.Bus.PowerNode := Node;
   Controller^.Bus.Prepare := @PrepareDesignWare;
   Controller^.Bus.Transfer := @TransferOnDesignWare;
   Controller^.Bus.Context := Controller;
   RegisterI2cBus(@Controller^.Bus);
   Result := Controller;
+end;
+
+procedure SuspendDesignWareController(Controller: PDesignWareI2c);
+begin
+  AcquireMutex(Controller^.Bus.Turn);
+  if Controller^.Bus.IsPrepared then
+  begin
+    DisableDwController(Controller);
+    WriteDwRegister(Controller, DwInterruptMask, 0);
+    ReadDwRegister(Controller, DwClearInterrupts);
+  end;
+  Controller^.RuntimeSuspended := True;
+  ReleaseMutex(Controller^.Bus.Turn);
+end;
+
+function ResumeDesignWareController(Controller: PDesignWareI2c): Boolean;
+var
+  SdaHold: LongWord;
+begin
+  Result := True;
+  AcquireMutex(Controller^.Bus.Turn);
+  Controller^.RuntimeSuspended := False;
+  if Controller^.Bus.IsPrepared then
+  begin
+    { Powered off meanwhile (its registers lost, or reading all ones):
+      the whole setup again, as the first use did it. }
+    if (ReadDwRegister(Controller, DwComponentType) <> DwComponentTypeValue) or
+       not ProgramDesignWare(Controller, SdaHold) then
+    begin
+      Controller^.Bus.IsPrepared := PrepareDesignWare(@Controller^.Bus, Controller^.Bus.PreparedSpeed);
+      if not Controller^.Bus.IsPrepared then
+        ReportFailure(Controller, 'not set up again after its runtime suspend: component type',
+          ReadDwRegister(Controller, DwComponentType));
+      Result := Controller^.Bus.IsPrepared;
+    end;
+  end;
+  ReleaseMutex(Controller^.Bus.Turn);
 end;
 
 function StopDesignWareController(Controller: PDesignWareI2c): Boolean;
@@ -514,7 +580,46 @@ begin
     Exit(DeviceStartFailed);
   end;
   Device^.DriverName := 'designware-i2c';
+  SetDevicePowerDelay(Node, AutosuspendMilliseconds);
+  DeviceSupportsRuntimePower(Node);
   Result := DeviceStartOk;
+end;
+
+{ The ACPI controllers' runtime power (dw_i2c_plat_probe: 1000 ms,
+  allowed by default as every platform device is; the ACPI PM domain's
+  acpi_subsys_runtime_suspend and _resume around the driver's: the
+  companion to the deepest state it allows in S0, and back to D0). }
+function SuspendDesignWareNode(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Controller: PDesignWareI2c;
+  Device: PPlatformDevice;
+begin
+  Result := RuntimePowerDone;
+  Controller := PDesignWareI2c(Node^.DriverContext);
+  if Controller = nil then
+    Exit;
+  SuspendDesignWareController(Controller);
+  Device := Controller^.Device;
+  if (Device <> nil) and (Device^.Node <> nil) and AcpiDevicePowerManageable(Device^.Node) then
+    SetAcpiDevicePower(Device^.Node, ChooseAcpiDeviceState(Device^.Node, AcpiStateD3Cold));
+end;
+
+function ResumeDesignWareNode(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Controller: PDesignWareI2c;
+  Device: PPlatformDevice;
+begin
+  Result := RuntimePowerDone;
+  Controller := PDesignWareI2c(Node^.DriverContext);
+  if Controller = nil then
+    Exit;
+  Device := Controller^.Device;
+  if (Device <> nil) and (Device^.Node <> nil) and AcpiDevicePowerManageable(Device^.Node) then
+    SetAcpiDevicePower(Device^.Node, AcpiStateD0);
+  { A controller that could not be set up again fails its next
+    transfers, as a failed i2c_dw_init leaves Linux's: the hold's
+    resume is not refused. }
+  ResumeDesignWareController(Controller);
 end;
 
 function StopDesignWareNode(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
@@ -550,6 +655,8 @@ begin
   { docs/architecture/stop-and-start.md }
   Description.StopDevice := @StopDesignWareNode;
   Description.RemoveDevice := @RemoveDesignWareNode;
+  Description.RuntimeSuspend := @SuspendDesignWareNode;
+  Description.RuntimeResume := @ResumeDesignWareNode;
 end;
 
 end.

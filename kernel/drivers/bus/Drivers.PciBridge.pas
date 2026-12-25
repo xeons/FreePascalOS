@@ -37,6 +37,15 @@
   children), the bridge itself has nothing to let go; the stop's fence
   turns its bus mastering off, so its start after a stop turns it back
   on (the functions below cannot reach memory through it otherwise).
+
+  Runtime power (migration phase 4a; pcie_portdrv_probe and
+  pcie_portdrv_pm_ops): a PCI Express port that may go to D3
+  (Io.PciPower's pci_bridge_d3_possible) suspends 100 ms after the last
+  function below it did, allowed as Linux allows it; the PCI core does
+  the rest (D3hot, or D3cold through the port's _PR3: a laptop's
+  discrete GPU). Its idle and suspend routines refuse while what is
+  below may not go to D3 (bridge_d3). Its removal needs nothing: the
+  device manager puts the bus's settings back.
 }
 unit Drivers.PciBridge;
 
@@ -51,6 +60,8 @@ implementation
 uses
   Io.Pci,
   Io.PciBus,
+  Io.PciPower,
+  Io.RuntimePowerEngine,
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager;
@@ -71,7 +82,28 @@ begin
   Pci := PciOfNode(Node);
   if (Node^.StopCount > 0) and (Pci <> nil) and not Pci^.Removed then
     PciWrite16(Pci, PciConfigurationCommand, PciRead16(Pci, PciConfigurationCommand) or CommandBusMaster);
+  SetUpPciPortRuntimePower(Node);
   Result := DeviceStartOk;
+end;
+
+{ pcie_port_runtime_idle. }
+function PortIdle(Node: PDeviceNode): Boolean;
+begin
+  Result := PciPortMaySuspend(Node);
+end;
+
+{ pcie_port_runtime_suspend: the port's services have nothing to save
+  (hot plug ports never suspend here). }
+function PortSuspend(Node: PDeviceNode): TRuntimePowerAnswer;
+begin
+  if not PciPortMaySuspend(Node) then
+    Exit(RuntimePowerBusy);
+  Result := RuntimePowerDone;
+end;
+
+function PortResume(Node: PDeviceNode): TRuntimePowerAnswer;
+begin
+  Result := RuntimePowerDone;
 end;
 
 function StopBridge(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
@@ -90,6 +122,9 @@ begin
   RegisterPciDriver(Description, 'pci-bridge', @Matches[0], DeviceServiceBuses, @StartBridge);
   Description.StopDevice := @StopBridge;
   Description.RemoveDevice := @RemoveBridge;
+  Description.RuntimeIdle := @PortIdle;
+  Description.RuntimeSuspend := @PortSuspend;
+  Description.RuntimeResume := @PortResume;
   IsaMatches[0] := PciClassMatch(MatchAny, $060100, $FFFF00, nil);
   IsaMatches[1] := EndOfMatches;
   RegisterPciDriver(IsaDescription, 'isa-bridge', @IsaMatches[0], DeviceServiceBuses, @StartBridge);

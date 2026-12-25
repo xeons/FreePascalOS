@@ -65,6 +65,10 @@ procedure AbandonKmsCommit(Device: PGraphicsDevice; Commit: PKmsCommit);
   DrmModePageFlipEvent: an event for each CRTC it touches, with
   UserData). Always consumes the commit. ErrorNone or an Abi error. }
 function CommitKms(Device: PGraphicsDevice; Commit: PKmsCommit; Flags: LongWord; UserData: QWord): LongInt;
+{ A display on holds the device (runtime power): held while a CRTC of
+  its state is active, let go of when none is or Stopping (its driver
+  stops). Passive level. }
+procedure NoteKmsDisplaysLit(Device: PGraphicsDevice; Stopping: Boolean);
 { Waits until no commit of File_ is still to show (it is closing). }
 procedure WaitForFileCommits(Device: PGraphicsDevice; File_: PGraphicsFile);
 { Which CRTCs a commit touches (as bits): those it changed and those of
@@ -77,6 +81,7 @@ uses
   Runtime.Atomic,
   Abi.SystemCalls,
   Abi.Graphics,
+  Io.RuntimePower,
   Runtime.Memory,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
@@ -426,6 +431,7 @@ begin
     belonged to this commit alone (damage, in-fences) goes. The old one
     is let go once the commit shows. }
   Device^.Kms.State := Commit^.State;
+  NoteKmsDisplaysLit(Device, False);
   for Index := 0 to MaximumKmsPlanes - 1 do
   begin
     DereferenceKmsBlob(Device, PKmsBlob(Device^.Kms.State.Planes[Index].DamageBlobObject));
@@ -461,6 +467,25 @@ begin
     AcquireMutex(Device^.Lock);
   end;
   DereferenceCommit(Commit);
+end;
+
+procedure NoteKmsDisplaysLit(Device: PGraphicsDevice; Stopping: Boolean);
+var
+  Index: LongInt;
+  Lit: Boolean;
+begin
+  Lit := False;
+  if not Stopping then
+    for Index := 0 to Device^.Kms.Description.CrtcCount - 1 do
+      if Device^.Kms.State.Crtcs[Index].Active then
+        Lit := True;
+  if Lit = Device^.DisplaysLitHeld then
+    Exit;
+  Device^.DisplaysLitHeld := Lit;
+  if Lit then
+    HoldDeviceForClass(Device^.OwnerNode)
+  else
+    ReleaseDeviceForClass(Device^.OwnerNode);
 end;
 
 procedure WaitForFileCommits(Device: PGraphicsDevice; File_: PGraphicsFile);

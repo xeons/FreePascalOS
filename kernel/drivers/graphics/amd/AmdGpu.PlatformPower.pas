@@ -88,7 +88,9 @@ implementation
 
 uses
   Runtime.Memory,
+  Runtime.Text,
   Kernel.Scheduler,
+  Kernel.Options,
   Io.Pci,
   Io.AcpiNamespace,
   Io.AcpiPciDevices,
@@ -137,6 +139,39 @@ begin
     DebugWrite(' yes')
   else
     DebugWrite(' no');
+end;
+
+{ amdgpu_device_detect_runtime_pm_mode with runpm's default (-1, auto):
+  ATPX's PX, else BOCO when the link partner (the root port) has _PR3,
+  else BACO. Only said: the GPU is never runtime suspended, as resuming
+  it from BOCO's power off (or BACO) needs what this driver does not
+  have: the video BIOS's ASIC init through the ATOM interpreter, the
+  PSP's bootloader steps and the SMU's firmware run again, the IP blocks
+  set up again (amdgpu_device_resume) and the display lit again; and the
+  idle check needs the display and its users counted
+  (amdgpu_pmops_runtime_checks). With it, BOCO would be: 5000 ms
+  autosuspend, allowed, only a GPU that is not the console's. }
+procedure DescribeRuntimePowerMode(Gpu: PAmdGpu);
+const
+  OptionLength = 8;
+var
+  Option: array[0..OptionLength - 1] of Char;
+begin
+  if GetKernelOptionValue('amdgpu.runpm', @Option[0], OptionLength) and TextIsEqual(@Option[0], '0') then
+  begin
+    AmdLog(Gpu, 'runtime pm is manually disabled (amdgpu.runpm=0)');
+    Exit;
+  end;
+  if Gpu^.Integrated then
+    AmdLog(Gpu, 'runtime pm: not for an integrated GPU (the platform''s)')
+  else if Gpu^.Platform.HasAtpx then
+    AmdLog(Gpu, 'runtime pm: Linux would use ATPX (PX); not done: the driver cannot bring the GPU back from ' +
+      'power off (no ASIC init, PSP and SMU bootloading or display setup on resume)')
+  else if Gpu^.Platform.RootPortHasPowerResourcesD3 then
+    AmdLog(Gpu, 'runtime pm: Linux would use BOCO (the root port''s _PR3, 5000 ms); not done: the driver cannot ' +
+      'bring the GPU back from power off (no ASIC init, PSP and SMU bootloading or display setup on resume)')
+  else
+    AmdLog(Gpu, 'runtime pm: Linux would use BACO where the SMU supports it; not done (no SMU BACO messages)');
 end;
 
 procedure DescribeAmdPlatformPower(Gpu: PAmdGpu);
@@ -200,6 +235,7 @@ begin
   if Facts^.HasPowerResourcesD3 or Facts^.RootPortHasPowerResourcesD3 or Facts^.HasAtpx then
     AmdLog(Gpu, 'the platform can cut this GPU''s power (D3cold, a laptop''s second GPU); the driver never asks it ' +
       'to, and only powers the GPU up');
+  DescribeRuntimePowerMode(Gpu);
 end;
 
 { The node a power resource list's element names. }

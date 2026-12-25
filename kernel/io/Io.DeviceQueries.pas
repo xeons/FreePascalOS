@@ -61,7 +61,8 @@ uses
   Io.LedgerQueries,
   Io.SubFunctions,
   Io.DeviceComposites,
-  Io.PciBus;
+  Io.PciBus,
+  Io.RuntimePower;
 
 procedure FillSnapshotInfo(out Info: TAbiDevicesSnapshotInfo);
 begin
@@ -170,6 +171,19 @@ begin
   Properties.Count := LongWord(Node^.PropertyCount);
   for Index := 0 to Node^.PropertyCount - 1 do
     Properties.Properties[Index] := Node^.Properties[Index];
+  { Runtime power's state as it is now (Io.RuntimePower), for Device
+    Manager: made here, never stored. }
+  if Node^.PropertyCount < DeviceMaximumProperties then
+  begin
+    Index := Node^.PropertyCount;
+    DescribeRuntimePower(Node, @Properties.Properties[Index].Text[0], DevicePropertyTextLength);
+    if Properties.Properties[Index].Text[0] <> #0 then
+    begin
+      CopyText(@Properties.Properties[Index].Name[0], 'power.runtime', DevicePropertyNameLength);
+      Properties.Properties[Index].Kind := DevicePropertyText;
+      Properties.Count := LongWord(Index + 1);
+    end;
+  end;
 end;
 
 procedure DescribeBinding(Node: PDeviceNode; var Binding: TAbiDeviceBinding);

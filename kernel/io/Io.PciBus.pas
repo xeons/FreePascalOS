@@ -99,7 +99,8 @@ uses
   Io.AcpiPciDevices,
   Firmware.AmlNamespace,
   Firmware.AcpiDeviceWalk,
-  Io.PlatformDevices;
+  Io.PlatformDevices,
+  Io.PciPower;
 
 const
   ConfigurationSubsystemVendor = $2C;
@@ -457,6 +458,8 @@ begin
   if Result = nil then
     Exit;
   DescribeFunction(Result, Pci, HotPlugged);
+  { Runtime power: active, forbidden, on (pci_pm_init). }
+  PreparePciNodePower(Result);
   PublishDeviceNode(Result);
   OfferDeviceNode(Result);
 end;
@@ -597,7 +600,10 @@ begin
       BuildPath(Companion, Path);
     UnlockAmlInterpreter;
     if Companion <> nil then
+    begin
       AttachCompanion(Node, Companion, Path);
+      PreparePciCompanionPower(Node);
+    end;
   end;
 end;
 

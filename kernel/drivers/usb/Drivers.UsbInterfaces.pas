@@ -121,7 +121,8 @@ uses
   Runtime.Text,
   Debug.Output,
   Io.DeviceManager,
-  Drivers.UsbBus;
+  Drivers.UsbBus,
+  Drivers.UsbPower;
 
 function InterfaceIndexOf(Device: PUsbDevice; Number: Byte): Integer;
 var
@@ -490,6 +491,8 @@ begin
     already passed over. }
   BindClaimedInterfaces(Device);
   ReleaseDeviceBinding;
+  { usb_new_device's pm_runtime_put_sync_autosuspend. }
+  FinishUsbDevicePowerSetUp(Device);
   for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
     WriteInterfaceLine(Device, Index);
 end;

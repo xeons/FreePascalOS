@@ -496,6 +496,10 @@ type
     { Its driver stops (Graphics.DeviceUnplug, Linux's drm_dev_unplug):
       no call reaches it any more and its files are husks. }
     Unplugged: Boolean;
+    { The device node whose driver registered it, and whether a lit
+      CRTC holds that node up (runtime power: a display on). }
+    OwnerNode: LongWord;
+    DisplaysLitHeld: Boolean;
     { The commit thread is told to end, and has. }
     CommitsStopping: Boolean;
     CommitThreadEnded: TEvent;

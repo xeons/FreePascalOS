@@ -89,7 +89,8 @@ uses
   Abi.SystemCalls,
   Io.BoundedRequests,
   Kernel.PriorityLevel,
-  Kernel.SpinLock;
+  Kernel.SpinLock,
+  Io.RuntimePower;
 
 var
   OpenCountLock: TSpinLock;
@@ -98,21 +99,29 @@ var
 function TryCountOpen(Device: PDeviceObject): Boolean;
 var
   PreviousLevel: TPriorityLevel;
+  First: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(OpenCountLock);
   Result := not (Device^.IsExclusive and (Device^.OpenCount > 0));
+  First := Result and (Device^.OpenCount = 0);
   if Result then
     Inc(Device^.OpenCount);
   ReleaseSpinLock(OpenCountLock, PreviousLevel);
+  if First then
+    HoldDeviceForClass(Device^.PowerOwnerNode);
 end;
 
 procedure UncountOpen(Device: PDeviceObject);
 var
   PreviousLevel: TPriorityLevel;
+  Last: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(OpenCountLock);
   Dec(Device^.OpenCount);
+  Last := Device^.OpenCount = 0;
   ReleaseSpinLock(OpenCountLock, PreviousLevel);
+  if Last then
+    ReleaseDeviceForClass(Device^.PowerOwnerNode);
 end;
 
 { Closing the last handle to an open device tells its driver. }

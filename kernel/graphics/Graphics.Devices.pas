@@ -431,6 +431,7 @@ var
 begin
   Device^.Unplugged := True;
   FullMemoryBarrier;
+  NoteKmsDisplaysLit(Device, True);
   GiveUpAt := UptimeMilliseconds + Milliseconds;
   Result := WaitForNodeCalls(Device^.PrimaryNode, GiveUpAt);
   Result := WaitForNodeCalls(Device^.RenderNode, GiveUpAt) and Result;
@@ -601,6 +602,7 @@ begin
     Exit(ErrorOutOfMemory);
   Device^.Minor := Slot;
   Device^.Unplugged := False;
+  Device^.OwnerNode := CurrentLedgerOwner;
   Device^.CommitFenceContext := AllocateFenceContexts(1);
   if (Device^.Features and GraphicsFeatureModeset) <> 0 then
   begin
@@ -626,6 +628,9 @@ begin
     NodeOf(Device^.RenderNode)^.Device := Device;
   RegisterPowerHandler(@Device^.Name[0], PowerStageServices, @SuspendGraphicsDevice, @ResumeGraphicsDevice,
     Device);
+  { The state the driver found (the firmware's lit pipes). }
+  if (Device^.Features and GraphicsFeatureModeset) <> 0 then
+    NoteKmsDisplaysLit(Device, False);
   LogDevice(Device);
   Result := ErrorNone;
 end;

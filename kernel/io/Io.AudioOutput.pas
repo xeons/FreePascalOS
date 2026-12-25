@@ -207,6 +207,7 @@ uses
   Io.AudioVolume,
   Io.AudioEqualizer,
   Io.Lights,
+  Io.RuntimePower,
   Debug.Output;
 
 type
@@ -233,6 +234,9 @@ type
     Played: QWord;      { periods the hardware moved past }
     Mixed: QWord;       { periods written }
     IsPlaying: Boolean;
+    { The node of the driver that registered it (its ledger owner):
+      held while the output plays (runtime power). }
+    OwnerNode: LongWord;
     SilentPeriods: LongWord;
     PeriodDone: TEvent;
     MasterVolume: LongWord;
@@ -436,10 +440,18 @@ end;
 procedure SetPlaying(State: POutputState; Playing: Boolean);
 var
   PreviousLevel: TPriorityLevel;
+  Changed: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(State^.Lock);
+  Changed := State^.IsPlaying <> Playing;
   State^.IsPlaying := Playing;
   ReleaseSpinLock(State^.Lock, PreviousLevel);
+  { A stream playing holds the device. }
+  if Changed then
+    if Playing then
+      HoldDeviceForClass(State^.OwnerNode)
+    else
+      ReleaseDeviceForClass(State^.OwnerNode);
 end;
 
 { Keeps the ring ahead of the hardware; starts and stops it. }
@@ -1135,6 +1147,8 @@ begin
   State := StateOf(Output);
   AcquireMutex(State^.StreamsLock);
   Taken := TakeGoneOutput(Output, Routines, Context, Dma);
+  if Taken then
+    State^.OwnerNode := CurrentLedgerOwner;
   ReleaseMutex(State^.StreamsLock);
   if not Taken then
     Exit;
@@ -1210,6 +1224,7 @@ begin
   InitializeEvent(State^.PeriodDone, EventKindNotification, False);
   State^.MasterVolume := DefaultMasterVolume;
   State^.Number := OutputCount;
+  State^.OwnerNode := Owner;
   Result^.Device := CreateDevice(AudioDriver, @Name[0], DeviceKindCharacter, EveryoneReadWrite, 0);
   if Result^.Device = nil then
     Exit(nil);

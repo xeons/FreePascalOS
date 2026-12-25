@@ -106,6 +106,11 @@ type
     Woken: TEvent;
     WakeCall: TDeferredCall;
     LastAbortSource: LongWord;
+    { IC_COMP_VERSION as the setup read it (the SDA hold register's). }
+    ComponentVersion: LongWord;
+    { Suspended at runtime: its registers are not read (the handler's
+      pm_runtime_suspended check). }
+    RuntimeSuspended: Boolean;
   end;
 
 function ReadDwRegister(Controller: PDesignWareI2c; Offset: LongWord): LongWord;
@@ -191,9 +196,18 @@ begin
 end;
 
 function TakeDwInterrupt(Controller: PDesignWareI2c): Boolean;
+const
+  AllOnes = $FFFFFFFF;
+var
+  Status: LongWord;
 begin
   Inc(Controller^.HandlerCalls);
-  Result := ReadDwRegister(Controller, DwInterruptStatus) <> 0;
+  { i2c_dw_isr_master: not its interrupt while suspended at runtime, or
+    when the registers read all ones (powered off). }
+  if Controller^.RuntimeSuspended then
+    Exit(False);
+  Status := ReadDwRegister(Controller, DwInterruptStatus);
+  Result := (Status <> 0) and (Status <> AllOnes);
   if not Result then
     Exit;
   WriteDwRegister(Controller, DwInterruptMask, 0);

@@ -97,6 +97,9 @@ procedure StopUsbKeyboard(Keyboard: PUsbKeyboard);
 procedure ReleaseUsbKeyboardKeys(Context: Pointer);
 { How the keyboard's lights are set (nil: it has none). }
 procedure SetUsbKeyboardLightsRoutine(Keyboard: PUsbKeyboard; Routine: TSendLightsRoutine; Context: Pointer);
+{ Whether a key (or modifier) is held in the keyboard's last report
+  (usbhid's HID_KEYS_PRESSED: no autosuspend meanwhile). }
+function UsbKeyboardHasKeysDown(Keyboard: PUsbKeyboard): Boolean;
 { Keys pressed on every USB keyboard so far. }
 function UsbKeyboardKeyCount: QWord;
 { Repeated presses of held keys on every USB keyboard so far. }
@@ -164,6 +167,16 @@ var
   KeyboardDriver: PDriverObject;
   Keyboards: array[0..MaximumKeyboards - 1] of PUsbKeyboard;
   KeyboardCount: Integer;
+
+function UsbKeyboardHasKeysDown(Keyboard: PUsbKeyboard): Boolean;
+var
+  Index: Integer;
+begin
+  Result := Keyboard^.Previous[0] <> 0;
+  for Index := 2 to BootKeyboardReportSize - 1 do
+    if Keyboard^.Previous[Index] <> 0 then
+      Result := True;
+end;
 
 function UsbKeyboardKeyCount: QWord;
 var

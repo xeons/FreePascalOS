@@ -1336,6 +1336,16 @@ topology-test: esp
 panic-trace-test: esp
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
 
+# Not part of make test: runtime power on QEMU (docs/architecture/
+# driver-framework-runtime-power.md): a test driver's device behind a
+# root port suspends after its delay to D3hot, the port to D3cold through
+# the test SSDT's power resource; holds, the configuration restored, a
+# failed resume's restart, Device Manager's view, no leaked holds, and
+# suspend to idle with the standby constraint check (ACCEL=kvm for KVM).
+.PHONY: runtime-power-test
+runtime-power-test: esp $(SYSTEM_DISK)
+	scripts/test-runtime-power.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # Not part of make test: suspends to idle three times, woken by a timer,
 # a key and the power button (ACCEL=kvm for KVM).
 .PHONY: suspend-idle-test
@@ -2293,6 +2303,22 @@ $(DEVICE_CLASSES_TEST): tools/DeviceClassesTest/DeviceClassesTest.pas kernel/io/
 
 device-classes-test: $(DEVICE_CLASSES_TEST)
 	$(DEVICE_CLASSES_TEST)
+
+# The runtime power state machine (docs/architecture/
+# driver-framework-runtime-power.md): use counts, idle delays, parents
+# kept up by their children, suppliers, failures, deferred resumes.
+RUNTIME_POWER_TEST := build/tools/RuntimePowerTest
+
+$(RUNTIME_POWER_TEST): tools/RuntimePowerTest/RuntimePowerTest.pas kernel/io/Io.RuntimePowerEngine.pas \
+		kernel/drivers/usb/Drivers.UsbPowerRules.pas kernel/drivers/usb/Drivers.UsbQuirks.pas \
+		shared/Runtime.Memory.pas
+	@mkdir -p build/tools/runtime-power-test-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fukernel/drivers/usb -Fushared -FEbuild/tools \
+		-FUbuild/tools/runtime-power-test-units $<
+
+.PHONY: runtime-power-host-test
+runtime-power-host-test: $(RUNTIME_POWER_TEST)
+	$(RUNTIME_POWER_TEST)
 
 # The legacy Memory Stick driver (ms_block) over a simulated stick: boot
 # page and register encodings, the scan's map, reads with ECC states,

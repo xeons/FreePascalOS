@@ -71,10 +71,24 @@
   one at the hubs behind it) before it settles (AwaitHubPorts), so the
   devices found again claim what was held for them.
 
+  Runtime power (docs/architecture/driver-framework-runtime-power.md,
+  Drivers.UsbPower), as hub.c's: a hub device autosuspends by default
+  (hub_probe's usb_enable_autosuspend, delay 0) unless
+  HUB_QUIRK_DISABLE_AUTOSUSPEND names it; its interface needs remote
+  wakeup. Its runtime suspend (hub_suspend) is refused while a device
+  behind it is up; a Genesys hub (HUB_QUIRK_CHECK_PORT_AUTOSUSPEND) is
+  not suspended with port changes pending; a USB 3 hub that wakes has
+  its ports' remote wake mask set. Its resume (hub_activate's
+  HUB_RESUME) looks at every port again. The port of a device behind
+  it is suspended (PORT_SUSPEND, or LINK_STATE U3) and resumed as
+  usb_port_suspend and usb_port_resume do; a device's remote wakeup
+  (a suspend change, a USB 3 link back in U0) asks for its resume.
+
   Not done: a hub's own status (local power, over-current of the hub as
-  a whole) is only cleared and logged; suspending ports and the USB 3
-  link power states are not used; a SuperSpeedPlus hub's devices are
-  taken as SuperSpeed (their port's extended status is not read).
+  a whole) is only cleared and logged; port power-off (Linux's port
+  runtime power) and the USB 3 link power states U1 and U2 are not
+  used; a SuperSpeedPlus hub's devices are taken as SuperSpeed (their
+  port's extended status is not read).
 }
 unit Drivers.UsbHubs;
 
@@ -100,6 +114,12 @@ function ResetUsbHubPortAfterWaking(Hub: PUsbDevice; Port: LongWord; out Speed: 
 { A line for each device behind the hub Device (none if it is no hub),
   and the hubs behind it. }
 procedure WriteUsbHubSummary(Device: PUsbDevice);
+{ Runtime power (Drivers.UsbPower): the port of Device, behind a hub,
+  suspended (usb_port_suspend's request) or resumed (usb_port_resume up
+  to check_port_resume_type: True if the device is still there,
+  connected and enabled). Passive level. }
+function SuspendUsbHubPort(Device: PUsbDevice): Boolean;
+function ResumeUsbHubPort(Device: PUsbDevice): Boolean;
 
 implementation
 
@@ -117,6 +137,11 @@ uses
   Io.DeviceNodes,
   Io.UsbMatching,
   Drivers.UsbTopology,
+  Drivers.UsbPower,
+  Drivers.UsbQuirks,
+  Drivers.UsbPowerRules,
+  Io.RuntimePower,
+  Io.RuntimePowerEngine,
   Debug.Output;
 
 const
@@ -160,6 +185,15 @@ type
     FirstPassDone: Boolean;
     { ... and so were those of the hubs behind it (AwaitHubPorts). }
     TreePassDone: Boolean;
+    { Its interface's node; HUB_QUIRK_DISABLE_AUTOSUSPEND's hold on it
+      (hub_probe's usb_autopm_get_interface_no_resume); the
+      CHECK_PORT_AUTOSUSPEND quirk. }
+    Node: PDeviceNode;
+    HeldByQuirk: Boolean;
+    CheckPortsBeforeSuspend: Boolean;
+    { 1 while ports to look at hold its interface up (kick_hub_wq's
+      usb_autopm_get_interface_no_resume, let go of after the pass). }
+    KickHeld: PtrUInt;
   end;
 
 function HubOf(Device: PUsbDevice): PUsbHub;
@@ -305,10 +339,20 @@ begin
   SleepMilliseconds(Wait);
 end;
 
+{ kick_hub_wq: ports to look at hold the hub's interface up, without a
+  resume, until the watcher's pass over them (one hold at a time). Up
+  to dispatch level. }
+procedure KickHub(Hub: PUsbHub);
+begin
+  if (Hub^.Node <> nil) and (AtomicExchange(Hub^.KickHeld, 1) = 0) then
+    HoldDevicePowerNoResume(Hub^.Node);
+end;
+
 { Every port to be looked at. }
 procedure MarkEveryPortChanged(Hub: PUsbHub);
 begin
   AtomicOr(Hub^.ChangedPorts, ((PtrUInt(1) shl (Hub^.Description.PortCount + 1)) - 1) and not PtrUInt(1));
+  KickHub(Hub);
 end;
 
 { --- Ports ------------------------------------------------------------------------ }
@@ -395,6 +439,26 @@ begin
   Hub^.Devices[Port] := nil;
 end;
 
+{ hub_handle_remote_wakeup: a suspended device behind a USB 2 hub
+  signaled resume (the port's suspend change), behind a USB 3 hub its
+  link went back to U0. }
+function IsRemoteWakeup(Hub: PUsbHub; Port: LongWord; const PortStatus: TUsbHubPortStatus): Boolean;
+var
+  Device: PUsbDevice;
+begin
+  Device := Hub^.Devices[Port];
+  Result := False;
+  if (Device = nil) or Device^.IsGone or not Device^.PortSuspended or (Device^.Node = nil) or
+     ((PortStatus.Status and HubPortConnection) = 0) then
+    Exit;
+  if Hub^.IsSuperSpeed then
+    Result := (((PortStatus.Change and SuperSpeedHubPortLinkStateChange) <> 0) or
+      ((PortStatus.Change and HubPortSuspendChange) <> 0)) and
+      (((PortStatus.Status shr SuperSpeedHubPortLinkStateShift) and SuperSpeedHubPortLinkStateMask) = SuperSpeedLinkU0)
+  else
+    Result := (PortStatus.Change and HubPortSuspendChange) <> 0;
+end;
+
 procedure CheckPort(Hub: PUsbHub; Port: LongWord);
 var
   PortStatus: TUsbHubPortStatus;
@@ -406,6 +470,11 @@ begin
   IsConnected := (PortStatus.Status and HubPortConnection) <> 0;
   if (PortStatus.Change and HubPortOverCurrentChange) <> 0 then
     ReportPort(Hub, Port, ': over-current');
+  if IsRemoteWakeup(Hub, Port, PortStatus) then
+  begin
+    ReportPort(Hub, Port, ': remote wakeup');
+    RequestDevicePowerResume(Hub^.Devices[Port]^.Node);
+  end;
   if Hub^.Devices[Port] <> nil then
   begin
     if not IsConnected then
@@ -447,7 +516,39 @@ begin
   end;
 end;
 
+procedure CheckHubTreeHeld(Device: PUsbDevice); forward;
+
 procedure CheckUsbHubTree(Device: PUsbDevice);
+var
+  Hub: PUsbHub;
+  Kicked: Boolean;
+begin
+  if (Device = nil) or Device^.IsGone or (Device^.Hub = nil) then
+    Exit;
+  Hub := HubOf(Device);
+  { A hub suspended at runtime is left alone (so is everything behind
+    it, suspended before it): its remote wakeup resumes it, and its
+    resume has every port looked at. One with ports to look at is asked
+    to resume (hub_event's usb_autopm_get_interface, here not waited
+    for: the caller holds the port lock) and looked at on the next pass.
+    One that is up stays up meanwhile. }
+  if (Device^.Node <> nil) and not HoldDevicePowerIfActive(Device^.Node) then
+  begin
+    if (Hub^.Node <> nil) and (AtomicLoad(Hub^.KickHeld) <> 0) then
+      RequestDevicePowerResume(Hub^.Node);
+    Exit;
+  end;
+  { The kick's hold is this pass's now; changes from here on take a new
+    one. }
+  Kicked := AtomicExchange(Hub^.KickHeld, 0) <> 0;
+  CheckHubTreeHeld(Device);
+  if Kicked then
+    ReleaseDevicePower(Hub^.Node);
+  if Device^.Node <> nil then
+    ReleaseDevicePower(Device^.Node);
+end;
+
+procedure CheckHubTreeHeld(Device: PUsbDevice);
 var
   Hub: PUsbHub;
   Changed: PtrUInt;
@@ -518,6 +619,7 @@ begin
     Exit;
   Hub^.Devices[Device^.ParentPort] := nil;
   AtomicOr(Hub^.ChangedPorts, PtrUInt(1) shl Device^.ParentPort);
+  KickHub(Hub);
   UsbWakePortWatcher(Device^.Parent);
 end;
 
@@ -555,6 +657,7 @@ begin
   if Length > 1 then
     Bits := Bits or (PtrUInt(Data[1]) shl 8);
   AtomicOr(PUsbHub(Context)^.ChangedPorts, Bits);
+  KickHub(PUsbHub(Context));
   UsbWakePortWatcher(Device);
 end;
 
@@ -663,6 +766,29 @@ begin
   DebugEndMessage;
 end;
 
+{ hub_probe's runtime power: the hub device's delay 0 (unless
+  negative) and its autosuspend on; the interface needs remote wakeup;
+  the quirks. }
+procedure SetUpHubRuntimePower(Hub: PUsbHub);
+var
+  Quirks: LongWord;
+  Delay: LongInt;
+begin
+  Hub^.Node := Hub^.Device^.ProbingNode;
+  Delay := UsbDevicePowerDelay(Hub^.Device);
+  if (Hub^.Device^.Node <> nil) and (Delay >= 0) then
+    SetDevicePowerDelay(Hub^.Device^.Node, UsbHubAutosuspendDelay(Delay));
+  UsbEnableAutosuspend(Hub^.Device);
+  UsbInterfaceNeedsRemoteWakeup(Hub^.Device, True);
+  Quirks := UsbHubQuirks(UsbDeviceVendor(Hub^.Device), UsbDeviceProduct(Hub^.Device));
+  Hub^.CheckPortsBeforeSuspend := (Quirks and UsbQuirkHubCheckPortAutosuspend) <> 0;
+  if ((Quirks and UsbQuirkHubDisableAutosuspend) <> 0) and (Hub^.Node <> nil) then
+  begin
+    HoldDevicePowerNoResume(Hub^.Node);
+    Hub^.HeldByQuirk := True;
+  end;
+end;
+
 function ProbeUsbHub(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Hub: PUsbHub;
@@ -711,10 +837,131 @@ begin
   end;
   UsbAddResumeHandler(Device, @ResumeHub, Hub);
   UsbSetInterfaceContext(Device, Hub);
+  SetUpHubRuntimePower(Hub);
   ReportNewHub(Hub);
   PowerPorts(Hub);
   MarkEveryPortChanged(Hub);
   Result := True;
+end;
+
+{ --- Runtime power ------------------------------------------------------------ }
+
+function PortIsSuspended(Hub: PUsbHub; const PortStatus: TUsbHubPortStatus): Boolean;
+begin
+  if Hub^.IsSuperSpeed then
+    Result := ((PortStatus.Status shr SuperSpeedHubPortLinkStateShift) and SuperSpeedHubPortLinkStateMask) =
+      SuperSpeedLinkU3
+  else
+    Result := (PortStatus.Status and HubPortSuspend) <> 0;
+end;
+
+function SuspendUsbHubPort(Device: PUsbDevice): Boolean;
+var
+  Hub: PUsbHub;
+begin
+  Result := False;
+  if (Device^.Parent = nil) or (Device^.Parent^.Hub = nil) then
+    Exit;
+  Hub := HubOf(Device^.Parent);
+  { see 7.1.7.6 }
+  if Hub^.IsSuperSpeed then
+    Result := SetPortFeature(Hub, Device^.ParentPort or SuperSpeedLinkStateU3Index, PortFeatureLinkState)
+  else
+    Result := SetPortFeature(Hub, Device^.ParentPort, PortFeatureSuspend);
+end;
+
+function ResumeUsbHubPort(Device: PUsbDevice): Boolean;
+var
+  Hub: PUsbHub;
+  Port: LongWord;
+  PortStatus: TUsbHubPortStatus;
+  Ok: Boolean;
+begin
+  Result := False;
+  if (Device^.Parent = nil) or (Device^.Parent^.Hub = nil) then
+    Exit;
+  Hub := HubOf(Device^.Parent);
+  Port := Device^.ParentPort;
+  { Skip the initial Clear-Suspend step for a remote wakeup. }
+  Ok := GetPortStatus(Hub, Port, PortStatus);
+  if not Ok or PortIsSuspended(Hub, PortStatus) then
+  begin
+    { see 7.1.7.7 }
+    if Hub^.IsSuperSpeed then
+      Ok := SetPortFeature(Hub, Port or SuperSpeedLinkStateU0Index, PortFeatureLinkState)
+    else
+      Ok := ClearPortFeature(Hub, Port, PortFeatureSuspend);
+    if not Ok then
+      Exit;
+    { drive resume for USB_RESUME_TIMEOUT msec }
+    SleepMilliseconds(UsbResumeTimeoutMilliseconds);
+    Ok := GetPortStatus(Hub, Port, PortStatus);
+  end;
+  { SuspendCleared: }
+  if not Ok then
+    Exit;
+  if Hub^.IsSuperSpeed then
+  begin
+    if (PortStatus.Change and SuperSpeedHubPortLinkStateChange) <> 0 then
+      ClearPortFeature(Hub, Port, PortFeatureLinkStateChange);
+  end
+  else if (PortStatus.Change and HubPortSuspendChange) <> 0 then
+    ClearPortFeature(Hub, Port, PortFeatureSuspendChange);
+  { TRSMRCY = 10 msec }
+  SleepMilliseconds(UsbResumeRecoveryMilliseconds);
+  { check_port_resume_type: still connected (no new connection) and
+    enabled; an enable change cleared. }
+  if (PortStatus.Change and HubPortEnableChange) <> 0 then
+    ClearPortFeature(Hub, Port, PortFeatureEnableChange);
+  Result := ((PortStatus.Status and HubPortConnection) <> 0) and ((PortStatus.Status and HubPortEnable) <> 0) and
+    ((PortStatus.Change and HubPortConnectionChange) = 0) and not PortIsSuspended(Hub, PortStatus);
+end;
+
+{ hub_suspend, Node the hub's interface. }
+function SuspendHubAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Hub: PUsbHub;
+  Device: PUsbDevice;
+  Port: LongWord;
+  Behind: PUsbDevice;
+  PortStatus: TUsbHubPortStatus;
+begin
+  Hub := PUsbHub(Node^.DriverContext);
+  if (Hub = nil) or (Hub^.Device = nil) then
+    Exit(RuntimePowerDone);
+  Device := Hub^.Device;
+  { Children aren't suspended yet: not now. }
+  for Port := 1 to Hub^.Description.PortCount do
+  begin
+    Behind := Hub^.Devices[Port];
+    if (Behind <> nil) and not Behind^.IsGone and not Behind^.PortSuspended then
+      Exit(RuntimePowerBusy);
+  end;
+  { check if there are changes pending on hub ports }
+  if Device^.DoRemoteWakeup and Hub^.CheckPortsBeforeSuspend then
+    for Port := 1 to Hub^.Description.PortCount do
+      if GetPortStatus(Hub, Port, PortStatus) and (PortStatus.Change <> 0) then
+        Exit(RuntimePowerBusy);
+  { Enable hub to send remote wakeup for all ports. }
+  if Hub^.IsSuperSpeed and Device^.DoRemoteWakeup then
+    for Port := 1 to Hub^.Description.PortCount do
+      SetPortFeature(Hub, Port or PortRemoteWakeOnConnect or PortRemoteWakeOnDisconnect or
+        PortRemoteWakeOnOverCurrent, PortFeatureRemoteWakeMask);
+  Result := RuntimePowerDone;
+end;
+
+{ hub_resume: hub_activate(HUB_RESUME) looks at every port. }
+function ResumeHubAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Hub: PUsbHub;
+begin
+  Hub := PUsbHub(Node^.DriverContext);
+  if (Hub <> nil) and (Hub^.Device <> nil) and not Hub^.Device^.IsGone then
+  begin
+    MarkEveryPortChanged(Hub);
+    UsbWakePortWatcher(Hub^.Device);
+  end;
+  Result := RuntimePowerDone;
 end;
 
 procedure WriteUsbHubSummary(Device: PUsbDevice);
@@ -784,6 +1031,12 @@ begin
   Hub := PUsbHub(Context);
   if (Hub = nil) or (Device^.Hub <> Hub) then
     Exit;
+  { hub_disconnect's usb_autopm_put_interface for the quirk's hold. }
+  if Hub^.HeldByQuirk and (Hub^.Node <> nil) then
+    ReleaseDevicePowerNoIdle(Hub^.Node);
+  Hub^.HeldByQuirk := False;
+  if (Hub^.Node <> nil) and (AtomicExchange(Hub^.KickHeld, 0) <> 0) then
+    ReleaseDevicePowerNoIdle(Hub^.Node);
   MarkStoppedDevicesBehind(Hub);
   for Port := 1 to Hub^.Description.PortCount do
     TakePortDeviceAway(Hub, Port, ': device taken away (its hub''s driver stops)');
@@ -838,6 +1091,10 @@ begin
   RegisterUsbInterfaceDriver(HubDriver, 'hub', @HubMatches[0], @ProbeUsbHub);
   SetUsbInterfaceDriverStop(HubDriver, @StopUsbHub, @RemoveUsbHub);
   HubDriver.AwaitChildren := @AwaitHubPorts;
+  { hub_driver's supports_autosuspend, suspend and resume. }
+  HubDriver.Flags := HubDriver.Flags or DriverFlagUsbSupportsAutosuspend;
+  HubDriver.RuntimeSuspend := @SuspendHubAtRuntime;
+  HubDriver.RuntimeResume := @ResumeHubAtRuntime;
 end;
 
 end.

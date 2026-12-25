@@ -208,7 +208,8 @@ uses
   Io.DeviceEvents,
   Io.DeviceStartPlanning,
   Kernel.LedgerOwners,
-  Io.ResourceLedger;
+  Io.ResourceLedger,
+  Io.RuntimePower;
 
 const
   DisableListLength = 256;
@@ -554,6 +555,8 @@ begin
   { What its driver still holds is a leak (looked for once things have
     settled: Io.ResourceLedger). }
   ScheduleRemovalCheck(LongWord(Node^.Id));
+  { Its runtime power holds on its parent and suppliers go. }
+  RuntimePowerNodeRemoved(Node);
   { Its sub-nodes go with it; composites lose a part. }
   RunNodeHooks(Node, HookNodeRemoved);
 end;
@@ -950,9 +953,13 @@ begin
   { What the start takes is the node's (Io.ResourceLedger). }
   if Driver^.Checked then
     MarkLedgerNodeChecked(LongWord(Node^.Id));
+  { Runtime power around the start (Linux's driver core and
+    local_pci_probe; Io.RuntimePower). }
+  PrepareRuntimePowerForStart(Node);
   PreviousOwner := EnterLedgerOwner(LongWord(Node^.Id));
   Result := Driver^.StartDevice(Node);
   LeaveLedgerOwner(PreviousOwner);
+  FinishRuntimePowerStart(Node, Result = DeviceStartOk);
 end;
 
 { Runs the chosen driver's start (the bind lock held, no tree lock). A

@@ -62,6 +62,8 @@ Kernel.Processors: CurrentProcessorIndex
 Kernel.ProcessorPerformance: CurrentPowerProfile
 Kernel.PerformancePolicy:
 Kernel.PriorityBoosts:
+# The processor latency limit (cpu_latency_qos).
+Kernel.LatencyLimits
 Power.EveryProcessor
 # A board's clock driver (cpufreq): its performance limiter, the clock it
 # reports, the processors' load it governs by, its line in the summary.
@@ -95,6 +97,10 @@ Io.IdleWake: RequestIdleWake
 Io.EventLatency
 # Start routines at the start-up's stages (initcall levels).
 Io.DriverStartup
+# Runtime power (driver-framework-runtime-power.md): a driver's holds,
+# delays and policy; the engine's types and constants.
+Io.RuntimePower: DeviceSupportsRuntimePower HoldDevicePower HoldDevicePowerAsync HoldDevicePowerNoResume HoldDevicePowerIfActive ReleaseDevicePower ReleaseDevicePowerIdle ReleaseDevicePowerNoIdle MarkDevicePowerBusy SetDevicePowerDelay AllowDevicePowerDown ForbidDevicePowerDown SetDevicePowerIgnoresChildren SetDevicePowerNoCallbacks SetDevicePowerActive SetDevicePowerSuspended EnableDevicePower DisableDevicePower RequestDevicePowerIdle RequestDevicePowerResume DevicePowerIsSuspended DevicePowerIsActive CallDriverRuntimeSuspend CallDriverRuntimeResume CallDriverRuntimeIdle DriverTakesPartInRuntimePower ReadRuntimePowerRecord DescribeRuntimePower OnRuntimePowerThread RegisterRuntimePowerBus HoldDeviceForClass ReleaseDeviceForClass AddDeviceLatencyRequest UpdateDeviceLatencyRequest RemoveDeviceLatencyRequest DeviceResumeLatency
+Io.RuntimePowerEngine:
 
 [subject the DMA service]
 Io.Dma
@@ -110,6 +116,7 @@ Io.PciBus
 Io.PciSizes
 Io.PciExpansionRom
 Io.PciHotplug
+Io.PciPower: PciPowerStateOf PciFunctionSuspendState PciBridgeD3Possible SetUpPciPortRuntimePower PciPortMaySuspend WakePciFunctionFromD3 PciFunctionRunWake PciStateName
 
 [subject other buses]
 Hal.PortIo
@@ -135,6 +142,7 @@ Io.AcpiEvents: RegisterNotifyHandler
 Io.AcpiCoreDrivers: AcpiDriverDevice SetAcpiCoreDriverHooks
 Io.AcpiEmbeddedController: ReadEmbeddedControllerAddress WriteEmbeddedControllerAddress
 Io.AcpiVideoKeys: AcpiVideoHandlesBrightnessKeys
+Io.AcpiDevicePower: AcpiDevicePowerManageable AcpiDeviceStateValid AcpiDeviceUsesPowerResources AcpiDevicePowerState SetAcpiDevicePower ChooseAcpiDeviceState AcpiDeviceCanWake AcpiDeviceWakeState SetAcpiDeviceWake AcpiDeviceHasMethod AcpiStateName CountAcpiPowerResources
 Firmware.Acpi
 Firmware.AcpiConnections
 Firmware.AcpiDeviceFunctions

@@ -60,6 +60,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Io.NetworkAdapters,
+  Io.RuntimePower,
   Network.Packets,
   Network.Routing,
   Network.Arp,
@@ -134,6 +135,12 @@ begin
   if NetworkInterface^.IsUp = Up then
     Exit;
   NetworkInterface^.IsUp := Up;
+  { An interface that is up holds its adapter's device (runtime power). }
+  if NetworkInterface^.Adapter <> nil then
+    if Up then
+      HoldDeviceForClass(NetworkInterface^.Adapter^.OwnerNode)
+    else
+      ReleaseDeviceForClass(NetworkInterface^.Adapter^.OwnerNode);
   if Up then
   begin
     AnnounceAddress(NetworkInterface);

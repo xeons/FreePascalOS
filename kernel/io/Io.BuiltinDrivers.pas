@@ -99,6 +99,7 @@ uses
   Drivers.Genet,
   Drivers.PciBridge,
   Drivers.I6300EsbWatchdog,
+  Drivers.RuntimePowerTest,
   Drivers.Rp1,
 {$ifdef CPUX86_64}
   Iommu.EduSelfTest,
@@ -293,6 +294,7 @@ begin
   RegisterPs2NodeHooks;
   RegisterSerialPortDrivers;
   RegisterI6300EsbWatchdogDriver;
+  RegisterRuntimePowerTestDriver;
   RegisterK10TempDriver;
   RegisterRp1Driver;
 {$ifdef CPUX86_64}

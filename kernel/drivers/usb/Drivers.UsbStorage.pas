@@ -644,6 +644,9 @@ begin
   StorageMatches[0] := UsbInterfaceClassMatch(UsbClassMassStorage, SubclassScsi, ProtocolBulkOnly, nil);
   StorageMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(StorageDriver, 'usb-storage', @StorageMatches[0], @ProbeUsbStorage);
+  { usb_storage_driver's supports_autosuspend: its transfers hold the
+    device (Drivers.Xhci), so it suspends between them once allowed. }
+  StorageDriver.Flags := StorageDriver.Flags or DriverFlagUsbSupportsAutosuspend;
   SetUsbInterfaceDriverStop(StorageDriver, @StopStorage, @FreeStorage);
 end;
 

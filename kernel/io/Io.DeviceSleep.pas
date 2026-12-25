@@ -64,10 +64,13 @@ uses
   Io.PowerManagement,
   Io.DeviceNodes,
   Io.DeviceSleepOrder,
+  Io.RuntimePower,
   Debug.Output;
 
 const
   MaximumSleepHandlers = 64;
+  { A power handler whose device stays down across the sleep. }
+  HandlerOfDeviceStayingDown = -2;
 
 var
   Count: LongInt;
@@ -129,8 +132,10 @@ begin
   for Index := 0 to DeviceNodeCount - 1 do
   begin
     Node := DeviceNodeAt(Index);
+    { A device left suspended at runtime stays down: none of its sleep
+      routines run (Linux's direct_complete). }
     if (Node <> nil) and (Node^.State = DeviceStateStarted) and (Node^.Driver <> nil) and
-       (Count < MaximumOrderedNodes) then
+       (Count < MaximumOrderedNodes) and not DevicePowerStaysDownForSleep(Node) then
     begin
       Nodes[Count] := Node;
       Inc(Count);
@@ -165,7 +170,13 @@ begin
     Owner := PowerHandlerOwner(Index);
     if (Owner <> LedgerOwnerKernel) and
        ((PowerHandlerStage(Index) = PowerStageDevices) or (PowerHandlerStage(Index) = PowerStageBuses)) then
+    begin
       HandlerNode[Index] := IndexOfNode(FindDeviceNode(Owner));
+      { A device that stays down: its handlers do not run either. }
+      if (HandlerNode[Index] < 0) and (FindDeviceNode(Owner) <> nil) and
+         DevicePowerStaysDownForSleep(FindDeviceNode(Owner)) then
+        HandlerNode[Index] := HandlerOfDeviceStayingDown;
+    end;
   end;
 end;
 
@@ -176,7 +187,7 @@ var
   Started: QWord;
 begin
   for Index := HandlerCount - 1 downto 0 do
-    if (HandlerNode[Index] < 0) and (PowerHandlerStage(Index) = Stage) then
+    if (HandlerNode[Index] = -1) and (PowerHandlerStage(Index) = Stage) then
     begin
       Started := UptimeMilliseconds;
       RunPowerHandlerSuspend(Index);
@@ -190,7 +201,7 @@ var
   Started: QWord;
 begin
   for Index := 0 to HandlerCount - 1 do
-    if (HandlerNode[Index] < 0) and (PowerHandlerStage(Index) = Stage) then
+    if (HandlerNode[Index] = -1) and (PowerHandlerStage(Index) = Stage) then
     begin
       Started := UptimeMilliseconds;
       RunPowerHandlerResume(Index);
@@ -283,6 +294,9 @@ begin
   SuspendedNodes := 0;
   LateDone := False;
   NoInterruptsDone := False;
+  { Runtime suspended devices up and held until the system is back
+    (Io.RuntimePower: the drivers' sleep routines expect them up). }
+  HoldDevicePowerForSleep;
   TakeSnapshot;
 
   { Prepare. }
@@ -296,6 +310,7 @@ begin
       begin
         SayStopped(Node, 'refused to prepare');
         CompletePrepared;
+        ReleaseDevicePowerAfterSleep;
         Exit(False);
       end;
       NoteTime(Started, Node, Node^.Driver^.Name, 'prepare');
@@ -315,6 +330,7 @@ begin
       ResumeStage(PowerStageServices, 'resume');
       NoteDevicesSuspended(False);
       CompletePrepared;
+      ReleaseDevicePowerAfterSleep;
       Exit(False);
     end;
     Inc(SuspendedNodes);
@@ -377,6 +393,7 @@ begin
   CompletePrepared;
   NoInterruptsDone := False;
   LateDone := False;
+  ReleaseDevicePowerAfterSleep;
   if Slowest.Name <> nil then
   begin
     DebugBeginMessage;

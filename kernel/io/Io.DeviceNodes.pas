@@ -57,7 +57,8 @@ uses
   Io.UsbMatching,
   Io.AcpiMatching,
   Io.DeviceTreeMatching,
-  Io.SubFunctionMatching;
+  Io.SubFunctionMatching,
+  Io.RuntimePowerEngine;
 
 const
   { Removed nodes stay (see above), so this is the boot's devices plus
@@ -93,6 +94,16 @@ const
     console shows): the stop's fence leaves bus mastering and the IOMMU
     alone, since the display engine reads memory through them. }
   DriverFlagScansOutAfterStop = $20;
+  { A USB interface driver that supports autosuspend (Linux's
+    usb_driver.supports_autosuspend): its interface's runtime power is
+    enabled while it is bound (usb_probe_interface), so the device can
+    suspend when the interface is not in use. Without it a bound
+    interface keeps its device up. }
+  DriverFlagUsbSupportsAutosuspend = $40;
+  { A driver whose device is resumed for every system sleep, never left
+    suspended through it (Linux's DPM_FLAG_NO_DIRECT_COMPLETE, or a
+    prepare routine answering 0, as intel-lpss's). }
+  DriverFlagNoDirectComplete = $80;
 
   { TDeviceNode.Flags past the ABI's (DeviceNodeFlag*, never shown): a
     function sub-node whose parent's driver stopped (Io.SubFunctions):
@@ -160,6 +171,14 @@ type
   { System sleep's phases (Io.DeviceSleep): False refuses the sleep
     (prepare) or fails it (suspend, late); the noirq phase cannot fail. }
   TSleepRoutine = function(Node: PDeviceNode): Boolean;
+  { Runtime power (migration phase 4a, Io.RuntimePower; Linux's
+    runtime_suspend and runtime_resume): the device to a low power state
+    while the system runs, and back; Busy tries again after the next
+    idle delay, Failed keeps the device where it is (a failed resume
+    restarts its driver). }
+  TRuntimePowerRoutine = function(Node: PDeviceNode): TRuntimePowerAnswer;
+  { runtime_idle: False keeps the device up for now. }
+  TRuntimeIdleRoutine = function(Node: PDeviceNode): Boolean;
 
   { PCI Express error recovery (migration phase 9a, Io.PciErrorRecovery;
     Linux's pci_error_handlers): the state of the device's link... }
@@ -227,6 +246,15 @@ type
     ResumeEarly: TNodeRoutine;
     SuspendNoInterrupts: TSleepRoutine;
     ResumeNoInterrupts: TNodeRoutine;
+    { Runtime power (Io.RuntimePower), each optional. The bus's routines
+      run around them (PCI: configuration space saved and the D-state
+      set after RuntimeSuspend, the other way before RuntimeResume); a
+      driver takes part by saying so from its start
+      (DeviceSupportsRuntimePower), its routines then run in the runtime
+      power thread, at passive level, never with a sleep phase. }
+    RuntimeSuspend: TRuntimePowerRoutine;
+    RuntimeResume: TRuntimePowerRoutine;
+    RuntimeIdle: TRuntimeIdleRoutine;
     { DriverFlag*. }
     Flags: LongWord;
     { The bus's own routine for the driver (USB: its TUsbClassProbe,
@@ -338,6 +366,18 @@ type
     { The driver an administrator chose (devices bind NODE DRIVER), nil
       for the best match. }
     ChosenDriver: PDriverDescription;
+    { Runtime power (Io.RuntimePower, which alone changes it, under its
+      lock): the state machine's record (the parent's is the parent
+      node's), and the runtime power unit's own. }
+    Power: TRuntimePowerRecord;
+    PowerFlags: LongWord;
+    { The class frameworks' holds on it (HoldDeviceForClass): a network
+      interface up, a display lit, an input device open, a sound stream
+      playing. }
+    PowerClassHolds: LongInt;
+    { What the bus set before the driver started, put back after its
+      removal (Io.RuntimePower). }
+    PowerBaseline: TRuntimePowerBaseline;
   end;
 
 procedure InitializeDeviceNodes;
@@ -460,6 +500,8 @@ begin
     Parent := Nodes[0];
   Result^.Parent := Parent;
   Result^.Bus := Bus;
+  { Linux's pm_runtime_init: suspended, runtime power off. }
+  InitializeRuntimePowerRecord(Result^.Power, @Parent^.Power, Result);
   Result^.State := DeviceStateFound;
   Result^.CreatedTime := UptimeMilliseconds;
   Result^.StateTime := Result^.CreatedTime;
@@ -765,6 +807,7 @@ begin
   Root^.Id := NextId;
   Inc(NextId);
   Root^.Bus := DeviceBusRoot;
+  InitializeRuntimePowerRecord(Root^.Power, nil, Root);
   Root^.State := DeviceStateStarted;
   CopyText(@Root^.Location[0], 'root', SizeOf(Root^.Location));
   CopyText(@Root^.Name[0], 'This computer', SizeOf(Root^.Name));

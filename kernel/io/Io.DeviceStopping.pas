@@ -124,6 +124,7 @@ uses
   Io.InputClassHolds,
   Io.DeviceStopPlanning,
   Io.SubFunctions,
+  Io.RuntimePower,
   Debug.Output;
 
 const
@@ -500,6 +501,8 @@ begin
     Hold := ClassHoldWait;
   if not HoldClassDevicesOfNode(Owner, Hold, DriverCallDeadlineMilliseconds) then
     SayNode(Node, 'requests were still in its driver when it was told to stop');
+  { The device up for its driver's stop and removal (runtime power). }
+  PrepareRuntimePowerForStop(Node);
 
   if not CallDriverWithDeadline(@CallStop, Node, PtrInt(Ord(Reason)), DriverCallDeadlineMilliseconds, 'stop',
      Answer) then
@@ -521,6 +524,10 @@ begin
     FailStop(Node, DeviceStatusStopTimedOut, 'its driver''s removal did not return in time', Action);
     Exit;
   end;
+  { The bus's runtime power settings back; a hold the driver left is a
+    leak. }
+  if FinishRuntimePowerRemove(Node) > 0 then
+    Inc(Action.Leaks);
   { Its sub-nodes (stopped first) lose the interface it handed down. }
   DetachSubFunctionNodes(Node);
   UnregisterPowerHandlersOf(Owner);
