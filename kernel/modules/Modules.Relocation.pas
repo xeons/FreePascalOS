@@ -236,11 +236,13 @@ begin
   Result := (Value >= -Limit) and (Value < Limit);
 end;
 
-{ A 32-bit field written from a 64-bit value: as Linux's ABS32 and
-  PREL32 checks it, signed or unsigned. }
-function FitsSignedOrUnsigned(Value: Int64; Bits: LongWord): Boolean;
+{ An absolute 16 or 32-bit field written from a 64-bit value: read as
+  unsigned, as Linux's reloc_data checks RELOC_OP_ABS (0 to U16_MAX or
+  U32_MAX; the psABI's range would take negative values too, but an
+  overflow can only be told reliably with one reading). }
+function FitsUnsigned(Value: QWord; Bits: LongWord): Boolean;
 begin
-  Result := FitsSigned(Value, Bits) or ((Value >= 0) and (QWord(Value) < (QWord(1) shl Bits)));
+  Result := Value < (QWord(1) shl Bits);
 end;
 
 procedure Fail(var Failure: TRelocationFailure; Reason: PChar);
@@ -399,7 +401,7 @@ begin
       WriteQWord(Location, Value);
     RelocationArmAbsolute32:
       begin
-        if not FitsSignedOrUnsigned(Int64(Value), 32) then
+        if not FitsUnsigned(Value, 32) then
         begin
           Fail(Failure, 'an address does not fit a 32-bit field');
           Exit;
@@ -408,7 +410,7 @@ begin
       end;
     RelocationArmAbsolute16:
       begin
-        if not FitsSignedOrUnsigned(Int64(Value), 16) then
+        if not FitsUnsigned(Value, 16) then
         begin
           Fail(Failure, 'an address does not fit a 16-bit field');
           Exit;
