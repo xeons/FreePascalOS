@@ -476,9 +476,10 @@ begin
     begin
       if FUsesReportIds and (Id <> FSensors[Index].Accelerometer.Common.ReportId) then
         Continue;
+      { Whatever its state says, as Linux's accel_3d_capture_sample
+        (a hub counting its states from 1 would read as "not
+        available"). }
       if not DecodeAcceleration(FSensors[Index].Accelerometer, Data, DataLength, Values, State) then
-        Exit;
-      if (State <> SensorStateReady) and (State <> SensorStateUndefined) then
         Exit;
       if (FSensors[Index].Logged < LoggedReadings) and not Quiet then
         WriteLn(StdErr, 'hid-sensor-hub: ', FSensors[Index].Name, ' x ', Values[0], ' y ', Values[1], ' z ',

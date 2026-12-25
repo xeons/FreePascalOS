@@ -277,9 +277,11 @@ begin
     Data := Payload + 1;
     DataLength := Length - 1;
   end;
+  { Every reading, whatever the sensor's state says: Linux's
+    accel_3d_capture_sample takes the axes without looking at it (a hub
+    counting its states from 1, as hubs made for Windows do, would
+    otherwise read as "not available" and never be heard). }
   if not DecodeAcceleration(Accelerometer^.Sensor, Data, DataLength, Values, State) then
-    Exit;
-  if (State <> SensorStateReady) and (State <> SensorStateUndefined) then
     Exit;
   Inc(Accelerometer^.Readings);
   for Axis := 0 to AccelerometerAxes - 1 do
