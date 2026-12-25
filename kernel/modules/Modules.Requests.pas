@@ -206,6 +206,17 @@ begin
   CloseFile(OpenedFile);
 end;
 
+{ What a failed ReadIndex took, given back (it is tried again by the
+  next load by name). }
+procedure ForgetIndex;
+begin
+  FreeKernelMemory(IndexText);
+  FreeKernelMemory(Index.Modules);
+  FreeKernelMemory(Index.Rules);
+  IndexText := nil;
+  ZeroMemory(@Index, SizeOf(Index));
+end;
+
 { Reads the index (the index lock held). }
 function ReadIndex: Boolean;
 var
@@ -225,16 +236,20 @@ begin
     Exit;
   end;
   CountModuleList(IndexText, ModuleCount, RuleCount);
+  ZeroMemory(@Index, SizeOf(Index));
   if ModuleCount > MaximumIndexModules then
   begin
     Say('the index lists too many modules', nil);
+    ForgetIndex;
     Exit;
   end;
-  ZeroMemory(@Index, SizeOf(Index));
   Index.Modules := AllocateZeroedKernelMemory(SizeOf(TModuleListEntry) * QWord(ModuleCount + 1));
   Index.Rules := AllocateZeroedKernelMemory(SizeOf(TModuleRule) * QWord(RuleCount + 1));
   if (Index.Modules = nil) or (Index.Rules = nil) then
+  begin
+    ForgetIndex;
     Exit;
+  end;
   Index.ModuleCapacity := ModuleCount;
   Index.RuleCapacity := RuleCount;
   Status := ParseModuleList(IndexText, Index);
@@ -247,6 +262,7 @@ begin
     DebugWrite(': ');
     DebugWriteLine(ModuleListStatusText(Status));
     DebugEndMessage;
+    ForgetIndex;
     Exit;
   end;
   for Position := 0 to Index.ModuleCount - 1 do
