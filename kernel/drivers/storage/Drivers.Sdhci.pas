@@ -608,9 +608,6 @@ begin
     Exit;
   Slot^.Pci := Pci;
   Slot^.Node := Node;
-  { The platform's D0 first, as Linux's PCI core gives every function
-    with an ACPI companion before its driver probes. }
-  RunSlotCompanionPowerOn(Pci^.Segment, Pci^.Bus, Pci^.Device, Pci^.FunctionNumber);
   PciEnableDevice(Pci, True);
   Slot^.RegistersBytes := SdhciRegisterSpan;
   Slot^.Host.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, SdhciRegisterSpan));

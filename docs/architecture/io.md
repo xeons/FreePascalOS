@@ -415,14 +415,11 @@ memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
   (`Drivers.Sdhci.IntelDsm`, intel_dsm: F6C13EA5-...-29F7E8D5BD61,
   revision 0, function 0's mask) is called after each signal voltage
   switch (function 3 for 1.8 V, 4 for 3.3 V), as
-  `intel_start_signal_voltage_switch`; the result is ignored. Before
-  anything else the function's ACPI companion's `_PS0` runs, if it has
-  one (`RunSlotCompanionPowerOn`; Linux's `pci_pm_init` syncs the
-  platform state of every function already in D0 with
-  `platform_pci_set_power_state(D0)`, which evaluates `_PS0` from an
-  unknown state): Apollo Lake's `\_SB.PCI0.SDHA` clears its power
-  gating enables there (DPGE, I3EN, the PMC's gating bits), left set by
-  the firmware. Not done: LTR, drive strength selection, presets,
+  `intel_start_signal_voltage_switch`; the result is ignored. The function's ACPI companion's `_PS0` is not run at start: as Linux's
+  `acpi_device_init_power`, a companion without `_PSC` or power
+  resources is taken to be in D0 as the firmware left it (Apollo Lake's
+  `\_SB.PCI0.SDHA` keeps its power gating enables then, and its eMMC
+  works). Not done: LTR, drive strength selection, presets,
   CQHCI, HS200/HS400.
 - **The host** (`Drivers.Sdhci.Host`: registers, status, reset and buffers;
   `Drivers.Sdhci.CardPower`: power, clock, bus width, switches;

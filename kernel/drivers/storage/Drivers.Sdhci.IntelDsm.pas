@@ -39,12 +39,6 @@ uses
 procedure FindIntelDsm(Host: PSdhciHost; Segment: Word; Bus, Device, FunctionNumber: Byte);
 { INTEL_DSM_V18_SWITCH or _V33_SWITCH after the switch, if it has it. }
 procedure NotifyIntelSignalVoltage(Host: PSdhciHost; Signal180: Boolean);
-{ pci_pm_init's platform_pci_set_power_state(D0) for a function already
-  in D0 (acpi_device_set_power from an unknown state): the function's
-  ACPI companion's _PS0, if it has one. True if one ran. Apollo Lake's
-  eMMC companion (\_SB.PCI0.SDHA) clears its power gating enables there
-  (DPGE, I3EN, the PMC's gating bits), which the firmware leaves set. }
-function RunSlotCompanionPowerOn(Segment: Word; Bus, Device, FunctionNumber: Byte): Boolean;
 
 implementation
 
@@ -116,27 +110,6 @@ begin
   begin
     Host^.AcpiNode := Node;
     Host^.DsmFunctions := Mask;
-  end;
-  UnlockAmlInterpreter;
-end;
-
-function RunSlotCompanionPowerOn(Segment: Word; Bus, Device, FunctionNumber: Byte): Boolean;
-var
-  Node, Method: PAmlNode;
-  Value: TAmlValue;
-begin
-  Result := False;
-  if not AcpiNamespaceIsLoaded then
-    Exit;
-  Node := FindPciDeviceNode(Segment, Bus, Device, FunctionNumber);
-  if Node = nil then
-    Exit;
-  LockAmlInterpreter;
-  Method := FindChild(Node, SegmentOf('_PS0'));
-  if (Method <> nil) and EvaluateNode(Method, nil, 0, Value) then
-  begin
-    ReleaseValue(Value);
-    Result := True;
   end;
   UnlockAmlInterpreter;
 end;
