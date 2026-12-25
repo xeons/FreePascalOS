@@ -43,6 +43,9 @@ const
 { Reads an entire file into a temporary buffer. Path uses backslashes, for
   example '\FreePascalOS\kernel.elf'. }
 function LoadFileFromBootVolume(Path: PChar; out LoadedFile: TLoadedFile): TEfiStatus;
+{ The same into whole pages of MemoryType (TemporaryFileMemory: a
+  temporary buffer). }
+function LoadFileFromBootVolumeAs(Path: PChar; MemoryType: LongWord; out LoadedFile: TLoadedFile): TEfiStatus;
 
 procedure ReleaseLoadedFile(var LoadedFile: TLoadedFile);
 
@@ -98,6 +101,11 @@ begin
 end;
 
 function LoadFileFromBootVolume(Path: PChar; out LoadedFile: TLoadedFile): TEfiStatus;
+begin
+  Result := LoadFileFromBootVolumeAs(Path, TemporaryFileMemory, LoadedFile);
+end;
+
+function LoadFileFromBootVolumeAs(Path: PChar; MemoryType: LongWord; out LoadedFile: TLoadedFile): TEfiStatus;
 var
   WidePath: array[0..MaximumPathLength] of WideChar;
   Root: PEfiFileProtocol;
@@ -124,7 +132,7 @@ begin
   end;
 
   Result := QueryFileSize(FileHandle, FileSize);
-  if (not EfiIsError(Result)) and not AllocateLoadedFile(LoadedFile, FileSize, TemporaryFileMemory) then
+  if (not EfiIsError(Result)) and not AllocateLoadedFile(LoadedFile, FileSize, MemoryType) then
     Result := EfiOutOfResources;
 
   if not EfiIsError(Result) then

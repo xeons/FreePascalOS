@@ -59,6 +59,7 @@ uses
   Processes.Paths,
   Io.HardwareReports,
   Io.Firmware,
+  Modules.BootSet,
   Debug.Output;
 
 const
@@ -143,6 +144,8 @@ begin
     WriteVolumeLine(VolumeAt(Index));
   if Assigned(UsbReports.WritePortSummary) then
     UsbReports.WritePortSummary();
+  { A storage driver the boot set lacks is the likeliest reason. }
+  WriteBootSetProblems;
 end;
 
 { Looks again whenever a volume is mounted, at least every 250 ms,

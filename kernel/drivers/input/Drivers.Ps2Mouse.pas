@@ -50,6 +50,8 @@ interface
   one. Call after the keyboard's driver (which configures the
   controller). }
 function InitializePs2Mouse: Boolean;
+{ The same, for the input start stage. }
+procedure StartPs2Mouse;
 
 { The i8042 driver's mouse node (Drivers.Ps2Nodes;
   docs/architecture/stop-and-start.md). }
@@ -298,6 +300,11 @@ procedure ResumeMouse(Context: Pointer);
 begin
   if not MouseStopped then
     SetUpMouse;
+end;
+
+procedure StartPs2Mouse;
+begin
+  InitializePs2Mouse;
 end;
 
 function InitializePs2Mouse: Boolean;

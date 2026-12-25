@@ -4,18 +4,25 @@
 # each module's manifest and the index (scripts/build-modules.py,
 # scripts/kernel_modules.py). A module is its roots and every driver unit
 # they reach without crossing a library unit (kernel/programming-
-# interface.list); a unit two modules reach must be a library.
+# interface.list); a unit two modules reach must be a library. A library
+# module ("library SET...") carries library sets itself: the modules
+# that use its units depend on it and link against its symbols.
 #
 # A module is built into the kernel when BUILTIN= names it (BUILTIN=all:
-# every module, one image as before); otherwise it goes to
-# /lib/modules/VERSION/ on the system volume and is loaded when a device
-# matches one of its rules (class demand), at the boot pass (class
-# boot), or only by name (class disabled).
+# every module, one image as before; a module's libraries come with it);
+# otherwise it goes to /lib/modules/VERSION/ on the system volume and is
+# loaded when a device matches one of its rules (class demand), at the
+# boot pass (class system), or only by name (class disabled). Class boot
+# is the boot set (docs/architecture/boot-set.md): also on the ESP, read
+# by the UEFI loader with the kernel and linked before the system volume
+# is there; at the boot pass a boot module the boot set did not bring
+# loads by its rules as a demand module.
 #
 # Stages: register (with the drivers' registration), or a start stage of
 # Io.DriverStartup: input, buses, board-firmware, watchdog, serial-ports,
 # usb-drivers, io-system-started, threads, test-devices, modules-loaded.
-# A module loaded after its stage ran has its entry called at load.
+# A module loaded after its stage ran has its entry called at load; a
+# boot set module's entries wait for their stages.
 #
 # The rules are the drivers' own (their match tables, as FormatMatchRule
 # writes them), written here by make module-rules, which loads every
@@ -23,6 +30,101 @@
 # registers a rule not listed here is said in the log ("a rule its
 # index entry does not have"), which make module-loader-qemu-test fails
 # on.
+
+# The boot set (class boot; docs/architecture/boot-set.md): what the
+# system volume and the first input need. The build writes their names,
+# in this order, to the ESP's \FreePascalOS\boot\boot-set with their
+# files beside it; the UEFI loader reads them into memory with the
+# kernel, which links them before the buses make their nodes. Their
+# registrations run in this order, after the built-in drivers', so the
+# disks keep their names: SATA, virtio, NVMe, then USB, SD cards last.
+
+module ahci
+description AHCI SATA controllers and their disks and optical drives
+roots Drivers.Ahci
+entry register Drivers.Ahci RegisterAhciDriver
+rule pci pci:c010601
+class boot
+
+module virtio-blk
+description virtio block devices
+roots Drivers.VirtioBlock
+entry register Drivers.VirtioBlock RegisterVirtioBlockDriver
+rule pci pci:v1AF4d1042
+rule pci pci:v1AF4d1001
+class boot
+
+module nvme
+description NVM Express controllers
+roots Drivers.Nvme
+entry register Drivers.Nvme RegisterNvmeDriver
+rule pci pci:c010802
+class boot
+
+# The USB host stack (Linux's usbcore with xhci-hcd, xhci-pci and dwc3):
+# the bus, its descriptors, interfaces and power, the hub driver (which
+# is usbcore's in Linux too), xHCI on PCI, ACPI and the DesignWare USB3
+# blocks, the relay's USB side and the USB hardware report. The class
+# drivers call its transfers, so it is a library module they depend on.
+module usb-core
+description USB: xHCI host controllers, the hub driver and the USB bus
+library usb-core usb-relay
+roots Drivers.UsbReport
+entry register Drivers.Xhci RegisterXhciDriver
+entry register Drivers.Xhci RegisterDwc3Driver
+entry register Drivers.UsbReport RegisterUsbReports
+entry register Relay.UsbDevices RegisterRelayUsbBackend
+entry usb-drivers Drivers.UsbBus RegisterUsbDeviceDriver
+entry usb-drivers Drivers.UsbHubs RegisterUsbHubDriver
+entry io-system-started Drivers.Xhci StartXhciPlatformControllers
+entry threads Drivers.Xhci StartUsbPortWatchers
+rule pci pci:c0C0330
+rule acpi acpi:PNP0D10
+rule acpi acpi:PNP0D15
+rule dt dt:snps,dwc3
+rule usb usb: device
+rule usb usb:dc09
+rule usb usb:ic09
+class boot
+
+module sdhci
+description SD and eMMC host controllers (SDHCI on PCI, ACPI and the device tree)
+roots Drivers.Sdhci
+entry register Drivers.Sdhci RegisterSdhciDriver
+entry register Drivers.Sdhci RegisterDeviceTreeSdhciDriver
+entry io-system-started Drivers.Sdhci StartSdhciPlatformControllers
+rule pci pci:c080500
+rule pci pci:c080501
+rule acpi acpi:BRCME88C
+rule acpi acpi:BCM2847
+rule dt dt:brcm,bcm2712-sdhci
+class boot
+
+module usb-storage
+description USB mass storage (bulk-only transport)
+roots Drivers.UsbStorage
+entry usb-drivers Drivers.UsbStorage RegisterUsbStorageDriver
+rule usb usb:ic08isc06ip50
+class boot
+
+module usb-hid
+description USB human interface devices: keyboards, mice, tablets
+roots Drivers.UsbHid
+entry usb-drivers Drivers.UsbHid RegisterUsbHidDriver
+rule usb usb:ic03
+class boot
+
+# The PS/2 controller, keyboard and mouse (Linux's i8042, atkbd and
+# psmouse). The laptop platform drivers that filter its keyboard depend
+# on it.
+module i8042
+description The PS/2 controller, keyboard and mouse
+library i8042
+roots Drivers.Ps2Mouse Drivers.Ps2Nodes
+entry input Drivers.Ps2Keyboard StartPs2Keyboard
+entry input Drivers.Ps2Mouse StartPs2Mouse
+entry register Drivers.Ps2Nodes RegisterPs2NodeHooks
+class boot
 
 module usb-video
 description USB video class cameras (UVC)
@@ -987,7 +1089,7 @@ rule pci pci:c0C0340
 module framework-platform
 description Framework laptops' embedded controller and its functions (cros_ec_lpcs, its cells, framework_laptop)
 arch amd64
-class boot
+class system
 roots Drivers.FrameworkPlatform Drivers.ChromeEcCellDrivers
 entry register Drivers.FrameworkPlatform RegisterFrameworkPlatform
 entry register Drivers.ChromeEcCellDrivers RegisterChromeEcCellDrivers
@@ -1000,7 +1102,7 @@ rule sub sub:cros-ec.usbpd-charger
 module amd-pmc
 description AMD's power management controller as the low-power idle device (amd-pmc)
 arch amd64
-class boot
+class system
 roots Drivers.AmdPmc
 entry register Drivers.AmdPmc RegisterAmdPmcIdle
 
@@ -1015,6 +1117,21 @@ description Cadence GEM Ethernet, RP1's (macb)
 arch arm64
 roots Drivers.CadenceGem
 entry register Drivers.CadenceGem RegisterCadenceGemDriver
+
+# Test drivers that take a device only under their driver.test= word
+# (their rules are written here by hand: without the word they register
+# nothing, so make module-rules cannot see them).
+module runtime-power-test
+description The runtime power test's driver (driver.test=runtimepower: QEMU's virtio balloon)
+roots Drivers.RuntimePowerTest
+entry register Drivers.RuntimePowerTest RegisterRuntimePowerTestDriver
+rule pci pci:v1AF4d1045
+
+module usb-iso-test
+description The usbisotest test driver's kernel half (driver.test=usb: QEMU's USB audio device)
+roots Drivers.UsbIsoTestBinding
+entry usb-drivers Drivers.UsbIsoTestBinding RegisterUsbIsoTestDriver
+rule usb usb:v46F4p0002ic01isc01
 
 # The recovery test's driver (make recovery-qemu-test): binds QEMU's edu
 # device when driver.test= has recovery, its start faulting on purpose

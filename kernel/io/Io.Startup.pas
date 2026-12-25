@@ -105,6 +105,7 @@ uses
   Io.DeviceRecovery,
   Io.HealthReporters,
   Io.RequestWatchdog,
+  Modules.BootSet,
   Io.RuntimePower,
   Io.PciPower,
   Io.SubFunctions,
@@ -197,6 +198,10 @@ begin
   { The drivers' routines for the start-up's stages, the input devices'
     first. }
   RegisterBuiltinDriverStartups;
+  { The boot set (storage, USB, PS/2 when they are modules): linked
+    before the first stage, their entries wait for their stages, the
+    input devices' (PS/2) next. }
+  LinkBootSet;
   InitializeInputDevices;
   { The device manager and its drivers before the buses make nodes;
     /dev/devices with them. }
@@ -218,6 +223,9 @@ begin
   { The newer classes' devices (migration phase 3b). }
   InitializeClassDevices;
   RegisterBuiltinDrivers;
+  { The boot set's drivers, after the built-in ones (disk names keep
+    their order: Io.BuiltinDrivers). }
+  RunDriverStartup(DriverStageRegistration);
   InitializeDevicesDevice;
   InitializeHardwareErrorsDevice;
   InitializePciHotplug;

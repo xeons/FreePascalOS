@@ -121,20 +121,49 @@ def plan(arguments):
             fail(f'BUILTIN= names {word}, which is no module of kernel/modules.list')
     os.makedirs(arguments.generated, exist_ok=True)
 
+    # Built in: what BUILTIN= names, and the library modules those
+    # depend on (a built-in driver cannot call into a module: as
+    # Kconfig's "select", the library comes in with it).
+    by_name = {module.name: module for module in modules}
+    present = [module for module in modules if arguments.arch in module.arches]
+    builtin_names = {module.name for module in present
+                     if module.test is None and ('all' in wanted or module.name in wanted)}
+    pending = sorted(builtin_names)
+    while pending:
+        name = pending.pop()
+        for other in by_name[name].depends:
+            if other not in builtin_names:
+                if arguments.arch not in by_name[other].arches:
+                    fail(f'module {name} depends on {other}, which is no module on {arguments.arch}')
+                print(f'build-modules: {other} is built in too: {name}, built in, depends on it')
+                builtin_names.add(other)
+                pending.append(other)
     lines = ['{ Written by scripts/build-modules.py: the modules built into the kernel (BUILTIN=). }']
     entries = []
-    for module in modules:
-        if arguments.arch not in module.arches:
-            continue
-        builtin = module.test is None and ('all' in wanted or module.name in wanted)
+    for module in ordered_by_dependencies(present):
+        builtin = module.name in builtin_names
         if builtin:
             lines.append('{$define ' + module.define() + '}')
+        for other in module.depends:
+            if arguments.arch not in by_name[other].arches:
+                fail(f'module {module.name} depends on {other}, which is no module on {arguments.arch}')
         entries.append({'name': module.name, 'builtin': builtin, 'description': module.description,
                         'roots': module.roots, 'units': [unit.name for unit in module.units],
                         'paths': [unit.path for unit in module.units], 'entries': module.entries,
                         'class': module.load_class, 'rules': module.rules, 'firmware': module.firmware,
-                        'test': module.test})
+                        'test': module.test, 'library': module.is_library,
+                        'depends': [other for other in module.depends if other not in builtin_names]})
     write_if_changed(os.path.join(arguments.generated, 'builtin-modules.inc'), '\n'.join(lines) + '\n')
+    # For Modules.BootSet: the boot set this kernel expects from the
+    # loader (its boot class modules that are not built in, in the
+    # boot-set file's order) and the modules built into it.
+    expected = ' '.join(entry['name'] for entry in entries if entry['class'] == 'boot' and not entry['builtin'])
+    built_in = ' '.join(entry['name'] for entry in entries if entry['builtin'])
+    write_if_changed(os.path.join(arguments.generated, 'boot-set-modules.inc'),
+                     '{ Written by scripts/build-modules.py: the boot set this kernel expects, the modules '
+                     'built into it. }\n'
+                     f"  ExpectedBootSetText: PChar = '{expected}';\n"
+                     f"  BuiltinModulesText: PChar = '{built_in}';\n")
 
     # The KPI and library units, whether the kernel's own code uses them
     # or not: a module may.
@@ -142,10 +171,13 @@ def plan(arguments):
     list_entries, _ = kpi.read_list(kpi.LIST)
     table = units[kpi.BUILTIN_TABLE][0]
     already = {used.lower() for used in kpi.uses_clauses(table.words)}
+    # A library module's units are the module's, not the kernel's,
+    # unless it is built in.
+    in_modules = {key for key, name in owner.items() if name not in builtin_names}
     interface_units = []
     for key, entry in sorted(list_entries.items(), key=lambda item: item[1][3]):
         found = units.get(key)
-        if not found or key in already or key in ('system', 'objpas'):
+        if not found or key in already or key in ('system', 'objpas') or key in in_modules:
             continue
         if not unit_is_for_arch(found[0], directories):
             continue
@@ -166,6 +198,24 @@ def plan(arguments):
                     os.remove(path)
     with open(os.path.join(arguments.generated, 'modules-plan.json'), 'w', encoding='utf-8') as stream:
         json.dump({'arch': arguments.arch, 'modules': entries, 'interface_units': interface_units}, stream, indent=1)
+
+
+def ordered_by_dependencies(modules):
+    """The modules in the list's order, each after the library modules
+    it depends on."""
+    by_name = {module.name: module for module in modules}
+    order = []
+
+    def visit(module):
+        if module in order:
+            return
+        for other in module.depends:
+            if other in by_name:
+                visit(by_name[other])
+        order.append(module)
+    for module in modules:
+        visit(module)
+    return order
 
 
 # --- the export table -------------------------------------------------------
@@ -328,6 +378,10 @@ def manifest_text(module, interface, version):
     if module['description']:
         lines.append('description ' + module['description'])
     lines.append(f'version {version}')
+    if module.get('library'):
+        lines.append('library')
+    for other in module.get('depends', []):
+        lines.append('depends ' + other)
     for path in module['firmware']:
         lines.append('firmware ' + path)
     for rule in module['rules']:
@@ -371,7 +425,9 @@ def undefined_symbols(nm, path):
     return [line.split()[-1] for line in output.split('\n') if line.split()]
 
 
-def build_module(arguments, module, exports, interface, seed, key_id, kpi, install):
+def build_module(arguments, module, exports, interface, seed, key_id, kpi, install, library_symbols):
+    """Builds one module; returns its manifest's text and the symbols
+    it defines (which a library offers its dependents)."""
     name = module['name']
     work = os.path.join(arguments.output, 'units', name)
     os.makedirs(work, exist_ok=True)
@@ -387,10 +443,15 @@ def build_module(arguments, module, exports, interface, seed, key_id, kpi, insta
     os.makedirs(source, exist_ok=True)
     root_unit = os.path.join(source, ROOT_UNIT + '.pas')
     with open(root_unit, 'w', encoding='utf-8') as stream:
-        stream.write(f'unit {ROOT_UNIT};\n\ninterface\n\nuses\n  ' + ',\n  '.join(module['roots']) +
+        # Every unit of the module (a library module's library units
+        # are not all reached from its roots).
+        stream.write(f'unit {ROOT_UNIT};\n\ninterface\n\nuses\n  ' + ',\n  '.join(module['units']) +
                      ';\n\nimplementation\n\nend.\n')
     directories = sorted({'-Fu' + os.path.dirname(path) for path in module['paths']})
-    run(shlex.split(arguments.fpc) + ['-Fu' + arguments.kernel_objects] + flags + directories +
+    # The library modules it uses: their compiled units, from their own
+    # folders (they are not in the kernel's).
+    libraries = ['-Fu' + os.path.join(arguments.output, 'units', other) for other in module.get('depends', [])]
+    run(shlex.split(arguments.fpc) + ['-Fu' + arguments.kernel_objects] + libraries + flags + directories +
         ['-FU' + work, root_unit], f'compiling module {name}')
     made = sorted(entry[:-2] for entry in os.listdir(work) if entry.endswith('.o') and entry != ROOT_UNIT + '.o')
     expected = sorted(module['units'])
@@ -444,8 +505,11 @@ def build_module(arguments, module, exports, interface, seed, key_id, kpi, insta
     run(command + [staged, output], f'finishing module {name}')
     place_symbols(output, symbols, spellings, names_module, name)
     problems = []
+    offered = set()
+    for other in module.get('depends', []):
+        offered |= library_symbols.get(other, set())
     for symbol in undefined_symbols(arguments.nm, output):
-        if symbol in exports:
+        if symbol in exports or symbol in offered:
             continue
         parsed = kpi.parse_symbol(symbol)
         if parsed:
@@ -460,7 +524,8 @@ def build_module(arguments, module, exports, interface, seed, key_id, kpi, insta
         sign(output, seed, key_id, damage=test == 'bad-signature')
     with open(output, 'rb') as stream:
         install_if_changed(os.path.join(install, name + '.fmod'), stream.read())
-    return manifest_text(module, interface, arguments.version).split('\n', 1)[1]
+    defined_here = set(defined_symbols(arguments.nm, output)) if module.get('library') else set()
+    return manifest_text(module, interface, arguments.version).split('\n', 1)[1], defined_here
 
 
 # --- the module's symbols (.fpos.symbols) --------------------------------
@@ -608,6 +673,32 @@ def kpi_arch(arguments):
     return arguments.arch
 
 
+def write_boot_set(arguments, planned, interface, install):
+    """The boot set (docs/architecture/boot-set.md): OUTPUT/boot/boot-set,
+    the names of the boot class modules that are not built in (each
+    after the libraries it depends on), and their files beside it, for
+    the ESP's \\FreePascalOS\\boot (the Makefile's esp target copies
+    the folder)."""
+    folder = os.path.join(arguments.output, 'boot')
+    os.makedirs(folder, exist_ok=True)
+    names = [module['name'] for module in planned['modules'] if module['class'] == 'boot' and not module['builtin']]
+    lines = ['# The boot set (docs/architecture/boot-set.md): the modules the UEFI loader reads',
+             '# from this folder with the kernel, in this order, and the kernel links before',
+             '# the system volume is mounted. Written by scripts/build-modules.py from',
+             '# kernel/modules.list\'s class boot; each is in /lib/modules/VERSION too.',
+             f'interface {interface:016X}']
+    lines += [f'module {name}' for name in names]
+    install_if_changed(os.path.join(folder, 'boot-set'), ('\n'.join(lines) + '\n').encode())
+    for name in names:
+        with open(os.path.join(install, name + '.fmod'), 'rb') as stream:
+            install_if_changed(os.path.join(folder, name + '.fmod'), stream.read())
+    kept = {name + '.fmod' for name in names} | {'boot-set'}
+    for stale in os.listdir(folder):
+        if stale not in kept:
+            os.remove(os.path.join(folder, stale))
+            changed_files.append(stale)
+
+
 def build(arguments):
     kpi = kernel_modules.load_kpi()
     with open(arguments.plan, encoding='utf-8') as stream:
@@ -621,12 +712,17 @@ def build(arguments):
     index = [f'# Written by scripts/build-modules.py: the modules of this kernel (Modules.Manifest).',
              f'interface {interface:016X}']
     built = 0
+    library_symbols = {}
     for module in planned['modules']:
         if module['builtin']:
             continue
-        index.append(build_module(arguments, module, exports, interface, seed, key_id, kpi, install).rstrip('\n'))
+        text, defined_here = build_module(arguments, module, exports, interface, seed, key_id, kpi, install,
+                                          library_symbols)
+        library_symbols[module['name']] = defined_here
+        index.append(text.rstrip('\n'))
         built += 1
     install_if_changed(os.path.join(install, 'modules.index'), ('\n'.join(index) + '\n').encode())
+    write_boot_set(arguments, planned, interface, install)
     kept = {module['name'] + '.fmod' for module in planned['modules'] if not module['builtin']} | {'modules.index'}
     for stale in os.listdir(install):
         if stale not in kept:

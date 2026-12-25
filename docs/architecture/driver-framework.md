@@ -1364,6 +1364,16 @@ hot-plug path).
   order (Linux's id over class, `hid-generic` yielding, sound's inputs
   named by a rule). Module loading on arm64 hardware is untested; arm64
   builds the modules in until a board has loaded one.
+- **The boot set as built (phase 6, 2026-12-25;
+  [boot-set.md](boot-set.md)):** one generic boot set on every image
+  and the installed system (question 1, below); the loader reads the
+  files and the kernel links and verifies them (one verifier, as Linux
+  with an initramfs); a boot module's entries run at the stages their
+  built-in calls had; a missing or refused boot module is not fatal
+  (named, loaded from `/lib/modules` when the system volume is
+  reachable); library modules for xHCI with the USB core and for the
+  i8042 ports; the always-loaded class renamed `system`, `boot` meaning
+  the boot set (NT's system-start and boot-start).
 
 ## Open questions
 
@@ -1371,7 +1381,9 @@ hot-plug path).
    (simple, about 2–3 MB), or one per machine written by the installer
    (smaller, but a moved disk may not boot)? Proposal: generic on the
    live image, per machine after install, plus the generic one as a
-   boot menu fallback.
+   boot menu fallback. Phase 6 ships the generic one everywhere, the
+   installed system too (816 KiB; a moved disk boots); the per-machine
+   set is left for later ([boot-set.md](boot-set.md), "Decisions").
 2. **Network stack and file systems.** Core, as proposed, or modules too
    (Linux makes file systems modules)? Making the less-used file systems
    (NTFS, APFS, HFS+) demand modules is cheap; the network stack's core

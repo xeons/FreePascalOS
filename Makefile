@@ -474,9 +474,13 @@ KERNEL_FLAGS := $(COMMON_FLAGS) $(KERNEL_TARGET) -g -Cg- -Cn -OoNOSTACKFRAME $(R
 # image (BUILTIN=all: every one, one image as before phase 5); the others
 # are built as signed .fmod files for /lib/modules/VERSION on the system
 # volume (MODULE_DIRECTORY, which the system disk copies) and loaded when
-# a device needs them. arm64 builds every module in: its relocations are
-# checked on the host (make module-loader-host-test), not yet on a
-# machine. The signing key is made on the first build unless
+# a device needs them; those of class boot (storage, USB, PS/2) also go
+# to the ESP's \FreePascalOS\boot with the boot-set file, which the UEFI
+# loader reads with the kernel (docs/architecture/boot-set.md).
+# BUILTIN=ahci,usb-core builds those in for a development image (a
+# module's libraries come with it). arm64 builds every module in: its
+# relocations are checked on the host (make module-loader-host-test),
+# not yet on a machine. The signing key is made on the first build unless
 # MODULE_SIGNING_KEY names one (keep a release key outside the tree).
 ifeq ($(ARCH),arm64)
 BUILTIN ?= all
@@ -703,6 +707,12 @@ esp: $(LOADER_EFI) $(KERNEL_ELF)
 	@mkdir -p $(ESP_DIRECTORY)/EFI/BOOT $(ESP_DIRECTORY)/FreePascalOS
 	cp $(LOADER_EFI) $(ESP_DIRECTORY)/EFI/BOOT/$(EFI_BOOT_FILE)
 	cp $(KERNEL_ELF) $(ESP_DIRECTORY)/FreePascalOS/kernel.elf
+	@# The boot set (docs/architecture/boot-set.md): the boot-set file and
+	@# the boot class modules not built in, which the loader reads with
+	@# the kernel; written by scripts/build-modules.py with the kernel.
+	rm -rf $(ESP_DIRECTORY)/FreePascalOS/boot
+	mkdir -p $(ESP_DIRECTORY)/FreePascalOS/boot
+	cp $(MODULE_DIRECTORY)/boot/* $(ESP_DIRECTORY)/FreePascalOS/boot/
 
 image: esp
 	scripts/make-disk-image.sh $(ESP_DIRECTORY) $(BUILD_DIRECTORY)/FreePascalOS.img
@@ -1309,6 +1319,14 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: module-loader-qemu-test
 module-loader-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-module-loader.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The boot set (docs/architecture/boot-set.md): the system volume on
+# AHCI, virtio-blk, NVMe, USB storage and an SD card with their drivers
+# linked from the loader's copies; a boot module missing, one with a bad
+# signature, one that is no module, and no boot-set file, each named.
+.PHONY: boot-set-qemu-test
+boot-set-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-boot-set.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The modules' match rules in kernel/modules.list, taken from their
 # drivers' tables: boots, loads every module by name and writes the

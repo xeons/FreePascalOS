@@ -28,8 +28,19 @@ The list's lines:
     module NAME
     description WORDS...
     roots UNIT...                    the units the module is made from
-    entry STAGE UNIT ROUTINE         called at load, in the order given
-    class demand|boot|disabled       (default demand)
+    entry STAGE UNIT ROUTINE         called at its stage (at load if the
+                                     stage has passed), in the order given
+    class demand|boot|system|disabled
+                                     (default demand): boot, the boot set
+                                     the UEFI loader loads from the ESP;
+                                     system, loaded at the boot pass
+                                     whatever the devices
+    library SET...                   a library module: it carries these
+                                     [library] sets of kernel/
+                                     programming-interface.list (their
+                                     units are its roots) and offers
+                                     their symbols to the modules that
+                                     use them, which depend on it
     arch amd64|arm64...              (default both)
     rule BUS TEXT [device]           a match rule (Io.MatchRuleText)
     firmware PATH
@@ -72,6 +83,13 @@ class Module:
         self.firmware = []
         self.test = None
         self.units = []
+        self.libraries = []
+        # The library modules its units use (module_units fills it).
+        self.depends = []
+
+    @property
+    def is_library(self):
+        return bool(self.libraries)
 
     def define(self):
         return 'BUILTIN_' + self.name.upper().replace('-', '_')
@@ -111,10 +129,15 @@ def read_module_list(path=MODULE_LIST):
                 continue
             current.entries.append(tuple(rest))
         elif key == 'class':
-            if rest not in (['demand'], ['boot'], ['disabled']):
-                problems.append(f'{place}: the class is demand, boot or disabled')
+            if rest not in (['demand'], ['boot'], ['system'], ['disabled']):
+                problems.append(f'{place}: the class is demand, boot, system or disabled')
                 continue
             current.load_class = rest[0]
+        elif key == 'library':
+            if not rest:
+                problems.append(f'{place}: a library line names [library] sets')
+                continue
+            current.libraries.extend(rest)
         elif key == 'arch':
             current.arches = rest
         elif key == 'rule':
@@ -132,7 +155,7 @@ def read_module_list(path=MODULE_LIST):
         else:
             problems.append(f'{place}: a line of an unknown kind ({key})')
     for module in modules:
-        if not module.roots:
+        if not module.roots and not module.libraries:
             problems.append(f'module {module.name}: no roots')
         if not module.entries and module.test is None:
             problems.append(f'module {module.name}: no entry routine')
@@ -140,23 +163,46 @@ def read_module_list(path=MODULE_LIST):
 
 
 def module_units(modules, kpi=None):
-    """Fills each module's units (check-kpi's Unit records, roots first);
-    returns ({unit key: module name}, [problem])."""
+    """Fills each module's units (check-kpi's Unit records, roots first)
+    and the library modules it depends on; returns ({unit key: module
+    name}, [problem])."""
     kpi = kpi or load_kpi()
     units = kpi.find_units()
     entries, _ = kpi.read_list(kpi.LIST)
     libraries = {key for key, entry in entries.items() if entry[1] == 'library'}
+    library_sets = {}
+    for key, entry in sorted(entries.items(), key=lambda item: item[1][3]):
+        if entry[1] == 'library':
+            library_sets.setdefault(entry[0], []).append(entry[4])
     owner = {}
     problems = []
+    carried = {}
     for module in modules:
+        for name in module.libraries:
+            if name not in library_sets:
+                problems.append(f'module {module.name}: no [library {name}] in kernel/programming-interface.list')
+            elif name in carried:
+                problems.append(f'module {module.name}: library {name} is module {carried[name]}\'s already')
+            else:
+                carried[name] = module.name
+    # Library modules first: the driver units their library units reach
+    # are theirs, and the other modules' traversals stop at them as at
+    # library units.
+    for module in sorted(modules, key=lambda module: not module.is_library):
         seen = []
         stack = []
+        # A library module's own library units: its traversal crosses them.
+        own = set()
+        for name in module.libraries:
+            for unit in library_sets.get(name, []):
+                own.add(unit.lower())
+                stack.append(unit.lower())
         for root in module.roots:
             found = units.get(root.lower())
             if not found or not found[0].is_driver:
                 problems.append(f'module {module.name}: root {root} is not a driver unit')
                 continue
-            if root.lower() in libraries:
+            if root.lower() in libraries and root.lower() not in own:
                 problems.append(f'module {module.name}: root {root} is a library unit')
                 continue
             stack.append(root.lower())
@@ -164,11 +210,17 @@ def module_units(modules, kpi=None):
             key = stack.pop(0)
             if key in seen:
                 continue
+            if key not in units:
+                problems.append(f'module {module.name}: unit {key} has no source')
+                continue
             seen.append(key)
             for used in kpi.uses_clauses(units[key][0].words):
                 used_key = used.lower()
                 found = units.get(used_key)
-                if found and found[0].is_driver and used_key not in libraries and used_key not in seen:
+                if not found or not found[0].is_driver or used_key in seen:
+                    continue
+                if used_key in own or (used_key not in libraries and
+                                       owner.get(used_key, module.name) == module.name):
                     stack.append(used_key)
         module.units = [units[key][0] for key in seen]
         if module.test in ('unsigned', 'bad-signature'):
@@ -179,6 +231,36 @@ def module_units(modules, kpi=None):
                 problems.append(f'{units[key][0].name} is in modules {owner[key]} and {module.name}: '
                                 f'make it a library unit (kernel/programming-interface.list)')
             owner[key] = module.name
+    # A module depends on the library modules whose units its units use
+    # (as Linux's modpost writes depends= from the symbols a module
+    # takes from another).
+    by_name = {module.name: module for module in modules}
+    for module in modules:
+        depends = []
+        for unit in module.units:
+            for used in kpi.uses_clauses(unit.words):
+                other = owner.get(used.lower())
+                if other and other != module.name and other not in depends:
+                    if not by_name[other].is_library:
+                        problems.append(f'module {module.name}: {unit.name} uses {used}, a unit of module {other}, '
+                                        f'which is no library module')
+                        continue
+                    depends.append(other)
+        order = [other.name for other in modules]
+        module.depends = sorted(depends, key=order.index)
+    for module in modules:
+        path = [module.name]
+
+        def visit(name):
+            for other in by_name[name].depends:
+                if other in path:
+                    problems.append(f'modules {" -> ".join(path + [other])}: library modules depend on each other '
+                                    f'in a circle')
+                    return
+                path.append(other)
+                visit(other)
+                path.pop()
+        visit(module.name)
     # Nothing outside a module may use its units (the built-in table
     # names its roots under {$ifdef BUILTIN_...}). Units the kernel does
     # not compile (a host test's) do not count.

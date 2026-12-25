@@ -40,8 +40,19 @@
        not fit refused;
     7. the regions get their permissions (code read and execute,
        read-only data read only, data read-write: module_enable_*);
-    8. its units' initialization and its entry routines run, in the
-       order of its .fpos.init (do_init_module).
+    8. its units' initialization runs, then its entry routines in the
+       order of its .fpos.init (do_init_module): each at once if its
+       start stage has passed (every stage, for a module loaded from
+       the system volume), else at its stage (the boot set's,
+       Io.DriverStartup), as Linux calls a built-in driver's initcall
+       at its level.
+
+  A library module (its manifest's "library") offers its symbols to the
+  modules that depend on it: a module's undefined symbols are resolved
+  against the kernel's export table, then against the library modules
+  its manifest's "depends" names, which must be loaded first (Linux's
+  modules resolve against each other's EXPORT_SYMBOLs the same way;
+  modprobe loads the dependencies first, as Modules.Requests does).
 
   A failure at any step frees what the load took: nothing half-loaded
   stays. Loads are one at a time (the loader's mutex, Linux's
@@ -64,7 +75,7 @@ type
   TModuleLoadStatus = (ModuleLoaded, ModuleAlreadyLoaded, ModuleNoLoader, ModuleNotElf, ModuleBadSignature,
     ModuleUnsignedRefused, ModuleNoManifest, ModuleBadManifest, ModuleWrongName, ModuleWrongInterface,
     ModuleBadLayout, ModuleNoMemory, ModuleUnknownSymbol, ModuleOutsideInterface, ModuleBadRelocation,
-    ModuleBadEntries, ModuleTooMany, ModuleProtectionFailed);
+    ModuleBadEntries, ModuleTooMany, ModuleProtectionFailed, ModuleMissingDependency, ModuleBadExports);
 
   TLoadedModuleInfo = record
     Name: array[0..ModuleNameLength - 1] of Char;
@@ -73,6 +84,10 @@ type
     Signed: Boolean;
     EntryCount: LongInt;
     DriverCount: LongInt;
+    { A library module (others link against it). }
+    IsLibrary: Boolean;
+    { Linked from the boot set the loader brought (Modules.BootSet). }
+    FromBootSet: Boolean;
   end;
 
 procedure InitializeModuleLoader;
@@ -80,6 +95,8 @@ procedure InitializeModuleLoader;
   caller's, changed in place while checking the signature) and runs its
   entries. }
 function LoadModuleFromMemory(Name: PChar; Contents: PByte; Size: QWord): TModuleLoadStatus;
+{ The same for the boot set's modules (marked as from it). }
+function LoadBootSetModule(Name: PChar; Contents: PByte; Size: QWord): TModuleLoadStatus;
 function ModuleLoadStatusText(Status: TModuleLoadStatus): PChar;
 function ModuleIsLoaded(Name: PChar): Boolean;
 function LoadedModuleCount: LongInt;
@@ -97,6 +114,7 @@ implementation
 uses
   Abi.SystemCalls,
   Elf64,
+  Io.DriverStartup,
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,
@@ -169,6 +187,21 @@ type
 
   TModuleRoutine = procedure;
 
+  { A library module's symbol: the hash of its name (Modules.
+    ExportTable's) and its address, sorted by hash. }
+  TModuleExport = record
+    NameHash: QWord;
+    Address: QWord;
+  end;
+  PModuleExport = ^TModuleExport;
+
+  { An entry that waits for its start stage (Io.DriverStartup). }
+  TDeferredEntry = record
+    Slot: LongInt;
+    Routine: QWord;
+  end;
+  PDeferredEntry = ^TDeferredEntry;
+
   { .fpos.symbols (scripts/build-modules.py): the module's routines by
     section and offset, with their unit's and their own names. }
   TSymbolsHeader = packed record
@@ -206,6 +239,12 @@ type
     CodeEnd: QWord;
     Symbols: PModuleSymbol;
     SymbolCount: LongInt;
+    { A library module's symbols for its dependents. }
+    LibraryExports: PModuleExport;
+    LibraryExportCount: LongInt;
+    { Its manifest, kept to check what its later entries register. }
+    Manifest: PChar;
+    List: TModuleList;
   end;
 
   { What one load holds, freed together whatever step failed. }
@@ -220,6 +259,11 @@ type
     Block: QWord;
     PageCount: QWord;
     Signed: Boolean;
+    { The loaded library modules its manifest depends on (slots). }
+    Dependencies: array[0..ModuleMaximumDependencies - 1] of LongInt;
+    DependencyCount: LongInt;
+    LibraryExports: PModuleExport;
+    LibraryExportCount: LongInt;
   end;
 
 var
@@ -424,6 +468,8 @@ begin
     ModuleBadRelocation: Result := 'a relocation cannot be applied';
     ModuleBadEntries: Result := 'its entry table is damaged';
     ModuleTooMany: Result := 'too many modules';
+    ModuleMissingDependency: Result := 'a library module it depends on is not loaded';
+    ModuleBadExports: Result := 'two of its exported symbols have one hash';
   else
     Result := 'its pages could not be protected';
   end;
@@ -584,9 +630,156 @@ begin
   Result := ModuleLoaded;
 end;
 
-function ResolveFromKernel(Name: PChar; Context: Pointer; out Address: QWord): Boolean;
+{ Binary search of a library module's sorted symbols. }
+function FindModuleExport(LibraryExports: PModuleExport; Count: LongInt; Hash: QWord; out Address: QWord): Boolean;
+var
+  Low: LongInt;
+  High: LongInt;
+  Middle: LongInt;
+begin
+  Low := 0;
+  High := Count - 1;
+  while Low <= High do
+  begin
+    Middle := Low + (High - Low) div 2;
+    if LibraryExports[Middle].NameHash = Hash then
+    begin
+      Address := LibraryExports[Middle].Address;
+      Exit(True);
+    end;
+    if LibraryExports[Middle].NameHash < Hash then
+      Low := Middle + 1
+    else
+      High := Middle - 1;
+  end;
+  Address := 0;
+  Result := False;
+end;
+
+{ The kernel's export table, then the library modules the module
+  depends on (Context: its TLoadWork). }
+function ResolveForModule(Name: PChar; Context: Pointer; out Address: QWord): Boolean;
+var
+  Work: ^TLoadWork;
+  Index: LongInt;
+  Hash: QWord;
+  Slot: LongInt;
 begin
   Result := FindKernelExport(Name, Address);
+  if Result then
+    Exit;
+  Work := Context;
+  if Work^.DependencyCount = 0 then
+    Exit;
+  Hash := HashSymbolName(Name);
+  for Index := 0 to Work^.DependencyCount - 1 do
+  begin
+    Slot := Work^.Dependencies[Index];
+    if FindModuleExport(Modules[Slot].LibraryExports, Modules[Slot].LibraryExportCount, Hash, Address) then
+      Exit(True);
+  end;
+end;
+
+{ The library modules the manifest depends on, which must be loaded
+  (the loader's mutex held). }
+function FindDependencies(Name: PChar; var Work: TLoadWork): TModuleLoadStatus;
+var
+  Index: LongInt;
+  Slot: LongInt;
+  Entry: PModuleListEntry;
+  Detail: array[0..127] of Char;
+begin
+  Result := ModuleLoaded;
+  Entry := @Work.List.Modules[0];
+  Work.DependencyCount := 0;
+  for Index := 0 to Entry^.DependencyCount - 1 do
+  begin
+    Slot := FindLoaded(Entry^.Depends[Index]);
+    if (Slot < 0) or not Modules[Slot].Info.IsLibrary then
+    begin
+      CopyText(@Detail[0], Entry^.Depends[Index], SizeOf(Detail));
+      if Slot < 0 then
+        AppendText(@Detail[0], SizeOf(Detail), ', which is not loaded')
+      else
+        AppendText(@Detail[0], SizeOf(Detail), ', which is no library module');
+      SayRefused(Name, ModuleMissingDependency, @Detail[0]);
+      Exit(ModuleMissingDependency);
+    end;
+    Work.Dependencies[Work.DependencyCount] := Slot;
+    Inc(Work.DependencyCount);
+  end;
+end;
+
+procedure SortExports(LibraryExports: PModuleExport; Count: LongInt);
+var
+  Index: LongInt;
+  Position: LongInt;
+  Moving: TModuleExport;
+begin
+  { Shell sort: a library has a few thousand symbols. }
+  Index := 1;
+  while Index < Count do
+  begin
+    Moving := LibraryExports[Index];
+    Position := Index - 1;
+    while (Position >= 0) and (LibraryExports[Position].NameHash > Moving.NameHash) do
+    begin
+      LibraryExports[Position + 1] := LibraryExports[Position];
+      Dec(Position);
+    end;
+    LibraryExports[Position + 1] := Moving;
+    Inc(Index);
+  end;
+end;
+
+{ A library module's symbols for its dependents: every global or weak
+  symbol it defines in a section it keeps, at its final address. }
+function CollectExports(Name: PChar; var Work: TLoadWork): TModuleLoadStatus;
+var
+  Index: LongInt;
+  Symbol: PElf64Symbol;
+  Binding: Byte;
+  Count: LongInt;
+begin
+  Result := ModuleLoaded;
+  Count := 0;
+  for Index := 1 to LongInt(Work.Image.SymbolCount) - 1 do
+  begin
+    Symbol := ModuleSymbol(Work.Image, LongWord(Index));
+    Binding := ModuleSymbolBinding(Symbol^);
+    if ((Binding = ElfSymbolBindingGlobal) or (Binding = ElfSymbolBindingWeak)) and
+       (Symbol^.SectionIndex <> SymbolUndefinedSection) and (Symbol^.SectionIndex < Work.Image.SectionCount) and
+       (Work.SectionOffsets[Symbol^.SectionIndex] <> ModuleSectionNotPlaced) then
+      Inc(Count);
+  end;
+  Work.LibraryExports := AllocateKernelMemory(SizeOf(TModuleExport) * QWord(Count + 1));
+  if Work.LibraryExports = nil then
+  begin
+    SayRefused(Name, ModuleNoMemory, nil);
+    Exit(ModuleNoMemory);
+  end;
+  Count := 0;
+  for Index := 1 to LongInt(Work.Image.SymbolCount) - 1 do
+  begin
+    Symbol := ModuleSymbol(Work.Image, LongWord(Index));
+    Binding := ModuleSymbolBinding(Symbol^);
+    if ((Binding = ElfSymbolBindingGlobal) or (Binding = ElfSymbolBindingWeak)) and
+       (Symbol^.SectionIndex <> SymbolUndefinedSection) and (Symbol^.SectionIndex < Work.Image.SectionCount) and
+       (Work.SectionOffsets[Symbol^.SectionIndex] <> ModuleSectionNotPlaced) then
+    begin
+      Work.LibraryExports[Count].NameHash := HashSymbolName(ModuleSymbolName(Work.Image, LongWord(Index)));
+      Work.LibraryExports[Count].Address := Work.SymbolValues[Index];
+      Inc(Count);
+    end;
+  end;
+  SortExports(Work.LibraryExports, Count);
+  Work.LibraryExportCount := Count;
+  for Index := 1 to Count - 1 do
+    if Work.LibraryExports[Index].NameHash = Work.LibraryExports[Index - 1].NameHash then
+    begin
+      SayRefused(Name, ModuleBadExports, nil);
+      Exit(ModuleBadExports);
+    end;
 end;
 
 { The unit a Free Pascal symbol names ("IO.DMA_$$_ALLOCATEDMABUFFER",
@@ -637,7 +830,7 @@ var
   Symbol: PChar;
 begin
   Result := ModuleLoaded;
-  Resolution := ResolveModuleSymbols(Work.Image, Work.SectionOffsets, Work.Block, @ResolveFromKernel, nil,
+  Resolution := ResolveModuleSymbols(Work.Image, Work.SectionOffsets, Work.Block, @ResolveForModule, @Work,
     Work.SymbolValues, Failed);
   if Resolution = SymbolsResolved then
     Exit;
@@ -726,14 +919,15 @@ begin
   CodeEnd := CodeStart + Work.Layout.RegionSize[ModuleRegionCode];
   for Index := 0 to LongInt(Header^.Count) - 1 do
     if (Records[Index].Routine < CodeStart) or (Records[Index].Routine >= CodeEnd) or
-       (Records[Index].Kind < InitKindUnitInitialization) or (Records[Index].Kind > InitKindEntry) then
+       (Records[Index].Kind < InitKindUnitInitialization) or (Records[Index].Kind > InitKindEntry) or
+       (Records[Index].Stage > LongWord(Ord(High(TDriverStartupStage)))) then
       Exit(False);
   Result := True;
 end;
 
 { Said when a driver the module registered has a rule its manifest
   does not: the index would then not load it for such a device. }
-procedure CheckRulesAgainstManifest(Name: PChar; var Work: TLoadWork; FirstDriver: LongInt);
+procedure CheckRulesAgainstManifest(Name: PChar; constref List: TModuleList; FirstDriver: LongInt);
 var
   Index: LongInt;
   Driver: PDriverDescription;
@@ -752,9 +946,9 @@ begin
     begin
       FormatMatchRule(Match^, Text);
       Found := False;
-      for Rule := 0 to Work.List.RuleCount - 1 do
-        if (Work.List.Rules[Rule].Match.Bus = Match^.Bus) and
-           (TextIsEqual(Work.List.Rules[Rule].Text, @Text[0])) then
+      for Rule := 0 to List.RuleCount - 1 do
+        if (List.Rules[Rule].Match.Bus = Match^.Bus) and
+           (TextIsEqual(List.Rules[Rule].Text, @Text[0])) then
           Found := True;
       if not Found then
       begin
@@ -787,12 +981,18 @@ begin
     FreeKernelMemory(Work.Slots.AddressSlots);
   if Work.Slots.VeneerSlots <> nil then
     FreeKernelMemory(Work.Slots.VeneerSlots);
-  if Work.Manifest <> nil then
-    FreeKernelMemory(Work.Manifest);
-  if Work.List.Modules <> nil then
-    FreeKernelMemory(Work.List.Modules);
-  if Work.List.Rules <> nil then
-    FreeKernelMemory(Work.List.Rules);
+  { A loaded module keeps its manifest and exports (KeepBlock). }
+  if not KeepBlock then
+  begin
+    if Work.Manifest <> nil then
+      FreeKernelMemory(Work.Manifest);
+    if Work.List.Modules <> nil then
+      FreeKernelMemory(Work.List.Modules);
+    if Work.List.Rules <> nil then
+      FreeKernelMemory(Work.List.Rules);
+    if Work.LibraryExports <> nil then
+      FreeKernelMemory(Work.LibraryExports);
+  end;
   if not KeepBlock and (Work.Block <> 0) then
     FreeModuleBlock(Work.Block, Work.PageCount);
 end;
@@ -817,6 +1017,9 @@ begin
     SayRefused(Name, Result, nil);
     Exit;
   end;
+  Result := FindDependencies(Name, Work);
+  if Result <> ModuleLoaded then
+    Exit;
   Work.SectionOffsets := AllocateZeroedKernelMemory(SizeOf(QWord) * (QWord(Work.Image.SectionCount) + 1));
   Work.SymbolValues := AllocateZeroedKernelMemory(SizeOf(QWord) * (QWord(Work.Image.SymbolCount) + 1));
   Work.Slots.AddressSlots := AllocateZeroedKernelMemory(SizeOf(LongInt) * (QWord(Work.Image.SymbolCount) + 1));
@@ -851,9 +1054,26 @@ begin
   Result := ResolveSymbols(Name, Work);
   if Result = ModuleLoaded then
     Result := RelocateModule(Name, Work);
+  if (Result = ModuleLoaded) and Work.List.Modules[0].IsLibrary then
+    Result := CollectExports(Name, Work);
 end;
 
-function LoadModuleFromMemory(Name: PChar; Contents: PByte; Size: QWord): TModuleLoadStatus;
+{ An entry whose stage came (Io.DriverStartup): called, and what its
+  drivers registered checked against the module's manifest. }
+procedure RunDeferredEntry(Context: Pointer);
+var
+  Entry: PDeferredEntry;
+  FirstDriver: LongInt;
+begin
+  Entry := PDeferredEntry(Context);
+  FirstDriver := DeviceDriverCount;
+  TModuleRoutine(Pointer(Entry^.Routine))();
+  Inc(Modules[Entry^.Slot].Info.DriverCount, DeviceDriverCount - FirstDriver);
+  CheckRulesAgainstManifest(@Modules[Entry^.Slot].Info.Name[0], Modules[Entry^.Slot].List, FirstDriver);
+  FreeKernelMemory(Entry);
+end;
+
+function LoadModule(Name: PChar; Contents: PByte; Size: QWord; FromBootSet: Boolean): TModuleLoadStatus;
 var
   Work: TLoadWork;
   Header: PModuleInitHeader;
@@ -861,7 +1081,9 @@ var
   Index: LongInt;
   FirstDriver: LongInt;
   EntryCount: LongInt;
+  DeferredCount: LongInt;
   Slot: LongInt;
+  Deferred: PDeferredEntry;
 begin
   if not LoaderReady then
     Exit(ModuleNoLoader);
@@ -908,7 +1130,13 @@ begin
   Modules[Slot].Info.Base := Work.Block;
   Modules[Slot].Info.Size := Work.Layout.TotalSize;
   Modules[Slot].Info.Signed := Work.Signed;
+  Modules[Slot].Info.IsLibrary := Work.List.Modules[0].IsLibrary;
+  Modules[Slot].Info.FromBootSet := FromBootSet;
   Modules[Slot].PageCount := Work.PageCount;
+  Modules[Slot].LibraryExports := Work.LibraryExports;
+  Modules[Slot].LibraryExportCount := Work.LibraryExportCount;
+  Modules[Slot].Manifest := Work.Manifest;
+  Modules[Slot].List := Work.List;
   { Before its first routine runs, so a fault in it is named. }
   ReadModuleSymbols(Work, Modules[Slot]);
   FullMemoryBarrier;
@@ -923,31 +1151,74 @@ begin
   DebugWrite(', ');
   DebugWriteDecimal(Work.Layout.TotalSize div 1024);
   if Work.Signed then
-    DebugWriteLine(' KiB, signature verified')
+    DebugWrite(' KiB, signature verified')
   else
-    DebugWriteLine(' KiB, unsigned');
+    DebugWrite(' KiB, unsigned');
+  if Modules[Slot].Info.IsLibrary then
+  begin
+    DebugWrite(', a library of ');
+    DebugWriteDecimal(QWord(Work.LibraryExportCount));
+    DebugWrite(' symbols');
+  end;
+  if FromBootSet then
+    DebugWrite(', from the boot set');
+  DebugWriteLine('');
   DebugEndMessage;
 
-  { The units' initialization, then the entries (each registers its
-    drivers or runs its stage's start routine now: every stage ran at
-    boot already). }
+  { The units' initialization, then the entries: each registers its
+    drivers or runs its stage's start routine now if the stage has
+    passed (every stage ran at boot already for a module from the
+    system volume), else when its stage comes (the boot set's). }
   FirstDriver := DeviceDriverCount;
   EntryCount := 0;
+  DeferredCount := 0;
   for Index := 0 to LongInt(Header^.Count) - 1 do
     if Records[Index].Kind = InitKindUnitInitialization then
       TModuleRoutine(Pointer(Records[Index].Routine))();
   for Index := 0 to LongInt(Header^.Count) - 1 do
     if Records[Index].Kind = InitKindEntry then
     begin
-      TModuleRoutine(Pointer(Records[Index].Routine))();
       Inc(EntryCount);
+      Deferred := PDeferredEntry(AllocateKernelMemory(SizeOf(TDeferredEntry)));
+      if Deferred <> nil then
+      begin
+        Deferred^.Slot := Slot;
+        Deferred^.Routine := Records[Index].Routine;
+        if DeferDriverStartup(TDriverStartupStage(Records[Index].Stage), @RunDeferredEntry, Deferred) then
+        begin
+          Inc(DeferredCount);
+          Continue;
+        end;
+        FreeKernelMemory(Deferred);
+      end;
+      TModuleRoutine(Pointer(Records[Index].Routine))();
     end;
   Modules[Slot].Info.EntryCount := EntryCount;
-  Modules[Slot].Info.DriverCount := DeviceDriverCount - FirstDriver;
-  CheckRulesAgainstManifest(Name, Work, FirstDriver);
+  Inc(Modules[Slot].Info.DriverCount, DeviceDriverCount - FirstDriver);
+  CheckRulesAgainstManifest(Name, Modules[Slot].List, FirstDriver);
+  if DeferredCount > 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('modules');
+    DebugWrite(Name);
+    DebugWrite(': ');
+    DebugWriteDecimal(QWord(DeferredCount));
+    DebugWriteLine(' entries wait for their start stages');
+    DebugEndMessage;
+  end;
   FreeWork(Work, True);
   ReleaseMutex(LoaderLock);
   Result := ModuleLoaded;
+end;
+
+function LoadModuleFromMemory(Name: PChar; Contents: PByte; Size: QWord): TModuleLoadStatus;
+begin
+  Result := LoadModule(Name, Contents, Size, False);
+end;
+
+function LoadBootSetModule(Name: PChar; Contents: PByte; Size: QWord): TModuleLoadStatus;
+begin
+  Result := LoadModule(Name, Contents, Size, True);
 end;
 
 end.
