@@ -266,6 +266,9 @@ begin
   Check(FindAccelerometer(Table^, List.Items[1].Collection, Gravity), 'the gravity vector, driven alike');
   CheckNumber(Gravity.Usage, SensorTypeGravityVector, 'its usage');
   Check(StrComp(SensorIioName(Gravity.Usage), 'gravity') = 0, 'IIO''s name: gravity');
+  Check((StrComp(SensorAxisName(Gravity.Usage, 0), 'gravity_x') = 0) and
+    (StrComp(SensorAxisName(Gravity.Usage, 2), 'gravity_z') = 0), 'its axes IIO_GRAVITY''s: gravity_x to gravity_z');
+  Check(StrComp(SensorAxisName(Sensor.Usage, 1), 'accel_y') = 0, 'an accelerometer''s IIO_ACCEL''s: accel_y');
   CheckNumber(Gravity.Common.ReportId, 6, 'report 6');
   { adjust_exponent_nano's own examples. }
   HidSensorScale(SensorTypeAccelerometer3D, SensorUnitsG, 2, Sensor.ScaleWhole, Sensor.ScaleNano);

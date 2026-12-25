@@ -24,7 +24,8 @@
   class (an IIO device "accel_3d" or "gravity" whose label is not
   "accel-base": Linux's readers take an unlabelled one for the
   display's): its raw axes times in_accel_scale, turned by its
-  in_accel_mount_matrix, then iio-sensor-proxy's thresholds and
+  in_accel_mount_matrix (a gravity vector's in_gravity_*, as Linux
+  names IIO_GRAVITY's), then iio-sensor-proxy's thresholds and
   hysteresis (shared/SensorOrientation). It is read every
   PollMilliseconds, only while the device is a tablet (the tablet-mode
   switch, Linux's SW_TABLET_MODE: intel-vbtn's VGBS) and the rotation
@@ -83,6 +84,9 @@ type
   TAccelerometer = record
     Found: Boolean;
     Device: TClassDeviceInfo;
+    { Its axes' attributes: "in_accel_" (accel_3d) or "in_gravity_"
+      (gravity, IIO_GRAVITY's in_gravity_x_raw). }
+    Prefix: string;
     Scale: Double;
     Matrix: TMountMatrix;
   end;
@@ -112,19 +116,28 @@ begin
     Result := 1;
 end;
 
+function AxesPrefix(constref Device: TClassDeviceInfo): string;
+begin
+  if ClassAttributeText(Device, 'name') = 'gravity' then
+    Result := 'in_gravity_'
+  else
+    Result := 'in_accel_';
+end;
+
 procedure TakeSensor(var Sensor: TAccelerometer; constref Device: TClassDeviceInfo);
 begin
   Sensor.Found := True;
   Sensor.Device := Device;
-  Sensor.Scale := ParseScale(ClassAttributeText(Device, 'in_accel_scale'));
-  if not ParseMountMatrix(ClassAttributeText(Device, 'in_accel_mount_matrix'), Sensor.Matrix) then
+  Sensor.Prefix := AxesPrefix(Device);
+  Sensor.Scale := ParseScale(ClassAttributeText(Device, Sensor.Prefix + 'scale'));
+  if not ParseMountMatrix(ClassAttributeText(Device, Sensor.Prefix + 'mount_matrix'), Sensor.Matrix) then
     Sensor.Matrix := IdentityMountMatrix;
 end;
 
 function SensorText(constref Sensor: TAccelerometer): string;
 begin
   Result := Format('%s (%s, scale %s, mount matrix %s from %s)', [Sensor.Device.Name,
-    ClassAttributeText(Sensor.Device, 'name'), ClassAttributeText(Sensor.Device, 'in_accel_scale'),
+    ClassAttributeText(Sensor.Device, 'name'), ClassAttributeText(Sensor.Device, Sensor.Prefix + 'scale'),
     FormatMountMatrix(Sensor.Matrix), ClassAttributeText(Sensor.Device, 'mount_matrix_source')]);
 end;
 
@@ -143,7 +156,7 @@ begin
     Name := ClassAttributeText(Devices[Index], 'name');
     if (Name <> 'accel_3d') and (Name <> 'gravity') then
       Continue;
-    if not HasClassAttribute(Devices[Index], 'in_accel_x_raw') then
+    if not HasClassAttribute(Devices[Index], AxesPrefix(Devices[Index]) + 'x_raw') then
       Continue;
     Place := ClassAttributeText(Devices[Index], 'label');
     if Place = 'accel-base' then
@@ -174,9 +187,9 @@ begin
     Sensor.Found := False;
     Exit;
   end;
-  Reading := AccelerationOf(ClassAttributeInteger(Sensor.Device, 'in_accel_x_raw', 0),
-    ClassAttributeInteger(Sensor.Device, 'in_accel_y_raw', 0),
-    ClassAttributeInteger(Sensor.Device, 'in_accel_z_raw', 0),
+  Reading := AccelerationOf(ClassAttributeInteger(Sensor.Device, Sensor.Prefix + 'x_raw', 0),
+    ClassAttributeInteger(Sensor.Device, Sensor.Prefix + 'y_raw', 0),
+    ClassAttributeInteger(Sensor.Device, Sensor.Prefix + 'z_raw', 0),
     Sensor.Scale, Sensor.Matrix);
 end;
 

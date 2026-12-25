@@ -21,7 +21,8 @@
   kernel build of hid-sensor-hub's (Linux's hid-sensor-accel-3d): its
   fields found in the report descriptor (Drivers.HidSensors), an IIO
   device in the sensors class ("accel_3d" or "gravity", channels
-  accel_x, accel_y, accel_z, in_accel_scale from the axes' unit and
+  accel_x, accel_y, accel_z, or gravity_x to gravity_z as Linux names
+  them, in_accel_scale or in_gravity_scale from the axes' unit and
   exponent, the mount matrix and place of Io.SensorPlacement), and
   each input's axes as a reading.
 
@@ -82,7 +83,6 @@ uses
 const
   FeatureCapacity = 64;
   LoggedFirstReadings = 3;
-  AxisNames: array[0..AccelerometerAxes - 1] of PChar = ('accel_x', 'accel_y', 'accel_z');
 
 function CreateHidAccelerometer(constref Table: THidFieldTable; Collection: Integer; Fn: PHidFunction;
   Node: Pointer): PHidAccelerometer;
@@ -107,7 +107,7 @@ begin
   end;
   FormatScaleNano(Sensor.ScaleWhole, Sensor.ScaleNano, @Scale[0], SizeOf(Scale));
   for Axis := 0 to AccelerometerAxes - 1 do
-    AddSensorChannel(Result^.Iio, AxisNames[Axis], @Scale[0]);
+    AddSensorChannel(Result^.Iio, SensorAxisName(Sensor.Usage, Axis), @Scale[0]);
   PlaceHidAccelerometer(Result^.Iio, Fn, Sensor.Usage);
 end;
 

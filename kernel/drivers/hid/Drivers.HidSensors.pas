@@ -227,6 +227,11 @@ function HasDrivenHidSensor(constref Table: THidFieldTable): Boolean;
 { Linux's names: the IIO device's ("als", "accel_3d", "gravity"), and
   for others the hub's cell name's type ("custom" for E1h); '' if none. }
 function SensorIioName(Usage: Word): PChar;
+{ An accelerometer's channel for Axis (0 x, 1 y, 2 z) as Linux's IIO
+  names it: "accel_x" (IIO_ACCEL) for a 3D accelerometer, "gravity_x"
+  (IIO_GRAVITY) for a gravity vector (hid-sensor-accel-3d's
+  gravity_channels), so sysfs has in_gravity_x_raw and in_gravity_scale. }
+function SensorAxisName(Usage: Word; Axis: Integer): PChar;
 
 { The accelerometer of collection Collection (one ListHidSensorCollections
   gave); False if it has no axis. }
@@ -648,6 +653,19 @@ begin
   else
     Result := '';
   end;
+end;
+
+function SensorAxisName(Usage: Word; Axis: Integer): PChar;
+const
+  AccelerationNames: array[0..AccelerometerAxes - 1] of PChar = ('accel_x', 'accel_y', 'accel_z');
+  GravityNames: array[0..AccelerometerAxes - 1] of PChar = ('gravity_x', 'gravity_y', 'gravity_z');
+begin
+  if (Axis < 0) or (Axis >= AccelerometerAxes) then
+    Exit('');
+  if Usage = SensorTypeGravityVector then
+    Result := GravityNames[Axis]
+  else
+    Result := AccelerationNames[Axis];
 end;
 
 { Whether field Index is in the sensor collection Collection. }

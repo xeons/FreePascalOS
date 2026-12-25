@@ -113,9 +113,6 @@ type
 
 implementation
 
-const
-  AxisNames: array[0..AccelerometerAxes - 1] of string = ('accel_x', 'accel_y', 'accel_z');
-
 procedure SetText(var Destination: array of Char; const Text: string);
 var
   Index: LongInt;
@@ -299,7 +296,7 @@ begin
     Event.ChannelCount := AccelerometerAxes;
     for Axis := 0 to AccelerometerAxes - 1 do
     begin
-      SetText(Event.Channels[Axis].Name, AxisNames[Axis]);
+      SetText(Event.Channels[Axis].Name, StrPas(SensorAxisName(FSensors[Index].Accelerometer.Usage, Axis)));
       SetText(Event.Channels[Axis].Scale, StrPas(@Scale[0]));
     end;
     if Common.ReportInterval.Present and (Length(Feature) > 0) then

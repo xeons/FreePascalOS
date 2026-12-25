@@ -28,8 +28,9 @@
 
   Channels of one type with an axis each ("accel_x", "accel_y",
   "accel_z") share their scale, as IIO's info_mask_shared_by_type has
-  it: one in_accel_scale. An accelerometer has its mount matrix
-  (in_accel_mount_matrix, IIO's "1, 0, 0; 0, 1, 0; 0, 0, 1"), this
+  it: one in_accel_scale (in_gravity_scale for a gravity vector's
+  gravity_x to gravity_z). An accelerometer has its mount matrix
+  (in_accel_mount_matrix or in_gravity_mount_matrix, IIO's "1, 0, 0; 0, 1, 0; 0, 0, 1"), this
   kernel's mount_matrix_source (where it came from:
   Io.SensorMountMatrix), and when its place is known a label
   ("accel-base", "accel-display": IIO's label, which iio-sensor-proxy
@@ -184,7 +185,16 @@ begin
   end;
   if Copy.MountMatrix[0] <> #0 then
   begin
-    AddTextAttribute(List, 'in_accel_mount_matrix', @Copy.MountMatrix[0]);
+    { Named for the axes' type, as IIO's IIO_SHARED_BY_TYPE mount
+      matrix: in_accel_mount_matrix, in_gravity_mount_matrix. }
+    Name[0] := #0;
+    AppendText(@Name[0], SizeOf(Name), 'in_');
+    if Previous[0] <> #0 then
+      AppendText(@Name[0], SizeOf(Name), @Previous[0])
+    else
+      AppendText(@Name[0], SizeOf(Name), 'accel');
+    AppendText(@Name[0], SizeOf(Name), '_mount_matrix');
+    AddTextAttribute(List, @Name[0], @Copy.MountMatrix[0]);
     AddTextAttribute(List, 'mount_matrix_source', @Copy.MountMatrixSource[0]);
   end;
   if Copy.SamplingMilliHertz <> 0 then
