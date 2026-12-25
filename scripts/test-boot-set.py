@@ -33,6 +33,9 @@ any disk is there.
 - A boot module missing that the system disk does not need (usb-hid):
   named, then loaded from /lib/modules by the boot pass for the USB
   keyboard (the fallback).
+- The library module missing (usb-core): its dependents (usb-storage,
+  usb-hid) are refused for it, and the boot pass loads it from
+  /lib/modules, then them, for the keyboard and a USB stick.
 - A bad signature on a boot module (usb-storage): the kernel refuses it
   naming the signature, the boot pass loads the system volume's copy
   for a USB stick.
@@ -274,6 +277,33 @@ check('missing usb-hid: named', has(log, r'\[bootset\] usb-hid: not on the boot 
 check('missing usb-hid: the boot pass loads it from /lib/modules for the keyboard',
       has(log, r'\[modules\] usb-hid for \S+') and has(log, r'\[modules\] linked usb-hid at (?!.*from the boot set)'))
 check('missing usb-hid: the shell started', shell)
+
+# --- the library module missing: its dependents refused, all from /lib/modules -----
+
+machine = Machine('missing-usb-core', '', system_disk_arguments('ahci', system_disk),
+                  ['-drive', 'if=none,id=stick,format=raw,snapshot=on,file=' + blank_stick,
+                   '-device', 'usb-storage,bus=xhci.0,drive=stick'],
+                  change_esp=remove('usb-core'))
+shell = machine.wait_for(SHELL, 180)
+log = machine.log()
+machine.stop()
+check('missing usb-core: named, and its dependents refused for it',
+      has(log, r'\[bootset\] usb-core: not on the boot volume') and
+      all(has(log, r'\[modules\] %s refused: a library module it depends on is not loaded \(usb-core' % name) and
+          has(log, r'\[bootset\] %s: refused: a library module it depends on is not loaded' % name)
+          for name in ('usb-storage', 'usb-hid')))
+
+
+def linked_from_volume(log, name):
+    """Where the log says name was linked from /lib/modules, or -1."""
+    found = re.search(r'\[modules\] linked %s at (?!.*from the boot set)' % re.escape(name), log)
+    return found.start() if found else -1
+
+
+core_at = linked_from_volume(log, 'usb-core')
+check('missing usb-core: the boot pass loads it from /lib/modules, then the keyboard\'s and the stick\'s drivers',
+      core_at >= 0 and all(linked_from_volume(log, name) > core_at for name in ('usb-hid', 'usb-storage')))
+check('missing usb-core: the shell started', shell)
 
 # --- a bad signature ---------------------------------------------------------------
 
