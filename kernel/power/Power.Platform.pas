@@ -138,6 +138,11 @@ var
   LidChanged: Boolean;
   AdapterChanged: Boolean;
   WorkArrived: TEvent;
+  { A provider registered after the thread's start (a module's), and
+    whether each kind was started. }
+  ProvidersAdded: Boolean;
+  ControllerWasStarted: Boolean;
+  IdleDeviceWasStarted: Boolean;
   InputSource: Word;
   { The ac or button driver's list changed (noted by their hook). }
   BoundDevicesChanged: Boolean;
@@ -716,6 +721,32 @@ begin
   SetAcpiCoreDriverHooks(AcpiDriverChromeEcLpc, Hooks);
 end;
 
+{ The controller and the idle device not started yet, if registered
+  now; True if one was. }
+function StartNewProviders: Boolean;
+begin
+  Result := False;
+  if not ControllerWasStarted and Assigned(PlatformController.Start) then
+  begin
+    ControllerWasStarted := True;
+    PlatformController.Start(Devices.HasChromeEc);
+    TakeControllerLid;
+    Result := True;
+  end;
+  if not IdleDeviceWasStarted and Assigned(LowPowerIdleDevice.Start) then
+  begin
+    IdleDeviceWasStarted := True;
+    LowPowerIdleDevice.Start();
+    Result := True;
+  end;
+end;
+
+procedure NoteProviderAdded;
+begin
+  ProvidersAdded := True;
+  SignalEvent(WorkArrived);
+end;
+
 procedure RunPlatform(Context: Pointer);
 const
   AmbientMilliseconds = 1000;
@@ -729,11 +760,7 @@ begin
   RegisterNotifyHandler(@NoteNotify);
   ReadLid;
   ReadAdapters;
-  if Assigned(PlatformController.Start) then
-    PlatformController.Start(Devices.HasChromeEc);
-  if Assigned(LowPowerIdleDevice.Start) then
-    LowPowerIdleDevice.Start();
-  TakeControllerLid;
+  StartNewProviders;
   WriteSummary;
   ResetAmbientBrightness(Ambient);
   NextSlowPoll := UptimeMilliseconds + PollMilliseconds;
@@ -748,6 +775,12 @@ begin
     LidChanged := False;
     CheckAdapters := AdapterChanged;
     AdapterChanged := False;
+    if ProvidersAdded then
+    begin
+      ProvidersAdded := False;
+      if StartNewProviders then
+        WriteSummary;
+    end;
     if BoundDevicesChanged then
       FollowBoundDevices;
     if CheckLid then
@@ -773,6 +806,7 @@ begin
   InitializeEvent(WorkArrived, EventKindSynchronization, False);
   InputSource := NewInputSource;
   SetDriverHooks;
+  SetProviderAddedHook(@NoteProviderAdded);
   ThreadStarted := CreateSystemThread(@RunPlatform, nil, PlatformPriority, 'Platform', False,
     PlatformStackSize) <> nil;
 end;

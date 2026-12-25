@@ -25,7 +25,8 @@ SMBus:
 
 - the loader is up (the export table and its interface version), the
   index is read and the boot pass loads bochs, e1000 and i801 for the
-  devices there (coldplug), the network card configured, nothing else;
+  devices there (coldplug) and the boot class modules (framework-platform,
+  amd-pmc), the network card configured, nothing else;
 - drivers modules lists the index's modules as available;
 - drivers load module-test: linked in the module area, its signature
   verified, its entry ran and read its relocated data (42), its back
@@ -212,11 +213,13 @@ def collect(module_list):
         text, ok = machine.run('drivers load ' + name, 60)
         if not ok:
             print('collect-rules: %s did not load' % name)
-        for found in re.finditer(r'\[modules\] (\S+): driver .+? has rule (\S+) (\S+)( device)?, which its '
-                                 r'index entry does not have', text):
-            line = 'rule %s %s%s' % (found.group(2), found.group(3), found.group(4) or '')
-            if line not in rules.setdefault(found.group(1), []):
-                rules[found.group(1)].append(line)
+    # The whole log: the modules the boot pass loaded (class boot, and
+    # those a device asked for) said theirs there.
+    for found in re.finditer(r'\[modules\] (\S+): driver .+? has rule (\S+) (\S+)( device)?, which its '
+                             r'index entry does not have', machine.log()):
+        line = 'rule %s %s%s' % (found.group(2), found.group(3), found.group(4) or '')
+        if line not in rules.setdefault(found.group(1), []):
+            rules[found.group(1)].append(line)
     machine.stop()
     with open(module_list) as stream:
         lines = stream.read().split('\n')
@@ -258,7 +261,10 @@ check('and loaded the modules of the machine\'s display, network card and SMBus 
       has(log, r'\[modules\] linked bochs at ') and has(log, r'\[modules\] e1000 for 0000:\S+, Ethernet controller') and
       has(log, r'\[modules\] linked e1000 at ') and has(log, r'\[modules\] linked i801 at '))
 check('and the network card works (its address configured)', machine.wait_for('eth0: configured', 60))
-check('but no module that no device needs', not has(log, r'\[modules\] linked (?!bochs|e1000|i801)'))
+check('and the boot class modules (the platform thread\'s providers, which no node names)',
+      has(log, r'\[modules\] linked framework-platform at ') and has(log, r'\[modules\] linked amd-pmc at '))
+check('but no module that no device needs',
+      not has(log, r'\[modules\] linked (?!bochs|e1000|i801|framework-platform|amd-pmc)'))
 if shell:
     text, ok = machine.run('drivers modules')
     check('drivers modules lists the index', ok and has(text, r'^available module-test disabled 0 rules') and

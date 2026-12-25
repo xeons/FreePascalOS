@@ -959,6 +959,63 @@ roots Drivers.HidSensorHub
 entry register Drivers.HidSensorHub RegisterHidSensorHubDriver
 rule sub sub:hid.sensor-hub
 
+module virtio-rng
+description Virtio entropy sources (virtio-rng)
+roots Drivers.VirtioRng
+entry register Drivers.VirtioRng RegisterVirtioRngDriver
+rule pci pci:v1AF4d1044
+rule pci pci:v1AF4d1005
+
+module iproc-rng200
+description Broadcom iProc RNG200 (the Raspberry Pi 4's and 5's random number generator)
+arch arm64
+roots Drivers.IprocRng200
+entry register Drivers.IprocRng200 RegisterIprocRng200Driver
+
+module usb4
+description USB4 and Thunderbolt host interfaces and the connection manager (thunderbolt)
+roots Drivers.Usb4HostInterface Usb4.ConnectionManager Usb4.Domains Usb4.Report
+entry register Drivers.Usb4HostInterface RegisterUsb4HostInterfaceDriver
+entry register Usb4.Domains RegisterUsb4PlatformControls
+entry register Usb4.Report RegisterUsb4Reports
+entry io-system-started Usb4.ConnectionManager StartUsb4
+rule pci pci:c0C0340
+
+# The platform thread's providers have no node of their own to match
+# (Linux loads them by DMI and ACPI aliases): loaded in every boot pass,
+# each finds out whether its machine is there.
+module framework-platform
+description Framework laptops' embedded controller and its functions (cros_ec_lpcs, its cells, framework_laptop)
+arch amd64
+class boot
+roots Drivers.FrameworkPlatform Drivers.ChromeEcCellDrivers
+entry register Drivers.FrameworkPlatform RegisterFrameworkPlatform
+entry register Drivers.ChromeEcCellDrivers RegisterChromeEcCellDrivers
+rule sub sub:cros-ec.hwmon
+rule sub sub:cros-ec.charge-control
+rule sub sub:cros-ec.keyboard-leds
+rule sub sub:cros-ec.led
+rule sub sub:cros-ec.usbpd-charger
+
+module amd-pmc
+description AMD's power management controller as the low-power idle device (amd-pmc)
+arch amd64
+class boot
+roots Drivers.AmdPmc
+entry register Drivers.AmdPmc RegisterAmdPmcIdle
+
+module hdmi-audio
+description The Raspberry Pi's HDMI audio (vc4-hdmi audio)
+arch arm64
+roots Drivers.HdmiAudio
+entry register Drivers.HdmiAudio RegisterHdmiAudioDriver
+
+module cadence-gem
+description Cadence GEM Ethernet, RP1's (macb)
+arch arm64
+roots Drivers.CadenceGem
+entry register Drivers.CadenceGem RegisterCadenceGemDriver
+
 # The module loader's own test modules (make module-loader-qemu-test):
 # loaded by name only, each broken in the way its test line says.
 module module-test

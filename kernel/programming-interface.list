@@ -375,6 +375,11 @@ Drivers.DesignWareI2cWaiting
 Drivers.HidFieldTable
 Drivers.HidSensors
 
+[library ethernet-phy]
+# The Ethernet PHY's management (Linux's phylib), which the GENET and
+# Cadence GEM drivers share.
+Drivers.EthernetPhy
+
 [library qmk-via]
 # QMK's VIA protocol (the raw HID commands a Framework keyboard module's
 # backlight takes), which the backlight driver and the tests' virtual

@@ -76,8 +76,12 @@ uses
 {$ifdef BUILTIN_K10TEMP}
   Drivers.K10Temp,
 {$endif}
+{$ifdef BUILTIN_VIRTIO_RNG}
   Drivers.VirtioRng,
+{$endif}
+{$ifdef BUILTIN_IPROC_RNG200}
   Drivers.IprocRng200,
+{$endif}
   Io.AcpiCoreDrivers,
   Drivers.Ps2Nodes,
   Drivers.Bcm2835Watchdog,
@@ -88,8 +92,12 @@ uses
   Drivers.Bcm2712Dma,
   Drivers.Rp1Fan,
   Drivers.Rp1Pwm,
+{$ifdef BUILTIN_HDMI_AUDIO}
   Drivers.HdmiAudio,
+{$endif}
+{$ifdef BUILTIN_CADENCE_GEM}
   Drivers.CadenceGem,
+{$endif}
 {$ifdef BUILTIN_AMD_GPIO}
   Drivers.AmdGpio,
 {$endif}
@@ -171,7 +179,9 @@ uses
 {$ifdef BUILTIN_HD_AUDIO}
   Drivers.HdAudio,
 {$endif}
+{$ifdef BUILTIN_FRAMEWORK_PLATFORM}
   Drivers.ChromeEcCellDrivers,
+{$endif}
 {$ifdef BUILTIN_AC97}
   Drivers.Ac97,
 {$endif}
@@ -213,7 +223,9 @@ uses
   Drivers.I801Smbus,
 {$endif}
   Drivers.Xhci,
+{$ifdef BUILTIN_USB4}
   Drivers.Usb4HostInterface,
+{$endif}
   Drivers.Sdhci,
 {$ifdef BUILTIN_BOCHS}
   Drivers.BochsDisplay,
@@ -254,13 +266,23 @@ uses
 {$endif}
   Drivers.UsbIsoTestBinding,
   Drivers.SimulatedRadio,
+{$ifdef BUILTIN_USB4}
   Usb4.ConnectionManager,
+{$endif}
   Drivers.NetworkCards,
+{$ifdef BUILTIN_FRAMEWORK_PLATFORM}
   Drivers.FrameworkPlatform,
+{$endif}
+{$ifdef BUILTIN_AMD_PMC}
   Drivers.AmdPmc,
+{$endif}
+{$ifdef BUILTIN_USB4}
   Usb4.Domains,
+{$endif}
   Drivers.UsbReport,
+{$ifdef BUILTIN_USB4}
   Usb4.Report,
+{$endif}
 {$ifdef BUILTIN_HD_AUDIO}
   Drivers.HdAudio.CodecReport,
 {$endif}
@@ -370,7 +392,9 @@ begin
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartGenetAdapters);
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartSimulatedRadio);
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartXhciPlatformControllers);
+{$ifdef BUILTIN_USB4}
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartUsb4);
+{$endif}
   RegisterDriverStartup(DriverStageIoSystemStarted, @StartSdhciPlatformControllers);
   { A thread per xHCI controller (each ends with its driver's stop). }
   RegisterDriverStartup(DriverStageThreads, @StartUsbPortWatchers);
@@ -389,12 +413,20 @@ begin
   { The platform thread's providers (Power.PlatformProviders): the
     Framework laptops' embedded controller, AMD's PMC as the low-power
     idle device, the USB4 controls. }
+{$ifdef BUILTIN_FRAMEWORK_PLATFORM}
   RegisterFrameworkPlatform;
+{$endif}
+{$ifdef BUILTIN_AMD_PMC}
   RegisterAmdPmcIdle;
+{$endif}
+{$ifdef BUILTIN_USB4}
   RegisterUsb4PlatformControls;
+{$endif}
   { The drivers' readers for the hardware report (Io.HardwareReports). }
   RegisterUsbReports;
+{$ifdef BUILTIN_USB4}
   RegisterUsb4Reports;
+{$endif}
 {$ifdef BUILTIN_HD_AUDIO}
   RegisterCodecReports;
 {$endif}
@@ -499,12 +531,18 @@ begin
 {$ifdef BUILTIN_VIRTIO_NET}
   RegisterVirtioNetDriver;
 {$endif}
+{$ifdef BUILTIN_VIRTIO_RNG}
   RegisterVirtioRngDriver;
+{$endif}
+{$ifdef BUILTIN_IPROC_RNG200}
   RegisterIprocRng200Driver;
+{$endif}
 {$ifdef BUILTIN_HD_AUDIO}
   RegisterHdAudioDriver;
 {$endif}
+{$ifdef BUILTIN_FRAMEWORK_PLATFORM}
   RegisterChromeEcCellDrivers;
+{$endif}
 {$ifdef BUILTIN_AC97}
   RegisterAc97Driver;
 {$endif}
@@ -549,7 +587,9 @@ begin
   RegisterI801SmbusDriver;
 {$endif}
   RegisterXhciDriver;
+{$ifdef BUILTIN_USB4}
   RegisterUsb4HostInterfaceDriver;
+{$endif}
   { After the other disks, so their names stay as they were (the ACPI
     SD hosts' driver with the PCI one). }
   RegisterSdhciDriver;
@@ -563,8 +603,12 @@ begin
 {$endif}
   RegisterGenetDriver;
   { A device tree's, after the PCI ones of their kinds. }
+{$ifdef BUILTIN_HDMI_AUDIO}
   RegisterHdmiAudioDriver;
+{$endif}
+{$ifdef BUILTIN_CADENCE_GEM}
   RegisterCadenceGemDriver;
+{$endif}
   RegisterDwc3Driver;
   RegisterDeviceTreeSdhciDriver;
   { With the displays (Drivers.Displays). }
