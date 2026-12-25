@@ -335,6 +335,26 @@ begin
   FreePortMemory(Port);
 end;
 
+{ An ATAPI drive with no readable medium (an empty tray) stays a port
+  of the controller, as Linux keeps an empty drive as its sr device:
+  in the SCSI class (its INQUIRY, sense and counts), its engine running
+  for the class's commands, stopped and freed with the controller's
+  other ports. It has no disk: the block device and its device object
+  are let go (a parked one this start claimed back stays parked, for
+  the start's settling to fail it). }
+procedure KeepEmptyPacketPort(Port: PAhciPort; Disk: PBlockDevice);
+begin
+  Port^.IsPacketDevice := True;
+  Port^.QueueDepth := 0;
+  if Disk^.Parked then
+    Disk^.Claimed := False
+  else
+    DereferenceObject(Disk);
+  Port^.Device^.Extension := nil;
+  DereferenceObject(Port^.Device);
+  Port^.Device := nil;
+end;
+
 { Sets up the disk on port PortNumber of Node's controller (Dma: the
   controller's DMA attributes); returns its port, or nil. }
 function SetUpDisk(Node: PDeviceNode; Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
@@ -388,10 +408,10 @@ begin
       DebugWriteTag('ahci');
       DebugWrite('Port ');
       DebugWriteDecimal(PortNumber);
-      DebugWriteLine(': ATAPI device without a readable medium, left alone');
+      DebugWriteLine(': ATAPI device without a readable medium: in the SCSI class, no disk');
       DebugEndMessage;
-      AbandonPort(Port, Disk);
-      Exit;
+      KeepEmptyPacketPort(Port, Disk);
+      Exit(Port);
     end;
   end
   else if not IdentifyDisk(Port, Disk,

@@ -1105,7 +1105,11 @@ begin
   LedgerGive(DeviceLedgerAudio, PtrUInt(Output));
   if State^.Held then
   begin
-    { Its streams and /dev entry wait for its node's next driver. }
+    { Its streams and /dev entry wait for its node's next driver: the
+      entry is the kernel's meanwhile (the check after the removal
+      finds nothing of the node's left), the next driver's again. }
+    if Output^.Device <> nil then
+      LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Output^.Device), LedgerOwnerKernel);
     DebugBeginMessage;
     DebugWriteTag('audio');
     DebugWrite('audio');
@@ -1351,6 +1355,7 @@ begin
   if WasHeld and (Output^.Device <> nil) then
   begin
     { Its /dev entry stayed: the streams on it play on. }
+    LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Output^.Device), CurrentLedgerOwner);
     if Assigned(Routines.SetVolume) then
       Routines.SetVolume(Context, State^.MasterVolume);
     DebugBeginMessage;

@@ -90,10 +90,6 @@ var
   Matches: array[0..1] of TDeviceMatch;
   Description: TDriverDescription;
   Registers: PByte;
-  StaleRegisters: PByte;
-  FaultedOnce: Boolean;
-  { driver.test=recoverypks wrote into the kernel's data. }
-  ProbeWritten: Boolean;
   Deferred: TDeferredCall;
   DeferredRan: Boolean;
   ThreadDone: Boolean;
@@ -125,10 +121,19 @@ end;
   own code (the fault-in= rules fault before the driver's code runs):
   it writes past the end of its large heap block, into the guard page
   after it (its separated allocations). }
-function FaultWanted: Boolean;
+{ What one start leaves for the next is kept on the node: the ladder
+  starts the device on a fresh copy of this module, whose variables
+  start again from zero (as a Linux module's after modprobe). }
+function NodeValue(Node: PDeviceNode; Name: PChar): Int64;
 begin
-  Result := not FaultedOnce and DriverTestOptionHas('recoveryfault');
-  FaultedOnce := True;
+  if not ReadNodeIntegerProperty(Node, Name, Result) then
+    Result := 0;
+end;
+
+function FaultWanted(Node: PDeviceNode): Boolean;
+begin
+  Result := (NodeValue(Node, 'recovery-test.faulted') = 0) and DriverTestOptionHas('recoveryfault');
+  SetNodeIntegerProperty(Node, 'recovery-test.faulted', 1);
 end;
 
 { At dispatch level: no logging. }
@@ -179,6 +184,7 @@ var
   Identification: LongWord;
   Small, Large: PByte;
   Faulting: Boolean;
+  StaleRegisters: PByte;
 begin
   Result := DeviceStartFailed;
   Pci := PciOfNode(Node);
@@ -186,6 +192,7 @@ begin
     Exit;
   { The instance that faulted left its mapping: recovery switched it to
     the fence page, which reads all ones. }
+  StaleRegisters := PByte(PtrUInt(NodeValue(Node, 'recovery-test.stale-registers')));
   if StaleRegisters <> nil then
   begin
     DebugBeginMessage;
@@ -195,7 +202,7 @@ begin
     DebugWriteHex(PLongWord(StaleRegisters + EduIdentification)^, 8);
     DebugWriteLine('');
     DebugEndMessage;
-    StaleRegisters := nil;
+    SetNodeIntegerProperty(Node, 'recovery-test.stale-registers', 0);
   end;
   PciEnableDevice(Pci, False);
   Registers := MapDeviceMemory(Bar.PhysicalAddress, EduRegisterBytes);
@@ -221,9 +228,9 @@ begin
   { driver.test=recoverypks (with pks=on): the start that would write
     past its block writes into the kernel's data instead, which its
     protection key keeps it from; the next start sees the value kept. }
-  if ProbeWritten then
+  if NodeValue(Node, 'recovery-test.probe-written') <> 0 then
   begin
-    ProbeWritten := False;
+    SetNodeIntegerProperty(Node, 'recovery-test.probe-written', 0);
     if ProtectionKeyProbeAddress^ = 0 then
     begin
       Say(Node, 'the kernel''s data kept its value: the write faulted on its protection key');
@@ -238,12 +245,12 @@ begin
     else
       Say(Node, 'the kernel''s data was changed: its protection key did not hold');
   end;
-  Faulting := FaultWanted;
+  Faulting := FaultWanted(Node);
   if Faulting and DriverTestOptionHas('recoverypks') and ModuleProtectionKeysAreOn then
   begin
     Say(Node, 'driver.test=recoverypks: its start writes into the kernel''s data');
-    StaleRegisters := Registers;
-    ProbeWritten := True;
+    SetNodeIntegerProperty(Node, 'recovery-test.stale-registers', Int64(PtrUInt(Registers)));
+    SetNodeIntegerProperty(Node, 'recovery-test.probe-written', 1);
     ProtectionKeyProbeAddress^ := $DEAD;
   end
   else if Faulting then
@@ -252,7 +259,7 @@ begin
     { What the next start looks at; the mapping stays the faulted
       start's, left for recovery to fence (the blocks are lost to the
       fault, as a faulted driver's are until its module is unloaded). }
-    StaleRegisters := Registers;
+    SetNodeIntegerProperty(Node, 'recovery-test.stale-registers', Int64(PtrUInt(Registers)));
     { The block's pages end PageBytes - 16 bytes after the last whole
       page its data starts in; the next page is the guard. }
     PByte(Large)[((LargeProbeBytes + HeapBlockHeaderBytes + PageBytes - 1) div PageBytes) * PageBytes -
