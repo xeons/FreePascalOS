@@ -148,6 +148,7 @@ uses
   Kernel.Events,
   Kernel.Mutex,
   Kernel.LedgerOwners,
+  Runtime.Atomic,
   Io.AudioOutput,
   Debug.Output;
 
@@ -180,13 +181,29 @@ type
 var
   InputDriver: PDriverObject;
   Inputs: array[0..MaximumInputs - 1] of PAudioInput;
-  InputCount: Integer;
-  HardwareInputCount: Integer;
+  { How many of Inputs are there (InputCount) and how many are hardware
+    inputs (HardwareInputCount): the capture thread, suspend and resume
+    read them without the registration lock, so they
+    are stored with release once the entry and its records are written,
+    and read with acquire (Linux's smp_store_release /
+    smp_load_acquire). }
+  PublishedInputCount: PtrUInt;
+  PublishedHardwareInputCount: PtrUInt;
   { The hardware inputs in their files' order: HardwareInputs[N] is
     audioinN (audioin for 0). }
   HardwareInputs: array[0..MaximumInputs - 1] of PAudioInput;
   CaptureWake: TEvent;
   CaptureSuspended: Boolean;
+
+function InputCount: Integer;
+begin
+  Result := Integer(AtomicLoad(PublishedInputCount));
+end;
+
+function HardwareInputCount: Integer;
+begin
+  Result := Integer(AtomicLoad(PublishedHardwareInputCount));
+end;
 
 function StateOf(Input: PAudioInput): PInputState;
 begin
@@ -510,7 +527,8 @@ begin
   State^.Owner := CurrentLedgerOwner;
   Result^.Device^.Extension := Result;
   Inputs[InputCount] := Result;
-  Inc(InputCount);
+  { Last: whoever reads the count then sees the entry and its records. }
+  AtomicStore(PublishedInputCount, PtrUInt(InputCount + 1));
 end;
 
 procedure DoNothing(Context: Pointer);
@@ -733,7 +751,7 @@ begin
     RegisterPowerHandler('audio inputs', PowerStageServices, @SuspendInputs, @ResumeInputs, nil);
     LeaveLedgerOwner(PreviousOwner);
   end;
-  Inc(HardwareInputCount);
+  AtomicStore(PublishedHardwareInputCount, PtrUInt(HardwareInputCount + 1));
   AskForAudioThread(AudioThreadCapture);
 end;
 

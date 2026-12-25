@@ -298,7 +298,11 @@ type
 var
   AudioDriver: PDriverObject;
   Outputs: array[0..MaximumOutputs - 1] of PAudioOutput;
-  OutputCount: Integer;
+  { How many of Outputs are there (OutputCount): the mixer, suspend and
+    the controls read it without the registration lock, so it is stored
+    with release once the entry and its records are written, and read
+    with acquire (Linux's smp_store_release / smp_load_acquire). }
+  PublishedOutputCount: PtrUInt;
   MixerWake: TEvent;
   { Suspend to RAM: the mixer leaves the hardware alone meanwhile. }
   MixingSuspended: Boolean;
@@ -311,6 +315,11 @@ var
   { The monitor of what plays on /dev/audio (/dev/audiomonitor). }
   DefaultMonitor: PAudioInput;
   RegistrationLock: TMutex;
+
+function OutputCount: Integer;
+begin
+  Result := Integer(AtomicLoad(PublishedOutputCount));
+end;
 
 procedure InitializeAudioRegistration;
 begin
@@ -1300,7 +1309,9 @@ begin
     DefaultMonitor := RegisterDefaultAudioMonitor;
   end;
   LeaveLedgerOwner(PreviousOwner);
-  Inc(OutputCount);
+  { Last: whoever reads the count then sees the entry, its records,
+    the monitor and, for the first, /dev/audio's. }
+  AtomicStore(PublishedOutputCount, PtrUInt(OutputCount + 1));
   LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
   AskForAudioThread(AudioThreadMixer);
 end;
