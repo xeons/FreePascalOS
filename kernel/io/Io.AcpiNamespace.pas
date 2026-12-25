@@ -262,7 +262,14 @@ begin
   LockAmlInterpreter;
   for Index := 0 to MaximumPortWatches - 1 do
     if Assigned(PortWatches[Index].Watch) and (PortWatches[Index].Context = Context) then
+    begin
+      { All of it: no copy of the watcher's context stays (the reference
+        scan at its module's unload would take it for one in use). }
       PortWatches[Index].Watch := nil;
+      PortWatches[Index].Context := nil;
+      PortWatches[Index].First := 0;
+      PortWatches[Index].Last := 0;
+    end;
   UnlockAmlInterpreter;
 end;
 

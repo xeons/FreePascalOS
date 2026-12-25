@@ -113,7 +113,9 @@ const
 
 type
   PDeviceNode = ^TDeviceNode;
+  PPDeviceNode = ^PDeviceNode;
   PDriverDescription = ^TDriverDescription;
+  PPDriverDescription = ^PDriverDescription;
 
   { The part of the kernel a driver needs running before it may start a
     device; the device manager's nodes wait for it (Io.Startup says
@@ -260,6 +262,10 @@ type
     { The bus's own routine for the driver (USB: its TUsbClassProbe,
       which Drivers.UsbInterfaces's start routine calls). }
     BusRoutine: Pointer;
+    { A framework's description of a module's driver (in the framework's
+      table): an address in the module (Io.DeviceManager's
+      SetDriverOwnerAddress), so the description is the module's. }
+    OwnerAddress: Pointer;
     { PCI Express error recovery (Io.PciErrorRecovery), each optional:
       an error was detected (stop using the device, say what is next);
       register access works again (after a non-fatal error); the link
@@ -452,6 +458,7 @@ implementation
 
 uses
   Runtime.Memory,
+  PendingModulesAbi,
   Runtime.Text,
   Kernel.Mutex,
   Kernel.Clock,
@@ -810,6 +817,8 @@ begin
     DeviceStatusRecoveryLimit: Result := 'DEVICE-DISABLED/RECOVERY-LIMIT';
     DeviceStatusDriverHung: Result := 'DEVICE-DISABLED/DRIVER-HUNG';
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
+    DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
+    DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
   else
     Result := 'DEVICE-UNKNOWN';
   end;

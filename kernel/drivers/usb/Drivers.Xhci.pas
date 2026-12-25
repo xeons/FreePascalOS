@@ -2304,6 +2304,7 @@ begin
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
   Device^.IsochronousContexts[Stream] := 0;
   FinishStoppedIsochronousStream(Device^.Isochronous[Stream]);
+  ReleaseIsochronousStream(Device^.Isochronous[Stream]);
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   { A ring the controller may still hold is kept (the endpoint can then
     not be opened again: ConfigureEndpoint refuses one with a ring). }
@@ -2386,6 +2387,9 @@ begin
         Device^.InterruptPipes[Kept] := Device^.InterruptPipes[Index];
       Inc(Kept);
     end;
+  { The entries closed up over go: their handlers are a driver's. }
+  for Index := Kept to Device^.InterruptPipeCount - 1 do
+    ZeroMemory(@Device^.InterruptPipes[Index], SizeOf(Device^.InterruptPipes[Index]));
   Device^.InterruptPipeCount := Kept;
   for Stream := 0 to MaximumIsochronousStreams - 1 do
     if (Device^.IsochronousContexts[Stream] <> 0) and
@@ -2394,6 +2398,7 @@ begin
       Device^.Isochronous[Stream].Streaming := False;
       Device^.IsochronousContexts[Stream] := 0;
       FinishStoppedIsochronousStream(Device^.Isochronous[Stream]);
+      ReleaseIsochronousStream(Device^.Isochronous[Stream]);
     end;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
 end;
@@ -3595,6 +3600,10 @@ begin
       Device^.ResumeHandlers[Kept] := Device^.ResumeHandlers[Index];
       Inc(Kept);
     end;
+  { The entries closed up over go too: they name the driver's routines
+    (its module may be unloaded next). }
+  for Index := Kept to Device^.ResumeHandlerCount - 1 do
+    ZeroMemory(@Device^.ResumeHandlers[Index], SizeOf(Device^.ResumeHandlers[Index]));
   Device^.ResumeHandlerCount := Kept;
   Kept := 0;
   for Index := 0 to Device^.RemovalHandlerCount - 1 do
@@ -3603,6 +3612,8 @@ begin
       Device^.RemovalHandlers[Kept] := Device^.RemovalHandlers[Index];
       Inc(Kept);
     end;
+  for Index := Kept to Device^.RemovalHandlerCount - 1 do
+    ZeroMemory(@Device^.RemovalHandlers[Index], SizeOf(Device^.RemovalHandlers[Index]));
   Device^.RemovalHandlerCount := Kept;
 end;
 
@@ -3661,12 +3672,13 @@ begin
     begin
       Device^.IsochronousContexts[Stream] := 0;
       FinishStoppedIsochronousStream(Device^.Isochronous[Stream]);
+      ReleaseIsochronousStream(Device^.Isochronous[Stream]);
     end;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   for Index := 0 to PipeCount - 1 do
   begin
     FreeDmaBuffer(Device^.InterruptPipes[Index].BufferDma);
-    Device^.InterruptPipes[Index].Buffer := nil;
+    ZeroMemory(@Device^.InterruptPipes[Index], SizeOf(Device^.InterruptPipes[Index]));
   end;
   FreeHeldBuffers(Device);
   for ContextIndex := 1 to MaximumEndpointContexts - 1 do

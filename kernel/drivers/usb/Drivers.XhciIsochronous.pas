@@ -133,6 +133,10 @@ procedure FinishStoppedIsochronousStream(var Stream: TIsochronousStream);
 { The controller dropped what was queued (a reset, waking from suspend):
   forgotten, nobody told, and the stream stops. }
 procedure ForgetIsochronousStream(var Stream: TIsochronousStream);
+{ The stream is closed (after FinishStoppedIsochronousStream): its
+  owner's routines and context are forgotten, so that nothing names a
+  driver's module that may be unloaded. }
+procedure ReleaseIsochronousStream(var Stream: TIsochronousStream);
 
 implementation
 
@@ -252,6 +256,13 @@ procedure FinishStoppedIsochronousStream(var Stream: TIsochronousStream);
 begin
   Stream.Streaming := False;
   StopIsochronousPackets(Stream.Tracking, @PacketFinished, @Stream);
+end;
+
+procedure ReleaseIsochronousStream(var Stream: TIsochronousStream);
+begin
+  Stream.Streaming := False;
+  ZeroMemory(@Stream.Routines, SizeOf(Stream.Routines));
+  Stream.Context := nil;
 end;
 
 procedure ForgetIsochronousStream(var Stream: TIsochronousStream);

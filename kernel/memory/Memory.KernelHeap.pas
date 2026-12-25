@@ -119,6 +119,10 @@ procedure KernelHeapArenaUse(Arena: LongInt; out Blocks, Pages: QWord);
   elsewhere in the dynamic region, KernelHeapArenaLargeBlock lists them);
   False when arenas are off or Arena is not one. }
 function KernelHeapArenaWindow(Arena: LongInt; out First, Limit: QWord): Boolean;
+{ The part of Arena's window its slabs use now (from its start to the
+  next slab's place): what a pointer into its heap can point at (the
+  reference scan at unload, Modules.References). }
+function KernelHeapArenaSlabRange(Arena: LongInt; out First, Limit: QWord): Boolean;
 { Arena's Index'th large block (its data and the bytes its pages hold;
   Data nil for an entry no longer used), False past the last. The heap lock is not held: the caller knows the
   arena's module cannot free it meanwhile (it is being unloaded). }
@@ -162,6 +166,13 @@ type
   but for each module large block (it may be freed by its module
   meanwhile): blocks may change while the walk goes. Passive level. }
 procedure VisitKernelHeapBlocks(SkipArena: LongInt; Visit: TKernelHeapBlockVisitor; Context: Pointer);
+{ Where the heap's own tables of the module arenas are (their free lists
+  and large block lists point into the arenas): the reference scan skips
+  them. }
+procedure KernelHeapTablesBounds(out First, Limit: QWord);
+{ Where the variable holding the arenas' windows' start is (it names
+  the first arena's first slab: the reference scan skips it too). }
+procedure KernelHeapWindowsStartBounds(out First, Limit: QWord);
 
 type
   { The resource ledger's (Io.ResourceLedger) record of a block taken or
@@ -883,6 +894,18 @@ begin
 end;
 {$pop}
 
+procedure KernelHeapTablesBounds(out First, Limit: QWord);
+begin
+  First := QWord(@ModuleArenas);
+  Limit := First + SizeOf(ModuleArenas);
+end;
+
+procedure KernelHeapWindowsStartBounds(out First, Limit: QWord);
+begin
+  First := QWord(@ArenaWindowsStart);
+  Limit := First + SizeOf(ArenaWindowsStart);
+end;
+
 function KernelHeapArenaWindow(Arena: LongInt; out First, Limit: QWord): Boolean;
 begin
   First := 0;
@@ -892,6 +915,13 @@ begin
     Exit;
   First := ArenaWindowsStart + QWord(Arena - 1) * ArenaWindowBytes;
   Limit := First + ArenaWindowBytes;
+end;
+
+function KernelHeapArenaSlabRange(Arena: LongInt; out First, Limit: QWord): Boolean;
+begin
+  Result := KernelHeapArenaWindow(Arena, First, Limit);
+  if Result then
+    Limit := ModuleArenas[Arena].NextSlab;
 end;
 
 function KernelHeapArenaLargeBlock(Arena: LongInt; Index: LongInt; out Data: Pointer; out Bytes: QWord): Boolean;

@@ -118,6 +118,24 @@ procedure SetModuleDriversRetiring(Module: LongInt; Retiring: Boolean);
   is left (the count of those is returned; the caller stops its nodes
   first). }
 function UnregisterModuleDrivers(Module: LongInt): LongInt;
+type
+  { A framework's: Driver is unregistered (its module goes); what the
+    framework keeps for it (a stop routine registered with it, a slot of
+    its table) goes, as a driver's module_exit in Linux undoes its
+    usb_register. Called with no lock of the device manager's held. }
+  TDriverGoingRoutine = procedure(Driver: PDriverDescription);
+{ At most MaximumDriverGoingRoutines; a module's framework removes its
+  routine in its unit's finalization. }
+procedure AddDriverGoingRoutine(Routine: TDriverGoingRoutine);
+procedure RemoveDriverGoingRoutine(Routine: TDriverGoingRoutine);
+{ A framework registering a driver description of its own (in its table)
+  for a driver of a module: the description is that module's (Address is
+  in it), unregistered with it. After RegisterBusDriver. }
+procedure SetDriverOwnerAddress(var Driver: TDriverDescription; Address: Pointer);
+{ The nodes whose driver is one of Module's (started, stopped or failed
+  with it), at most Capacity of them; the count found (it may be more
+  than Capacity). }
+function FindModuleNodes(Module: LongInt; Nodes: PPDeviceNode; Capacity: LongInt): LongInt;
 
 { For buses: a published node is matched against the drivers. }
 procedure OfferDeviceNode(Node: PDeviceNode);
@@ -136,6 +154,11 @@ procedure RemoveDeviceNode(Node: PDeviceNode);
 { For drivers that finish starting later (in a thread of their own):
   the started Node could not be brought up after all. }
 procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);
+{ Node's stop failed or did not return (it stays failed with its
+  driver): the binding it counted is given back, as a stop that ended
+  gives it back with its driver (an unload or a swap waits for no
+  device). }
+procedure ReleaseFailedStopBinding(Node: PDeviceNode);
 { Supplier (nil: a firmware object that is no node, named by
   FirmwarePath) supplies Consumer. A link that would close a cycle is
   kept with DeviceLinkDroppedCycle and not waited on (logged once). }
@@ -287,6 +310,9 @@ var
   BeforeStartHook: TNodeRoutine;
   StartSequenceCounter: QWord;
   BindLock: TMutex;
+  { The frameworks' driver going routines (taken alone: a driver's
+    registration may add one under the bind lock). }
+  GoingLock: TMutex;
   Drivers: array[0..MaximumDeviceDrivers - 1] of PDriverDescription;
   DriverCount: LongInt;
   ServicesReady: set of TDeviceService;
@@ -359,6 +385,7 @@ begin
   InitializeDeviceEvents;
   InitializeDeviceNodes;
   InitializeMutex(BindLock);
+  InitializeMutex(GoingLock);
   DriverCount := 0;
   DriverOrderCounter := 0;
   ZeroMemory(@VacantDriver, SizeOf(VacantDriver));
@@ -400,7 +427,10 @@ begin
   Query := DriverModuleQuery;
   if not Assigned(Query) then
     Exit;
-  Result := Query(QWord(Driver));
+  if Driver^.OwnerAddress <> nil then
+    Result := Query(QWord(Driver^.OwnerAddress));
+  if Result = 0 then
+    Result := Query(QWord(Driver));
   if (Result = 0) and Assigned(Driver^.StartDevice) then
     Result := Query(QWord(Pointer(Driver^.StartDevice)));
 end;
@@ -526,7 +556,64 @@ begin
       end;
       Inc(Kept);
     end;
+  { The entries closed up over are cleared: their match pointed into the
+    module going (the reference scan reads the whole node). }
+  for Index := Kept to Node^.CandidateCount - 1 do
+  begin
+    ZeroMemory(@Node^.Candidates[Index], SizeOf(Node^.Candidates[Index]));
+    Node^.CandidateText[Index][0] := #0;
+  end;
   Node^.CandidateCount := Kept;
+end;
+
+const
+  MaximumDriverGoingRoutines = 8;
+  { A module's drivers (the largest registers a few dozen). }
+  MaximumGoneAtOnce = 128;
+
+var
+  DriverGoingRoutines: array[0..MaximumDriverGoingRoutines - 1] of TDriverGoingRoutine;
+
+procedure AddDriverGoingRoutine(Routine: TDriverGoingRoutine);
+var
+  Index: LongInt;
+begin
+  AcquireMutex(GoingLock);
+  for Index := 0 to MaximumDriverGoingRoutines - 1 do
+    if DriverGoingRoutines[Index] = nil then
+    begin
+      DriverGoingRoutines[Index] := Routine;
+      Break;
+    end;
+  ReleaseMutex(GoingLock);
+end;
+
+procedure RemoveDriverGoingRoutine(Routine: TDriverGoingRoutine);
+var
+  Index: LongInt;
+begin
+  AcquireMutex(GoingLock);
+  for Index := 0 to MaximumDriverGoingRoutines - 1 do
+    if DriverGoingRoutines[Index] = Routine then
+      DriverGoingRoutines[Index] := nil;
+  ReleaseMutex(GoingLock);
+end;
+
+{ The frameworks are told of each driver unregistered (the table no
+  longer names it). }
+procedure TellDriversGoing(Gone: PPDriverDescription; Count: LongInt);
+var
+  Index: LongInt;
+  Routine: LongInt;
+  Going: array[0..MaximumDriverGoingRoutines - 1] of TDriverGoingRoutine;
+begin
+  AcquireMutex(GoingLock);
+  Going := DriverGoingRoutines;
+  ReleaseMutex(GoingLock);
+  for Index := 0 to Count - 1 do
+    for Routine := 0 to MaximumDriverGoingRoutines - 1 do
+      if Assigned(Going[Routine]) then
+        Going[Routine](Gone[Index]);
 end;
 
 function UnregisterModuleDrivers(Module: LongInt): LongInt;
@@ -534,8 +621,11 @@ var
   Index: LongInt;
   NodeIndex: LongInt;
   Node: PDeviceNode;
+  Gone: array[0..MaximumGoneAtOnce - 1] of PDriverDescription;
+  GoneCount: LongInt;
 begin
   Result := 0;
+  GoneCount := 0;
   if Module = 0 then
     Exit;
   AcquireMutex(BindLock);
@@ -552,13 +642,50 @@ begin
     for NodeIndex := 0 to DeviceNodeCount - 1 do
     begin
       Node := DeviceNodeAt(NodeIndex);
-      if Node <> nil then
-        ForgetDriverSlotOfNode(Node, Index);
+      if Node = nil then
+        Continue;
+      ForgetDriverSlotOfNode(Node, Index);
+      { A node its driver failed on (not counted as bound) forgets it
+        too: nothing may point into the module's memory once it goes. }
+      if Node^.Driver = Drivers[Index] then
+      begin
+        Node^.Driver := nil;
+        Node^.Match := nil;
+        Node^.DriverContext := nil;
+      end;
     end;
     UnlockDeviceTree;
+    if GoneCount < MaximumGoneAtOnce then
+    begin
+      Gone[GoneCount] := Drivers[Index];
+      Inc(GoneCount);
+    end;
     Drivers[Index] := @VacantDriver;
   end;
   ReleaseMutex(BindLock);
+  TellDriversGoing(@Gone[0], GoneCount);
+end;
+
+function FindModuleNodes(Module: LongInt; Nodes: PPDeviceNode; Capacity: LongInt): LongInt;
+var
+  Index: LongInt;
+  Node: PDeviceNode;
+begin
+  Result := 0;
+  if Module = 0 then
+    Exit;
+  LockDeviceTree;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    if (Node = nil) or (Node^.Driver = nil) or (Node^.Driver^.Module <> Module) or
+       (Node^.State = DeviceStateRemoved) then
+      Continue;
+    if Result < Capacity then
+      Nodes[Result] := Node;
+    Inc(Result);
+  end;
+  UnlockDeviceTree;
 end;
 
 procedure SetDeviceOfferHook(Hook: TNodeRoutine);
@@ -584,6 +711,14 @@ begin
   Driver.Service := Service;
   Driver.StartDevice := Start;
   RegisterDeviceDriver(@Driver);
+end;
+
+procedure SetDriverOwnerAddress(var Driver: TDriverDescription; Address: Pointer);
+begin
+  AcquireMutex(BindLock);
+  Driver.OwnerAddress := Address;
+  Driver.Module := DriverModuleOf(@Driver);
+  ReleaseMutex(BindLock);
 end;
 
 procedure RegisterPciDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
@@ -692,6 +827,8 @@ var
   Candidate: TMatchCandidate;
 begin
   Node^.CandidateCount := 0;
+  { No match of an earlier list is left past the new one's end. }
+  ZeroMemory(@Node^.Candidates, SizeOf(Node^.Candidates));
   for Index := 0 to DriverCount - 1 do
   begin
     { A retiring driver (its module being swapped) takes only the nodes
@@ -801,6 +938,14 @@ begin
   RuntimePowerNodeRemoved(Node);
   { Its sub-nodes go with it; composites lose a part. }
   RunNodeHooks(Node, HookNodeRemoved);
+end;
+
+procedure ReleaseFailedStopBinding(Node: PDeviceNode);
+begin
+  AcquireMutex(BindLock);
+  if (Node^.Driver <> nil) and (Node^.Driver^.BoundCount > 0) then
+    Dec(Node^.Driver^.BoundCount);
+  ReleaseMutex(BindLock);
 end;
 
 procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);

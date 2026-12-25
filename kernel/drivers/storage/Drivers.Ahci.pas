@@ -311,6 +311,30 @@ begin
   FreeKernelMemory(Port);
 end;
 
+{ A port SetUpDisk gives up on after its device object: its engine
+  stopped (it points at the port's memory), the disk that was never
+  registered and the device object let go, its memory (and an ATAPI
+  device's SCSI registration) freed. Without this every start leaked
+  them (the ledger's check found them after each removal: an empty
+  ATAPI drive's port, the CD drive QEMU's q35 has). }
+procedure AbandonPort(Port: PAhciPort; Disk: PBlockDevice);
+begin
+  StopPort(Port);
+  { A parked disk this start claimed back stays parked: the start's
+    settling fails it. }
+  if (Disk <> nil) and Disk^.Parked then
+    Disk^.Claimed := False
+  else if Disk <> nil then
+    DereferenceObject(Disk);
+  if Port^.Device <> nil then
+  begin
+    Port^.Device^.Extension := nil;
+    DereferenceObject(Port^.Device);
+    Port^.Device := nil;
+  end;
+  FreePortMemory(Port);
+end;
+
 { Sets up the disk on port PortNumber of Node's controller (Dma: the
   controller's DMA attributes); returns its port, or nil. }
 function SetUpDisk(Node: PDeviceNode; Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
@@ -343,12 +367,18 @@ begin
     Exit;
   end;
   if not CreateAhciDevice(Port) then
+  begin
+    AbandonPort(Port, nil);
     Exit;
+  end;
 
   GenerateDiskName(@Name[0]);
   Disk := CreateBlockDevice(@Name[0]);
   if Disk = nil then
+  begin
+    AbandonPort(Port, nil);
     Exit;
+  end;
   { Nothing else uses the port yet, so no lock is needed. }
   if IsPacket then
   begin
@@ -360,12 +390,16 @@ begin
       DebugWriteDecimal(PortNumber);
       DebugWriteLine(': ATAPI device without a readable medium, left alone');
       DebugEndMessage;
+      AbandonPort(Port, Disk);
       Exit;
     end;
   end
   else if not IdentifyDisk(Port, Disk,
     (ReadRegister(Registers, RegisterCapabilities) and CapabilityNativeCommandQueuing) <> 0) then
+  begin
+    AbandonPort(Port, Disk);
     Exit;
+  end;
   Port^.BlockSize := Disk^.BlockSize;
   Port^.BlockCount := Disk^.BlockCount;
   Port^.Device^.SizeInBytes := BlockDeviceSizeInBytes(Disk);
