@@ -57,7 +57,11 @@
   mt7921_mcu_uni_rx_ba and _tx_ba over mt76_connac_mcu_sta_ba: first the
   WTBL's block-ack entry nested in STA_REC_WTBL, then STA_REC_BA, both
   as STA_REC_UPDATE), and the ADDBA/DELBA action frames the driver reads
-  and answers itself (mac80211 does that exchange for mt76).
+  and answers itself (mac80211 does that exchange for mt76); the
+  block-ack request's TID and starting sequence number
+  (mt76_rx_aggr_check_ctl, ieee80211_rx_h_ctrl) and the one DELBA
+  mac80211 sends for a TID that has no session (unexpected_agg). Shared
+  with rtw88 (RealtekWirelessAc.Aggregation).
 
   Pure: the host test checks the commands against mt76's layouts.
 }
@@ -86,6 +90,14 @@ const
   WtblBlockAckCommandBytes = 8 + 4 + 8 + WtblBlockAckBytes;
   StationBlockAckCommandBytes = 8 + StationBlockAckBytes;
   AddBlockAckResponseBytes = 24 + 9;
+  { WLAN_REASON_QSTA_REQUIRE_SETUP: the DELBA for a TID without a
+    session. }
+  ReasonRequireSetup = 38;
+  { struct ieee80211_bar without its FCS: frame control, duration, RA,
+    TA, BAR control, starting sequence number. }
+  BlockAckRequestBytes = 20;
+  { The TIDs a session can have (0-7). }
+  BlockAckTids = 8;
 
 type
   TAddBlockAckRequest = record
@@ -97,6 +109,14 @@ type
     BufferSize: Word;
     Timeout: Word;
     Ssn: Word;
+  end;
+
+  { sta->ampdu_mlme.unexpected_agg for TIDs 0-7: the TIDs a DELBA was
+    asked for (until a session starts), and those whose DELBA has yet
+    to go out. }
+  TUnexpectedBlockAck = record
+    Sent: Byte;
+    Pending: Byte;
   end;
 
 { mt76_connac_mcu_wtbl_ba_tlv in its STA_REC_WTBL (WTBL_SET). }
@@ -116,6 +136,21 @@ function BuildAddBlockAckResponse(Frame: PByte; const Destination, Source, Bssid
 { A DELBA (we as recipient end the session): 24 + 6 bytes. }
 function BuildDeleteBlockAck(Frame: PByte; const Destination, Source, Bssid: array of Byte; Tid: Byte;
   Initiator: Boolean; Reason: Word): Integer;
+{ The reading of a block-ack request (Frame without its FCS) that
+  mt76_rx_aggr_check_ctl and ieee80211_rx_h_ctrl make: the TID (the BAR
+  control's top four bits) and the starting sequence number. False for
+  any other frame (ieee80211_is_back_req) or one too short for its
+  fields (RX_DROP_U_RUNT_BAR). }
+function ParseBlockAckRequest(Frame: PByte; Length: Integer; out Tid: Byte; out StartSequence: Word): Boolean;
+{ A block-ack request, or QoS data under the block-ack policy, for a TID
+  with no session (ieee80211_rx_h_ctrl, ieee80211_rx_reorder_ampdu):
+  True the first time (test_and_set_bit of unexpected_agg), the TID's
+  DELBA then pending. TIDs from 8 are ignored. }
+function NoteUnexpectedBlockAck(var State: TUnexpectedBlockAck; Tid: Byte): Boolean;
+{ ___ieee80211_start_rx_ba_session: the TID's bit cleared. }
+procedure ClearUnexpectedBlockAck(var State: TUnexpectedBlockAck; Tid: Byte);
+{ The TIDs whose DELBA is to go out now (the pending bits taken). }
+function TakeUnexpectedBlockAcks(var State: TUnexpectedBlockAck): Byte;
 
 implementation
 
@@ -279,6 +314,44 @@ begin
   PutWord(Frame, 26, (Word(Ord(Initiator)) shl 11) or (Word(Tid and $0F) shl 12));
   PutWord(Frame, 28, Reason);
   Result := 24 + 6;
+end;
+
+function ParseBlockAckRequest(Frame: PByte; Length: Integer; out Tid: Byte; out StartSequence: Word): Boolean;
+begin
+  Tid := 0;
+  StartSequence := 0;
+  { IEEE80211_FCTL_FTYPE | IEEE80211_FCTL_STYPE: IEEE80211_FTYPE_CTL
+    (0x0004) | IEEE80211_STYPE_BACK_REQ (0x0080). }
+  Result := (Length >= BlockAckRequestBytes) and ((Frame[0] and $FC) = $84);
+  if not Result then
+    Exit;
+  { le16_to_cpu(bar->control) >> 12, IEEE80211_SEQ_TO_SN(start_seq_num). }
+  Tid := (Frame[16] or (Word(Frame[17]) shl 8)) shr 12;
+  StartSequence := (Frame[18] or (Word(Frame[19]) shl 8)) shr 4;
+end;
+
+function NoteUnexpectedBlockAck(var State: TUnexpectedBlockAck; Tid: Byte): Boolean;
+begin
+  Result := False;
+  if (Tid >= BlockAckTids) or ((State.Sent and (1 shl Tid)) <> 0) then
+    Exit;
+  State.Sent := State.Sent or (1 shl Tid);
+  State.Pending := State.Pending or (1 shl Tid);
+  Result := True;
+end;
+
+procedure ClearUnexpectedBlockAck(var State: TUnexpectedBlockAck; Tid: Byte);
+begin
+  if Tid >= BlockAckTids then
+    Exit;
+  State.Sent := State.Sent and not Byte(1 shl Tid);
+  State.Pending := State.Pending and not Byte(1 shl Tid);
+end;
+
+function TakeUnexpectedBlockAcks(var State: TUnexpectedBlockAck): Byte;
+begin
+  Result := State.Pending;
+  State.Pending := 0;
 end;
 
 end.

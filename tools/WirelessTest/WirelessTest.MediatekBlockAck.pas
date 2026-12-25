@@ -183,11 +183,87 @@ begin
   Check(Offer(Tid, 3, 0) = MediatekReorderPassed, 'without a session frames pass');
 end;
 
+procedure TestBlockAckRequest;
+const
+  { A BAR from 02:11:22:33:44:55 to 02:AA:BB:CC:DD:EE: TID 0
+    (control 0x0004: compressed bitmap), start 0x065 << 4. }
+  Request: array[0..19] of Byte = ($84, $00, $00, $00, $02, $AA, $BB, $CC, $DD, $EE, $02, $11, $22, $33, $44, $55,
+    $04, $00, $50, $06);
+  Address: array[0..5] of Byte = (1, 2, 3, 4, 5, 6);
+var
+  Frame: array[0..19] of Byte;
+  Tid: Byte;
+  Start: Word;
+  Unexpected: TUnexpectedBlockAck;
+  Length: Integer;
+  ReorderTid: TMediatekReorderTid;
+begin
+  Check(ParseBlockAckRequest(@Request[0], SizeOf(Request), Tid, Start) and (Tid = 0) and (Start = $65),
+    'BAR: the TID and starting sequence number');
+  Frame := Request;
+  { TID 6 in the control's top four bits, a protocol version bit set
+    (only the type and subtype count). }
+  Frame[17] := $60;
+  Frame[0] := $85;
+  Check(ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start) and (Tid = 6), 'BAR: TID 6');
+  Check(not ParseBlockAckRequest(@Request[0], 19, Tid, Start), 'BAR: a runt BAR (RX_DROP_U_RUNT_BAR)');
+  Frame := Request;
+  Frame[0] := $94;
+  Check(not ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start), 'BAR: a block ack is no request');
+  Frame[0] := $80;
+  Check(not ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start), 'BAR: a beacon is no request');
+  { unexpected_agg: one DELBA per TID until a session starts. }
+  FillChar(Unexpected, SizeOf(Unexpected), 0);
+  Check(NoteUnexpectedBlockAck(Unexpected, 5) and not NoteUnexpectedBlockAck(Unexpected, 5),
+    'unexpected aggregation: test_and_set_bit, once per TID');
+  Check(NoteUnexpectedBlockAck(Unexpected, 0) and not NoteUnexpectedBlockAck(Unexpected, 8),
+    'unexpected aggregation: TIDs 0-7 only');
+  Check((TakeUnexpectedBlockAcks(Unexpected) = $21) and (TakeUnexpectedBlockAcks(Unexpected) = 0) and
+    not NoteUnexpectedBlockAck(Unexpected, 5), 'unexpected aggregation: the DELBAs taken once, the TIDs still marked');
+  ClearUnexpectedBlockAck(Unexpected, 5);
+  Check(NoteUnexpectedBlockAck(Unexpected, 5) and (TakeUnexpectedBlockAcks(Unexpected) = $20),
+    'unexpected aggregation: a session start clears the TID');
+  NoteUnexpectedBlockAck(Unexpected, 3);
+  ClearUnexpectedBlockAck(Unexpected, 3);
+  Check(TakeUnexpectedBlockAcks(Unexpected) = 0, 'unexpected aggregation: a session start drops a pending DELBA');
+  { ieee80211_send_delba(WLAN_BACK_RECIPIENT, WLAN_REASON_QSTA_REQUIRE_SETUP). }
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  Length := BuildDeleteBlockAck(@Buffer[0], Address, Address, Address, 5, False, ReasonRequireSetup);
+  Check((Length = 30) and (Buffer[0] = $D0) and (Buffer[24] = 3) and (Buffer[25] = 2) and
+    (GetWord(@Buffer[0], 26) = 5 shl 12) and (GetWord(@Buffer[0], 28) = 38),
+    'unexpected aggregation: the DELBA as recipient, reason 38');
+  { mt76_rx_aggr_check_ctl on TID 4 (40 ms): 0x64 lost, 0x65-0x67 and
+    0x69 held; the request for 0x65 hands on 0x65-0x67 and keeps 0x69
+    behind the new hole at 0x68. }
+  FillChar(Pool, SizeOf(Pool), 0);
+  StartMediatekReorder(ReorderTid, 4, $63, 64);
+  Delivered := '';
+  Offer(ReorderTid, $63, 0);
+  Offer(ReorderTid, $65, 0);
+  Offer(ReorderTid, $66, 0);
+  Offer(ReorderTid, $67, 0);
+  Offer(ReorderTid, $69, 0);
+  Check((Delivered = '99 ') and (ReorderTid.FrameCount = 4), 'BAR: four frames held behind the hole');
+  Delivered := '';
+  ReleaseMediatekReorderTo(ReorderTid, Pool, $65, @Record_, nil);
+  Check((Delivered = '101 102 103 ') and (ReorderTid.Head = $68) and (ReorderTid.FrameCount = 1),
+    'BAR: released to the start, then the head (' + Delivered + ')');
+  { A request behind the window changes nothing. }
+  Delivered := '';
+  ReleaseMediatekReorderTo(ReorderTid, Pool, $60, @Record_, nil);
+  Check((Delivered = '') and (ReorderTid.Head = $68) and (ReorderTid.FrameCount = 1), 'BAR: an old request');
+  { Beyond the held frame: it goes too. }
+  ReleaseMediatekReorderTo(ReorderTid, Pool, $70, @Record_, nil);
+  Check((Delivered = '105 ') and (ReorderTid.Head = $70) and (ReorderTid.FrameCount = 0),
+    'BAR: a request past the held frames empties the buffer');
+end;
+
 procedure TestMediatekBlockAck;
 begin
   TestCommands;
   TestActionFrames;
   TestReorder;
+  TestBlockAckRequest;
 end;
 
 end.

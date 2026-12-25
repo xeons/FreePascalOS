@@ -219,6 +219,8 @@ type
     ReorderPool: PMediatekReorderPool;
     BlockAckQueue: array[0..BlockAckQueueSize - 1] of TBlockAckEvent;
     BlockAckCount: Integer;
+    { mac80211's unexpected_agg: one DELBA for a TID without a session. }
+    UnexpectedBlockAck: TUnexpectedBlockAck;
     { Frames are built here by the worker. }
     WorkerFrame: array[0..63] of Byte;
 

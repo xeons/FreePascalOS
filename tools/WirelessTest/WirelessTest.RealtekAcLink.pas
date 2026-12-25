@@ -46,6 +46,7 @@ uses
   RealtekWirelessAc.BlockAckFrames,
   RealtekWirelessAc.RegulatoryMap,
   Wireless.Adapters,
+  MediatekWireless.BlockAckCommands,
   MediatekWireless.Reorder;
 
 function SameBytes(constref Command: TH2cCommand; const Expected: array of Byte): Boolean;
@@ -275,7 +276,6 @@ const
   Request: array[0..19] of Byte = ($84, $00, $00, $00, $02, $AA, $BB, $CC, $DD, $EE, $02, $11, $22, $33, $44, $55,
     $04, $00, $50, $06);
 var
-  Frame: array[0..19] of Byte;
   Tid: Byte;
   Start: Word;
   ReorderTid: TMediatekReorderTid;
@@ -284,21 +284,10 @@ var
   Payload: array[0..1] of Byte;
   Sequence: Word;
 begin
+  { The parser and unexpected_agg are MediatekWireless.BlockAckCommands'
+    (WirelessTest.MediatekBlockAck); here rtw88's use of them. }
   Check(ParseBlockAckRequest(@Request[0], SizeOf(Request), Tid, Start) and (Tid = 0) and (Start = $65),
     'rtw88 BAR: the TID and starting sequence number');
-  Frame := Request;
-  { TID 6 in the control's top four bits, a protocol version bit set
-    (only the type and subtype count). }
-  Frame[17] := $60;
-  Frame[0] := $85;
-  Check(ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start) and (Tid = 6), 'rtw88 BAR: TID 6');
-  Check(not ParseBlockAckRequest(@Request[0], 19, Tid, Start), 'rtw88 BAR: a runt BAR (RX_DROP_U_RUNT_BAR)');
-  Frame := Request;
-  Frame[0] := $94;
-  Check(not ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start), 'rtw88 BAR: a block ack is no request');
-  Frame[0] := $80;
-  Check(not ParseBlockAckRequest(@Frame[0], SizeOf(Frame), Tid, Start), 'rtw88 BAR: a beacon is no request');
-  Check(ReasonRequireSetup = 38, 'rtw88 BAR: WLAN_REASON_QSTA_REQUIRE_SETUP');
   { Frames 0x64 lost, 0x65 to 0x67 held behind it: the request for 0x65
     gives up on 0x64 and hands the three on at once. }
   New(Pool);

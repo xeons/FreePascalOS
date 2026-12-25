@@ -794,6 +794,37 @@ hardware.**
   entry, then STA_REC_BA) and answers (window up to 64, A-MSDU in
   A-MPDU) or refuses (delayed block ack). Transmit sessions are not
   started yet: frames to the access point go unaggregated.
+  Block-ack requests (BAR) from the access point to us are taken before
+  the 802.11 layer (which drops control frames): with a session, the
+  TID's held frames up to the BAR's starting sequence number are handed
+  on, then those in order after it (`mt76_rx_aggr_check_ctl`:
+  `mt76_rx_aggr_release_frames`, `mt76_rx_aggr_release_head`). Without
+  one, a BAR or QoS data under the block-ack policy has the worker send
+  one DELBA (recipient, `WLAN_REASON_QSTA_REQUIRE_SETUP` 38) per TID
+  until a session starts or the station goes (mac80211's
+  `ieee80211_rx_h_ctrl` and `ieee80211_rx_reorder_ampdu`, which run
+  after mt76's reordering since mt76 sets `SUPPORTS_REORDERING_BUFFER`;
+  `unexpected_agg` cleared at `___ieee80211_start_rx_ba_session`).
+  Before 2026-12-24 BARs reached the 802.11 layer and were dropped
+  there, so each frame the access point gave up on held its TID for the
+  reorder timeout (100 ms, 40 ms from TID 4), and no DELBA went out.
+  The parser and the `unexpected_agg` bits
+  (`MediatekWireless.BlockAckCommands`: `ParseBlockAckRequest`,
+  `TUnexpectedBlockAck`) are shared with rtw88. Deliberate
+  differences: a QoS null frame never counts as unexpected aggregation
+  (mac80211 checks before excluding it; 802.11 allows QoS null only
+  under normal or no ack); a BAR whose RA is not our address is
+  ignored (mac80211 looks the station up by TA only); a BAR for TIDs
+  8-15 (TSPEC streams, which this driver never sets up) is dropped
+  without the DELBA mac80211's 16-bit `agg_session_valid` would send;
+  BAR events
+  (`drv_event_callback`) and the session timer have no use here (the
+  sessions have no inactivity timeout).
+  Open question for real hardware: mac80211's `configure_filter` makes
+  mt7921 send SET_RX_FILTER with `MT7921_FILTER_ENABLE` (BIT(31), no
+  FIF_CONTROL) when the interface comes up; this driver never sends
+  it and relies on the firmware's default filter, which has to pass a
+  BAR to the host for any of this to run (mt76 relies on the same).
 - `MediatekWireless.Worker`: a thread per adapter ("mt76-work"):
   block-ack requests, the reorder timeouts, runtime power management.
 - `MediatekWireless.PowerManagement`: runtime power management (mt792x's
@@ -851,7 +882,11 @@ information's layouts.
 Later checks: the HE records and the BSS's HE request,
 linux-firmware's CLC tables (both MT7922 power tables, the US and world
 rules), SET_CLC, the CLC answer, the rate power batches, the block-ack
-commands, the ADDBA/DELBA frames and the reorder buffer's cases, the
+commands, the ADDBA/DELBA frames and the reorder buffer's cases, BARs
+(TID, start, runts, BA and beacons refused), `unexpected_agg` (once
+per TID, TIDs 0-7, cleared by a session start), the DELBA with reason
+38, the window a BAR moves on TID 4 (to the start, then the head; an
+old BAR; one past the held frames), the
 suspend commands, the beacon offload, a client's capabilities and the
 MT7925's address map (878 checks with the other drivers').
 

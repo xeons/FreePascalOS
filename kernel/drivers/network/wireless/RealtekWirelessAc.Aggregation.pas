@@ -148,10 +148,9 @@ type
     Timeouts: array[0..AggregationTids - 1] of Word;
     Actions: array[0..ActionQueueEntries - 1] of TAcActionFrame;
     ActionCount: Integer;
-    { sta->ampdu_mlme.unexpected_agg: the TIDs a DELBA went out for
-      (until a session starts), and those the worker has yet to send. }
-    Unexpected: array[0..AggregationTids - 1] of Boolean;
-    DeletePending: Byte;
+    { sta->ampdu_mlme.unexpected_agg and the DELBAs the worker has yet
+      to send. }
+    Unexpected: TUnexpectedBlockAck;
     Frame: array[0..ActionFrameBytes - 1] of Byte;
     Pool: TMediatekReorderPool;
   end;
@@ -254,12 +253,8 @@ end;
   from the worker. State^.Lock held. True when the worker has to run. }
 function NoteUnexpectedAggregation(State: PAcReceiveAggregation; Tid: Byte): Boolean;
 begin
-  Result := False;
-  if (Tid >= AggregationTids) or State^.Tids[Tid].Active or State^.Unexpected[Tid] then
-    Exit;
-  State^.Unexpected[Tid] := True;
-  State^.DeletePending := State^.DeletePending or (1 shl Tid);
-  Result := True;
+  Result := (Tid < AggregationTids) and not State^.Tids[Tid].Active and
+    NoteUnexpectedBlockAck(State^.Unexpected, Tid);
 end;
 
 function InterceptBlockAckRequest(Device: PAcDevice; Frame: PByte; Length: Integer): Boolean;
@@ -491,8 +486,7 @@ begin
     StartMediatekReorder(State^.Tids[Request.Tid], Request.Tid, Request.Ssn, Window);
     { ___ieee80211_start_rx_ba_session: agg_session_valid set,
       unexpected_agg cleared. }
-    State^.Unexpected[Request.Tid] := False;
-    State^.DeletePending := State^.DeletePending and not Byte(1 shl Request.Tid);
+    ClearUnexpectedBlockAck(State^.Unexpected, Request.Tid);
     ReleaseSpinLock(State^.Lock, Previous);
     Status := StatusSuccess;
     Say(Device, 'RX block-ack session: TID ');
@@ -544,8 +538,7 @@ begin
   for Index := 0 to Count - 1 do
     Actions[Index] := State^.Actions[Index];
   State^.ActionCount := 0;
-  DeletePending := State^.DeletePending;
-  State^.DeletePending := 0;
+  DeletePending := TakeUnexpectedBlockAcks(State^.Unexpected);
   ReleaseSpinLock(State^.Lock, Previous);
   if not Device^.Associated or not Device^.Running then
     Exit;
@@ -600,9 +593,7 @@ begin
     StopReceiveTid(Device, Index);
   { A new station: no unexpected_agg bits. }
   Previous := AcquireSpinLock(State^.Lock);
-  for Index := 0 to AggregationTids - 1 do
-    State^.Unexpected[Index] := False;
-  State^.DeletePending := 0;
+  FillChar(State^.Unexpected, SizeOf(State^.Unexpected), 0);
   ReleaseSpinLock(State^.Lock, Previous);
 end;
 

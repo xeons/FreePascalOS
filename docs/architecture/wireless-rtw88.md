@@ -194,7 +194,10 @@ BARs were dropped with the other control frames, so every frame the AP
 gave up on stalled the TID for the 100 ms timeout); a BAR, or QoS data
 under the block-ack policy, for a TID without a session sends one DELBA
 (recipient, `QSTA_REQUIRE_SETUP` 38) until a session starts
-(`unexpected_agg`); DELBA from the peer ends either side. Under MFP the BA action frames go and
+(`unexpected_agg`). The BAR parser and the `unexpected_agg` bits are
+`MediatekWireless.BlockAckCommands`' (`ParseBlockAckRequest`,
+`TUnexpectedBlockAck`), shared with the MT7921 driver. DELBA from the
+peer ends either side. Under MFP the BA action frames go and
 come protected (hardware CCMP). RTS: only over the RTS threshold
 (mac80211's default, off).
 
@@ -355,8 +358,9 @@ ACL busy and a re-enable, the same report skipped, a short one,
 inquiry/page with a relink, a BT IQK failure) with the profiles and
 `COEX_ALGO_A2DP`; AGG_EN/SPE_RPT/AMPDU_DEN/MAX_AGG_NUM and the RTS
 fields; the ADDBA request's bytes, responses, the session start checks
-and the frames that ask for one; the BAR's TID and start (runts, BA and
-beacons refused) and the reorder window it moves past a hole; regd's map (US, JP, GB, TV's split
+and the frames that ask for one; the BAR's TID and start and the
+reorder window it moves past a hole (the parser's own cases are in
+`WirelessTest.MediatekBlockAck`); regd's map (US, JP, GB, TV's split
 domains, the last entry, an unprogrammed efuse). The first file: the efuse map's one-
 and two-byte headers, the 8821C offsets and defaults, the firmware
 file's header and sizes (when `make wifi-firmware` has fetched it), TX

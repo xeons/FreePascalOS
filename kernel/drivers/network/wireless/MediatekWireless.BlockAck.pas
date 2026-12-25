@@ -68,6 +68,13 @@
     - received QoS data frames of a TID with a session go through the
       reorder buffer (MediatekWireless.Reorder); its timeouts run in the
       worker every 20 ms while frames are held;
+    - a block-ack request from the access point releases its TID's held
+      frames up to its starting sequence number, then those in order
+      after it (mt76_rx_aggr_check_ctl); a block-ack request, or QoS
+      data under the block-ack policy, for a TID with no session has
+      the worker send one DELBA (WLAN_REASON_QSTA_REQUIRE_SETUP) until
+      a session starts (mac80211's ieee80211_rx_h_ctrl and
+      ieee80211_rx_reorder_ampdu, unexpected_agg);
     - a DELBA, leaving or the radio going off ends the sessions.
 
   Transmit aggregation (the driver starting its own sessions,
@@ -90,6 +97,9 @@ procedure InitializeMediatekBlockAck(Adapter: PMediatekAdapter);
   (decrypted, its 24-byte header first); True when it was a block-ack
   action frame and is taken. }
 function InterceptMediatekBlockAck(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
+{ The deferred routine: a received frame (its 802.11 header first);
+  True when it was a block-ack request, which is taken. }
+function InterceptMediatekBlockAckRequest(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
 { The deferred routine: a frame ready for the 802.11 layer; True when
   the reorder buffer took it (handed on, held or dropped). }
 function ReorderMediatekReceived(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer;
@@ -133,6 +143,7 @@ begin
     Adapter^.Reorder[Index].Active := False;
   Adapter^.ReorderPool := AllocateZeroedKernelMemory(SizeOf(TMediatekReorderPool));
   Adapter^.BlockAckCount := 0;
+  FillChar(Adapter^.UnexpectedBlockAck, SizeOf(Adapter^.UnexpectedBlockAck), 0);
 end;
 
 function SameAddress(First, Second: PByte): Boolean;
@@ -192,11 +203,48 @@ begin
     WirelessFrameReceived(Adapter^.Wireless, Frame, Length, Info);
 end;
 
+{ ReorderLock held: one DELBA for a TID without a session. True when
+  the worker has to send it. }
+function NoteUnexpected(Adapter: PMediatekAdapter; Tid: Byte): Boolean;
+begin
+  Result := (Tid <= 7) and not Adapter^.Reorder[Tid].Active and
+    NoteUnexpectedBlockAck(Adapter^.UnexpectedBlockAck, Tid);
+end;
+
+function InterceptMediatekBlockAckRequest(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
+var
+  Tid: Byte;
+  StartSequence: Word;
+  PreviousLevel: TPriorityLevel;
+  Wake: Boolean;
+begin
+  Result := False;
+  if not ParseBlockAckRequest(Frame, Length, Tid, StartSequence) then
+    Exit;
+  { Taken whatever happens: mac80211 queues it or drops it. }
+  Result := True;
+  { status->wcid / rx->sta: the access point's, to us. }
+  if not Adapter^.Associated or (Adapter^.ReorderPool = nil) or (Tid > 7) or
+    not SameAddress(@Frame[10], @Adapter^.Bssid[0]) or not SameAddress(@Frame[4], @Adapter^.Address[0]) then
+    Exit;
+  Wake := False;
+  PreviousLevel := AcquireSpinLock(Adapter^.ReorderLock);
+  if Adapter^.Reorder[Tid].Active then
+    { mt76_rx_aggr_release_frames to the start, mt76_rx_aggr_release_head. }
+    ReleaseMediatekReorderTo(Adapter^.Reorder[Tid], Adapter^.ReorderPool^, StartSequence, @DeliverToLayer, Adapter)
+  else
+    Wake := NoteUnexpected(Adapter, Tid);
+  ReleaseSpinLock(Adapter^.ReorderLock, PreviousLevel);
+  if Wake then
+    QueueMediatekWork(Adapter, WorkBlockAck);
+end;
+
 function ReorderMediatekReceived(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer;
   const Info: TWirelessReceiveInfo): Boolean;
 var
   Tid: Byte;
   PreviousLevel: TPriorityLevel;
+  Wake: Boolean;
 begin
   Result := False;
   { A unicast QoS data frame (not QoS null) from the access point, no
@@ -205,7 +253,21 @@ begin
     ((Frame[4] and 1) <> 0) or (Adapter^.ReorderPool = nil) then
     Exit;
   Tid := Frame[24] and 7;
-  if not Adapter^.Reorder[Tid].Active or (((Frame[24] shr 5) and 3) = 1) then
+  { ieee80211_rx_reorder_ampdu: no session, but the block-ack policy
+    (IEEE80211_QOS_CTL_ACK_POLICY_BLOCKACK): one DELBA. }
+  if not Adapter^.Reorder[Tid].Active then
+  begin
+    if ((Frame[24] shr 5) and 3) = 3 then
+    begin
+      PreviousLevel := AcquireSpinLock(Adapter^.ReorderLock);
+      Wake := NoteUnexpected(Adapter, Tid);
+      ReleaseSpinLock(Adapter^.ReorderLock, PreviousLevel);
+      if Wake then
+        QueueMediatekWork(Adapter, WorkBlockAck);
+    end;
+    Exit;
+  end;
+  if ((Frame[24] shr 5) and 3) = 1 then
     Exit;
   PreviousLevel := AcquireSpinLock(Adapter^.ReorderLock);
   if Adapter^.Reorder[Tid].Active then
@@ -277,6 +339,8 @@ begin
   StopTid(Adapter, Tid);
   PreviousLevel := AcquireSpinLock(Adapter^.ReorderLock);
   StartMediatekReorder(Adapter^.Reorder[Tid], Tid, Request.Ssn, Window);
+  { ___ieee80211_start_rx_ba_session: unexpected_agg cleared. }
+  ClearUnexpectedBlockAck(Adapter^.UnexpectedBlockAck, Tid);
   ReleaseSpinLock(Adapter^.ReorderLock, PreviousLevel);
   if not TellFirmware(Adapter, Tid, True, Request.Ssn, Window, Request.Amsdu) then
   begin
@@ -301,13 +365,21 @@ var
   Events: array[0..BlockAckQueueSize - 1] of TBlockAckEvent;
   Count, Index: Integer;
   PreviousLevel: TPriorityLevel;
+  DeletePending: Byte;
 begin
   PreviousLevel := AcquireSpinLock(Adapter^.ReorderLock);
   Count := Adapter^.BlockAckCount;
   for Index := 0 to Count - 1 do
     Events[Index] := Adapter^.BlockAckQueue[Index];
   Adapter^.BlockAckCount := 0;
+  DeletePending := TakeUnexpectedBlockAcks(Adapter^.UnexpectedBlockAck);
   ReleaseSpinLock(Adapter^.ReorderLock, PreviousLevel);
+  { ieee80211_send_delba(WLAN_BACK_RECIPIENT, QSTA_REQUIRE_SETUP). }
+  if Adapter^.Associated then
+    for Index := 0 to 7 do
+      if (DeletePending and (1 shl Index)) <> 0 then
+        SendMediatekManagement(Adapter, @Adapter^.WorkerFrame[0], BuildDeleteBlockAck(@Adapter^.WorkerFrame[0],
+          Adapter^.Bssid, Adapter^.Address, Adapter^.Bssid, Index, False, ReasonRequireSetup));
   for Index := 0 to Count - 1 do
     if Events[Index].Delete then
     begin
@@ -345,9 +417,14 @@ end;
 procedure EndMediatekBlockAckSessions(Adapter: PMediatekAdapter);
 var
   Tid: Byte;
+  PreviousLevel: TPriorityLevel;
 begin
   for Tid := 0 to 7 do
     StopTid(Adapter, Tid);
+  { A new station: no unexpected_agg bits. }
+  PreviousLevel := AcquireSpinLock(Adapter^.ReorderLock);
+  FillChar(Adapter^.UnexpectedBlockAck, SizeOf(Adapter^.UnexpectedBlockAck), 0);
+  ReleaseSpinLock(Adapter^.ReorderLock, PreviousLevel);
 end;
 
 end.

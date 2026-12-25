@@ -1040,6 +1040,11 @@ begin
   if Frame.HasSignal and Adapter^.Associated and (Frame.Length >= 16) and
     SameAddress(@Body[10], @Adapter^.Bssid[0]) then
     Adapter^.LastSignal := Frame.SignalDbm;
+  { mt76_rx_aggr_check_ctl and ieee80211_rx_h_ctrl: a block-ack request
+    moves its TID's reorder window (the 802.11 layer drops control
+    frames). }
+  if InterceptMediatekBlockAckRequest(Adapter, Body, Frame.Length) then
+    Exit;
   { Block-ack requests and DELBAs are the driver's (mac80211's for mt76). }
   if (Body[0] = $D0) and not Frame.DecryptFailed and (((Body[1] and $40) = 0) or Frame.Decrypted) and
     InterceptMediatekBlockAck(Adapter, Body, Frame.Length) then
