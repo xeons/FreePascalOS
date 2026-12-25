@@ -240,6 +240,88 @@ a millisecond, and the bytes completed are the output's position.
 Built-in sound starts before the USB controllers, so it keeps the first
 device names.
 
+### Registering and its lock
+
+Sound registers from more than one thread. The HD Audio codecs, ACP's
+microphones, HDMI ports, AC'97 and USB audio register their outputs and
+inputs from their drivers' starts, which hold the device manager's
+binding lock; a Bluetooth headset's output (`Bluetooth.Audio`) and its
+hands-free input (`Bluetooth.HandsFree`) register from Bluetooth's
+thread, which does not hold it. Two registrations at once used to read
+the same count, take the same number, place and name, or move the
+inputs' names along a table the other was shifting.
+
+**One lock, as Linux's `sound_mutex`.** Linux's sound core
+(`sound/core/sound.c`) keeps the minor table `snd_minors[]` under one
+mutex: `snd_register_device` finds the free minor, adds the device
+(`device_add`, the driver core's own locks inside it) and fills the
+table under it, and `snd_open` looks its minor up under it. Its other
+lock, `snd_card_mutex` (`init.c`), guards the card slots; here there are
+no cards (a driver registers its outputs and inputs straight away), so
+there is no counterpart, and `snd_device_register`'s per-card list is
+the driver's own. One lock covers outputs and inputs, as `sound_mutex`
+covers every kind of minor: an output's registration makes its monitor
+inputs in the inputs' table. The lock is `Io.AudioOutput`'s
+registration lock (`AcquireAudioRegistration`, a recursive kernel
+mutex), set up at start-up right after the I/O manager, before any
+driver starts. Under it:
+
+- `RegisterAudioOutput`: a gone output's place taken again, or a new
+  output with its `/dev/audioN` and monitor, and for the first one
+  `/dev/audio`, `/dev/audiomonitor`, the `audio` driver object, the
+  mixer's event and the placement lock (two first registrations once
+  made two of each);
+- `UnregisterAudioOutput`;
+- `RegisterAudioInput`: an input of the same node taken back, or a
+  place by rank, the moves and the new `/dev/audioinN` (and the
+  `audioin` driver object the first time);
+- `DetachAudioInput` and the monitors' registrations.
+
+**The order**, outer first:
+
+1. the device manager's binding lock (held by a driver's start or stop;
+   Bluetooth's thread registers without it);
+2. the registration lock;
+3. the placement lock (outputs), then an output's or an input's streams
+   lock;
+4. the device table's spin lock and the object namespace's lock
+   (`CreateDevice`, `RenameDevice`, `UnlistDevice`).
+
+Nothing under the registration lock takes the binding lock (no
+registration asks for a module or binds a driver; `RequestModule`
+refuses under the binding lock anyway). The mixer and the capture
+thread never take it: they read the tables without it (an entry is
+written before the count grows and is never taken out), so neither
+waits for a registration nor a registration for them. Under it only the
+registering driver's own routines are called (its volume, its gain, an
+input taken back starting again for its readers), so a driver must not
+wait there for another thread that registers sound; Bluetooth's thread
+registers its own outputs and inputs and calls its own routines.
+
+**Renames and open files.** The inputs that move along for a new one
+(`MoveInputsOn`, the last first, each to the name the one after it
+freed) are renamed under the registration lock; `RenameDevice` changes
+the device's name in the device table under the table's spin lock and
+its link in `\Device`. An open file holds the device object, not its
+name, so a reader of `/dev/audioin1` goes on reading the same input
+once it is `/dev/audioin2`. An open by name that races a move finds
+whichever input has the name at that moment (Linux's minors do not
+move, so this does not arise there). `CreateDevice` lists a new file
+before the registration gives it its output or input; an open takes the
+registration lock to read that (`OpenAudioDevice`, `OpenInputDevice`),
+so one in between waits for the registration to finish, as `snd_open`
+waits on `sound_mutex` for `snd_register_device` to fill the minor. It
+lets the lock go before its placement and streams locks, so an open
+never holds it while the driver starts its hardware.
+
+`make audio-registration-qemu-test` boots a machine without sound with
+the `audioregistrationtest` option (`Kernel.AudioRegistrationTest`):
+three threads, released together on both processors, register a codec's
+input, a headset's and an output, three rounds; afterwards
+`/dev/audioin` to `audioin5` are the codecs' then the headsets' inputs,
+each once with its own input, `/dev/audio0` to `audio2` the outputs
+each once, every monitor there and no name too many.
+
 ### ACP 6.3 digital microphones
 
 A Bluetooth headset's microphone is an input too (registered when a

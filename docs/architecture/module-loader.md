@@ -456,12 +456,11 @@ Deliberate differences, kept:
   keyboards, which needs the raw HID collection (usage page FF60h).
   Neither can keep a keyboard or a mouse.
 
-Left open:
-
-- **Sound inputs register without a lock**: a headset's input
-  (Bluetooth's thread) and a codec's (a driver's start) registering at
-  the same moment could clash while the names move along. This was
-  true of the numbering before; the moves make it wider.
+The one gap the review left open, sound inputs registering without a
+lock (a headset's from Bluetooth's thread and a codec's from a driver's
+start clashing while the names move along), is closed: outputs and
+inputs register under one lock, as Linux's `sound_mutex` (sound.md,
+"Registering and its lock").
 
 ## Module symbols in back traces
 
