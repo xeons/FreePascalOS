@@ -56,7 +56,9 @@
   point's frames feed its RSSI average and its beacons the watchdog's
   beacon count (rtw_rx_addr_match, rtw_rx_phy_stat); the unicast data
   counted for the watchdog (and the link report, with its
-  retransmissions); block-ack requests and action frames go to
+  retransmissions); the access point's duplicates dropped
+  (mac80211's ieee80211_rx_h_check_dup); block-ack requests and action
+  frames go to
   RealtekWirelessAc.Aggregation and the QoS data of a block-ack session
   through its reorder buffer.
 }
@@ -83,6 +85,7 @@ uses
   RealtekWirelessAc.RateSelection,
   RealtekWirelessAc.Station,
   RealtekWirelessAc.Link,
+  RealtekWirelessAc.BlockAckFrames,
   RealtekWirelessAc.Aggregation;
 
 const
@@ -159,6 +162,11 @@ begin
       Device^.LastSignal := Info.SignalDbm;
     end;
   end;
+  { ieee80211_rx_h_check_dup for the access point's frames (rx->sta);
+    rtw88 leaves it to mac80211 (no RX_FLAG_DUP_VALIDATED). }
+  if Device^.StationAdded and SameAddress(Frame + 10, @Device^.Bssid[0]) and
+    IsDuplicateFrame(Device^.StationLastSequenceControl, Frame, Length) then
+    Exit;
   { ieee80211_rx_h_sta_process: the station's last_rate, from its frames
     that carry data (ieee80211_is_data_present) to a unicast address,
     not its beacons or its group-addressed data (sent at a basic rate). }

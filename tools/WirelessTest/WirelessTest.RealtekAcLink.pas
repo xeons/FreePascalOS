@@ -311,6 +311,50 @@ begin
   Dispose(Pool);
 end;
 
+{ ieee80211_rx_h_check_dup on canned headers. }
+procedure TestDuplicates;
+var
+  Last: array[0..16] of Word;
+  Frame: array[0..31] of Byte;
+  Index: Integer;
+begin
+  for Index := 0 to 16 do
+    Last[Index] := $FFFF;
+  { QoS data from the AP (FromDS), TID 5, sequence control 0x1230. }
+  FillChar(Frame, SizeOf(Frame), 0);
+  Frame[0] := $88;
+  Frame[1] := $02;
+  Frame[4] := $02;
+  Frame[22] := $30;
+  Frame[23] := $12;
+  Frame[24] := 5;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[5] = $1230), 'rtw88 dup: the first copy, remembered');
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26), 'rtw88 dup: the same number without the retry bit passes');
+  Frame[1] := $0A;
+  Check(IsDuplicateFrame(Last, @Frame[0], 26), 'rtw88 dup: a retry of the last one is dropped');
+  Frame[24] := 6;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[6] = $1230), 'rtw88 dup: per TID');
+  Frame[24] := $0D;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[13] = $1230), 'rtw88 dup: TID mask 0x0f');
+  { Non-QoS data and management frames share the last entry. }
+  Frame[0] := $08;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24) and (Last[16] = $1230), 'rtw88 dup: non-QoS in the last entry');
+  Frame[0] := $D0;
+  Check(IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: a retried action frame with the same number');
+  { Not checked: QoS null, null, control, group-addressed. }
+  Frame[0] := $C8;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26), 'rtw88 dup: QoS null not checked');
+  Frame[0] := $48;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: null function not checked');
+  Frame[0] := $84;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: control frames not checked');
+  Frame[0] := $08;
+  Frame[4] := $01;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24), 'rtw88 dup: group-addressed frames not checked');
+  Frame[4] := $02;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 23), 'rtw88 dup: a runt is not checked');
+end;
+
 procedure TestRegulatory;
 var
   Band2g, Band5g: Byte;
@@ -339,6 +383,7 @@ begin
   TestDescriptorFields;
   TestBlockAck;
   TestBlockAckRequest;
+  TestDuplicates;
   TestRegulatory;
 end;
 
