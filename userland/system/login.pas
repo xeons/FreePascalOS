@@ -36,6 +36,10 @@
     -f USER     log USER in without a password
     -e PROGRAM  run PROGRAM instead of the user's shell
 
+  Before asking, it says how this boot chose its drivers when that is not
+  the ordinary way (Sys.DriverBootState): safe mode, a driver left out by
+  last known good, drivers disabled for this boot.
+
   Exits with the status of the user's program, or 1 when nobody logged
   in (end of input, or three wrong tries).
 }
@@ -51,6 +55,7 @@ uses
   Sys.Streams,
   Sys.FirstBoot,
   Sys.KernelOptions,
+  Sys.DriverBootState,
   Util.Accounts,
   Util.CommandLine,
   Util.Commands,
@@ -260,6 +265,19 @@ begin
   RunProgram(FirstBootProgram, @Arguments[0]);
 end;
 
+{ Safe mode and the like, once before the first prompt. }
+procedure SayDriverBootNotice;
+var
+  Notice: string;
+begin
+  Notice := DriverBootNotice(ReadDriverBootState);
+  if Notice <> '' then
+  begin
+    PrintString(Notice);
+    FlushStream(StandardOutput);
+  end;
+end;
+
 var
   Account: TLoginAccount;
 begin
@@ -267,6 +285,8 @@ begin
   if CurrentUserId <> RootId then
     Fail(StatusNobodyLoggedIn, 'only root may log users in');
   RunFirstBootSetup;
+  if not HasGivenUser then
+    SayDriverBootNotice;
   if not ChooseAccount(Account) then
     Halt(StatusNobodyLoggedIn);
   LogToChannel(ChannelSecurity, 'login', SeverityNotice, LoginEventLoggedOn, Account.Name + ' logged on',

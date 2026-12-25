@@ -30,7 +30,8 @@
   devices problems         only what is not working, with the reasons
   devices why DEVICE       why this driver; the candidates that lost; or
                            what it waits for
-  devices info             the device manager's generation and counts
+  devices info             the device manager's generation and counts, and
+                           safe mode, last known good, drivers disabled
   devices timeline [DEVICE] the device manager's events of this boot
   devices events [DEVICE]  the events as they come, for -t SECONDS
                            (default 10; 0 until ended); "watch" is the same

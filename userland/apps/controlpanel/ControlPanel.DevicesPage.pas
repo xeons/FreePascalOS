@@ -19,8 +19,14 @@
 {
   The Devices and drivers page: what the Device Manager is for, and
   buttons that open it - on the devices by type, on the ones that need
-  attention (no driver took them), or on the resources they use. The
-  page itself changes nothing.
+  attention (no driver took them), or on the resources they use; and
+  the one driver setting of the next boots, last known good
+  (driver.last-known-good=on in the boot volume's options file, written
+  through the system settings service as an administrator): a driver
+  module that was starting when the machine stopped (a hang, a crash, a
+  power cut) is left out of the next boot, once. The page says how this
+  boot started: safe mode, a driver left out, drivers disabled for it
+  (Sys.DriverBootState).
 }
 unit ControlPanel.DevicesPage;
 
@@ -34,6 +40,7 @@ uses
   Controls.Window,
   Controls.Labels,
   Controls.Buttons,
+  Controls.Toggles,
   ControlPanel.Pages;
 
 type
@@ -42,6 +49,11 @@ type
     FOpenButton: TButton;
     FAttentionButton: TButton;
     FResourcesButton: TButton;
+    FLastKnownGood: TCheckBox;
+    FLastKnownGoodNote: TLabel;
+    FThisBoot: TLabel;
+    FLoadedLastKnownGood: Boolean;
+    FBootFile: string;
     procedure OpenClicked(Sender: TControl);
     procedure AttentionClicked(Sender: TControl);
     procedure ResourcesClicked(Sender: TControl);
@@ -51,6 +63,7 @@ type
   public
     constructor CreatePage(AParent: TControl; AWindow: TControlWindow; const ATitle: string); override;
     function PageName: string; override;
+    function Apply: Boolean; override;
     procedure TellPlaces; override;
   end;
 
@@ -61,7 +74,12 @@ uses
   Abi.SystemCalls,
   Sys.Objects,
   Sys.Processes,
+  Sys.KernelOptions,
+  Sys.SystemSettings,
+  Sys.DriverBootState,
+  Util.BootOptions,
   Controls.MessageBoxes,
+  SystemPanels.Administrator,
   ControlPanel.Report;
 
 const
@@ -100,6 +118,21 @@ begin
   Words.WordWrap := True;
   Words.SetBounds(PageMargin, 206, PageWidth - 2 * PageMargin, 36);
   Words.Anchors := StretchAcross;
+  FLastKnownGood := TCheckBox.Create(Self);
+  FLastKnownGood.Text := '&Leave out a driver that stopped the last start (last known good)';
+  FLastKnownGood.Hint := 'driver.last-known-good=on: once, for the next boot only';
+  FLastKnownGood.SetBounds(PageMargin, 250, PageWidth - 2 * PageMargin, 20);
+  FLastKnownGood.Anchors := StretchAcross;
+  FLastKnownGood.OnChange := @ControlChanged;
+  FLastKnownGoodNote := TLabel.Create(Self);
+  FLastKnownGoodNote.WordWrap := True;
+  FLastKnownGoodNote.SetBounds(PageMargin + 20, 274, PageWidth - 2 * PageMargin - 20, 36);
+  FLastKnownGoodNote.Anchors := StretchAcross;
+  FThisBoot := TLabel.Create(Self);
+  FThisBoot.WordWrap := True;
+  FThisBoot.ShowsMnemonic := False;
+  FThisBoot.SetBounds(PageMargin, 316, PageWidth - 2 * PageMargin, 72);
+  FThisBoot.Anchors := StretchAcross;
 end;
 
 function TDevicesPage.PageName: string;
@@ -108,7 +141,60 @@ begin
 end;
 
 procedure TDevicesPage.LoadSettings;
+var
+  Value: string;
+  State: TDriverBootState;
+  Notice: string;
 begin
+  FBootFile := BootOptionsFile;
+  State := ReadDriverBootState;
+  if FBootFile <> '' then
+    FLoadedLastKnownGood := ReadBootOption(LastKnownGoodOption, Value) and
+      ((Value = 'on') or (Value = '1') or (Value = 'yes'))
+  else
+    FLoadedLastKnownGood := State.LastKnownGoodSetting;
+  FLastKnownGood.Checked := FLoadedLastKnownGood;
+  FLastKnownGood.Enabled := FBootFile <> '';
+  if FBootFile <> '' then
+    FLastKnownGoodNote.Text := 'A module being started when the machine hung, crashed or lost power is named in ' +
+      'the next boot''s log; with this on it is also left out of that boot. Kept in ' + FBootFile + '.'
+  else
+    FLastKnownGoodNote.Text := 'No boot volume to write to (a network boot?): set driver.last-known-good=on ' +
+      'in options.txt where the machine boots from.';
+  Notice := DriverBootNotice(State);
+  if Notice = '' then
+    FThisBoot.Text := 'This boot started every driver its devices asked for.'
+  else
+    FThisBoot.Text := 'This boot: ' + StringReplace(Trim(Notice), #10, ' ', [rfReplaceAll]);
+end;
+
+function TDevicesPage.Apply: Boolean;
+var
+  Request: TSystemSettingsRequest;
+  Error: LongInt;
+  Word: string;
+begin
+  Result := True;
+  if FLastKnownGood.Checked <> FLoadedLastKnownGood then
+  begin
+    if FLastKnownGood.Checked then
+      Word := LastKnownGoodOption + '=on'
+    else
+      Word := LastKnownGoodOption + '=';
+    Request := NewSystemSettingsRequest(SystemRequestSetBootOption);
+    SetRequestText(Request.Text, Word);
+    Error := SendAsAdministrator(Window, Request);
+    if Error <> ErrorNone then
+    begin
+      if Error <> ErrorInterrupted then
+        ShowMessageBox('Devices and drivers', 'Last known good could not be kept.'#10 + RefusalText(Error), MessageOk,
+          SignError, Window);
+      Exit(False);
+    end;
+    FLoadedLastKnownGood := FLastKnownGood.Checked;
+    Say('applied ' + Word);
+  end;
+  inherited Apply;
 end;
 
 procedure TDevicesPage.OpenDeviceManager(const Arguments: array of string);
@@ -166,6 +252,7 @@ begin
   SayControlPlace('devices-open', Window, FOpenButton);
   SayControlPlace('devices-attention', Window, FAttentionButton);
   SayControlPlace('devices-resources', Window, FResourcesButton);
+  SayControlPlace('devices-last-known-good', Window, FLastKnownGood);
 end;
 
 end.

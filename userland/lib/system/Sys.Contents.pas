@@ -118,6 +118,7 @@ uses
   Sys.Semaphores,
   Sys.NamedObjects,
   Sys.KernelOptions,
+  Sys.DriverBootState,
   Sys.ServiceControl,
   Sys.LogEncoding,
   Sys.LogRecords,

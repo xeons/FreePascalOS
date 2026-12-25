@@ -68,6 +68,8 @@ type
     FBatteryIndicator: TBatteryIndicator;
     FKeyboardIndicator: TKeyboardIndicator;
     FBalloons: TBalloons;
+    { The boot's driver notice (safe mode, last known good) was shown. }
+    FBootNoticeShown: Boolean;
     FExtraClocks: TStringArray;
     FOnLayoutChanged: TTrayEvent;
     function ScreenPlaceOf(const AreaPixels: TRectangle): TRectangle;
@@ -119,7 +121,8 @@ uses
   Desktop.BluetoothPopup,
   Desktop.BatteryPopup,
   Desktop.SmallPictures,
-  Desktop.Report;
+  Desktop.Report,
+  Sys.DriverBootState;
 
 constructor TTaskbarTray.Create(Owner: TControlWindow; Parent: TControl);
 begin
@@ -173,8 +176,36 @@ begin
     Unscaled(RectangleWidth(Pixels)), Unscaled(RectangleHeight(Pixels)));
 end;
 
+{ Once, at the first tick: safe mode, a driver last known good left out,
+  drivers disabled for this boot (Sys.DriverBootState), as a balloon. }
+procedure ShowBootNotice(Balloons: TBalloons);
+var
+  State: TDriverBootState;
+  Balloon: TBalloon;
+begin
+  State := ReadDriverBootState;
+  Balloon.Text := DriverBootNotice(State);
+  if Balloon.Text = '' then
+    Exit;
+  Balloon.Number := 0;
+  Balloon.Picture := NotificationPictureWarning;
+  if State.SafeMode then
+    Balloon.Title := 'Safe mode'
+  else if State.LastKnownGood <> '' then
+    Balloon.Title := 'A driver stopped the last start'
+  else
+    Balloon.Title := 'Drivers left out';
+  Balloon.Text := Trim(Balloon.Text) + #10'Device Manager shows which devices are left without a driver.';
+  Balloons.Add(Balloon);
+end;
+
 procedure TTaskbarTray.Tick;
 begin
+  if not FBootNoticeShown then
+  begin
+    FBootNoticeShown := True;
+    ShowBootNotice(FBalloons);
+  end;
   FVolumeIndicator.Refresh;
   FNetworkIndicator.Refresh;
   FWirelessIndicator.Refresh;
