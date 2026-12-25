@@ -111,6 +111,9 @@ const
   VectorDebug = 1;
   VectorNonMaskableInterrupt = 2;
   VectorBreakpoint = 3;
+  { Intel SDM vol. 3A 6.15, "Interrupt 8": the saved CS and RIP are
+    undefined, the program cannot be resumed or restarted. }
+  VectorDoubleFault = 8;
   VectorMachineCheck = 18;
   { DR6: which of DR0-DR3 matched. }
   DebugStatusBreakpointHits = $0F;
@@ -399,8 +402,10 @@ begin
   end;
 
   { A driver's fault, survived at its recovery point. Not a machine
-    check's or an NMI's (handled above, or never survivable). }
+    check's or an NMI's (handled above, or never survivable), nor a
+    double fault's (its saved CS and RIP are undefined: no return). }
   if (Vector <> VectorNonMaskableInterrupt) and (Vector <> VectorMachineCheck) and
+     (Vector <> VectorDoubleFault) and
      Assigned(KernelFaultHandler) and KernelFaultHandler(Frame, ExceptionNames[Vector], FaultAddress, Refusal) then
     Exit;
 
