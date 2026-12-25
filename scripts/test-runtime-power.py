@@ -57,7 +57,7 @@ shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 shutil.copytree(esp_directory, os.path.join(work, 'esp'))
 with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
-    options.write('test-exit mode=text autologin=root driver.test=runtimepower\n')
+    options.write('test-exit mode=text autologin=root driver.test=runtimepower power.runtime.auto=usb,xhci\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 
 if shutil.which('iasl') is None:
@@ -95,6 +95,9 @@ qemu = subprocess.Popen([
     '-acpitable', 'file=' + table + '.aml',
     '-device', 'pcie-root-port,id=rtpmport,bus=pcie.0,addr=0x1c.0,chassis=9,slot=9,hotplug=off',
     '-device', 'virtio-balloon-pci,bus=rtpmport,disable-legacy=on',
+    '-device', 'qemu-xhci,id=rtpmxhci,bus=pcie.0,addr=0x10.0',
+    '-device', 'usb-tablet,id=rtpmtablet,bus=rtpmxhci.0',
+    '-qmp', 'unix:' + os.path.join(work, 'qmp.socket') + ',server=on,wait=off',
     '-serial', 'pipe:' + os.path.join(work, 'serial'),
     '-display', 'none', '-no-reboot'],
     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -156,7 +159,10 @@ def run(command, seconds=60):
     counter[0] += 1
     marker = 'RTPM%d' % counter[0]
     start = len(received)
-    type_on_serial(('%s; echo %s" done"\r' % (command, marker)).encode())
+    try:
+        type_on_serial(('%s; echo %s" done"\r' % (command, marker)).encode())
+    except OSError:
+        return '', False
     ok = wait_for(marker + ' done', seconds, start)
     return bytes(received[start:]).decode(errors='replace'), ok
 
@@ -186,6 +192,35 @@ def finish():
     sys.exit(0)
 
 
+def move_tablet():
+    """Moves QEMU's usb-tablet (QMP input-send-event): its remote wakeup."""
+    import json
+    import socket
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    connection.settimeout(5)
+    try:
+        connection.connect(os.path.join(work, 'qmp.socket'))
+        reader = connection.makefile('r')
+        reader.readline()
+        connection.sendall(b'{"execute": "qmp_capabilities"}\n')
+        reader.readline()
+        for value in (8000, 16000, 24000):
+            # No device named: that is a display's; the tablet is the
+            # only absolute pointer, so it takes the events.
+            event = {'execute': 'input-send-event',
+                     'arguments': {'events': [{'type': 'abs', 'data': {'axis': 'x', 'value': value}},
+                                              {'type': 'abs', 'data': {'axis': 'y', 'value': value}}]}}
+            connection.sendall((json.dumps(event) + '\n').encode())
+            reader.readline()
+            time.sleep(0.3)
+        return True
+    except OSError as error:
+        print('     QMP: %s' % error, flush=True)
+        return False
+    finally:
+        connection.close()
+
+
 def property_line(text, name):
     for line in text.splitlines():
         if name + ':' in line:
@@ -197,7 +232,11 @@ if not wait_for('fpos:/$ ', 240):
     check(False, 'the shell started')
     finish()
 
-# 1. The driver's own checks.
+# 1. The driver's own checks (the tablet moved when it waits for a
+# remote wakeup).
+if wait_for('[rtpm-test] usb: waiting for a remote wakeup', 180):
+    time.sleep(0.5)
+    check(move_tablet(), 'QMP: the tablet moved for its remote wakeup')
 if not wait_for('[rtpm-test] done:', 120):
     check(False, 'the test driver finished its checks')
 log = bytes(received).decode(errors='replace')
@@ -247,9 +286,11 @@ check('woke from suspend to idle after' in after, 'suspend to idle woke')
 check('devices stay suspended (runtime)' in after and
       any('system sleep:' in line and not ' 0 devices stay' in line for line in after.splitlines()),
       'suspend to idle: runtime suspended devices stayed down')
-check('1 device constraints for the deepest idle state' in log + after,
+check('2 device constraints for the deepest idle state' in log + after,
       'standby: the LPS0 constraint read')
-check('0 of 1 device constraints not met going in' in after, 'standby: the port\'s constraint met')
+check('1 of 2 device constraints not met going in' in after, 'standby: the port\'s constraint met, one not')
+check('constraint not met: \\_SB_.RPDZ needs D3hot, is D0' in after,
+      'standby: the constraint of a device kept in D0 said not met')
 text, ok = run('echo still here')
 check(ok and 'still here' in text, 'the shell answers after the wake')
 

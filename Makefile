@@ -2310,9 +2310,11 @@ device-classes-test: $(DEVICE_CLASSES_TEST)
 RUNTIME_POWER_TEST := build/tools/RuntimePowerTest
 
 $(RUNTIME_POWER_TEST): tools/RuntimePowerTest/RuntimePowerTest.pas kernel/io/Io.RuntimePowerEngine.pas \
+		kernel/drivers/usb/Drivers.UsbPowerRules.pas kernel/drivers/usb/Drivers.UsbQuirks.pas \
 		shared/Runtime.Memory.pas
 	@mkdir -p build/tools/runtime-power-test-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -FEbuild/tools -FUbuild/tools/runtime-power-test-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fukernel/drivers/usb -Fushared -FEbuild/tools \
+		-FUbuild/tools/runtime-power-test-units $<
 
 .PHONY: runtime-power-host-test
 runtime-power-host-test: $(RUNTIME_POWER_TEST)

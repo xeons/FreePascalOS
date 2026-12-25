@@ -97,6 +97,7 @@ uses
   Io.DeviceManager,
   Io.UsbMatching,
   Drivers.UsbTopology,
+  Drivers.UsbPower,
   Debug.Output;
 
 const
@@ -159,6 +160,7 @@ begin
   GenericDriver.Flags := DriverFlagUsbDevice;
   GenericDriver.StopDevice := @StopUsbDevice;
   GenericDriver.RemoveDevice := @RemoveUsbDevice;
+  RegisterUsbRuntimePower;
 end;
 
 { --- Making the nodes ---------------------------------------------------------- }
@@ -428,6 +430,8 @@ begin
     Exit;
   end;
   Device^.Node := Node;
+  { Runtime power (usb_new_device), before a driver can take it. }
+  PrepareUsbDeviceNodePower(Device, DeviceReused);
   OfferNode(Node, DeviceReused);
   for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
   begin
@@ -438,6 +442,7 @@ begin
       Break;
     end;
     Device^.InterfaceNodes[Index] := Node;
+    PrepareUsbInterfaceNodePower(Node);
     OfferNode(Node, Reused);
   end;
   { Interfaces of the device's last configuration it no longer has. }

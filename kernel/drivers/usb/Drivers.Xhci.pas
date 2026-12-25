@@ -331,6 +331,20 @@ type
     KeepsNodes: Boolean;
     RemovalHandlers: array[0..MaximumDeviceHandlers - 1] of TUsbRemovalEntry;
     RemovalHandlerCount: Integer;
+    { Runtime power (Drivers.UsbPower): Linux's usb_device quirks
+      (Drivers.UsbQuirks), each interface driver's needs_remote_wakeup,
+      whether its port is suspended (U3, or a hub port's suspend
+      feature: port_is_suspended) and its remote wakeup armed
+      (do_remote_wakeup); its interrupt and bulk IN pipes stopped while
+      it is suspended (no read is queued); set up again in place while
+      suspended at runtime (its controller lost its state), so its
+      resume has no port to resume. }
+    Quirks: LongWord;
+    InterfaceNeedsRemoteWakeup: array[0..MaximumUsbInterfaces - 1] of Boolean;
+    PortSuspended: Boolean;
+    DoRemoteWakeup: Boolean;
+    PipesPaused: Boolean;
+    ResetResumed: Boolean;
   end;
 
 { The driver of xHCI controllers on PCI (class 0c:03:30), those a hot
@@ -493,6 +507,35 @@ procedure UsbEnumerateDeviceAgain(Device: PUsbDevice);
 { Wakes the port watcher of the device's controller (callable at
   dispatch level): a hub's port changed. }
 procedure UsbWakePortWatcher(Device: PUsbDevice);
+
+{ --- Runtime power, the device's side (Drivers.UsbPower) ------------------- }
+
+{ The device's interrupt and bulk IN pipes stopped for its suspend
+  (Linux's usb_hcd_flush_endpoint and xhci_stop_device): each endpoint
+  with a read queued is stopped and its dequeue pointer set past it, and
+  no read is queued until UsbResumeDevicePipes queues each again. Passive
+  level (waits for commands). }
+procedure UsbPauseDevicePipes(Device: PUsbDevice);
+procedure UsbResumeDevicePipes(Device: PUsbDevice);
+{ A device on a root port: its port to U3 (xhci_hub_control's
+  SetPortFeature SUSPEND and LINK_STATE U3), and back to U0 with the
+  resume signaling and recovery times of usb_port_resume. The resume
+  answers whether the device is still there afterwards, connected and
+  enabled (check_port_resume_type). Passive level. }
+function UsbSuspendRootPort(Device: PUsbDevice): Boolean;
+function UsbResumeRootPort(Device: PUsbDevice): Boolean;
+{ Whether one of the device's isochronous streams is open. }
+function UsbDeviceStreamsOpen(Device: PUsbDevice): Boolean;
+{ For the runtime power test: the link state of the root port of a
+  device on one (PORTSC's PLS: 0 U0, 3 U3), $FF if the device is behind
+  a hub or its controller is suspended at runtime. }
+function UsbRootPortLinkState(Device: PUsbDevice): LongWord;
+{ Whether the device's controller is suspended at runtime (its
+  registers saved, Controller Save State done). }
+function UsbControllerSuspendedAtRuntime(Device: PUsbDevice): Boolean;
+{ How many runtime resumes found a controller's state lost (and set it
+  up again), every controller together. }
+function UsbControllerLostStateCount: LongInt;
 { Each running controller's port watcher thread is started (at boot,
   once the system threads may run; a controller started after that
   starts its own). }
@@ -573,6 +616,10 @@ uses
   Drivers.UsbInterfaces,
   Drivers.UsbBus,
   Drivers.UsbHubs,
+  Drivers.UsbPowerRules,
+  Io.RuntimePower,
+  Io.RuntimePowerEngine,
+  Io.PciPower,
   Processes.Thread,
   Debug.Output;
 
@@ -758,6 +805,29 @@ type
       their memory stays the controller's until it is reset (a stop). }
     Unreleased: array[0..MaximumEnabledSlots - 1] of PUsbDevice;
     UnreleasedCount: Integer;
+    { Runtime power (xhci_suspend, xhci_resume, xhci-pci's probe): its
+      registers are not touched while it is suspended (the port watcher
+      and its interrupt leave it alone); the registers
+      xhci_save_registers keeps; its suspend quirks
+      (Drivers.UsbPowerRules); its save state was unreliable (an AMD
+      SNPS controller's broken suspend); held up for good because its
+      function cannot leave D0 (pci_choose_state). }
+    IsRuntimeSuspended: Boolean;
+    SavedCommand: LongWord;
+    SavedNotification: LongWord;
+    SavedConfigure: LongWord;
+    SavedContextArray: QWord;
+    SavedSegmentTableSize: LongWord;
+    SavedSegmentTableBase: QWord;
+    SavedDequeue: QWord;
+    SavedManagement: LongWord;
+    SavedModeration: LongWord;
+    SuspendQuirks: LongWord;
+    BrokenSuspend: Boolean;
+    HeldInD0: Boolean;
+    { When its root hubs may change state again (bus_state's
+      next_statechange, 10 ms after a bus suspend), clock ticks. }
+    NextStateChange: QWord;
   end;
 
 var
@@ -975,12 +1045,16 @@ begin
     Residue := Event.Status and $FFFFFF;
     if Residue <= Pipe.Length then
       Pipe.Handler(Device, Pipe.Buffer, Pipe.Length - Residue, Pipe.HandlerContext);
+    { A report counts as use (usbhid_mark_busy, btusb's
+      usb_mark_last_busy): the device's idle delay starts again. }
+    if Device^.Node <> nil then
+      MarkDevicePowerBusy(Device^.Node);
     if Pipe.HoldAsked then
       Pipe.Held := True
-    else
+    else if not Device^.PipesPaused then
       QueueInterruptRead(Device, Pipe);
   end
-  else if Code = CompletionMissedService then
+  else if (Code = CompletionMissedService) and not Device^.PipesPaused then
     QueueInterruptRead(Device, Pipe)
   else if IsHaltingCompletion(Code) then
   begin
@@ -1083,6 +1157,8 @@ var
   Taken: LongWord;
 begin
   Controller := PXhciController(Context);
+  if Controller^.IsRuntimeSuspended then
+    Exit;
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
   if AcknowledgeInterrupt(Controller) then
   begin
@@ -1107,6 +1183,10 @@ end;
   interrupt again before the deferred call ever ran. }
 procedure HandleXhciInterrupt(Frame: PTrapFrame; Context: Pointer);
 begin
+  { Suspended at runtime (maybe in D3hot): its registers are not read
+    (they would read as all ones, a dead controller). }
+  if PXhciController(Context)^.IsRuntimeSuspended then
+    Exit;
   if AcknowledgeInterrupt(PXhciController(Context)) then
     QueueDeferredCall(PXhciController(Context)^.ProcessEventsCall);
 end;
@@ -1446,7 +1526,7 @@ begin
   end;
 end;
 
-function UsbControlTransfer(Device: PUsbDevice; RequestType, Request: Byte; Value, Index: Word;
+function RunControlTransfer(Device: PUsbDevice; RequestType, Request: Byte; Value, Index: Word;
   Buffer: Pointer; Length: Word): Boolean;
 const
   TransferTypeNoData = 0;
@@ -1531,6 +1611,40 @@ end;
 { True if Address names an open bulk endpoint, or interrupt OUT
   endpoint, of the device (both are fed by UsbBulkTransfer's normal
   TRBs); ContextIndex is its context. }
+{ --- Holding a device up for a transfer --------------------------------------- }
+
+{ A transfer to a device that may be suspended at runtime resumes it
+  and holds it for the transfer (Linux's drivers take that hold
+  themselves, usb_autopm_get_interface; here the transfer does, for
+  every driver): not for its own runtime power routines (the runtime
+  power thread), a device being set up (no node yet) or gone. The hold
+  goes after the transfer, the idle delay starting again
+  (usb_autopm_put_interface_async's mark_last_busy). Passive level. }
+function HoldForTransfer(Device: PUsbDevice): PDeviceNode;
+begin
+  Result := nil;
+  if Device^.IsGone or (Device^.Node = nil) or OnRuntimePowerThread then
+    Exit;
+  Result := Device^.Node;
+  HoldDevicePower(Result);
+end;
+
+procedure ReleaseAfterTransfer(Node: PDeviceNode);
+begin
+  if Node <> nil then
+    ReleaseDevicePower(Node);
+end;
+
+function UsbControlTransfer(Device: PUsbDevice; RequestType, Request: Byte; Value, Index: Word;
+  Buffer: Pointer; Length: Word): Boolean;
+var
+  Held: PDeviceNode;
+begin
+  Held := HoldForTransfer(Device);
+  Result := RunControlTransfer(Device, RequestType, Request, Value, Index, Buffer, Length);
+  ReleaseAfterTransfer(Held);
+end;
+
 function IsOpenBulkEndpoint(Device: PUsbDevice; Address: Byte; out ContextIndex: LongWord): Boolean;
 begin
   Result := EndpointContextIndex(Address, ContextIndex) and (Device^.Rings[ContextIndex].Trbs <> nil) and
@@ -1608,7 +1722,7 @@ begin
     RingDoorbell(Device, ContextIndex);
 end;
 
-function UsbBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Pointer; Length: LongWord;
+function RunBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Pointer; Length: LongWord;
   out Transferred: LongWord; TimeoutMilliseconds: LongWord): TUsbTransferStatus;
 var
   Controller: PXhciController;
@@ -1675,6 +1789,16 @@ begin
       CopyFromDmaPages(Device, Buffer, Transferred);
   end;
   ReleaseMutex(Device^.TransferLock);
+end;
+
+function UsbBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Pointer; Length: LongWord;
+  out Transferred: LongWord; TimeoutMilliseconds: LongWord): TUsbTransferStatus;
+var
+  Held: PDeviceNode;
+begin
+  Held := HoldForTransfer(Device);
+  Result := RunBulkTransfer(Device, EndpointAddress, Buffer, Length, Transferred, TimeoutMilliseconds);
+  ReleaseAfterTransfer(Held);
 end;
 
 { Gives the controller endpoint context ContextIndex as recorded in
@@ -1993,13 +2117,18 @@ var
   ContextIndex: LongWord;
   Shape: TIsochronousShape;
   Stream: Integer;
+  Held: PDeviceNode;
 begin
   if (MaximumPacket = 0) or ((Address and $80) <> 0) or not EndpointContextIndex(Address, ContextIndex) then
     Exit(False);
   Stream := FreeIsochronousStream(Device, ContextIndex);
   if Stream < 0 then
     Exit(False);
+  { Up for it (a stream holds it from then on: Drivers.UsbPower's
+    check). }
+  Held := HoldForTransfer(Device);
   Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousOut, MaximumPacket, Interval);
+  ReleaseAfterTransfer(Held);
   if not Result then
     Exit;
   IsochronousShapeOf(Device, ContextIndex, False, PacketsInFlight, 1, Shape);
@@ -2014,6 +2143,7 @@ var
   ContextIndex: LongWord;
   Shape: TIsochronousShape;
   Stream: Integer;
+  Held: PDeviceNode;
 begin
   if ((RawMaximumPacket and $7FF) = 0) or ((Address and $80) = 0) or
      not EndpointContextIndex(Address, ContextIndex) then
@@ -2021,7 +2151,9 @@ begin
   Stream := FreeIsochronousStream(Device, ContextIndex);
   if Stream < 0 then
     Exit(False);
+  Held := HoldForTransfer(Device);
   Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousIn, RawMaximumPacket, Interval);
+  ReleaseAfterTransfer(Held);
   if not Result then
     Exit;
   IsochronousShapeOf(Device, ContextIndex, True, Limit, InterruptEvery, Shape);
@@ -3283,12 +3415,18 @@ end;
   were finished before: block I/O and audio stopped). The controller
   gets its rings again, emptied, in the same pages; then each device is
   set up again on its port. }
+{ The controller reset, given its rings again (emptied, in the same
+  pages) and run, then each device set up again on its port (hubs
+  before the devices behind them), with its class drivers' resume
+  handlers: after waking, and after a runtime resume that found the
+  controller's state lost. The caller holds the port lock. False if the
+  controller could not be reset or run. }
+function SetControllerUpAgain(Controller: PXhciController): Boolean; forward;
+
 procedure ResumeController(Context: Pointer);
 var
   Controller: PXhciController;
-  Known: array[0..MaximumEnabledSlots] of PUsbDevice;
   Slot: LongWord;
-  Depth: LongWord;
 begin
   Controller := PXhciController(Context);
   if ControllerRemoved(Controller) then
@@ -3302,11 +3440,19 @@ begin
   if SuspendingToIdle and not Controller^.IsDead then
     for Slot := 1 to Controller^.MaximumPorts do
       SetRootPortWake(Controller^.RootPorts, Slot, False);
+  SetControllerUpAgain(Controller);
+  ReleaseMutex(Controller^.PortLock);
+end;
+
+function SetControllerUpAgain(Controller: PXhciController): Boolean;
+var
+  Known: array[0..MaximumEnabledSlots] of PUsbDevice;
+  Slot: LongWord;
+  Depth: LongWord;
+begin
+  Result := False;
   if not ResetHostController(Controller) then
-  begin
-    ReleaseMutex(Controller^.PortLock);
     Exit;
-  end;
   for Slot := 0 to MaximumEnabledSlots do
   begin
     Known[Slot] := Controller^.Devices[Slot];
@@ -3318,10 +3464,8 @@ begin
   ResetEventRing(Controller^.EventRing);
   Controller^.PendingCommandTrb := 0;
   if not RunHostController(Controller) then
-  begin
-    ReleaseMutex(Controller^.PortLock);
     Exit;
-  end;
+  Result := True;
   BringUpRootPorts(Controller);
   { Hubs before the devices behind them. One that does not come back is
     taken away, as if unplugged (with whatever is behind it); the port
@@ -3337,7 +3481,6 @@ begin
         else if Controller^.PortDevices[Known[Slot]^.PortNumber] = Known[Slot] then
           Controller^.PortDevices[Known[Slot]^.PortNumber] := nil;
       end;
-  ReleaseMutex(Controller^.PortLock);
 end;
 
 procedure UsbAddResumeHandler(Device: PUsbDevice; Handler: TUsbResumeHandler; Context: Pointer);
@@ -3697,6 +3840,17 @@ begin
   if (Status and PortConnected) = 0 then
     Controller^.PortFailed[PortNumber] := False;
   Device := Controller^.PortDevices[PortNumber];
+  { A suspended device's remote wakeup: its link left U3 by itself (a
+    USB 2 port in resume signaling, a USB 3 link back in U0), which the
+    link state change says. Its resume is asked (usb_remote_wakeup);
+    the runtime power thread finishes the port's resume. }
+  if ((Status and PortLinkStateChange) <> 0) and (Device <> nil) and Device^.PortSuspended and
+     not Device^.IsGone and (Device^.Node <> nil) and ((Status and PortConnected) <> 0) and
+     ((RootPortLinkState(Status) = LinkStateResume) or (RootPortLinkState(Status) = LinkStateU0)) then
+  begin
+    ReportDeviceEvent(Device, ': remote wakeup');
+    RequestDevicePowerResume(Device^.Node);
+  end;
   if (Device <> nil) and Device^.EnumerateAgain and not Device^.IsGone and ((Status and PortConnected) <> 0) then
   begin
     TakePortDeviceAway(Controller, PortNumber, ': device taken away to be set up again (a better driver wants it)');
@@ -3816,7 +3970,9 @@ begin
   for Slot := 1 to MaximumEnabledSlots do
   begin
     Device := Controller^.Devices[Slot];
-    if (Device = nil) or Device^.IsGone then
+    { A device suspended at runtime has its pipes recovered when it
+      resumes (UsbResumeDevicePipes asks again). }
+    if (Device = nil) or Device^.IsGone or Device^.PipesPaused then
       Continue;
     for Index := 0 to Device^.InterruptPipeCount - 1 do
       if Device^.InterruptPipes[Index].NeedsRecovery then
@@ -3849,10 +4005,20 @@ procedure CheckPorts(Controller: PXhciController);
 var
   PortNumber: LongWord;
 begin
+  { Suspended at runtime: its registers are left alone; a change on a
+    port wakes it through its PCI function's PME, which resumes it. }
+  if Controller^.IsRuntimeSuspended then
+    Exit;
+  { Kept up while its ports are looked at (hub_event's hold on the root
+    hub), if it is up now. }
+  if (Controller^.Node <> nil) and not HoldDevicePowerIfActive(Controller^.Node) then
+    Exit;
   AcquireMutex(Controller^.PortLock);
   if Controller^.IsAsleep or Controller^.IsStopped or HandleDeadController(Controller) then
   begin
     ReleaseMutex(Controller^.PortLock);
+    if Controller^.Node <> nil then
+      ReleaseDevicePowerIdle(Controller^.Node);
     Exit;
   end;
   { Without an interrupt nobody else takes the port events off the ring. }
@@ -3863,6 +4029,8 @@ begin
   CheckHubs(Controller);
   RecoverInterruptPipes(Controller);
   ReleaseMutex(Controller^.PortLock);
+  if Controller^.Node <> nil then
+    ReleaseDevicePowerIdle(Controller^.Node);
 end;
 
 function XhciControllerCount: Integer;
@@ -3969,6 +4137,9 @@ begin
     Controller := Controllers[Index];
     if Controller^.IsStopped then
       Continue;
+    { Up while its registers are read. }
+    if Controller^.Node <> nil then
+      HoldDevicePower(Controller^.Node);
     AcquireMutex(Controller^.PortLock);
     Unpowered := 0;
     for PortNumber := 1 to Controller^.MaximumPorts do
@@ -3996,6 +4167,8 @@ begin
         WritePortSummary(Controller, PortNumber, Status);
     end;
     ReleaseMutex(Controller^.PortLock);
+    if Controller^.Node <> nil then
+      ReleaseDevicePowerIdle(Controller^.Node);
   end;
 end;
 
@@ -4359,6 +4532,618 @@ begin
   Result := nil;
 end;
 
+{ --- Runtime power ------------------------------------------------------------ }
+
+const
+  { USBCMD's Controller Save State and Controller Restore State, USBSTS's
+    Save and Restore State Status and Save/Restore Error. }
+  CommandSaveState = LongWord(1) shl 8;
+  CommandRestoreState = LongWord(1) shl 9;
+  StatusSaving = LongWord(1) shl 8;
+  StatusRestoring = LongWord(1) shl 9;
+  StatusSaveRestoreError = LongWord(1) shl 10;
+  NotificationControlRegister = $14;
+  { PORTSC's wake on connect, disconnect and over-current. }
+  PortWakeOnConnect = LongWord(1) shl 25;
+  PortWakeOnDisconnect = LongWord(1) shl 26;
+  PortWakeOnOverCurrent = LongWord(1) shl 27;
+  { xhci_suspend's wait for Save State; xhci_resume's for Controller Not
+    Ready (10 s) and Restore State (100 ms); the run after (250 ms). }
+  SaveStateMilliseconds = 20;
+  ControllerReadyMilliseconds = 10000;
+  RestoreStateMilliseconds = 100;
+  RunAgainMilliseconds = 250;
+  { xhci_set_link_state to U3 on a USB 3 port: up to 16 looks 4-8 ms
+    apart; to U0 from U3, the U3 exit's port change, up to 500 ms. }
+  LinkU3Looks = 16;
+  LinkU3LookMilliseconds = 6;
+  LinkU0Milliseconds = 500;
+  { USB 3 devices send their U3 wake again 100 ms after a first one
+    failed: xhci_resume looks again after 120 ms. }
+  WakeAgainMilliseconds = 120;
+  { xhci_bus_suspend's usleep_range(5000, 10000) after suspending ports. }
+  BusSuspendSettleMilliseconds = 10;
+  { The port lock, for a resume that sets the devices up again. }
+  PortLockMilliseconds = 5000;
+  { XHCI_PORT_POLLING_LFPS_TIME: a USB 3 port in link training is given
+    this long, ten times at most, before the bus suspends. }
+  PollingLfpsMilliseconds = 36;
+  PollingRetries = 10;
+  { xhci_bus_suspend's next_statechange (10 ms), and xhci_resume's wait
+    for a root hub resumed before it (100 ms). }
+  BusStateChangeMilliseconds = 10;
+  StateChangeSettleMilliseconds = 100;
+
+function Read64(Base: PByte; Offset: LongWord): QWord;
+begin
+  Result := QWord(Read32(Base, Offset)) or (QWord(Read32(Base, Offset + 4)) shl 32);
+end;
+
+function UsbDeviceStreamsOpen(Device: PUsbDevice): Boolean;
+var
+  Stream: Integer;
+begin
+  for Stream := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.IsochronousContexts[Stream] <> 0 then
+      Exit(True);
+  Result := False;
+end;
+
+function UsbRootPortLinkState(Device: PUsbDevice): LongWord;
+var
+  Controller: PXhciController;
+begin
+  Controller := PXhciController(Device^.Controller);
+  if (Device^.Parent <> nil) or Controller^.IsRuntimeSuspended or Controller^.IsDead then
+    Exit($FF);
+  Result := RootPortLinkState(Read32(Controller^.Operational, PortOffset(Device^.PortNumber)));
+end;
+
+var
+  LostStateResumes: LongInt = 0;
+
+function UsbControllerLostStateCount: LongInt;
+begin
+  Result := LostStateResumes;
+end;
+
+function UsbControllerSuspendedAtRuntime(Device: PUsbDevice): Boolean;
+begin
+  Result := PXhciController(Device^.Controller)^.IsRuntimeSuspended;
+end;
+
+procedure UsbPauseDevicePipes(Device: PUsbDevice);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Contexts: LongWord;
+  ContextIndex: LongWord;
+  Index: Integer;
+  Target: LongWord;
+  Ignored: LongWord;
+begin
+  Controller := PXhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Device^.PipesPaused := True;
+  Contexts := 0;
+  for Index := 0 to Device^.InterruptPipeCount - 1 do
+    if Device^.InterruptPipes[Index].Trb <> 0 then
+      Contexts := Contexts or (LongWord(1) shl Device^.InterruptPipes[Index].ContextIndex);
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  if Device^.IsGone or Controller^.IsDead then
+    Exit;
+  for ContextIndex := 2 to MaximumEndpointContexts - 1 do
+    if (Contexts and (LongWord(1) shl ContextIndex)) <> 0 then
+    begin
+      { Stopped (refused if it halted meanwhile: the port watcher's
+        recovery has it), then its dequeue pointer past the read. }
+      Target := (ContextIndex shl 16) or (Device^.SlotId shl 24);
+      RunCommand(Controller, 0, (TrbTypeStopEndpoint shl TrbTypeShift) or Target, Ignored);
+      RunCommand(Controller, RingResumePointer(Device^.Rings[ContextIndex]),
+        (TrbTypeSetDequeuePointer shl TrbTypeShift) or Target, Ignored);
+    end;
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  for Index := 0 to Device^.InterruptPipeCount - 1 do
+    if (Contexts and (LongWord(1) shl Device^.InterruptPipes[Index].ContextIndex)) <> 0 then
+      Device^.InterruptPipes[Index].Trb := 0;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+end;
+
+procedure UsbResumeDevicePipes(Device: PUsbDevice);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+  Recover: Boolean;
+begin
+  Controller := PXhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Device^.PipesPaused := False;
+  Recover := False;
+  if not Device^.IsGone then
+    for Index := 0 to Device^.InterruptPipeCount - 1 do
+      if Device^.InterruptPipes[Index].NeedsRecovery then
+        Recover := True
+      else if (Device^.InterruptPipes[Index].Trb = 0) and not Device^.InterruptPipes[Index].Held then
+        QueueInterruptRead(Device, Device^.InterruptPipes[Index]);
+  if Recover then
+    Controller^.PipesNeedRecovery := True;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  if Recover then
+    SignalEvent(Controller^.PortsChanged);
+end;
+
+{ xhci_set_link_state: the link state written with its strobe. }
+procedure SetRootPortLinkState(Controller: PXhciController; PortNumber, State: LongWord);
+var
+  Status: LongWord;
+begin
+  Status := PortStatusNeutral(Read32(Controller^.Operational, PortOffset(PortNumber)));
+  Status := (Status and not (PortLinkStateMask shl PortLinkStateShift)) or PortLinkWriteStrobe or
+    (State shl PortLinkStateShift);
+  Write32(Controller^.Operational, PortOffset(PortNumber), Status);
+end;
+
+{ The link state change bit alone written back (its port's other
+  changes are the port watcher's). }
+procedure ClearRootPortLinkChange(Controller: PXhciController; PortNumber: LongWord);
+begin
+  Write32(Controller^.Operational, PortOffset(PortNumber),
+    PortStatusNeutral(Read32(Controller^.Operational, PortOffset(PortNumber))) or PortLinkStateChange);
+end;
+
+function UsbSuspendRootPort(Device: PUsbDevice): Boolean;
+var
+  Controller: PXhciController;
+  PortNumber: LongWord;
+  Status: LongWord;
+  Look: LongWord;
+begin
+  Controller := PXhciController(Device^.Controller);
+  PortNumber := Device^.PortNumber;
+  if Controller^.IsDead or Device^.IsGone then
+    Exit(False);
+  Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+  if RootPortIsUsb3(Controller^.RootPorts, PortNumber) then
+  begin
+    { SetPortFeature(PORT_LINK_STATE, U3): the port must be enabled. }
+    if (Status and PortEnabled) = 0 then
+      Exit(False);
+    SetRootPortLinkState(Controller, PortNumber, LinkStateU3);
+    for Look := 1 to LinkU3Looks do
+    begin
+      SleepMilliseconds(LinkU3LookMilliseconds);
+      if RootPortLinkState(Read32(Controller^.Operational, PortOffset(PortNumber))) = LinkStateU3 then
+        Break;
+    end;
+    Exit(True);
+  end;
+  { SetPortFeature(PORT_SUSPEND): from U0 (back there first from U1 or
+    U2), the port enabled and not resetting. }
+  if RootPortLinkState(Status) <> LinkStateU0 then
+  begin
+    SetRootPortLinkState(Controller, PortNumber, LinkStateU0);
+    SleepMilliseconds(10);
+    Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+  end;
+  if ((Status and PortEnabled) = 0) or ((Status and PortReset) <> 0) or
+     (RootPortLinkState(Status) >= LinkStateU3) then
+    Exit(False);
+  SetRootPortLinkState(Controller, PortNumber, LinkStateU3);
+  { "wait device to enter" }
+  SleepMilliseconds(10);
+  Result := True;
+end;
+
+{ Waits for a USB 3 link to reach U0 (the U3 exit's port change). }
+function WaitForLinkU0(Controller: PXhciController; PortNumber: LongWord): Boolean;
+var
+  Waited: LongWord;
+begin
+  Waited := 0;
+  repeat
+    if RootPortLinkState(Read32(Controller^.Operational, PortOffset(PortNumber))) = LinkStateU0 then
+      Exit(True);
+    SleepMilliseconds(5);
+    Inc(Waited, 5);
+  until Waited >= LinkU0Milliseconds;
+  Result := False;
+end;
+
+function UsbResumeRootPort(Device: PUsbDevice): Boolean;
+var
+  Controller: PXhciController;
+  PortNumber: LongWord;
+  Status: LongWord;
+  State: LongWord;
+  IsUsb3: Boolean;
+begin
+  Controller := PXhciController(Device^.Controller);
+  PortNumber := Device^.PortNumber;
+  if Controller^.IsDead or Device^.IsGone then
+    Exit(False);
+  IsUsb3 := RootPortIsUsb3(Controller^.RootPorts, PortNumber);
+  Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+  State := RootPortLinkState(Status);
+  if State = LinkStateU3 then
+  begin
+    { usb_port_resume through xhci_hub_control: a USB 3 link set to U0
+      and its exit waited for; a USB 2 port driven in resume for
+      USB_RESUME_TIMEOUT, then to U0. Then usb_port_resume's own
+      USB_RESUME_TIMEOUT. }
+    if IsUsb3 then
+    begin
+      SetRootPortLinkState(Controller, PortNumber, LinkStateU0);
+      WaitForLinkU0(Controller, PortNumber);
+    end
+    else
+    begin
+      if (Status and PortEnabled) = 0 then
+        Exit(False);
+      SetRootPortLinkState(Controller, PortNumber, LinkStateResume);
+      SleepMilliseconds(UsbResumeTimeoutMilliseconds);
+      SetRootPortLinkState(Controller, PortNumber, LinkStateU0);
+    end;
+    SleepMilliseconds(UsbResumeTimeoutMilliseconds);
+  end
+  else if State = LinkStateResume then
+  begin
+    { A remote wakeup: the device signals resume; the host finishes it
+      USB_RESUME_TIMEOUT later (xhci_handle_usb2_port_link_resume), a
+      USB 3 device's link reaches U0 by itself. }
+    if IsUsb3 then
+      WaitForLinkU0(Controller, PortNumber)
+    else
+    begin
+      SleepMilliseconds(UsbResumeTimeoutMilliseconds);
+      SetRootPortLinkState(Controller, PortNumber, LinkStateU0);
+    end;
+  end
+  else if State = LinkStateRecovery then
+    WaitForLinkU0(Controller, PortNumber);
+  { SuspendCleared: the link change cleared, TRSMRCY. }
+  ClearRootPortLinkChange(Controller, PortNumber);
+  SleepMilliseconds(UsbResumeRecoveryMilliseconds);
+  { check_port_resume_type: still connected, enabled, powered and not
+    suspended. }
+  Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+  State := RootPortLinkState(Status);
+  Result := (Status <> ControllerGoneValue) and ((Status and PortConnected) <> 0) and
+    ((Status and PortEnabled) <> 0) and ((Status and PortPower) <> 0) and (State < LinkStateU3);
+end;
+
+{ xhci_bus_suspend and xhci_disable_hub_port_wake for both root hubs,
+  with wake enabled (the root hub's remote wakeup is armed at runtime:
+  the hub driver's interface needs it). Busy if a port is resuming, has
+  a new connection or an over-current. }
+function SuspendRootHubs(Controller: PXhciController): Boolean;
+var
+  PortNumber: LongWord;
+  Status: LongWord;
+  Value: LongWord;
+  Suspended: Boolean;
+  Values: array[1..MaximumRootPorts] of LongWord;
+  Retries: LongWord;
+begin
+  Result := False;
+  Suspended := False;
+  for PortNumber := 1 to Controller^.MaximumPorts do
+  begin
+    Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+    Retries := PollingRetries;
+    while RootPortIsUsb3(Controller^.RootPorts, PortNumber) and (Retries > 0) and
+      (RootPortLinkState(Status) = LinkStatePolling) do
+    begin
+      SleepMilliseconds(PollingLfpsMilliseconds);
+      Dec(Retries);
+      Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+    end;
+    Values[PortNumber] := 0;
+    if Status = ControllerGoneValue then
+      Exit;
+    if RootPortLinkState(Status) = LinkStateResume then
+      Exit;
+    if (Status and PortOverCurrentActive) <> 0 then
+      Exit;
+    Value := PortStatusNeutral(Status);
+    if ((Status and PortEnabled) <> 0) and (RootPortLinkState(Status) = LinkStateU0) then
+    begin
+      if (Status and PortConnectChange) <> 0 then
+        Exit;
+      { A port in U0 with no suspended device (one that failed to be set
+        up): to U3 as well. }
+      Value := (Value and not (PortLinkStateMask shl PortLinkStateShift)) or PortLinkWriteStrobe or
+        (LinkStateU3 shl PortLinkStateShift);
+      Suspended := True;
+    end;
+    if (Status and PortConnected) <> 0 then
+      Value := (Value or PortWakeOnOverCurrent or PortWakeOnDisconnect) and not PortWakeOnConnect
+    else
+      Value := (Value or PortWakeOnOverCurrent or PortWakeOnConnect) and not PortWakeOnDisconnect;
+    { xhci_disable_hub_port_wake: a stale internal wake of a port with
+      nothing connected cleared. }
+    if (Status and (PortConnectChange or PortConnected)) = 0 then
+      Value := Value or PortConnectChange;
+    if Value <> PortStatusNeutral(Status) then
+      Values[PortNumber] := Value;
+  end;
+  for PortNumber := 1 to Controller^.MaximumPorts do
+    if Values[PortNumber] <> 0 then
+      Write32(Controller^.Operational, PortOffset(PortNumber), Values[PortNumber]);
+  if Suspended then
+    SleepMilliseconds(BusSuspendSettleMilliseconds);
+  Controller^.NextStateChange := ClockTickCount + MillisecondsToTicks(BusStateChangeMilliseconds);
+  Result := True;
+end;
+
+{ A USB 3 root port with its link in U3 (bus_state's suspended_ports or
+  bus_suspended of the USB 3 root hub). }
+function Usb3PortSuspended(Controller: PXhciController): Boolean;
+var
+  PortNumber: LongWord;
+begin
+  for PortNumber := 1 to Controller^.MaximumPorts do
+    if RootPortIsUsb3(Controller^.RootPorts, PortNumber) and
+       (RootPortLinkState(Read32(Controller^.Operational, PortOffset(PortNumber))) = LinkStateU3) then
+      Exit(True);
+  Result := False;
+end;
+
+{ xhci_pending_portevent. }
+function PortEventPending(Controller: PXhciController): Boolean;
+var
+  PortNumber: LongWord;
+  Status: LongWord;
+begin
+  if (Read32(Controller^.Operational, UsbStatus) and StatusEventInterrupt) <> 0 then
+    Exit(True);
+  for PortNumber := 1 to Controller^.MaximumPorts do
+  begin
+    Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+    if ((Status and PortChangeBits) <> 0) or (RootPortLinkState(Status) = LinkStateResume) then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+procedure SaveControllerRegisters(Controller: PXhciController);
+begin
+  Controller^.SavedCommand := Read32(Controller^.Operational, UsbCommand);
+  Controller^.SavedNotification := Read32(Controller^.Operational, NotificationControlRegister);
+  Controller^.SavedContextArray := Read64(Controller^.Operational, ContextArrayPointer);
+  Controller^.SavedConfigure := Read32(Controller^.Operational, ConfigureRegister);
+  Controller^.SavedSegmentTableSize := Read32(Interrupter(Controller), InterrupterSegmentTableSize);
+  Controller^.SavedSegmentTableBase := Read64(Interrupter(Controller), InterrupterSegmentTableBase);
+  Controller^.SavedDequeue := Read64(Interrupter(Controller), InterrupterDequeuePointer);
+  Controller^.SavedManagement := Read32(Interrupter(Controller), InterrupterManagement);
+  Controller^.SavedModeration := Read32(Interrupter(Controller), InterrupterModeration);
+end;
+
+procedure RestoreControllerRegisters(Controller: PXhciController);
+begin
+  Write32(Controller^.Operational, UsbCommand, Controller^.SavedCommand);
+  Write32(Controller^.Operational, NotificationControlRegister, Controller^.SavedNotification);
+  Write64(Controller^.Operational, ContextArrayPointer, Controller^.SavedContextArray);
+  Write32(Controller^.Operational, ConfigureRegister, Controller^.SavedConfigure);
+  Write32(Interrupter(Controller), InterrupterSegmentTableSize, Controller^.SavedSegmentTableSize);
+  Write64(Interrupter(Controller), InterrupterSegmentTableBase, Controller^.SavedSegmentTableBase);
+  Write64(Interrupter(Controller), InterrupterDequeuePointer, Controller^.SavedDequeue);
+  Write32(Interrupter(Controller), InterrupterManagement, Controller^.SavedManagement);
+  Write32(Interrupter(Controller), InterrupterModeration, Controller^.SavedModeration);
+end;
+
+procedure ReportControllerPower(Controller: PXhciController; What: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('xhci');
+  WriteControllerName(Controller);
+  DebugWrite(': ');
+  DebugWriteLine(What);
+  DebugEndMessage;
+end;
+
+function ResetXhciAfterRuntimeSuspend(Controller: PXhciController): TRuntimePowerAnswer; forward;
+
+{ hcd_pci_runtime_suspend's xhci_pci_suspend: the root hubs suspended
+  (every device below is already: their nodes are its children), then
+  xhci_suspend: halted, the command ring emptied, the registers saved,
+  Controller Save State. Busy (the controller left running) where Linux
+  fails with a timeout. }
+function SuspendXhciAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Controller: PXhciController;
+  Status: LongWord;
+  HaltMilliseconds: LongWord;
+begin
+  Controller := ControllerOfNode(Node);
+  if (Controller = nil) or Controller^.IsStopped or Controller^.IsDead or ControllerRemoved(Controller) then
+    Exit(RuntimePowerDone);
+  if not SuspendRootHubs(Controller) then
+    Exit(RuntimePowerBusy);
+  if (Controller^.SuspendQuirks and XhciQuirkSuspendDelay) <> 0 then
+    SleepMilliseconds(2);
+  { From here its registers are not looked at by others. }
+  Controller^.IsRuntimeSuspended := True;
+  Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) and not CommandRun);
+  HaltMilliseconds := 2 * XhciMaximumHaltMicroseconds div 1000;
+  if (Controller^.SuspendQuirks and XhciQuirkSlowSuspend) <> 0 then
+    HaltMilliseconds := HaltMilliseconds * 10;
+  if not WaitForBits(Controller^.Operational, UsbStatus, StatusHalted, StatusHalted, HaltMilliseconds) then
+  begin
+    ReportControllerPower(Controller, 'did not halt for its runtime suspend; it stays up');
+    Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) or CommandRun);
+    Controller^.IsRuntimeSuspended := False;
+    Exit(RuntimePowerBusy);
+  end;
+  { xhci_clear_command_ring: emptied, its pointer given again. }
+  ResetProducerRing(Controller^.CommandRing);
+  Controller^.PendingCommandTrb := 0;
+  Write64(Controller^.Operational, CommandRingControl, Controller^.CommandRing.BusAddress or 1);
+  SaveControllerRegisters(Controller);
+  Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) or CommandSaveState);
+  Controller^.BrokenSuspend := False;
+  if not WaitForBits(Controller^.Operational, UsbStatus, StatusSaving, 0, SaveStateMilliseconds) then
+  begin
+    Status := Read32(Controller^.Operational, UsbStatus);
+    if ((Controller^.SuspendQuirks and XhciQuirkSnpsBrokenSuspend) = 0) or
+       ((Status and (StatusSaveRestoreError or StatusHostControllerError)) <> 0) then
+    begin
+      { Linux fails the suspend with the controller halted; here it is
+        set up again (the reset path of its resume) and stays up. }
+      ReportControllerPower(Controller, 'did not save its state; it stays up');
+      Controller^.IsRuntimeSuspended := False;
+      if ResetXhciAfterRuntimeSuspend(Controller) <> RuntimePowerDone then
+        Exit(RuntimePowerFailed);
+      Exit(RuntimePowerBusy);
+    end;
+    Controller^.BrokenSuspend := True;
+  end;
+  Result := RuntimePowerDone;
+end;
+
+{ Resumed devices that were suspended at runtime when the controller
+  lost its state and was set up again: their records follow. }
+procedure ResumeDevicesSetUpAgain(Controller: PXhciController; const Known: array of PUsbDevice; Count: Integer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Count - 1 do
+    if (Known[Index] <> nil) and not Known[Index]^.IsGone and (Known[Index]^.Node <> nil) then
+      RequestDevicePowerResume(Known[Index]^.Node);
+end;
+
+{ The reset half of xhci_resume (the state lost, a restore error, a
+  broken save, or XHCI_RESET_ON_RESUME): the controller set up afresh
+  and every device on it set up again in place, as after waking (Linux
+  marks them for a reset resume, done as each is resumed). }
+function ResetXhciAfterRuntimeSuspend(Controller: PXhciController): TRuntimePowerAnswer;
+var
+  Waited: LongWord;
+  Slot: LongWord;
+  Known: array[0..MaximumEnabledSlots - 1] of PUsbDevice;
+  Count: Integer;
+begin
+  Waited := 0;
+  while not TryAcquireMutex(Controller^.PortLock) do
+  begin
+    if Waited >= PortLockMilliseconds then
+    begin
+      ReportControllerPower(Controller, 'its state was lost and its port lock stays taken: not resumed');
+      Exit(RuntimePowerFailed);
+    end;
+    SleepMilliseconds(10);
+    Inc(Waited, 10);
+  end;
+  Count := 0;
+  for Slot := 1 to MaximumEnabledSlots do
+    if Controller^.Devices[Slot] <> nil then
+    begin
+      Known[Count] := Controller^.Devices[Slot];
+      Inc(Count);
+      Controller^.Devices[Slot]^.PipesPaused := False;
+      if Controller^.Devices[Slot]^.PortSuspended then
+      begin
+        Controller^.Devices[Slot]^.PortSuspended := False;
+        Controller^.Devices[Slot]^.DoRemoteWakeup := False;
+        Controller^.Devices[Slot]^.ResetResumed := True;
+      end;
+    end;
+  TakeOverFromFirmware(Controller);
+  if not SetControllerUpAgain(Controller) then
+  begin
+    ReleaseMutex(Controller^.PortLock);
+    ReportControllerPower(Controller, 'could not be set up again after its runtime suspend');
+    Exit(RuntimePowerFailed);
+  end;
+  ReleaseMutex(Controller^.PortLock);
+  ReportControllerPower(Controller, 'lost its state in its runtime suspend: set up again');
+  Inc(LostStateResumes);
+  ResumeDevicesSetUpAgain(Controller, Known, Count);
+  SignalEvent(Controller^.PortsChanged);
+  Result := RuntimePowerDone;
+end;
+
+{ hcd_pci_runtime_resume's xhci_pci_resume: xhci_resume with the state
+  kept (Controller Not Ready waited out, the registers restored, the
+  command ring given again, Controller Restore State, run), else the
+  reset path. The port watcher looks at the ports if an event waits
+  (a USB 3 device's wake given 120 ms more). }
+function ResumeXhciAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Controller: PXhciController;
+  Status: LongWord;
+  PowerLost: Boolean;
+begin
+  Controller := ControllerOfNode(Node);
+  if (Controller = nil) or not Controller^.IsRuntimeSuspended then
+    Exit(RuntimePowerDone);
+  PowerLost := Controller^.BrokenSuspend or ((Controller^.SuspendQuirks and XhciQuirkResetOnResume) <> 0);
+  { Wait a bit if the root hubs need to settle from the transition into
+    bus suspend. }
+  if ClockTickCount < Controller^.NextStateChange then
+    SleepMilliseconds(StateChangeSettleMilliseconds);
+  Controller^.IsRuntimeSuspended := False;
+  if not PowerLost then
+  begin
+    if not WaitForBits(Controller^.Operational, UsbStatus, StatusNotReady, 0, ControllerReadyMilliseconds) then
+    begin
+      ReportControllerPower(Controller, 'not ready after its runtime suspend');
+      Exit(RuntimePowerFailed);
+    end;
+    RestoreControllerRegisters(Controller);
+    Write64(Controller^.Operational, CommandRingControl, Controller^.CommandRing.BusAddress or 1);
+    Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) or CommandRestoreState);
+    if not WaitForBits(Controller^.Operational, UsbStatus, StatusRestoring, 0, RestoreStateMilliseconds) then
+    begin
+      ReportControllerPower(Controller, 'did not restore its state after its runtime suspend');
+      Exit(RuntimePowerFailed);
+    end;
+    Status := Read32(Controller^.Operational, UsbStatus);
+    if (Status and (StatusSaveRestoreError or StatusHostControllerError)) <> 0 then
+      PowerLost := True;
+  end;
+  if PowerLost then
+    Exit(ResetXhciAfterRuntimeSuspend(Controller));
+  Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) or CommandRun);
+  WaitForBits(Controller^.Operational, UsbStatus, StatusHalted, 0, RunAgainMilliseconds);
+  if not PortEventPending(Controller) then
+  begin
+    if not Usb3PortSuspended(Controller) then
+      Exit(RuntimePowerDone);
+    SleepMilliseconds(WakeAgainMilliseconds);
+    if not PortEventPending(Controller) then
+      Exit(RuntimePowerDone);
+  end;
+  SignalEvent(Controller^.PortsChanged);
+  Result := RuntimePowerDone;
+end;
+
+{ xhci_pci_common_probe's end: the controller takes part, held up for
+  good if its function cannot leave D0, else allowed if Linux allows it
+  by default (XHCI_DEFAULT_PM_RUNTIME_ALLOW). }
+procedure SetUpXhciRuntimePower(Controller: PXhciController; Node: PDeviceNode);
+begin
+  if Controller^.Pci = nil then
+    Exit;
+  Controller^.SuspendQuirks := XhciSuspendQuirks(Controller^.Pci^.VendorId, Controller^.Pci^.DeviceId,
+    Controller^.Pci^.Revision);
+  DeviceSupportsRuntimePower(Node);
+  Controller^.HeldInD0 := PciFunctionSuspendState(Node) = PciStateD0;
+  if Controller^.HeldInD0 then
+    HoldDevicePowerNoResume(Node)
+  else if XhciRuntimePowerAllowedByDefault(Controller^.Pci^.VendorId, Controller^.Pci^.DeviceId,
+       Controller^.InterfaceVersion) then
+    AllowDevicePowerDown(Node);
+end;
+
+{ xhci_pci_remove's: the hold of a controller kept in D0 given back. }
+procedure LetGoOfXhciRuntimePower(Controller: PXhciController);
+begin
+  if Controller^.HeldInD0 and (Controller^.Node <> nil) then
+    ReleaseDevicePowerNoIdle(Controller^.Node);
+  Controller^.HeldInD0 := False;
+end;
+
 { --- Stop and start ----------------------------------------------------------- }
 
 { The controller's stop (docs/architecture/stop-and-start.md): as Linux's
@@ -4411,6 +5196,8 @@ var
   Controller: PXhciController;
 begin
   Controller := ControllerOfNode(Node);
+  if Controller <> nil then
+    LetGoOfXhciRuntimePower(Controller);
   Result := (Controller = nil) or Controller^.IsStopped or StopController(Controller);
 end;
 
@@ -4555,7 +5342,11 @@ var
 begin
   StartPciController(PciOfNode(Node), Node, Started);
   if Started then
+  begin
+    if ControllerOfNode(Node) <> nil then
+      SetUpXhciRuntimePower(ControllerOfNode(Node), Node);
     Exit(DeviceStartOk);
+  end;
   SetNodeReason(Node, 'the controller could not be reset or run');
   Result := DeviceStartFailed;
 end;
@@ -4568,6 +5359,9 @@ begin
   RegisterPciDriver(XhciDescription, 'xhci', @XhciMatches[0], DeviceServiceIoSystem, @StartXhciDevice);
   XhciDescription.StopDevice := @StopXhciNode;
   XhciDescription.RemoveDevice := @RemoveXhciNode;
+  { usb_hcd_pci_pm_ops' runtime routines (the PCI controllers only). }
+  XhciDescription.RuntimeSuspend := @SuspendXhciAtRuntime;
+  XhciDescription.RuntimeResume := @ResumeXhciAtRuntime;
   { The ACPI namespace's controllers (PNP0D10, PNP0D15). }
   RegisterAcpiPlatformDriver(PlatformControllerDriver, 'xhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
   SetAcpiPlatformDriverStop(PlatformControllerDriver, @StopPlatformXhci, @RemovePlatformXhci, nil, nil);

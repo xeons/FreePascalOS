@@ -109,6 +109,10 @@ function PciPortMaySuspend(Node: PDeviceNode): Boolean;
 procedure WakePciFunctionFromD3(Node: PDeviceNode; Enable: Boolean);
 { pci_dev_run_wake. }
 function PciFunctionRunWake(Node: PDeviceNode): Boolean;
+{ pci_choose_state(dev, PMSG_SUSPEND) (pci_target_state without wake):
+  PciStateD0 when the function cannot leave D0 (no power management
+  capability and no platform power), as xhci-pci asks. }
+function PciFunctionSuspendState(Node: PDeviceNode): Byte;
 { The name of a state. }
 function PciStateName(State: Byte): PChar;
 
@@ -544,6 +548,16 @@ begin
       Exit(PciStateD0);
   end;
   Result := PciStateD3Hot;
+end;
+
+function PciFunctionSuspendState(Node: PDeviceNode): Byte;
+var
+  Power: PPciPower;
+begin
+  Power := PowerOf(PciOfNode(Node));
+  if Power = nil then
+    Exit(PciStateD0);
+  Result := TargetState(Node, Power, False);
 end;
 
 function PciFunctionRunWake(Node: PDeviceNode): Boolean;
@@ -1200,6 +1214,7 @@ begin
   Operations.Resume := @BusResume;
   Operations.Idle := @BusIdle;
   Operations.DescribeState := @BusDescribeState;
+  Operations.NoDirectComplete := False;
   RegisterRuntimePowerBus(Operations);
   RegisterRuntimePowerPoll(@PollPci, PmeTimeoutMilliseconds);
   RegisterNotifyHandler(@NoteWakeNotify);

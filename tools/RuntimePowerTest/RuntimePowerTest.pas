@@ -27,6 +27,11 @@
   each checked against what Linux's drivers/base/power/runtime.c does
   in the same case. The simulation is one thread with a clock: queued
   requests and due timers run when the test lets time pass.
+
+  Also USB selective suspend's rules (kernel/drivers/usb/
+  Drivers.UsbPowerRules.pas, Drivers.UsbQuirks.pas) against Linux's
+  driver.c autosuspend_check, message.c's remote wakeup requests,
+  hub.c's delays, quirks.c's lists and xhci-pci.c's defaults.
 }
 program RuntimePowerTest;
 
@@ -35,7 +40,9 @@ program RuntimePowerTest;
 
 uses
   SysUtils,
-  Io.RuntimePowerEngine;
+  Io.RuntimePowerEngine,
+  Drivers.UsbPowerRules,
+  Drivers.UsbQuirks;
 
 const
   MaximumDevices = 16;
@@ -514,6 +521,88 @@ begin
   SimUnlock(nil);
 end;
 
+procedure TestUsbRules;
+var
+  Device: TUsbAutosuspendDevice;
+  Interfaces: array[0..1] of TUsbInterfacePowerState;
+  Wake: Boolean;
+  Request: TUsbRemoteWakeRequest;
+begin
+  FillChar(Device, SizeOf(Device), 0);
+  FillChar(Interfaces, SizeOf(Interfaces), 0);
+  Device.CanWake := True;
+  { An unbound (disabled) interface does not count, even in use. }
+  Interfaces[0].UsageCount := 1;
+  Check(CheckUsbAutosuspend(Device, Interfaces, 1, Wake) = UsbAutosuspendAllowed,
+    'usb: a disabled interface is skipped');
+  Interfaces[0].RuntimeEnabled := True;
+  Check(CheckUsbAutosuspend(Device, Interfaces, 1, Wake) = UsbAutosuspendBusy, 'usb: an interface in use is busy');
+  Interfaces[0].UsageCount := 0;
+  Interfaces[1].RuntimeEnabled := True;
+  Interfaces[1].NeedsRemoteWakeup := True;
+  Check((CheckUsbAutosuspend(Device, Interfaces, 2, Wake) = UsbAutosuspendAllowed) and Wake,
+    'usb: remote wakeup asked of a device that can wake');
+  Device.CanWake := False;
+  Check(CheckUsbAutosuspend(Device, Interfaces, 2, Wake) = UsbAutosuspendNotSupported,
+    'usb: remote wakeup needed but not there');
+  Device.CanWake := True;
+  Device.Quirks := UsbAutosuspendQuirkResetResume;
+  Interfaces[1].NeedsRemoteWakeup := False;
+  Check(CheckUsbAutosuspend(Device, Interfaces, 2, Wake) = UsbAutosuspendNotSupported,
+    'usb: RESET_RESUME without a reset_resume routine');
+  Interfaces[0].DriverHasResetResume := True;
+  Interfaces[1].DriverHasResetResume := True;
+  Check(CheckUsbAutosuspend(Device, Interfaces, 2, Wake) = UsbAutosuspendAllowed,
+    'usb: RESET_RESUME with reset_resume routines and no wakeup');
+  Device.Quirks := 0;
+  Device.StreamsOpen := True;
+  Check(CheckUsbAutosuspend(Device, Interfaces, 2, Wake) = UsbAutosuspendBusy, 'usb: an open stream is busy');
+  Device.StreamsOpen := False;
+  Device.Gone := True;
+  Check(CheckUsbAutosuspend(Device, Interfaces, 2, Wake) = UsbAutosuspendGone, 'usb: a gone device');
+
+  UsbRemoteWakeRequest(False, True, Request);
+  Check((Request.RequestType = 0) and (Request.Request = 3) and (Request.Value = 1) and (Request.Index = 0),
+    'usb: SET_FEATURE(DEVICE_REMOTE_WAKEUP)');
+  UsbRemoteWakeRequest(False, False, Request);
+  Check((Request.Request = 1) and (Request.Value = 1), 'usb: CLEAR_FEATURE(DEVICE_REMOTE_WAKEUP)');
+  UsbRemoteWakeRequest(True, True, Request);
+  Check((Request.RequestType = 1) and (Request.Request = 3) and (Request.Value = 0) and (Request.Index = $0300),
+    'usb: SuperSpeed FUNCTION_SUSPEND with RW and LP');
+  UsbRemoteWakeRequest(True, False, Request);
+  Check((Request.Request = 3) and (Request.Index = 0), 'usb: SuperSpeed FUNCTION_SUSPEND without them');
+  Check(UsbDeviceCanWake($A0, 0, UsbQuirkIgnoreRemoteWakeup), 'usb: bmAttributes remote wakeup');
+  Check(not UsbDeviceCanWake($80, 0, UsbQuirkIgnoreRemoteWakeup), 'usb: no remote wakeup attribute');
+  Check(not UsbDeviceCanWake($A0, UsbQuirkIgnoreRemoteWakeup, UsbQuirkIgnoreRemoteWakeup),
+    'usb: IGNORE_REMOTE_WAKEUP');
+  Check(UsbRemoteWakeStillArmed(False, 2) and not UsbRemoteWakeStillArmed(False, 1),
+    'usb: a device''s remote wakeup status bit');
+  Check(UsbRemoteWakeStillArmed(True, 1) and UsbRemoteWakeStillArmed(True, 2) and
+    not UsbRemoteWakeStillArmed(True, 4), 'usb: an interface''s function remote wake bits');
+  Check((UsbDeviceAutosuspendDelay(UsbAutosuspendDelaySeconds) = 2000) and (UsbDeviceAutosuspendDelay(-1) = -1),
+    'usb: usbcore.autosuspend 2 s, -1 never');
+  Check((UsbHubAutosuspendDelay(2000) = 0) and (UsbHubAutosuspendDelay(-1) = -1), 'usb: a hub''s delay 0');
+
+  Check(UsbDeviceQuirks($046D, $0825, False) and UsbQuirkResetResume <> 0, 'usb quirks: Logitech webcam C270');
+  Check(UsbDeviceQuirks($0C45, $7056, False) and UsbQuirkIgnoreRemoteWakeup <> 0,
+    'usb quirks: Sonix keyboard ignores remote wakeup');
+  Check(UsbDeviceQuirks($1234, $5678, False) = 0, 'usb quirks: an unknown device has none');
+  Check(UsbInterfaceQuirks($046D, UsbClassVideo, 1, 0) and UsbQuirkResetResume <> 0,
+    'usb quirks: a Logitech UVC interface');
+  Check(UsbHubQuirks($0424, $5534) and UsbQuirkHubDisableAutosuspend <> 0, 'usb quirks: SMSC 5534B hub');
+  Check(UsbHubQuirks($05E3, $0610) and UsbQuirkHubCheckPortAutosuspend <> 0, 'usb quirks: a Genesys Logic hub');
+
+  Check(XhciRuntimePowerAllowedByDefault($8086, $9A13, $0110), 'xhci: Tiger Lake allowed by default');
+  Check(XhciRuntimePowerAllowedByDefault($1022, $43F7, $0110), 'xhci: AMD 43F7 allowed by default');
+  Check(XhciRuntimePowerAllowedByDefault($1B36, $000D, $0120), 'xhci: HCI 1.2 allowed by default');
+  Check(not XhciRuntimePowerAllowedByDefault($1B36, $000D, $0100), 'xhci: QEMU''s (HCI 1.0) not');
+  Check(XhciSuspendQuirks($1022, $15E0, 0) = XhciQuirkSuspendDelay or XhciQuirkSnpsBrokenSuspend,
+    'xhci: AMD 15E0 suspend delay and broken suspend');
+  Check(XhciSuspendQuirks($1106, $3483, 0) = XhciQuirkResetOnResume, 'xhci: VIA reset on resume');
+  Check((XhciSuspendQuirks($1B73, $1000, 4) and XhciQuirkSlowSuspend <> 0) and
+    (XhciSuspendQuirks($1B73, $1000, 3) and XhciQuirkSlowSuspend = 0), 'xhci: Fresco Logic PDK revision 4 slow');
+end;
+
 begin
   Env.Context := nil;
   Env.Now := @SimNow;
@@ -538,6 +627,7 @@ begin
   TestBusyAndFailing;
   TestLatencyAndUnderflow;
   TestDisabledResume;
+  TestUsbRules;
   WriteLn('runtime power: ', Passed, ' checks passed, ', FailedChecks, ' failed');
   if FailedChecks > 0 then
     Halt(1);

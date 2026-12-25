@@ -93,6 +93,9 @@ uses
   Drivers.UsbKeyboardLights,
   Io.InputEvents,
   Drivers.UsbPointer,
+  Drivers.UsbPower,
+  Io.RuntimePowerEngine,
+  Io.RuntimePower,
   Debug.Output;
 
 const
@@ -125,6 +128,8 @@ type
     ControlKeys: PUsbControlKeys;
     HasLights: Boolean;
     Lights: THidLightsLayout;
+    { A light is on (usbhid's ledcount): no autosuspend meanwhile. }
+    LightsOn: Boolean;
     { Its interface node (the ledger owner of its probe). }
     NodeId: LongWord;
   end;
@@ -188,6 +193,26 @@ begin
   Length := BuildLightsReport(Hid^.Lights, Lights, @Report[0], SizeOf(Report));
   Result := (Length > 0) and UsbControlTransfer(Hid^.Usb, ClassRequestToInterface, RequestSetReport,
     (ReportTypeOutput shl 8) or Hid^.Lights.ReportId, Hid^.InterfaceNumber, @Report[0], Length);
+  if Result then
+    Hid^.LightsOn := Lights <> 0;
+end;
+
+{ hid_suspend for an autosuspend: not while a light is on or a key is
+  held (the device marked busy instead, usbhid_mark_busy). }
+function SuspendHidAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Hid: PHidInterface;
+begin
+  Hid := PHidInterface(Node^.DriverContext);
+  if (Hid = nil) or (Hid^.Usb = nil) then
+    Exit(RuntimePowerDone);
+  if Hid^.LightsOn or ((Hid^.Keyboard <> nil) and UsbKeyboardHasKeysDown(Hid^.Keyboard)) then
+  begin
+    if Hid^.Usb^.Node <> nil then
+      MarkDevicePowerBusy(Hid^.Usb^.Node);
+    Exit(RuntimePowerBusy);
+  end;
+  Result := RuntimePowerDone;
 end;
 
 { Where the keyboard's lights are, if it has any. }
@@ -512,6 +537,8 @@ begin
   UsbAddResumeHandler(Usb, @ResumeHidInterface, Hid);
   UsbAddRemovalHandler(Usb, @RemoveHidInterface, Hid);
   UsbSetInterfaceContext(Usb, Hid);
+  { usbhid_open's: the input is always open here. }
+  UsbInterfaceNeedsRemoteWakeup(Usb, True);
   RegisterInputs(Hid);
   WriteHidSummary(Hid);
   if not UsbStartInterruptIn(Usb, Endpoint.Address, Endpoint.MaximumPacket, Endpoint.Interval, @HandleReport, Hid) then
@@ -530,6 +557,10 @@ begin
   HidMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);
   SetUsbInterfaceDriverStop(HidDriver, @StopHidInterface, @FreeHidInterface);
+  { hid_driver's supports_autosuspend and suspend (its resume restarts
+    the input pipe, which the USB core does here). }
+  HidDriver.Flags := HidDriver.Flags or DriverFlagUsbSupportsAutosuspend;
+  HidDriver.RuntimeSuspend := @SuspendHidAtRuntime;
   { The input test's counts (Io.Startup.WriteKeyboardSummary). }
   SetKeyboardCounter(KeyboardCounterUsbKeys, @UsbKeyboardKeyCount);
   SetKeyboardCounter(KeyboardCounterUsbRepeats, @UsbKeyboardRepeatCount);

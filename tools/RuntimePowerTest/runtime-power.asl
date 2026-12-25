@@ -10,9 +10,13 @@
  * make runtime-power-test's devices (scripts/test-runtime-power.py),
  * added to QEMU's q35 tables with -acpitable: the companion of the root
  * port at 00:1c.0 with one power resource for D0 and D3hot (so the port
- * goes to D3cold when it suspends), and an LPS0 device (PNP0D80) whose
- * Intel _DSM lists one device constraint, the port in D3hot or deeper,
- * for the standby constraint check.
+ * goes to D3cold when it suspends), the companion of the qemu-xhci at
+ * 00:10.0 (_PS0 and _PS3: QEMU's xHCI has no power management
+ * capability, so without one it could not leave D0 and would be held up
+ * for good, as xhci-pci's probe does), a device that stays in D0 (no
+ * driver takes it), and an LPS0 device (PNP0D80) whose Intel _DSM lists
+ * two device constraints, the port and that device in D3hot or deeper,
+ * for the standby constraint check: the first met, the second not.
  */
 DefinitionBlock ("", "SSDT", 2, "FPOS", "RTPM", 1)
 {
@@ -42,6 +46,22 @@ DefinitionBlock ("", "SSDT", 2, "FPOS", "RTPM", 1)
             }
         }
 
+        Device (RPDZ)
+        {
+            Name (_HID, "FPOS0D00")
+            Name (_UID, One)
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+            Method (_PS0, 0, NotSerialized)
+            {
+            }
+            Method (_PS3, 0, NotSerialized)
+            {
+            }
+        }
+
         Device (LPS0)
         {
             Name (_HID, "PNP0D80")
@@ -60,11 +80,21 @@ DefinitionBlock ("", "SSDT", 2, "FPOS", "RTPM", 1)
                     }
                     If ((Arg2 == One))
                     {
-                        Return (Package (One)
+                        Return (Package (0x02)
                         {
                             Package (0x03)
                             {
                                 "\\_SB.PCI0.RPT9",
+                                One,
+                                Package (0x02)
+                                {
+                                    Zero,
+                                    Package (0x02) { Zero, 0x03 }
+                                }
+                            },
+                            Package (0x03)
+                            {
+                                "\\_SB.RPDZ",
                                 One,
                                 Package (0x02)
                                 {
@@ -87,6 +117,17 @@ DefinitionBlock ("", "SSDT", 2, "FPOS", "RTPM", 1)
             Name (_ADR, 0x001C0000)
             Name (_PR0, Package (One) { RPPR })
             Name (_PR3, Package (One) { RPPR })
+            Method (_PS0, 0, NotSerialized)
+            {
+            }
+            Method (_PS3, 0, NotSerialized)
+            {
+            }
+        }
+
+        Device (XHC9)
+        {
+            Name (_ADR, 0x00100000)
             Method (_PS0, 0, NotSerialized)
             {
             }

@@ -38,7 +38,15 @@
       _PR3): the port goes to D3cold with the resource off, and back to
       D0 with it on;
     - a hold that the driver's resume fails is reported, and the driver
-      is restarted (the failed resume's recovery).
+      is restarted (the failed resume's recovery);
+    - USB selective suspend, with QEMU's usb-tablet on a qemu-xhci
+      (power.runtime.auto=usb,xhci, the xHCI given an ACPI companion so
+      it may leave D0): the tablet autosuspends after usb.autosuspend's
+      2 s, its root port in U3 with remote wakeup armed; the controller
+      suspends once it has nothing up below it; a control transfer
+      resumes both; the tablet's remote wakeup (the test script moves
+      it through QEMU's monitor once the line "usb: waiting for a
+      remote wakeup" shows) resumes it with its controller held up.
   The last line is "[rtpm-test] done: N passed, M failed".
 }
 unit Drivers.RuntimePowerTest;
@@ -52,6 +60,7 @@ procedure RegisterRuntimePowerTestDriver;
 implementation
 
 uses
+  Abi.SystemCalls,
   Kernel.Clock,
   Kernel.Scheduler,
   Processes.Thread,
@@ -64,6 +73,7 @@ uses
   Io.RuntimePowerEngine,
   Io.RuntimePower,
   Io.AcpiDevicePower,
+  Drivers.Xhci,
   Relay.Index,
   Debug.Output;
 
@@ -179,6 +189,114 @@ begin
       Result := False;
 end;
 
+{ --- USB selective suspend ------------------------------------------------------ }
+
+const
+  { QEMU's usb-tablet. }
+  QemuUsbVendor = $0627;
+  QemuTabletProduct = $0001;
+  UsbAutosuspendMilliseconds = 2000;
+  UsbWaitMilliseconds = 30000;
+  RootPortU0 = 0;
+  RootPortU3 = 3;
+
+var
+  FoundTablet: PUsbDevice = nil;
+
+function FindTablet(Device: PUsbDevice; ControllerNumber: LongWord; ControllerPci: PPciDevice;
+  Context: Pointer): Boolean;
+begin
+  Result := True;
+  if (Device^.DeviceDescriptor[8] or (Word(Device^.DeviceDescriptor[9]) shl 8) = QemuUsbVendor) and
+     (Device^.DeviceDescriptor[10] or (Word(Device^.DeviceDescriptor[11]) shl 8) = QemuTabletProduct) and
+     (Device^.Node <> nil) and (Device^.Node^.State = DeviceStateStarted) then
+  begin
+    FoundTablet := Device;
+    Result := False;
+  end;
+end;
+
+function WaitForStatusLimit(Node: PDeviceNode; Status: TRuntimePowerStatus; Limit: QWord): Int64;
+var
+  Started: QWord;
+begin
+  Started := UptimeMilliseconds;
+  while StatusOf(Node) <> Status do
+  begin
+    if UptimeMilliseconds - Started > Limit then
+      Exit(-1);
+    SleepMilliseconds(5);
+  end;
+  Result := Int64(UptimeMilliseconds - Started);
+end;
+
+procedure RunUsbChecks;
+var
+  Tablet: PUsbDevice;
+  DeviceNode: PDeviceNode;
+  ControllerNode: PDeviceNode;
+  Started: QWord;
+  Waited: Int64;
+  Status: array[0..1] of Byte;
+  Released: QWord;
+begin
+  Started := UptimeMilliseconds;
+  repeat
+    FoundTablet := nil;
+    VisitUsbDevices(@FindTablet, nil);
+    if FoundTablet <> nil then
+      Break;
+    SleepMilliseconds(100);
+  until UptimeMilliseconds - Started > UsbWaitMilliseconds;
+  Tablet := FoundTablet;
+  Check(Tablet <> nil, 'usb: the QEMU tablet found');
+  if Tablet = nil then
+    Exit;
+  DeviceNode := Tablet^.Node;
+  ControllerNode := DeviceNode^.Parent;
+
+  { 1. Idle: autosuspended (its hold given back, 2 s), U3, wake armed;
+    the controller after it. }
+  Waited := WaitForStatusLimit(DeviceNode, RuntimePowerSuspended, UsbWaitMilliseconds);
+  Check(Waited >= 0, 'usb: idle tablet autosuspended');
+  Check(Tablet^.PortSuspended and Tablet^.DoRemoteWakeup, 'usb: its port suspended with remote wakeup armed');
+  Check(WaitForStatusLimit(ControllerNode, RuntimePowerSuspended, UsbWaitMilliseconds) >= 0,
+    'usb: the xHCI suspended with every device below it down');
+  Check(UsbControllerSuspendedAtRuntime(Tablet), 'usb: the xHCI saved its state (Controller Save State)');
+
+  { 2. Use: a control transfer resumes the controller and the tablet. }
+  Check(UsbControlTransfer(Tablet, $80, 0, 0, 0, @Status[0], 2), 'usb: a transfer to the suspended tablet');
+  Released := UptimeMilliseconds;
+  Check(StatusOf(ControllerNode) = RuntimePowerActive, 'usb: the transfer resumed the xHCI');
+  Check(StatusOf(DeviceNode) = RuntimePowerActive, 'usb: the transfer resumed the tablet');
+  Check(not Tablet^.PortSuspended and (UsbRootPortLinkState(Tablet) = RootPortU0), 'usb: its root port back in U0');
+  Waited := WaitForStatusLimit(DeviceNode, RuntimePowerSuspended, UsbWaitMilliseconds);
+  Say('usb: tablet suspended again after (ms): ', Int64(UptimeMilliseconds - Released));
+  Check((Waited >= 0) and (UptimeMilliseconds - Released + 5 >= UsbAutosuspendMilliseconds),
+    'usb: suspended again after its 2 s delay');
+
+  { 3. Remote wakeup, the controller held up. }
+  Check(HoldDevicePower(ControllerNode), 'usb: the xHCI held up');
+  { QEMU's xHCI answers Controller Restore State with a restore error,
+    so each resume sets it up afresh, and the tablet resumes with it
+    (as Linux's hub_activate resumes a suspended device whose hub lost
+    power): it suspends again after its delay. }
+  if UsbControllerLostStateCount > 0 then
+    Say('usb: xHCI resumes that set it up afresh: ', UsbControllerLostStateCount);
+  Check((WaitForStatusLimit(DeviceNode, RuntimePowerSuspended, UsbWaitMilliseconds) >= 0) and
+    (UsbRootPortLinkState(Tablet) = RootPortU3), 'usb: the tablet suspended in U3 under a held xHCI');
+  DebugBeginMessage;
+  DebugWriteTag('rtpm-test');
+  DebugWriteLine('usb: waiting for a remote wakeup');
+  DebugEndMessage;
+  Waited := WaitForStatusLimit(DeviceNode, RuntimePowerActive, UsbWaitMilliseconds);
+  Check(Waited >= 0, 'usb: the tablet''s remote wakeup resumed it');
+  Check(not Tablet^.PortSuspended, 'usb: its port resumed after the wakeup');
+  ReleaseDevicePowerIdle(ControllerNode);
+  Check(WaitForStatusLimit(ControllerNode, RuntimePowerSuspended, UsbWaitMilliseconds) >= 0,
+    'usb: tablet and xHCI down again after the wakeup');
+end;
+
 procedure RunChecks(Context: Pointer);
 var
   Node: PDeviceNode;
@@ -269,6 +387,8 @@ begin
   end;
   Check(StartCount > Starts, 'driver restarted after the failed resume');
   Check(WaitForStatus(TestNode, RuntimePowerSuspended) >= 0, 'restarted device suspended again');
+
+  RunUsbChecks;
 
   DebugBeginMessage;
   DebugWriteTag('rtpm-test');

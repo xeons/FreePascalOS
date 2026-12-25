@@ -94,6 +94,12 @@ const
     console shows): the stop's fence leaves bus mastering and the IOMMU
     alone, since the display engine reads memory through them. }
   DriverFlagScansOutAfterStop = $20;
+  { A USB interface driver that supports autosuspend (Linux's
+    usb_driver.supports_autosuspend): its interface's runtime power is
+    enabled while it is bound (usb_probe_interface), so the device can
+    suspend when the interface is not in use. Without it a bound
+    interface keeps its device up. }
+  DriverFlagUsbSupportsAutosuspend = $40;
 
   { TDeviceNode.Flags past the ABI's (DeviceNodeFlag*, never shown): a
     function sub-node whose parent's driver stopped (Io.SubFunctions):

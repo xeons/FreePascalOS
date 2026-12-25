@@ -107,6 +107,10 @@ type
     Idle: TRuntimeIdleRoutine;
     { The device's state in words ("D3hot"), for Device Manager. }
     DescribeState: function(Node: PDeviceNode; Text: PChar; Capacity: PtrUInt): Boolean;
+    { Its devices are never left suspended across system sleep (USB:
+      usb_dev_prepare answers 0, so Linux's direct_complete never
+      applies); they are resumed and held as any other. }
+    NoDirectComplete: Boolean;
   end;
 
   { Run in the thread every Interval milliseconds (PCI's PME poll). }
@@ -1268,6 +1272,14 @@ begin
   DropLock;
 end;
 
+function BusRefusesDirectComplete(Node: PDeviceNode): Boolean;
+var
+  Bus: Integer;
+begin
+  Bus := BusOf(Node);
+  Result := (Bus >= 0) and Buses[Bus].NoDirectComplete;
+end;
+
 function DevicePowerStaysDownForSleep(Node: PDeviceNode): Boolean;
 begin
   TakeLock;
@@ -1323,7 +1335,8 @@ begin
       Continue;
     end;
     if Children and (Node^.Power.Status = RuntimePowerSuspended) and not Node^.Power.RequestPending and
-       not Node^.Power.Failed and ((Node^.PowerFlags and PowerFlagRecovering) = 0) then
+       not Node^.Power.Failed and ((Node^.PowerFlags and PowerFlagRecovering) = 0) and
+       not BusRefusesDirectComplete(Node) then
     begin
       StaysDown := True;
       Node^.PowerFlags := Node^.PowerFlags or PowerFlagStaysDown or PowerFlagSleepHold;
