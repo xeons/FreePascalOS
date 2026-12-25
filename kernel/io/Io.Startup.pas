@@ -102,6 +102,8 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.DeviceStopping,
+  Io.RuntimePower,
+  Io.PciPower,
   Io.SubFunctions,
   Io.DeviceComposites,
   Io.ClassDevices,
@@ -197,6 +199,10 @@ begin
     /dev/devices with them. }
   InitializeDeviceManager;
   InitializeDeviceStopping;
+  { Runtime power's thread, before the buses' nodes take part
+    (migration phase 4a). }
+  InitializeRuntimePower;
+  InitializePciPower;
   { Function sub-nodes and composite nodes (migration phase 3a). }
   InitializeSubFunctions;
   InitializeDeviceComposites;
