@@ -139,7 +139,17 @@ default.
 `readings` and `reading_age_ms`), held across a driver's restart. On
 it: the HID ambient light sensor (`als`, channel `illuminance`, scale
 0.001 lux), through `Io.AmbientLight` for the display's automatic
-brightness.
+brightness; and the HID 3D accelerometers and gravity vectors
+(`accel_3d`, `gravity`: channels `accel_x`, `accel_y`, `accel_z`, one
+shared `in_accel_scale` as Linux's `shared_by_type`, in m/s^2 per raw
+unit, e.g. `0.009806650` for thousandths of g). An accelerometer also
+has `in_accel_mount_matrix` (IIO's text, `1, 0, 0; 0, 1, 0; 0, 0, 1`),
+this kernel's `mount_matrix_source` (`hwdb`, `mount-matrix`, `ROTM` or
+`default`) and, when the machine's hwdb entry says `ACCEL_LOCATION=base`,
+`label` `accel-base` (none: the display's, as Linux's readers take it).
+See laptop-platform.md, "Motion sensors". A user-mode driver may publish
+up to four sensors through one relay (`Relay.SensorClass`): each
+reading carries the name it was published with.
 
 ## Radio switches
 
@@ -248,7 +258,10 @@ published it (or under "Device files and interfaces" without one), in
 its class's group of the By type view, with its attributes as
 properties; a held one says so. Recordings keep them (`classes.bin`,
 `class-N.bin` in the device manager folder), so `devices --from` and
-the tests read them back.
+the tests read them back. While a device of the Sensors group is chosen
+(a sensor class device: an accelerometer's `in_accel_*_raw`, a thermal
+zone) the Device Manager reads them again every 3 seconds, so its
+readings show live.
 
 ## Tests
 

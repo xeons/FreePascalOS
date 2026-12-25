@@ -303,6 +303,78 @@ backlight at most 5% a second and not for less than 5%; a level the
 person set since (by the keys or the slider) becomes an offset from the
 curve (at most 50%), so their choice is kept relative to the light.
 
+## Motion sensors
+
+A convertible's accelerometers come from the same HID sensor hub
+driver (`hid-sensor-hub`, dual mode: the user-mode package by default,
+`Drivers.HidAccelerometer` in kernel mode), after Linux's
+hid-sensor-hub, hid-sensor-accel-3d and `iio/common/hid-sensors`.
+
+**Finding them** (`Drivers.HidSensors`, host tested with synthetic
+descriptors in `tools/LaptopPlatformTest/LaptopMotionTests.pas`): every
+physical or application collection on the sensor page is a sensor, as
+`sensor_hub_probe` makes one cell `HID-SENSOR-%x` each
+(`ListHidSensorCollections`). An accelerometer (0x200073) or gravity
+vector (0x20007B) has its X, Y and Z inputs (0x453 to 0x455) and the
+common properties `hid_sensor_parse_common_attributes` reads: report
+interval (0x30E), reporting state (0x316), power state (0x319),
+sensitivity (absolute 0x30F or relative 0x311, else the data field's
+`0x1000 | 0x452` modifier), report latency (0x31B), and the input's
+sensor state and event. A field belongs to a sensor by its physical or
+application collection, as `sensor_hub_input_get_attribute_info`
+matches them. The scale is `hid_sensor_format_scale`'s: the axes' unit
+(none: g, so 9.80665; 0x11E0 m/s^2: 1; 0x1A g) times ten to the unit
+exponent, as `in_accel_scale` (`0.009806650` for thousandths of g).
+
+**Turning one on**: the feature report read (GET_REPORT), power state
+D0 and reporting "all events" written as the selector's index plus the
+field's logical minimum (the convention the ambient light sensor uses
+and the Framework hub accepts; Linux forces the minimum to 1 and writes
+the index plus 1, which for a minimum of 0 is the same value), the
+hub's own report interval kept (Linux writes one only once a client
+sets `sampling_frequency`), read back and logged:
+`[accel] \_SB_.PCI0.I2C5.SHUB: accel_3d (report 1): on, every 16 ms,
+sensitivity 0.050000, state ready`. The sensor stays on and each input
+report is a reading (Linux keeps it off under runtime PM until read and
+then asks for one with a synchronous GET_REPORT). Suspending turns it
+off.
+
+**Mount matrix and place** (`Io.SensorPlacement`, for both
+builds): systemd's `60-sensor.hwdb` entries for `HID-SENSOR-200073`
+(`Io.SensorMountMatrix`, its table copied from the hwdb file, MIT-0)
+matched against the SMBIOS system vendor, product, board and SKU as
+udev's `dmi:` modalias (spaces dropped); else the hub's ACPI device: a
+`mount-matrix` `_DSD` property (nine strings, `iio_read_mount_matrix`)
+or a `ROTM` method (three strings of -1, 0 and 1,
+`iio_read_acpi_mount_matrix`); else the identity. Linux's
+hid-sensor-accel-3d registers neither: there udev puts the hwdb's
+`ACCEL_MOUNT_MATRIX` in the environment for iio-sensor-proxy. Here the
+kernel does it (no udev; SMBIOS is root's), as `in_accel_mount_matrix`
+with `mount_matrix_source`. `ACCEL_LOCATION=base` becomes the IIO
+`label` `accel-base`; none is the display's.
+
+**The Acer Spin SP111-31** (hub `\_SB_.PCI0.I2C5.SHUB`, MSFT1234,
+HID 6243:0001, 730-byte descriptor): one accelerometer, report 1, in a
+physical collection with no application collection around it (16-bit
+signed axes, exponent -3, no unit: thousandths of g), and a custom
+sensor (0x2000E1, report 2: three signed values and three angles of 0
+to 360). The custom sensor has no LUID property, so Linux binds
+hid-sensor-custom (raw fields in sysfs, no IIO device) and so does
+nothing here: it is named in the log (`sensor HID-SENSOR-2000e1
+(application collection N): custom: Linux's hid-sensor-custom ... not
+used`). The hub's ACPI device has no `_DSD`, `ROTM` or `_ONT`, and the
+hwdb has no entry for the machine (board `Ironhide_AP`): the identity,
+the accelerometer the display's, as on Linux. With one accelerometer
+there is no hinge angle: the hinge needs a base and a display
+accelerometer (worked out by the display server when both are there).
+
+**Tablet mode** comes from intel-vbtn (`INT33D6`, `VGBS`) as the
+tablet-mode switch (`InputSwitchTabletMode`). `Io.InputEvents` keeps
+every switch's last value and tells it to the next program that opens
+`/dev/events`, so a convertible folded before the display server starts
+is a tablet to it. The display server turns the screen only in tablet
+mode (display.md, "Screen rotation").
+
 ## USB-C ports
 
 `Drivers.FrameworkUsbPorts` asks the Framework controller with

@@ -216,6 +216,12 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - The embedded controller's ([in The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight))
 - [The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor)
   - Automatic brightness ([in The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor))
+- [Motion sensors](architecture/laptop-platform.md#motion-sensors)
+  - Finding them ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Turning one on ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Mount matrix and place ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - The Acer Spin SP111-31 ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Tablet mode ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
 - [USB-C ports](architecture/laptop-platform.md#usb-c-ports)
 - [ACPI-WMI](architecture/laptop-platform.md#acpi-wmi)
   - The bus ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
@@ -591,6 +597,7 @@ Display devices, DRM/KMS entry points (see Graphics.md), the display server
 - [The display server](architecture/display.md#the-display-server)
   - Scaled surfaces ([in The display server](architecture/display.md#the-display-server))
   - How the server keeps up ([in The display server](architecture/display.md#the-display-server))
+  - Screen rotation ([in The display server](architecture/display.md#the-display-server))
 
 ### [The graphics framework](Graphics.md)
 

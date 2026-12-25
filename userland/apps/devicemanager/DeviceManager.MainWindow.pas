@@ -41,7 +41,8 @@
   go as they are plugged in and out. Typing in the search box filters
   after a short pause; while the Resources page or the By resource view
   shows, the data is read again every few seconds for the interrupt
-  rates.
+  rates, and so it is while a sensor is chosen (an accelerometer's
+  axes, a temperature: its live readings).
 }
 unit DeviceManager.MainWindow;
 
@@ -330,7 +331,11 @@ end;
 
 function TDeviceManagerWindow.WantsRates: Boolean;
 begin
-  Result := (FView = ViewByResource) or (FDetail.Page = PageResources);
+  { The resources' interrupt rates, and a sensor's readings (an
+    accelerometer's axes, a thermal zone's temperature) as they move. }
+  Result := (FView = ViewByResource) or (FDetail.Page = PageResources) or
+    ((FTreePane.Chosen <> nil) and not FTreePane.Chosen.IsGroup and (FTreePane.Chosen.Node <> nil) and
+     (GroupSensors in FTreePane.Chosen.Node.Groups));
 end;
 
 { The interrupts a second of each counted resource since the reading
@@ -450,6 +455,8 @@ begin
     Node := Chosen.Node;
   FTimeline.ShowEvents(FDeviceTree, Node);
   EnableActions;
+  if WantsRates then
+    StartTimer(RatesTimer, RatesMilliseconds);
 end;
 
 { The Action menu's device actions, for the device chosen. }
