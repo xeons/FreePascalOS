@@ -127,6 +127,12 @@ function DmaPhysicalLimit(constref Attributes: TDmaAttributes): QWord;
   Physical + SizeInBytes); False if it cannot reach all of it. }
 function TranslateDmaAddress(constref Attributes: TDmaAttributes; Physical: QWord; SizeInBytes: QWord;
   out DeviceAddress: QWord): Boolean;
+{ The same for kernel memory at Address, [Address, Address + SizeInBytes)
+  within one page: its physical address looked up in the kernel's page
+  tables first. False if Address is not mapped or the device cannot
+  reach it. }
+function TranslateDmaVirtualAddress(constref Attributes: TDmaAttributes; Address: QWord; SizeInBytes: QWord;
+  out DeviceAddress: QWord): Boolean;
 
 { SizeInBytes (rounded up to pages) of zeroed, physically contiguous
   memory the device can reach. False if there is none. }
@@ -280,6 +286,16 @@ begin
       Exit(True);
     end;
   end;
+end;
+
+function TranslateDmaVirtualAddress(constref Attributes: TDmaAttributes; Address: QWord; SizeInBytes: QWord;
+  out DeviceAddress: QWord): Boolean;
+var
+  Physical: QWord;
+begin
+  DeviceAddress := 0;
+  Result := TranslateVirtualAddress(Address, Physical) and
+    TranslateDmaAddress(Attributes, Physical, SizeInBytes, DeviceAddress);
 end;
 
 { Maps PageCount pages from Physical uncached (normal memory, not

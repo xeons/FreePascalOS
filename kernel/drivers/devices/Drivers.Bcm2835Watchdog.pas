@@ -65,7 +65,7 @@ implementation
 uses
   Runtime.Atomic,
   Kernel.Arch.Cpu,
-  Hal.Platform,
+  Kernel.Clock,
   Memory.DeviceMapping,
   Io.PlatformDevices,
   Io.DeviceMatching,
@@ -149,8 +149,8 @@ var
 begin
   ArmForTicks(ImmediateTicks);
   { 10 ticks are 150 microseconds. }
-  Deadline := HalClockNanoseconds + WaitNanoseconds;
-  while HalClockNanoseconds < Deadline do
+  Deadline := ClockNanoseconds + WaitNanoseconds;
+  while ClockNanoseconds < Deadline do
     CpuRelax;
 end;
 

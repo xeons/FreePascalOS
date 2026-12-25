@@ -25,7 +25,8 @@
   OpRegion (Io.GraphicsOpRegion), AMD GPUs' discovery binaries and
   registers (AmdGpu.Report), the HD Audio codecs' dumps
   (Drivers.HdAudio.CodecReport), USB descriptors asked for now
-  (Drivers.UsbReport), what drivers kept of their devices
+  (Drivers.UsbReport) (the drivers' readers registered with
+  Io.HardwareReports), what drivers kept of their devices
   (Io.DriverRecords), the ACPI and SMBIOS tables
   (Firmware.ReportTables), the boot's memory map and framebuffer
   (Firmware.BootFacts) and the displays (Drivers.DisplayDevice); for
@@ -62,14 +63,11 @@ uses
   Io.PciSizes,
   Io.PciExpansionRom,
   Io.GraphicsOpRegion,
-  AmdGpu.Report,
-  Usb4.Report,
   Io.PciSummary,
   Io.PlatformReport,
   Io.InterruptRouting,
-  Drivers.UsbReport,
-  Drivers.HdAudio.CodecReport,
   Io.DriverRecords,
+  Io.HardwareReports,
   Firmware.BootFacts,
   Firmware.ReportTables,
   Drivers.DisplayDevice,
@@ -80,10 +78,6 @@ uses
 const
   ChunkBytes = 1024 * 1024;
   ConventionalConfigurationBytes = 256;
-
-type
-  TDeviceMemoryReader = function(DeviceIndex: Integer; Offset: QWord; Buffer: Pointer; Count: QWord;
-    out Copied: QWord): Int64;
 
 var
   DeviceMemoryLock: TMutex;
@@ -182,7 +176,7 @@ var
   Copied: QWord;
   Error: LongInt;
 begin
-  if Index >= QWord(PciDeviceCount) then
+  if (Index >= QWord(PciDeviceCount)) or not Assigned(Reader) then
     Exit(Failure(ErrorNotFound));
   Count := Capacity;
   if Count > ChunkBytes then
@@ -297,22 +291,24 @@ var
   Domain: TAbiUsb4Domain;
   Router: TAbiUsb4Router;
   Tunnel: TAbiUsb4Tunnel;
+  Usb4: TUsb4ReportOperations;
 begin
-  if Index > QWord(High(LongInt)) then
+  Usb4 := Usb4Reports;
+  if (Index > QWord(High(LongInt))) or not Assigned(Usb4.DescribeDomain) then
     Exit(Failure(ErrorNotFound));
   case Kind of
     HardwareDataUsb4Domain:
-      if DescribeUsb4Domain(LongInt(Index), Domain) then
+      if Usb4.DescribeDomain(LongInt(Index), Domain) then
         Result := CopyItem(@Domain, SizeOf(Domain), BufferAddress, Capacity, Offset)
       else
         Result := Failure(ErrorNotFound);
     HardwareDataUsb4Router:
-      if DescribeUsb4Router(LongInt(Index), Router) then
+      if Usb4.DescribeRouter(LongInt(Index), Router) then
         Result := CopyItem(@Router, SizeOf(Router), BufferAddress, Capacity, Offset)
       else
         Result := Failure(ErrorNotFound);
   else
-    if DescribeUsb4Tunnel(LongInt(Index), Tunnel) then
+    if Usb4.DescribeTunnel(LongInt(Index), Tunnel) then
       Result := CopyItem(@Tunnel, SizeOf(Tunnel), BufferAddress, Capacity, Offset)
     else
       Result := Failure(ErrorNotFound);
@@ -330,20 +326,23 @@ var
   Configuration: PByte;
   Length: LongWord;
   Found: Boolean;
+  UsbReport: TUsbReportOperations;
 begin
   if Index > QWord(High(LongInt)) then
     Exit(Failure(ErrorNotFound));
   Result := Failure(ErrorNotFound);
+  UsbReport := UsbReports;
   case Kind of
     HardwareDataPciDevice:
       if DescribePciDevice(LongInt(Index), CallerIsRoot, Pci) then
         Result := CopyItem(@Pci, SizeOf(Pci), BufferAddress, Capacity, Offset);
     HardwareDataUsbDevice:
-      if DescribeUsbDevice(LongInt(Index), Usb) then
+      if Assigned(UsbReport.DescribeDevice) and UsbReport.DescribeDevice(LongInt(Index), Usb) then
         Result := CopyItem(@Usb, SizeOf(Usb), BufferAddress, Capacity, Offset);
     HardwareDataUsbConfiguration:
+      if Assigned(UsbReport.CopyConfiguration) then
       begin
-        Configuration := CopyUsbConfiguration(LongInt(Index), Length);
+        Configuration := UsbReport.CopyConfiguration(LongInt(Index), Length);
         if Configuration <> nil then
         begin
           Result := CopyItem(Configuration, Length, BufferAddress, Capacity, Offset);
@@ -368,15 +367,17 @@ end;
 { A codec dump, made afresh into a kernel buffer. }
 function ReadHdAudioCodec(Index, BufferAddress, Capacity, Offset: QWord): Int64;
 var
+  Reader: TCodecDumpReader;
   Buffer: Pointer;
   Size: Int64;
 begin
-  if Index > QWord(High(LongInt)) then
+  Reader := CodecReports;
+  if (Index > QWord(High(LongInt))) or not Assigned(Reader) then
     Exit(Failure(ErrorNotFound));
   Buffer := AllocateKernelMemory(HdAudioCodecDumpMaximumBytes);
   if Buffer = nil then
     Exit(Failure(ErrorOutOfMemory));
-  Size := DumpReportedCodec(LongInt(Index), Buffer, HdAudioCodecDumpMaximumBytes);
+  Size := Reader(LongInt(Index), Buffer, HdAudioCodecDumpMaximumBytes);
   if Size < 0 then
     Result := Failure(ErrorNotFound)
   else
@@ -390,10 +391,12 @@ var
   Length: LongWord;
   Error: LongInt;
 begin
+  if not Assigned(UsbReports.ReadDescriptorNow) then
+    Exit(Failure(ErrorNotFound));
   Buffer := PByte(AllocateKernelMemory(UsbDescriptorMaximumBytes));
   if Buffer = nil then
     Exit(Failure(ErrorOutOfMemory));
-  Error := ReadUsbDescriptorNow(Index, Buffer, Length);
+  Error := UsbReports.ReadDescriptorNow(Index, Buffer, Length);
   if Error <> ErrorNone then
     Result := Failure(Error)
   else
@@ -448,9 +451,9 @@ begin
           HardwareDataGraphicsOpRegion:
             Result := ReadDeviceMemory(@ReadGraphicsOpRegion, Index, BufferAddress, Capacity, Offset);
           HardwareDataAmdGpuDiscovery:
-            Result := ReadDeviceMemory(@ReadAmdGpuDiscovery, Index, BufferAddress, Capacity, Offset);
+            Result := ReadDeviceMemory(GraphicsReports.ReadAmdGpuDiscovery, Index, BufferAddress, Capacity, Offset);
           HardwareDataAmdGpuRegisters:
-            Result := ReadDeviceMemory(@ReadAmdGpuRegisters, Index, BufferAddress, Capacity, Offset);
+            Result := ReadDeviceMemory(GraphicsReports.ReadAmdGpuRegisters, Index, BufferAddress, Capacity, Offset);
           HardwareDataAcpiTable: Result := ReadAcpiTable(Index, BufferAddress, Capacity, Offset);
         else
           Result := ReadSmbios(Index, BufferAddress, Capacity, Offset);

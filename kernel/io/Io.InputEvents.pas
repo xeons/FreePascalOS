@@ -47,6 +47,18 @@ function InputIsTaken: Boolean;
 { Queues Event (its time is filled in). Any level. }
 procedure AddInputEvent(var Event: TAbiInputEvent);
 
+type
+  { The keyboards' counts the input test reads at the end
+    (Io.Startup.WriteKeyboardSummary). }
+  TKeyboardCounter = (KeyboardCounterPs2Keys, KeyboardCounterUsbKeys,
+    KeyboardCounterUsbRepeats, KeyboardCounterLightsReports);
+  TKeyboardCounterRoutine = function: QWord;
+
+{ A keyboard driver's count (at registration or start, before any key). }
+procedure SetKeyboardCounter(Counter: TKeyboardCounter; Routine: TKeyboardCounterRoutine);
+{ The count, 0 with no driver that keeps it. }
+function ReadKeyboardCounter(Counter: TKeyboardCounter): QWord;
+
 implementation
 
 uses
@@ -78,6 +90,7 @@ var
   CompleteReads: TDeferredCall;
   Taken: Boolean;
   NextSource: Int64;
+  KeyboardCounters: array[TKeyboardCounter] of TKeyboardCounterRoutine;
   { Signaled while events wait to be read. }
   Ready: TEvent;
 
@@ -157,6 +170,19 @@ end;
 function NewInputSource: Word;
 begin
   Result := Word(AtomicIncrement(NextSource) - 1);
+end;
+
+procedure SetKeyboardCounter(Counter: TKeyboardCounter; Routine: TKeyboardCounterRoutine);
+begin
+  KeyboardCounters[Counter] := Routine;
+end;
+
+function ReadKeyboardCounter(Counter: TKeyboardCounter): QWord;
+begin
+  if Assigned(KeyboardCounters[Counter]) then
+    Result := KeyboardCounters[Counter]()
+  else
+    Result := 0;
 end;
 
 function InputIsTaken: Boolean;

@@ -117,7 +117,7 @@ uses
   Bluetooth.L2capSignals,
   Bluetooth.Pairing,
   Bluetooth.Smp,
-  Bluetooth.Gatt,
+  Bluetooth.ProfileDrivers,
   Debug.Output;
 
 const
@@ -596,7 +596,8 @@ begin
     L2capSignallingChannel, L2capLeSignallingChannel:
       HandleSignals(Connection, Frame, PayloadLength);
     L2capAttributeChannel:
-      HandleAttFrame(Connection, Frame, PayloadLength);
+      if Assigned(HidProfile.HandleAttributeFrame) then
+        HidProfile.HandleAttributeFrame(Connection, Frame, PayloadLength);
     L2capSecurityManagerChannel:
       HandleSmpFrame(Connection, Frame, PayloadLength);
   else

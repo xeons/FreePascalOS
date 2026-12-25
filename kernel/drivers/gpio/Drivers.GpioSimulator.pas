@@ -57,7 +57,8 @@ uses
   Io.GpioControllers,
   Io.DeviceNodes,
   Relay.Index,
-  Debug.Output;
+  Debug.Output,
+  Relay.Admin;
 
 const
   SimulatedPins = 8;
@@ -276,6 +277,8 @@ begin
   RegisterAcpiPlatformDriver(SimulatorDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
   { docs/architecture/stop-and-start.md }
   SetAcpiPlatformDriverStop(SimulatorDriver, @StopGpioSimulator, @RemoveGpioSimulator, @RefuseGpioSimulator, nil);
+  { The tests pull its lines through the relay's admin device. }
+  SetGpioSimulatorPull(@PullGpioSimulatorLine);
 end;
 
 end.

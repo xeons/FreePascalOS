@@ -99,6 +99,9 @@ procedure NetworkCardWoke(Card: PNetworkCard);
 { Writes every card: its link and statistics (the kernel debug shell's
   netcards). }
 procedure WriteNetworkCardSummary;
+{ The library's registration (Io.BuiltinDrivers): the debug shell's
+  netcards. }
+procedure RegisterNetworkCardCommands;
 
 { Neither all zeros, all ones, nor a group (multicast) address. }
 function EthernetAddressIsUsable(const Address: TEthernetAddress): Boolean;
@@ -108,6 +111,7 @@ procedure DebugWriteEthernetAddress(const Address: TEthernetAddress);
 implementation
 
 uses
+  Kernel.DebugShell,
   Kernel.PriorityLevel,
   Debug.Output;
 
@@ -314,6 +318,11 @@ begin
     end;
   end;
   DebugEndMessage;
+end;
+
+procedure RegisterNetworkCardCommands;
+begin
+  RegisterDebugShellCommand('netcards', @WriteNetworkCardSummary);
 end;
 
 end.

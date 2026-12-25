@@ -72,10 +72,6 @@ procedure WriteKeyboardSummary;
 implementation
 
 uses
-  Drivers.UsbHid,
-  Drivers.UsbGamepads,
-  Drivers.VirtualGamepads,
-  Drivers.Ps2Mouse,
   Io.InputEvents,
   Io.Gamepads,
   Io.PciMessageInterrupts,
@@ -91,48 +87,24 @@ uses
   Io.BlockDevice,
   Io.Partitions,
   Drivers.RamDisk,
-  Drivers.Sdhci,
-  Drivers.Xhci,
-  Usb4.ConnectionManager,
-  Drivers.UsbHubs,
-  Drivers.UsbBus,
-  Drivers.QmkKeyboardBacklight,
-  Drivers.UsbStorage,
-  Drivers.UsbKeyboard,
-  Drivers.UsbKeyboardLights,
-  Drivers.UsbAudio,
-  Drivers.BluetoothUsb,
-  Drivers.UsbVideo,
-  Drivers.RtsxUsb,
-  Drivers.UsbIsoTestBinding,
   Wireless.Thread,
-  Drivers.SimulatedRadio,
-  Drivers.Genet,
   Io.Firmware,
   FileSystem.Volumes,
   Io.DiskArrival,
   Debug.Output,
   Io.InterruptRouting,
   Drivers.SerialDevice,
-  Drivers.SerialPorts,
-  Drivers.Ps2Keyboard,
   Io.ConsoleInput,
   Drivers.DiskDevices,
   Io.PartitionRescan,
   Drivers.DiskStatistics,
-  Drivers.VideoCoreMailbox,
-  Drivers.RaspberryPiBoard,
-  Power.BoardClocks,
-  Drivers.Bcm2835Watchdog,
   Io.Watchdog,
-  Drivers.Rp1,
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.DeviceStopping,
   Io.SubFunctions,
   Io.DeviceComposites,
   Io.ClassDevices,
-  Drivers.CoreTemp,
   Io.EntropySources,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
@@ -140,9 +112,7 @@ uses
   Io.PciBus,
   Io.DeviceTreeBus,
   Io.PciHotplug,
-{$ifdef CPUX86_64}
-  Iommu.EduSelfTest,
-{$endif}
+  Io.DriverStartup,
   Abi.SystemCalls;
 
 procedure ScanAllDisksForPartitions;
@@ -168,13 +138,12 @@ var
 begin
   InitializeInputEvents;
   InitializeGamepads;
-  InitializeVirtualGamepads;
   SerialByInterrupt := InitializeSerialDevice;
   if SerialByInterrupt then
     AttachConsoleInput('serial0');
-  if InitializePs2Keyboard then
-    AttachConsoleInput('keyboard');
-  InitializePs2Mouse;
+  { The virtual game pads' injector, the PS/2 keyboard (attached to the
+    console) and mouse. }
+  RunDriverStartup(DriverStageInput);
   DebugBeginMessage;
   DebugWriteTag('input');
   if SerialByInterrupt then
@@ -220,6 +189,9 @@ var
 
 procedure InitializeBuses;
 begin
+  { The drivers' routines for the start-up's stages, the input devices'
+    first. }
+  RegisterBuiltinDriverStartups;
   InitializeInputDevices;
   { The device manager and its drivers before the buses make nodes;
     /dev/devices with them. }
@@ -263,26 +235,20 @@ begin
     platform devices with working memory and interrupts before any
     driver binds them. }
   MarkDeviceServiceReady(DeviceServiceBuses);
-  ReportMissingRp1;
-  { The processor's own sensor where no driver binds one (Intel's), and
-    its random number generator as an entropy source. }
-  StartCoreTemperatureSensor;
+  { RP1 reported when missing, the processor's own sensor where no
+    driver binds one (Intel's), the IOMMU self test's device reported
+    when it did not start. }
+  RunDriverStartup(DriverStageBuses);
+  { The processor's random number generator as an entropy source. }
   RegisterProcessorEntropySource;
-{$ifdef CPUX86_64}
-  ReportIommuSelfTestNotStarted;
-{$endif}
 end;
 
 procedure InitializeIoSystem;
 begin
   { The Raspberry Pi's firmware first: the drivers ask it for clocks and
-    addresses. }
-  if InitializeVideoCoreMailbox then
-  begin
-    WriteBoardInformation;
-    { The ARM clock's scaling, its thermal limit and the fan. }
-    StartBoardPower;
-  end;
+    addresses (Drivers.RaspberryPiBoard: the board's information, the
+    ARM clock's scaling, its thermal limit and the fan). }
+  RunDriverStartup(DriverStageBoardFirmware);
   { The hardware watchdog as early as it can be found (the Pi 3/4's
     needs the mailbox), armed if the options or its driver say so;
     a device tree's is armed already (InitializeBuses), a PCI one
@@ -290,7 +256,7 @@ begin
   if not WatchdogPolicyStarted then
   begin
     if not WatchdogIsPresent then
-      InitializeBcm2835Watchdog;
+      RunDriverStartup(DriverStageWatchdog);
     StartWatchdogPolicy;
   end;
   { The PCI I/O space window (AArch64: from the root bridge's _CRS). }
@@ -298,7 +264,7 @@ begin
   { Serial ports for programs (the console's stays the kernel's): the
     ACPI namespace and device tree describe them, PCs' COM ports are
     probed. }
-  InitializeSerialPorts;
+  RunDriverStartup(DriverStageSerialPorts);
   InitializeBlockDevices;
   RegisterBlockIoPowerHandler;
   { The image a network boot brought (ramdisk0), the system volume. }
@@ -309,22 +275,7 @@ begin
   { The USB drivers (with the device manager, which matches the nodes
     of the devices xHCI finds against them; among equal ranks the
     earlier registered is tried first). }
-  RegisterUsbDeviceDriver;
-  RegisterUsbHubDriver;
-  RegisterUsbStorageDriver;
-  { Before the HID driver: a game pad's X and Y are no pointer, a
-    Framework module's raw HID interface is its backlight. }
-  RegisterUsbGamepadDriver;
-  RegisterQmkBacklightDriver;
-  RegisterUsbHidDriver;
-  RegisterUsbAudioDriver;
-  RegisterUsbBluetoothDriver;
-  RegisterUsbVideoDriver;
-  { Realtek's USB card readers (rtsx_usb). }
-  RegisterRtsxUsbDriver;
-  { A test driver's built-in half (driver.test=usb): QEMU's USB audio
-    device bound at boot as a dual-mode driver's device. }
-  RegisterUsbIsoTestDriver;
+  RunDriverStartup(DriverStageUsbDrivers);
   { The drivers of the I/O system (Io.BuiltinDrivers, in that order):
     the ACPI GPIO controllers laptop touch devices' attention lines go
     through, the ACPI I2C controllers (AMD's DesignWare ones), then the
@@ -338,18 +289,10 @@ begin
     started with them, after the PCI ones of their kinds; the Pi 4's
     ACPI GENET, xHCI and SD hosts likewise, as ACPI nodes.) What a
     TPlatformDriver binds the old way (a platform device with no node)
-    is left to the calls below. }
-  InitializeGenetAdapters;
-  { With the simradio option, the simulated radio (after the cards:
-    wlan0 stays the first card's). }
-  InitializeSimulatedRadio;
-  { Platform xHCI controllers with no node (the old way). }
-  StartPlatformXhciControllers;
-  { After NVMe and xHCI, whose drivers take what a PCIe tunnel brings;
-    in a thread of its own, nothing here waits for it. }
-  StartUsb4;
-  { Platform SD hosts with no node (the old way), after the other disks. }
-  StartPlatformSdhciControllers;
+    is left to the stage below: GENET adapters, the simulated radio,
+    platform xHCI controllers, USB4 and platform SD hosts with no node,
+    in that order (Io.BuiltinDrivers). }
+  RunDriverStartup(DriverStageIoSystemStarted);
   AttachDiskStatistics;
   ScanAllDisksForPartitions;
   InitializeDiskDevices;
@@ -372,13 +315,13 @@ begin
   DebugBeginMessage;
   DebugWriteTag('input');
   DebugWrite('keys pressed: PS/2 ');
-  DebugWriteDecimal(Ps2KeyboardKeyCount);
+  DebugWriteDecimal(ReadKeyboardCounter(KeyboardCounterPs2Keys));
   DebugWrite(', USB ');
-  DebugWriteDecimal(UsbKeyboardKeyCount);
+  DebugWriteDecimal(ReadKeyboardCounter(KeyboardCounterUsbKeys));
   DebugWrite(' (repeated ');
-  DebugWriteDecimal(UsbKeyboardRepeatCount);
+  DebugWriteDecimal(ReadKeyboardCounter(KeyboardCounterUsbRepeats));
   DebugWrite(', lights reports ');
-  DebugWriteDecimal(LightsReportsSent);
+  DebugWriteDecimal(ReadKeyboardCounter(KeyboardCounterLightsReports));
   DebugWriteLine(')');
   DebugEndMessage;
 end;

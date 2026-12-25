@@ -49,25 +49,11 @@ uses
   Io.Manager,
   Drivers.SerialPortState;
 
-type
-  { What belongs to one open of a port (TDeviceFile.Context). }
-  PSerialOpen = ^TSerialOpen;
-  TSerialOpen = record
-    IsForData: Boolean;
-    NonBlocking: Boolean;
-    { Milliseconds, or SerialTimeoutInfinite. }
-    ReadTimeout: LongWord;
-    WriteTimeout: LongWord;
-  end;
-
 function OpenSerialPort(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 function CloseSerialPort(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 function ReadSerialPort(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 function WriteSerialPort(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 
-{ Waits for Event at most Milliseconds (SerialTimeoutInfinite: no
-  limit), alertably: ErrorNone, ErrorTimedOut or ErrorInterrupted. }
-function WaitForSerialEvent(var Event: TEvent; Milliseconds: QWord): LongInt;
 { Waits until everything written has left the UART, at most Milliseconds
   (SerialTimeoutInfinite: no limit). }
 function DrainSerialPort(var Port: TSerialPort; Milliseconds: QWord): LongInt;
@@ -82,6 +68,7 @@ uses
   Kernel.Scheduler,
   Kernel.Clock,
   Drivers.SerialRing,
+  Drivers.SerialPortOpens,
   Drivers.SerialHardware;
 
 const
@@ -95,22 +82,6 @@ end;
 function OpenOf(var Request: TIoRequest): PSerialOpen;
 begin
   Result := PSerialOpen(Request.OpenFile^.Context);
-end;
-
-function WaitForSerialEvent(var Event: TEvent; Milliseconds: QWord): LongInt;
-var
-  Timeout: QWord;
-begin
-  if Milliseconds >= SerialTimeoutInfinite then
-    Timeout := InfiniteTimeout
-  else
-    Timeout := Milliseconds;
-  case WaitForEventWithOptions(Event, Timeout, True) of
-    WaitSignaled: Result := ErrorNone;
-    WaitTimedOut: Result := ErrorTimedOut;
-  else
-    Result := ErrorInterrupted;
-  end;
 end;
 
 { What is left of a timeout that started at Start (UptimeMilliseconds),

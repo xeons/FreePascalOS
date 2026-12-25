@@ -98,6 +98,9 @@ function ApproveUsb4Device(Uid: QWord): LongInt;
   "all". Returns how many. }
 function TakeUsb4Approvals(var Uids: array of QWord): Integer;
 procedure WakeUsb4Domains;
+{ Io.BuiltinDrivers: the tunnel policy and approvals as the platform's
+  USB4 controls (Power.PlatformProviders, CallSetPlatformControl). }
+procedure RegisterUsb4PlatformControls;
 
 { The domain's state into Usb4.Report. }
 procedure PublishDomain(var Domain: TUsb4Domain);
@@ -118,7 +121,8 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Options,
-  Debug.Output;
+  Debug.Output,
+  Power.PlatformProviders;
 
 const
   ApprovalCapacity = 8;
@@ -453,6 +457,15 @@ begin
   for Index := 0 to Usb4MaximumTunnels - 1 do
     if Domain.TunnelUsed[Index] and (Domain.Tunnels[Index].Kind = TunnelPcie) then
       Inc(Result);
+end;
+
+procedure RegisterUsb4PlatformControls;
+var
+  Operations: TUsb4ControlOperations;
+begin
+  Operations.SetTunnelPolicy := @SetUsb4TunnelPolicy;
+  Operations.ApproveDevice := @ApproveUsb4Device;
+  RegisterUsb4Controls(Operations);
 end;
 
 end.

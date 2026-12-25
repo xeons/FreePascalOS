@@ -34,7 +34,8 @@
      their GPEs, the embedded controller's and the power button left
      enabled (Io.AcpiEvents);
   4. the firmware told (the LPS0 device's _DSM calls, Io.LowPowerStandby)
-     and, on AMD, the PMC's OS hint (Drivers.AmdPmc);
+     and, on AMD, the PMC's OS hint (the low-power idle device,
+     Power.PlatformProviders: Drivers.AmdPmc);
   5. every processor idles in its deepest state (Kernel.IdleStates) and
      this thread waits for a wake request (Io.IdleWake); a request its
      check says no to (the lid's Notify with the lid still closed) sends
@@ -89,7 +90,7 @@ uses
   Io.IdleWake,
   Io.LowPowerStandby,
   Io.Backlight,
-  Drivers.AmdPmc,
+  Power.PlatformProviders,
   Processes.ThreadControl,
   Debug.Output;
 
@@ -172,7 +173,8 @@ var
   Slept: QWord;
   Reasons: LongWord;
   Detail: LongWord;
-  Pmc: TAmdPmcReport;
+  Pmc: TLowPowerIdleReport;
+  IdleDevice: TLowPowerIdleOperations;
   Blanked: Boolean;
 begin
   UsesAcpi := AcpiNamespaceIsLoaded and AcpiHardware.Present;
@@ -210,7 +212,9 @@ begin
   if UsesAcpi then
     EnterIdleWakeEnables;
   RunStandbyCalls(True);
-  EnterAmdPmcIdle;
+  IdleDevice := LowPowerIdleDevice;
+  if Assigned(IdleDevice.Enter) then
+    IdleDevice.Enter();
   if WakeAfterMilliseconds > 0 then
   begin
     if not TimerReady then
@@ -232,7 +236,8 @@ begin
   if WakeAfterMilliseconds > 0 then
     CancelTimer(WakeTimer);
   DisarmIdleWake;
-  LeaveAmdPmcIdle(Slept);
+  if Assigned(IdleDevice.Leave) then
+    IdleDevice.Leave(Slept);
   RunStandbyCalls(False);
   if UsesAcpi then
     LeaveIdleWakeEnables;
@@ -246,7 +251,14 @@ begin
   Inc(Report.Count);
   Report.LastMilliseconds := Slept;
   Report.LastReasons := Reasons;
-  GetAmdPmcReport(Pmc);
+  if Assigned(IdleDevice.GetReport) then
+    IdleDevice.GetReport(Pmc)
+  else
+  begin
+    Pmc.Known := False;
+    Pmc.ReachedS0i3 := False;
+    Pmc.S0i3Microseconds := 0;
+  end;
   Report.S0i3Known := Pmc.Known;
   Report.S0i3Reached := Pmc.ReachedS0i3;
   Report.S0i3Milliseconds := Pmc.S0i3Microseconds div 1000;

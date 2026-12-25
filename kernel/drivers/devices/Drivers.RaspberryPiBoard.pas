@@ -57,12 +57,21 @@ function GetBoardInformation(out Information: TBoardInformation): Boolean;
 { "Raspberry Pi 4 Model B" and the like ("Raspberry Pi" if unknown). }
 function BoardModelName(Revision: LongWord): PChar;
 procedure WriteBoardInformation;
+{ The start-up's board firmware stage (Io.DriverStartup): the machine's
+  model from the board revision, the debug shell's "board", and when
+  the firmware's mailbox is there, the board's information and its
+  clocks (Power.BoardClocks). }
+procedure StartRaspberryPiBoard;
 
 implementation
 
 uses
   Runtime.Memory,
+  Runtime.Text,
   Drivers.VideoCoreMailbox,
+  Drivers.MachineModel,
+  Kernel.DebugShell,
+  Power.BoardClocks,
   Debug.Output;
 
 const
@@ -172,6 +181,30 @@ begin
   end;
   DebugWriteLine('');
   DebugEndMessage;
+end;
+
+{ The model when the device tree names none (Drivers.MachineModel). }
+function CopyBoardModel(Buffer: PChar; Capacity: PtrUInt): Boolean;
+var
+  Board: TBoardInformation;
+begin
+  Result := GetBoardInformation(Board);
+  if Result then
+    CopyText(Buffer, BoardModelName(Board.BoardRevision), Capacity);
+end;
+
+procedure StartRaspberryPiBoard;
+begin
+  SetMachineModelSource(@CopyBoardModel);
+  RegisterDebugShellCommand('board', @WriteBoardInformation);
+  { The Raspberry Pi's firmware first: the drivers ask it for clocks and
+    addresses. }
+  if InitializeVideoCoreMailbox then
+  begin
+    WriteBoardInformation;
+    { The ARM clock's scaling, its thermal limit and the fan. }
+    StartBoardPower;
+  end;
 end;
 
 end.

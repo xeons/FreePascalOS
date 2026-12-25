@@ -250,6 +250,9 @@
 #                   current (scripts/docs-index.py regenerates it)
 #   make unsigned-loop-check  Find for-loops with an unsigned counter whose bound
 #                   can wrap when a count is zero (for I := 0 to Count - 1)
+#   make kpi-check  Check that drivers (kernel/drivers/) use only the kernel
+#                   programming interface (kernel/programming-interface.list):
+#                   their uses clauses, and the kernel build's driver objects
 #   make c-abi-check  Generate the C system call header (<freepascalos/abi.h>)
 #                   from shared/Abi.SystemCalls.inc and check that it compiles and
 #                   declares every name mlibc's sysdeps and the ports use
@@ -393,6 +396,10 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/processes kernel/processes/$(ARCH) \
 	kernel/firmware kernel/firmware/$(ARCH) \
 	kernel/io \
+	kernel/devices \
+	kernel/input \
+	kernel/graphics \
+	kernel/iommu \
 	kernel/relay \
 	kernel/power \
 	kernel/network \
@@ -421,7 +428,6 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/tpm \
 	kernel/drivers/mei \
 	kernel/drivers/hwmon \
-	kernel/drivers/graphics \
 	kernel/drivers/graphics/intel \
 	kernel/drivers/graphics/amd \
 	kernel/filesystems \
@@ -904,7 +910,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
+test: touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -953,6 +959,16 @@ docs-check:
 # logging, waits, the heap); see scripts/check-interrupt-handlers.py.
 interrupt-handler-check:
 	@python3 -I scripts/check-interrupt-handlers.py
+
+# Drivers use only the kernel programming interface: the units and symbols
+# kernel/programming-interface.list names, their own group's units and the
+# library units (docs/architecture/driver-framework.md, "The kernel
+# programming interface"); see scripts/check-kpi.py. The objects of the
+# last kernel build are checked too (those older than their source are
+# skipped).
+.PHONY: kpi-check
+kpi-check:
+	@python3 -I scripts/check-kpi.py --objects $(KERNEL_OBJECT_DIRECTORY) --nm $(NM)
 
 # For-loops whose counter is unsigned and whose bound goes below zero when a
 # count is zero ("for Index := 0 to Count - 1" with a LongWord Index runs
@@ -1775,11 +1791,11 @@ gem-descriptor-test: $(GEM_DESCRIPTOR_TEST)
 # (Sys.SerialSettingsText).
 SERIAL_PORT_TEST := build/tools/SerialPortTest
 
-$(SERIAL_PORT_TEST): tools/SerialPortTest/SerialPortTest.pas kernel/drivers/serial/Drivers.SerialRing.pas \
+$(SERIAL_PORT_TEST): tools/SerialPortTest/SerialPortTest.pas kernel/devices/Drivers.SerialRing.pas \
 		kernel/drivers/serial/Drivers.UartFormats.pas shared/SerialLineSettings.pas shared/Abi.SystemCalls.pas \
 		shared/Abi.SerialPorts.inc userland/lib/system/Sys.SerialSettingsText.pas
 	@mkdir -p build/tools/serial-port-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/serial -Fushared -Fishared -Fuuserland/lib/system -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/serial -Fukernel/devices -Fushared -Fishared -Fuuserland/lib/system -FEbuild/tools \
 		-FUbuild/tools/serial-port-units $<
 
 serial-port-test: $(SERIAL_PORT_TEST)
@@ -1805,15 +1821,15 @@ partition-test: $(PARTITION_TEST)
 # The graphics framework's pure logic (docs/Graphics.md): range allocator,
 # memory manager, fences and timelines, scheduler, handle tables, KMS checks.
 GRAPHICS_LOGIC_TEST := build/tools/GraphicsLogicTest
-GRAPHICS_LOGIC_SOURCES := $(wildcard tools/GraphicsLogicTest/*.pas) kernel/drivers/graphics/Graphics.RangeAllocator.pas \
-	kernel/drivers/graphics/Graphics.MemoryManager.pas kernel/drivers/graphics/Graphics.TimelinePoints.pas \
-	kernel/drivers/graphics/Graphics.SchedulerQueues.pas kernel/drivers/graphics/Graphics.HandleTables.pas \
-	kernel/drivers/graphics/Graphics.KmsState.pas kernel/drivers/graphics/Graphics.KmsChecks.pas \
+GRAPHICS_LOGIC_SOURCES := $(wildcard tools/GraphicsLogicTest/*.pas) kernel/graphics/Graphics.RangeAllocator.pas \
+	kernel/graphics/Graphics.MemoryManager.pas kernel/graphics/Graphics.TimelinePoints.pas \
+	kernel/graphics/Graphics.SchedulerQueues.pas kernel/graphics/Graphics.HandleTables.pas \
+	kernel/graphics/Graphics.KmsState.pas kernel/graphics/Graphics.KmsChecks.pas \
 	shared/Abi.Graphics.pas $(GRAPHICS_ABI_SOURCES)
 
 $(GRAPHICS_LOGIC_TEST): $(GRAPHICS_LOGIC_SOURCES)
 	@mkdir -p build/tools/graphics-logic-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/GraphicsLogicTest -Fukernel/drivers/graphics -Fushared -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/GraphicsLogicTest -Fukernel/graphics -Fushared -FEbuild/tools \
 		-FUbuild/tools/graphics-logic-units tools/GraphicsLogicTest/GraphicsLogicTest.pas
 
 graphics-logic-test: $(GRAPHICS_LOGIC_TEST)
@@ -1824,14 +1840,14 @@ graphics-logic-test: $(GRAPHICS_LOGIC_TEST)
 # engines' context layout and commands, the DMC firmware parser.
 INTEL_GPU_TEST := build/tools/IntelGpuTest
 INTEL_GPU_SOURCES := $(wildcard tools/IntelGpuTest/*.pas) $(wildcard kernel/drivers/graphics/intel/*.pas) \
-	kernel/drivers/devices/Drivers.Edid.pas kernel/drivers/devices/Drivers.DisplayModes.pas \
-	kernel/drivers/devices/Drivers.EdidCta.pas kernel/drivers/devices/Drivers.CeaModes.pas \
-	kernel/drivers/devices/Drivers.CeaModeTable.inc kernel/drivers/devices/Drivers.HdmiInfoframes.pas \
+	kernel/graphics/Drivers.Edid.pas kernel/graphics/Drivers.DisplayModes.pas \
+	kernel/graphics/Drivers.EdidCta.pas kernel/graphics/Drivers.CeaModes.pas \
+	kernel/graphics/Drivers.CeaModeTable.inc kernel/graphics/Drivers.HdmiInfoframes.pas \
 	shared/Abi.Graphics.pas $(GRAPHICS_ABI_SOURCES)
 
 $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
 	@mkdir -p build/tools/intel-gpu-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/IntelGpuTest -Fukernel/drivers/graphics/intel -Fukernel/drivers/devices -Fushared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/IntelGpuTest -Fukernel/drivers/graphics/intel -Fukernel/graphics -Fushared \
 		-FEbuild/tools -FUbuild/tools/intel-gpu-units tools/IntelGpuTest/IntelGpuTest.pas
 
 # The DMC files of linux-firmware's download are parsed too when it is
@@ -1898,10 +1914,10 @@ hdmi-audio-test: $(HDMI_AUDIO_TEST)
 HDA_CODEC_TEST := build/tools/HdAudioTest
 
 $(HDA_CODEC_TEST): $(wildcard tools/HdAudioTest/*.pas) $(wildcard kernel/drivers/sound/Drivers.HdAudio.*.pas) \
-		kernel/drivers/graphics/Graphics.Eld.pas kernel/io/Io.SubFunctionMatching.pas kernel/io/Io.DeviceMatching.pas \
+		kernel/graphics/Graphics.Eld.pas kernel/io/Io.SubFunctionMatching.pas kernel/io/Io.DeviceMatching.pas \
 		shared/Abi.Devices.inc shared/Abi.HardwareData.inc userland/lib/devices/HardwareReport.CodecText.pas
 	@mkdir -p build/tools/hda-codec-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/sound -Fukernel/drivers/graphics -Fukernel/io -Fushared -Fishared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/sound -Fukernel/graphics -Fukernel/io -Fushared -Fishared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Futools/HdAudioTest -Fuuserland/lib/devices -FEbuild/tools \
 		-FUbuild/tools/hda-codec-units tools/HdAudioTest/HdAudioTest.pas
 
@@ -1914,9 +1930,9 @@ hda-codec-test: $(HDA_CODEC_TEST)
 DISPLAY_AUDIO_TEST := build/tools/DisplayAudioTest
 
 $(DISPLAY_AUDIO_TEST): tools/DisplayAudioTest/DisplayAudioTest.pas kernel/drivers/graphics/intel/Drivers.IntelAudio.pas \
-		kernel/drivers/graphics/amd/AmdGpu.Audio.pas kernel/drivers/graphics/Graphics.Eld.pas
+		kernel/drivers/graphics/amd/AmdGpu.Audio.pas kernel/graphics/Graphics.Eld.pas
 	@mkdir -p build/tools/display-audio-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/graphics -Fukernel/drivers/graphics/intel \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/graphics -Fukernel/drivers/graphics/intel \
 		-Fukernel/drivers/graphics/amd -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -FEbuild/tools \
 		-FUbuild/tools/display-audio-units $<
 
@@ -1968,14 +1984,14 @@ USB_DESCRIPTOR_TEST := build/tools/UsbDescriptorTest
 HOST_RUNTIME_ARCH := $(if $(filter aarch64 arm64,$(shell uname -m)),arm64,amd64)
 
 $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/drivers/usb/Drivers.UsbDescriptors.pas \
-		kernel/drivers/usb/Drivers.HidReports.pas kernel/drivers/usb/Drivers.XhciTrbs.pas \
+		kernel/drivers/hid/Drivers.HidReports.pas kernel/drivers/usb/Drivers.XhciTrbs.pas \
 		kernel/drivers/usb/Drivers.XhciTransfers.pas kernel/drivers/usb/Drivers.UsbTopology.pas \
 		kernel/drivers/usb/Drivers.UsbHubDescriptors.pas kernel/drivers/usb/Drivers.XhciProtocols.pas \
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
-		kernel/drivers/usb/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
+		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
 		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)
@@ -1990,13 +2006,14 @@ CAMERA_TEST := build/tools/CameraTest
 
 $(CAMERA_TEST): tools/CameraTest/CameraTest.pas kernel/drivers/usb/Drivers.UvcDescriptors.pas \
 		kernel/drivers/usb/Drivers.UvcControls.pas kernel/drivers/usb/Drivers.UvcPayload.pas \
-		kernel/drivers/usb/Drivers.UvcModes.pas kernel/relay/Relay.VirtualCameraModel.pas \
+		kernel/drivers/usb/Drivers.UvcModes.pas kernel/drivers/usb/Relay.VirtualCameraModel.pas \
+		kernel/io/Drivers.UsbFunctionInterfaces.pas \
 		kernel/drivers/usb/Drivers.XhciIsochronousTracking.pas kernel/drivers/usb/Drivers.XhciContexts.pas \
 		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Abi.Drivers.inc shared/Runtime.Memory.pas \
 		$(wildcard tools/CameraTest/*.pas) $(wildcard userland/lib/drivers/usb-video/*.pas) \
 		$(wildcard userland/lib/driver/*.pas)
 	@mkdir -p build/tools/camera-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/relay -Fushared -Fishared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/relay -Fukernel/io -Fushared -Fishared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fuuserland/lib/driver -Fuuserland/lib/drivers/usb-video \
 		-Futools/CameraTest -FEbuild/tools -FUbuild/tools/camera-units $<
 
@@ -2022,10 +2039,10 @@ acp-audio-test: $(ACP_AUDIO_TEST)
 GAMEPAD_REPORT_TEST := build/tools/GamepadReportTest
 
 $(GAMEPAD_REPORT_TEST): tools/GamepadReportTest/GamepadReportTest.pas $(wildcard tools/GamepadReportTest/*.pas) \
-		$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.HidReports.pas \
+		$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/hid/Drivers.HidReports.pas \
 		shared/Abi.SystemCalls.pas shared/Abi.Gamepads.inc shared/Runtime.Memory.pas
 	@mkdir -p build/tools/gamepad-report-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fushared -Fishared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fukernel/drivers/hid -Fushared -Fishared \
 		-Futools/UsbDescriptorTest -Futools/GamepadReportTest -FEbuild/tools -FUbuild/tools/gamepad-report-units $<
 
 gamepad-report-test: $(GAMEPAD_REPORT_TEST)
@@ -2129,8 +2146,8 @@ USB_DRIVER_REPLAY_TEST := build/tools/UsbDriverReplayTest
 USB_DRIVER_REPLAY_TEST_UNITS := build/tools/usb-driver-replay-test-units
 USB_DRIVER_REPLAY_TEST_SOURCES := tools/UsbDriverReplayTest/UsbDriverReplayTest.pas $(wildcard tools/UsbDriverReplayTest/*.pas) \
 	tools/CryptoTest/TestChecks.pas tools/GamepadReportTest/GamepadReportSamples.pas kernel/relay/Relay.UsbPolicy.pas \
-	kernel/drivers/usb/Drivers.UsbFunctionInterfaces.pas \
-	$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.QmkVia.pas kernel/drivers/usb/Drivers.HidReports.pas \
+	kernel/io/Drivers.UsbFunctionInterfaces.pas \
+	$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.QmkVia.pas kernel/drivers/hid/Drivers.HidReports.pas \
 	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
 	$(wildcard userland/lib/drivers/*/*.pas) $(wildcard userland/lib/drivers/*/driver.toml) \
 	userland/system/printservice/Print.Protocol.pas userland/system/fingerprintservice/Fingerprint.Messages.pas \
@@ -2140,7 +2157,7 @@ $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 	@mkdir -p $(USB_DRIVER_REPLAY_TEST_UNITS)
 	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Futools/GamepadReportTest -Futools/UsbDriverReplayTest \
 		-Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fukernel/drivers/gamepads \
-		-Fukernel/drivers/usb -Fuuserland/lib/driver -Fuuserland/lib/drivers/qmk-backlight \
+		-Fukernel/drivers/usb -Fukernel/io -Fukernel/drivers/hid -Fuuserland/lib/driver -Fuuserland/lib/drivers/qmk-backlight \
 		-Fuuserland/lib/drivers/gamepad-vendor -Fuuserland/lib/drivers/usbtest -Fuuserland/lib/drivers/usbisotest \
 		-Fuuserland/lib/drivers/usb-serial -Fuuserland/lib/drivers/usb-printer -Fuuserland/system/printservice \
 		-Fuuserland/lib/drivers/goodix-fingerprint -Fuuserland/system/fingerprintservice \
@@ -2196,9 +2213,9 @@ i2c-driver-replay-test: $(I2C_DRIVER_REPLAY_TEST)
 IOMMU_TEST := build/tools/IommuTest
 
 $(IOMMU_TEST): tools/IommuTest/IommuTest.pas tools/IommuTest/framework16-ivrs.dat kernel/firmware/Firmware.IvrsTable.pas \
-		kernel/firmware/Firmware.DmarTable.pas kernel/io/Io.IovaAllocator.pas kernel/drivers/iommu/Iommu.PageTables.pas shared/Runtime.Memory.pas
+		kernel/firmware/Firmware.DmarTable.pas kernel/io/Io.IovaAllocator.pas kernel/iommu/Iommu.PageTables.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/iommu-test-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fukernel/io -Fukernel/drivers/iommu -Fushared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fukernel/io -Fukernel/iommu -Fushared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-FEbuild/tools -FUbuild/tools/iommu-test-units $<
 

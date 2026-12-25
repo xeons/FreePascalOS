@@ -52,7 +52,7 @@ implementation
 uses
   Runtime.Atomic,
   Kernel.Arch.Cpu,
-  Hal.Platform,
+  Kernel.Clock,
   Memory.DeviceMapping,
   Io.Pci,
   Io.Watchdog,
@@ -141,8 +141,8 @@ var
 begin
   { The shortest timeout (both stages about half a second). }
   StartWatchdog(Context, 1);
-  Deadline := HalClockNanoseconds + WaitNanoseconds;
-  while HalClockNanoseconds < Deadline do
+  Deadline := ClockNanoseconds + WaitNanoseconds;
+  while ClockNanoseconds < Deadline do
     CpuRelax;
 end;
 

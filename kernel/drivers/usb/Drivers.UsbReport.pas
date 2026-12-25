@@ -59,6 +59,10 @@ function CopyUsbConfiguration(Index: Integer; out Length: LongWord): PByte;
   ErrorInvalidArgument (a request that is not one of the allowed
   ones) or ErrorIo (the device refused or did not answer). }
 function ReadUsbDescriptorNow(Request: QWord; Buffer: PByte; out Length: LongWord): LongInt;
+{ Io.BuiltinDrivers: the readers above and xHCI's port summary as the
+  USB reports (Io.HardwareReports). }
+procedure RegisterUsbReports;
+
 
 implementation
 
@@ -67,7 +71,8 @@ uses
   Memory.KernelHeap,
   Io.Pci,
   Io.DeviceNodes,
-  Drivers.Xhci;
+  Drivers.Xhci,
+  Io.HardwareReports;
 
 type
   TSearch = record
@@ -292,6 +297,17 @@ begin
   if Read.Status = ErrorNone then
     Length := Read.Length;
   Result := Read.Status;
+end;
+
+procedure RegisterUsbReports;
+var
+  Operations: TUsbReportOperations;
+begin
+  Operations.DescribeDevice := @DescribeUsbDevice;
+  Operations.CopyConfiguration := @CopyUsbConfiguration;
+  Operations.ReadDescriptorNow := @ReadUsbDescriptorNow;
+  Operations.WritePortSummary := @WriteUsbPortSummary;
+  Io.HardwareReports.RegisterUsbReports(Operations);
 end;
 
 end.

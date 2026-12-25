@@ -131,12 +131,10 @@ uses
   Io.AcpiBus,
   Io.AcpiEvents,
   Processes.Shutdown,
-  Drivers.Ps2Keyboard,
-  Drivers.UsbKeyboard,
   Kernel.DebugShell,
   FileSystem.Files,
   FileSystem.Watches,
-  Drivers.Xhci,
+  Io.DriverStartup,
   Processes.Process,
   Processes.Thread,
   Processes.ThreadReaper,
@@ -184,7 +182,6 @@ uses
   SystemVersion,
   Relay.Devices,
   Relay.TestDevice,
-  Relay.VirtualUsb,
   Relay.VirtualHidSensor;
 
 const
@@ -551,8 +548,9 @@ begin
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the cache writer', 0, 0, 0, 0);
   if CreateSystemThread(@RunMemoryPressureWatcher, nil, MemoryPressureThreadPriority, 'MemoryPressure', False) = nil then
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the memory pressure thread', 0, 0, 0, 0);
-  { A thread per xHCI controller (each ends with its driver's stop). }
-  StartUsbPortWatchers;
+  { Drivers' own threads: one per xHCI controller (each ends with its
+    driver's stop). }
+  RunDriverStartup(DriverStageThreads);
   StartAudioThreads;
   StartTerminalSignalHandler;
   StartHangWatch;
@@ -591,7 +589,7 @@ begin
     devices of the user-mode USB drivers' tests (driver.test=usb-virtual),
     the virtual HID sensor hub (driver.test=hid-virtual). }
   StartRelayTestDeviceIfAsked;
-  StartVirtualUsbDevicesIfAsked;
+  RunDriverStartup(DriverStageTestDevices);
   StartVirtualHidSensorIfAsked;
   { Start-up is done with the boot information (Context): its pages go
     back to the allocator. }

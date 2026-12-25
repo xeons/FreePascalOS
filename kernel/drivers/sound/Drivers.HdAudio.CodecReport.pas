@@ -48,13 +48,17 @@ procedure RemoveReportedController(Controller: Pointer);
   TAbiHdAudioCodecDump and the answers); its size, or -1 past the last
   codec. Passive level. }
 function DumpReportedCodec(Index: LongInt; Buffer: Pointer; Capacity: QWord): Int64;
+{ Io.BuiltinDrivers: the dumps as the codec reports (Io.HardwareReports). }
+procedure RegisterCodecReports;
+
 
 implementation
 
 uses
   Abi.SystemCalls,
   Runtime.Memory,
-  Kernel.Mutex;
+  Kernel.Mutex,
+  Io.HardwareReports;
 
 const
   MaximumControllers = 8;
@@ -161,6 +165,11 @@ begin
     end;
   end;
   ReleaseMutex(ListLock);
+end;
+
+procedure RegisterCodecReports;
+begin
+  Io.HardwareReports.RegisterCodecReports(@DumpReportedCodec);
 end;
 
 end.
