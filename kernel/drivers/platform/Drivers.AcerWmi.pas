@@ -498,6 +498,8 @@ begin
   end;
   if Acer^.Events then
     WmiRemoveNotifyHandler(EventGuid);
+  { Its tablet-mode switch goes with it. }
+  ForgetPlatformKeys(Acer^.Keys);
   for Index := 0 to RadioCount - 1 do
     if Acer^.Radios[Index].Switch <> nil then
       UnregisterRadioSwitch(Acer^.Radios[Index].Switch);

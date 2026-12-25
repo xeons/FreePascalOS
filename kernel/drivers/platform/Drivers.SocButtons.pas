@@ -206,6 +206,7 @@ begin
   Buttons^.Stopping := True;
   SignalEvent(Buttons^.Woken);
   WaitForEvent(Buttons^.Ended);
+  ForgetPlatformKeys(Buttons^.Keys);
 end;
 
 procedure RemoveSocButtons(Device: PPlatformDevice; Node: PDeviceNode);

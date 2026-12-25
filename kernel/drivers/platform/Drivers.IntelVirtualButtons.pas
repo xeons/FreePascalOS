@@ -328,6 +328,9 @@ begin
   if (Node <> nil) and (Node^.DriverContext <> nil) then
     UnregisterPowerHandlersWith(Node^.DriverContext);
   RemoveAcpiDeviceNotify(Device^.Node);
+  { Its tablet-mode and dock switches go with it. }
+  if (Node <> nil) and (Node^.DriverContext <> nil) then
+    ForgetPlatformKeys(PVirtualButtons(Node^.DriverContext)^.Switches);
   Result := True;
 end;
 

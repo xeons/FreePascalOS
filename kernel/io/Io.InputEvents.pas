@@ -27,7 +27,8 @@
   events from any level, interrupt handlers included (AddInputEvent);
   nobody listening, they are dropped, but each switch's last value
   (the lid, tablet mode) is kept and told to the next program that
-  opens it. Each device gets a source number
+  opens it, before anything else (as evdev's EVIOCGSW gives the state
+  at open), until the device that set it is gone (ForgetInputSource). Each device gets a source number
   (NewInputSource) the events carry. Reads return whole events, as many
   as fit and have arrived, waiting for at least one.
 }
@@ -48,6 +49,9 @@ function NewInputSource: Word;
 function InputIsTaken: Boolean;
 { Queues Event (its time is filled in). Any level. }
 procedure AddInputEvent(var Event: TAbiInputEvent);
+{ The device numbered Source is gone (its driver stopped): the switch
+  values it gave are no longer told to a new reader. Any level. }
+procedure ForgetInputSource(Source: Word);
 
 type
   { The keyboards' counts the input test reads at the end
@@ -98,7 +102,9 @@ var
   Ready: TEvent;
   { Each switch's last value (InputSwitch*; -1 none yet), told again to
     a new reader: a convertible already folded into a tablet when the
-    display server starts says so once, at boot, when nobody listens. }
+    display server starts says so once, at boot, when nobody listens.
+    Kept and read under Lock, so what a new reader is told and what
+    comes after it are in order. }
   SwitchValues: array[0..SwitchCodes - 1] of LongInt = (-1, -1, -1, -1, -1, -1, -1, -1);
   SwitchSources: array[0..SwitchCodes - 1] of Word;
 
@@ -158,17 +164,20 @@ procedure AddInputEvent(var Event: TAbiInputEvent);
 var
   WereEnabled: Boolean;
 begin
-  { Plain stores: safe at any level. }
+  Event.Time := UptimeMilliseconds;
+  WereEnabled := SaveAndDisableInterrupts;
+  AcquireSpinLockAtCurrentLevel(Lock);
   if (Event.Kind = InputEventSwitch) and (Event.Code < SwitchCodes) then
   begin
     SwitchSources[Event.Code] := Event.Source;
     SwitchValues[Event.Code] := Event.Value;
   end;
   if not Taken then
+  begin
+    ReleaseSpinLockAtCurrentLevel(Lock);
+    RestoreInterrupts(WereEnabled);
     Exit;
-  Event.Time := UptimeMilliseconds;
-  WereEnabled := SaveAndDisableInterrupts;
-  AcquireSpinLockAtCurrentLevel(Lock);
+  end;
   if RingCount < RingCapacity then
   begin
     Ring[(RingStart + RingCount) mod RingCapacity] := Event;
@@ -206,23 +215,40 @@ end;
 
 { --- The device ------------------------------------------------------------- }
 
-procedure ReplaySwitches;
+procedure ForgetInputSource(Source: Word);
+var
+  WereEnabled: Boolean;
+  Code: LongWord;
+begin
+  WereEnabled := SaveAndDisableInterrupts;
+  AcquireSpinLockAtCurrentLevel(Lock);
+  for Code := 0 to SwitchCodes - 1 do
+    if (SwitchValues[Code] >= 0) and (SwitchSources[Code] = Source) then
+      SwitchValues[Code] := -1;
+  ReleaseSpinLockAtCurrentLevel(Lock);
+  RestoreInterrupts(WereEnabled);
+end;
+
+{ Each switch's last value into the empty ring for a new reader, as
+  evdev's EVIOCGSW gives the state at open; Lock held, so a switch
+  moving meanwhile comes after it, not before. }
+procedure ReplaySwitchesLocked(Time: QWord);
 var
   Code: LongWord;
-  Value: LongInt;
   Event: TAbiInputEvent;
 begin
   for Code := 0 to SwitchCodes - 1 do
   begin
-    Value := SwitchValues[Code];
-    if Value < 0 then
+    if (SwitchValues[Code] < 0) or (RingCount >= RingCapacity) then
       Continue;
     FillMemory(@Event, SizeOf(Event), 0);
     Event.Kind := InputEventSwitch;
     Event.Source := SwitchSources[Code];
     Event.Code := Code;
-    Event.Value := Value;
-    AddInputEvent(Event);
+    Event.Value := SwitchValues[Code];
+    Event.Time := Time;
+    Ring[(RingStart + RingCount) mod RingCapacity] := Event;
+    Inc(RingCount);
   end;
 end;
 
@@ -230,9 +256,11 @@ function OpenEvents(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   WereEnabled: Boolean;
   PreviousLevel: TPriorityLevel;
+  Now: QWord;
 begin
   if Taken then
     Exit(ErrorBusy);
+  Now := UptimeMilliseconds;
   { At dispatch level, so resetting the event (which takes the
     dispatcher lock) cannot switch threads with the lock held. }
   PreviousLevel := RaisePriorityLevel(DispatchLevel);
@@ -241,14 +269,16 @@ begin
   RingStart := 0;
   RingCount := 0;
   ResetEvent(Ready);
+  { The taker hears where the switches stand first. }
+  ReplaySwitchesLocked(Now);
   Taken := True;
   ReleaseSpinLockAtCurrentLevel(Lock);
   RestoreInterrupts(WereEnabled);
   LowerPriorityLevel(PreviousLevel);
-  { The taker hears how many mice there are (Io.PointerDevices), and
-    where the switches stand. }
+  if RingCount > 0 then
+    QueueDeferredCall(CompleteReads);
+  { And how many mice there are (Io.PointerDevices). }
   AnnouncePointerDevices;
-  ReplaySwitches;
   Result := ErrorNone;
 end;
 
