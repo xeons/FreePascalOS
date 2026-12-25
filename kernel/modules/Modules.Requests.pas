@@ -120,6 +120,8 @@ var
   IndexRead: Boolean;
   { One per index module. }
   States: array[0..MaximumIndexModules - 1] of TModuleState;
+  { A disabled module's stand-in driver (RegisterDisabledStandIn). }
+  StandInRegistered: array[0..MaximumIndexModules - 1] of Boolean;
   IndexLock: TMutex;
   QueueLock: TSpinLock;
   Queue: array[0..QueueLength - 1] of QWord;
@@ -302,8 +304,59 @@ begin
     States[Position] := ModuleStateFailed;
 end;
 
+{ A module driver.disable= names is never loaded, but a node it would
+  have bound says so, as a disabled built-in driver's does: a stand-in
+  description with its index rules on Bus, disabled, registers once
+  (OfferNodeToNewDrivers then makes the node Disabled, naming it). True
+  if it registered now. }
+function RegisterDisabledStandIn(Position: LongInt; Bus: LongWord; UsbDevice: Boolean): Boolean;
+var
+  Driver: PDriverDescription;
+  Table: PDeviceMatch;
+  Entry: PModuleListEntry;
+  Rule: LongInt;
+  Count: LongInt;
+begin
+  Result := False;
+  if StandInRegistered[Position] then
+    Exit;
+  StandInRegistered[Position] := True;
+  Entry := @Index.Modules[Position];
+  Driver := PDriverDescription(AllocateZeroedKernelMemory(SizeOf(TDriverDescription)));
+  Table := PDeviceMatch(AllocateZeroedKernelMemory(SizeOf(TDeviceMatch) * QWord(Entry^.RuleCount + 1)));
+  if (Driver = nil) or (Table = nil) then
+  begin
+    FreeKernelMemory(Driver);
+    FreeKernelMemory(Table);
+    Exit;
+  end;
+  Count := 0;
+  for Rule := Entry^.FirstRule to Entry^.FirstRule + Entry^.RuleCount - 1 do
+    if (Index.Rules[Rule].Match.Bus = Bus) and (Index.Rules[Rule].UsbDevice = UsbDevice) then
+    begin
+      Table[Count] := Index.Rules[Rule].Match;
+      Inc(Count);
+    end;
+  Table[Count] := EndOfMatches;
+  Driver^.Name := Entry^.Name;
+  Driver^.Bus := Bus;
+  if UsbDevice then
+    Driver^.Flags := DriverFlagUsbDevice;
+  Driver^.Matches := Table;
+  { Registered disabled: driver.disable= names the module, which is its
+    name (RegisterDeviceDriver reads the option). A driver of that name
+    already there keeps it. }
+  if not RegisterLateDeviceDriver(Driver) then
+  begin
+    FreeKernelMemory(Table);
+    FreeKernelMemory(Driver);
+    Exit;
+  end;
+  Result := True;
+end;
+
 { Loads the modules whose rules match Node (the index lock held). True
-  if one was loaded. }
+  if one was loaded, or a disabled module's stand-in registered. }
 function LoadModulesForNode(Node: PDeviceNode): Boolean;
 var
   Rule: LongInt;
@@ -315,7 +368,8 @@ begin
   for Rule := 0 to Index.RuleCount - 1 do
   begin
     Position := Index.Rules[Rule].Module;
-    if (States[Position] <> ModuleStateAvailable) or (Index.Modules[Position].LoadClass <> ModuleLoadDemand) then
+    if ((States[Position] <> ModuleStateAvailable) and (States[Position] <> ModuleStateDisabled)) or
+       (Index.Modules[Position].LoadClass <> ModuleLoadDemand) then
       Continue;
     ZeroMemory(@Driver, SizeOf(Driver));
     Table[0] := Index.Rules[Rule].Match;
@@ -327,6 +381,12 @@ begin
     Driver.Matches := @Table[0];
     if not DriverMatchesNode(@Driver, Node) then
       Continue;
+    if States[Position] = ModuleStateDisabled then
+    begin
+      if RegisterDisabledStandIn(Position, Driver.Bus, Index.Rules[Rule].UsbDevice) then
+        Result := True;
+      Continue;
+    end;
     DebugBeginMessage;
     DebugWriteTag('modules');
     DebugWrite(Index.Modules[Position].Name);

@@ -250,11 +250,32 @@ end;
 
 { --- x86-64 ------------------------------------------------------------ }
 
+function X86FieldSize(Kind: LongWord): LongWord; forward;
+
+{ RELA keeps the addend in the record: the field itself is zero until it
+  is relocated (Linux's x86-64 apply_relocate_add refuses a field that
+  is not, "existing value is nonzero": a relocation applied twice, or a
+  file that is not what its relocations say). }
+function X86FieldIsZero(Kind: LongWord; Location: PByte): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := True;
+  for Index := 0 to LongInt(X86FieldSize(Kind)) - 1 do
+    if Location[Index] <> 0 then
+      Exit(False);
+end;
+
 function ApplyX86(Kind: LongWord; Location: PByte; Place, Value: QWord; var Failure: TRelocationFailure): Boolean;
 var
   Relative: Int64;
 begin
   Result := False;
+  if not X86FieldIsZero(Kind, Location) then
+  begin
+    Fail(Failure, 'the field a relocation writes is not zero (relocated already?)');
+    Exit;
+  end;
   case Kind of
     RelocationX86None: ;
     RelocationX86Absolute64:
