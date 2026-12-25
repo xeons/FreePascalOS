@@ -528,8 +528,11 @@ begin
 end;
 
 procedure RunModuleBootPass;
+const
+  MaximumBootRounds = 8;
 var
   Position: LongInt;
+  Round: LongInt;
   Loaded: Boolean;
 begin
   { Once: the first program may be started again. }
@@ -559,6 +562,20 @@ begin
   else if LoadForEveryNode then
     Loaded := True;
   ReleaseMutex(IndexLock);
+  { Until nothing more loads: a controller a module drives makes the
+    nodes of the devices on it as it starts (an I2C controller's, an
+    SMBus's, a sensor hub's collections), and their modules load in the
+    pass too, as Linux's deferred probe and udev's coldplug settle
+    before the first program runs. }
+  Round := 0;
+  while Loaded and (Round < MaximumBootRounds) do
+  begin
+    OfferToNewDrivers;
+    Inc(Round);
+    AcquireMutex(IndexLock);
+    Loaded := DemandLoading and LoadForEveryNode;
+    ReleaseMutex(IndexLock);
+  end;
   if Loaded then
     OfferToNewDrivers;
   if DemandLoading then

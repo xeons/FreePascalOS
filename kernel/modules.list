@@ -747,6 +747,218 @@ entry register Drivers.AcpPdm RegisterAcpMicrophoneDriver
 rule pci pci:v1022d15E2
 rule sub sub:acp.pdm-dma
 
+module amd-gpio
+description AMD GPIO controllers (pinctrl-amd)
+roots Drivers.AmdGpio
+entry register Drivers.AmdGpio RegisterAmdGpioDriver
+rule acpi acpi:AMDI0030
+rule acpi acpi:AMD0030
+
+module intel-gpio
+description Intel PCH GPIO communities (pinctrl-intel)
+roots Drivers.IntelGpio
+entry register Drivers.IntelGpio RegisterIntelGpioDriver
+rule acpi acpi:INT34C5
+rule acpi acpi:INTC1055
+rule acpi acpi:INTC105E
+rule acpi acpi:INTC1083
+rule acpi acpi:INT3452
+rule acpi acpi:INT34D1
+rule acpi acpi:INT3453
+
+module designware-i2c
+description Synopsys DesignWare I2C controllers on ACPI (i2c-designware-platform)
+roots Drivers.DesignWareI2c
+entry register Drivers.DesignWareI2c RegisterDesignWareI2cDriver
+rule acpi acpi:AMDI0010
+rule acpi acpi:AMD0010
+rule acpi acpi:AMDI0019
+
+module intel-lpss-i2c
+description Intel LPSS I2C controllers on PCI (intel-lpss-pci)
+roots Drivers.IntelLpssI2c
+entry register Drivers.IntelLpssI2c RegisterIntelLpssI2cDriver
+rule pci pci:v8086d0AAC
+rule pci pci:v8086d0AAE
+rule pci pci:v8086d0AB0
+rule pci pci:v8086d0AB2
+rule pci pci:v8086d0AB4
+rule pci pci:v8086d0AB6
+rule pci pci:v8086d0AB8
+rule pci pci:v8086d0ABA
+rule pci pci:v8086d1AAC
+rule pci pci:v8086d1AAE
+rule pci pci:v8086d1AB0
+rule pci pci:v8086d1AB2
+rule pci pci:v8086d1AB4
+rule pci pci:v8086d1AB6
+rule pci pci:v8086d1AB8
+rule pci pci:v8086d1ABA
+rule pci pci:v8086d5AAC
+rule pci pci:v8086d5AAE
+rule pci pci:v8086d5AB0
+rule pci pci:v8086d5AB2
+rule pci pci:v8086d5AB4
+rule pci pci:v8086d5AB6
+rule pci pci:v8086d5AB8
+rule pci pci:v8086d5ABA
+rule pci pci:v8086d31AC
+rule pci pci:v8086d31AE
+rule pci pci:v8086d31B0
+rule pci pci:v8086d31B2
+rule pci pci:v8086d31B4
+rule pci pci:v8086d31B6
+rule pci pci:v8086d31B8
+rule pci pci:v8086d31BA
+rule pci pci:v8086dA0C5
+rule pci pci:v8086dA0C6
+rule pci pci:v8086dA0D8
+rule pci pci:v8086dA0D9
+rule pci pci:v8086dA0E8
+rule pci pci:v8086dA0E9
+rule pci pci:v8086dA0EA
+rule pci pci:v8086dA0EB
+rule pci pci:v8086d9DC5
+rule pci pci:v8086d9DC6
+rule pci pci:v8086d9DE8
+rule pci pci:v8086d9DE9
+rule pci pci:v8086d9DEA
+rule pci pci:v8086d9DEB
+rule pci pci:v8086dA368
+rule pci pci:v8086dA369
+rule pci pci:v8086dA36A
+rule pci pci:v8086dA36B
+rule pci pci:v8086d02C5
+rule pci pci:v8086d02C6
+rule pci pci:v8086d02E8
+rule pci pci:v8086d02E9
+rule pci pci:v8086d02EA
+rule pci pci:v8086d02EB
+rule pci pci:v8086d06E8
+rule pci pci:v8086d06E9
+rule pci pci:v8086d06EA
+rule pci pci:v8086d06EB
+rule pci pci:v8086d34C5
+rule pci pci:v8086d34C6
+rule pci pci:v8086d34E8
+rule pci pci:v8086d34E9
+rule pci pci:v8086d34EA
+rule pci pci:v8086d34EB
+rule pci pci:v8086d43AD
+rule pci pci:v8086d43AE
+rule pci pci:v8086d43D8
+rule pci pci:v8086d43E8
+rule pci pci:v8086d43E9
+rule pci pci:v8086d43EA
+rule pci pci:v8086d43EB
+rule pci pci:v8086d4DC5
+rule pci pci:v8086d4DC6
+rule pci pci:v8086d4DE8
+rule pci pci:v8086d4DE9
+rule pci pci:v8086d4DEA
+rule pci pci:v8086d4DEB
+rule pci pci:v8086d51C5
+rule pci pci:v8086d51C6
+rule pci pci:v8086d51D8
+rule pci pci:v8086d51D9
+rule pci pci:v8086d51E8
+rule pci pci:v8086d51E9
+rule pci pci:v8086d51EA
+rule pci pci:v8086d51EB
+rule pci pci:v8086d54C5
+rule pci pci:v8086d54C6
+rule pci pci:v8086d54E8
+rule pci pci:v8086d54E9
+rule pci pci:v8086d54EA
+rule pci pci:v8086d54EB
+rule pci pci:v8086d7ACC
+rule pci pci:v8086d7ACD
+rule pci pci:v8086d7ACE
+rule pci pci:v8086d7ACF
+rule pci pci:v8086d7AFC
+rule pci pci:v8086d7AFD
+rule pci pci:v8086d7A4C
+rule pci pci:v8086d7A4D
+rule pci pci:v8086d7A4E
+rule pci pci:v8086d7A4F
+rule pci pci:v8086d7A7C
+rule pci pci:v8086d7A7D
+rule pci pci:v8086d7E50
+rule pci pci:v8086d7E51
+rule pci pci:v8086d7E78
+rule pci pci:v8086d7E79
+rule pci pci:v8086d7E7A
+rule pci pci:v8086d7E7B
+rule pci pci:v8086d7750
+rule pci pci:v8086d7751
+rule pci pci:v8086d7778
+rule pci pci:v8086d7779
+rule pci pci:v8086d777A
+rule pci pci:v8086d777B
+rule pci pci:v8086d4B44
+rule pci pci:v8086d4B45
+rule pci pci:v8086d4B4B
+rule pci pci:v8086d4B4C
+rule pci pci:v8086d4B78
+rule pci pci:v8086d4B79
+rule pci pci:v8086d4B7A
+rule pci pci:v8086d4B7B
+rule pci pci:v8086dA850
+rule pci pci:v8086dA851
+rule pci pci:v8086dA878
+rule pci pci:v8086dA879
+rule pci pci:v8086dA87A
+rule pci pci:v8086dA87B
+rule pci pci:v8086dE350
+rule pci pci:v8086dE351
+rule pci pci:v8086dE378
+rule pci pci:v8086dE379
+rule pci pci:v8086dE450
+rule pci pci:v8086dE451
+rule pci pci:v8086dE478
+rule pci pci:v8086dE479
+rule pci pci:v8086d0ABC
+rule pci pci:v8086d0ABE
+rule pci pci:v8086d0AC0
+rule pci pci:v8086d0AEE
+rule pci pci:v8086d0AC2
+rule pci pci:v8086d0AC4
+rule pci pci:v8086d0AC6
+rule pci pci:v8086d1ABC
+rule pci pci:v8086d1ABE
+rule pci pci:v8086d1AC0
+rule pci pci:v8086d1AEE
+rule pci pci:v8086d1AC2
+rule pci pci:v8086d1AC4
+rule pci pci:v8086d1AC6
+rule pci pci:v8086d5ABC
+rule pci pci:v8086d5ABE
+rule pci pci:v8086d5AC0
+rule pci pci:v8086d5AEE
+rule pci pci:v8086d5AC2
+rule pci pci:v8086d5AC4
+rule pci pci:v8086d5AC6
+rule pci pci:v8086d31BC
+rule pci pci:v8086d31BE
+rule pci pci:v8086d31C0
+rule pci pci:v8086d31EE
+rule pci pci:v8086d31C2
+rule pci pci:v8086d31C4
+rule pci pci:v8086d31C6
+
+module i2c-hid
+description HID over I2C: touchpads, touch screens (i2c-hid-acpi)
+roots Drivers.I2cHid
+entry register Drivers.I2cHid RegisterI2cHidDriver
+rule i2c acpi:ACPI0C50
+rule i2c acpi:PNP0C50
+
+module hid-sensor-hub
+description HID sensor hubs (hid-sensor-hub)
+roots Drivers.HidSensorHub
+entry register Drivers.HidSensorHub RegisterHidSensorHubDriver
+rule sub sub:hid.sensor-hub
+
 # The module loader's own test modules (make module-loader-qemu-test):
 # loaded by name only, each broken in the way its test line says.
 module module-test

@@ -90,7 +90,9 @@ uses
   Drivers.Rp1Pwm,
   Drivers.HdmiAudio,
   Drivers.CadenceGem,
+{$ifdef BUILTIN_AMD_GPIO}
   Drivers.AmdGpio,
+{$endif}
   Drivers.GpioSimulator,
 {$ifdef BUILTIN_UCSI_ACPI}
   Drivers.UcsiAcpi,
@@ -137,10 +139,18 @@ uses
 {$ifdef BUILTIN_ACER_WMI}
   Drivers.AcerWmi,
 {$endif}
+{$ifdef BUILTIN_INTEL_GPIO}
   Drivers.IntelGpio,
+{$endif}
+{$ifdef BUILTIN_DESIGNWARE_I2C}
   Drivers.DesignWareI2c,
+{$endif}
+{$ifdef BUILTIN_I2C_HID}
   Drivers.I2cHid,
+{$endif}
+{$ifdef BUILTIN_HID_SENSOR_HUB}
   Drivers.HidSensorHub,
+{$endif}
   Drivers.Genet,
   Drivers.PciBridge,
   Drivers.I6300EsbWatchdog,
@@ -196,7 +206,9 @@ uses
   Drivers.AtherosWireless,
 {$endif}
   Drivers.SimulatedRadioNode,
+{$ifdef BUILTIN_INTEL_LPSS_I2C}
   Drivers.IntelLpssI2c,
+{$endif}
 {$ifdef BUILTIN_I801}
   Drivers.I801Smbus,
 {$endif}
@@ -421,10 +433,16 @@ begin
 {$endif}
   { With the I/O system: the ACPI GPIO and I2C controllers first (the
     touch devices' lines and buses), then the PCI drivers. }
+{$ifdef BUILTIN_AMD_GPIO}
   RegisterAmdGpioDriver;
+{$endif}
   RegisterGpioSimulatorDriver;
+{$ifdef BUILTIN_INTEL_GPIO}
   RegisterIntelGpioDriver;
+{$endif}
+{$ifdef BUILTIN_DESIGNWARE_I2C}
   RegisterDesignWareI2cDriver;
+{$endif}
 {$ifdef BUILTIN_UCSI_ACPI}
   RegisterUcsiAcpiDriver;
 {$endif}
@@ -524,7 +542,9 @@ begin
 {$endif}
   { The tests' simulated radio node (FPOS0003), after the real cards. }
   RegisterSimulatedRadioNodeDriver;
+{$ifdef BUILTIN_INTEL_LPSS_I2C}
   RegisterIntelLpssI2cDriver;
+{$endif}
 {$ifdef BUILTIN_I801}
   RegisterI801SmbusDriver;
 {$endif}
@@ -535,8 +555,12 @@ begin
   RegisterSdhciDriver;
   { Devices on I2C controllers (nodes the controllers make as they
     start); the Pi 4's ACPI GENET after the PCI network cards. }
+{$ifdef BUILTIN_I2C_HID}
   RegisterI2cHidDriver;
+{$endif}
+{$ifdef BUILTIN_HID_SENSOR_HUB}
   RegisterHidSensorHubDriver;
+{$endif}
   RegisterGenetDriver;
   { A device tree's, after the PCI ones of their kinds. }
   RegisterHdmiAudioDriver;

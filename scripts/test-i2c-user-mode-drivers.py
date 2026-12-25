@@ -362,11 +362,16 @@ def run_user_mode(table):
 
     hub = node_of(machine, 'hid-sensor-hub', 'TREE2')
     machine.check('the virtual sensor hub\'s node is bound to hid-sensor-hub', hub is not None)
-    # Bound at boot in kernel mode (i2c-hid's sub-node is there before the
-    # index), it is restarted in user mode once the index is complete.
-    machine.check('the hub bound in kernel mode at boot is restarted in user mode',
-                  'hid-sensor-hub runs in the other mode now: restarted' in machine.text())
-    machine.check('hid-sensor-hub runs', machine.wait_for('hid-sensor-hub runs in process', 60))
+    # Built in, it is bound at boot in kernel mode (the sub-node is there
+    # before the index) and restarted in user mode once the index is
+    # complete; as a module (the default) it loads in the boot pass, after
+    # the index, and binds in user mode at once.
+    running = machine.wait_for('hid-sensor-hub runs in process', 60)
+    restarted = 'hid-sensor-hub runs in the other mode now: restarted' in machine.text()
+    linked = re.search(r'\[modules\] linked hid-sensor-hub ', machine.text()) is not None
+    machine.check('the hub is driven in user mode: bound there by its module, or restarted there',
+                  running and (linked or restarted))
+    machine.check('hid-sensor-hub runs', running)
     machine.collect(2)
     log = driver_log(machine, 'hid-sensor-hub:', 'LOG4')
     machine.check('it finds and turns on the hub\'s light sensor',
