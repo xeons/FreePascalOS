@@ -1075,13 +1075,13 @@ $(GRAPHICAL_SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS
 $(GRAPHICAL_SOUND_PROGRAMS): $(CONTROLS_LIBRARY) $(AUDIO_LIBRARY)
 # The desktop asks Bluetooth's pairing questions with libsystempanels'
 # dialogs (SystemPanels.BluetoothPairing).
-$(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_LIBRARIES := -lsystempanels -lcontrols -lwindowing -lconfiguration -lfont \
-	-limage -lcompression -ldrawing -laudio
+$(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_LIBRARIES := -lsystempanels -llogging -ljson -lcontrols -lwindowing \
+	-lconfiguration -lfont -limage -lcompression -ldrawing -laudio
 $(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) \
-	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS)
-$(USER_PROGRAM_OUTPUT)/desktop: $(SYSTEM_PANELS_LIBRARY)
+	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS) -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
+$(USER_PROGRAM_OUTPUT)/desktop: $(SYSTEM_PANELS_LIBRARY) $(LOGGING_LIBRARY)
 # The Control Panel and the task manager share libsystempanels (the
 # Control Panel sets the sound outputs too).
 SYSTEM_PANEL_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,controlpanel taskmanager)

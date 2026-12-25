@@ -45,6 +45,7 @@ uses
   SysUtils,
   Sys.Processes,
   Controls.MessageBoxes,
+  Desktop.CrashDialogs,
   Desktop.Report;
 
 const
@@ -78,6 +79,8 @@ begin
       'If you end it now, any work in it that is not saved will be lost.', Options, SignWarning) <>
       EndTaskChoice then
       Exit;
+    { Its record (the crash reports, the log) says the user ended it. }
+    ReportEndedProgram(ProcessId, Title);
     Error := TerminateProgram(ProcessId, ExitStatusEnded);
     Say(Format('desktop: ended not responding process %d (%d)', [ProcessId, Error]));
   finally
