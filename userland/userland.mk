@@ -648,6 +648,11 @@ $(USER_DRIVER_OUTPUT)/usb-ccid.so: $(wildcard userland/system/smartcardservice/S
 # speaks.
 DRIVER_EXTRA_UNITS_goodix-fingerprint := -Fuuserland/system/fingerprintservice
 $(USER_DRIVER_OUTPUT)/goodix-fingerprint.so: $(wildcard userland/system/fingerprintservice/Fingerprint.Messages.pas)
+# The HID sensor hub's descriptor parsing and sensor units, shared with
+# the kernel's build (a change there, such as the power states' values,
+# must rebuild the user-mode driver too).
+$(USER_DRIVER_OUTPUT)/hid-sensor-hub.so: kernel/drivers/hid/Drivers.HidSensors.pas \
+	kernel/drivers/hid/Drivers.HidFieldTable.pas
 $(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas) $$(wildcard userland/lib/drivers/$$*/driver.toml)
 	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
 	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)
