@@ -207,11 +207,51 @@ begin
   end;
 end;
 
+{ The Create Connection's parameters, once an attempt. }
+procedure WritePageNote(Device: PKnownDevice; PacketTypes: Word; Repetition: Byte; ClockOffset: Word;
+  RoleSwitch: Byte; StoppedScan: Boolean);
+var
+  Index: Integer;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite('paging ');
+  for Index := 5 downto 0 do
+  begin
+    DebugWriteHex(Device^.Address[Index], 2);
+    if Index > 0 then
+      DebugWrite(':');
+  end;
+  DebugWrite(': packet types 0x');
+  DebugWriteHex(PacketTypes, 4);
+  DebugWrite(', page scan R');
+  DebugWriteDecimal(Repetition);
+  DebugWrite(', clock offset 0x');
+  DebugWriteHex(ClockOffset, 4);
+  if Device^.InquiryAt = 0 then
+    DebugWrite(' (no inquiry result)')
+  else
+  begin
+    DebugWrite(' (inquiry ');
+    DebugWriteDecimal((UptimeMilliseconds - Device^.InquiryAt) div 1000);
+    DebugWrite(' s ago)');
+  end;
+  DebugWrite(', role switch ');
+  DebugWriteDecimal(RoleSwitch);
+  if StoppedScan then
+    DebugWrite(', scan stopped first');
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
 function ConnectDevice(Device: PKnownDevice; Pair: Boolean): Boolean;
 var
   Connection: PConnection;
   Parameters: array[0..24] of Byte;
   Step: TConnectStep;
+  StoppedScan: Boolean;
+  Features0, Repetition: Byte;
+  PacketTypes, ClockOffset: Word;
 begin
   Result := False;
   if Device = nil then
@@ -243,18 +283,22 @@ begin
   end;
   if Device^.AddressType = BluetoothAddressBrEdr then
   begin
-    { Stop looking: paging during an inquiry is slow. }
-    if IsScanning then
+    { Stop looking (the inquiry, the LE scan and a name request that is
+      paging): many controllers refuse or delay a page during them. }
+    StoppedScan := IsScanning;
+    if StoppedScan then
       StopScan;
+    Features0 := BluetoothController^.Init.Features[0, 0];
     Move(Device^.Address[0], Parameters[0], 6);
-    { DM1, DH1, DM3, DH3, DM5, DH5. }
-    WriteWordAt(@Parameters[6], $CC18);
-    Parameters[8] := Device^.PageScanRepetition;
-    if Parameters[8] > 2 then
-      Parameters[8] := 1;
+    PacketTypes := AclPacketTypes(Features0);
+    WriteWordAt(@Parameters[6], PacketTypes);
+    ChoosePageParameters(Device^.InquiryAt, UptimeMilliseconds, Device^.PageScanRepetition, Device^.ClockOffset,
+      Repetition, ClockOffset);
+    Parameters[8] := Repetition;
     Parameters[9] := 0;
-    WriteWordAt(@Parameters[10], Device^.ClockOffset);
-    Parameters[12] := 1;
+    WriteWordAt(@Parameters[10], ClockOffset);
+    Parameters[12] := AllowRoleSwitch(Features0);
+    WritePageNote(Device, PacketTypes, Repetition, ClockOffset, Parameters[12], StoppedScan);
     Result := QueueCommand(OpCreateConnection, @Parameters[0], 13);
   end
   else

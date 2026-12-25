@@ -650,6 +650,27 @@ or its Connection Complete is waited for within the attempt's 20 s,
 rather than failing the attempt (before, the service reported "pairing
 failed: error 0Bh").
 
+The page itself is `hci_acl_create_conn_sync`'s: the packet types are
+the controller's ACL ones (DM1/DH1, DM3/DH3 with LMP_3SLOT, DM5/DH5
+with LMP_5SLOT, EDR allowed), the page scan repetition mode and clock
+offset (with its valid bit) come from the device's inquiry result when
+it is at most 60 s old (`INQUIRY_ENTRY_AGE_MAX`), otherwise R2 and no
+offset (a paired device after boot has none), and a role switch is
+allowed when the controller has LMP_RSWITCH. The page timeout is the
+controller's default (5.12 s), which Linux and BlueZ leave alone too.
+A running discovery is stopped first, as bluetoothd suspends it before
+bonding (`hci_stop_discovery_sync`): the inquiry, the LE scan, and a
+Remote Name Request that is still paging another device (Remote Name
+Request Cancel). Before, the name request was left running, and the
+controller pages one device at a time; on the Acer Spin 1 two pairing
+attempts, most likely made while names were still being asked after a scan, timed
+out (status 04h, 5.12 s each) and the third, after the names were done,
+connected. One line an attempt gives what was used:
+
+```
+[bluetooth] paging 00:11:22:33:44:55: packet types 0xCC18, page scan R1, clock offset 0x9234 (inquiry 17 s ago), role switch 1, scan stopped first
+```
+
 The SBC encoder: polyphase analysis filter (the specification's
 prototype filter, fixed point), scale factors, bit allocation
 (loudness and SNR), joint stereo decided per subband, quantization and
