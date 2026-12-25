@@ -48,6 +48,8 @@ uses
   Sys.Errors,
   SystemSettings.Report;
 
+{$include PendingControlAbi.inc}
+
 const
   DeviceManagerPath = '/dev/devices';
 
@@ -58,6 +60,7 @@ begin
     DeviceActionBind: Result := 'bind';
     DeviceActionRebind: Result := 'rebind';
     DeviceActionRestart: Result := 'restart';
+    DeviceActionPowerPolicy: Result := 'power policy';
   else
     Result := 'action ' + IntToStr(Action);
   end;
@@ -70,12 +73,23 @@ var
   Answer: Int64;
 begin
   if (Request.ProcessId = 0) or not (Request.PlatformValue in [DeviceActionUnbind, DeviceActionBind,
-     DeviceActionRebind, DeviceActionRestart]) then
+     DeviceActionRebind, DeviceActionRestart, DeviceActionPowerPolicy]) then
     Exit(ErrorInvalidArgument);
   FillChar(Action, SizeOf(Action), 0);
   Action.NodeId := Request.ProcessId;
   Action.Action := Request.PlatformValue;
-  StrPLCopy(PChar(@Action.Driver[0]), StrPas(PChar(@Request.Text[0])), SizeOf(Action.Driver) - 1);
+  { The power policy: "auto" allows idle power-down, "on" forbids it. }
+  if Request.PlatformValue = DeviceActionPowerPolicy then
+  begin
+    if StrPas(PChar(@Request.Text[0])) = 'auto' then
+      Action.Count := DevicePowerPolicyAllowIdle
+    else if StrPas(PChar(@Request.Text[0])) = 'on' then
+      Action.Count := DevicePowerPolicyForbidIdle
+    else
+      Exit(ErrorInvalidArgument);
+  end
+  else
+    StrPLCopy(PChar(@Action.Driver[0]), StrPas(PChar(@Request.Text[0])), SizeOf(Action.Driver) - 1);
   Handle := KernelOpen(DeviceManagerPath, OpenRead);
   if Handle < 0 then
     Exit(ErrorNotFound);

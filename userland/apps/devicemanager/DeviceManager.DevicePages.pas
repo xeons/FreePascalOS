@@ -42,16 +42,24 @@ interface
 
 uses
   Classes,
-  Devices.Model;
+  Devices.Model,
+  Devices.ManagerReader;
 
 type
-  TDevicePage = (PageOverview, PageIdentifiers, PageResources, PageDriver, PageLog, PageDetails);
+  TDevicePage = (PageOverview, PageIdentifiers, PageResources, PageDriver, PagePower, PagePerformance, PageLog,
+    PageDetails);
 
 const
-  DevicePageCaptions: array[TDevicePage] of string = ('Overview', 'Identifiers', 'Resources', 'Driver', 'Log',
-    'Details');
-  DevicePageKeys: array[TDevicePage] of string = ('overview', 'identifiers', 'resources', 'driver', 'log',
-    'details');
+  DevicePageCaptions: array[TDevicePage] of string = ('Overview', 'Identifiers', 'Resources', 'Driver', 'Power',
+    'Performance', 'Log', 'Details');
+  DevicePageKeys: array[TDevicePage] of string = ('overview', 'identifiers', 'resources', 'driver', 'power',
+    'performance', 'log', 'details');
+
+var
+  { The Performance page reads each device's counters from here when it
+    is drawn (nil: a recording or JSON without them), and shows the rates
+    since the time before. }
+  CountersReader: TDeviceManagerReader = nil;
 
 { The page's text for Node. LogLines: the whole kernel log (the Log page
   picks its lines); Rates: interrupts a second by resource text since the
@@ -67,7 +75,48 @@ uses
   Abi.SystemCalls,
   Devices.HardwareErrors,
   Devices.KernelLog,
-  Devices.ManagerOutput;
+  Devices.ManagerOutput,
+  Devices.PowerTexts;
+
+var
+  { The counters read last, by kernel node. }
+  LastCounters: array of TDeviceCounters;
+
+procedure AddPerformance(Node: TDeviceNode; Lines: TStrings);
+var
+  Now: TDeviceCounters;
+  Previous: TDeviceCounters;
+  Index: Integer;
+  Slot: Integer;
+begin
+  if (CountersReader = nil) or (Node.KernelId = 0) then
+  begin
+    Lines.Add('The counters are the running device manager''s; there are none for this device here.');
+    Exit;
+  end;
+  Now := ReadDeviceCounters(CountersReader, Node.KernelId);
+  Previous := Default(TDeviceCounters);
+  Slot := -1;
+  for Index := 0 to High(LastCounters) do
+    if LastCounters[Index].Raw.Header.NodeId = Node.KernelId then
+    begin
+      Previous := LastCounters[Index];
+      Slot := Index;
+      Break;
+    end;
+  if Now.Known then
+  begin
+    if Slot < 0 then
+    begin
+      Slot := Length(LastCounters);
+      SetLength(LastCounters, Slot + 1);
+    end;
+    LastCounters[Slot] := Now;
+  end;
+  AddCounterLines(Now, Previous, Lines);
+  Lines.Add('');
+  Lines.Add('Sampled while this tab is open; the rates are since the sample before.');
+end;
 
 function Join(Lines: TStrings): string;
 begin
@@ -346,6 +395,13 @@ begin
       PageIdentifiers: AddIdentifiers(Node, Lines);
       PageResources: AddResources(Node, Rates, Lines);
       PageDriver: AddDriver(Node, Lines);
+      PagePower:
+        begin
+          AddPowerLines(Node, Lines);
+          Lines.Add('');
+          Lines.Add('Action > Allow Idle Power-Down or Keep Powered Up changes it until the next boot.');
+        end;
+      PagePerformance: AddPerformance(Node, Lines);
       PageLog: AddLog(Node, LogLines, Lines);
       PageDetails:
         if Node.Details.Count > 0 then

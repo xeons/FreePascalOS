@@ -63,7 +63,7 @@ uses
 
 type
   TDeviceManagerAction = (ActionDisable, ActionEnable, ActionRestart, ActionRebind, ActionReloadModule,
-    ActionUnloadModule);
+    ActionUnloadModule, ActionAllowIdle, ActionKeepUp);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 { The action's key from the command line ("restart"), True if known. }
@@ -85,15 +85,18 @@ uses
   SystemPanels.Administrator,
   DeviceManager.Output;
 
+{$include PendingControlAbi.inc}
+
 const
   Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind', 'reload-module',
-    'unload-module');
+    'unload-module', 'power-auto', 'power-on');
   Titles: array[TDeviceManagerAction] of string = ('Disable Device', 'Enable Device', 'Restart Device',
-    'Rebind Driver', 'Reload Driver Module', 'Unload Driver Module');
+    'Rebind Driver', 'Reload Driver Module', 'Unload Driver Module', 'Allow Idle Power-Down', 'Keep Powered Up');
   GoCaptions: array[TDeviceManagerAction] of string = ('&Disable', '&Enable', '&Restart', 'Re&bind', 'Re&load',
-    '&Unload');
+    '&Unload', '&Allow', '&Keep Up');
   KernelActions: array[TDeviceManagerAction] of LongWord = (DeviceActionUnbind, DeviceActionBind,
-    DeviceActionRestart, DeviceActionRebind, ModuleActionReload, ModuleActionUnload);
+    DeviceActionRestart, DeviceActionRebind, ModuleActionReload, ModuleActionUnload, DeviceActionPowerPolicy,
+    DeviceActionPowerPolicy);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 begin
@@ -121,8 +124,69 @@ begin
     Exit;
   if Kind = ActionEnable then
     Result := Node.Driver = ''
+  else if Kind = ActionAllowIdle then
+    Result := Node.Power.Known and ((Node.Power.Flags and DevicePowerListed) <> 0) and
+      ((Node.Power.Flags and DevicePowerAllowed) = 0)
+  else if Kind = ActionKeepUp then
+    Result := Node.Power.Known and ((Node.Power.Flags and DevicePowerListed) <> 0) and
+      ((Node.Power.Flags and DevicePowerAllowed) <> 0)
   else
     Result := Node.Driver <> '';
+end;
+
+{ The power policy: no impact to show (nothing stops); root at once,
+  anyone else through the system settings service, which asks for an
+  administrator. Says "action KEY ID done" or "... not done: TEXT". }
+function RunPowerPolicy(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
+  Kind: TDeviceManagerAction): Boolean;
+var
+  Action: TAbiDeviceAction;
+  Request: TSystemSettingsRequest;
+  Error: LongInt;
+  Prefix: string;
+begin
+  Prefix := Format('action %s %s', [Keys[Kind], Node.Id]);
+  if RunningAsRoot then
+  begin
+    FillChar(Action, SizeOf(Action), 0);
+    Action.NodeId := Node.KernelId;
+    Action.Action := DeviceActionPowerPolicy;
+    if Kind = ActionAllowIdle then
+      Action.Count := DevicePowerPolicyAllowIdle
+    else
+      Action.Count := DevicePowerPolicyForbidIdle;
+    if (Source = nil) or (Source.DeviceManager = nil) then
+      Error := ErrorNotFound
+    else
+      Error := Source.DeviceManager.Control(ControlDevicesAction, Action, SizeOf(Action));
+    Result := (Error = ErrorNone) and (Action.Done <> 0);
+    if Result then
+      Say(Prefix + ' done')
+    else if Error <> ErrorNone then
+      Say(Prefix + ' not done: ' + RefusalText(Error))
+    else
+      Say(Prefix + ' not done: ' + StrPas(PChar(@Action.Reason[0])));
+    Exit;
+  end;
+  Request := NewSystemSettingsRequest(SystemRequestDeviceAction);
+  Request.ProcessId := Node.KernelId;
+  Request.PlatformValue := DeviceActionPowerPolicy;
+  if Kind = ActionAllowIdle then
+    SetRequestText(Request.Text, 'auto')
+  else
+    SetRequestText(Request.Text, 'on');
+  Error := SendAsAdministrator(Owner, Request);
+  Result := Error = ErrorNone;
+  if Result then
+    Say(Prefix + ' done')
+  else if Error = ErrorInterrupted then
+    Say(Prefix + ' cancelled')
+  else
+  begin
+    Say(Prefix + ' not done: ' + RefusalText(Error));
+    ShowMessageBox(Titles[Kind], 'The power policy could not be changed.'#10 + RefusalText(Error), MessageOk,
+      SignError, Owner);
+  end;
 end;
 
 function Chars(const Text: array of Char): string;
@@ -340,6 +404,8 @@ begin
   Result := False;
   if Kind in [ActionReloadModule, ActionUnloadModule] then
     Exit(RunModuleChange(Owner, Source, Node, Kind));
+  if Kind in [ActionAllowIdle, ActionKeepUp] then
+    Exit(RunPowerPolicy(Owner, Source, Node, Kind));
   Prefix := Format('action %s %s', [Keys[Kind], Node.Id]);
   FillChar(Action, SizeOf(Action), 0);
   Action.NodeId := Node.KernelId;

@@ -59,6 +59,8 @@ uses
   SysUtils,
   Devices.ManagerReader;
 
+{$include PendingControlAbi.inc}
+
 var
   ManagerPath: string;
   Nodes: array of TAbiDeviceNodeSummary;
@@ -179,6 +181,31 @@ begin
   Dependencies.Links[0].OtherState := SupplierState;
   SetFieldText(Dependencies.Links[0].Name, SupplierName);
   SaveRecord(RecordedPartName(Id, DevicePartDependencies), Dependencies, SizeOf(Dependencies));
+end;
+
+{ Phase 8's Power part: a suspended xHCI (D3hot, wake armed, its
+  standby constraint met), an NVMe drive held up by its class. }
+procedure SavePower(Id: QWord; Status, Flags: LongWord; Holds: LongInt; const BusState, Holders, Wake: string);
+var
+  Power: TAbiDevicePower;
+begin
+  Power := Default(TAbiDevicePower);
+  Power.Header.NodeId := Id;
+  Power.Header.Part := DevicePartPower;
+  Power.Status := Status;
+  Power.Flags := Flags;
+  Power.UsageCount := Holds;
+  Power.ResumeLatencyMicroseconds := -1;
+  Power.DelayMilliseconds := 2000;
+  Power.SuspendCount := 3;
+  Power.ResumeCount := 2;
+  Power.ConstraintState := 3;
+  Power.SuspendedMilliseconds := 3000;
+  Power.ActiveMilliseconds := 1000;
+  SetFieldText(Power.BusState, BusState);
+  SetFieldText(Power.Holders, Holders);
+  SetFieldText(Power.Wake, Wake);
+  SaveRecord(RecordedPartName(Id, DevicePartPower), Power, SizeOf(Power));
 end;
 
 procedure SaveOwnParts(Id: QWord);
@@ -371,6 +398,10 @@ begin
     'DEVICE-NO-DRIVER/NO-MATCH', 'no driver matches', 3);
   AddNode(4, 2, DeviceBusPci, DeviceStateStarted, 0, 0, '0000:00:14.0', 'USB controller (xHCI)', 'xhci', '', '', 4);
   SaveBinding(4, 'xhci', 'pci:c0c0330', DeviceRankClass, ['xhci'], [DeviceCandidateWon], ['']);
+  SavePower(4, DevicePowerSuspended, DevicePowerListed or DevicePowerDriverTakesPart or DevicePowerEnabled or
+    DevicePowerAllowed or DevicePowerUsesDelay or DevicePowerWakeCapable or DevicePowerWakeArmed or
+    DevicePowerHasConstraint or DevicePowerConstraintChecked or DevicePowerConstraintMet, 0, 'D3hot',
+    'nothing holds it: may power down when idle', 'PME from D0, D3hot, D3cold; armed');
   AddNode(5, 2, DeviceBusPci, DeviceStateStarted, 0, DeviceNodeFlagBus, '0000:00:1c.0', 'PCI bridge', 'pci-bridge',
     '', '', 5);
   AddNode(6, 2, DeviceBusPci, DeviceStateDisabled, DeviceStatusDisabledDriver, 0, '0000:00:1f.3',
@@ -383,6 +414,8 @@ begin
   AddNode(8, 5, DeviceBusPci, DeviceStateStarted, 0, DeviceNodeFlagHotPlugged, '0000:01:00.0', 'NVMe controller',
     'nvme', '', '', 1070);
   SaveBinding(8, 'nvme', 'pci:c010802', DeviceRankClass, ['nvme'], [DeviceCandidateWon], ['']);
+  SavePower(8, DevicePowerActive, DevicePowerListed or DevicePowerDriverTakesPart or DevicePowerEnabled or
+    DevicePowerAllowed, 1, 'D0', '1 hold: 1 by its classes (open, up, lit, playing)', '');
   AddNode(9, 2, DeviceBusPci, DeviceStateWaiting, DeviceStatusWaitingSupplierDisabled, 0, '0000:00:1f.4',
     'SMBus controller', '', 'DEVICE-WAITING/SUPPLIER-DISABLED', 'waits for 0000:00:1f.3: its driver is disabled',
     250);

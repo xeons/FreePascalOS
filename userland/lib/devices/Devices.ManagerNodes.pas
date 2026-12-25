@@ -82,6 +82,8 @@ uses
   Devices.ManagerTexts,
   Devices.ClassDeviceNodes;
 
+{$include PendingControlAbi.inc}
+
 const
   ReadAttempts = 4;
   DeviceVendorProductProperty = 'Device''s vendor and product';
@@ -622,6 +624,27 @@ begin
   end;
 end;
 
+procedure SetPower(Node: TDeviceNode; constref Power: TAbiDevicePower);
+begin
+  Node.Power.Known := True;
+  Node.Power.Status := Power.Status;
+  Node.Power.Flags := Power.Flags;
+  Node.Power.UsageCount := Power.UsageCount;
+  Node.Power.ActiveChildren := Power.ActiveChildren;
+  Node.Power.DelayMilliseconds := Power.DelayMilliseconds;
+  Node.Power.ResumeLatencyMicroseconds := Power.ResumeLatencyMicroseconds;
+  Node.Power.SuspendCount := Power.SuspendCount;
+  Node.Power.ResumeCount := Power.ResumeCount;
+  Node.Power.FailureCount := Power.FailureCount;
+  Node.Power.ConstraintState := Power.ConstraintState;
+  Node.Power.StatusSince := Power.StatusSince;
+  Node.Power.SuspendedMilliseconds := Power.SuspendedMilliseconds;
+  Node.Power.ActiveMilliseconds := Power.ActiveMilliseconds;
+  Node.Power.BusState := FieldText(Power.BusState);
+  Node.Power.Holders := FieldText(Power.Holders);
+  Node.Power.Wake := FieldText(Power.Wake);
+end;
+
 { The state, reason, driver and binding of the node. }
 procedure ApplyRecords(Tree: TDeviceTree; Reader: TDeviceManagerReader; Node: TDeviceNode;
   constref Summary: TAbiDeviceNodeSummary; OwnNode: Boolean);
@@ -634,6 +657,7 @@ var
   History: TAbiDeviceHistory;
   Ledger: TAbiDeviceLedger;
   Assembly: TAbiDeviceAssembly;
+  Power: TAbiDevicePower;
   Status: TDeviceStatus;
   Driver: string;
   KernelName: string;
@@ -677,6 +701,9 @@ begin
   Assembly := Default(TAbiDeviceAssembly);
   if Describe(Reader, Summary.Id, DevicePartAssembly, Assembly, SizeOf(Assembly)) then
     SetAssembly(Node, Assembly);
+  Power := Default(TAbiDevicePower);
+  if Describe(Reader, Summary.Id, DevicePartPower, Power, SizeOf(Power)) then
+    SetPower(Node, Power);
   if Describe(Reader, Summary.Id, DevicePartResources, Resources, SizeOf(Resources)) then
     AddRecordResources(Node, Resources, OwnNode);
   { A bridge or root bus no driver matched is the PCI core's (the
