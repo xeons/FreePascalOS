@@ -105,7 +105,10 @@ type
   attributes of the device that fills the ring) the pages are shared DMA
   memory it can reach (uncached when it does not snoop, so what it wrote
   is read without cache maintenance), as for RegisterAudioOutput. nil if
-  memory is short. }
+  memory is short. Under the sound registration lock
+  (Io.AudioOutput.AcquireAudioRegistration), as DetachAudioInput and the
+  monitors' registrations are: the inputs that move along for it are
+  renamed under it. }
 function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer; Rank: LongWord;
   Dma: PDmaAttributes = nil): PAudioInput;
 { The input's driver stops (docs/architecture/stop-and-start.md): its
@@ -323,7 +326,11 @@ var
   State: PInputState;
   Stream: PCaptureStream;
 begin
+  { /dev/audioinN is found once CreateDevice listed it, before its
+    registration gave it its input (and let go of this lock). }
+  AcquireAudioRegistration;
   Input := InputOfDevice(Device);
+  ReleaseAudioRegistration;
   State := StateOf(Input);
   Stream := CreateCaptureStream(AudioInputRate);
   if Stream = nil then
@@ -515,13 +522,11 @@ begin
   Result := 0;
 end;
 
-procedure DetachAudioInput(Input: PAudioInput);
+procedure DetachAudioInputLocked(Input: PAudioInput);
 var
   State: PInputState;
   Index: Integer;
 begin
-  if Input = nil then
-    Exit;
   State := StateOf(Input);
   AcquireMutex(State^.StreamsLock);
   if State^.Detached then
@@ -547,6 +552,15 @@ begin
     Input^.PeriodsDeviceAddress[Index] := 0;
   end;
   ReleaseMutex(State^.StreamsLock);
+end;
+
+procedure DetachAudioInput(Input: PAudioInput);
+begin
+  if Input = nil then
+    Exit;
+  AcquireAudioRegistration;
+  DetachAudioInputLocked(Input);
+  ReleaseAudioRegistration;
 end;
 
 { An input a driver of the current owner's node had before it stopped. }
@@ -633,7 +647,7 @@ begin
     FreeAudioPeriod(Dma <> nil, Pages[Index], Physical[Index], DeviceAddresses[Index]);
 end;
 
-function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer; Rank: LongWord;
+function RegisterAudioInputLocked(const Routines: TAudioInputRoutines; Context: Pointer; Rank: LongWord;
   Dma: PDmaAttributes): PAudioInput;
 var
   Name: array[0..23] of Char;
@@ -723,6 +737,16 @@ begin
   AskForAudioThread(AudioThreadCapture);
 end;
 
+{ Two at once (a headset's from Bluetooth's thread, a codec's from a
+  driver's start) would take the same place and move the same names. }
+function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer; Rank: LongWord;
+  Dma: PDmaAttributes): PAudioInput;
+begin
+  AcquireAudioRegistration;
+  Result := RegisterAudioInputLocked(Routines, Context, Rank, Dma);
+  ReleaseAudioRegistration;
+end;
+
 function RegisterAudioMonitor(Number: Integer): PAudioInput;
 var
   Name: array[0..23] of Char;
@@ -731,12 +755,16 @@ begin
   CopyText(@Name[0], 'audiomonitor', SizeOf(Name));
   Name[12] := Char(Ord('0') + Number);
   Name[13] := #0;
+  AcquireAudioRegistration;
   Result := CreateInput(@Name[0], True);
+  ReleaseAudioRegistration;
 end;
 
 function RegisterDefaultAudioMonitor: PAudioInput;
 begin
+  AcquireAudioRegistration;
   Result := CreateInput('audiomonitor', True);
+  ReleaseAudioRegistration;
 end;
 
 end.
