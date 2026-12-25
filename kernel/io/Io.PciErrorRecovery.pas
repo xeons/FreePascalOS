@@ -78,6 +78,7 @@ implementation
 uses
   Abi.SystemCalls,
   Kernel.Scheduler,
+  Io.PciHotplug,
   Io.PciErrorDecode;
 
 const
@@ -266,6 +267,9 @@ begin
   for Index := 0 to Count - 1 do
     if Functions[Index].Device <> Port then
       SavePciFunctionConfiguration(Functions[Index].Device, Saved[Index]);
+  { The link is down until the functions answer: not a removal for a
+    hot plug port's rescan (Io.PciHotplug). }
+  BeginPciLinkReset;
   if Contained then
     ReleasePortContainment(Port)
   else
@@ -276,6 +280,7 @@ begin
     PciWrite16(Port, BridgeControlRegister, Control and not BridgeControlSecondaryReset);
   end;
   Result := WaitForFunctions(Functions, Count);
+  EndPciLinkReset;
   if Result then
     for Index := 0 to Count - 1 do
       if Functions[Index].Device <> Port then
