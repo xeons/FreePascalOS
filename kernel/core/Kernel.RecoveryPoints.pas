@@ -34,8 +34,9 @@
     level the point was entered at, interrupts as they were then (a
     passive-level point: a driver's call; dispatch level: its deferred
     call), not in an interrupt handler that came in meanwhile;
-  - the thread holds no more kernel mutexes and no more spin locks
-    (the raising forms, counted per thread by Kernel.SpinLock) than at
+  - the thread holds no more kernel mutexes and shared locks (counted
+    per thread by Kernel.Mutex and Kernel.SharedLocks) and no more spin
+    locks (the raising forms, counted per thread by Kernel.SpinLock) than at
     the point: a lock the driver took would stay held (Linux's oops
     leaves it so too, and the next taker hangs); then the fault is not
     survived;
@@ -341,7 +342,7 @@ begin
   end;
   if Thread^.HeldKernelMutexes > Point^.MutexDepth then
   begin
-    Refusal := 'a kernel mutex taken since its point is held';
+    Refusal := 'a kernel mutex or shared lock taken since its point is held';
     Exit;
   end;
   { At passive level no raising spin lock is held (the level says so);
