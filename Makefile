@@ -3177,7 +3177,7 @@ PDF_TEST_SOURCES := $(wildcard tools/PdfTest/*.pas) tools/CryptoTest/TestChecks.
 $(PDF_TEST): $(PDF_TEST_SOURCES)
 	@mkdir -p $(PDF_TEST_UNITS)
 	@for unit in Crypto.Digests Crypto.Aes Crypto.Rc4; do \
-		fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(PDF_TEST_UNITS) \
+		$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(PDF_TEST_UNITS) \
 			userland/lib/cryptography/$$unit.pas > /dev/null || exit 1; done
 	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/PdfTest -Futools/CryptoTest -Fuuserland/lib/pdf -Fuuserland/lib/compression \
 		-Fuuserland/lib/cryptography -Fuuserland/lib/image -Fuuserland/lib/font -Fuuserland/lib/drawing \
@@ -3541,10 +3541,10 @@ FUZZ_SEED ?= 1
 $(LIBRARY_FUZZ): $(LIBRARY_FUZZ_SOURCES)
 	@mkdir -p $(LIBRARY_FUZZ_UNITS)
 	@for Unit in Crypto.Digests Crypto.Aes Crypto.Rc4; do \
-		fpc -Mobjfpc -O1 $(HOST_TEST_FLAGS) -g -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(LIBRARY_FUZZ_UNITS) \
+		$(HOST_FPC) -Mobjfpc -O1 $(HOST_TEST_FLAGS) -g -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(LIBRARY_FUZZ_UNITS) \
 			userland/lib/cryptography/$$Unit.pas > /dev/null || exit 1; done
 	@for Source in userland/lib/css/*.pas; do \
-		fpc -Mobjfpc -O1 -g $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/css -Fuuserland/lib/drawing -Fuuserland/lib/font \
+		$(HOST_FPC) -Mobjfpc -O1 -g $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/css -Fuuserland/lib/drawing -Fuuserland/lib/font \
 			-Fuuserland/lib/image -Fuuserland/lib/compression -FU$(LIBRARY_FUZZ_UNITS) $$Source > /dev/null || exit 1; done
 	$(HOST_FPC) -Mobjfpc -O1 -g $(HOST_TEST_FLAGS) -Ct -vew -Futools/LibraryFuzz -Futools/TlsTest \
 		$(foreach Library,$(LIBRARY_FUZZ_LIBRARIES),-Fuuserland/lib/$(Library)) -Fushared -Fishared \
