@@ -622,6 +622,17 @@ begin
     MoveInputsBack(Place);
 end;
 
+{ The ring's pages RegisterAudioInput took for an input it could not
+  make. }
+procedure FreeUnusedPeriods(Dma: PDmaAttributes; Count: Integer; const Pages: array of PByte;
+  const Physical, DeviceAddresses: array of QWord);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Count - 1 do
+    FreeAudioPeriod(Dma <> nil, Pages[Index], Physical[Index], DeviceAddresses[Index]);
+end;
+
 function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer; Rank: LongWord;
   Dma: PDmaAttributes): PAudioInput;
 var
@@ -637,7 +648,10 @@ begin
   Result := nil;
   for Index := 0 to AudioPeriodCount - 1 do
     if not AllocateAudioPeriod(Dma, Pages[Index], Physical[Index], DeviceAddresses[Index]) then
+    begin
+      FreeUnusedPeriods(Dma, Index, Pages, Physical, DeviceAddresses);
       Exit;
+    end;
   Result := DetachedInputOfCurrentOwner;
   if Result <> nil then
   begin
@@ -665,15 +679,22 @@ begin
     Exit;
   end;
   if HardwareInputCount = MaximumInputs then
+  begin
+    FreeUnusedPeriods(Dma, AudioPeriodCount, Pages, Physical, DeviceAddresses);
     Exit(nil);
+  end;
   Place := PlaceForRank(Rank);
   if not MoveInputsOn(Place) then
+  begin
+    FreeUnusedPeriods(Dma, AudioPeriodCount, Pages, Physical, DeviceAddresses);
     Exit(nil);
+  end;
   NumberedName(@Name[0], SizeOf(Name), 'audioin', Place);
   Result := CreateInput(@Name[0], False);
   if Result = nil then
   begin
     MoveInputsBack(Place);
+    FreeUnusedPeriods(Dma, AudioPeriodCount, Pages, Physical, DeviceAddresses);
     Exit;
   end;
   for Index := HardwareInputCount downto Place + 1 do
