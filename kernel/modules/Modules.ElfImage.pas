@@ -139,7 +139,9 @@ function ModuleSection(constref Image: TModuleImage; Index: LongWord): PElfSecti
 function ModuleSectionName(constref Image: TModuleImage; Index: LongWord): PChar;
 { The index of the section called Name, -1 if there is none. }
 function FindModuleSection(constref Image: TModuleImage; Name: PChar): LongInt;
-{ The bytes of a section in the file (nil for one without: SHT_NOBITS). }
+{ The bytes of a section in the file: nil for one without (SHT_NOBITS)
+  and for a null one (SHT_NULL, whose offset and size are not checked
+  against the file). }
 function ModuleSectionContents(constref Image: TModuleImage; Index: LongWord): PByte;
 function ModuleSymbol(constref Image: TModuleImage; Index: LongWord): PElf64Symbol;
 function ModuleSymbolName(constref Image: TModuleImage; Index: LongWord): PChar;
@@ -173,7 +175,9 @@ var
   Section: PElfSectionHeader;
 begin
   Result := False;
-  if Index >= Image.SectionCount then
+  { Section 0 is the null section, whose bytes are not checked against
+    the file (Linux: sh_link 0 is no string table). }
+  if (Index = 0) or (Index >= Image.SectionCount) then
     Exit;
   Section := SectionAt(Image.Sections, Index);
   if (Section^.SectionType <> ElfSectionStringTable) or (Section^.Size = 0) then
@@ -256,7 +260,9 @@ begin
   Image.Strings := PChar(Contents + SectionAt(Image.Sections, Section^.Link)^.FileOffset);
   Image.StringsSize := SectionAt(Image.Sections, Section^.Link)^.Size;
 
-  for Index := 1 to LongInt(Image.SymbolCount) - 1 do
+  { From the null symbol on: its name is read too (a relocation naming
+    symbol 0 is reported by name). }
+  for Index := 0 to LongInt(Image.SymbolCount) - 1 do
   begin
     Symbol := @Image.Symbols[Index];
     if not NameInside(Symbol^.NameOffset, Image.StringsSize) then
@@ -348,7 +354,7 @@ var
   Section: PElfSectionHeader;
 begin
   Section := ModuleSection(Image, Index);
-  if (Section = nil) or (Section^.SectionType = ElfSectionNoBits) then
+  if (Section = nil) or (Section^.SectionType = ElfSectionNoBits) or (Section^.SectionType = ElfSectionNull) then
     Exit(nil);
   Result := Image.Contents + Section^.FileOffset;
 end;

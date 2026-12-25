@@ -294,6 +294,13 @@ def malformed_variants(data):
     yield 'symbol of a section out of range', patched(symbol_offset + 24 * 2 + 6, '<H', count + 7)
     yield 'symbol name past its strings', patched(symbol_offset + 24 * 2, '<I', 0x7FFFFFF0)
     yield 'section alignment over a page', patched(section_field(1, 48), '<Q', 1 << 20)
+    yield 'null symbol name past its strings', patched(symbol_offset, '<I', 0x7FFFFFF0)
+    # The null section's offset and size are never checked against the
+    # file: a string table there must not be read.
+    null_strings = bytearray(patched(section_field(symbol_table, 40), '<I', 0))
+    struct.pack_into('<I', null_strings, section_field(0, 4), 3)
+    struct.pack_into('<QQ', null_strings, section_field(0, 24), 1 << 40, 16)
+    yield 'symbol strings in the null section', bytes(null_strings)
 
 
 def main():

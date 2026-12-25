@@ -514,9 +514,11 @@ begin
   if Index > 0 then
   begin
     Section := ModuleSection(Work.Image, LongWord(Index));
-    if Section^.Size <> SignatureSize then
-      Exit(ModuleBadSignature);
     Place := ModuleSectionContents(Work.Image, LongWord(Index));
+    { A signature with no bytes in the file (SHT_NOBITS, SHT_NULL) is
+      damaged, not absent. }
+    if (Section^.Size <> SignatureSize) or (Place = nil) then
+      Exit(ModuleBadSignature);
     CopyMemory(@Stored, Place, SizeOf(Stored));
     if (Stored.Magic[0] <> 'F') or (Stored.Magic[1] <> 'S') or (Stored.Magic[2] <> 'I') or (Stored.Magic[3] <> 'G') or
        (Stored.Version <> 1) or (Stored.Algorithm <> SignatureAlgorithmEd25519) then
@@ -553,7 +555,8 @@ begin
   if Index <= 0 then
     Exit(ModuleNoManifest);
   Section := ModuleSection(Work.Image, LongWord(Index));
-  if (Section^.Size = 0) or (Section^.Size > MaximumManifestBytes) then
+  if (Section^.Size = 0) or (Section^.Size > MaximumManifestBytes) or
+     (ModuleSectionContents(Work.Image, LongWord(Index)) = nil) then
     Exit(ModuleBadManifest);
   Work.Manifest := PChar(AllocateKernelMemory(Section^.Size + 1));
   if Work.Manifest = nil then
