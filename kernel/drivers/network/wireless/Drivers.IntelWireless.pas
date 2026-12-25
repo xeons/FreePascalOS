@@ -154,6 +154,7 @@ begin
   InitializeEvent(Adapter^.BringUpEnded, EventKindNotification, False);
   Node^.DriverContext := Adapter;
   InitializeIntelDevice(Device);
+  RegisterIntelFirmwareReporter(Device, Node);
   Device^.Model := Model;
   Device^.Image := PFirmwareImage(AllocateZeroedKernelMemory(SizeOf(TFirmwareImage)));
   if (Device^.Image = nil) or not OpenTransport(@Device^.Transport, Pci) then

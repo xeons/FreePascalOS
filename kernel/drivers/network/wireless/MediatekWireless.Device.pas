@@ -257,6 +257,9 @@ type
     AnswerLength: Integer;
     Answer: array[0..AnswerCapacity - 1] of Byte;
     McuTimeouts: Integer;
+    { MCU commands not answered with none answered between (the
+      recovery's count). }
+    McuTimeoutsInRow: Integer;
 
     EventHandler: TMediatekEventHandler;
     PacketHandler: TMediatekPacketHandler;
@@ -359,6 +362,10 @@ uses
   Io.PciLineInterrupts,
   Kernel.Scheduler,
   Kernel.Clock,
+  Abi.SystemCalls,
+  Io.DeviceNodes,
+  Io.RecoveryPolicy,
+  Io.DeviceRecovery,
   Debug.Output;
 
 procedure SayDevice(Device: PMediatekDevice; Text: PChar);
@@ -1079,6 +1086,9 @@ begin
   ReleaseMutex(Device^.McuMutex);
 end;
 
+const
+  McuTimeoutsBeforeRecovery = 3;
+
 function SendMcuCommand(Device: PMediatekDevice; Command: LongWord; Payload: Pointer; Length: Integer;
   Wait: Boolean; out Status: LongInt; Answer: PByte; AnswerCapacity: Integer; out AnswerLength: Integer): Boolean;
 var
@@ -1151,9 +1161,20 @@ begin
   until False;
   Device^.WaitSequence := -1;
   ReleaseMutex(Device^.McuMutex);
+  if Result then
+    Device^.McuTimeoutsInRow := 0;
   if not Result then
   begin
     Inc(Device^.McuTimeouts);
+    Inc(Device^.McuTimeoutsInRow);
+    { mt7921_mcu_parse_response: a command not answered resets the chip
+      (mt792x_reset, mt7921_mac_reset_work). Its reset work is not
+      built: after McuTimeoutsBeforeRecovery in a row the device's
+      recovery restarts the driver around a reset of the function
+      instead (MT7922 has no FLR: its power management reset). }
+    if Device^.McuTimeoutsInRow = McuTimeoutsBeforeRecovery then
+      ReportDeviceFailure(FindDeviceNodeOfBusDevice(DeviceBusPci, Device^.Pci), DeviceFailureDeviceError,
+        'MCU commands not answered');
     SayDevice(Device, 'no answer to MCU command 0x');
     DebugWriteHex(Command, 8);
     DebugWrite(' (sequence ');

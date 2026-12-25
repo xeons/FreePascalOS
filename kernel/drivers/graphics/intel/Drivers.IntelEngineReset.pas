@@ -54,6 +54,14 @@
   were saved when they left the engine, and they go back into the ports.
   An engine that will not reset is marked not started: its jobs fail
   from then on.
+
+  Each reset is reported to the GPU's 'engine' health reporter
+  (driver-framework-recovery.md, "Health reporters"): the reset is its
+  recovery, done already, so the reporter's recovery looks whether
+  every engine runs. One that does not (an engine that would not reset,
+  where i915 goes on to a full GT reset and wedges the GPU if that
+  fails) goes on to the device's recovery: the driver restarted around
+  a function level reset.
 }
 unit Drivers.IntelEngineReset;
 
@@ -69,11 +77,17 @@ uses
 procedure LogIntelEngineState(Gpu: PIntelGpu; Engine: PIntelEngine; Why: PChar);
 { Resets a hung engine; False if it would not. }
 function ResetIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
+{ The GPU's 'engine' health reporter, as the GT starts. Passive level. }
+procedure RegisterIntelEngineReporter(Gpu: PIntelGpu);
 
 implementation
 
 uses
   Abi.SystemCalls,
+  Runtime.Text,
+  Io.TextBuffers,
+  Io.DeviceNodes,
+  Io.HealthReporters,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Mutex,
@@ -220,6 +234,62 @@ begin
   DebugEndMessage;
   if Guilty <> nil then
     DereferenceHardwareContext(Gpu, Guilty);
+  if Gpu^.EngineReporter <> nil then
+    ReportHealth(PHealthReporter(Gpu^.EngineReporter), Engine^.Name);
+end;
+
+{ The reporter's recovery: the reset was done; every engine that was
+  started still runs. }
+function CheckEngines(Node: PDeviceNode; Context: Pointer; Why: PChar): Boolean;
+var
+  Gpu: PIntelGpu;
+  Index: LongInt;
+begin
+  Gpu := PIntelGpu(Context);
+  Result := True;
+  for Index := 0 to MaximumIntelEngines - 1 do
+    if Gpu^.Engines[Index].Failed then
+      Result := False;
+end;
+
+procedure DiagnoseEngines(Node: PDeviceNode; Context: Pointer; Text: PChar; Capacity: PtrUInt);
+var
+  Gpu: PIntelGpu;
+  Index: LongInt;
+  Engine: PIntelEngine;
+  Number: TNumberText;
+begin
+  Gpu := PIntelGpu(Context);
+  Text[0] := #0;
+  for Index := 0 to MaximumIntelEngines - 1 do
+  begin
+    Engine := @Gpu^.Engines[Index];
+    if (Engine^.Name = nil) or not (Engine^.Started or Engine^.Failed) then
+      Continue;
+    if Text[0] <> #0 then
+      AppendText(Text, Capacity, ', ');
+    AppendText(Text, Capacity, Engine^.Name);
+    if Engine^.Failed then
+      AppendText(Text, Capacity, ' failed')
+    else
+      AppendText(Text, Capacity, ' running');
+    AppendText(Text, Capacity, ' (');
+    AppendText(Text, Capacity, FormatDecimal(Engine^.Resets, Number));
+    AppendText(Text, Capacity, ' resets)');
+  end;
+end;
+
+const
+  EngineReporterDescription: THealthReporterDescription = (Name: 'engine'; Diagnose: @DiagnoseEngines; Dump: nil;
+    Recover: @CheckEngines; GraceMilliseconds: 0; BurstMilliseconds: 0);
+
+procedure RegisterIntelEngineReporter(Gpu: PIntelGpu);
+var
+  Node: PDeviceNode;
+begin
+  Node := FindDeviceNodeOfBusDevice(DeviceBusPci, Gpu^.Pci);
+  if Node <> nil then
+    Gpu^.EngineReporter := RegisterHealthReporter(Node, EngineReporterDescription, Gpu);
 end;
 
 end.

@@ -252,6 +252,8 @@ type
     GtStarted: Boolean;
     { Software context ids given out (Drivers.IntelHardwareContexts). }
     NextContextId: LongWord;
+    { The 'engine' health reporter (Drivers.IntelEngineReset). }
+    EngineReporter: Pointer;
   end;
 
   { A buffer object's Intel side (TGraphicsBufferObject.DriverData). }
