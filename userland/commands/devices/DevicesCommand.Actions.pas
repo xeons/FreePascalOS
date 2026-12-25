@@ -52,7 +52,7 @@ type
     ResetKind: string;
   end;
 
-{ Command is unbind, bind, rebind, restart, cycle or reset. }
+{ Command is unbind, bind, rebind, restart, cycle, reset or eject. }
 procedure RunDeviceActionCommand(Source: TDeviceSource; Node: TDeviceNode; const Command: string;
   constref Options: TDeviceActionOptions);
 { drivers check NAME cycle=N: cycles every device NAME drives. }
@@ -69,7 +69,10 @@ uses
   Util.Messages,
   Devices.ManagerReader,
   Devices.ManagerTexts,
+  Sys.SafeRemoval,
   DevicesCommand.Manager;
+
+{$include PendingManagerAbi.inc}
 
 { --kind: the design's names (driver-framework-device-manager.md):
   flr, a PCI function's reset (pci_reset_function's choice of FLR and
@@ -103,6 +106,8 @@ begin
     Result := DeviceActionRestart
   else if Command = 'reset' then
     Result := DeviceActionReset
+  else if Command = 'eject' then
+    Result := DeviceActionEject
   else
     Result := DeviceActionCycle;
 end;
@@ -254,6 +259,10 @@ function Act(Source: TDeviceSource; NodeId: QWord; const Command: string; constr
 var
   Action: TAbiDeviceAction;
   Json: TJsonObject;
+  Volumes: TStringList;
+  Unmounted: TStringList;
+  Why: string;
+  Line: string;
 begin
   FillChar(Action, SizeOf(Action), 0);
   Action.NodeId := NodeId;
@@ -265,6 +274,37 @@ begin
     StrPLCopy(PChar(@Action.Driver[0]), Options.Driver, SizeOf(Action.Driver) - 1);
   Action.Flags := DeviceActionDryRun;
   Send(Source, Action);
+  { Eject: the volumes mounted from its disks are unmounted first (asked
+    for, as a warning is), then the impact is read again. }
+  if (Action.Action = DeviceActionEject) and not Options.DryRun and (Action.Severity = DeviceImpactRefused) then
+  begin
+    Volumes := MountedVolumesOf(Action);
+    try
+      if Volumes.Count > 0 then
+      begin
+        if not Quiet and not Options.AsJson then
+          PrintImpact(Action, Command);
+        if not Options.Yes and not Options.Force and
+           not Ask(Format('Unmount %s and eject?', [StringReplace(Trim(Volumes.Text), LineEnding, ', ',
+           [rfReplaceAll])])) then
+          Fail(ExitRefused, 'not done');
+        Unmounted := TStringList.Create;
+        try
+          Why := UnmountVolumesForRemoval(Action, Unmounted);
+          for Line in Unmounted do
+            WriteLn('unmounted ' + Line);
+          if Why <> '' then
+            Fail(ExitRefused, 'refused: ' + Why);
+        finally
+          Unmounted.Free;
+        end;
+        Action.Flags := DeviceActionDryRun;
+        Send(Source, Action);
+      end;
+    finally
+      Volumes.Free;
+    end;
+  end;
   if Options.DryRun then
   begin
     if Options.AsJson then
@@ -303,6 +343,8 @@ begin
       WriteLn(Format('%s: done, %d cycles, %d leaks', [Command, Action.Cycles, Action.Leaks]))
     else if Action.Action = DeviceActionReset then
       WriteLn(Format('%s: done, %s', [Command, Text(Action.Reason)]))
+    else if Action.Action = DeviceActionEject then
+      WriteLn(Format('%s: done: it can be unplugged now', [Command]))
     else
       WriteLn(Format('%s: done, %d leaks', [Command, Action.Leaks]));
   end;

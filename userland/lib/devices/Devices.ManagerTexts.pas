@@ -61,6 +61,11 @@ uses
   SysUtils,
   Abi.SystemCalls;
 
+{ PENDING ABI: the Device Manager's M3 to M6 additions until
+  Abi.Devices.inc has them (the commit marked ABI-DEPENDENT removes
+  this). }
+{$include PendingManagerAbi.inc}
+
 function StatusOfDeviceState(State: LongWord): TDeviceStatus;
 begin
   case State of
@@ -130,6 +135,7 @@ begin
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
     DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
     DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
+    DeviceStatusEjected: Result := 'DEVICE-STOPPED/EJECTED';
     DeviceStatusDisabledSafeMode: Result := 'DEVICE-DISABLED/SAFE-MODE';
     DeviceStatusDisabledLastKnownGood: Result := 'DEVICE-DISABLED/LAST-KNOWN-GOOD';
   else

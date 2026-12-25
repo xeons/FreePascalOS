@@ -198,13 +198,20 @@ const
     Administrators only. }
   SystemRequestSetHardwareClockLocalTime = 33;
   { ProcessId: a device manager node's id; PlatformValue: the
-    DeviceAction* to do to it (unbind, bind, rebind, restart); Text: the
-    driver to bind (bind, rebind; "" for the best match). Never forced:
+    DeviceAction* to do to it (unbind, bind, rebind, restart, reset,
+    eject); Text: the driver to bind (bind, rebind; "" for the best
+    match), the reset's kind (flr, port, bus, none). Eject unmounts the
+    volumes of its disks first (Sys.SafeRemoval). PlatformValue
+    SystemDeviceRescan (ProcessId 0): the buses rescanned and the
+    devices without a driver offered again. Never forced:
     an action the device manager refuses without force (the system
     volume's disk) is refused (ErrorBusy), as is one it refuses
     outright (ErrorNotPermitted); one that did not go through is
     ErrorIo. The Device Manager's actions. Administrators only. }
   SystemRequestDeviceAction = 34;
+  { SystemRequestDeviceAction's PlatformValue for a rescan (no
+    DeviceAction* has it). }
+  SystemDeviceRescan = $100;
   { Output: the output's number; PlatformValue: the route (AudioRoute*);
     Text: the equalizer in Audio.EqualizerDesign's text form ("on -3
     limit hp:100:0:0.71 ..."); FullName: the preset's name ("" for one

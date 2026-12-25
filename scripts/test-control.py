@@ -43,6 +43,12 @@ q35, driven over the serial console.
   device as not connected with when it was last seen and its driver,
   shows the boot before's timeline filtered by kind and severity, and
   devices forget leaves the device out.
+- Eject and rescan (a USB stick and an NVMe disk behind a hot plug
+  root port, each with a FAT volume): devices eject unmounts the
+  stick's volume, flushes and stops it (DEVICE-STOPPED/EJECTED, the
+  volume gone); the NVMe disk's eject powers its slot off; a built-in
+  device (the xHCI controller) is refused as not removable; devices
+  rescan offers the devices without a driver again.
 
     test-control.py <esp-directory> <system-disk-image>
 
@@ -291,8 +297,9 @@ check('last known good: the boot after names nothing (the last one settled)',
       shell and not has(machine.log(), r'\[modules\] last known good: '))
 # --- the boots the driver service kept (the same disk) ----------------------
 if shell:
-    check('boot records: the driver service keeps this boot\'s',
-          machine.wait_for(r'driverservice: boot record \d+: \d+ devices', 60))
+    machine.collect(8)
+    output = machine.run('log -s driverservice -g "boot record"')
+    check('boot records: the driver service keeps this boot\'s', has(output, r'boot record \d+: \d+ devices'))
     output = machine.run('devices boots')
     boots = re.findall(r'^boot (\d+)  started', output, re.M)
     check('boot records: devices boots lists the earlier boot (%s)' % ', '.join(boots), len(boots) >= 1)
@@ -311,6 +318,60 @@ if shell:
     output = machine.run('devices forget pci/0000:00:05.0; devices list --all')
     check('boot records: devices forget leaves it out', has(output, r'forgot pci/0000:00:05\.0') and
           not has(output, r'\[gone\].*pci/0000:00:05\.0'))
+machine.stop()
+
+# --- eject and rescan ----------------------------------------------------------
+
+def fat_image(name, label):
+    path = os.path.join(work, name)
+    with open(path, 'wb') as stream:
+        stream.truncate(64 * 1024 * 1024)
+    subprocess.run(['mkfs.fat', '-F', '16', '-n', label, path], check=True, stdout=subprocess.DEVNULL)
+    return path
+
+
+stick = fat_image('stick.img', 'EJECTUSB')
+card = fat_image('card.img', 'EJECTNVM')
+EJECT = ['-drive', 'if=none,id=stick,format=raw,file=' + stick,
+         '-device', 'usb-storage,bus=xhci.0,drive=stick',
+         '-device', 'pcie-root-port,id=hotport,chassis=1,slot=1',
+         '-drive', 'if=none,id=card,format=raw,file=' + card,
+         '-device', 'nvme,serial=eject1,drive=card,bus=hotport']
+machine = Machine('eject', '', system_disk_arguments(system_disk), EJECT)
+shell = machine.wait_for(SHELL, 240)
+check('eject: the machine starts', shell)
+if shell:
+    machine.collect(5)
+    output = machine.run('volumes')
+    check('eject: the stick\'s and the card\'s volumes are mounted',
+          has(output, r'EJECTUSB') and has(output, r'EJECTNVM'))
+    tree = machine.run('devices tree')
+    found = re.search(r'\[(usb/[^\]]+)\] #\d+\s+driver usb-storage', tree)
+    check('eject: the stick\'s node (%s)' % (found.group(1) if found else 'none'), found)
+    if found:
+        stick_node = found.group(1)
+        output = machine.run('devices eject %s --dry-run' % stick_node)
+        check('eject: the dry run names the mounted volume', has(output, r'/volumes/\S+ on '))
+        output = machine.run('echo written > /volumes/$(volumes | grep EJECTUSB | cut -d" " -f1)/note.txt; '
+                             'devices eject %s --yes' % stick_node, 120)
+        check('eject: its volume is unmounted first', has(output, r'^unmounted /volumes/'))
+        check('eject: done, it can be unplugged', has(output, r'eject: done: it can be unplugged now'))
+        output = machine.run('devices show %s' % stick_node)
+        check('eject: the stick says DEVICE-STOPPED/EJECTED', has(output, r'DEVICE-STOPPED/EJECTED'))
+        output = machine.run('volumes')
+        check('eject: its volume is gone', not has(output, r'EJECTUSB'))
+    output = machine.run('devices eject 1b36:000d --yes')
+    check('eject: a built-in device is refused as not removable', has(output, r'it is not removable'))
+    output = machine.run('devices tree')
+    found = re.search(r'\[(pci/[^\]]+)\] #\d+\s+driver nvme', output)
+    check('eject: the card\'s node (%s)' % (found.group(1) if found else 'none'), found)
+    if found:
+        output = machine.run('devices eject %s --yes' % found.group(1), 120)
+        check('eject: the card is ejected', has(output, r'eject: done: it can be unplugged now'))
+        check('eject: its slot is powered off',
+              machine.wait_for(r'hot plug: ejected, the slot is powered off', 30))
+    output = machine.run('devices rescan')
+    check('rescan: done', has(output, r'^rescanned: \d+ functions arrived'))
 machine.stop()
 
 failed = False

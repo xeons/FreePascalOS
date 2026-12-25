@@ -49,7 +49,9 @@ in, as scripts/take-screenshots.py does) and checks
   - its actions (stage M3, devicemanager --act): the PS/2 mouse port
     restarted, disabled and enabled after the box showing what it
     affects (Enter goes on, root's password as the administrator's), the
-    system volume's controller refused as protected.
+    system volume's controller refused as protected; the hot plugged
+    NVMe drive reset (Reset Device), then safely removed (Eject: its
+    slot powered off), and Scan for Hardware Changes.
 
     scripts/test-device-manager.py
 
@@ -474,6 +476,39 @@ def test_actions(session, tree):
     session.shot('device-manager-protected')
     session.machine.monitor_command('sendkey ret')
     time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    test_reset_eject_rescan(session)
+
+
+def test_reset_eject_rescan(session):
+    """Reset Device, Safely Remove and Scan for Hardware Changes on the
+    NVMe drive hot plugged in test_live (behind the hot plug port)."""
+    listed = session.output('devices tree')
+    found = re.search(r'\[(pci/[^\]]+)\] #\d+  driver nvme', listed)
+    check('the hot plugged NVMe drive is there to reset and eject', found is not None, listed[-400:])
+    if not found:
+        return
+    nvme_id = found.group(1)
+    status = device_action(session, nvme_id, 'reset', '/tmp/dm-reset.out')
+    check('reset: the drive is started again', status == 'started', repr(status))
+    device_action(session, nvme_id, 'eject', '/tmp/dm-eject.out')
+    # The box saying it can be unplugged was closed; now the window.
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    told = session.output('cat /tmp/dm-eject.out')
+    check('eject: the box says it can be unplugged', 'done' in told, told[-300:])
+    listed = session.output('devices show %s' % nvme_id)
+    check('eject: the drive is ejected or gone with its slot powered off',
+          re.search(r'DEVICE-STOPPED/EJECTED|not connected|no such device|removed', listed, re.I) is not None,
+          listed[-300:])
+    session.output('devicemanager --act rescan > /tmp/dm-rescan.out 2>&1 &')
+    if session.wait_for_line('/tmp/dm-rescan.out', r'password-asked', 30):
+        session.machine.type_keys('root\n')
+    ended = session.wait_for_line('/tmp/dm-rescan.out', r'action rescan (done|not done.*|cancelled)', 90)
+    check('rescan: Scan for Hardware Changes is done', ended is not None and ended.group(1).startswith('done'),
+          ended.group(0) if ended else '')
+    time.sleep(2)
     session.machine.monitor_command('sendkey alt-f4')
     time.sleep(2)
 

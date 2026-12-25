@@ -63,6 +63,10 @@ type
     { Who uses Node's class devices, for an action's impact; at most
       Capacity records, the count written. }
     DescribeUsers: function(Node: LongWord; Users: PAbiDeviceUser; Capacity: LongInt): LongInt;
+    { Writes out what Node's class devices hold in caches (a disk's
+      write cache), before a safe removal; False if one could not. May
+      be nil. Passive level. }
+    Flush: function(Node: LongWord): Boolean;
   end;
   PClassHoldRoutines = ^TClassHoldRoutines;
 
@@ -71,6 +75,8 @@ procedure RegisterClassHolds(Routines: PClassHoldRoutines);
 function HoldClassDevicesOfNode(Node: LongWord; Mode: TClassHoldMode; Milliseconds: QWord): Boolean;
 procedure SettleClassDevicesOfNode(Node: LongWord);
 function DescribeClassUsersOfNode(Node: LongWord; Users: PAbiDeviceUser; Capacity: LongInt): LongInt;
+{ Every class's Flush for Node (eject); False if one failed. }
+function FlushClassDevicesOfNode(Node: LongWord): Boolean;
 
 implementation
 
@@ -116,6 +122,16 @@ begin
   for Index := 0 to ClassCount - 1 do
     if Assigned(Classes[Index]^.DescribeUsers) and (Result < Capacity) then
       Inc(Result, Classes[Index]^.DescribeUsers(Node, Users + Result, Capacity - Result));
+end;
+
+function FlushClassDevicesOfNode(Node: LongWord): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := True;
+  for Index := 0 to ClassCount - 1 do
+    if Assigned(Classes[Index]^.Flush) and not Classes[Index]^.Flush(Node) then
+      Result := False;
 end;
 
 end.

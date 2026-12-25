@@ -53,6 +53,7 @@ interface
 
 uses
   Abi.SystemCalls,
+  PendingManagerAbi,
   Io.DeviceMatching,
   Io.UsbMatching,
   Io.AcpiMatching,
@@ -843,6 +844,7 @@ begin
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
     DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
     DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
+    DeviceStatusEjected: Result := 'DEVICE-STOPPED/EJECTED';
     DeviceStatusDisabledSafeMode: Result := 'DEVICE-DISABLED/SAFE-MODE';
     DeviceStatusDisabledLastKnownGood: Result := 'DEVICE-DISABLED/LAST-KNOWN-GOOD';
   else

@@ -261,11 +261,15 @@ begin
   FActionItems[ActionEnable] := Menu.Add('&Enable Device...', @ActionChosen);
   FActionItems[ActionRestart] := Menu.Add('Re&start Device...', @ActionChosen);
   FActionItems[ActionRebind] := Menu.Add('Re&bind Driver...', @ActionChosen);
+  FActionItems[ActionReset] := Menu.Add('Rese&t Device...', @ActionChosen);
+  FActionItems[ActionEject] := Menu.Add('Safely Remo&ve (Eject)...', @ActionChosen);
   FActionItems[ActionReloadModule] := Menu.Add('Re&load Driver Module...', @ActionChosen);
   FActionItems[ActionUnloadModule] := Menu.Add('&Unload Driver Module...', @ActionChosen);
   Menu.AddSeparator;
   FActionItems[ActionAllowIdle] := Menu.Add('Allow &Idle Power-Down', @ActionChosen);
   FActionItems[ActionKeepUp] := Menu.Add('&Keep Powered Up', @ActionChosen);
+  Menu.AddSeparator;
+  FActionItems[ActionRescan] := Menu.Add('Scan for &Hardware Changes', @ActionChosen);
   for Kind := Low(TDeviceManagerAction) to High(TDeviceManagerAction) do
     FActionItems[Kind].Tag := Ord(Kind);
   Menu.AddSeparator;
@@ -505,7 +509,9 @@ begin
     Say('action ' + ActionKey(Kind) + ' does not fit the device chosen');
     Exit;
   end;
-  Key := FTreePane.Chosen.Key;
+  Key := '';
+  if FTreePane.Chosen <> nil then
+    Key := FTreePane.Chosen.Key;
   if not RunDeviceAction(Self, FSource, Node, Kind) then
     Exit;
   { Its state changed: read again, the same device chosen. }

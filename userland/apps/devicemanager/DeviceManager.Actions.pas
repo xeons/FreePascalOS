@@ -28,6 +28,17 @@
   rolled back if one does not start) and Unload Driver Module (its
   devices let go, its memory freed once nothing points into it).
 
+  Reset Device (M3, the recovery ladder's resets: driver-framework-
+  recovery.md) restarts the driver around a reset of the device: the
+  function's own (FLR, a USB port reset) or, for a PCI function, its
+  bridge's secondary bus reset. Eject (Safely Remove, M3) is for a USB
+  device or a card behind a hot plug slot: the volumes of its disks
+  unmounted (Sys.SafeRemoval), their caches flushed, its driver stopped
+  with a shutdown and the slot powered off (DEVICE-STOPPED/EJECTED); a
+  volume in use stops it, named. Scan for Hardware Changes looks behind
+  the hot plug ports again and offers the devices without a driver to
+  the drivers (ControlDevicesRescan); it says "action rescan done N".
+
   Each first asks the device manager what it would affect (a dry run,
   which anyone may make) and shows it: the devices it reaches, the
   class devices' users and what happens to each (waits, fails, goes).
@@ -62,8 +73,8 @@ uses
   Devices.Source;
 
 type
-  TDeviceManagerAction = (ActionDisable, ActionEnable, ActionRestart, ActionRebind, ActionReloadModule,
-    ActionUnloadModule, ActionAllowIdle, ActionKeepUp);
+  TDeviceManagerAction = (ActionDisable, ActionEnable, ActionRestart, ActionRebind, ActionReset, ActionEject,
+    ActionReloadModule, ActionUnloadModule, ActionAllowIdle, ActionKeepUp, ActionRescan);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 { The action's key from the command line ("restart"), True if known. }
@@ -71,7 +82,8 @@ function ActionOfKey(const Key: string; out Kind: TDeviceManagerAction): Boolean
 { Whether Kind makes sense for Node now (Enable for one without a
   driver, the others for one with one). }
 function ActionFits(Node: TDeviceNode; Kind: TDeviceManagerAction): Boolean;
-{ Does Kind to Node as described above; True if it was done. }
+{ Does Kind to Node as described above; True if it was done. Rescan
+  takes no node (nil). }
 function RunDeviceAction(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
   Kind: TDeviceManagerAction): Boolean;
 
@@ -80,21 +92,29 @@ implementation
 uses
   SysUtils,
   Abi.SystemCalls,
+  Classes,
   Sys.SystemSettings,
+  Sys.SafeRemoval,
   Controls.MessageBoxes,
   SystemPanels.Administrator,
   DeviceManager.Output;
 
+{ PENDING ABI: the Device Manager's M3 to M6 additions until
+  Abi.Devices.inc has them (the commit marked ABI-DEPENDENT removes
+  this). }
+{$include PendingManagerAbi.inc}
+
 const
-  Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind', 'reload-module',
-    'unload-module', 'power-auto', 'power-on');
+  Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind', 'reset', 'eject',
+    'reload-module', 'unload-module', 'power-auto', 'power-on', 'rescan');
   Titles: array[TDeviceManagerAction] of string = ('Disable Device', 'Enable Device', 'Restart Device',
-    'Rebind Driver', 'Reload Driver Module', 'Unload Driver Module', 'Allow Idle Power-Down', 'Keep Powered Up');
-  GoCaptions: array[TDeviceManagerAction] of string = ('&Disable', '&Enable', '&Restart', 'Re&bind', 'Re&load',
-    '&Unload', '&Allow', '&Keep Up');
+    'Rebind Driver', 'Reset Device', 'Safely Remove', 'Reload Driver Module', 'Unload Driver Module',
+    'Allow Idle Power-Down', 'Keep Powered Up', 'Scan for Hardware Changes');
+  GoCaptions: array[TDeviceManagerAction] of string = ('&Disable', '&Enable', '&Restart', 'Re&bind', '&Reset',
+    '&Eject', 'Re&load', '&Unload', '&Allow', '&Keep Up', '&Scan');
   KernelActions: array[TDeviceManagerAction] of LongWord = (DeviceActionUnbind, DeviceActionBind,
-    DeviceActionRestart, DeviceActionRebind, ModuleActionReload, ModuleActionUnload, DeviceActionPowerPolicy,
-    DeviceActionPowerPolicy);
+    DeviceActionRestart, DeviceActionRebind, DeviceActionReset, DeviceActionEject, ModuleActionReload,
+    ModuleActionUnload, DeviceActionPowerPolicy, DeviceActionPowerPolicy, 0);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 begin
@@ -117,6 +137,8 @@ end;
 
 function ActionFits(Node: TDeviceNode; Kind: TDeviceManagerAction): Boolean;
 begin
+  if Kind = ActionRescan then
+    Exit(True);
   Result := (Node <> nil) and (Node.KernelId <> 0);
   if not Result then
     Exit;
@@ -128,6 +150,11 @@ begin
   else if Kind = ActionKeepUp then
     Result := Node.Power.Known and ((Node.Power.Flags and DevicePowerListed) <> 0) and
       ((Node.Power.Flags and DevicePowerAllowed) <> 0)
+  else if Kind = ActionEject then
+    { The device manager decides (a function behind a hot plug slot is
+      removable too); these are the likely ones. }
+    Result := (Node.Driver <> '') and ((Node.Bus in [BusUsb, BusUsb4]) or Node.HotPlugged or
+      (Node.Bus = BusPci))
   else
     Result := Node.Driver <> '';
 end;
@@ -280,7 +307,15 @@ begin
   Request := NewSystemSettingsRequest(SystemRequestDeviceAction);
   Request.ProcessId := Action.NodeId;
   Request.PlatformValue := Action.Action;
-  SetRequestText(Request.Text, Chars(Action.Driver));
+  if Action.Action = DeviceActionReset then
+  begin
+    if Action.ResetKind = DeviceResetBus then
+      SetRequestText(Request.Text, 'bus')
+    else
+      SetRequestText(Request.Text, 'flr');
+  end
+  else
+    SetRequestText(Request.Text, Chars(Action.Driver));
   Error := SendAsAdministrator(Owner, Request);
   Result := Error = ErrorNone;
   if Error = ErrorInterrupted then
@@ -390,6 +425,72 @@ begin
   end;
 end;
 
+{ Scan for Hardware Changes: root at once, anyone else through the
+  system settings service. }
+function RunRescan(Owner: TWindow; Source: TDeviceSource): Boolean;
+var
+  Request: TSystemSettingsRequest;
+  Arrived: Int64;
+  Error: LongInt;
+begin
+  Arrived := 0;
+  if RunningAsRoot then
+  begin
+    if (Source = nil) or (Source.DeviceManager = nil) then
+      Error := ErrorNotFound
+    else
+      Error := Source.DeviceManager.Rescan(0, Arrived);
+  end
+  else
+  begin
+    Request := NewSystemSettingsRequest(SystemRequestDeviceAction);
+    Request.PlatformValue := SystemDeviceRescan;
+    Error := SendAsAdministrator(Owner, Request);
+  end;
+  Result := Error = ErrorNone;
+  if Result then
+    Say(Format('action rescan done %d', [Arrived]))
+  else if Error = ErrorInterrupted then
+    Say('action rescan cancelled')
+  else
+  begin
+    Say('action rescan not done: ' + RefusalText(Error));
+    ShowMessageBox(Titles[ActionRescan], 'The buses could not be scanned: ' + RefusalText(Error), MessageOk,
+      SignError, Owner);
+  end;
+end;
+
+{ Eject as root: the volumes the dry run lists unmounted here, then the
+  impact read again (a volume in use stops it). Anyone else: the system
+  settings service unmounts them. False with Failure set if it stops. }
+function UnmountForEject(Source: TDeviceSource; var Action: TAbiDeviceAction; out Failure: string): Boolean;
+var
+  Unmounted: TStringList;
+  Line: string;
+begin
+  Failure := '';
+  if not RunningAsRoot then
+    Exit(True);
+  Unmounted := TStringList.Create;
+  try
+    Failure := UnmountVolumesForRemoval(Action, Unmounted);
+    for Line in Unmounted do
+      Say('unmounted ' + Line);
+  finally
+    Unmounted.Free;
+  end;
+  Result := Failure = '';
+  if Result then
+  begin
+    Action.Flags := DeviceActionDryRun;
+    if AskDeviceManager(Source, Action) <> ErrorNone then
+      Exit(False);
+    Result := Action.Severity < DeviceImpactRefused;
+    if not Result then
+      Failure := Chars(Action.Reason);
+  end;
+end;
+
 function RunDeviceAction(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
   Kind: TDeviceManagerAction): Boolean;
 var
@@ -398,8 +499,13 @@ var
   Error: LongInt;
   Failure: string;
   Prefix: string;
+  Volumes: TStringList;
+  Unmounts: string;
+  Pressed: LongInt;
 begin
   Result := False;
+  if Kind = ActionRescan then
+    Exit(RunRescan(Owner, Source));
   if Kind in [ActionReloadModule, ActionUnloadModule] then
     Exit(RunModuleChange(Owner, Source, Node, Kind));
   if Kind in [ActionAllowIdle, ActionKeepUp] then
@@ -408,6 +514,7 @@ begin
   FillChar(Action, SizeOf(Action), 0);
   Action.NodeId := Node.KernelId;
   Action.Action := KernelActions[Kind];
+  Action.ResetKind := DeviceResetFunction;
   Action.Flags := DeviceActionDryRun;
   Error := AskDeviceManager(Source, Action);
   if Error <> ErrorNone then
@@ -419,6 +526,21 @@ begin
   end;
   Say(Format('%s %s affected %d users %d', [Prefix, SeverityKey(Action.Severity), Action.AffectedCount,
     Action.UserCount]));
+  { Eject refused only for its mounted volumes: offered with them
+    unmounted first. }
+  Unmounts := '';
+  if (Kind = ActionEject) and (Action.Severity = DeviceImpactRefused) then
+  begin
+    Volumes := MountedVolumesOf(Action);
+    if Volumes.Count > 0 then
+    begin
+      Unmounts := StringReplace(Trim(Volumes.Text), LineEnding, ', ', [rfReplaceAll]);
+      Action.Severity := DeviceImpactWarning;
+      Action.Reason[0] := #0;
+      Say(Prefix + ' unmounts ' + Unmounts);
+    end;
+    Volumes.Free;
+  end;
   if Action.Severity = DeviceImpactRefused then
   begin
     Say(Prefix + ' refused: ' + Chars(Action.Reason));
@@ -435,22 +557,54 @@ begin
       Owner);
     Exit;
   end;
-  SetLength(Options.Captions, 2);
-  Options.Captions[0] := GoCaptions[Kind];
-  Options.Captions[1] := 'Cancel';
-  Options.CancelIndex := 1;
+  { Reset of a PCI function: its own reset, or its bridge's secondary
+    bus reset (what shares the bus resets too). }
+  if (Kind = ActionReset) and (Node.Bus = BusPci) then
+  begin
+    SetLength(Options.Captions, 3);
+    Options.Captions[0] := GoCaptions[Kind];
+    Options.Captions[1] := 'Reset the &Bus';
+    Options.Captions[2] := 'Cancel';
+    Options.CancelIndex := 2;
+  end
+  else
+  begin
+    SetLength(Options.Captions, 2);
+    Options.Captions[0] := GoCaptions[Kind];
+    Options.Captions[1] := 'Cancel';
+    Options.CancelIndex := 1;
+  end;
   Options.CheckBoxText := '';
   Options.Checked := False;
   Options.OnShowing := nil;
-  if ShowChoiceBox(Titles[Kind], Titles[Kind] + ': ' + Node.Name + LineEnding + LineEnding + ImpactText(Action),
-     Options, SignQuestion, Owner) <> 0 then
+  if Unmounts <> '' then
+    Unmounts := LineEnding + LineEnding + 'Unmounted first: ' + Unmounts + '.';
+  Pressed := ShowChoiceBox(Titles[Kind], Titles[Kind] + ': ' + Node.Name + LineEnding + LineEnding +
+    ImpactText(Action) + Unmounts, Options, SignQuestion, Owner);
+  if Pressed = Options.CancelIndex then
   begin
     Say(Prefix + ' cancelled');
     Exit;
   end;
+  if (Kind = ActionReset) and (Pressed = 1) then
+  begin
+    Action.ResetKind := DeviceResetBus;
+    Say(Prefix + ' kind bus');
+  end;
+  if (Kind = ActionEject) and (Unmounts <> '') and not UnmountForEject(Source, Action, Failure) then
+  begin
+    Say(Prefix + ' not done: ' + Failure);
+    ShowMessageBox(Titles[Kind], Node.Name + ' cannot be removed safely now:' + LineEnding + LineEnding + Failure,
+      MessageOk, SignWarning, Owner);
+    Exit;
+  end;
   Result := CarryOut(Owner, Source, Action, Failure);
   if Result then
-    Say(Prefix + ' done')
+  begin
+    Say(Prefix + ' done');
+    if Kind = ActionEject then
+      ShowMessageBox(Titles[Kind], Node.Name + ' can be unplugged now.', MessageOk, SignInformation, Owner);
+  end
   else
   begin
     Say(Prefix + ' not done: ' + Failure);

@@ -474,6 +474,7 @@ var
   Event: TDeviceEvent;
 begin
   Root := IncludeTrailingPathDelimiter(Scratch) + 'boots';
+  RemoveTree(Root);
   Check(OpenBootRecord(Root, 1000 * Second, '2026-12-24 10:00:00 UTC', Boot) and (Boot.Number = 1),
     'boot history: the first boot is number 1');
   Reader := TRecordedDeviceManagerReader.Create(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName);

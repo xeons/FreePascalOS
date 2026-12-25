@@ -79,6 +79,7 @@ uses
   Sys.Usb4,
   Sys.Time,
   Sys.BootStart,
+  Sys.SafeRemoval,
   Sys.TimeZones,
   Sys.LocalTime,
   Sys.HardwareClockZone,

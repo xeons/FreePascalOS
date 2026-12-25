@@ -68,6 +68,13 @@
                            same) in its place; its disks and network
                            interfaces wait meanwhile
   devices restart DEVICE   stop and start its driver again
+  devices eject DEVICE     safely remove a USB device or a card behind a
+                           hot plug slot: the volumes of its disks
+                           unmounted (asked first), the disks' caches
+                           written out, its driver stopped with a
+                           shutdown, the slot powered off; it says
+                           DEVICE-STOPPED/EJECTED until it is plugged in
+                           again (root)
   devices cycle DEVICE [N] restart it N times (checking mode's cycling)
   devices check DRIVER cycle=N  cycle every device DRIVER drives
                            Each action shows first what it affects (what
@@ -164,6 +171,8 @@ const
     '  rebind DEVICE [DRIVER]  stop its driver and bind DRIVER (or the same)'#10 +
     '  restart DEVICE       stop and start its driver again'#10 +
     '  cycle DEVICE [N]     restart it N times (default 10)'#10 +
+    '  eject DEVICE         safely remove it: its volumes unmounted, its disks flushed, its'#10 +
+    '                       driver stopped, a hot plug slot powered off (root)'#10 +
     '  reset DEVICE         restart its driver around a reset of the device'#10 +
     '                       (--kind=flr, port, bus or none; root)'#10 +
     '  drivers health [DEVICE] [diagnose|dump|recover|clear REPORTER]'#10 +
@@ -572,7 +581,7 @@ begin
     CycleDriverDevices(Source, Tree, Operands[0], ActionOptions);
     Exit;
   end;
-  if (Command = 'unbind') or (Command = 'restart') or (Command = 'reset') then
+  if (Command = 'unbind') or (Command = 'restart') or (Command = 'reset') or (Command = 'eject') then
     NeedOperands(1)
   else
     NeedOperandsBetween(1, 2);
@@ -830,7 +839,7 @@ begin
       ShowDriverRules(Source, Operands[0]);
     end
     else if (Command = 'unbind') or (Command = 'bind') or (Command = 'rebind') or (Command = 'restart') or
-            (Command = 'cycle') or (Command = 'check') or (Command = 'reset') then
+            (Command = 'cycle') or (Command = 'check') or (Command = 'reset') or (Command = 'eject') then
       RunAction(Source, Tree)
     else if Command = 'rescan' then
     begin

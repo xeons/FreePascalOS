@@ -44,7 +44,8 @@ uses
   Io.BlockDevice,
   Io.DeviceClassHolds,
   FileSystem.Types,
-  FileSystem.Volumes;
+  FileSystem.Volumes,
+  Debug.Output;
 
 function Hold(Node: LongWord; Mode: TClassHoldMode; Milliseconds: QWord): Boolean;
 begin
@@ -125,6 +126,31 @@ begin
   end;
 end;
 
+{ Each disk of Node's write cache flushed (Linux's sd_sync_cache before
+  a removal; NVMe's Flush). }
+function Flush(Node: LongWord): Boolean;
+var
+  Index: Integer;
+  Disk: PBlockDevice;
+begin
+  Result := True;
+  for Index := 0 to BlockDeviceCount - 1 do
+  begin
+    Disk := BlockDeviceAt(Index);
+    if (Disk = nil) or (Disk^.Parent <> nil) or (Disk^.OwnerNode <> Node) or not Disk^.GateReady then
+      Continue;
+    if not FlushBlockDevice(Disk) then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('block');
+      DebugWrite(@Disk^.Name[0]);
+      DebugWriteLine(': its write cache could not be flushed before the removal');
+      DebugEndMessage;
+      Result := False;
+    end;
+  end;
+end;
+
 var
   Routines: TClassHoldRoutines;
 
@@ -134,6 +160,7 @@ begin
   Routines.Hold := @Hold;
   Routines.Settle := @Settle;
   Routines.DescribeUsers := @DescribeUsers;
+  Routines.Flush := @Flush;
   RegisterClassHolds(@Routines);
 end;
 

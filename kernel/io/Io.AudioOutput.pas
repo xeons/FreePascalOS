@@ -1236,7 +1236,8 @@ const
     Name: 'audio outputs';
     Hold: @HoldOutputsOfNode;
     Settle: @SettleOutputsOfNode;
-    DescribeUsers: nil);
+    DescribeUsers: nil;
+    Flush: nil);
 
 procedure RegisterOutputHolds;
 begin

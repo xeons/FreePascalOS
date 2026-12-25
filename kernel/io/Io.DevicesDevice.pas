@@ -40,6 +40,7 @@ uses
   Runtime.Memory,
   Debug.Output,
   Modules.Unload,
+  Modules.Requests,
   Io.Manager,
   Io.Requester,
   Io.DeviceEvents,
@@ -98,6 +99,7 @@ begin
   if not RequesterIsAdministrator then
     Exit(-ErrorNotPermitted);
   Result := RescanPciHotplugPorts;
+  Inc(Result, RescanForDrivers);
 end;
 
 function ControlDevices(Device: PDeviceObject; var Request: TIoRequest): LongInt;

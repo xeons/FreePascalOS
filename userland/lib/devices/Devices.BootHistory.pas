@@ -93,6 +93,9 @@ function AddEarlierBoots(Tree: TDeviceTree; const Root: string; CurrentStartNano
 function ForgetRememberedDevice(const Root, NodeId: string): Boolean;
 function ForgottenDevices(const Root: string): TStringList;
 
+{ Folder and everything in it removed (the tests start from none). }
+procedure RemoveTree(const Folder: string);
+
 implementation
 
 uses

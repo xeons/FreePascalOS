@@ -95,6 +95,12 @@ function RequestModule(Name: PChar): Boolean;
 function ReadIndexModuleImage(Name: PChar; out Size: QWord): PByte;
 { Name was unloaded (Modules.Unload): loadable again. }
 procedure NoteModuleUnloaded(Name: PChar);
+{ devices rescan's second half (after the hot plug ports): every node
+  without a driver looked up in the index again, the modules found
+  loaded, and the nodes offered to the drivers there now (as Linux's
+  bus rescan probes the unbound devices). Returns how many nodes got a
+  driver. Passive level. }
+function RescanForDrivers: LongInt;
 
 implementation
 
@@ -759,6 +765,34 @@ begin
     if (WantedCount > 0) or StandInsAdded then
       LoadWanted;
   until False;
+end;
+
+function CountWithoutDriver: LongInt;
+var
+  Position: LongInt;
+begin
+  Result := 0;
+  LockDeviceTree;
+  for Position := 0 to DeviceNodeCount - 1 do
+    if DeviceNodeAt(Position)^.State = DeviceStateNoDriver then
+      Inc(Result);
+  UnlockDeviceTree;
+end;
+
+function RescanForDrivers: LongInt;
+var
+  Before: LongInt;
+begin
+  Before := CountWithoutDriver;
+  AcquireMutex(IndexLock);
+  LoadForEveryNode;
+  ReleaseMutex(IndexLock);
+  if (WantedCount > 0) or StandInsAdded then
+    LoadWanted;
+  OfferToNewDrivers;
+  Result := Before - CountWithoutDriver;
+  if Result < 0 then
+    Result := 0;
 end;
 
 procedure CheckLastKnownGood; forward;
