@@ -39,6 +39,8 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Debug.Output,
+  PendingModulesAbi,
+  Modules.Unload,
   Io.Manager,
   Io.Requester,
   Io.DeviceEvents,
@@ -167,6 +169,16 @@ begin
     ControlDevicesSetClassAttribute:
       if RecordIs(Request, SizeOf(TAbiClassAttributeWrite)) then
         Result := SetClassDeviceAttribute(PAbiClassAttributeWrite(Request.Buffer)^, RequesterIsAdministrator)
+      else
+        Result := ErrorInvalidArgument;
+    ControlDevicesModuleAction:
+      if RecordIs(Request, SizeOf(TAbiModuleAction)) then
+        Result := RunModuleAction(PAbiModuleAction(Request.Buffer)^, RequesterIsAdministrator)
+      else
+        Result := ErrorInvalidArgument;
+    ControlDevicesListModules:
+      if RecordIs(Request, SizeOf(TAbiModuleList)) then
+        ListModuleCopies(PAbiModuleList(Request.Buffer)^)
       else
         Result := ErrorInvalidArgument;
     ControlDevicesRescan:

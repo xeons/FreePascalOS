@@ -178,11 +178,23 @@ function ModuleOwnerOfAddress(Address: QWord): LongInt;
   The large block ranges are the caller's arrays of LargeCapacity. }
 function GetModuleRanges(Slot: LongInt; out Ranges: TModuleRanges; LargeFirst, LargeLimit: PQWord;
   LargeCapacity: LongInt): Boolean;
+{ The loader's table of copies (it names every copy's ranges: the
+  reference scan skips it). }
+procedure ModuleTableBounds(out First, Limit: QWord);
+{ The data and bss of the copy in Slot (False if the slot is free). }
+function GetModuleDataRegion(Slot: LongInt; out First, Limit: QWord): Boolean;
+{ The kernel heap blocks the loader holds for the copy in Slot that name
+  its routines (its symbol table, its library exports). }
+procedure GetModuleOwnBlocks(Slot: LongInt; out Symbols, LibraryExports: Pointer;
+  out SymbolsBytes, LibraryExportsBytes: QWord);
 { Address is the start of one of the routines of the copy in Slot. }
 function IsModuleRoutineStart(Slot: LongInt; Address: QWord): Boolean;
 { The copy in Slot's units' finalization, in the reverse of their
   initialization (do_exit's part a Free Pascal unit has). Once. }
 procedure RunModuleFinalization(Slot: LongInt);
+{ The copy in Slot has entry routines (what they set up is undone by
+  nothing but its drivers' removal). }
+function ModuleHasEntries(Slot: LongInt): Boolean;
 type
   TModuleWaitRoutine = procedure;
 
@@ -350,6 +362,9 @@ type
       their own; 0 without them. }
     ThunkBlock: QWord;
     ThunkPages: QWord;
+    { Its data and bss. }
+    DataStart: QWord;
+    DataEnd: QWord;
     { Its relocated .fpos.init in its block (finalization at unload). }
     InitRecords: PModuleInitRecord;
     InitCount: LongInt;
@@ -886,7 +901,7 @@ begin
   Ranges.LargeLimit := LargeLimit;
   if Slot >= KernelHeapArenaLimit then
     Exit;
-  KernelHeapArenaWindow(Slot + 1, Ranges.ArenaStart, Ranges.ArenaEnd);
+  KernelHeapArenaSlabRange(Slot + 1, Ranges.ArenaStart, Ranges.ArenaEnd);
   Index := 0;
   while (Ranges.LargeCount < LargeCapacity) and KernelHeapArenaLargeBlock(Slot + 1, Index, Data, Bytes) do
   begin
@@ -898,6 +913,41 @@ begin
     end;
     Inc(Index);
   end;
+end;
+
+procedure ModuleTableBounds(out First, Limit: QWord);
+begin
+  First := QWord(@Modules);
+  Limit := First + SizeOf(Modules);
+end;
+
+function GetModuleDataRegion(Slot: LongInt; out First, Limit: QWord): Boolean;
+begin
+  First := 0;
+  Limit := 0;
+  Result := (Slot >= 0) and (Slot < ModuleCount) and (Modules[Slot].Info.State <> ModuleCopyFree);
+  if Result then
+  begin
+    First := Modules[Slot].DataStart;
+    Limit := Modules[Slot].DataEnd;
+  end;
+end;
+
+procedure GetModuleOwnBlocks(Slot: LongInt; out Symbols, LibraryExports: Pointer;
+  out SymbolsBytes, LibraryExportsBytes: QWord);
+begin
+  Symbols := nil;
+  LibraryExports := nil;
+  SymbolsBytes := 0;
+  LibraryExportsBytes := 0;
+  if (Slot < 0) or (Slot >= ModuleCount) then
+    Exit;
+  Symbols := Modules[Slot].Symbols;
+  LibraryExports := Modules[Slot].LibraryExports;
+  if Symbols <> nil then
+    SymbolsBytes := QWord(Modules[Slot].SymbolCount) * SizeOf(TModuleSymbol);
+  if LibraryExports <> nil then
+    LibraryExportsBytes := QWord(Modules[Slot].LibraryExportCount + 1) * SizeOf(TModuleExport);
 end;
 
 function IsModuleRoutineStart(Slot: LongInt; Address: QWord): Boolean;
@@ -927,6 +977,18 @@ begin
   end;
 end;
 
+function ModuleHasEntries(Slot: LongInt): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  if (Slot < 0) or (Slot >= ModuleCount) or (Modules[Slot].InitRecords = nil) then
+    Exit;
+  for Index := 0 to Modules[Slot].InitCount - 1 do
+    if Modules[Slot].InitRecords[Index].Kind = InitKindEntry then
+      Exit(True);
+end;
+
 procedure RunModuleFinalization(Slot: LongInt);
 var
   Index: LongInt;
@@ -938,8 +1000,10 @@ begin
   if Module^.Finalized or (Module^.InitRecords = nil) then
     Exit;
   Module^.Finalized := True;
-  { The units' finalization in the reverse of their initialization. }
-  for Index := Module^.InitCount - 1 downto 0 do
+  { The units' finalization in the reverse of their initialization: the
+  build wrote their records in that order already (scripts/
+  build-modules.py, write_init). }
+  for Index := 0 to Module^.InitCount - 1 do
     if Module^.InitRecords[Index].Kind = InitKindUnitFinalization then
       TModuleRoutine(Pointer(Module^.InitRecords[Index].Routine))();
 end;
@@ -1735,6 +1799,8 @@ begin
   { Before its first routine runs, so a fault in it is named. }
   ReadModuleSymbols(Work, Modules[Slot]);
   Modules[Slot].Info.CodeStart := Modules[Slot].CodeStart;
+  Modules[Slot].DataStart := Work.Block + Work.Layout.RegionOffset[ModuleRegionData];
+  Modules[Slot].DataEnd := Modules[Slot].DataStart + Work.Layout.RegionSize[ModuleRegionData];
   Modules[Slot].Info.CodeEnd := Modules[Slot].CodeEnd;
   FullMemoryBarrier;
   if Slot = ModuleCount then
@@ -1745,11 +1811,7 @@ begin
   DebugWriteTag('modules');
   DebugWrite('linked ');
   DebugWrite(Name);
-  DebugWrite(' (copy ');
-  DebugWriteDecimal(Modules[Slot].Info.Copy);
-  DebugWrite(', ');
-  DebugWriteHex(Modules[Slot].Info.ImageHash, 16);
-  DebugWrite(') at ');
+  DebugWrite(' at ');
   DebugWriteHex(Work.Block, 16);
   DebugWrite(', ');
   DebugWriteDecimal(Work.Layout.TotalSize div 1024);
@@ -1765,7 +1827,11 @@ begin
   end;
   if FromBootSet then
     DebugWrite(', from the boot set');
-  DebugWriteLine('');
+  DebugWrite(', copy ');
+  DebugWriteDecimal(Modules[Slot].Info.Copy);
+  DebugWrite(' (');
+  DebugWriteHex(Modules[Slot].Info.ImageHash, 16);
+  DebugWriteLine(')');
   DebugEndMessage;
 
   { The units' initialization, then the entries: each registers its

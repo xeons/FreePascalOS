@@ -71,6 +71,12 @@ function LoadModuleByName(Name: PChar): Boolean;
   binding lock held (refused: a module's entries register their drivers
   under it). Passive level, no locks held. }
 function RequestModule(Name: PChar): Boolean;
+{ The index's module Name's file, read into kernel memory (the caller
+  frees it); nil if there is no such module or its file cannot be read.
+  For a reload (Modules.Unload). }
+function ReadIndexModuleImage(Name: PChar; out Size: QWord): PByte;
+{ Name was unloaded (Modules.Unload): loadable again. }
+procedure NoteModuleUnloaded(Name: PChar);
 
 implementation
 
@@ -98,8 +104,15 @@ uses
   Io.TextBuffers,
   Io.DriverStartup,
   Modules.Manifest,
+  Modules.Lifetime,
   Modules.Loader,
+  Modules.Unload,
+  PendingModulesAbi,
   Debug.Output;
+
+var
+  { The last change's outcome (/dev/modules' last line). }
+  LastResult: array[0..255] of Char;
 
 const
   ModulesDirectory = '/lib/modules/' + SystemVersionText + '/';
@@ -342,6 +355,18 @@ begin
     States[Position] := ModuleStateLoaded
   else
     States[Position] := ModuleStateFailed;
+end;
+
+{ Position's file name (Name.fmod unless the index names it). }
+procedure IndexFileName(Position: LongInt; FileName: PChar; Capacity: PtrUInt);
+begin
+  if Index.Modules[Position].FileName <> nil then
+    CopyText(FileName, Index.Modules[Position].FileName, Capacity)
+  else
+  begin
+    CopyText(FileName, Index.Modules[Position].Name, Capacity);
+    AppendText(FileName, Capacity, '.fmod');
+  end;
 end;
 
 function LoadIndexModule(Position: LongInt): Boolean;
@@ -779,7 +804,10 @@ begin
   for Position := 0 to LoadedModuleCount - 1 do
     if GetLoadedModule(Position, Info) then
     begin
-      CopyText(@Line[0], 'loaded ', SizeOf(Line));
+      if Info.State in [ModuleCopyLive, ModuleCopyReplacing] then
+        CopyText(@Line[0], 'loaded ', SizeOf(Line))
+      else
+        CopyText(@Line[0], 'unloaded ', SizeOf(Line));
       AppendText(@Line[0], SizeOf(Line), @Info.Name[0]);
       AppendText(@Line[0], SizeOf(Line), ' ');
       AppendHexText(@Line[0], SizeOf(Line), Info.Base, 16);
@@ -790,7 +818,21 @@ begin
       else
         AppendText(@Line[0], SizeOf(Line), ' unsigned ');
       AppendDecimalText(@Line[0], SizeOf(Line), QWord(Info.DriverCount));
-      AppendText(@Line[0], SizeOf(Line), ' drivers'#10);
+      AppendText(@Line[0], SizeOf(Line), ' drivers copy ');
+      AppendDecimalText(@Line[0], SizeOf(Line), Info.Copy);
+      AppendText(@Line[0], SizeOf(Line), ' ');
+      AppendHexText(@Line[0], SizeOf(Line), Info.ImageHash, 16);
+      AppendText(@Line[0], SizeOf(Line), ' ');
+      AppendText(@Line[0], SizeOf(Line), ModuleCopyStateName(Info.State));
+      AppendText(@Line[0], SizeOf(Line), ' references ');
+      AppendDecimalText(@Line[0], SizeOf(Line), QWord(Info.References));
+      if Info.Note[0] <> #0 then
+      begin
+        AppendText(@Line[0], SizeOf(Line), ' (');
+        AppendText(@Line[0], SizeOf(Line), @Info.Note[0]);
+        AppendText(@Line[0], SizeOf(Line), ')');
+      end;
+      AppendText(@Line[0], SizeOf(Line), #10);
       AppendText(Text, Capacity, @Line[0]);
     end;
   AcquireMutex(IndexLock);
@@ -811,6 +853,7 @@ begin
       AppendText(@Line[0], SizeOf(Line), ' rules'#10);
       AppendText(Text, Capacity, @Line[0]);
     end;
+  AppendText(Text, Capacity, @LastResult[0]);
   ReleaseMutex(IndexLock);
 end;
 
@@ -838,10 +881,106 @@ begin
   Result := ErrorNone;
 end;
 
+{ "VERB NAME [COUNT]": the word at Command and the rest. }
+function SplitCommand(Command: PChar; out Name: PChar; out Count: LongWord): PChar;
+var
+  Position: LongInt;
+  Number: LongWord;
+begin
+  Result := Command;
+  Name := nil;
+  Count := 0;
+  Position := 0;
+  while (Command[Position] <> #0) and (Command[Position] <> ' ') do
+    Inc(Position);
+  if Command[Position] <> ' ' then
+    Exit;
+  Command[Position] := #0;
+  Inc(Position);
+  Name := @Command[Position];
+  while (Command[Position] <> #0) and (Command[Position] <> ' ') do
+    Inc(Position);
+  if Command[Position] <> ' ' then
+    Exit;
+  Command[Position] := #0;
+  Inc(Position);
+  Number := 0;
+  while Command[Position] in ['0'..'9'] do
+  begin
+    Number := Number * 10 + LongWord(Ord(Command[Position]) - Ord('0'));
+    Inc(Position);
+  end;
+  Count := Number;
+end;
+
+function OutcomeText(Outcome: LongWord): PChar;
+begin
+  case Outcome of
+    ModuleOutcomeDone: Result := 'done';
+    ModuleOutcomeRefused: Result := 'refused';
+    ModuleOutcomeRolledBack: Result := 'rolled back';
+    ModuleOutcomeKept: Result := 'kept';
+    ModuleOutcomeNotLoaded: Result := 'not loaded';
+  else
+    Result := 'failed';
+  end;
+end;
+
+{ The last change's outcome, for the list's last line. }
+procedure KeepLastResult(Verb: PChar; constref Action: TAbiModuleAction);
+begin
+  AcquireMutex(IndexLock);
+  CopyText(@LastResult[0], 'result ', SizeOf(LastResult));
+  AppendText(@LastResult[0], SizeOf(LastResult), Verb);
+  AppendText(@LastResult[0], SizeOf(LastResult), ' ');
+  AppendText(@LastResult[0], SizeOf(LastResult), @Action.Name[0]);
+  AppendText(@LastResult[0], SizeOf(LastResult), ': ');
+  AppendText(@LastResult[0], SizeOf(LastResult), OutcomeText(Action.Outcome));
+  if Action.Action = ModuleActionCycle then
+  begin
+    AppendText(@LastResult[0], SizeOf(LastResult), ', cycles ');
+    AppendDecimalText(@LastResult[0], SizeOf(LastResult), Action.Cycles);
+    AppendText(@LastResult[0], SizeOf(LastResult), ', pages before ');
+    AppendDecimalText(@LastResult[0], SizeOf(LastResult), Action.MemoryBefore);
+    AppendText(@LastResult[0], SizeOf(LastResult), ', after ');
+    AppendDecimalText(@LastResult[0], SizeOf(LastResult), Action.MemoryAfter);
+  end;
+  if Action.Nodes > 0 then
+  begin
+    AppendText(@LastResult[0], SizeOf(LastResult), ', devices ');
+    AppendDecimalText(@LastResult[0], SizeOf(LastResult), Action.Nodes);
+  end;
+  if Action.LeakedBlocks > 0 then
+  begin
+    AppendText(@LastResult[0], SizeOf(LastResult), ', leaked blocks ');
+    AppendDecimalText(@LastResult[0], SizeOf(LastResult), Action.LeakedBlocks);
+  end;
+  if Action.NewCopy > 0 then
+  begin
+    AppendText(@LastResult[0], SizeOf(LastResult), ', copy ');
+    AppendDecimalText(@LastResult[0], SizeOf(LastResult), Action.NewCopy);
+  end;
+  if Action.Reason[0] <> #0 then
+  begin
+    AppendText(@LastResult[0], SizeOf(LastResult), ' (');
+    AppendText(@LastResult[0], SizeOf(LastResult), @Action.Reason[0]);
+    AppendText(@LastResult[0], SizeOf(LastResult), ')');
+  end;
+  AppendText(@LastResult[0], SizeOf(LastResult), #10);
+  ReleaseMutex(IndexLock);
+end;
+
+{ load NAME, unload NAME, reload NAME, reload-image NAME (from the bytes
+  it was loaded from), rollback NAME, cycle NAME COUNT. The device's
+  mode lets only root write. }
 function WriteModulesDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
-  Command: array[0..ModuleNameLength + 16] of Char;
+  Command: array[0..ModuleNameLength + 32] of Char;
   Length: QWord;
+  Verb: PChar;
+  Name: PChar;
+  Count: LongWord;
+  Action: PAbiModuleAction;
 begin
   Length := Request.Length;
   if Length >= SizeOf(Command) then
@@ -853,14 +992,86 @@ begin
     Dec(Length);
     Command[Length] := #0;
   end;
-  if not ((Command[0] = 'l') and (Command[1] = 'o') and (Command[2] = 'a') and (Command[3] = 'd') and
-     (Command[4] = ' ') and (Command[5] <> #0)) then
+  Verb := SplitCommand(@Command[0], Name, Count);
+  if (Name = nil) or (Name^ = #0) then
     Exit(ErrorInvalidArgument);
   Request.Information := Int64(Request.Length);
-  if LoadModuleByName(@Command[5]) then
-    Result := ErrorNone
+  if TextIsEqual(Verb, 'load') then
+  begin
+    if LoadModuleByName(Name) then
+      Exit(ErrorNone);
+    Exit(ErrorNotFound);
+  end;
+  Action := PAbiModuleAction(AllocateZeroedKernelMemory(SizeOf(TAbiModuleAction)));
+  if Action = nil then
+    Exit(ErrorOutOfMemory);
+  CopyText(@Action^.Name[0], Name, SizeOf(Action^.Name));
+  if TextIsEqual(Verb, 'unload') then
+    Action^.Action := ModuleActionUnload
+  else if TextIsEqual(Verb, 'reload') then
+    Action^.Action := ModuleActionReload
+  else if TextIsEqual(Verb, 'reload-image') then
+  begin
+    Action^.Action := ModuleActionReload;
+    Action^.Flags := ModuleActionFromImage;
+  end
+  else if TextIsEqual(Verb, 'rollback') then
+    Action^.Action := ModuleActionRollback
+  else if TextIsEqual(Verb, 'cycle') then
+  begin
+    Action^.Action := ModuleActionCycle;
+    Action^.Count := Count;
+  end
   else
-    Result := ErrorNotFound;
+  begin
+    FreeKernelMemory(Action);
+    Exit(ErrorInvalidArgument);
+  end;
+  Result := RunModuleAction(Action^, True);
+  KeepLastResult(Verb, Action^);
+  if Result = ErrorNone then
+    case Action^.Outcome of
+      ModuleOutcomeDone, ModuleOutcomeKept, ModuleOutcomeRolledBack: Result := ErrorNone;
+      ModuleOutcomeNotLoaded: Result := ErrorNotFound;
+      ModuleOutcomeRefused: Result := ErrorBusy;
+    else
+      Result := ErrorIo;
+    end;
+  FreeKernelMemory(Action);
+end;
+
+function ReadIndexModuleImage(Name: PChar; out Size: QWord): PByte;
+var
+  Position: LongInt;
+  FileName: array[0..ModuleNameLength + 8] of Char;
+begin
+  Result := nil;
+  Size := 0;
+  AcquireMutex(IndexLock);
+  if ReadIndex then
+  begin
+    Position := FindListModule(Index, Name);
+    if Position >= 0 then
+    begin
+      IndexFileName(Position, @FileName[0], SizeOf(FileName));
+      Result := ReadModuleFile(@FileName[0], MaximumModuleBytes, Size);
+    end;
+  end;
+  ReleaseMutex(IndexLock);
+end;
+
+procedure NoteModuleUnloaded(Name: PChar);
+var
+  Position: LongInt;
+begin
+  AcquireMutex(IndexLock);
+  if IndexRead then
+  begin
+    Position := FindListModule(Index, Name);
+    if (Position >= 0) and (States[Position] = ModuleStateLoaded) then
+      States[Position] := ModuleStateAvailable;
+  end;
+  ReleaseMutex(IndexLock);
 end;
 
 procedure InitializeModuleRequests;
@@ -868,6 +1079,8 @@ var
   Dispatch: TDispatchTable;
 begin
   InitializeMutex(IndexLock);
+  LastResult[0] := #0;
+  InitializeModuleUnload;
   InitializeSpinLock(QueueLock);
   InitializeEvent(RequestsWaiting, EventKindSynchronization, False);
   QueueHead := 0;

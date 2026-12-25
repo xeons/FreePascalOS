@@ -89,6 +89,10 @@ type
     HasPrevious: Boolean;
     { A copy of its own loaded beside it already (a swap not finished). }
     SwapRunning: Boolean;
+    { It has entries and they registered no driver: what they set up (a
+      provider, a hook, a thread) nothing undoes (Linux: an init without
+      an exit). }
+    NoExit: Boolean;
   end;
 
 function ModuleCopyStateName(State: TModuleCopyState): PChar;
@@ -154,26 +158,6 @@ function ValueKeepsModule(Kind: TModuleReferenceKind): Boolean;
   addresses most of all. }
 function StackValueKeepsModule(Kind: TModuleReferenceKind): Boolean;
 function ModuleReferenceKindName(Kind: TModuleReferenceKind): PChar;
-
-type
-  { The grace period's walk over the processors (Modules.GracePeriod):
-    each must have run the waiting thread once, so that whatever ran at
-    a raised level there when it began (an interrupt handler, a deferred
-    call, a timer) has returned. As Linux's synchronize_rcu on a
-    non-preemptible kernel, where a context switch is a quiescent state. }
-  TGracePeriodWalk = record
-    Seen: array[0..255] of Boolean;
-    Wanted: array[0..255] of Boolean;
-    Count: LongInt;
-  end;
-
-procedure BeginGracePeriodWalk(out Walk: TGracePeriodWalk; ProcessorCount: LongInt);
-{ Processor Index may not run the waiting thread (offline): it counts as
-  passed. }
-procedure SkipGracePeriodProcessor(var Walk: TGracePeriodWalk; Index: LongInt);
-procedure NoteGracePeriodProcessor(var Walk: TGracePeriodWalk; Index: LongInt);
-{ The next processor still to visit, -1 when every one has passed. }
-function NextGracePeriodProcessor(constref Walk: TGracePeriodWalk): LongInt;
 
 implementation
 
@@ -262,8 +246,8 @@ begin
     ModuleCopyReplacing: Result := Next in [ModuleCopyLive, ModuleCopyGoing, ModuleCopyHung];
     { Freed, or kept since something still points into it. }
     ModuleCopyGoing: Result := Next in [ModuleCopyFree, ModuleCopyKept];
-    { A kept copy is looked at again: nothing points into it any more. }
-    ModuleCopyKept: Result := Next = ModuleCopyFree;
+    { A kept copy is looked at again (going, then freed or kept). }
+    ModuleCopyKept: Result := Next in [ModuleCopyGoing, ModuleCopyFree];
   else
     { A hung copy whose call returned: unloaded as any other. }
     Result := Next in [ModuleCopyGoing, ModuleCopyKept];
@@ -325,6 +309,12 @@ begin
       Append(Reason, Capacity, 'being swapped already')
     else
       Append(Reason, Capacity, ModuleCopyStateName(Facts.State));
+    Exit;
+  end;
+  { delete_module: an init without an exit is not unloaded (EBUSY). }
+  if Facts.NoExit then
+  begin
+    SetReason(Reason, Capacity, 'it registered no driver: what its entries set up (hooks, handlers, threads) has no undo');
     Exit;
   end;
   if (Facts.Change = ModuleChangeRollback) and not Facts.HasPrevious then
@@ -412,44 +402,6 @@ begin
   else
     Result := 'its heap';
   end;
-end;
-
-procedure BeginGracePeriodWalk(out Walk: TGracePeriodWalk; ProcessorCount: LongInt);
-var
-  Index: LongInt;
-begin
-  if ProcessorCount > Length(Walk.Seen) then
-    ProcessorCount := Length(Walk.Seen);
-  if ProcessorCount < 0 then
-    ProcessorCount := 0;
-  Walk.Count := ProcessorCount;
-  for Index := 0 to High(Walk.Seen) do
-  begin
-    Walk.Seen[Index] := False;
-    Walk.Wanted[Index] := Index < ProcessorCount;
-  end;
-end;
-
-procedure SkipGracePeriodProcessor(var Walk: TGracePeriodWalk; Index: LongInt);
-begin
-  if (Index >= 0) and (Index < Walk.Count) then
-    Walk.Wanted[Index] := False;
-end;
-
-procedure NoteGracePeriodProcessor(var Walk: TGracePeriodWalk; Index: LongInt);
-begin
-  if (Index >= 0) and (Index < Walk.Count) then
-    Walk.Seen[Index] := True;
-end;
-
-function NextGracePeriodProcessor(constref Walk: TGracePeriodWalk): LongInt;
-var
-  Index: LongInt;
-begin
-  for Index := 0 to Walk.Count - 1 do
-    if Walk.Wanted[Index] and not Walk.Seen[Index] then
-      Exit(Index);
-  Result := -1;
 end;
 
 end.
