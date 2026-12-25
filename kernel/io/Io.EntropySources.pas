@@ -206,9 +206,33 @@ begin
   Result := ErrorNone;
 end;
 
+{ The class device's last reference: a driver that never unregistered
+  its source (its stop did not return, recovery released its class
+  devices) leaves it in the list; it goes now, before its memory. }
 procedure Release(Device: PClassDevice);
+var
+  Source: PEntropySource;
+  Index: LongInt;
 begin
-  FreeKernelMemory(Device^.ClassData);
+  Source := PEntropySource(Device^.ClassData);
+  if Source <> nil then
+  begin
+    AcquireMutex(ReadLock);
+    AcquireMutex(Lock);
+    for Index := 0 to MaximumSources - 1 do
+      if Sources[Index] = Source then
+        Sources[Index] := nil;
+    if Current = Source then
+    begin
+      Current := nil;
+      Selected := False;
+    end;
+    Source^.Read := nil;
+    ChooseCurrent;
+    ReleaseMutex(Lock);
+    ReleaseMutex(ReadLock);
+  end;
+  FreeKernelMemory(Source);
 end;
 
 procedure DescribeControl(Device: PClassDevice; var List: TClassAttributeList);
