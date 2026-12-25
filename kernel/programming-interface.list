@@ -338,6 +338,25 @@ Drivers.UsbInterfaces
 Drivers.Xhci
 Drivers.XhciIsochronous
 Drivers.XhciIsochronousTracking
+# Device speeds and locations the class drivers read.
+Drivers.UsbTopology
+
+[library usb-relay]
+# The relay's USB side the class drivers hand interfaces to when their
+# user-mode twin runs them (dual-mode drivers), its raw access and the
+# rematching after the driver index.
+Relay.UsbDevices
+Relay.UsbRaw
+Relay.Rematching
+
+[library uvc-core]
+# The USB video class's descriptors, controls, modes and payload
+# assembly, which the kernel's camera driver and the tests' virtual
+# camera share.
+Drivers.UvcControls
+Drivers.UvcDescriptors
+Drivers.UvcModes
+Drivers.UvcPayload
 
 [library hid-core]
 # The HID report descriptor parser and the report decoders the USB, I2C

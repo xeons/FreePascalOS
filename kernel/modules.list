@@ -1,0 +1,78 @@
+# The kernel's modules (docs/architecture/module-loader.md, "The module
+# list"): each module's root units, its entry routines by stage, its load
+# class and the match rules of its drivers, from which the build makes
+# each module's manifest and the index (scripts/build-modules.py,
+# scripts/kernel_modules.py). A module is its roots and every driver unit
+# they reach without crossing a library unit (kernel/programming-
+# interface.list); a unit two modules reach must be a library.
+#
+# A module is built into the kernel when BUILTIN= names it (BUILTIN=all:
+# every module, one image as before); otherwise it goes to
+# /lib/modules/VERSION/ on the system volume and is loaded when a device
+# matches one of its rules (class demand), at the boot pass (class
+# boot), or only by name (class disabled).
+#
+# Stages: register (with the drivers' registration), or a start stage of
+# Io.DriverStartup: input, buses, board-firmware, watchdog, serial-ports,
+# usb-drivers, io-system-started, threads, test-devices. A module loaded
+# after its stage ran has its entry called at load.
+#
+# The rules are the drivers' own (their match tables, as FormatMatchRule
+# writes them); a module whose driver registers a rule not listed here
+# is said in the log ("a rule its index entry does not have"), which
+# make module-loader-qemu-test fails on.
+
+module usb-video
+description USB video class cameras (UVC)
+arch amd64
+roots Drivers.UsbVideo
+entry usb-drivers Drivers.UsbVideo RegisterUsbVideoDriver
+rule usb usb:ic0Eisc01
+
+module usb-audio
+description USB audio class devices
+arch amd64
+roots Drivers.UsbAudio
+entry usb-drivers Drivers.UsbAudio RegisterUsbAudioDriver
+rule usb usb:ic01isc01
+
+# The module loader's own test modules (make module-loader-qemu-test):
+# loaded by name only, each broken in the way its test line says.
+module module-test
+description The module loader's test module
+arch amd64
+class disabled
+roots Drivers.ModuleTest
+entry register Drivers.ModuleTest StartModuleTest
+
+module module-test-unsigned
+description The module loader's test module, unsigned
+arch amd64
+class disabled
+roots Drivers.ModuleTest
+entry register Drivers.ModuleTest StartModuleTest
+test unsigned
+
+module module-test-bad-signature
+description The module loader's test module, its signature damaged
+arch amd64
+class disabled
+roots Drivers.ModuleTest
+entry register Drivers.ModuleTest StartModuleTest
+test bad-signature
+
+module module-test-unknown-symbol
+description A test module calling a routine no kernel has
+arch amd64
+class disabled
+roots Drivers.ModuleTestUnknownSymbol
+entry register Drivers.ModuleTestUnknownSymbol StartUnknownSymbolTest
+test unknown-symbol
+
+module module-test-outside-kpi
+description A test module calling a kernel routine outside the KPI
+arch amd64
+class disabled
+roots Drivers.ModuleTestOutsideKpi
+entry register Drivers.ModuleTestOutsideKpi StartOutsideKpiTest
+test outside-kpi

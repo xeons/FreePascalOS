@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+# FreePascalOS
+# Copyright (C) 2026 Brandon Scott
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+"""The kernel's modules: what the kernel build does around the compiler
+(docs/architecture/module-loader.md, "The build").
+
+    build-modules.py plan --arch ARCH --builtin LIST --generated DIR
+        --kernel-objects DIR [--unit-directory DIR]...
+      Before the kernel is compiled: which modules are built in
+      (BUILTIN=, "all", or none), written as {$define BUILTIN_NAME} for
+      Io.BuiltinDrivers (builtin-modules.inc), the KPI and library units
+      the kernel must carry for its modules (interface-units.inc), and
+      the plan (modules-plan.json). The objects of units that are in a
+      module now, not in the kernel, are removed from the kernel's
+      object folder (the link takes every object there).
+
+    build-modules.py build --plan FILE --fpc FPC --flags FLAGS
+        --kernel-objects DIR --rtl DIR --output DIR --version VERSION
+        --key FILE --exports FILE [--nm NM --ld LD --objcopy OBJCOPY
+        --as AS]
+      After the kernel is compiled, before it is linked: the export
+      table (the KPI's symbols, as kpi-check allows them, by the hash of
+      their names) with the interface version and the signing key, as
+      assembly for the link; then each module that is not built in:
+      its units compiled against the kernel's, linked with ld -r, its
+      debug information stripped, every symbol it leaves undefined
+      checked against the export table (modpost's check), its
+      .fpos.init, .fpos.manifest and .fpos.signature added; and the
+      index, OUTPUT/lib/modules/VERSION/modules.index.
+
+The signing key is made on the first build (as Linux's
+certs/signing_key.pem): an Ed25519 seed in --key, its public key in
+the same name with .public. MODULE_SIGNING_KEY= in the Makefile names
+another.
+"""
+import argparse
+import hashlib
+import json
+import os
+import shlex
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kernel_modules  # noqa: E402
+from portstool import ed25519  # noqa: E402
+
+ROOT = kernel_modules.ROOT
+INIT_MAGIC = b'FINI'
+SIGNATURE_MAGIC = b'FSIG'
+SIGNATURE_SIZE = 80
+EXPORT_MAGIC = b'KEXP'
+ROOT_UNIT = 'FposModuleRoots'
+INIT_KIND_UNIT_INITIALIZATION = 1
+INIT_KIND_UNIT_FINALIZATION = 2
+INIT_KIND_ENTRY = 3
+
+
+def fail(message):
+    print('build-modules: ' + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def write_if_changed(path, text):
+    """Leaves an unchanged file alone, so the compiler sees no new
+    include and recompiles nothing."""
+    try:
+        with open(path, encoding='utf-8') as stream:
+            if stream.read() == text:
+                return
+    except FileNotFoundError:
+        pass
+    with open(path, 'w', encoding='utf-8') as stream:
+        stream.write(text)
+
+
+def name_hash(name):
+    """FNV-1a, 64 bits, of a symbol's name (Modules.Exports)."""
+    value = 0xCBF29CE484222325
+    for byte in name.encode():
+        value ^= byte
+        value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return value
+
+
+# --- plan --------------------------------------------------------------
+
+
+def unit_is_for_arch(unit, directories):
+    folder = os.path.relpath(os.path.dirname(unit.path), ROOT)
+    return folder in directories
+
+
+def plan(arguments):
+    kpi = kernel_modules.load_kpi()
+    modules, problems = kernel_modules.read_module_list()
+    owner, unit_problems = kernel_modules.module_units(modules, kpi)
+    problems += unit_problems
+    if problems:
+        fail('\n'.join(problems))
+    directories = set(arguments.unit_directory)
+    wanted = [word for word in arguments.builtin.replace(',', ' ').split() if word]
+    names = {module.name for module in modules}
+    for word in wanted:
+        if word != 'all' and word not in names:
+            fail(f'BUILTIN= names {word}, which is no module of kernel/modules.list')
+    os.makedirs(arguments.generated, exist_ok=True)
+
+    lines = ['{ Written by scripts/build-modules.py: the modules built into the kernel (BUILTIN=). }']
+    entries = []
+    for module in modules:
+        if arguments.arch not in module.arches:
+            continue
+        builtin = module.test is None and ('all' in wanted or module.name in wanted)
+        if builtin:
+            lines.append('{$define ' + module.define() + '}')
+        entries.append({'name': module.name, 'builtin': builtin, 'description': module.description,
+                        'roots': module.roots, 'units': [unit.name for unit in module.units],
+                        'paths': [unit.path for unit in module.units], 'entries': module.entries,
+                        'class': module.load_class, 'rules': module.rules, 'firmware': module.firmware,
+                        'test': module.test})
+    write_if_changed(os.path.join(arguments.generated, 'builtin-modules.inc'), '\n'.join(lines) + '\n')
+
+    # The KPI and library units, whether the kernel's own code uses them
+    # or not: a module may.
+    units = kpi.find_units()
+    list_entries, _ = kpi.read_list(kpi.LIST)
+    table = units[kpi.BUILTIN_TABLE][0]
+    already = {used.lower() for used in kpi.uses_clauses(table.words)}
+    interface_units = []
+    for key, entry in sorted(list_entries.items(), key=lambda item: item[1][3]):
+        found = units.get(key)
+        if not found or key in already or key in ('system', 'objpas'):
+            continue
+        if not unit_is_for_arch(found[0], directories):
+            continue
+        if found[0].path.startswith(kpi.RUNTIME):
+            continue
+        interface_units.append(found[0].name)
+    text = '{ Written by scripts/build-modules.py: the units the kernel carries for its modules. }\n'
+    text += ''.join(f'  {name},\n' for name in interface_units)
+    write_if_changed(os.path.join(arguments.generated, 'interface-units.inc'), text)
+
+    for entry in entries:
+        if entry['builtin']:
+            continue
+        for name in entry['units']:
+            for extension in ('.o', '.ppu'):
+                path = os.path.join(arguments.kernel_objects, name + extension)
+                if os.path.exists(path):
+                    os.remove(path)
+    with open(os.path.join(arguments.generated, 'modules-plan.json'), 'w', encoding='utf-8') as stream:
+        json.dump({'arch': arguments.arch, 'modules': entries, 'interface_units': interface_units}, stream, indent=1)
+
+
+# --- the export table -------------------------------------------------------
+
+
+def read_ppu_checksums(path):
+    with open(path, 'rb') as stream:
+        header = stream.read(40)
+    if header[:3] != b'PPU':
+        fail(f'{path}: not a compiled unit')
+    return struct.unpack_from('<III', header, 20) + struct.unpack_from('<I', header, 36)
+
+
+def defined_symbols(nm, path):
+    output = subprocess.run([nm, '--defined-only', '-g', path], capture_output=True, text=True, check=True).stdout
+    names = []
+    for line in output.split('\n'):
+        words = line.split()
+        if len(words) >= 3 and not words[-1].startswith('DBG_'):
+            names.append(words[-1])
+    return names
+
+
+def export_set(arguments, kpi):
+    """({symbol: unit name}, interface version, [unit names])."""
+    units = kpi.find_units()
+    entries, _ = kpi.read_list(kpi.LIST)
+    checker = kpi.Checker(units, entries)
+    exports = {}
+    version = hashlib.sha256()
+    exported_units = []
+    for key, (name, kind, listed, number, spelled) in sorted(entries.items(), key=lambda item: item[1][3]):
+        found = units.get(key)
+        if not found:
+            continue
+        unit = found[0]
+        obj = os.path.join(arguments.kernel_objects, unit.name + '.o')
+        ppu = os.path.join(arguments.kernel_objects, unit.name + '.ppu')
+        if not os.path.exists(obj) or not os.path.exists(ppu):
+            continue
+        exported_units.append(unit.name)
+        checksums = read_ppu_checksums(ppu)
+        version.update(f'{unit.name}:{checksums[1]:08x}:{checksums[3]:08x}\n'.encode())
+        routines, variables = checker.symbols_of(key) if listed is not None else (set(), set())
+        for symbol in defined_symbols(arguments.nm, obj):
+            if listed is not None:
+                parsed = kpi.parse_symbol(symbol)
+                if parsed and parsed[2] and parsed[1] in (routines | variables) and parsed[1] not in listed:
+                    continue
+            exports[symbol] = unit.name
+    for runtime in ('system', 'objpas'):
+        ppu = os.path.join(arguments.rtl, runtime + '.ppu')
+        if os.path.exists(ppu):
+            checksums = read_ppu_checksums(ppu)
+            version.update(f'{runtime}:{checksums[1]:08x}:{checksums[3]:08x}\n'.encode())
+    for symbol in defined_symbols(arguments.nm, os.path.join(arguments.rtl, 'system.o')):
+        exports[symbol] = 'System'
+    return exports, int.from_bytes(version.digest()[:8], 'little'), exported_units
+
+
+def signing_key(path):
+    public_path = path + '.public'
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        ed25519.write_key_pair(path, public_path)
+        print(f'build-modules: made a new module signing key, {os.path.relpath(path, ROOT)}')
+    seed = ed25519.read_secret_seed(path)
+    public = ed25519.public_key(seed)
+    return seed, public, hashlib.sha256(public).digest()[:8]
+
+
+def write_exports(arguments, exports, interface, public, key_id, arch):
+    hashes = {}
+    for symbol in exports:
+        value = name_hash(symbol)
+        if value in hashes:
+            fail(f'the export table\'s hashes of {symbol} and {hashes[value]} are equal')
+        hashes[value] = symbol
+    section_type = '%progbits' if arch == 'arm64' else '@progbits'
+    lines = ['# Written by scripts/build-modules.py: the kernel\'s export table (Modules.Exports).',
+             f'\t.section .rodata.kernel_exports,"a",{section_type}',
+             '\t.balign 8',
+             '\t.globl KERNEL_EXPORT_TABLE',
+             'KERNEL_EXPORT_TABLE:',
+             '\t.ascii "KEXP"',
+             '\t.long 1',
+             f'\t.quad 0x{interface:016x}',
+             f'\t.quad {len(hashes)}',
+             '\t.byte ' + ', '.join(str(byte) for byte in public),
+             '\t.byte ' + ', '.join(str(byte) for byte in key_id),
+             '\t.balign 8']
+    for value in sorted(hashes):
+        lines.append(f'\t.quad 0x{value:016x}, "{hashes[value]}"')
+    with open(arguments.exports, 'w', encoding='utf-8') as stream:
+        stream.write('\n'.join(lines) + '\n')
+
+
+# --- modules ----------------------------------------------------------------
+
+
+def run(command, what):
+    completed = subprocess.run(command, capture_output=True, text=True)
+    if completed.returncode != 0:
+        fail(f'{what} failed:\n{" ".join(shlex.quote(word) for word in command)}\n{completed.stdout}{completed.stderr}')
+    return completed.stdout
+
+
+def entry_symbol(unit, routine):
+    return f'{unit.upper()}_$$_{routine.upper()}'
+
+
+def initialization_order(module, kpi):
+    """The module's units, each after the module's units it uses."""
+    units = {unit.lower(): unit for unit in module['units']}
+    found = kpi.find_units()
+    order = []
+    visiting = set()
+
+    def visit(key):
+        if key in order or key in visiting:
+            return
+        visiting.add(key)
+        for used in kpi.uses_clauses(found[key][0].words):
+            if used.lower() in units:
+                visit(used.lower())
+        order.append(key)
+
+    for key in units:
+        visit(key)
+    return [units[key] for key in order]
+
+
+def write_init(module, path, defined, arch, kpi):
+    section_type = '%progbits' if arch == 'arm64' else '@progbits'
+    records = []
+    for unit in initialization_order(module, kpi):
+        symbol = 'INIT$_$' + unit.upper()
+        if symbol in defined:
+            records.append((INIT_KIND_UNIT_INITIALIZATION, 0, symbol))
+    for stage, unit, routine in module['entries']:
+        symbol = entry_symbol(unit, routine)
+        if symbol not in defined:
+            fail(f'module {module["name"]}: its entry {unit}.{routine} is no routine of it ({symbol})')
+        records.append((INIT_KIND_ENTRY, kernel_modules.STAGES.index(stage), symbol))
+    for unit in reversed(initialization_order(module, kpi)):
+        symbol = 'FINALIZE$_$' + unit.upper()
+        if symbol in defined:
+            records.append((INIT_KIND_UNIT_FINALIZATION, 0, symbol))
+    lines = [f'\t.section .fpos.init,"a",{section_type}', '\t.balign 8', '\t.ascii "FINI"', '\t.long 1',
+             f'\t.long {len(records)}', '\t.long 0']
+    for kind, stage, symbol in records:
+        lines.append(f'\t.long {kind}, {stage}')
+        lines.append(f'\t.quad "{symbol}"')
+    with open(path, 'w', encoding='utf-8') as stream:
+        stream.write('\n'.join(lines) + '\n')
+
+
+def manifest_text(module, interface, version):
+    lines = [f'module {module["name"]}', f'file {module["name"]}.fmod', f'class {module["class"]}']
+    if module['description']:
+        lines.append('description ' + module['description'])
+    lines.append(f'version {version}')
+    for path in module['firmware']:
+        lines.append('firmware ' + path)
+    for rule in module['rules']:
+        lines.append('rule ' + ' '.join(rule))
+    return f'interface {interface:016X}\n' + '\n'.join(lines) + '\n'
+
+
+def elf_sections(data):
+    section_offset, = struct.unpack_from('<Q', data, 40)
+    entry_size, count, names = struct.unpack_from('<HHH', data, 58)
+    sections = []
+    for index in range(count):
+        fields = struct.unpack_from('<IIQQQQIIQQ', data, section_offset + index * entry_size)
+        sections.append(fields)
+    name_table = sections[names]
+    result = {}
+    for fields in sections:
+        start = name_table[4] + fields[0]
+        name = data[start:data.index(b'\0', start)].decode()
+        result[name] = (fields[4], fields[5])
+    return result
+
+
+def sign(path, seed, key_id, damage):
+    with open(path, 'rb') as stream:
+        data = bytearray(stream.read())
+    offset, size = elf_sections(bytes(data))['.fpos.signature']
+    if size != SIGNATURE_SIZE:
+        fail(f'{path}: the signature section is {size} bytes')
+    data[offset:offset + size] = bytes(size)
+    signature = ed25519.sign(seed, bytes(data))
+    data[offset:offset + size] = SIGNATURE_MAGIC + bytes([1, 1, 0, 0]) + key_id + signature
+    if damage:
+        data[offset + 20] ^= 0x40
+    with open(path, 'wb') as stream:
+        stream.write(data)
+
+
+def undefined_symbols(nm, path):
+    output = subprocess.run([nm, '-u', path], capture_output=True, text=True, check=True).stdout
+    return [line.split()[-1] for line in output.split('\n') if line.split()]
+
+
+def build_module(arguments, module, exports, interface, seed, key_id, kpi, install):
+    name = module['name']
+    work = os.path.join(arguments.output, 'units', name)
+    os.makedirs(work, exist_ok=True)
+    for stale in os.listdir(work):
+        if stale.endswith(('.o', '.ppu', '.s')):
+            os.remove(os.path.join(work, stale))
+    flags = [word for word in shlex.split(arguments.flags) if not word.startswith('-FU')]
+    # The compiler looks for a unit's source in the main file's folder
+    # before it looks for compiled units: a root compiled where it lies
+    # would have the kernel's units beside it compiled again. So the
+    # roots are compiled through a unit of their own here (not linked).
+    source = os.path.join(work, 'source')
+    os.makedirs(source, exist_ok=True)
+    root_unit = os.path.join(source, ROOT_UNIT + '.pas')
+    with open(root_unit, 'w', encoding='utf-8') as stream:
+        stream.write(f'unit {ROOT_UNIT};\n\ninterface\n\nuses\n  ' + ',\n  '.join(module['roots']) +
+                     ';\n\nimplementation\n\nend.\n')
+    directories = sorted({'-Fu' + os.path.dirname(path) for path in module['paths']})
+    run(shlex.split(arguments.fpc) + ['-Fu' + arguments.kernel_objects] + flags + directories +
+        ['-FU' + work, root_unit], f'compiling module {name}')
+    made = sorted(entry[:-2] for entry in os.listdir(work) if entry.endswith('.o') and entry != ROOT_UNIT + '.o')
+    expected = sorted(module['units'])
+    if made != expected:
+        extra = sorted(set(made) - set(expected))
+        missing = sorted(set(expected) - set(made))
+        fail(f'module {name}: compiling it made {", ".join(extra) or "nothing more"} '
+             f'(kernel units compiled again: is the kernel build stale?) '
+             f'and not {", ".join(missing) or "nothing less"}')
+    objects = [os.path.join(work, unit + '.o') for unit in made]
+    linked = os.path.join(work, name + '.linked.o')
+    run([arguments.ld, '-r', '-o', linked] + objects, f'linking module {name}')
+    defined = set(defined_symbols(arguments.nm, linked))
+    init_source = os.path.join(work, name + '.init.s')
+    write_init(module, init_source, defined, kpi_arch(arguments), kpi)
+    init_object = os.path.join(work, name + '.init.o')
+    run(shlex.split(arguments.assembler) + ['-o', init_object, init_source], f'assembling module {name}\'s entries')
+    combined = os.path.join(work, name + '.combined.o')
+    run([arguments.ld, '-r', '-o', combined, linked, init_object], f'linking module {name}')
+
+    test = module['test']
+    manifest = os.path.join(work, name + '.manifest')
+    with open(manifest, 'w', encoding='utf-8') as stream:
+        stream.write(manifest_text(module, interface, arguments.version))
+    output = os.path.join(work, name + '.fmod')
+    command = [arguments.objcopy, '--strip-debug', '--strip-unneeded', '-R', '.comment', '-R', '.note.GNU-stack',
+               '-R', '.eh_frame', '--add-section', '.fpos.manifest=' + manifest,
+               '--set-section-flags', '.fpos.manifest=contents,readonly']
+    if test != 'unsigned':
+        signature = os.path.join(work, name + '.signature')
+        with open(signature, 'wb') as stream:
+            stream.write(bytes(SIGNATURE_SIZE))
+        command += ['--add-section', '.fpos.signature=' + signature,
+                    '--set-section-flags', '.fpos.signature=contents,readonly']
+    run(command + [combined, output], f'finishing module {name}')
+    problems = []
+    for symbol in undefined_symbols(arguments.nm, output):
+        if symbol in exports:
+            continue
+        parsed = kpi.parse_symbol(symbol)
+        if parsed:
+            unit = parsed[0]
+            problems.append(f'{symbol}: unit {unit} is not in the KPI, or this symbol of it is not exported')
+        else:
+            problems.append(f'{symbol}: no kernel unit exports it')
+    if problems and test not in ('unknown-symbol', 'outside-kpi'):
+        fail(f'module {name} uses what the kernel does not export:\n  ' + '\n  '.join(problems))
+
+    if test != 'unsigned':
+        sign(output, seed, key_id, damage=test == 'bad-signature')
+    with open(output, 'rb') as stream:
+        install_if_changed(os.path.join(install, name + '.fmod'), stream.read())
+    return manifest_text(module, interface, arguments.version).split('\n', 1)[1]
+
+
+changed_files = []
+
+
+def install_if_changed(path, data):
+    """Writes data unless the file holds it already, so the system
+    disk is made again only when a module changed."""
+    try:
+        with open(path, 'rb') as stream:
+            if stream.read() == data:
+                return
+    except FileNotFoundError:
+        pass
+    with open(path, 'wb') as stream:
+        stream.write(data)
+    changed_files.append(path)
+
+
+def kpi_arch(arguments):
+    return arguments.arch
+
+
+def build(arguments):
+    kpi = kernel_modules.load_kpi()
+    with open(arguments.plan, encoding='utf-8') as stream:
+        planned = json.load(stream)
+    arguments.arch = planned['arch']
+    exports, interface, _ = export_set(arguments, kpi)
+    seed, public, key_id = signing_key(arguments.key)
+    write_exports(arguments, exports, interface, public, key_id, planned['arch'])
+    install = os.path.join(arguments.output, 'lib', 'modules', arguments.version)
+    os.makedirs(install, exist_ok=True)
+    index = [f'# Written by scripts/build-modules.py: the modules of this kernel (Modules.Manifest).',
+             f'interface {interface:016X}']
+    built = 0
+    for module in planned['modules']:
+        if module['builtin']:
+            continue
+        index.append(build_module(arguments, module, exports, interface, seed, key_id, kpi, install).rstrip('\n'))
+        built += 1
+    install_if_changed(os.path.join(install, 'modules.index'), ('\n'.join(index) + '\n').encode())
+    kept = {module['name'] + '.fmod' for module in planned['modules'] if not module['builtin']} | {'modules.index'}
+    for stale in os.listdir(install):
+        if stale not in kept:
+            os.remove(os.path.join(install, stale))
+            changed_files.append(stale)
+    stamp = os.path.join(arguments.output, 'modules.stamp')
+    if changed_files or not os.path.exists(stamp):
+        with open(stamp, 'w', encoding='utf-8') as stream:
+            stream.write(f'interface {interface:016X}\n')
+    builtin = sum(1 for module in planned['modules'] if module['builtin'])
+    print(f'build-modules: {built} modules built, {builtin} built in, {len(exports)} symbols exported, '
+          f'interface {interface:016X}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    commands = parser.add_subparsers(dest='command', required=True)
+    planning = commands.add_parser('plan')
+    planning.add_argument('--arch', required=True)
+    planning.add_argument('--builtin', default='')
+    planning.add_argument('--generated', required=True)
+    planning.add_argument('--kernel-objects', required=True)
+    planning.add_argument('--unit-directory', action='append', default=[])
+    building = commands.add_parser('build')
+    building.add_argument('--plan', required=True)
+    building.add_argument('--fpc', required=True)
+    building.add_argument('--flags', required=True)
+    building.add_argument('--kernel-objects', required=True)
+    building.add_argument('--rtl', required=True)
+    building.add_argument('--output', required=True)
+    building.add_argument('--version', required=True)
+    building.add_argument('--key', required=True)
+    building.add_argument('--exports', required=True)
+    building.add_argument('--nm', default='nm')
+    building.add_argument('--ld', default='ld')
+    building.add_argument('--objcopy', default='objcopy')
+    building.add_argument('--as', dest='assembler', default='as')
+    arguments = parser.parse_args()
+    if arguments.command == 'plan':
+        plan(arguments)
+    else:
+        build(arguments)
+
+
+if __name__ == '__main__':
+    main()

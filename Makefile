@@ -395,6 +395,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/core kernel/core/$(ARCH) \
 	kernel/memory kernel/memory/$(ARCH) \
 	kernel/objects \
+	kernel/modules \
 	kernel/processes kernel/processes/$(ARCH) \
 	kernel/firmware kernel/firmware/$(ARCH) \
 	kernel/io \
@@ -444,6 +445,10 @@ LOADER_FLAGS := $(COMMON_FLAGS) $(LOADER_TARGET) -WR -Xs \
 	-Fu$(RTL_LOADER_DIRECTORY) $(addprefix -Fu,$(LOADER_UNIT_DIRECTORIES)) \
 	-FU$(LOADER_OBJECT_DIRECTORY) -FE$(BUILD_DIRECTORY)
 
+# What scripts/build-modules.py writes for the kernel's compile and link
+# (the modules built in, the export table): below, "The kernel's modules".
+MODULE_GENERATED_DIRECTORY := $(BUILD_DIRECTORY)/kernel-generated
+
 # -g      debug information (for GDB through QEMU)
 # -Cg-    no position independent code
 # -Cn     compile only, the kernel is linked with ld below
@@ -451,7 +456,26 @@ LOADER_FLAGS := $(COMMON_FLAGS) $(LOADER_TARGET) -WR -Xs \
 #         a panic can walk the frames for its back trace
 KERNEL_FLAGS := $(COMMON_FLAGS) $(KERNEL_TARGET) -g -Cg- -Cn -OoNOSTACKFRAME $(RUNTIME_CHECK_FLAGS) \
 	-Fu$(RTL_KERNEL_DIRECTORY) $(addprefix -Fu,$(KERNEL_UNIT_DIRECTORIES)) \
-	-FU$(KERNEL_OBJECT_DIRECTORY)
+	-Fi$(MODULE_GENERATED_DIRECTORY) -FU$(KERNEL_OBJECT_DIRECTORY)
+
+# The kernel's modules (kernel/modules.list, docs/architecture/
+# module-loader.md). BUILTIN= names the modules built into the kernel
+# image (BUILTIN=all: every one, one image as before phase 5); the others
+# are built as signed .fmod files for /lib/modules/VERSION on the system
+# volume (MODULE_DIRECTORY, which the system disk copies) and loaded when
+# a device needs them. arm64 builds every module in: its relocations are
+# checked on the host (make module-loader-host-test), not yet on a
+# machine. The signing key is made on the first build unless
+# MODULE_SIGNING_KEY names one (keep a release key outside the tree).
+ifeq ($(ARCH),arm64)
+BUILTIN ?= all
+else
+BUILTIN ?=
+endif
+MODULE_DIRECTORY := $(BUILD_DIRECTORY)/modules
+MODULE_SIGNING_KEY ?= build/signing/module-signing.secret
+KERNEL_EXPORTS := $(MODULE_GENERATED_DIRECTORY)/exports
+SYSTEM_VERSION := $(shell sed -n "s/.*SystemVersionText = '\(.*\)';.*/\1/p" shared/SystemVersion.pas)
 
 KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 
@@ -562,7 +586,7 @@ KERNEL_FLAGS_STAMP := $(KERNEL_OBJECT_DIRECTORY)/flags.stamp
 define link-kernel
 	$(LD) -nostdlib -static --gc-sections -z max-page-size=4096 \
 		-T $(KERNEL_LINKER_SCRIPT) -o $(1) \
-		$(KERNEL_OBJECT_DIRECTORY)/*.o $(RTL_KERNEL_DIRECTORY)/system.o $(2)
+		$(KERNEL_OBJECT_DIRECTORY)/*.o $(RTL_KERNEL_DIRECTORY)/system.o $(KERNEL_EXPORTS).o $(2)
 endef
 
 $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FORCE
@@ -572,7 +596,19 @@ $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FOR
 	@# FPC recompiles only the direct users of a changed interface: the
 	@# indirect ones (and the users of inline routines) are removed here.
 	@python3 scripts/invalidate-stale-units.py $(KERNEL_OBJECT_DIRECTORY) $(KERNEL_UNIT_DIRECTORIES)
+	@# Which modules are built in, the units the kernel carries for the
+	@# others; then, the kernel compiled, the modules against its units and
+	@# the export table its link takes (scripts/build-modules.py).
+	python3 -I scripts/build-modules.py plan --arch $(ARCH) --builtin "$(BUILTIN)" \
+		--generated $(MODULE_GENERATED_DIRECTORY) --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
+		$(addprefix --unit-directory ,$(KERNEL_UNIT_DIRECTORIES))
 	$(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas
+	python3 -I scripts/build-modules.py build --plan $(MODULE_GENERATED_DIRECTORY)/modules-plan.json \
+		--fpc "$(TARGET_FPC)" --flags "$(KERNEL_FLAGS)" --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
+		--rtl $(RTL_KERNEL_DIRECTORY) --output $(MODULE_DIRECTORY) --version $(SYSTEM_VERSION) \
+		--key $(MODULE_SIGNING_KEY) --exports $(KERNEL_EXPORTS).s --nm $(NM) --ld $(LD) \
+		--objcopy $(OBJCOPY) --as "$(TARGET_AS)"
+	$(TARGET_AS) -o $(KERNEL_EXPORTS).o $(KERNEL_EXPORTS).s
 	python3 scripts/make-kernel-symbols.py --empty $(KERNEL_SYMBOLS_DIRECTORY)/empty.s
 	$(TARGET_AS) -o $(KERNEL_SYMBOLS_DIRECTORY)/empty.o $(KERNEL_SYMBOLS_DIRECTORY)/empty.s
 	$(call link-kernel,$(KERNEL_UNSYMBOLIZED_ELF),$(KERNEL_SYMBOLS_DIRECTORY)/empty.o)
@@ -1425,7 +1461,8 @@ $(MODULE_LOADER_TEST): tools/ModuleLoaderTest/ModuleLoaderTest.pas $(wildcard ke
 		-FUbuild/tools/module-loader-units $<
 
 module-loader-host-test: $(MODULE_LOADER_TEST)
-	python3 -I tools/ModuleLoaderTest/run-module-loader-test.py $(MODULE_LOADER_TEST) build/tools/module-loader-work
+	python3 -I tools/ModuleLoaderTest/run-module-loader-test.py $(MODULE_LOADER_TEST) build/tools/module-loader-work \
+		$(wildcard $(MODULE_DIRECTORY)/lib/modules/*/*.fmod)
 
 # The region tree of user address spaces (Processes.RegionTree) on the
 # host, against a plain list doing the same the slow way.

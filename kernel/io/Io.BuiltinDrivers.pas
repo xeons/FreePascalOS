@@ -45,10 +45,20 @@
   routines registered here by stage (Io.DriverStartup), in the order
   the old direct calls of Io.Startup and Kernel.Startup had; the core
   names no driver.
+
+  A driver that is a module (kernel/modules.list) is named here only
+  under its define, BUILTIN_NAME: built into the kernel (BUILTIN=) it
+  is registered here as before, otherwise the module loader calls the
+  same routines when it links the module (docs/architecture/
+  module-loader.md). builtin-modules.inc, which scripts/build-modules.py
+  writes, says which are built in; interface-units.inc names the KPI
+  and library units, which the kernel carries for its modules whether
+  its own code uses them or not.
 }
 unit Io.BuiltinDrivers;
 
 {$mode objfpc}
+{$i builtin-modules.inc}
 
 interface
 
@@ -60,6 +70,9 @@ procedure RegisterBuiltinDrivers;
 implementation
 
 uses
+  { First, so that the drivers' own names below win over a KPI unit's
+    of the same name. }
+{$i interface-units.inc}
   Drivers.K10Temp,
   Drivers.VirtioRng,
   Drivers.IprocRng200,
@@ -143,9 +156,13 @@ uses
   Drivers.UsbGamepads,
   Drivers.QmkKeyboardBacklight,
   Drivers.UsbHid,
+{$ifdef BUILTIN_USB_AUDIO}
   Drivers.UsbAudio,
+{$endif}
   Drivers.BluetoothUsb,
+{$ifdef BUILTIN_USB_VIDEO}
   Drivers.UsbVideo,
+{$endif}
   Drivers.RtsxUsb,
   Drivers.UsbIsoTestBinding,
   Drivers.SimulatedRadio,
@@ -231,9 +248,13 @@ begin
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbGamepadDriver);
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterQmkBacklightDriver);
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbHidDriver);
+{$ifdef BUILTIN_USB_AUDIO}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbAudioDriver);
+{$endif}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbBluetoothDriver);
+{$ifdef BUILTIN_USB_VIDEO}
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterUsbVideoDriver);
+{$endif}
   { Realtek's USB card readers (rtsx_usb). }
   RegisterDriverStartup(DriverStageUsbDrivers, @RegisterRtsxUsbDriver);
   { A test driver's built-in half (driver.test=usb): QEMU's USB audio
