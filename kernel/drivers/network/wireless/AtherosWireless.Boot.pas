@@ -82,6 +82,7 @@ uses
   AtherosWireless.Device,
   AtherosWireless.Pipes,
   AtherosWireless.TargetAccess,
+  AtherosWireless.Service,
   AtherosWireless.Bmi;
 
 const
@@ -256,6 +257,10 @@ begin
   if Result <> 0 then
   begin
     ReportNumber(Device, 'could not execute otp for board id check: ', Result);
+    { The target's own account when it stopped there (Linux finds the
+      crash only by its interrupt, which is not on yet). }
+    if FirmwareCrashed(Device) then
+      ReportFirmwareCrash(Device);
     Exit;
   end;
   Device^.ExtendedBoardIdSupported := (Outcome and BmiExtendedBoardIdSupport) <> 0;
@@ -397,6 +402,8 @@ begin
   if Result <> 0 then
   begin
     ReportNumber(Device, 'could not execute otp: ', Result);
+    if FirmwareCrashed(Device) then
+      ReportFirmwareCrash(Device);
     Exit;
   end;
   if not HasFeature(Device^.Firmware, FeatureIgnoreOtpResult) and (Outcome <> 0) then

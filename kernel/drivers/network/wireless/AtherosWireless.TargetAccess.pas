@@ -76,7 +76,8 @@ uses
   AtherosWireless.Registers,
   AtherosWireless.CopyEngine,
   AtherosWireless.Device,
-  AtherosWireless.Pipes;
+  AtherosWireless.Pipes,
+  Debug.Output;
 
 const
   ErrorIo = -5;
@@ -228,6 +229,68 @@ end;
 
 { --- BMI ------------------------------------------------------------------------- }
 
+procedure WriteYesNo(Value: Boolean);
+begin
+  if Value then
+    DebugWrite('yes')
+  else
+    DebugWrite('no');
+end;
+
+{ A timed-out exchange (ath10k_pci_bmi_wait's -ETIMEDOUT; Linux says
+  nothing more): which half did not finish, the two engines' indices as
+  the hardware and the host have them, the length the answer's
+  descriptor holds, the firmware indicator and the wake state. The
+  registers are read first, the line written after. }
+procedure ReportBmiTimeout(Device: PAtherosDevice; Transmit, Receive: PAtherosPipe; Command: LongWord;
+  SendDone, ReceiveDone, WantResponse: Boolean);
+var
+  SourceRead, SourceWrite, DestinationRead, DestinationWrite, Indicator, RtcState: LongWord;
+  AnswerBytes: Word;
+  Descriptor: PByte;
+begin
+  SourceRead := ReadEngine(Device, BmiCopyEngineToTarget, CopyEngineCurrentSourceReadIndex);
+  SourceWrite := ReadEngine(Device, BmiCopyEngineToTarget, CopyEngineSourceWriteIndex);
+  DestinationRead := ReadEngine(Device, BmiCopyEngineToHost, CopyEngineCurrentDestinationReadIndex);
+  DestinationWrite := ReadEngine(Device, BmiCopyEngineToHost, CopyEngineDestinationWriteIndex);
+  Indicator := ReadRegister(Device, FirmwareIndicatorAddress);
+  RtcState := ReadLocal(Device, RtcStateAddress) and RtcStateMask;
+  Descriptor := Receive^.Destination.Descriptors + Receive^.Destination.SoftwareIndex * CopyEngineDescriptorBytes;
+  AnswerBytes := Word(Descriptor[4]) or (Word(Descriptor[5]) shl 8);
+  SayDevice(Device, 'bmi command ');
+  DebugWriteDecimal(Command);
+  DebugWrite(' timed out: sent ');
+  WriteYesNo(SendDone);
+  DebugWrite(', answer ');
+  if WantResponse then
+    WriteYesNo(ReceiveDone)
+  else
+    DebugWrite('none wanted');
+  DebugWrite('; ce0 read ');
+  DebugWriteDecimal(SourceRead);
+  DebugWrite(' write ');
+  DebugWriteDecimal(SourceWrite);
+  DebugWrite(' (host ');
+  DebugWriteDecimal(Transmit^.Source.SoftwareIndex);
+  DebugWrite('/');
+  DebugWriteDecimal(Transmit^.Source.WriteIndex);
+  DebugWrite('), ce1 read ');
+  DebugWriteDecimal(DestinationRead);
+  DebugWrite(' write ');
+  DebugWriteDecimal(DestinationWrite);
+  DebugWrite(' (host ');
+  DebugWriteDecimal(Receive^.Destination.SoftwareIndex);
+  DebugWrite('/');
+  DebugWriteDecimal(Receive^.Destination.WriteIndex);
+  DebugWrite(', ');
+  DebugWriteDecimal(AnswerBytes);
+  DebugWrite(' bytes), firmware indicator 0x');
+  DebugWriteHex(Indicator, 8);
+  DebugWrite(', rtc state ');
+  DebugWriteDecimal(RtcState);
+  SayEnd;
+end;
+
 function ExchangeBmi(Device: PAtherosDevice; Request: PByte; RequestLength: LongWord; Response: PByte;
   var ResponseLength: LongWord): Integer;
 var
@@ -298,6 +361,9 @@ begin
       end;
       YieldExecution;
     end;
+    if Result = ErrorTimedOut then
+      ReportBmiTimeout(Device, Transmit, Receive, LongWord(Request[0]) or (LongWord(Request[1]) shl 8), SendDone,
+        ReceiveDone, WantResponse);
   end;
   PreviousLevel := AcquireSpinLock(Device^.PipeLock);
   { ath10k_ce_cancel_send_next and ath10k_ce_revoke_recv_next. }
