@@ -74,6 +74,7 @@ implementation
 uses
   AtherosWireless.Bytes,
   AtherosWireless.Registers,
+  AtherosWireless.BmiMessages,
   AtherosWireless.Device,
   AtherosWireless.TargetAccess;
 
@@ -271,67 +272,23 @@ begin
   Result := Exchange(Device, Command, 8);
 end;
 
-function LzStreamStart(Device: PAtherosDevice; Address: LongWord): Integer;
-var
-  Command: TCommand;
-begin
-  if Device^.BmiDoneSent then
-    Exit(ErrorBusy);
-  PutLe32(@Command[0], BmiLzStreamStart);
-  PutLe32(@Command[4], Address);
-  Result := Exchange(Device, Command, 8);
-end;
-
-function LzData(Device: PAtherosDevice; Buffer: PByte; Length: LongWord): Integer;
-const
-  HeaderBytes = 8;
-var
-  Command: TCommand;
-  Chunk: LongWord;
-begin
-  if Device^.BmiDoneSent then
-    Exit(ErrorBusy);
-  Result := 0;
-  while Length > 0 do
-  begin
-    Chunk := Length;
-    if Chunk > BmiMaximumDataSize - HeaderBytes then
-      Chunk := BmiMaximumDataSize - HeaderBytes;
-    PutLe32(@Command[0], BmiLzData);
-    PutLe32(@Command[4], Chunk);
-    Move(Buffer^, Command[HeaderBytes], Chunk);
-    Result := Exchange(Device, Command, HeaderBytes + Chunk);
-    if Result <> 0 then
-      Exit;
-    Inc(Buffer, Chunk);
-    Dec(Length, Chunk);
-  end;
-end;
-
+{ ath10k_bmi_fast_download: ath10k_bmi_lz_stream_start, ath10k_bmi_lz_data
+  and the trailer word, built by AtherosWireless.BmiMessages. }
 function BmiFastDownload(Device: PAtherosDevice; Address: LongWord; Buffer: PByte; Length: LongWord): Integer;
 var
-  Trailer: array[0..3] of Byte;
-  HeadLength, TrailerLength: LongWord;
+  Command: TCommand;
+  Download: TFastDownload;
+  MessageLength: LongWord;
 begin
-  HeadLength := Length and not LongWord(3);
-  TrailerLength := Length - HeadLength;
-  Result := LzStreamStart(Device, Address);
-  if Result <> 0 then
-    Exit;
-  FillChar(Trailer, SizeOf(Trailer), 0);
-  if TrailerLength > 0 then
-    Move(Buffer[HeadLength], Trailer[0], TrailerLength);
-  Result := LzData(Device, Buffer, HeadLength);
-  if Result <> 0 then
-    Exit;
-  if TrailerLength > 0 then
-  begin
-    Result := LzData(Device, @Trailer[0], 4);
-    if Result <> 0 then
-      Exit;
-  end;
-  { Close the stream and open a (fake) new one: flushes the caches. }
-  Result := LzStreamStart(Device, 0);
+  if Device^.BmiDoneSent then
+    Exit(ErrorBusy);
+  StartFastDownload(Download, Address, Buffer, Length);
+  repeat
+    MessageLength := NextFastDownloadMessage(Download, @Command[0]);
+    if MessageLength = 0 then
+      Exit(0);
+    Result := Exchange(Device, Command, MessageLength);
+  until Result <> 0;
 end;
 
 function BmiReadHostInterest(Device: PAtherosDevice; Item: LongWord; out Value: LongWord): Integer;

@@ -76,6 +76,7 @@ uses
   Memory.KernelHeap,
   Memory.DeviceMapping,
   Kernel.Options,
+  Kernel.Clock,
   Io.Pci,
   Io.Dma,
   Io.NodeDma,
@@ -232,11 +233,16 @@ begin
   SayEnd;
 end;
 
-{ ath10k_core_probe_fw up to the firmware's start. }
-function ProbeFirmware(Device: PAtherosDevice): Integer;
-var
-  Version, TargetType: LongWord;
+{ The firmware fetch's wait (no system volume yet) after which the chip
+  is powered up again: ours, Linux has the files at once. }
+const
+  FirmwareWaitResetMilliseconds = 1000;
+
+{ ath10k_hif_power_up and ath10k_bmi_get_target_info. }
+function PowerUpAndIdentify(Device: PAtherosDevice; out Version, TargetType: LongWord): Integer;
 begin
+  Version := 0;
+  TargetType := 0;
   Result := PowerUp(Device);
   if Result <> 0 then
   begin
@@ -245,10 +251,19 @@ begin
   end;
   Result := BmiGetTargetInformation(Device, Version, TargetType);
   if Result <> 0 then
-  begin
     ReportNumber(Device, 'could not get target info: ', Result);
+end;
+
+{ ath10k_core_probe_fw up to the firmware's start. }
+function ProbeFirmware(Device: PAtherosDevice): Integer;
+var
+  Version, TargetType, AgainVersion, AgainType: LongWord;
+  PoweredAt, Waited: QWord;
+begin
+  Result := PowerUpAndIdentify(Device, Version, TargetType);
+  if Result <> 0 then
     Exit;
-  end;
+  PoweredAt := UptimeMilliseconds;
   Device^.TargetVersion := Version;
   Device^.TargetType := TargetType;
   Device^.Chip := FindAtherosChip(Device^.Pci^.DeviceId, Version);
@@ -266,6 +281,25 @@ begin
   begin
     ReportNumber(Device, 'firmware is not TLV (wmi op version): ', Device^.Firmware.WmiOpVersion);
     Exit(ErrorNoDevice);
+  end;
+  { The files came seconds after the power-up (the system volume was
+    not there yet): the target sat in its BMI loop all that time, which
+    it never does under Linux. It is reset and powered up again, so the
+    OTP runs on a target just out of power-up, as Linux's does; the
+    saved ASPM bits back first, as hif_start would have them. }
+  Waited := UptimeMilliseconds - PoweredAt;
+  if Waited > FirmwareWaitResetMilliseconds then
+  begin
+    ReportNumber(Device, 'firmware files ready only now, powering up again; ms since the power-up: ', Waited);
+    RestoreLinkPowerManagement(Device);
+    Result := PowerUpAndIdentify(Device, AgainVersion, AgainType);
+    if Result <> 0 then
+      Exit;
+    if AgainVersion <> Version then
+    begin
+      ReportNumber(Device, 'the target version changed after the power-up: ', AgainVersion);
+      Exit(ErrorNoDevice);
+    end;
   end;
   Result := ReadBoardIdFromOtp(Device);
   if (Result <> 0) and (Result <> -95) then

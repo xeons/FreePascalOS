@@ -27,6 +27,7 @@ SDIO and USB variants, and WCN3990 (SNOC, QMI).
 
 - Pure (host-tested by `make wireless-test`, `tools/WirelessTest/WirelessTest.Atheros.pas`):
   `Registers` (register map, host interest offsets, the hw_params table),
+  `BmiMessages` (the fast download's LZ stream messages),
   `CopyEngine` (rings, descriptors, `pci_target_ce_config_wlan` and the
   service map with the QCA6174/QCA9377 overrides), `FirmwareFile`
   (firmware-N.bin elements, board-2.bin, board names, the SMBIOS 0xF8
@@ -83,8 +84,22 @@ SDIO and USB variants, and WCN3990 (SNOC, QMI).
    Acer Spin 1 with a QCA9377 hw1.1; `DecodeBmiTargetInformation` in
    `Registers`, host-tested.)
 3. firmware-6.bin down to firmware-2.bin, the first that parses; it must
-   be WMI TLV.
-4. Board id from OTP (BMI_PARAM_GET_EEPROM_BOARD_ID), -EOPNOTSUPP ignored.
+   be WMI TLV. When the files came more than a second after the power-up
+   (the request waits for the system volume; Linux has its files at
+   once), the saved ASPM bits are put back and steps 1 and 2 run again,
+   so the OTP below runs on a target just out of power-up as under
+   Linux. On the Acer Spin 1 (QCA9377 hw1.1) the files came 4 s late and
+   the board id OTP then never answered (-110); this is the one
+   difference from Linux found on that path, not a proven cause.
+4. Board id from OTP (BMI_PARAM_GET_EEPROM_BOARD_ID, 0x10, as Linux
+   passes with no pre-calibration), -EOPNOTSUPP ignored. The OTP image
+   goes by `ath10k_bmi_fast_download` to 0x1234 (`patch_load_addr`):
+   LZ_STREAM_START, LZ_DATA of 248 data bytes, the last 1 to 3 bytes in
+   a zero-padded word, LZ_STREAM_START at 0. `BmiMessages` builds the
+   messages (pure); the host test sends QCA9377's real 24193-byte OTP
+   through it: 101 messages carrying the image and 3 zero bytes. Then
+   BMI_EXECUTE (address, parameter; a 4-byte answer within
+   BMI_COMMUNICATION_TIMEOUT_HZ, 3 s, polled as `ath10k_pci_bmi_wait`).
 5. SMBIOS type 0xF8 variant (`ath10k_core_check_smbios`).
 6. board-2.bin: with variant, without; else board-pci-<bus id>.bin, then
    board.bin.
@@ -224,6 +239,17 @@ the extended board id path stops at reading the id.
   the radio is configured; the adapter is registered right after.
 - `could not fetch firmware files ...`, `failed to fetch board-2.bin or board.bin ...`:
   the files are missing on the system disk.
+- `firmware files ready only now, powering up again; ms since the power-up: N`:
+  the files waited for the system volume; the chip is reset again.
+- `bmi command N timed out: sent yes/no, answer yes/no/none wanted; ce0
+  read R write W (host S/W), ce1 read R write W (host S/W, N bytes),
+  firmware indicator 0x..., rtc state N` (ours; Linux only returns
+  -110): which half of a BMI exchange (command 4 is EXECUTE, 13 and 14
+  the LZ stream) did not finish, the BMI engines' indices as the
+  hardware and the host have them, the length in the answer's
+  descriptor, and whether the target flagged a crash (bit 0) or is awake
+  (rtc state 3). A crash flagged after an OTP run also prints the
+  firmware's register dump (`firmware crashed!`).
 - `firmware crashed!` and the register dump, then `firmware restarted,
   restart N` (or `device is wedged, will not restart`): send the log.
 - `Limiting TX power to N dBm as advertised by the access point`.
