@@ -39,10 +39,14 @@
 #   make driver-ring-test     user-mode drivers: request rings, hostile peers, replay bus (host)
 #   make usb-driver-replay-test  user-mode USB drivers on modelled devices and bus captures (host)
 #   make i2c-driver-replay-test  SMBus emulation, the i801 host, the I2C grant policy, at24, hid-sensor-hub (host)
+#   make pci-driver-replay-test  the PCI config write policy, PCI manifests, virtio-rng, virtio-input, rtl8139test
+#                         on modelled functions (host)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
 #   make usb-u3-driver-test  U3's drivers in QEMU: USB serial (FTDI), smart cards, printers, raw access (QEMU)
 #   make i2c-user-mode-driver-test  user-mode I2C, GPIO, ACPI and HID sensor drivers: i801 SMBus, at24, crashes (QEMU)
+#   make user-mode-pci-qemu-test  user-mode PCI drivers behind intel-iommu and amd-iommu: virtio-rng, virtio-input,
+#                         rtl8139test's DMA, crashes, DMA faults, interrupt hangs (QEMU)
 #   make usb-camera-test   usb-video in user and kernel mode on the virtual camera, isochronous OUT on usb-audio (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-classes-test  The class devices' table, attributes, power supply words, hwmon names,
@@ -1284,6 +1288,17 @@ usb-u3-driver-test: esp $(SYSTEM_DISK)
 i2c-user-mode-driver-test: esp $(SYSTEM_DISK)
 	python3 -I scripts/test-i2c-user-mode-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# User-mode PCI drivers in QEMU (U5, driver.test=pci): virtio-rng in user
+# mode, virtio-input and the rtl8139test DMA driver behind intel-iommu and
+# then amd-iommu (DMA in a domain of the function's own, MSI-X and INTx),
+# crash-every, the host exiting, a DMA outside the domain and an interrupt
+# left unacknowledged each restarting it, unbind with nothing left,
+# suspend to idle; without an IOMMU DMA refused, then unconfined with
+# driver.dma-without-iommu=unconfined (PCI_TESTS= picks machines).
+.PHONY: user-mode-pci-qemu-test
+user-mode-pci-qemu-test: esp $(SYSTEM_DISK)
+	python3 -I scripts/test-user-mode-pci-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The USB camera in QEMU (driver.test=usb,usb-virtual): usb-video in user
 # mode on the relay's virtual UVC camera (frame rate, drops, processor
 # time, ErrorNoSpace for 640x480, controls, crash-every while streaming),
@@ -2385,6 +2400,29 @@ $(I2C_DRIVER_REPLAY_TEST): $(I2C_DRIVER_REPLAY_TEST_SOURCES)
 
 i2c-driver-replay-test: $(I2C_DRIVER_REPLAY_TEST)
 	$(I2C_DRIVER_REPLAY_TEST)
+
+# U5's pure parts (docs/architecture/driver-framework-user-mode-u5.md):
+# the PCI configuration write policy, the manifests' PCI keys, the
+# modelled function's DMA and fencing, virtio-rng and virtio-input on
+# modelled virtio PCI devices, rtl8139test on a modelled RTL8139.
+PCI_DRIVER_REPLAY_TEST := build/tools/PciDriverReplayTest
+PCI_DRIVER_REPLAY_TEST_UNITS := build/tools/pci-driver-replay-test-units
+PCI_DRIVER_REPLAY_TEST_SOURCES := tools/PciDriverReplayTest/PciDriverReplayTest.pas tools/CryptoTest/TestChecks.pas \
+	tools/UsbDriverReplayTest/UsbDriverHarness.pas kernel/relay/Relay.PciPolicy.pas shared/PendingDriversAbi.pas \
+	shared/PendingDriversAbi.inc shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) \
+	$(wildcard userland/lib/driver/*.pas) $(wildcard userland/lib/drivers/virtio-rng/*) \
+	$(wildcard userland/lib/drivers/virtio-input/*) $(wildcard userland/lib/drivers/rtl8139test/*)
+
+$(PCI_DRIVER_REPLAY_TEST): $(PCI_DRIVER_REPLAY_TEST_SOURCES)
+	@mkdir -p $(PCI_DRIVER_REPLAY_TEST_UNITS)
+	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Futools/UsbDriverReplayTest -Fushared -Fishared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fuuserland/lib/driver -Fuuserland/lib/drivers/virtio-rng \
+		-Fuuserland/lib/drivers/virtio-input -Fuuserland/lib/drivers/rtl8139test \
+		-FU$(PCI_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
+
+.PHONY: pci-driver-replay-test
+pci-driver-replay-test: $(PCI_DRIVER_REPLAY_TEST)
+	$(PCI_DRIVER_REPLAY_TEST)
 
 # DMA remapping's pure parts: the IVRS reader on the Framework 16's own
 # table and on made ones, the DMAR reader, the device address allocator

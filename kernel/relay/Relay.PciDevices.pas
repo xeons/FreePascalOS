@@ -256,6 +256,19 @@ var
   LineOperations: TInterruptSourceOperations;
 
 procedure MakeBindingsReady; forward;
+
+{ The kernel's mappings of the BARs (ReadBars'). }
+procedure UnmapBars(Binding: PPciBinding);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to GrantPciBarCount - 1 do
+    if Binding^.Bars[Index].Present and (Binding^.Bars[Index].Kernel <> nil) then
+    begin
+      UnmapDeviceMemory(Binding^.Bars[Index].Kernel, RoundUpToPage(Binding^.Bars[Index].Bar.SizeInBytes));
+      Binding^.Bars[Index].Kernel := nil;
+    end;
+end;
 function GrantKindsOf(Binding: PPciBinding): LongWord; forward;
 
 function RelayOfPciNode(NodeId: QWord): PRelay;
@@ -1411,7 +1424,14 @@ begin
   Binding := PPciBinding(Context);
   DisconnectHardware(Binding);
   Binding^.Command := 0;
-  Binding^.ResetFailed := not ResetFunction(Binding, Method);
+  WriteCommand(Binding);
+  { Without a reset method bus mastering off is what keeps the device
+    from memory (VFIO frees the DMA then too); a reset that was tried
+    and failed leaves the device's state unknown. }
+  if Binding^.ResetMethods = 0 then
+    Binding^.ResetFailed := False
+  else
+    Binding^.ResetFailed := not ResetFunction(Binding, Method);
 end;
 
 procedure ReleaseAfterReset(Context: Pointer);
@@ -1635,6 +1655,7 @@ begin
     ReleaseMutex(PolicyLock);
     SetDmaFaultHandler(Pci, nil, nil);
     LeaveGrantDmaDomain(Pci);
+    UnmapBars(Binding);
     Binding^.InUse := False;
     Exit;
   end;
@@ -1682,6 +1703,7 @@ begin
       if Binding^.DmaMode = GrantDmaNone then
         ChooseDma(Binding);
       Binding^.Relay^.GrantKinds := GrantKindsOf(Binding);
+      ReportBound(Binding, Name);
     end;
   end;
   ReleaseMutex(PolicyLock);
@@ -1721,6 +1743,7 @@ begin
   end
   else
     DropAllBuffers(Binding, Binding^.ResetFailed);
+  UnmapBars(Binding);
   Node^.DriverContext := nil;
 end;
 

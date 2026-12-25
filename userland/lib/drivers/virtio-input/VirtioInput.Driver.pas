@@ -237,8 +237,8 @@ end;
 function TVirtioInputDriver.StartDevice(out Classes: TClassDeviceList): LongInt;
 var
   Status: LongInt;
-  Index: LongWord;
-  Count: LongWord;
+  Index: LongInt;
+  Count: LongInt;
 begin
   Classes := Default(TClassDeviceList);
   try
@@ -259,7 +259,7 @@ begin
     if Count > EventBuffers then
       Count := EventBuffers;
     for Index := 0 to Count - 1 do
-      GiveBuffer(Index);
+      GiveBuffer(LongWord(Index));
     FQueue.Kick;
   except
     on Problem: Exception do
