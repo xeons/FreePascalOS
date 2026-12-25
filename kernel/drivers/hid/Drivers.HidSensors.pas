@@ -282,7 +282,8 @@ function OneBasedSelectorValue(constref Item: TSensorField; Selector: Word): Lon
 { Changes a feature report (Report: its bytes after the id, Length) to
   turn the sensor on (full power, all events, IntervalMilliseconds when
   not 0) or off (no events, power off). False if it has no power or
-  reporting state to set. }
+  reporting state to set. The states are written as Linux writes them
+  for every sensor (OneBasedSelectorValue: the index plus 1). }
 function PrepareSensorFeature(constref Sensor: TAmbientLightSensor; Report: PByte; Length: LongWord;
   TurnOn: Boolean; IntervalMilliseconds: LongWord): Boolean;
 
@@ -531,7 +532,7 @@ function PrepareSensorFeature(constref Sensor: TAmbientLightSensor; Report: PByt
   TurnOn: Boolean; IntervalMilliseconds: LongWord): Boolean;
 begin
   Result := Sensor.Found and PrepareFeatureFields(Sensor.PowerState, Sensor.ReportingState, Sensor.ReportInterval,
-    Report, Length, TurnOn, IntervalMilliseconds, False);
+    Report, Length, TurnOn, IntervalMilliseconds, True);
 end;
 
 function ScaledThousandths(Raw: Int64; Exponent: ShortInt): Int64;

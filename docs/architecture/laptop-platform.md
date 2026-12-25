@@ -281,9 +281,14 @@ sensor (application collection 0x200041 on usage page 20h) in the field
 table: the feature report's connection type, reporting state, power
 state, sensor state, report interval, sensitivity, maximum and minimum,
 and the input report's sensor state, event and illuminance (usage
-04D1h, with its unit exponent). Named array selectors are written as
-their index plus the field's logical minimum (power D0, reporting "all
-events").
+04D1h, with its unit exponent). The power and reporting states are
+written as Linux's `_hid_sensor_power_state` writes them for every
+sensor: the selector's index plus 1 (`hid_sensor_parse_common_attributes`
+forces `logical_minimum` to 1), so D0 2 and "all events" 2 on the
+Framework's hub (minimum 0), D4 6 and no events 1 to turn it off.
+Until 2026-12 this driver wrote the index plus the field's minimum (D0
+1), which the Framework hub took; the Linux values need a recheck on
+the Framework Laptop 16 itself.
 
 `Drivers.HidAmbientLight`, on the I2C-HID device's thread: the feature
 report read (GET_REPORT, the hub's own values kept), power D0,
@@ -333,9 +338,8 @@ whatever the field's logical minimum (`hid_sensor_parse_common_attributes`
 forces `logical_minimum` to 1: hubs made for Windows count their named
 arrays from 1). On the Acer Spin's hub (minimum 0, six power states)
 that is D0 2, all events 2, and D4 6 and no events 1 to turn it off;
-`hid_set_field` checks no range for an unsigned field. (The ambient
-light sensor, older code, still writes the index plus the field's
-minimum, which the Framework hub accepts.) The hub's own report interval kept (Linux writes one only once a client
+`hid_set_field` checks no range for an unsigned field (the ambient light
+sensor is written the same way). The hub's own report interval kept (Linux writes one only once a client
 sets `sampling_frequency`), read back and logged:
 `[accel] \_SB_.PCI0.I2C5.SHUB: accel_3d (report 1): on, every 16 ms,
 sensitivity 0.050000, state ready`. The sensor stays on and each input

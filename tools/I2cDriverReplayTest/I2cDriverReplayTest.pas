@@ -578,8 +578,8 @@ begin
   Check((Classes.Count = 1) and (Classes.Classes[0] = DriverClassSensor), 'sensor hub: a sensor class device');
   Check(Driver.Sensor.Found and (Driver.Sensor.ReportId = 3), 'sensor hub: the light sensor at report 3');
   Feature := Bus.Features[3];
-  Check((Length(Feature) = 15) and (Feature[0] = 3) and (Feature[2] = 1) and (Feature[3] = 1) and
-    (Feature[5] or (Feature[6] shl 8) = 250), 'sensor hub: turned on (all events, full power, 250 ms)');
+  Check((Length(Feature) = 15) and (Feature[0] = 3) and (Feature[2] = 2) and (Feature[3] = 2) and
+    (Feature[5] or (Feature[6] shl 8) = 250), 'sensor hub: turned on (all events 2, full power 2, as Linux; 250 ms)');
   Check(Feature[4] = 1, 'sensor hub: the sensor state byte left as the hub had it');
   Check(Bus.Posted >= 1, 'sensor hub: input reads posted');
   for Index := 0 to 2 do
@@ -607,8 +607,8 @@ begin
   Check(Driver.Readings = 2, 'sensor hub: two readings');
   Driver.StopDevice(0);
   Feature := Bus.Features[3];
-  Check((Length(Feature) = 15) and (Feature[2] = 0) and (Feature[3] = 5),
-    'sensor hub: its stop turns it off (no events, power off)');
+  Check((Length(Feature) = 15) and (Feature[2] = 1) and (Feature[3] = 6),
+    'sensor hub: its stop turns it off (no events 1, power off 6)');
   for Index := 0 to 2 do
     Reads[Index].Free;
   Driver.Free;

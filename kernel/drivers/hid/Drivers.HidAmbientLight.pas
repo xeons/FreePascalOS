@@ -24,13 +24,15 @@
 
   Turning it on (as Linux's hid-sensor-hub does when the sensor is
   opened): GET_REPORT of the feature report (the hub's own values kept),
-  power state D0, reporting state "all events", the interval 250 ms,
+  power state D0, reporting state "all events" (each its index plus 1,
+  as _hid_sensor_power_state writes them: 2 and 2 on the Framework's
+  hub), the interval 250 ms,
   SET_REPORT; read back and logged:
     [light] \_SB_.I2CA.ECSH: ambient light sensor (report 3): on, every
     250 ms, state ready
   Each input report with its id is a reading; the first few and every
   change of a tenth or more are logged ("[light] 312 lux"), the rest
-  only kept. Suspending turns it off (power D4, no events).
+  only kept. Suspending turns it off (power D4 6, no events 1).
 
   Runs on the I2C-HID device's thread (every transfer waits).
 }

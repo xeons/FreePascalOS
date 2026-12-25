@@ -24,8 +24,8 @@
   that the hid-sensor-hub driver (in either mode) runs anywhere.
 
   Its feature report (14 bytes after the id) is kept as written; while
-  it says power full (power state 1) and all events (reporting state
-  1) the hub sends an input report (sensor state ready, an illuminance
+  it says power full (power state 2) and all events (reporting state
+  2), counted from 1 as Linux writes them, the hub sends an input report (sensor state ready, an illuminance
   that moves between 300 and 349 lux) every report interval (at least
   100 ms, 250 when none is set), from its own thread.
 
@@ -165,7 +165,7 @@ begin
   PreviousLevel := AcquireSpinLock(Lock);
   CopyMemory(@Feature[0], Buffer + 1, Count);
   { The hub says ready once it is powered. }
-  if Feature[2] = 1 then
+  if Feature[2] = 2 then
     Feature[3] := 1;
   Inc(FeatureWrites);
   ReleaseSpinLock(Lock, PreviousLevel);
@@ -202,7 +202,7 @@ begin
   repeat
     PreviousLevel := AcquireSpinLock(Lock);
     AccelerometerOn := (AccelerometerFeature[0] = 2) and (AccelerometerFeature[1] = 2);
-    Reporting := (Feature[1] = 1) and (Feature[2] = 1);
+    Reporting := (Feature[1] = 2) and (Feature[2] = 2);
     Interval := LongWord(Feature[4]) or (LongWord(Feature[5]) shl 8) or (LongWord(Feature[6]) shl 16) or
       (LongWord(Feature[7]) shl 24);
     ReleaseSpinLock(Lock, PreviousLevel);
