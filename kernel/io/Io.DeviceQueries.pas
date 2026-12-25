@@ -63,7 +63,6 @@ uses
   Io.DeviceComposites,
   Io.PciBus,
   Io.RuntimePower,
-  PendingControlAbi,
   Io.DeviceCounters,
   Io.DevicePowerQueries;
 

@@ -82,8 +82,6 @@ uses
   Devices.ManagerTexts,
   Devices.ClassDeviceNodes;
 
-{$include PendingControlAbi.inc}
-
 const
   ReadAttempts = 4;
   DeviceVendorProductProperty = 'Device''s vendor and product';

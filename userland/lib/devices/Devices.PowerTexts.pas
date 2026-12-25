@@ -48,8 +48,6 @@ uses
   Devices.Model,
   Devices.ManagerReader;
 
-{$include PendingControlAbi.inc}
-
 type
   TPowerGroup = (PowerGroupActive, PowerGroupSuspended, PowerGroupKeptUp, PowerGroupNotManaged);
 

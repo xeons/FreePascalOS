@@ -59,8 +59,6 @@ uses
   SysUtils,
   Devices.ManagerReader;
 
-{$include PendingControlAbi.inc}
-
 var
   ManagerPath: string;
   Nodes: array of TAbiDeviceNodeSummary;

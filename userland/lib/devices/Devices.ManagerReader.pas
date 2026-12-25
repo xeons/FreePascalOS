@@ -118,8 +118,6 @@ procedure SetFieldText(var Field: array of Char; const Text: string);
 
 implementation
 
-{$include PendingControlAbi.inc}
-
 const
   InfoName = 'info.bin';
   NodesName = 'nodes.bin';

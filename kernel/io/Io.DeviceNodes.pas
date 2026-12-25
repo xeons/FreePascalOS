@@ -53,7 +53,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingControlAbi,
   Io.DeviceMatching,
   Io.UsbMatching,
   Io.AcpiMatching,

@@ -47,7 +47,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingControlAbi,
   Io.Manager,
   Io.DeviceNodes;
 

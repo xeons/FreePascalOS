@@ -290,7 +290,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingControlAbi,
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,

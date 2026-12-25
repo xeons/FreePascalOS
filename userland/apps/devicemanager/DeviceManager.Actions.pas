@@ -85,8 +85,6 @@ uses
   SystemPanels.Administrator,
   DeviceManager.Output;
 
-{$include PendingControlAbi.inc}
-
 const
   Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind', 'reload-module',
     'unload-module', 'power-auto', 'power-on');

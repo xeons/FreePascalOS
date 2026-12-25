@@ -48,7 +48,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingControlAbi,
   Io.DeviceNodes;
 
 { DevicePartPower (the tree's lock not held). }

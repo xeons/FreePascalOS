@@ -48,8 +48,6 @@ uses
   Sys.Errors,
   SystemSettings.Report;
 
-{$include PendingControlAbi.inc}
-
 const
   DeviceManagerPath = '/dev/devices';
 

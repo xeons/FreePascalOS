@@ -49,7 +49,6 @@ uses
   Io.DeviceRecovery,
   Io.HealthReporters,
   Io.ClassDevices,
-  PendingControlAbi,
   Io.DevicePowerQueries;
 
 const
