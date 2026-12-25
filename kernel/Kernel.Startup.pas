@@ -60,6 +60,7 @@ uses
   Power.PerformanceStates,
   Power.Platform,
   Kernel.BroadcastSelfTest,
+  Kernel.AudioRegistrationTest,
   Kernel.BroadcastTimer,
   Kernel.ClockWatchdog,
   Firmware.Acpi,
@@ -566,6 +567,7 @@ begin
     driver's stop). }
   RunDriverStartup(DriverStageThreads);
   StartAudioThreads;
+  RunAudioRegistrationTestIfAsked;
   StartTerminalSignalHandler;
   StartHangWatch;
   RunPanicTestIfAsked;

@@ -54,6 +54,7 @@
 #   make module-loader-qemu-test  Driver modules loaded: signed, unsigned, refused (bad signature, unknown
 #                   symbol, outside the KPI), usb-video by name, usb-audio on hot plug and at boot
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
+#   make audio-registration-qemu-test  Sound inputs and outputs registered from three threads at once (QEMU)
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
 #   make usb4-test            USB4: control packets, routes, DROM, paths, tunnels on a simulated domain (host)
@@ -1364,6 +1365,14 @@ usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: usb-ledger-qemu-test
 usb-ledger-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-ledger.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# Sound registrations at once (docs/architecture/sound.md, "Registering
+# and its lock"): three kernel threads register a codec's input, a
+# headset's and an output together, round after round; /dev's names
+# each once, in their ranks' order.
+.PHONY: audio-registration-qemu-test
+audio-registration-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-audio-registration.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The device classes in QEMU (docs/architecture/device-classes.md): the
 # ACPI batteries and thermal zones, a USB stick and an AHCI CD drive
