@@ -58,6 +58,8 @@ uses
   Sys.Processor,
   Sys.HardwareData,
   Sys.ProcessList,
+  Sys.SourceLines,
+  Sys.CrashReports,
   Sys.SystemUsage,
   Sys.Processors,
   Sys.SchedulingGroups,
