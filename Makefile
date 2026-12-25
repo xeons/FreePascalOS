@@ -770,11 +770,13 @@ usb-image: esp $(SYSTEM_DISK)
 INSTALLER_IMAGE := $(BUILD_DIRECTORY)/installer$(IMAGE_FLAVOR_SUFFIX).img
 
 .PHONY: installer-image installer-image-test
-# The live volume gets the graphics and Wi-Fi firmware as the system disk
-# does (LINUX_FIRMWARE, userland/userland.mk), and the installed system
-# from it.
-installer-image: esp $(SYSTEM_DISK)
+# The live volume gets the graphics and Wi-Fi firmware and the kernel's
+# modules (/lib/modules/VERSION) as the system disk does (LINUX_FIRMWARE,
+# MODULE_DIRECTORY, userland/userland.mk), and the installed system from
+# it.
+installer-image: esp $(SYSTEM_DISK) $(MODULE_DIRECTORY)/modules.stamp
 	LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" PORTS_IMAGE_ROOT="$(SYSTEM_DISK_PORTS_ROOT)" \
+		KERNEL_MODULE_DIRECTORY="$(MODULE_DIRECTORY)/lib/modules" \
 		scripts/make-installer-image.sh $(ESP_DIRECTORY) $(USER_BUILD_DIRECTORY) $(PORTS_BUILD_DIRECTORY) \
 		$(INSTALLER_IMAGE)
 
