@@ -72,6 +72,8 @@ uses
   Relay.Index,
   Relay.UsbPolicy,
   Relay.VirtualCameraModel,
+  Io.DeviceManager,
+  Modules.Requests,
   Drivers.UvcDescriptors,
   Drivers.UvcPayload,
   Drivers.UvcModes,
@@ -563,6 +565,10 @@ procedure StartVirtualCameraIfAsked;
 begin
   if not DriverTestOptionHas('usb-virtual') then
     Exit;
+  { Its driver's module, which no device node brought (it is built in
+    when BUILTIN= says so). }
+  if FindDeviceDriver(DriverName) = nil then
+    RequestModule(DriverName);
   InitializeVirtualCamera(Model);
   InitializeMutex(Lock);
   InitializeEvent(Wake, EventKindSynchronization, False);

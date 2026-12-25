@@ -20,10 +20,12 @@ Module loader test (docs/architecture/module-loader.md): boots q35 twice
 with the system disk's /lib/modules and checks through the serial shell
 and the kernel log.
 
-First boot, a USB controller with nothing that needs a module:
+First boot, q35 with its standard display, an e1000 and the ICH9
+SMBus:
 
 - the loader is up (the export table and its interface version), the
-  index is read and the boot pass loads nothing;
+  index is read and the boot pass loads bochs, e1000 and i801 for the
+  devices there (coldplug), the network card configured, nothing else;
 - drivers modules lists the index's modules as available;
 - drivers load module-test: linked in the module area, its signature
   verified, its entry ran and read its relocated data (42);
@@ -43,8 +45,15 @@ node's [devices] line says it started with audio; the unsigned module
 is refused.
 
     test-module-loader.py <esp-directory> <system-disk-image>
+    test-module-loader.py --collect-rules <esp-directory> <system-disk-image> <module-list>
 
 Exits with 0 when every check passed.
+
+With --collect-rules it boots once, loads every module of the index
+that is not a test module by name, and writes the rules their drivers
+registered into the module list (kernel/modules.list), as the loader
+names them ("a rule its index entry does not have"): the drivers' own
+tables are the truth, as modpost takes Linux's aliases from them.
 """
 import os
 import re
@@ -54,6 +63,9 @@ import subprocess
 import sys
 import time
 
+collect_rules = len(sys.argv) > 1 and sys.argv[1] == '--collect-rules'
+if collect_rules:
+    sys.argv.pop(1)
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(esp_directory)
 
@@ -187,6 +199,49 @@ def has(text, pattern):
     return re.search(pattern, text, re.M) is not None
 
 
+def collect(module_list):
+    machine = Machine('collect', '', [])
+    if not (machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)):
+        machine.stop()
+        sys.exit('collect-rules: the shell did not start')
+    text, ok = machine.run('drivers modules')
+    names = re.findall(r'^(?:available|failed) (\S+) (?:demand|boot) ', text, re.M)
+    rules = {}
+    for name in names:
+        text, ok = machine.run('drivers load ' + name, 60)
+        if not ok:
+            print('collect-rules: %s did not load' % name)
+        for found in re.finditer(r'\[modules\] (\S+): driver .+? has rule (\S+) (\S+)( device)?, which its '
+                                 r'index entry does not have', text):
+            line = 'rule %s %s%s' % (found.group(2), found.group(3), found.group(4) or '')
+            if line not in rules.setdefault(found.group(1), []):
+                rules[found.group(1)].append(line)
+    machine.stop()
+    with open(module_list) as stream:
+        lines = stream.read().split('\n')
+    # Each module's new rules go after its last entry or rule line.
+    result = []
+    current = None
+    for index, line in enumerate(lines):
+        words = line.split()
+        if words[:1] == ['module']:
+            current = words[1]
+        if current in rules and line in rules[current]:
+            rules[current].remove(line)
+        result.append(line)
+        following = lines[index + 1].split()[:1] if index + 1 < len(lines) else []
+        if current in rules and words[:1] in (['entry'], ['rule']) and following not in (['entry'], ['rule']):
+            result.extend(rules.pop(current))
+    with open(module_list, 'w') as stream:
+        stream.write('\n'.join(result))
+    print('collect-rules: %d modules loaded, rules written to %s' % (len(names), module_list))
+    shutil.rmtree(work, ignore_errors=True)
+    sys.exit(0)
+
+
+if collect_rules:
+    collect(sys.argv[3])
+
 # --- first boot ---------------------------------------------------------------
 
 machine = Machine('first', '', [])
@@ -197,7 +252,12 @@ check('the loader is up with the export table',
       has(log, r'\[modules\] the kernel exports \d+ symbols, interface [0-9A-F]{16}'))
 check('the index is read', has(log, r'\[modules\] index: \d+ modules, \d+ rules'))
 check('the boot pass ran', has(log, r'\[modules\] boot pass done'))
-check('and loaded nothing (no device needs a module)', not has(log, r'\[modules\] linked '))
+check('and loaded the modules of the machine\'s display, network card and SMBus host (coldplug)',
+      has(log, r'\[modules\] bochs for 0000:00:01\.0, VGA compatible controller \(rule pci:v1234d1111\)') and
+      has(log, r'\[modules\] linked bochs at ') and has(log, r'\[modules\] e1000 for 0000:\S+, Ethernet controller') and
+      has(log, r'\[modules\] linked e1000 at ') and has(log, r'\[modules\] linked i801 at '))
+check('and the network card works (its address configured)', machine.wait_for('eth0: configured', 60))
+check('but no module that no device needs', not has(log, r'\[modules\] linked (?!bochs|e1000|i801)'))
 if shell:
     text, ok = machine.run('drivers modules')
     check('drivers modules lists the index', ok and has(text, r'^available module-test disabled 0 rules') and

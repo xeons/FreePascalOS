@@ -1293,6 +1293,15 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 module-loader-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-module-loader.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# The modules' match rules in kernel/modules.list, taken from their
+# drivers' tables: boots, loads every module by name and writes the
+# rules the loader says their index entries lack (docs/architecture/
+# module-loader.md, "The module list"). Run after changing a driver's
+# table; the kernel is built again with the index that has them.
+.PHONY: module-rules
+module-rules: esp $(SYSTEM_DISK)
+	scripts/test-module-loader.py --collect-rules $(ESP_DIRECTORY) $(SYSTEM_DISK) kernel/modules.list
+
 .PHONY: driver-rebind-qemu-test
 driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)

@@ -65,7 +65,11 @@ type
     DriverStageThreads,
     { After the self tests, with the relay's test device: the tests'
       virtual devices, when the options ask for them. }
-    DriverStageTestDevices);
+    DriverStageTestDevices,
+    { After the boot pass loaded the modules the devices there need
+      (Modules.Requests), before the first program: what asks for a
+      module by name (the tests' virtual camera, usb-video's). }
+    DriverStageModulesLoaded);
 
   TDriverStartupRoutine = procedure;
 

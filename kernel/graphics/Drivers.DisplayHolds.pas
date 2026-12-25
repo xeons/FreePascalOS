@@ -59,8 +59,10 @@ uses
 { At start, before the display drivers (Drivers.Displays). }
 procedure RegisterDisplayHolds;
 { Display, detached, is driven again through Adapter (its node's new
-  driver registering it). Passive level. }
-procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter);
+  driver registering it), or the firmware's display is taken over by
+  the driver of the device holding its framebuffer (Message says so).
+  Passive level. }
+procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter; Message: PChar = nil);
 
 implementation
 
@@ -217,7 +219,7 @@ begin
   end;
 end;
 
-procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter);
+procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter; Message: PChar);
 var
   Pitch: QWord;
 begin
@@ -248,7 +250,9 @@ begin
     SetConsoleDisplayLost(False);
     DebugEndMessage;
   end;
-  SayDisplay(Display, ': its driver is back');
+  if Message = nil then
+    Message := ': its driver is back';
+  SayDisplay(Display, Message);
 end;
 
 var

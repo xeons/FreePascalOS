@@ -60,6 +60,12 @@ procedure InitializeModuleRequests;
 procedure RunModuleBootPass;
 { Loads the index's module Name (the debug shell, /dev/modules). }
 function LoadModuleByName(Name: PChar): Boolean;
+{ Linux's request_module, for what needs a driver no device brought:
+  loads the index's module Name now, once the boot pass ran (the
+  modules-loaded start stage and later). True if it is loaded (or was
+  already); False before the boot pass, under driver.builtin-only or
+  if there is no such module. Passive level, no locks held. }
+function RequestModule(Name: PChar): Boolean;
 
 implementation
 
@@ -84,6 +90,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.TextBuffers,
+  Io.DriverStartup,
   Modules.Manifest,
   Modules.Loader,
   Debug.Output;
@@ -121,6 +128,7 @@ var
   QueueReady: Boolean;
   RequestsWaiting: TEvent;
   DemandLoading: Boolean;
+  BootPassDone: Boolean;
   DisableList: array[0..DisableListLength - 1] of Char;
 
 procedure Say(Text: PChar; Detail: PChar);
@@ -475,15 +483,21 @@ var
   Position: LongInt;
   Loaded: Boolean;
 begin
+  { Once: the first program may be started again. }
+  if BootPassDone then
+    Exit;
+  BootPassDone := True;
   if KernelOptionIsSet(BuiltinOnlyOption) then
   begin
     Say('driver.builtin-only: no modules loaded', nil);
+    RunDriverStartup(DriverStageModulesLoaded);
     Exit;
   end;
   AcquireMutex(IndexLock);
   if not ReadIndex then
   begin
     ReleaseMutex(IndexLock);
+    RunDriverStartup(DriverStageModulesLoaded);
     Exit;
   end;
   Loaded := False;
@@ -507,6 +521,17 @@ begin
     SignalEvent(RequestsWaiting);
   end;
   Say('boot pass done', nil);
+  RunDriverStartup(DriverStageModulesLoaded);
+end;
+
+function RequestModule(Name: PChar): Boolean;
+begin
+  Result := False;
+  if not BootPassDone then
+    Exit;
+  if ModuleIsLoaded(Name) then
+    Exit(True);
+  Result := LoadModuleByName(Name);
 end;
 
 function LoadModuleByName(Name: PChar): Boolean;

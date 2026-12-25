@@ -446,7 +446,10 @@ begin
   end;
   Framebuffer := FirmwareFramebuffer;
   Again := ConsoleDisplayAwaitsDriver;
-  if (ConsoleTakeoverIsOpen or Again) and (Framebuffer.PhysicalBase <> 0) and (Framebuffer.Width <> 0) and
+  { In the console step, or later when its module loads and the console
+    is still the firmware's framebuffer, or started again. }
+  if (ConsoleTakeoverIsOpen or Again or FirmwareDisplayIsUntaken) and (Framebuffer.PhysicalBase <> 0) and
+     (Framebuffer.Width <> 0) and
      HoldsFramebuffer(Device, Framebuffer.PhysicalBase) then
   begin
     if not TakeConsole(Node, Device, Framebuffer, Again) then

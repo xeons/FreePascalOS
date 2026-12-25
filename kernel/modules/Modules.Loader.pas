@@ -576,6 +576,8 @@ begin
         DebugWrite(BusNameText(Match^.Bus));
         DebugWrite(' ');
         DebugWrite(@Text[0]);
+        if (Match^.Bus = DeviceBusUsb) and ((Driver^.Flags and DriverFlagUsbDevice) <> 0) then
+          DebugWrite(' device');
         DebugWriteLine(', which its index entry does not have');
         DebugEndMessage;
       end;

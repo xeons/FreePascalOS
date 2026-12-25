@@ -47,7 +47,7 @@ MODULE_LIST = os.path.join(ROOT, 'kernel', 'modules.list')
 # Io.DriverStartup's stages (TDriverStartupStage), and "register": the
 # drivers' registration (Io.BuiltinDrivers.RegisterBuiltinDrivers).
 STAGES = ['input', 'buses', 'board-firmware', 'watchdog', 'serial-ports', 'usb-drivers', 'io-system-started',
-          'threads', 'test-devices', 'register']
+          'threads', 'test-devices', 'modules-loaded', 'register']
 TESTS = ['unknown-symbol', 'outside-kpi', 'bad-signature', 'unsigned']
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*$')
 
@@ -180,10 +180,19 @@ def module_units(modules, kpi=None):
                                 f'make it a library unit (kernel/programming-interface.list)')
             owner[key] = module.name
     # Nothing outside a module may use its units (the built-in table
-    # names its roots under {$ifdef BUILTIN_...}).
+    # names its roots under {$ifdef BUILTIN_...}). Units the kernel does
+    # not compile (a host test's) do not count.
+    in_kernel = set()
+    pending = ['kernel.startup']
+    while pending:
+        key = pending.pop()
+        if key in in_kernel or key not in units:
+            continue
+        in_kernel.add(key)
+        pending.extend(used.lower() for used in kpi.uses_clauses(units[key][0].words))
     for key, found in units.items():
         unit = found[0]
-        if key in owner or key == kpi.BUILTIN_TABLE:
+        if key in owner or key == kpi.BUILTIN_TABLE or key not in in_kernel:
             continue
         for used in kpi.uses_clauses(unit.words):
             if used.lower() in owner:

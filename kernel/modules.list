@@ -14,13 +14,15 @@
 #
 # Stages: register (with the drivers' registration), or a start stage of
 # Io.DriverStartup: input, buses, board-firmware, watchdog, serial-ports,
-# usb-drivers, io-system-started, threads, test-devices. A module loaded
-# after its stage ran has its entry called at load.
+# usb-drivers, io-system-started, threads, test-devices, modules-loaded.
+# A module loaded after its stage ran has its entry called at load.
 #
 # The rules are the drivers' own (their match tables, as FormatMatchRule
-# writes them); a module whose driver registers a rule not listed here
-# is said in the log ("a rule its index entry does not have"), which
-# make module-loader-qemu-test fails on.
+# writes them), written here by make module-rules, which loads every
+# module and records what the loader says: a module whose driver
+# registers a rule not listed here is said in the log ("a rule its
+# index entry does not have"), which make module-loader-qemu-test fails
+# on.
 
 module usb-video
 description USB video class cameras (UVC)
@@ -33,6 +35,565 @@ description USB audio class devices
 roots Drivers.UsbAudio
 entry usb-drivers Drivers.UsbAudio RegisterUsbAudioDriver
 rule usb usb:ic01isc01
+
+module e1000
+description Intel PRO/1000 and e1000e Ethernet
+roots Drivers.E1000
+entry register Drivers.E1000 RegisterE1000Driver
+rule pci pci:v8086d100E
+rule pci pci:v8086d1015
+rule pci pci:v8086d1016
+rule pci pci:v8086d1017
+rule pci pci:v8086d101E
+rule pci pci:v8086d100F
+rule pci pci:v8086d1026
+rule pci pci:v8086d1010
+rule pci pci:v8086d101D
+rule pci pci:v8086d1079
+rule pci pci:v8086d1099
+rule pci pci:v8086d10B5
+rule pci pci:v8086d1013
+rule pci pci:v8086d1018
+rule pci pci:v8086d1014
+rule pci pci:v8086d1078
+rule pci pci:v8086d1076
+rule pci pci:v8086d1077
+rule pci pci:v8086d107C
+rule pci pci:v8086d1019
+rule pci pci:v8086d101A
+rule pci pci:v8086d1075
+rule pci pci:v8086d105E
+rule pci pci:v8086d10A4
+rule pci pci:v8086d10BC
+rule pci pci:v8086d107D
+rule pci pci:v8086d10B9
+rule pci pci:v8086d108B
+rule pci pci:v8086d108C
+rule pci pci:v8086d109A
+rule pci pci:v8086d10D3
+rule pci pci:v8086d10F6
+rule pci pci:v8086d150C
+rule pci pci:v8086d153A
+rule pci pci:v8086d153B
+rule pci pci:v8086d155A
+rule pci pci:v8086d1559
+rule pci pci:v8086d15A0
+rule pci pci:v8086d15A1
+rule pci pci:v8086d15A2
+rule pci pci:v8086d15A3
+rule pci pci:v8086d156F
+rule pci pci:v8086d1570
+rule pci pci:v8086d15B7
+rule pci pci:v8086d15B8
+rule pci pci:v8086d15B9
+rule pci pci:v8086d15BB
+rule pci pci:v8086d15BC
+rule pci pci:v8086d15BD
+rule pci pci:v8086d15BE
+rule pci pci:v8086d15D6
+rule pci pci:v8086d15D7
+rule pci pci:v8086d15D8
+rule pci pci:v8086d15E3
+rule pci pci:v8086d15DF
+rule pci pci:v8086d15E0
+rule pci pci:v8086d15E1
+rule pci pci:v8086d15E2
+rule pci pci:v8086d0D4C
+rule pci pci:v8086d0D4D
+rule pci pci:v8086d0D4E
+rule pci pci:v8086d0D4F
+rule pci pci:v8086d0D53
+rule pci pci:v8086d0D55
+rule pci pci:v8086d15F4
+rule pci pci:v8086d15F5
+rule pci pci:v8086d15F9
+rule pci pci:v8086d15FA
+rule pci pci:v8086d15FB
+rule pci pci:v8086d15FC
+rule pci pci:v8086d1A1C
+rule pci pci:v8086d1A1D
+rule pci pci:v8086d1A1E
+rule pci pci:v8086d1A1F
+rule pci pci:v8086d550A
+rule pci pci:v8086d550B
+rule pci pci:v8086d550C
+rule pci pci:v8086d550D
+rule pci pci:v8086d550E
+rule pci pci:v8086d550F
+rule pci pci:v8086d5510
+rule pci pci:v8086d5511
+rule pci pci:v8086d57A0
+rule pci pci:v8086d57A1
+
+module rtl8139
+description Realtek RTL8139 Ethernet
+roots Drivers.Rtl8139
+entry register Drivers.Rtl8139 RegisterRtl8139Driver
+rule pci pci:v10ECd8139
+rule pci pci:v10ECd8138
+rule pci pci:v1113d1211
+rule pci pci:v1500d1360
+rule pci pci:v4033d1360
+rule pci pci:v1186d1300
+rule pci pci:v1186d1340
+rule pci pci:v13D1dAB06
+rule pci pci:v1259dA117
+rule pci pci:v14EAdAB06
+rule pci pci:v14EAdAB07
+rule pci pci:v11DBd1234
+
+module rtl8168
+description Realtek RTL8111/8168 Gigabit Ethernet (r8169)
+roots Drivers.Rtl8168
+entry register Drivers.Rtl8168 RegisterRtl8168Driver
+rule pci pci:v10ECd8168
+rule pci pci:v10ECd8161
+
+module rtl8125
+description Realtek RTL8125 2.5 Gigabit Ethernet
+roots Drivers.Rtl8125
+entry register Drivers.Rtl8125 RegisterRtl8125Driver
+rule pci pci:v10ECd8125
+rule pci pci:v10ECd3000
+rule pci pci:v10ECd8126
+rule pci pci:v10ECd5000
+
+module virtio-net
+description Virtio network adapters
+roots Drivers.VirtioNet
+entry register Drivers.VirtioNet RegisterVirtioNetDriver
+rule pci pci:v1AF4d1041
+rule pci pci:v1AF4d1000
+
+module iwlwifi
+description Intel Wi-Fi (iwlwifi)
+roots Drivers.IntelWireless
+entry register Drivers.IntelWireless RegisterIntelWirelessDriver
+rule pci pci:v8086d2725
+rule pci pci:v8086d51F0
+rule pci pci:v8086d51F1
+rule pci pci:v8086d54F0
+rule pci pci:v8086d7A70
+rule pci pci:v8086d7AF0
+rule pci pci:v8086d7F70
+
+module rtw89
+description Realtek 802.11ax Wi-Fi (rtw89)
+roots Drivers.RealtekWireless
+entry register Drivers.RealtekWireless RegisterRealtekWirelessDriver
+rule pci pci:v10ECd8852
+rule pci pci:v10ECdA85A
+rule pci pci:v10ECdB852
+rule pci pci:v10ECdB85B
+rule pci pci:v10ECdC852
+rule pci pci:v10ECd8922
+rule pci pci:v10ECd892B
+
+module rtw88
+description Realtek 802.11ac Wi-Fi (rtw88)
+roots Drivers.RealtekWirelessAc
+entry register Drivers.RealtekWirelessAc RegisterRealtekWirelessAcDriver
+rule pci pci:v10ECdC821
+
+module mt76
+description MediaTek Wi-Fi (mt76)
+roots Drivers.MediatekWireless
+entry register Drivers.MediatekWireless RegisterMediatekWirelessDriver
+rule pci pci:v14C3d7961
+rule pci pci:v14C3d0608
+rule pci pci:v14C3d7922
+rule pci pci:v14C3d0616
+rule pci pci:v14C3d7925
+rule pci pci:v14C3d0717
+
+module ath10k
+description Qualcomm Atheros 802.11ac Wi-Fi (ath10k)
+roots Drivers.AtherosWireless
+entry register Drivers.AtherosWireless RegisterAtherosWirelessDriver
+rule pci pci:v168Cd003E
+rule pci pci:v168Cd0041
+rule pci pci:v168Cd0042
+
+module hd-audio
+description HD Audio controllers and codecs
+roots Drivers.HdAudio Drivers.HdAudio.CodecReport
+entry register Drivers.HdAudio RegisterHdAudioDriver
+entry register Drivers.HdAudio.CodecReport RegisterCodecReports
+rule pci pci:c0403
+rule sub sub:hd-audio.codec
+rule sub hdaudio:v10EC
+rule sub hdaudio:v80862800-28FF
+rule sub hdaudio:v80860054
+rule sub hdaudio:v808629FB
+rule sub hdaudio:v1002AA01
+rule sub hdaudio:v1002791A
+rule sub hdaudio:v10DE
+rule composite composite:display-audio
+
+module ac97
+description AC'97 audio
+roots Drivers.Ac97
+entry register Drivers.Ac97 RegisterAc97Driver
+rule pci pci:c0401
+
+module tpm-crb
+description TPM 2.0 command response buffer interface
+roots Drivers.TpmCrbAcpi
+entry register Drivers.TpmCrbAcpi RegisterTpmCrbDriver
+rule acpi acpi:MSFT0101
+
+module tpm-tis
+description TPM TIS interface
+roots Drivers.TpmTisAcpi
+entry register Drivers.TpmTisAcpi RegisterTpmTisDriver
+rule acpi acpi:MSFT0101
+rule acpi acpi:PNP0C31
+rule acpi acpi:ATM1200
+rule acpi acpi:IFX0102
+rule acpi acpi:BCM0101
+rule acpi acpi:BCM0102
+rule acpi acpi:NSC1200
+rule acpi acpi:ICO0102
+
+module mei
+description Intel Management Engine Interface
+roots Drivers.MeiPci
+entry register Drivers.MeiPci RegisterMeiPciDriver
+rule pci pci:v8086d2974
+rule pci pci:v8086d2984
+rule pci pci:v8086d2994
+rule pci pci:v8086d29A4
+rule pci pci:v8086d2A04
+rule pci pci:v8086d2A14
+rule pci pci:v8086d29B4
+rule pci pci:v8086d29C4
+rule pci pci:v8086d29D4
+rule pci pci:v8086d29E4
+rule pci pci:v8086d29F4
+rule pci pci:v8086d28B4
+rule pci pci:v8086d28C4
+rule pci pci:v8086d28D4
+rule pci pci:v8086d28E4
+rule pci pci:v8086d28F4
+rule pci pci:v8086d2A44
+rule pci pci:v8086d2A54
+rule pci pci:v8086d2A64
+rule pci pci:v8086d2A74
+rule pci pci:v8086d2E04
+rule pci pci:v8086d2E14
+rule pci pci:v8086d2E24
+rule pci pci:v8086d2E34
+rule pci pci:v8086d3B64
+rule pci pci:v8086d3B65
+rule pci pci:v8086d1C3A
+rule pci pci:v8086d1D3A
+rule pci pci:v8086d1E3A
+rule pci pci:v8086d1CBA
+rule pci pci:v8086d1DBA
+rule pci pci:v8086d8C3A
+rule pci pci:v8086d8D3A
+rule pci pci:v8086d9C3A
+rule pci pci:v8086d8CBA
+rule pci pci:v8086d9CBA
+rule pci pci:v8086d9CBB
+rule pci pci:v8086d9D3A
+rule pci pci:v8086d9D3B
+rule pci pci:v8086d9D3E
+rule pci pci:v8086dA13A
+rule pci pci:v8086dA13B
+rule pci pci:v8086dA1BA
+rule pci pci:v8086d1A9A
+rule pci pci:v8086d5A9A
+rule pci pci:v8086d19E5
+rule pci pci:v8086d319A
+rule pci pci:v8086dA2BA
+rule pci pci:v8086dA2BB
+rule pci pci:v8086dA2BE
+rule pci pci:v8086d9DE0
+rule pci pci:v8086d9DE4
+rule pci pci:v8086dA360
+rule pci pci:v8086dA364
+rule pci pci:v8086d02E0
+rule pci pci:v8086d02E4
+rule pci pci:v8086dA3BA
+rule pci pci:v8086d06E0
+rule pci pci:v8086d06E4
+rule pci pci:v8086d34E0
+rule pci pci:v8086d34E4
+rule pci pci:v8086d38E0
+rule pci pci:v8086dA0E0
+rule pci pci:v8086d43E0
+rule pci pci:v8086d4DE0
+rule pci pci:v8086d4B70
+rule pci pci:v8086d4B75
+rule pci pci:v8086d18D3
+rule pci pci:v8086d1BE0
+rule pci pci:v8086d7AE8
+rule pci pci:v8086d7A60
+rule pci pci:v8086d51E0
+rule pci pci:v8086d54E0
+rule pci pci:v8086d7A68
+rule pci pci:v8086d7E70
+rule pci pci:v8086d7F68
+rule pci pci:v8086d7770
+rule pci pci:v8086dA870
+rule pci pci:v8086dE370
+rule pci pci:v8086dE470
+rule pci pci:v8086d4D70
+rule pci pci:v8086d6E68
+rule pci pci:v8086dD370
+
+module ucsi-acpi
+description USB Type-C UCSI over ACPI
+roots Drivers.UcsiAcpi
+entry register Drivers.UcsiAcpi RegisterUcsiAcpiDriver
+rule acpi acpi:PNP0CA0
+
+module acpi-wmi
+description ACPI WMI bus
+roots Drivers.AcpiWmi
+entry register Drivers.AcpiWmi RegisterAcpiWmiDriver
+rule acpi acpi:PNP0C14
+
+module asus-wmi
+description ASUS laptop WMI
+roots Drivers.AsusWmi
+entry register Drivers.AsusWmi RegisterAsusWmiDriver
+rule sub wmi:0B3CBB35-E3C2-45ED-91C2-4C5A6D195D1C
+
+module wmi-bmof
+description WMI binary MOF
+roots Drivers.WmiBinaryMof
+entry register Drivers.WmiBinaryMof RegisterWmiBinaryMofDriver
+rule sub wmi:05901221-D566-11D1-B2F0-00A0C9062910
+
+module acer-wireless
+description Acer wireless radio button
+roots Drivers.AcerWireless
+entry register Drivers.AcerWireless RegisterAcerWirelessDriver
+rule acpi acpi:10251229
+
+module acer-wmi
+description Acer laptop WMI
+roots Drivers.AcerWmi
+entry register Drivers.AcerWmi RegisterAcerWmiDriver
+rule sub wmi:6AF4F258-B401-42FD-BE91-3D4AC2D7C0D3
+rule sub wmi:61EF69EA-865C-4BC3-A502-A0DEBA0CB531
+rule sub wmi:67C3371D-95A3-4C37-BB61-DD47B491DAAB
+
+module intel-vbtn
+description Intel virtual buttons
+roots Drivers.IntelVirtualButtons
+entry register Drivers.IntelVirtualButtons RegisterIntelVirtualButtonsDriver
+rule acpi acpi:INT33D6
+
+module soc-button-array
+description SoC button arrays
+roots Drivers.SocButtons
+entry register Drivers.SocButtons RegisterSocButtonsDriver
+rule acpi acpi:INT33D3
+rule acpi acpi:ID9001
+
+module acpi-fan
+description ACPI fans
+roots Drivers.AcpiFan
+entry register Drivers.AcpiFan RegisterAcpiFanDriver
+rule acpi acpi:INT3404
+rule acpi acpi:INTC1044
+rule acpi acpi:INTC1048
+rule acpi acpi:INTC1063
+rule acpi acpi:INTC106A
+rule acpi acpi:INTC10A2
+rule acpi acpi:INTC10D6
+rule acpi acpi:INTC10FE
+rule acpi acpi:INTC10F5
+rule acpi acpi:PNP0C0B
+
+module int3403
+description Intel INT3403 thermal sensors
+roots Drivers.Int3403
+entry register Drivers.Int3403 RegisterInt3403Driver
+rule acpi acpi:INT3403
+rule acpi acpi:INTC1043
+rule acpi acpi:INTC1046
+rule acpi acpi:INTC1062
+rule acpi acpi:INTC1069
+rule acpi acpi:INTC10A1
+rule acpi acpi:INTC10D5
+rule acpi acpi:INTC10FD
+rule acpi acpi:INTC10F4
+
+module int3400
+description Intel INT3400 thermal policy
+roots Drivers.Int3400
+entry register Drivers.Int3400 RegisterInt3400Driver
+rule acpi acpi:INT3400
+rule acpi acpi:INTC1040
+rule acpi acpi:INTC1041
+rule acpi acpi:INTC1042
+rule acpi acpi:INTC1068
+rule acpi acpi:INTC10A0
+rule acpi acpi:INTC10D4
+rule acpi acpi:INTC10FC
+rule acpi acpi:INTC10F3
+
+module proc-thermal
+description Intel processor thermal device
+roots Drivers.ProcessorThermal
+entry register Drivers.ProcessorThermal RegisterProcessorThermalDriver
+rule pci pci:v8086d1603
+rule pci pci:v8086d22DC
+rule pci pci:v8086d0A8C
+rule pci pci:v8086d1A8C
+rule pci pci:v8086d4A8C
+rule pci pci:v8086d5A8C
+rule pci pci:v8086d5A03
+rule pci pci:v8086d3E83
+rule pci pci:v8086d318C
+rule pci pci:v8086d0A03
+rule pci pci:v8086d8A03
+rule pci pci:v8086d4E03
+rule pci pci:v8086d1903
+rule pci pci:v8086d9A03
+
+module k10temp
+description AMD processor temperature (k10temp)
+roots Drivers.K10Temp
+entry register Drivers.K10Temp RegisterK10TempDriver
+rule pci pci:v1022d1463
+rule pci pci:v1022d15EB
+rule pci pci:v1022d1493
+rule pci pci:v1022d13F3
+rule pci pci:v1022d144B
+rule pci pci:v1022d1443
+rule pci pci:v1022d1663
+rule pci pci:v1022d1727
+rule pci pci:v1022d1653
+rule pci pci:v1022d14B0
+rule pci pci:v1022d167C
+rule pci pci:v1022d166D
+rule pci pci:v1022d14E3
+rule pci pci:v1022d14F3
+rule pci pci:v1022d12FB
+rule pci pci:v1022d12C3
+rule pci pci:v1022d16FB
+rule pci pci:v1022d12CB
+rule pci pci:v1022d124B
+rule pci pci:v1022d12BB
+rule pci pci:v1022d127B
+rule pci pci:v1D94d1463
+
+module i801
+description Intel SMBus host (i801)
+roots Drivers.I801Smbus
+entry register Drivers.I801Smbus RegisterI801SmbusDriver
+rule pci pci:v8086d2413
+rule pci pci:v8086d2423
+rule pci pci:v8086d2443
+rule pci pci:v8086d2483
+rule pci pci:v8086d24C3
+rule pci pci:v8086d24D3
+rule pci pci:v8086d25A4
+rule pci pci:v8086d266A
+rule pci pci:v8086d27DA
+rule pci pci:v8086d269B
+rule pci pci:v8086d283E
+rule pci pci:v8086d2930
+rule pci pci:v8086d5032
+rule pci pci:v8086d3A30
+rule pci pci:v8086d3A60
+rule pci pci:v8086d3B30
+rule pci pci:v8086d1C22
+rule pci pci:v8086d1D22
+rule pci pci:v8086d1D70
+rule pci pci:v8086d1D71
+rule pci pci:v8086d1D72
+rule pci pci:v8086d2330
+rule pci pci:v8086d1E22
+rule pci pci:v8086d8C22
+rule pci pci:v8086d9C22
+rule pci pci:v8086d1F3C
+rule pci pci:v8086d8D22
+rule pci pci:v8086d8D7D
+rule pci pci:v8086d8D7E
+rule pci pci:v8086d8D7F
+rule pci pci:v8086d23B0
+rule pci pci:v8086d31D4
+rule pci pci:v8086d8CA2
+rule pci pci:v8086d9CA2
+rule pci pci:v8086d0F12
+rule pci pci:v8086d2292
+rule pci pci:v8086dA123
+rule pci pci:v8086d9D23
+rule pci pci:v8086d18DF
+rule pci pci:v8086d19DF
+rule pci pci:v8086d1BC9
+rule pci pci:v8086d5AD4
+rule pci pci:v8086dA1A3
+rule pci pci:v8086dA223
+rule pci pci:v8086dA2A3
+rule pci pci:v8086dA323
+rule pci pci:v8086d9DA3
+rule pci pci:v8086d34A3
+rule pci pci:v8086d38A3
+rule pci pci:v8086d02A3
+rule pci pci:v8086d06A3
+rule pci pci:v8086dA3A3
+rule pci pci:v8086d4B23
+rule pci pci:v8086dA0A3
+rule pci pci:v8086d43A3
+rule pci pci:v8086d4DA3
+rule pci pci:v8086d7AA3
+rule pci pci:v8086d51A3
+rule pci pci:v8086d54A3
+rule pci pci:v8086d7A23
+rule pci pci:v8086d7E22
+rule pci pci:v8086dAE22
+rule pci pci:v8086d7F23
+rule pci pci:v8086d5796
+rule pci pci:v8086d5827
+rule pci pci:v8086d7722
+rule pci pci:v8086dE322
+rule pci pci:v8086dE422
+rule pci pci:v8086d4D22
+rule pci pci:v8086d6E23
+
+module bluetooth-usb
+description USB Bluetooth controllers (btusb)
+roots Drivers.BluetoothUsb
+entry usb-drivers Drivers.BluetoothUsb RegisterUsbBluetoothDriver
+rule usb usb:v8087p0A5A
+rule usb usb:dcE0dsc01dp01
+rule usb usb:icE0isc01ip01
+
+module rtsx-usb
+description Realtek USB card readers (rtsx_usb)
+roots Drivers.RtsxUsb
+entry usb-drivers Drivers.RtsxUsb RegisterRtsxUsbDriver
+rule usb usb:v0BDAp0129
+rule usb usb:v0BDAp0139
+rule usb usb:v0BDAp0140
+
+module bochs
+description Bochs and QEMU standard VGA displays
+roots Drivers.BochsDisplay
+entry register Drivers.BochsDisplay RegisterBochsDisplayDriver
+rule pci pci:v1234d1111
+
+module virtio-gpu
+description Virtio GPUs
+roots Drivers.VirtioGpu
+entry register Drivers.VirtioGpu RegisterVirtioGpuDriver
+rule pci pci:v1AF4d1050
+
+module amdgpu
+description AMD GPUs (amdgpu)
+# AmdGpu.PageTables: the GMC page table entries, not used by the driver
+# yet (make amdgpu-logic-test checks them); carried with it.
+roots AmdGpu.Probe AmdGpu.Report AmdGpu.PageTables
+entry register AmdGpu.Probe RegisterAmdGpuDriver
+entry register AmdGpu.Report RegisterAmdGpuReports
+rule pci pci:v1002c03
 
 # The module loader's own test modules (make module-loader-qemu-test):
 # loaded by name only, each broken in the way its test line says.

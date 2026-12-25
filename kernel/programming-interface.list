@@ -328,6 +328,11 @@ Processes.Handles: InsertHandle
 Processes.Process:
 Relay.Buses: RegisterRelayUsbBus AddRelayNodeLookup RelayOfNode
 
+[subject modules]
+# Linux's request_module: a module loaded by name, for what needs a
+# driver no device brought (the tests' virtual camera).
+Modules.Requests: RequestModule
+
 [library usb-core]
 # The USB host stack the USB function drivers outside kernel/drivers/usb
 # use (Bluetooth, the Realtek card reader): the bus, descriptors,
@@ -397,8 +402,10 @@ Drivers.NetworkBuffers
 Drivers.NetworkCards
 
 [library virtio-pci]
-# The virtio transport over PCI.
+# The virtio transport over PCI, and the used ring's checks every
+# virtio driver's queues make.
 Drivers.VirtioPci
+Drivers.VirtioUsedRing
 
 [library i8042]
 # The PS/2 controller and keyboard the laptop platform drivers filter.
@@ -412,3 +419,33 @@ Drivers.VideoCoreMailbox
 [library bcm2712-dma]
 # The Raspberry Pi 5's DMA channels.
 Drivers.Bcm2712Dma
+
+[library realtek-gigabit]
+# What the r8169 family's drivers share (RTL8111/8168 and RTL8125): the
+# registers, the descriptor rings and the chip's common start.
+Drivers.RealtekGigabit
+Drivers.RealtekGigabit.Registers
+Drivers.RealtekGigabit.Rings
+
+[library wireless-helpers]
+# The byte helpers and the MediaTek block-ack, reorder and message
+# units the Wi-Fi drivers of several vendors share.
+IntelWireless.Bytes
+MediatekWireless.Messages
+MediatekWireless.BlockAckCommands
+MediatekWireless.Reorder
+
+[library tpm-core]
+# The TPM command transport and chip layer the CRB and TIS interfaces
+# share.
+Drivers.TpmTransport
+Drivers.TpmChips
+
+[library wmi-core]
+# The WMI data blocks the WMI bus and its drivers share.
+Drivers.WmiBlocks
+
+[library int340x]
+# The INT340x thermal zones the sensor and processor thermal drivers
+# share.
+Drivers.Int340xZones
