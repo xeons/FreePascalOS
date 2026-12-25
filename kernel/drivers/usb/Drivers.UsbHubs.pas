@@ -191,6 +191,9 @@ type
     Node: PDeviceNode;
     HeldByQuirk: Boolean;
     CheckPortsBeforeSuspend: Boolean;
+    { 1 while ports to look at hold its interface up (kick_hub_wq's
+      usb_autopm_get_interface_no_resume, let go of after the pass). }
+    KickHeld: PtrUInt;
   end;
 
 function HubOf(Device: PUsbDevice): PUsbHub;
@@ -336,10 +339,20 @@ begin
   SleepMilliseconds(Wait);
 end;
 
+{ kick_hub_wq: ports to look at hold the hub's interface up, without a
+  resume, until the watcher's pass over them (one hold at a time). Up
+  to dispatch level. }
+procedure KickHub(Hub: PUsbHub);
+begin
+  if (Hub^.Node <> nil) and (AtomicExchange(Hub^.KickHeld, 1) = 0) then
+    HoldDevicePowerNoResume(Hub^.Node);
+end;
+
 { Every port to be looked at. }
 procedure MarkEveryPortChanged(Hub: PUsbHub);
 begin
   AtomicOr(Hub^.ChangedPorts, ((PtrUInt(1) shl (Hub^.Description.PortCount + 1)) - 1) and not PtrUInt(1));
+  KickHub(Hub);
 end;
 
 { --- Ports ------------------------------------------------------------------------ }
@@ -506,16 +519,31 @@ end;
 procedure CheckHubTreeHeld(Device: PUsbDevice); forward;
 
 procedure CheckUsbHubTree(Device: PUsbDevice);
+var
+  Hub: PUsbHub;
+  Kicked: Boolean;
 begin
   if (Device = nil) or Device^.IsGone or (Device^.Hub = nil) then
     Exit;
+  Hub := HubOf(Device);
   { A hub suspended at runtime is left alone (so is everything behind
     it, suspended before it): its remote wakeup resumes it, and its
-    resume has every port looked at. One that is up stays up meanwhile
-    (hub_event's usb_autopm_get_interface). }
+    resume has every port looked at. One with ports to look at is asked
+    to resume (hub_event's usb_autopm_get_interface, here not waited
+    for: the caller holds the port lock) and looked at on the next pass.
+    One that is up stays up meanwhile. }
   if (Device^.Node <> nil) and not HoldDevicePowerIfActive(Device^.Node) then
+  begin
+    if (Hub^.Node <> nil) and (AtomicLoad(Hub^.KickHeld) <> 0) then
+      RequestDevicePowerResume(Hub^.Node);
     Exit;
+  end;
+  { The kick's hold is this pass's now; changes from here on take a new
+    one. }
+  Kicked := AtomicExchange(Hub^.KickHeld, 0) <> 0;
   CheckHubTreeHeld(Device);
+  if Kicked then
+    ReleaseDevicePower(Hub^.Node);
   if Device^.Node <> nil then
     ReleaseDevicePower(Device^.Node);
 end;
@@ -591,6 +619,7 @@ begin
     Exit;
   Hub^.Devices[Device^.ParentPort] := nil;
   AtomicOr(Hub^.ChangedPorts, PtrUInt(1) shl Device^.ParentPort);
+  KickHub(Hub);
   UsbWakePortWatcher(Device^.Parent);
 end;
 
@@ -628,6 +657,7 @@ begin
   if Length > 1 then
     Bits := Bits or (PtrUInt(Data[1]) shl 8);
   AtomicOr(PUsbHub(Context)^.ChangedPorts, Bits);
+  KickHub(PUsbHub(Context));
   UsbWakePortWatcher(Device);
 end;
 
@@ -1005,6 +1035,8 @@ begin
   if Hub^.HeldByQuirk and (Hub^.Node <> nil) then
     ReleaseDevicePowerNoIdle(Hub^.Node);
   Hub^.HeldByQuirk := False;
+  if (Hub^.Node <> nil) and (AtomicExchange(Hub^.KickHeld, 0) <> 0) then
+    ReleaseDevicePowerNoIdle(Hub^.Node);
   MarkStoppedDevicesBehind(Hub);
   for Port := 1 to Hub^.Description.PortCount do
     TakePortDeviceAway(Hub, Port, ': device taken away (its hub''s driver stops)');

@@ -208,6 +208,10 @@ Linux's `drivers/usb/core/driver.c`, `hub.c` and `quirks.c`
   mark it busy; HID refuses a suspend while a light is on or a key held;
 - hubs: delay 0, autosuspend allowed, needs remote wakeup, the hub
   quirks (`HUB_QUIRK_DISABLE_AUTOSUSPEND`, the Genesys port check);
+  ports to look at hold the hub's interface up until the watcher's pass
+  over them (`kick_hub_wq`'s hold, let go of after `hub_event`), and a
+  suspended hub with ports to look at is asked to resume (not waited
+  for: the watcher holds the port lock);
 - the xHCI (`Drivers.Xhci`): `xhci_bus_suspend` and
   `xhci_disable_hub_port_wake`, then `xhci_suspend` (halt, the command
   ring, Save State, the registers saved) and `xhci_resume` (Restore
