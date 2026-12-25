@@ -55,6 +55,8 @@ uses
   Devices.EventStream,
   Devices.Views,
   Devices.PowerTexts,
+  Devices.Timeline,
+  Devices.BootHistory,
   Devices.Json,
   Devices.KernelLog,
   Devices.TextOutput,

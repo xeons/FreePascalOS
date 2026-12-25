@@ -44,6 +44,8 @@ in, as scripts/take-screenshots.py does) and checks
     the open Device Manager hears the events and reads the devices
     again (one more device, its timeline), and devices events prints the
     node added and nvme bound;
+  - the timeline's filter by kind and severity (--timeline-kind,
+    --timeline-severity: fewer events than the whole);
   - its actions (stage M3, devicemanager --act): the PS/2 mouse port
     restarted, disabled and enabled after the box showing what it
     affects (Enter goes on, root's password as the administrator's), the
@@ -476,6 +478,28 @@ def test_actions(session, tree):
     time.sleep(2)
 
 
+def test_timeline(session):
+    """The timeline's filter (Devices.Timeline): kind and severity."""
+    session.output('devicemanager --timeline-kind binding --timeline-severity notice > /tmp/dm-timeline.out 2>&1 &')
+    shown = session.wait_for_line('/tmp/dm-timeline.out', r'timeline kind binding severity notice boots this shown (\d+)',
+                                  60)
+    check('the timeline filtered to bindings, notices and worse', shown is not None and int(shown.group(1)) > 0,
+          shown.group(0) if shown else '')
+    every = None
+    session.output('devicemanager > /tmp/dm-timeline-all.out 2>&1 &')
+    every = session.wait_for_line('/tmp/dm-timeline-all.out', r'timeline kind all severity info boots this shown (\d+)',
+                                  60)
+    check('the whole timeline shows more', every is not None and shown is not None and
+          int(every.group(1)) > int(shown.group(1)), (every.group(0) if every else '') + ' / ' +
+          (shown.group(0) if shown else ''))
+    time.sleep(2)
+    session.shot('device-manager-timeline-filtered')
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+
+
 def main():
     if not os.path.exists(os.path.join(ROOT, 'build/amd64/system-disk.img')):
         print('DEVICE MANAGER TEST: build the system disk first (make esp system-disk)')
@@ -503,6 +527,7 @@ def main():
         test_control_panel(session)
         test_live(session, rtl_id)
         test_actions(session, tree)
+        test_timeline(session)
     finally:
         machine.stop()
         if not os.environ.get('DEVICE_TEST_KEEP'):

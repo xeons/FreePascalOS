@@ -1248,8 +1248,9 @@ $(PRINTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/printservice -Fu
 	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS)
 $(PRINTING_PROGRAMS): $(PDF_LIBRARY) $(IMAGE_LIBRARY) $(TLS_LIBRARY) $(wildcard userland/system/printservice/*.pas)
 # The devices command and hwreport read the machine's devices and write
-# the hardware report through libdevices.
-DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport)
+# the hardware report through libdevices; the driver service keeps each
+# boot's devices with it, and drivers is the devices command's other half.
+DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport drivers)
 $(DEVICES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson
 $(DEVICES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
 $(DEVICES_PROGRAMS): $(DEVICES_LIBRARY)
@@ -1266,10 +1267,16 @@ $(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY) $(SYSTEM_PANE
 # The driver host runs a user-mode driver with libdriver, the driver
 # service reads the packages' manifests with it (Driver.Manifest); the
 # drivers command and drivertest only need the Abi.
-DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost driverservice)
+DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost)
 $(DRIVER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver
 $(DRIVER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS)
 $(DRIVER_PROGRAMS): $(DRIVER_LIBRARY)
+# The driver service also keeps each boot's devices (libdevices).
+DRIVER_SERVICE_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverservice)
+$(DRIVER_SERVICE_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver -ldevices -ljson
+$(DRIVER_SERVICE_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS) -Fu$(DEVICES_LIBRARY_OBJECTS) \
+	-Fu$(JSON_LIBRARY_OBJECTS)
+$(DRIVER_SERVICE_PROGRAMS): $(DRIVER_LIBRARY) $(DEVICES_LIBRARY)
 # jsonformat checks and prints JSON through libjson.
 JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
 $(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson

@@ -69,6 +69,7 @@ uses
   Devices.Source,
   Devices.Views,
   Devices.EventStream,
+  Devices.Timeline,
   DeviceManager.DevicePages,
   DeviceManager.Actions,
   DeviceManager.DeviceTreePane,
@@ -107,6 +108,8 @@ type
     FStatusBar: TStatusBar;
     FFollower: TDeviceEventFollower;
     FFilling: Boolean;
+    FLiveSystem: Boolean;
+    procedure TimelineFilterChanged(Sender: TControl);
     procedure BuildMenus;
     procedure BuildCommandBar;
     procedure BuildPanes;
@@ -155,6 +158,11 @@ type
     { Does Kind to the device chosen (the Action menu's), then reads the
       devices again. }
     procedure ActOnChosen(Kind: TDeviceManagerAction);
+    { The timeline's filter at start (--timeline-kind and the like). }
+    procedure SetTimelineFilter(Kind: Integer; Severity: TEventSeverity; Earlier: Boolean);
+    { The running system's devices (not a recording): the boots the
+      driver service kept are laid over them. }
+    property LiveSystem: Boolean read FLiveSystem write FLiveSystem;
   end;
 
 implementation
@@ -171,6 +179,8 @@ uses
   Controls.LayoutRules,
   HardwareReport.Destination,
   Devices.Report,
+  Devices.BootHistory,
+  Sys.BootStart,
   DeviceManager.Output;
 
 const
@@ -322,6 +332,7 @@ begin
   FTimeline := TTimelinePane.Create(Root);
   FTimeline.SetBounds(0, 0, 0, TimelineHeight);
   FTimeline.Align := AlignBottom;
+  FTimeline.OnFilterChanged := @TimelineFilterChanged;
   FTreePane := TDeviceTreePane.Create(Root);
   FTreePane.Tree.SetBounds(0, 0, 380, 0);
   FTreePane.Tree.Align := AlignLeft;
@@ -385,6 +396,8 @@ end;
 procedure TDeviceManagerWindow.ReadDevices;
 begin
   FSource.ReadTree(FDeviceTree);
+  if FLiveSystem then
+    AddEarlierBoots(FDeviceTree, DefaultBootHistoryFolder, BootStartNanoseconds);
   FLogLines.Free;
   FLogLines := FSource.KernelLogLines;
   NoteRates;
@@ -460,6 +473,7 @@ begin
   if (Chosen <> nil) and not Chosen.IsGroup then
     Node := Chosen.Node;
   FTimeline.ShowEvents(FDeviceTree, Node);
+  Say(Format('timeline %s shown %d', [FTimeline.FilterText, FTimeline.Shown]));
   EnableActions;
   if WantsRates then
     StartTimer(RatesTimer, RatesMilliseconds);
@@ -813,6 +827,16 @@ procedure TDeviceManagerWindow.CloseRequested;
 begin
   Say('exit');
   QuitMessageLoop(0);
+end;
+
+procedure TDeviceManagerWindow.TimelineFilterChanged(Sender: TControl);
+begin
+  Say(Format('timeline %s shown %d', [FTimeline.FilterText, FTimeline.Shown]));
+end;
+
+procedure TDeviceManagerWindow.SetTimelineFilter(Kind: Integer; Severity: TEventSeverity; Earlier: Boolean);
+begin
+  FTimeline.SetFilter(Kind, Severity, Earlier);
 end;
 
 end.

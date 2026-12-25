@@ -78,6 +78,7 @@ uses
   Sys.Platform,
   Sys.Usb4,
   Sys.Time,
+  Sys.BootStart,
   Sys.TimeZones,
   Sys.LocalTime,
   Sys.HardwareClockZone,

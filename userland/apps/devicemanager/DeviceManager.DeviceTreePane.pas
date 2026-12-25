@@ -83,11 +83,11 @@ uses
 function StatusOverlay(Status: TDeviceStatus): TIconOverlay;
 begin
   case Status of
-    StatusWaiting, StatusStarting, StatusRemoving: Result := OverlayWaiting;
+    StatusWaiting, StatusStarting, StatusRemoving, StatusRestarting: Result := OverlayWaiting;
     StatusFailed: Result := OverlayFailed;
     StatusDisabled: Result := OverlayDisabled;
     StatusNoDriver: Result := OverlayNoDriver;
-    StatusGone: Result := OverlayAttention;
+    StatusGone, StatusWarning: Result := OverlayAttention;
   else
     Result := OverlayNone;
   end;
@@ -98,10 +98,10 @@ function Severity(Status: TDeviceStatus): Integer;
 begin
   case Status of
     StatusFailed: Result := 5;
-    StatusWaiting: Result := 4;
+    StatusWaiting, StatusRestarting: Result := 4;
     StatusDisabled: Result := 3;
     StatusNoDriver: Result := 2;
-    StatusGone, StatusStarting, StatusRemoving: Result := 1;
+    StatusGone, StatusStarting, StatusRemoving, StatusWarning: Result := 1;
   else
     Result := 0;
   end;

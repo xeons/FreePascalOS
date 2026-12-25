@@ -31,7 +31,8 @@ interface
 
 uses
   Devices.Model,
-  Devices.Source;
+  Devices.Source,
+  Devices.Timeline;
 
 const
   { Exit status of an action the system refused (not root). }
@@ -41,7 +42,11 @@ const
 function ResolveDevice(Tree: TDeviceTree; const Text: string): TDeviceNode;
 procedure ShowSnapshotInfo(Tree: TDeviceTree);
 procedure ShowWhy(Node: TDeviceNode);
-procedure ShowTimeline(Tree: TDeviceTree; const NodeId: string; AsJson: Boolean);
+procedure ShowTimeline(Tree: TDeviceTree; constref Filter: TTimelineFilter; AsJson: Boolean);
+{ The boot records the driver service keeps (devices boots). }
+procedure ShowBoots(Tree: TDeviceTree; AsJson: Boolean);
+{ devices forget: a remembered device left out of the earlier boots. }
+procedure ForgetDevice(Node: TDeviceNode);
 procedure ShowDrivers(Tree: TDeviceTree; AsJson: Boolean);
 procedure ShowDriverRules(Source: TDeviceSource; const DriverName: string);
 { Prints the device manager's events as they come for Seconds (0: until
@@ -63,6 +68,7 @@ uses
   Devices.ManagerOutput,
   Devices.EventStream,
   Devices.JsonManager,
+  Devices.BootHistory,
   Sys.DriverBootState;
 
 const
@@ -145,21 +151,30 @@ begin
   end;
 end;
 
-procedure ShowTimeline(Tree: TDeviceTree; const NodeId: string; AsJson: Boolean);
+procedure ShowTimeline(Tree: TDeviceTree; constref Filter: TTimelineFilter; AsJson: Boolean);
 var
   Lines: TStringList;
   Line: string;
   Items: TJsonArray;
   Index: Integer;
+  BootIndex: Integer;
 begin
   NeedDeviceManager(Tree);
   if AsJson then
   begin
     Items := TJsonArray.Create;
     try
-      for Index := 0 to Tree.EventCount - 1 do
-        if EventConcerns(Tree, Tree.Event(Index), NodeId) then
-          Items.Add(EventToJson(Tree.Event(Index)));
+      if Filter.OnlyBoot <= 0 then
+        for Index := Tree.EventCount - 1 downto 0 do
+          if EventPasses(Tree, Tree.Event(Index), Filter) then
+            Items.Add(EventToJson(Tree.Event(Index)));
+      if Filter.EarlierBoots or (Filter.OnlyBoot > 0) then
+        for BootIndex := 0 to High(Tree.EarlierBoots) do
+          for Index := Tree.EarlierEvents.Count - 1 downto 0 do
+            if (TDeviceEvent(Tree.EarlierEvents[Index]).Boot = Tree.EarlierBoots[BootIndex].Number) and
+               ((Filter.OnlyBoot <= 0) or (Filter.OnlyBoot = Tree.EarlierBoots[BootIndex].Number)) and
+               EventPasses(Tree, TDeviceEvent(Tree.EarlierEvents[Index]), Filter) then
+              Items.Add(EventToJson(TDeviceEvent(Tree.EarlierEvents[Index])));
       WriteLn(Items.ToPrettyJson);
     finally
       Items.Free;
@@ -168,12 +183,67 @@ begin
   end;
   Lines := TStringList.Create;
   try
-    WriteTimeline(Tree, NodeId, Lines);
+    TimelineLines(Tree, Filter, Lines);
+    if (Filter.OnlyBoot > 0) and (Lines.Count = 0) then
+      Lines.Add(Format('(no events of boot %d kept, or none that pass)', [Filter.OnlyBoot]))
+    else if (Filter.OnlyBoot <= 0) and (Filter.NodeId = '') and (Tree.EventsLost > 0) then
+      Lines.Add(Format('(%d older events of this boot are no longer kept)', [Tree.EventsLost]));
     for Line in Lines do
       WriteLn(Line);
   finally
     Lines.Free;
   end;
+end;
+
+procedure ShowBoots(Tree: TDeviceTree; AsJson: Boolean);
+var
+  Items: TJsonArray;
+  Item: TJsonObject;
+  Index: Integer;
+begin
+  if AsJson then
+  begin
+    Items := TJsonArray.Create;
+    try
+      if Tree.BootNumber <> 0 then
+      begin
+        Item := TJsonObject.Create;
+        Item.PutInteger('boot', Tree.BootNumber);
+        Item.PutBoolean('current', True);
+        Items.Add(Item);
+      end;
+      for Index := 0 to High(Tree.EarlierBoots) do
+      begin
+        Item := TJsonObject.Create;
+        Item.PutInteger('boot', Tree.EarlierBoots[Index].Number);
+        Item.PutString('started', Tree.EarlierBoots[Index].Started);
+        Item.PutInteger('devices', Tree.EarlierBoots[Index].DeviceCount);
+        Item.PutInteger('events', Tree.EarlierBoots[Index].EventCount);
+        Items.Add(Item);
+      end;
+      WriteLn(Items.ToPrettyJson);
+    finally
+      Items.Free;
+    end;
+    Exit;
+  end;
+  if Tree.BootNumber <> 0 then
+    WriteLn(Format('boot %d  this boot', [Tree.BootNumber]))
+  else
+    WriteLn('this boot: no record (the driver service keeps none, or has not written it yet)');
+  for Index := 0 to High(Tree.EarlierBoots) do
+    WriteLn(Format('boot %d  started %s  %d devices, %d events', [Tree.EarlierBoots[Index].Number,
+      Tree.EarlierBoots[Index].Started, Tree.EarlierBoots[Index].DeviceCount, Tree.EarlierBoots[Index].EventCount]));
+  WriteLn(Format('(the driver service keeps the last %d boots in %s)', [KeptBoots, DefaultBootHistoryFolder]));
+end;
+
+procedure ForgetDevice(Node: TDeviceNode);
+begin
+  if not Node.Remembered then
+    Fail(3, Node.Id + ' is connected now: only a device that is not can be forgotten');
+  if not ForgetRememberedDevice(DefaultBootHistoryFolder, Node.Id) then
+    Fail(3, 'cannot write ' + DefaultBootHistoryFolder + ' (root only)');
+  WriteLn(Format('forgot %s (%s): it is left out of the earlier boots from now on', [Node.Id, Node.Name]));
 end;
 
 procedure ShowDrivers(Tree: TDeviceTree; AsJson: Boolean);

@@ -43,7 +43,18 @@
                            what it waits for
   devices info             the device manager's generation and counts, and
                            safe mode, last known good, drivers disabled
-  devices timeline [DEVICE] the device manager's events of this boot
+  devices timeline [DEVICE] the device manager's events, newest first:
+                           this boot's, or with --boot=N|previous|all the
+                           earlier boots' the driver service kept; --kind=
+                           (hotplug, binding, waits, power, failures,
+                           firmware, drivers, configuration, classes,
+                           other), --severity= (info, notice, warning,
+                           error: that and worse) and --since=TIME (this
+                           boot, after TIME since start) filter
+  devices boots            the boots the driver service kept
+                           (/var/lib/drivers/boots, the last 10)
+  devices forget DEVICE    leave a device that is not connected now out
+                           of the earlier boots (root)
   devices events [DEVICE]  the events as they come, for -t SECONDS
                            (default 10; 0 until ended); "watch" is the same
                            without an end
@@ -118,7 +129,10 @@ uses
   DevicesCommand.Manager,
   DevicesCommand.Actions,
   DevicesCommand.Health,
-  DevicesCommand.Power;
+  DevicesCommand.Power,
+  Devices.Timeline,
+  Devices.BootHistory,
+  Sys.BootStart;
 
 const
   Usage = 'Usage: devices [COMMAND] [OPTION]...'#10 +
@@ -136,7 +150,10 @@ const
     '  problems             only what is not working, with the reasons'#10 +
     '  why DEVICE           why this driver, or what it waits for'#10 +
     '  info                 the device manager''s generation and counts'#10 +
-    '  timeline [DEVICE]    the device manager''s events of this boot'#10 +
+    '  timeline [DEVICE]    the device manager''s events, newest first (--boot=N|previous|all:'#10 +
+    '                       earlier boots; --kind, --severity, --since to filter)'#10 +
+    '  boots                the boots the driver service kept (the last 10)'#10 +
+    '  forget DEVICE        leave a device that is not connected out of the earlier boots'#10 +
     '  events [DEVICE]      the events as they come (-t SECONDS, default 10)'#10 +
     '  watch [DEVICE]       the events as they come, until ended'#10 +
     '  drivers              the kernel''s drivers'#10 +
@@ -160,7 +177,7 @@ const
     'Options:'#10 +
     '      --json                 print JSON'#10 +
     '      --problems             only the devices that need attention'#10 +
-    '      --all                  the hidden devices too'#10 +
+    '      --all                  the hidden devices too (and those of earlier boots)'#10 +
     '      --details              show: the decoded raw data too'#10 +
     '      --from=PATH            read a recording or a devices.json instead of the system'#10 +
     '  -t, --seconds=SECONDS      events: how long to watch'#10 +
@@ -170,7 +187,12 @@ const
     '  -y, --yes                  actions: do not ask'#10 +
     '      --force                actions: the system volume''s disk too'#10 +
     '      --kind=KIND            reset: flr (the default), port, bus or none'#10 +
-    '      --tab=TAB              show: power or performance'#10;
+    '      --tab=TAB              show: power or performance'#10 +
+    '      --kind=KINDS           timeline: hotplug, binding, waits, power, failures, firmware,'#10 +
+    '                             drivers, configuration, classes, other (commas between)'#10 +
+    '      --severity=LEVEL       timeline: info, notice, warning or error and worse'#10 +
+    '      --since=TIME           timeline: this boot''s events after TIME since start (5m)'#10 +
+    '      --boot=N               timeline: boot N, previous, or all kept boots'#10;
 
   OptionJson = 1;
   OptionProblems = 2;
@@ -185,6 +207,9 @@ const
   OptionForce = 11;
   OptionKind = 12;
   OptionTab = 13;
+  OptionSeverity = 14;
+  OptionSince = 15;
+  OptionBoot = 16;
 
 type
   PDeviceSource = ^TDeviceSource;
@@ -203,6 +228,10 @@ var
   SecondsGiven: Boolean;
   Tab: string;
   ActionOptions: TDeviceActionOptions;
+  KindText: string;
+  SeverityText: string;
+  SinceText: string;
+  BootText: string;
 
 procedure ReadArguments;
 var
@@ -225,7 +254,10 @@ begin
     CommandOption('y', 'yes', False, OptionYes),
     CommandOption(#0, 'force', False, OptionForce),
     CommandOption(#0, 'kind', True, OptionKind),
-    CommandOption(#0, 'tab', True, OptionTab)], Usage);
+    CommandOption(#0, 'tab', True, OptionTab),
+    CommandOption(#0, 'severity', True, OptionSeverity),
+    CommandOption(#0, 'since', True, OptionSince),
+    CommandOption(#0, 'boot', True, OptionBoot)], Usage);
   Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
@@ -246,7 +278,14 @@ begin
       OptionDryRun: ActionOptions.DryRun := True;
       OptionYes: ActionOptions.Yes := True;
       OptionForce: ActionOptions.Force := True;
-      OptionKind: ActionOptions.ResetKind := Value;
+      OptionKind:
+        begin
+          ActionOptions.ResetKind := Value;
+          KindText := Value;
+        end;
+      OptionSeverity: SeverityText := Value;
+      OptionSince: SinceText := Value;
+      OptionBoot: BootText := Value;
     end;
   Command := 'list';
   for Index := 0 to CommandLine.OperandCount - 1 do
@@ -301,6 +340,10 @@ begin
   end;
   try
     Result := Source.ReadTree(Tree);
+    { The running system's tree with the boots the driver service kept:
+      remembered devices and the earlier timelines. }
+    if Path = '' then
+      AddEarlierBoots(Tree, DefaultBootHistoryFolder, BootStartNanoseconds);
   finally
     if KeptSource <> nil then
       KeptSource^ := Source
@@ -556,6 +599,68 @@ begin
     FailWithUsageHint(Format('extra operand ''%s''', [Operands[Count]]));
 end;
 
+{ --kind, --severity, --since and --boot for the timeline. }
+function TimelineFilter(Tree: TDeviceTree): TTimelineFilter;
+var
+  Words: TStringArray;
+  Word: string;
+  Group: TEventKindGroup;
+  Number: Integer;
+  Multiplier: QWord;
+  Text: string;
+begin
+  Result := DefaultTimelineFilter;
+  Result.NodeId := OptionalDeviceId(Tree);
+  if KindText <> '' then
+  begin
+    Words := KindText.Split([',']);
+    for Word in Words do
+      if ReadEventKindGroup(Trim(Word), Group) then
+        Include(Result.Kinds, Group)
+      else
+        FailWithUsageHint(Format('''%s'': --kind takes hotplug, binding, waits, power, failures, firmware, ' +
+          'drivers, configuration, classes or other (commas between several)', [Word]));
+  end;
+  if (SeverityText <> '') and not ReadEventSeverity(SeverityText, Result.MinimumSeverity) then
+    FailWithUsageHint(Format('''%s'': --severity takes info, notice, warning or error', [SeverityText]));
+  if SinceText <> '' then
+  begin
+    Text := SinceText;
+    Multiplier := 1000;
+    case LowerCase(Copy(Text, Length(Text), 1)) of
+      's': Delete(Text, Length(Text), 1);
+      'm':
+        begin
+          Delete(Text, Length(Text), 1);
+          Multiplier := 60000;
+        end;
+      'h':
+        begin
+          Delete(Text, Length(Text), 1);
+          Multiplier := 3600000;
+        end;
+    end;
+    if not TryStrToInt(Text, Number) or (Number < 0) then
+      FailWithUsageHint(Format('''%s'': --since takes the time since start (120, 120s, 5m, 1h)', [SinceText]));
+    Result.SinceMilliseconds := QWord(Number) * Multiplier;
+  end;
+  if BootText = 'all' then
+    Result.EarlierBoots := True
+  else if BootText = 'previous' then
+  begin
+    if Length(Tree.EarlierBoots) = 0 then
+      Fail(1, 'no earlier boot is kept (devices boots)');
+    Result.OnlyBoot := Tree.EarlierBoots[0].Number;
+  end
+  else if BootText <> '' then
+  begin
+    if not TryStrToInt(BootText, Number) or (Number <= 0) then
+      FailWithUsageHint(Format('''%s'': --boot takes a boot''s number, previous or all', [BootText]));
+    if Number <> Tree.BootNumber then
+      Result.OnlyBoot := Number;
+  end;
+end;
+
 var
   Tree: TDeviceTree;
   Filter: TDeviceFilter;
@@ -677,7 +782,17 @@ begin
       ShowSnapshotInfo(Tree);
     end
     else if Command = 'timeline' then
-      ShowTimeline(Tree, OptionalDeviceId(Tree), AsJson)
+      ShowTimeline(Tree, TimelineFilter(Tree), AsJson)
+    else if Command = 'boots' then
+    begin
+      NeedOperands(0);
+      ShowBoots(Tree, AsJson);
+    end
+    else if Command = 'forget' then
+    begin
+      NeedOperands(1);
+      ForgetDevice(OperandDevice(Tree));
+    end
     else if (Command = 'events') or (Command = 'watch') then
     begin
       if Source = nil then

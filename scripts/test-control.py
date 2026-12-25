@@ -37,6 +37,12 @@ q35, driven over the serial console.
   log, and with driver.last-known-good=on leaves it out
   (DEVICE-DISABLED/LAST-KNOWN-GOOD, devices info says why) and starts.
   The boot after that names nothing: the last one settled.
+- Boot records (the same disk): the driver service keeps each boot's
+  devices and events (/var/lib/drivers/boots); the boot without the
+  edu device lists the one before (devices boots), remembers the edu
+  device as not connected with when it was last seen and its driver,
+  shows the boot before's timeline filtered by kind and severity, and
+  devices forget leaves the device out.
 
     test-control.py <esp-directory> <system-disk-image>
 
@@ -283,6 +289,28 @@ machine = Machine('lkg-after', 'driver.last-known-good=on', system_disk_argument
 shell = machine.wait_for(SHELL, 240)
 check('last known good: the boot after names nothing (the last one settled)',
       shell and not has(machine.log(), r'\[modules\] last known good: '))
+# --- the boots the driver service kept (the same disk) ----------------------
+if shell:
+    check('boot records: the driver service keeps this boot\'s',
+          machine.wait_for(r'driverservice: boot record \d+: \d+ devices', 60))
+    output = machine.run('devices boots')
+    boots = re.findall(r'^boot (\d+)  started', output, re.M)
+    check('boot records: devices boots lists the earlier boot (%s)' % ', '.join(boots), len(boots) >= 1)
+    output = machine.run('devices list --all')
+    check('boot records: the edu device of the boot before is remembered, not connected',
+          has(output, r'\[gone\].*(1234:11E8|PCI device|pci/0000:00:05\.0)'))
+    output = machine.run('devices show pci/0000:00:05.0')
+    check('boot records: it says when it was last seen and its driver then',
+          has(output, r'last seen in boot \d+') and has(output, r'Last seen boot'))
+    output = machine.run('devices timeline --boot previous --kind binding')
+    check('boot records: the boot before\'s timeline, binding events only',
+          has(output, r'^--- boot \d+, started ') and has(output, r'bound') and not has(output, r' added'))
+    output = machine.run('devices timeline --boot all --severity warning --json')
+    check('boot records: --severity warning --json keeps warnings and errors only',
+          '"severity"' in output and not re.search(r'"severity": "(info|notice)"', output))
+    output = machine.run('devices forget pci/0000:00:05.0; devices list --all')
+    check('boot records: devices forget leaves it out', has(output, r'forgot pci/0000:00:05\.0') and
+          not has(output, r'\[gone\].*pci/0000:00:05\.0'))
 machine.stop()
 
 failed = False

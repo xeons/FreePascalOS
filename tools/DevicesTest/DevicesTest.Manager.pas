@@ -55,6 +55,8 @@ uses
   Devices.EventStream,
   Devices.Views,
   Devices.PowerTexts,
+  Devices.Timeline,
+  Devices.BootHistory,
   Devices.Json,
   Devices.TextOutput,
   DevicesTest.Records,
@@ -454,6 +456,112 @@ begin
   end;
 end;
 
+{ Devices.BootHistory and Devices.Timeline: two boots kept, the first
+  with the fixture's devices; a tree of the second gets them as
+  remembered devices with the first boot's events; forget; ten kept. }
+procedure CheckBootHistory(const Scratch, Folder: string);
+const
+  Second = Int64(1000000000);
+var
+  Root: string;
+  Boot, Again: TDeviceBootInfo;
+  Reader: TRecordedDeviceManagerReader;
+  Tree: TDeviceTree;
+  Node: TDeviceNode;
+  Lines: TStringList;
+  Filter: TTimelineFilter;
+  Index, Added, Recovery: Integer;
+  Event: TDeviceEvent;
+begin
+  Root := IncludeTrailingPathDelimiter(Scratch) + 'boots';
+  Check(OpenBootRecord(Root, 1000 * Second, '2026-12-24 10:00:00 UTC', Boot) and (Boot.Number = 1),
+    'boot history: the first boot is number 1');
+  Reader := TRecordedDeviceManagerReader.Create(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName);
+  try
+    Check(SaveBootRecord(Reader, Boot) and (Boot.Saved = 'A') and (Boot.DeviceCount > 5),
+      Format('boot history: its devices are written (%d devices, %d events)', [Boot.DeviceCount, Boot.EventCount]));
+    Check(SaveBootRecord(Reader, Boot) and (Boot.Saved = 'B'), 'boot history: written again in the other half');
+  finally
+    Reader.Free;
+  end;
+  Check(OpenBootRecord(Root, 1000 * Second + 2 * Second, '', Again) and (Again.Number = 1),
+    'boot history: a start 2 s apart is the same boot (the service started again)');
+  Check(OpenBootRecord(Root, 2000 * Second, '2026-12-25 09:00:00 UTC', Boot) and (Boot.Number = 2),
+    'boot history: a new boot is number 2');
+  Tree := TDeviceTree.Create;
+  try
+    Added := AddEarlierBoots(Tree, Root, 2000 * Second);
+    Check((Tree.BootNumber = 2) and (Length(Tree.EarlierBoots) = 1) and (Tree.EarlierBoots[0].Number = 1),
+      'boot history: this boot is 2, boot 1 is earlier');
+    Node := Tree.Find('pci/0000:00:14.0');
+    Check((Added > 5) and (Node <> nil) and Node.Remembered and (Node.Status = StatusGone) and
+      (Node.PropertyValue('Last seen boot') = '1') and (Pos('boot 1 (2026-12-24 10:00:00 UTC)', Node.StatusText) > 0) and
+      (Node.Driver = 'xhci'), Format('boot history: %d devices of boot 1 remembered, xHCI with its driver', [Added]));
+    Recovery := 0;
+    for Index := 0 to Tree.EarlierEvents.Count - 1 do
+    begin
+      Event := TDeviceEvent(Tree.EarlierEvents[Index]);
+      if Event.Boot = 1 then
+        Inc(Recovery);
+    end;
+    Check((Tree.EarlierEvents.Count > 0) and (Recovery = Tree.EarlierEvents.Count),
+      Format('boot history: boot 1''s %d events, each saying its boot', [Tree.EarlierEvents.Count]));
+    Lines := TStringList.Create;
+    try
+      Filter := DefaultTimelineFilter;
+      Check(TimelineLines(Tree, Filter, Lines) = 0, 'timeline: this boot alone has no events here');
+      Filter.EarlierBoots := True;
+      Check((TimelineLines(Tree, Filter, Lines) = Tree.EarlierEvents.Count) and (Lines.Count > 0) and
+        (Lines[0] = '--- boot 1, started 2026-12-24 10:00:00 UTC ---'), 'timeline: the earlier boot under its line');
+      Lines.Clear;
+      Filter.Kinds := [KindBinding];
+      TimelineLines(Tree, Filter, Lines);
+      for Index := 1 to Lines.Count - 1 do
+        if Pos(' bound', Lines[Index]) + Pos(' unbound', Lines[Index]) + Pos(' state', Lines[Index]) = 0 then
+        begin
+          Check(False, 'timeline: only binding events pass --kind=binding: ' + Lines[Index]);
+          Break;
+        end;
+      Check(Lines.Count > 1, Format('timeline: --kind=binding leaves %d lines', [Lines.Count]));
+      Lines.Clear;
+      Filter.Kinds := [];
+      Filter.MinimumSeverity := SeverityError;
+      Filter.NodeId := 'pci/0000:00:14.0';
+      TimelineLines(Tree, Filter, Lines);
+      Check(Lines.Count = 0, 'timeline: no errors of the xHCI controller');
+    finally
+      Lines.Free;
+    end;
+  finally
+    Tree.Free;
+  end;
+  Check(EventKindGroupOf('recovery') = KindFailures, 'timeline: a recovery step is of the failures');
+  Check(EventKindGroupOf('added') = KindHotPlug, 'timeline: an arrival is hot plug');
+  Event := TDeviceEvent.Create;
+  try
+    Event.Kind := 'start-failed';
+    Check(EventSeverityOf(Event) = SeverityError, 'timeline: a failed start is an error');
+    Event.Kind := 'waiting';
+    Check(EventSeverityOf(Event) = SeverityWarning, 'timeline: a wait is a warning');
+    Event.Kind := 'bound';
+    Check(EventSeverityOf(Event) = SeverityNotice, 'timeline: a binding is a notice');
+  finally
+    Event.Free;
+  end;
+  Check(ForgetRememberedDevice(Root, 'pci/0000:00:14.0'), 'boot history: forget writes');
+  Tree := TDeviceTree.Create;
+  try
+    AddEarlierBoots(Tree, Root, 2000 * Second);
+    Check(Tree.Find('pci/0000:00:14.0') = nil, 'boot history: a forgotten device is left out');
+  finally
+    Tree.Free;
+  end;
+  for Index := 3 to 14 do
+    OpenBootRecord(Root, Int64(Index) * 1000 * Second, '', Boot);
+  Check((Length(ListBootRecords(Root)) = KeptBoots) and (ListBootRecords(Root)[0].Number = 14) and
+    (ListBootRecords(Root)[KeptBoots - 1].Number = 5), 'boot history: the last 10 boots are kept, the oldest removed');
+end;
+
 procedure CheckDeviceManager(const Scratch: string);
 var
   Folder: string;
@@ -476,6 +584,7 @@ begin
     Source.Free;
   end;
   WriteDeviceManagerRecording(Folder);
+  CheckBootHistory(Scratch, Folder);
   CheckShiftingRead(Folder);
 end;
 
