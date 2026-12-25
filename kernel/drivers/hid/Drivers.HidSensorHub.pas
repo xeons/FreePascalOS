@@ -20,12 +20,14 @@
   hid-sensor-hub: the driver of a HID device's sensor collections (the
   function sub-node "hid.sensor-hub" its transport makes: i2c-hid, the
   virtual hub of the tests), Linux's hid-sensor-hub with its ambient
-  light sensor (hid-sensor-als). Dual mode, user mode by default: the
+  light sensor (hid-sensor-als) and its 3D accelerometers and gravity
+  vectors (hid-sensor-accel-3d). Dual mode, user mode by default: the
   hid-sensor-hub package, its collection bound to a relay
   (Relay.HidCollections), publishing into the sensors class through
-  the relay (Relay.SensorClass). In kernel mode it is the light sensor
-  the i2c-hid driver had (Drivers.HidAmbientLight): the sensor on at
-  250 ms, its readings into Io.AmbientLight, off across a suspend.
+  the relay (Relay.SensorClass). In kernel mode: the light sensor the
+  i2c-hid driver had (Drivers.HidAmbientLight: on at 250 ms, its
+  readings into Io.AmbientLight) and each accelerometer
+  (Drivers.HidAccelerometer: an IIO device), all off across a suspend.
 }
 unit Drivers.HidSensorHub;
 
@@ -47,12 +49,15 @@ uses
   Io.SubFunctionMatching,
   Io.HidFunctions,
   Drivers.HidFieldTable,
+  Drivers.HidSensors,
   Drivers.HidAmbientLight,
+  Drivers.HidAccelerometer,
   Relay.Index,
   Relay.HidCollections;
 
 const
   HubDriverName = 'hid-sensor-hub';
+  MaximumHubAccelerometers = 4;
 
 type
   PKernelHub = ^TKernelHub;
@@ -61,6 +66,8 @@ type
     Marker: LongWord;
     Fn: PHidFunction;
     Light: PHidLightSensor;
+    AccelerometerCount: LongInt;
+    Accelerometers: array[0..MaximumHubAccelerometers - 1] of PHidAccelerometer;
   end;
 
 const
@@ -73,19 +80,67 @@ var
 procedure TakeReport(Context: Pointer; Report: PByte; Length: LongWord);
 var
   Hub: PKernelHub;
+  Index: LongInt;
 begin
   Hub := PKernelHub(Context);
   if IsHidLightReport(Hub^.Light, Report, Length) then
+  begin
     HandleHidLightReport(Hub^.Light, Report, Length);
+    Exit;
+  end;
+  for Index := 0 to Hub^.AccelerometerCount - 1 do
+    if IsHidAccelerometerReport(Hub^.Accelerometers[Index], Report, Length) then
+    begin
+      HandleHidAccelerometerReport(Hub^.Accelerometers[Index], Report, Length);
+      Exit;
+    end;
+end;
+
+procedure SetHubPower(Hub: PKernelHub; TurnOn: Boolean);
+var
+  Index: LongInt;
+begin
+  if Hub^.Light <> nil then
+    SetHidLightSensorPower(Hub^.Fn, Hub^.Light, TurnOn);
+  for Index := 0 to Hub^.AccelerometerCount - 1 do
+    SetHidAccelerometerPower(Hub^.Fn, Hub^.Accelerometers[Index], TurnOn);
 end;
 
 procedure PowerChanged(Context: Pointer; Waking: Boolean);
-var
-  Hub: PKernelHub;
 begin
-  Hub := PKernelHub(Context);
-  if Hub^.Light <> nil then
-    SetHidLightSensorPower(Hub^.Fn, Hub^.Light, Waking);
+  SetHubPower(PKernelHub(Context), Waking);
+end;
+
+{ Each accelerometer of the hub's collections (Linux: one
+  hid-sensor-accel-3d per HID-SENSOR-200073 or 20007b cell). }
+procedure CreateAccelerometers(Hub: PKernelHub; constref Table: THidFieldTable; Node: PDeviceNode);
+var
+  List: THidSensorCollections;
+  Index: Integer;
+  Made: PHidAccelerometer;
+begin
+  ListHidSensorCollections(Table, List);
+  for Index := 0 to List.Count - 1 do
+  begin
+    if Hub^.AccelerometerCount >= MaximumHubAccelerometers then
+      Break;
+    Made := CreateHidAccelerometer(Table, List.Items[Index].Collection, Hub^.Fn, Node);
+    if Made = nil then
+      Continue;
+    Hub^.Accelerometers[Hub^.AccelerometerCount] := Made;
+    Inc(Hub^.AccelerometerCount);
+  end;
+end;
+
+procedure FreeHubSensors(Hub: PKernelHub);
+var
+  Index: LongInt;
+begin
+  FreeHidLightSensor(Hub^.Light);
+  Hub^.Light := nil;
+  for Index := 0 to Hub^.AccelerometerCount - 1 do
+    FreeHidAccelerometer(Hub^.Accelerometers[Index]);
+  Hub^.AccelerometerCount := 0;
 end;
 
 function StartKernelHub(Node: PDeviceNode; Fn: PHidFunction): TDeviceStartStatus;
@@ -106,7 +161,8 @@ begin
       Hub^.Marker := KernelHubMarker;
       Hub^.Fn := Fn;
       Hub^.Light := CreateHidLightSensor(Table^, @Fn^.Location[0], Node);
-      if Hub^.Light = nil then
+      CreateAccelerometers(Hub, Table^, Node);
+      if (Hub^.Light = nil) and (Hub^.AccelerometerCount = 0) then
       begin
         FreeKernelMemory(Hub);
         Hub := nil;
@@ -116,10 +172,10 @@ begin
   FreeKernelMemory(Table);
   if Hub = nil then
   begin
-    SetNodeReason(Node, 'no ambient light sensor in its collections');
+    SetNodeReason(Node, 'no ambient light sensor or accelerometer in its collections');
     Exit(DeviceStartDeclined);
   end;
-  SetHidLightSensorPower(Fn, Hub^.Light, True);
+  SetHubPower(Hub, True);
   Fn^.PowerContext := Hub;
   Fn^.PowerEvent := @PowerChanged;
   SetHidInputSink(Fn, @TakeReport, Hub);
@@ -158,13 +214,13 @@ begin
   SetHidInputSink(Fn, nil, nil);
   Fn^.PowerEvent := nil;
   Fn^.PowerContext := nil;
-  SetHidLightSensorPower(Fn, Hub^.Light, False);
-  FreeHidLightSensor(Hub^.Light);
+  SetHubPower(Hub, False);
+  FreeHubSensors(Hub);
   FreeKernelMemory(Hub);
   Node^.DriverContext := nil;
 end;
 
-{ The stop gave everything back (the light sensor, or the relay's
+{ The stop gave everything back (the sensors, or the relay's
   binding). }
 procedure RemoveHub(Node: PDeviceNode);
 begin

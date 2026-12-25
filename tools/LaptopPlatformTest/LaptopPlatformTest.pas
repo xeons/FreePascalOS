@@ -37,6 +37,9 @@
   - the ambient light sensor (LaptopSensorTests): the Framework Laptop
     16's sensor hub report descriptor, its feature and input reports,
     automatic brightness;
+  - motion sensors (LaptopMotionTests): a HID sensor hub's
+    accelerometer, its scale and mount matrix, the screen's orientation
+    and the hinge angle;
   - USB-C and keyboard lights (LaptopPeripheralTests): the EC's power
     delivery and keyboard backlight commands, QMK's VIA reports.
   Prints each failure and exits 1 if there was one.
@@ -53,6 +56,7 @@ uses
   LaptopTestChecks,
   LaptopStandbyTests,
   LaptopSensorTests,
+  LaptopMotionTests,
   LaptopPeripheralTests,
   Drivers.ChromeEcCells;
 
@@ -469,6 +473,7 @@ begin
   TestEcCells;
   TestStandby;
   TestSensors;
+  TestMotionSensors;
   TestPeripherals;
   if Failures > 0 then
   begin

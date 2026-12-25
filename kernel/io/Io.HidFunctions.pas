@@ -84,6 +84,11 @@ type
     { Bit N of byte N div 8: report id N is the collection's. }
     ReportIds: array[0..31] of Byte;
     Location: array[0..31] of Char;
+    { A sensor hub's: its accelerometer's mount matrix as its firmware
+      gives it (IIO's text, Io.SensorMountMatrix; '' none) and
+      from where ("acpi ROTM", "acpi mount-matrix"). }
+    FirmwareMountMatrix: array[0..47] of Char;
+    FirmwareMountMatrixSource: array[0..23] of Char;
     { The sink, its callers in flight. }
     Lock: TSpinLock;
     Sink: THidInputSink;
@@ -130,6 +135,8 @@ begin
   Fn.PowerContext := nil;
   Fn.Delivered := 0;
   Fn.Dropped := 0;
+  Fn.FirmwareMountMatrix[0] := #0;
+  Fn.FirmwareMountMatrixSource[0] := #0;
 end;
 
 procedure AddHidFunctionReportId(var Fn: THidFunction; Id: Byte);
