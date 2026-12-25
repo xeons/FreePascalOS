@@ -160,8 +160,9 @@ begin
     end;
   end;
   { ieee80211_rx_h_sta_process: the station's last_rate, from its frames
-    that carry data (ieee80211_is_data_present), not its beacons. }
-  if ((Frame[0] and $4C) = $08) and (Info.Rate <> 0) and Device^.StationAdded and
+    that carry data (ieee80211_is_data_present) to a unicast address,
+    not its beacons or its group-addressed data (sent at a basic rate). }
+  if ((Frame[0] and $4C) = $08) and ((Frame[4] and 1) = 0) and (Info.Rate <> 0) and Device^.StationAdded and
     SameAddress(Frame + 10, @Device^.Bssid[0]) then
     Device^.LastReceiveRate := Info.Rate;
   { ieee80211_rx_h_ctrl: a block-ack request moves its TID's reorder
