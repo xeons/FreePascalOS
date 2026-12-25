@@ -155,7 +155,8 @@ uses
   Processes.DebugPorts,
   Processes.DebugEvents,
   Processes.DebugCalls,
-  SystemVersion;
+  SystemVersion,
+  Processes.CrashDevice;
 
 const
   SystemName = 'FreePascalOS';
@@ -1238,6 +1239,7 @@ begin
   SetReserveAccessQuery(@CurrentThreadMayUseMemoryReserve);
   InitializeSystemCommitLimit;
   InitializeUserProcesses;
+  InitializeCrashDevice;
   InitializeProcessTermination;
   InitializeThreadCalls;
   InitializeWaitCalls;

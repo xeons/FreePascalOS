@@ -221,6 +221,16 @@ type
       OpenProgramFile): whatever would show its memory or its image to
       another program must refuse. Set by spawn and exec, kept by fork. }
     ImageUnreadable: Boolean;
+    { A crash record (Processes.CrashRecords) the ending thread makes:
+      set where the end is decided (a signal it sent itself, the
+      out-of-memory policy), under the registry lock; CrashRecordMade
+      once one was made, so a process gets at most one. PendingCrashThread
+      (a PThread): the only thread that may make it, nil for any. }
+    PendingCrashKind: LongWord;
+    PendingCrashSignal: LongInt;
+    PendingCrashThread: Pointer;
+    PendingCrashFootprintPages: QWord;
+    CrashRecordMade: LongWord;
     { Signals and children, for the C library's POSIX calls
       (Processes.Signals, Processes.ChildWaits). }
     Posix: TProcessPosixState;
