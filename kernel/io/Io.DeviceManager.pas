@@ -96,6 +96,14 @@ function FindDeviceDriver(Name: PChar): PDriverDescription;
 
 { For buses: a published node is matched against the drivers. }
 procedure OfferDeviceNode(Node: PDeviceNode);
+{ The module loader's (Modules.Requests): told each node offered, after
+  its candidates are found, so the modules its rules match can be
+  loaded (Linux's uevent and modalias, for modprobe). The routine takes
+  no lock but a spin lock and may not wait. }
+procedure SetDeviceOfferHook(Hook: TNodeRoutine);
+{ True if one of Driver's rules matches Node, as binding matches them
+  (a module index entry's rules, Modules.Requests). }
+function DriverMatchesNode(Driver: PDriverDescription; Node: PDeviceNode): Boolean;
 { For buses: Node must not start (StatusCode: why). }
 procedure HoldDeviceNode(Node: PDeviceNode; StatusCode: LongWord; Reason: PChar);
 { For buses: the device is gone. }
@@ -163,7 +171,9 @@ function NewDriverOutranking(Node: PDeviceNode): PDriverDescription;
 { Node has no driver (none matched, or each declined) and a new driver
   matches it: its candidates are found again (those that declined keep
   their decline) and it is Found, for the next BindDevices. False if
-  no new driver matches. }
+  no new driver matches. A new driver that matches but is disabled
+  (driver.disable=) makes the node Disabled, as if it had been
+  registered when the node was offered. }
 function OfferNodeToNewDrivers(Node: PDeviceNode): Boolean;
 
 { For Io.DeviceStopping (stop and start, migration phase 3). }
@@ -188,6 +198,9 @@ function NodeHoldsAddress(Node: PDeviceNode; Address: QWord): Boolean;
 { "[devices]" lines: every node of Bus with its state and driver, and a
   count; the nodes without a working driver say why. }
 procedure WriteDeviceList(Bus: LongWord);
+{ One node's "[devices]" line (a node a module's driver took after the
+  list was written). }
+procedure WriteDeviceNodeLine(Node: PDeviceNode);
 
 implementation
 
@@ -238,6 +251,11 @@ var
   Plan: PStartPlan;
   HookSets: array[0..MaximumHookSets - 1] of TDeviceManagerHooks;
   HookSetCount: LongInt;
+  { The module loader's, told each node offered. }
+  OfferHook: TNodeRoutine;
+  { Set by the first binding: from then on the driver list changes
+    under the bind lock. }
+  BindingStarted: Boolean;
 
 procedure RegisterDeviceManagerHooks(constref Hooks: TDeviceManagerHooks);
 begin
@@ -328,15 +346,31 @@ begin
 end;
 
 procedure RegisterDeviceDriver(Driver: PDriverDescription);
+var
+  Locked: Boolean;
 begin
-  if (Driver = nil) or (DriverCount >= MaximumDeviceDrivers) or (FindDeviceDriver(Driver^.Name) <> nil) then
-    Exit;
-  Driver^.Order := DriverCount;
-  Driver^.Disabled := NameIsDisabled(Driver^.Name);
-  Driver^.Checked := DriverIsChecked(Driver^.Name);
-  Driver^.BoundCount := 0;
-  Drivers[DriverCount] := Driver;
-  Inc(DriverCount);
+  { Once binding runs, a module's entry registers its drivers while
+    other threads bind: the list changes under the binding lock (which
+    is recursive, so a caller holding it already may call this). }
+  Locked := BindingStarted;
+  if Locked then
+    AcquireMutex(BindLock);
+  if (Driver <> nil) and (DriverCount < MaximumDeviceDrivers) and (FindDeviceDriver(Driver^.Name) = nil) then
+  begin
+    Driver^.Order := DriverCount;
+    Driver^.Disabled := NameIsDisabled(Driver^.Name);
+    Driver^.Checked := DriverIsChecked(Driver^.Name);
+    Driver^.BoundCount := 0;
+    Drivers[DriverCount] := Driver;
+    Inc(DriverCount);
+  end;
+  if Locked then
+    ReleaseMutex(BindLock);
+end;
+
+procedure SetDeviceOfferHook(Hook: TNodeRoutine);
+begin
+  OfferHook := Hook;
 end;
 
 function RegisterLateDeviceDriver(Driver: PDriverDescription): Boolean;
@@ -446,6 +480,14 @@ begin
     Rank := MatchRank(Result^);
 end;
 
+function DriverMatchesNode(Driver: PDriverDescription; Node: PDeviceNode): Boolean;
+var
+  Rank: LongWord;
+  Score: LongInt;
+begin
+  Result := (Driver <> nil) and (Node <> nil) and (MatchOf(Driver, Node, Rank, Score) <> nil);
+end;
+
 procedure FindCandidates(Node: PDeviceNode);
 var
   PreviousOwner: LongWord;
@@ -525,6 +567,8 @@ procedure OfferDeviceNode(Node: PDeviceNode);
 var
   Reason: array[0..DeviceStatusTextLength - 1] of Char;
 begin
+  if Assigned(OfferHook) then
+    OfferHook(Node);
   AcquireMutex(BindLock);
   FindCandidates(Node);
   if Node^.HeldStatus <> 0 then
@@ -1033,6 +1077,7 @@ var
   Next: LongInt;
   Index: LongInt;
 begin
+  BindingStarted := True;
   if Plan = nil then
     Plan := PStartPlan(AllocateZeroedKernelMemory(SizeOf(TStartPlan)));
   if Plan = nil then
@@ -1234,6 +1279,8 @@ var
   Score: LongInt;
   Declined: array[0..DeviceMaximumCandidates - 1] of LongInt;
   DeclinedCount: LongInt;
+  DisabledMatches: Boolean;
+  Reason: array[0..DeviceStatusTextLength - 1] of Char;
 begin
   Result := False;
   AcquireMutex(BindLock);
@@ -1242,10 +1289,22 @@ begin
     ReleaseMutex(BindLock);
     Exit;
   end;
+  DisabledMatches := False;
   for Index := 0 to DriverCount - 1 do
-    if not Drivers[Index]^.Disabled and not IsCandidateOf(Node, Index) and
-       (MatchOf(Drivers[Index], Node, Rank, Score) <> nil) then
-      Result := True;
+    if not IsCandidateOf(Node, Index) and (MatchOf(Drivers[Index], Node, Rank, Score) <> nil) then
+      if Drivers[Index]^.Disabled then
+        DisabledMatches := True
+      else
+        Result := True;
+  if not Result and DisabledMatches and (Node^.CandidateCount = 0) then
+  begin
+    FindCandidates(Node);
+    if (Node^.CandidateCount > 0) and (ChosenIndex(Node) < 0) then
+    begin
+      SayDisabled(Node, @Reason[0], SizeOf(Reason));
+      SetDeviceNodeState(Node, DeviceStateDisabled, DeviceStatusDisabledDriver, @Reason[0], 0);
+    end;
+  end;
   if Result then
   begin
     DeclinedCount := 0;
@@ -1417,6 +1476,39 @@ begin
   DebugEndMessage;
 end;
 
+procedure FillListedNode(Node: PDeviceNode; out Listed: TListedNode);
+begin
+  CopyMemory(@Listed.Location[0], @Node^.Location[0], SizeOf(Listed.Location));
+  CopyMemory(@Listed.Name[0], @Node^.Name[0], SizeOf(Listed.Name));
+  CopyMemory(@Listed.StatusText[0], @Node^.StatusText[0], SizeOf(Listed.StatusText));
+  Listed.VendorId := Node^.Pci.VendorId;
+  Listed.DeviceId := Node^.Pci.DeviceId;
+  Listed.IsTreeNode := Node^.Bus = DeviceBusDeviceTree;
+  if Node^.Bus = DeviceBusUsb then
+  begin
+    Listed.VendorId := Node^.Usb.VendorId;
+    Listed.DeviceId := Node^.Usb.ProductId;
+  end;
+  Listed.Identifier[0] := #0;
+  if ((Node^.Bus = DeviceBusAcpi) or (Node^.Bus = DeviceBusI2c)) and (Node^.IdentifierCount > 0) then
+    CopyMemory(@Listed.Identifier[0], @Node^.Identifiers[0][0], SizeOf(Listed.Identifier));
+  Listed.State := Node^.State;
+  Listed.StatusCode := Node^.StatusCode;
+  Listed.Driver := nil;
+  if Node^.Driver <> nil then
+    Listed.Driver := Node^.Driver^.Name;
+end;
+
+procedure WriteDeviceNodeLine(Node: PDeviceNode);
+var
+  Listed: TListedNode;
+begin
+  LockDeviceTree;
+  FillListedNode(Node, Listed);
+  UnlockDeviceTree;
+  WriteListedNode(Listed);
+end;
+
 procedure WriteDeviceList(Bus: LongWord);
 var
   Index: LongInt;
@@ -1433,27 +1525,7 @@ begin
     LockDeviceTree;
     Node := DeviceNodeAt(Index);
     if (Node <> nil) and (Node^.Bus = Bus) then
-    begin
-      CopyMemory(@Listed.Location[0], @Node^.Location[0], SizeOf(Listed.Location));
-      CopyMemory(@Listed.Name[0], @Node^.Name[0], SizeOf(Listed.Name));
-      CopyMemory(@Listed.StatusText[0], @Node^.StatusText[0], SizeOf(Listed.StatusText));
-      Listed.VendorId := Node^.Pci.VendorId;
-      Listed.DeviceId := Node^.Pci.DeviceId;
-      Listed.IsTreeNode := Node^.Bus = DeviceBusDeviceTree;
-      if Node^.Bus = DeviceBusUsb then
-      begin
-        Listed.VendorId := Node^.Usb.VendorId;
-        Listed.DeviceId := Node^.Usb.ProductId;
-      end;
-      Listed.Identifier[0] := #0;
-      if ((Node^.Bus = DeviceBusAcpi) or (Node^.Bus = DeviceBusI2c)) and (Node^.IdentifierCount > 0) then
-        CopyMemory(@Listed.Identifier[0], @Node^.Identifiers[0][0], SizeOf(Listed.Identifier));
-      Listed.State := Node^.State;
-      Listed.StatusCode := Node^.StatusCode;
-      Listed.Driver := nil;
-      if Node^.Driver <> nil then
-        Listed.Driver := Node^.Driver^.Name;
-    end;
+      FillListedNode(Node, Listed);
     UnlockDeviceTree;
     if Node = nil then
       Break;

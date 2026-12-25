@@ -52,6 +52,8 @@ uses
   {$endif}
   Kernel.RuntimeChecks,
   Io.DeviceManager,
+  Modules.Loader,
+  Modules.Requests,
   Abi.SystemCalls,
   Kernel.IdleStates,
   Io.AcpiPower,
@@ -314,6 +316,10 @@ begin
   InitializeMemoryDevices;
   InitializeUserLogDevice;
   InitializeConsoleDevice;
+  { The module loader and /dev/modules; modules load once the system
+    volume is there (Processes.Init). }
+  InitializeModuleLoader;
+  InitializeModuleRequests;
   InitializePseudoTerminalDevices;
   InitializePipes;
   InitializeEventObjects;

@@ -1,0 +1,666 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Loading modules when devices need them (docs/architecture/
+  module-loader.md, "Demand loading"): Linux's uevent, modalias and
+  modprobe, in the kernel.
+
+  The boot pass (RunModuleBootPass), once the system volume is chosen
+  and before the first program starts (Processes.Init), as udev's
+  coldplug before the login: /lib/modules/VERSION/modules.index is
+  read, every module of class boot loaded, then every node is looked
+  up in the index and the modules whose rules match it loaded; the
+  nodes left without a driver that a new driver matches are offered
+  again and bound.
+
+  From then on each node a bus offers (Io.DeviceManager's offer hook)
+  is queued, and the module thread (ModuleRequests) looks it up the
+  same way: a USB device plugged in later brings its class driver's
+  module. A module is loaded once; one that fails is not tried again
+  for every device (Linux's modprobe would be, and fail the same way).
+
+    driver.builtin-only   no module is loaded at all
+    safemode              none by demand (the boot set: the built-in
+                          drivers)
+    driver.disable=NAMES  these modules are never loaded (as their
+                          drivers never bind)
+
+  /dev/modules: reading it lists the modules (loaded, with their
+  address, size and signature, or not), writing "load NAME" loads one
+  by name (the drivers command, drivers modules and drivers load).
+}
+unit Modules.Requests;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+{ After the device manager and the I/O manager are up: the offer hook
+  and /dev/modules. }
+procedure InitializeModuleRequests;
+{ Once the system volume is chosen: the boot pass, then the thread for
+  the devices that come later. }
+procedure RunModuleBootPass;
+{ Loads the index's module Name (the debug shell, /dev/modules). }
+function LoadModuleByName(Name: PChar): Boolean;
+
+implementation
+
+uses
+  Abi.SystemCalls,
+  SystemVersion,
+  Runtime.Memory,
+  Runtime.Text,
+  Memory.KernelHeap,
+  Kernel.SpinLock,
+  Kernel.PriorityLevel,
+  Kernel.Events,
+  Kernel.Mutex,
+  Kernel.Options,
+  Processes.Process,
+  Processes.Thread,
+  Processes.Paths,
+  FileSystem.Types,
+  FileSystem.Files,
+  Io.Manager,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.TextBuffers,
+  Modules.Manifest,
+  Modules.Loader,
+  Debug.Output;
+
+const
+  ModulesDirectory = '/lib/modules/' + SystemVersionText + '/';
+  IndexName = 'modules.index';
+  MaximumIndexBytes = 1024 * 1024;
+  MaximumModuleBytes = 64 * 1024 * 1024;
+  QueueLength = 256;
+  RequestThreadPriority = 8;
+  BuiltinOnlyOption = 'driver.builtin-only';
+  SafeModeOption = 'safemode';
+  DisableOption = 'driver.disable';
+  DisableListLength = 256;
+  ModuleListTextCapacity = 16384;
+  MaximumIndexModules = 512;
+  NoNode = High(QWord);
+
+type
+  TModuleState = (ModuleStateAvailable, ModuleStateLoaded, ModuleStateFailed, ModuleStateDisabled);
+
+var
+  IndexText: PChar;
+  Index: TModuleList;
+  IndexRead: Boolean;
+  { One per index module. }
+  States: array[0..MaximumIndexModules - 1] of TModuleState;
+  IndexLock: TMutex;
+  QueueLock: TSpinLock;
+  Queue: array[0..QueueLength - 1] of QWord;
+  QueueHead: LongInt;
+  QueueCount: LongInt;
+  QueueOverflowed: Boolean;
+  QueueReady: Boolean;
+  RequestsWaiting: TEvent;
+  DemandLoading: Boolean;
+  DisableList: array[0..DisableListLength - 1] of Char;
+
+procedure Say(Text: PChar; Detail: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('modules');
+  DebugWrite(Text);
+  if Detail <> nil then
+    DebugWrite(Detail);
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+{ True if Name is one of driver.disable='s comma separated names. }
+function NameIsDisabled(Name: PChar): Boolean;
+var
+  Start: LongInt;
+  Position: LongInt;
+  Length: LongInt;
+begin
+  Length := LongInt(TextLength(Name));
+  Start := 0;
+  while DisableList[Start] <> #0 do
+  begin
+    Position := 0;
+    while (Position < Length) and (DisableList[Start + Position] = Name[Position]) do
+      Inc(Position);
+    if (Position = Length) and ((DisableList[Start + Position] = ',') or (DisableList[Start + Position] = #0)) then
+      Exit(True);
+    while (DisableList[Start] <> ',') and (DisableList[Start] <> #0) do
+      Inc(Start);
+    if DisableList[Start] = ',' then
+      Inc(Start);
+  end;
+  Result := False;
+end;
+
+{ The file Name of the modules' folder in kernel memory; nil if it is
+  not there. }
+function ReadModuleFile(Name: PChar; Limit: QWord; out Size: QWord): PByte;
+var
+  RelativePath: array[0..255] of Char;
+  KernelPath: array[0..ProcessPathCapacity - 1] of Char;
+  OpenedFile: POpenFile;
+  Information: TNodeInformation;
+  BytesRead: QWord;
+begin
+  Result := nil;
+  Size := 0;
+  CopyText(@RelativePath[0], ModulesDirectory, SizeOf(RelativePath));
+  AppendText(@RelativePath[0], SizeOf(RelativePath), Name);
+  SystemVolumePath(@RelativePath[0], @KernelPath[0], ProcessPathCapacity);
+  if OpenPath(@KernelPath[0], OpenedFile) <> StatusSuccess then
+    Exit;
+  if (GetFileInformation(OpenedFile, Information) = StatusSuccess) and (Information.SizeInBytes > 0) and
+     (Information.SizeInBytes <= Limit) then
+  begin
+    Result := PByte(AllocateKernelMemory(Information.SizeInBytes + 1));
+    if Result <> nil then
+      if (ReadFromFile(OpenedFile, Result, Information.SizeInBytes, BytesRead) <> StatusSuccess) or
+         (BytesRead <> Information.SizeInBytes) then
+      begin
+        FreeKernelMemory(Result);
+        Result := nil;
+      end;
+    if Result <> nil then
+    begin
+      Size := Information.SizeInBytes;
+      Result[Size] := 0;
+    end;
+  end;
+  CloseFile(OpenedFile);
+end;
+
+{ Reads the index (the index lock held). }
+function ReadIndex: Boolean;
+var
+  Size: QWord;
+  ModuleCount: LongInt;
+  RuleCount: LongInt;
+  Status: TModuleListStatus;
+  Position: LongInt;
+begin
+  Result := IndexRead;
+  if IndexRead then
+    Exit;
+  IndexText := PChar(ReadModuleFile(IndexName, MaximumIndexBytes, Size));
+  if IndexText = nil then
+  begin
+    Say('no index, ' + ModulesDirectory + IndexName + ': only the built-in drivers', nil);
+    Exit;
+  end;
+  CountModuleList(IndexText, ModuleCount, RuleCount);
+  if ModuleCount > MaximumIndexModules then
+  begin
+    Say('the index lists too many modules', nil);
+    Exit;
+  end;
+  ZeroMemory(@Index, SizeOf(Index));
+  Index.Modules := AllocateZeroedKernelMemory(SizeOf(TModuleListEntry) * QWord(ModuleCount + 1));
+  Index.Rules := AllocateZeroedKernelMemory(SizeOf(TModuleRule) * QWord(RuleCount + 1));
+  if (Index.Modules = nil) or (Index.Rules = nil) then
+    Exit;
+  Index.ModuleCapacity := ModuleCount;
+  Index.RuleCapacity := RuleCount;
+  Status := ParseModuleList(IndexText, Index);
+  if Status <> ModuleListValid then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('modules');
+    DebugWrite('the index cannot be read, line ');
+    DebugWriteDecimal(QWord(Index.FailedLine));
+    DebugWrite(': ');
+    DebugWriteLine(ModuleListStatusText(Status));
+    DebugEndMessage;
+    Exit;
+  end;
+  for Position := 0 to Index.ModuleCount - 1 do
+    if NameIsDisabled(Index.Modules[Position].Name) then
+      States[Position] := ModuleStateDisabled
+    else if ModuleIsLoaded(Index.Modules[Position].Name) then
+      States[Position] := ModuleStateLoaded
+    else
+      States[Position] := ModuleStateAvailable;
+  IndexRead := True;
+  Result := True;
+  DebugBeginMessage;
+  DebugWriteTag('modules');
+  DebugWrite('index: ');
+  DebugWriteDecimal(QWord(Index.ModuleCount));
+  DebugWrite(' modules, ');
+  DebugWriteDecimal(QWord(Index.RuleCount));
+  DebugWriteLine(' rules');
+  DebugEndMessage;
+end;
+
+{ Loads index module Position (the index lock held). }
+function LoadIndexModule(Position: LongInt): Boolean;
+var
+  Entry: PModuleListEntry;
+  Contents: PByte;
+  Size: QWord;
+  Status: TModuleLoadStatus;
+  FileName: array[0..ModuleNameLength + 8] of Char;
+begin
+  Entry := @Index.Modules[Position];
+  Result := States[Position] = ModuleStateLoaded;
+  if States[Position] <> ModuleStateAvailable then
+    Exit;
+  if Entry^.FileName <> nil then
+    CopyText(@FileName[0], Entry^.FileName, SizeOf(FileName))
+  else
+  begin
+    CopyText(@FileName[0], Entry^.Name, SizeOf(FileName));
+    AppendText(@FileName[0], SizeOf(FileName), '.fmod');
+  end;
+  Contents := ReadModuleFile(@FileName[0], MaximumModuleBytes, Size);
+  if Contents = nil then
+  begin
+    Say('cannot read ' + ModulesDirectory, @FileName[0]);
+    States[Position] := ModuleStateFailed;
+    Exit;
+  end;
+  Status := LoadModuleFromMemory(Entry^.Name, Contents, Size);
+  FreeKernelMemory(Contents);
+  Result := (Status = ModuleLoaded) or (Status = ModuleAlreadyLoaded);
+  if Result then
+    States[Position] := ModuleStateLoaded
+  else
+    States[Position] := ModuleStateFailed;
+end;
+
+{ Loads the modules whose rules match Node (the index lock held). True
+  if one was loaded. }
+function LoadModulesForNode(Node: PDeviceNode): Boolean;
+var
+  Rule: LongInt;
+  Position: LongInt;
+  Table: array[0..1] of TDeviceMatch;
+  Driver: TDriverDescription;
+begin
+  Result := False;
+  for Rule := 0 to Index.RuleCount - 1 do
+  begin
+    Position := Index.Rules[Rule].Module;
+    if (States[Position] <> ModuleStateAvailable) or (Index.Modules[Position].LoadClass <> ModuleLoadDemand) then
+      Continue;
+    ZeroMemory(@Driver, SizeOf(Driver));
+    Table[0] := Index.Rules[Rule].Match;
+    Table[1] := EndOfMatches;
+    Driver.Name := Index.Modules[Position].Name;
+    Driver.Bus := Table[0].Bus;
+    if Index.Rules[Rule].UsbDevice then
+      Driver.Flags := DriverFlagUsbDevice;
+    Driver.Matches := @Table[0];
+    if not DriverMatchesNode(@Driver, Node) then
+      Continue;
+    DebugBeginMessage;
+    DebugWriteTag('modules');
+    DebugWrite(Index.Modules[Position].Name);
+    DebugWrite(' for ');
+    DebugWrite(@Node^.Location[0]);
+    DebugWrite(', ');
+    DebugWrite(@Node^.Name[0]);
+    DebugWrite(' (rule ');
+    DebugWrite(Index.Rules[Rule].Text);
+    DebugWriteLine(')');
+    DebugEndMessage;
+    if LoadIndexModule(Position) then
+      Result := True;
+  end;
+end;
+
+{ The nodes without a driver that a new driver matches are offered
+  again; then binding runs. }
+procedure OfferToNewDrivers;
+var
+  Ids: PQWord;
+  Count: LongInt;
+  Position: LongInt;
+  Node: PDeviceNode;
+begin
+  Ids := AllocateKernelMemory(SizeOf(QWord) * MaximumDeviceNodes);
+  if Ids = nil then
+    Exit;
+  LockDeviceTree;
+  Count := DeviceNodeCount;
+  if Count > MaximumDeviceNodes then
+    Count := MaximumDeviceNodes;
+  for Position := 0 to Count - 1 do
+    Ids[Position] := QWord(DeviceNodeAt(Position)^.Id);
+  UnlockDeviceTree;
+  for Position := 0 to Count - 1 do
+  begin
+    Node := FindDeviceNode(Ids[Position]);
+    if (Node <> nil) and (Node^.State = DeviceStateNoDriver) then
+    begin
+      OfferNodeToNewDrivers(Node);
+      if Node^.State = DeviceStateNoDriver then
+        Ids[Position] := NoNode;
+    end
+    else
+      Ids[Position] := NoNode;
+  end;
+  BindDevices;
+  { The nodes the new drivers took: their "[devices]" lines again, as
+    the boot list wrote them before the modules were there. }
+  for Position := 0 to Count - 1 do
+    if Ids[Position] <> NoNode then
+    begin
+      Node := FindDeviceNode(Ids[Position]);
+      if Node <> nil then
+        WriteDeviceNodeLine(Node);
+    end;
+  FreeKernelMemory(Ids);
+end;
+
+{ Every node looked up (the boot pass, and after a queue overflowed).
+  True if a module was loaded. }
+function LoadForEveryNode: Boolean;
+var
+  Ids: PQWord;
+  Count: LongInt;
+  Position: LongInt;
+  Node: PDeviceNode;
+begin
+  Result := False;
+  Ids := AllocateKernelMemory(SizeOf(QWord) * MaximumDeviceNodes);
+  if Ids = nil then
+    Exit;
+  LockDeviceTree;
+  Count := DeviceNodeCount;
+  if Count > MaximumDeviceNodes then
+    Count := MaximumDeviceNodes;
+  for Position := 0 to Count - 1 do
+    Ids[Position] := QWord(DeviceNodeAt(Position)^.Id);
+  UnlockDeviceTree;
+  for Position := 0 to Count - 1 do
+  begin
+    Node := FindDeviceNode(Ids[Position]);
+    if (Node <> nil) and (Node^.State <> DeviceStateRemoved) and LoadModulesForNode(Node) then
+      Result := True;
+  end;
+  FreeKernelMemory(Ids);
+end;
+
+{ The offer hook: only the queue's spin lock and the event. }
+procedure NodeOffered(Node: PDeviceNode);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if not QueueReady then
+    Exit;
+  PreviousLevel := AcquireSpinLock(QueueLock);
+  if QueueCount < QueueLength then
+  begin
+    Queue[(QueueHead + QueueCount) mod QueueLength] := QWord(Node^.Id);
+    Inc(QueueCount);
+  end
+  else
+    QueueOverflowed := True;
+  ReleaseSpinLock(QueueLock, PreviousLevel);
+  SignalEvent(RequestsWaiting);
+end;
+
+function TakeRequest(out Id: QWord; out Overflowed: Boolean): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(QueueLock);
+  Overflowed := QueueOverflowed;
+  QueueOverflowed := False;
+  Result := QueueCount > 0;
+  if Result then
+  begin
+    Id := Queue[QueueHead];
+    QueueHead := (QueueHead + 1) mod QueueLength;
+    Dec(QueueCount);
+  end
+  else
+    Id := 0;
+  ReleaseSpinLock(QueueLock, PreviousLevel);
+end;
+
+procedure RequestThreadMain(Context: Pointer);
+var
+  Id: QWord;
+  Overflowed: Boolean;
+  Loaded: Boolean;
+  Node: PDeviceNode;
+begin
+  repeat
+    WaitForEvent(RequestsWaiting);
+    Loaded := False;
+    AcquireMutex(IndexLock);
+    while TakeRequest(Id, Overflowed) do
+    begin
+      Node := FindDeviceNode(Id);
+      if (Node <> nil) and LoadModulesForNode(Node) then
+        Loaded := True;
+    end;
+    if Overflowed and LoadForEveryNode then
+      Loaded := True;
+    ReleaseMutex(IndexLock);
+    if Loaded then
+      OfferToNewDrivers;
+  until False;
+end;
+
+procedure RunModuleBootPass;
+var
+  Position: LongInt;
+  Loaded: Boolean;
+begin
+  if KernelOptionIsSet(BuiltinOnlyOption) then
+  begin
+    Say('driver.builtin-only: no modules loaded', nil);
+    Exit;
+  end;
+  AcquireMutex(IndexLock);
+  if not ReadIndex then
+  begin
+    ReleaseMutex(IndexLock);
+    Exit;
+  end;
+  Loaded := False;
+  for Position := 0 to Index.ModuleCount - 1 do
+    if (Index.Modules[Position].LoadClass = ModuleLoadBoot) and LoadIndexModule(Position) then
+      Loaded := True;
+  DemandLoading := not KernelOptionIsSet(SafeModeOption);
+  if not DemandLoading then
+    Say('safe mode: no modules loaded by demand', nil)
+  else if LoadForEveryNode then
+    Loaded := True;
+  ReleaseMutex(IndexLock);
+  if Loaded then
+    OfferToNewDrivers;
+  if DemandLoading then
+  begin
+    QueueReady := True;
+    if CreateSystemThread(@RequestThreadMain, nil, RequestThreadPriority, 'ModuleRequests', False) = nil then
+      Say('the module request thread could not be started: no modules for devices plugged in later', nil);
+    { Nodes offered while the pass ran. }
+    SignalEvent(RequestsWaiting);
+  end;
+  Say('boot pass done', nil);
+end;
+
+function LoadModuleByName(Name: PChar): Boolean;
+var
+  Position: LongInt;
+begin
+  Result := False;
+  if KernelOptionIsSet(BuiltinOnlyOption) then
+    Exit;
+  AcquireMutex(IndexLock);
+  if ReadIndex then
+  begin
+    Position := FindListModule(Index, Name);
+    if Position < 0 then
+      Say('no module in the index is named ', Name)
+    else
+    begin
+      if States[Position] = ModuleStateFailed then
+        States[Position] := ModuleStateAvailable;
+      Result := LoadIndexModule(Position);
+      if not Result and (States[Position] = ModuleStateDisabled) then
+        Say('disabled by driver.disable=: ', Name);
+    end;
+  end;
+  ReleaseMutex(IndexLock);
+  if Result then
+    OfferToNewDrivers;
+end;
+
+{ --- /dev/modules ------------------------------------------------------- }
+
+function StateText(State: TModuleState): PChar;
+begin
+  case State of
+    ModuleStateAvailable: Result := 'available';
+    ModuleStateLoaded: Result := 'loaded';
+    ModuleStateFailed: Result := 'failed';
+  else
+    Result := 'disabled';
+  end;
+end;
+
+procedure WriteModuleList(Text: PChar; Capacity: PtrUInt);
+var
+  Position: LongInt;
+  Info: TLoadedModuleInfo;
+  Line: array[0..255] of Char;
+  Number: array[0..31] of Char;
+begin
+  Text[0] := #0;
+  for Position := 0 to LoadedModuleCount - 1 do
+    if GetLoadedModule(Position, Info) then
+    begin
+      CopyText(@Line[0], 'loaded ', SizeOf(Line));
+      AppendText(@Line[0], SizeOf(Line), @Info.Name[0]);
+      AppendText(@Line[0], SizeOf(Line), ' ');
+      AppendHexText(@Line[0], SizeOf(Line), Info.Base, 16);
+      AppendText(@Line[0], SizeOf(Line), ' ');
+      AppendDecimalText(@Line[0], SizeOf(Line), Info.Size);
+      if Info.Signed then
+        AppendText(@Line[0], SizeOf(Line), ' signed ')
+      else
+        AppendText(@Line[0], SizeOf(Line), ' unsigned ');
+      AppendDecimalText(@Line[0], SizeOf(Line), QWord(Info.DriverCount));
+      AppendText(@Line[0], SizeOf(Line), ' drivers'#10);
+      AppendText(Text, Capacity, @Line[0]);
+    end;
+  AcquireMutex(IndexLock);
+  if IndexRead then
+    for Position := 0 to Index.ModuleCount - 1 do
+    begin
+      if States[Position] = ModuleStateLoaded then
+        Continue;
+      CopyText(@Line[0], StateText(States[Position]), SizeOf(Line));
+      AppendText(@Line[0], SizeOf(Line), ' ');
+      AppendText(@Line[0], SizeOf(Line), Index.Modules[Position].Name);
+      AppendText(@Line[0], SizeOf(Line), ' ');
+      AppendText(@Line[0], SizeOf(Line), ModuleLoadClassText(Index.Modules[Position].LoadClass));
+      AppendText(@Line[0], SizeOf(Line), ' ');
+      Number[0] := #0;
+      AppendDecimalText(@Number[0], SizeOf(Number), QWord(Index.Modules[Position].RuleCount));
+      AppendText(@Line[0], SizeOf(Line), @Number[0]);
+      AppendText(@Line[0], SizeOf(Line), ' rules'#10);
+      AppendText(Text, Capacity, @Line[0]);
+    end;
+  ReleaseMutex(IndexLock);
+end;
+
+function ReadModulesDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
+var
+  Text: PChar;
+  Length: QWord;
+  Count: QWord;
+begin
+  Request.Information := 0;
+  Text := PChar(AllocateKernelMemory(ModuleListTextCapacity));
+  if Text = nil then
+    Exit(ErrorOutOfMemory);
+  WriteModuleList(Text, ModuleListTextCapacity);
+  Length := TextLength(Text);
+  if Request.Offset < Length then
+  begin
+    Count := Length - Request.Offset;
+    if Count > Request.Length then
+      Count := Request.Length;
+    CopyMemory(Request.Buffer, Text + Request.Offset, Count);
+    Request.Information := Int64(Count);
+  end;
+  FreeKernelMemory(Text);
+  Result := ErrorNone;
+end;
+
+function WriteModulesDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
+var
+  Command: array[0..ModuleNameLength + 16] of Char;
+  Length: QWord;
+begin
+  Length := Request.Length;
+  if Length >= SizeOf(Command) then
+    Exit(ErrorInvalidArgument);
+  CopyMemory(@Command[0], Request.Buffer, Length);
+  Command[Length] := #0;
+  while (Length > 0) and (Command[Length - 1] in [#10, #13, ' ']) do
+  begin
+    Dec(Length);
+    Command[Length] := #0;
+  end;
+  if not ((Command[0] = 'l') and (Command[1] = 'o') and (Command[2] = 'a') and (Command[3] = 'd') and
+     (Command[4] = ' ') and (Command[5] <> #0)) then
+    Exit(ErrorInvalidArgument);
+  Request.Information := Int64(Request.Length);
+  if LoadModuleByName(@Command[5]) then
+    Result := ErrorNone
+  else
+    Result := ErrorNotFound;
+end;
+
+procedure InitializeModuleRequests;
+var
+  Dispatch: TDispatchTable;
+begin
+  InitializeMutex(IndexLock);
+  InitializeSpinLock(QueueLock);
+  InitializeEvent(RequestsWaiting, EventKindSynchronization, False);
+  QueueHead := 0;
+  QueueCount := 0;
+  if not GetKernelOptionValue(DisableOption, @DisableList[0], SizeOf(DisableList)) then
+    DisableList[0] := #0;
+  SetDeviceOfferHook(@NodeOffered);
+  FillMemory(@Dispatch, SizeOf(Dispatch), 0);
+  Dispatch[IoFunctionRead] := @ReadModulesDevice;
+  Dispatch[IoFunctionWrite] := @WriteModulesDevice;
+  { rw-r--r--: everyone reads the list, root loads. }
+  CreateDevice(CreateDriver('modules', Dispatch), 'modules', DeviceKindCharacter, $1A4, 0);
+end;
+
+end.

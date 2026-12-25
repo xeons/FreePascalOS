@@ -46,6 +46,12 @@
                                    driver's input path, kernel and user
                                    mode (microseconds: median, 99th and
                                    99.9th percentile, maximum)
+  drivers modules                  the driver modules (/dev/modules): the
+                                   loaded ones with their address, size,
+                                   signature and drivers, then the
+                                   index's others (available, failed or
+                                   disabled)
+  drivers load NAME                loads the index's module NAME
 
   Exit status 1 on an error. The subcommands are those of the Device
   Manager design's drivers command (driver-framework-device-manager.md,
@@ -65,6 +71,8 @@ const
   RelaysPath = '/dev/relays';
   ModesFolder = '/etc/drivers';
   ModesFile = '/etc/drivers/modes';
+  ModulesPath = '/dev/modules';
+  ModuleListCapacity = 16384;
 
 var
   Relays: Int64;
@@ -369,14 +377,63 @@ begin
   Result := 0;
 end;
 
+procedure ShowModules;
+var
+  Handle: Int64;
+  Text: array[0..ModuleListCapacity - 1] of Char;
+  Count: Int64;
+begin
+  Handle := KernelOpen(ModulesPath, OpenRead);
+  if Handle < 0 then
+    Fail(Format('cannot open %s (error %d)', [ModulesPath, -Handle]));
+  Count := KernelRead(Handle, @Text[0], SizeOf(Text) - 1);
+  KernelClose(Handle);
+  if Count < 0 then
+    Fail(Format('cannot read %s (error %d)', [ModulesPath, -Count]));
+  if Count = 0 then
+    WriteLn('no driver modules')
+  else
+  begin
+    Text[Count] := #0;
+    Write(StrPas(@Text[0]));
+  end;
+end;
+
+procedure LoadModule(const Name: string);
+var
+  Handle: Int64;
+  Line: string;
+  Written: Int64;
+begin
+  Handle := KernelOpen(ModulesPath, OpenWrite);
+  if Handle < 0 then
+    Fail(Format('cannot open %s (error %d)', [ModulesPath, -Handle]));
+  Line := 'load ' + Name;
+  Written := KernelWrite(Handle, PChar(Line), Length(Line));
+  KernelClose(Handle);
+  if Written < 0 then
+    Fail(Format('module %s not loaded (error %d): the kernel log says why', [Name, -Written]));
+  WriteLn('loaded ', Name);
+end;
+
 var
   Verb: string;
 
 begin
+  Verb := ParamStr(1);
+  if (Verb = 'modules') and (ParamCount = 1) then
+  begin
+    ShowModules;
+    Exit;
+  end;
+  if (Verb = 'load') and (ParamCount = 2) then
+  begin
+    LoadModule(ParamStr(2));
+    Exit;
+  end;
   Relays := KernelOpen(RelaysPath, OpenRead or OpenWrite);
   if Relays < 0 then
     Fail(Format('cannot open %s (error %d)', [RelaysPath, -Relays]));
-  Verb := ParamStr(1);
   if (Verb = '') or (Verb = 'list') then
     List
   else if (Verb = 'trace') and (ParamCount = 3) and (ParamStr(3) = 'show') then
@@ -401,5 +458,5 @@ begin
     ClearLatency
   else
     Fail('usage: drivers [list] | trace ID on|off|show | restart ID | inject ID RULES|clear | enable ID | index | ' +
-      'mode NAME user|kernel | latency [clear]');
+      'mode NAME user|kernel | latency [clear] | modules | load NAME');
 end.

@@ -89,7 +89,7 @@ def write_if_changed(path, text):
 
 
 def name_hash(name):
-    """FNV-1a, 64 bits, of a symbol's name (Modules.Exports)."""
+    """FNV-1a, 64 bits, of a symbol's name (Modules.ExportTable)."""
     value = 0xCBF29CE484222325
     for byte in name.encode():
         value ^= byte
@@ -244,7 +244,7 @@ def write_exports(arguments, exports, interface, public, key_id, arch):
             fail(f'the export table\'s hashes of {symbol} and {hashes[value]} are equal')
         hashes[value] = symbol
     section_type = '%progbits' if arch == 'arm64' else '@progbits'
-    lines = ['# Written by scripts/build-modules.py: the kernel\'s export table (Modules.Exports).',
+    lines = ['# Written by scripts/build-modules.py: the kernel\'s export table (Modules.ExportTable).',
              f'\t.section .rodata.kernel_exports,"a",{section_type}',
              '\t.balign 8',
              '\t.globl KERNEL_EXPORT_TABLE',

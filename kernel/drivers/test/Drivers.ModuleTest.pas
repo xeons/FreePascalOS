@@ -67,6 +67,7 @@ begin
   DebugWrite(Greeting);
   DebugWrite(', its data reads ');
   DebugWriteDecimal(Counter);
+  DebugWriteLine('');
   DebugEndMessage;
 end;
 

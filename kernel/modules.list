@@ -24,14 +24,12 @@
 
 module usb-video
 description USB video class cameras (UVC)
-arch amd64
 roots Drivers.UsbVideo
 entry usb-drivers Drivers.UsbVideo RegisterUsbVideoDriver
 rule usb usb:ic0Eisc01
 
 module usb-audio
 description USB audio class devices
-arch amd64
 roots Drivers.UsbAudio
 entry usb-drivers Drivers.UsbAudio RegisterUsbAudioDriver
 rule usb usb:ic01isc01

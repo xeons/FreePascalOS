@@ -117,6 +117,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Runtime.Memory,
   Io.MatchRuleText;
 
 const
@@ -284,7 +285,7 @@ begin
     if FindListModule(List, Line.Words[1]) >= 0 then
       Exit(ModuleListDuplicateModule);
     Entry := @List.Modules[List.ModuleCount];
-    FillChar(Entry^, SizeOf(Entry^), 0);
+    ZeroMemory(@Entry^, SizeOf(Entry^));
     Entry^.Name := Line.Words[1];
     Entry^.LoadClass := ModuleLoadDemand;
     Entry^.FirstRule := List.RuleCount;

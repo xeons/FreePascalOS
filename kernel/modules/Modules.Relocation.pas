@@ -143,6 +143,9 @@ function ApplyModuleRelocations(constref Image: TModuleImage; constref Layout: T
 
 implementation
 
+uses
+  Runtime.Memory;
+
 {$push}{$Q-}{$R-}
 
 function ResolveModuleSymbols(constref Image: TModuleImage; SectionOffsets: PQWord; Base: QWord;
@@ -562,7 +565,7 @@ var
   Index: LongInt;
 begin
   Result := False;
-  FillChar(Failure, SizeOf(Failure), 0);
+  ZeroMemory(@Failure, SizeOf(Failure));
   IsArm := Image.Header^.Machine = ElfMachineAarch64;
   if IsArm then
   begin

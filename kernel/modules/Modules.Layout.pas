@@ -82,6 +82,9 @@ function SectionIsPlaced(constref Section: TElfSectionHeader): Boolean;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 const
   { No module is larger than this (the whole module area is 1 GiB). }
   MaximumModuleBytes = QWord(256) * 1024 * 1024;
@@ -146,7 +149,7 @@ var
   Start: QWord;
 begin
   Result := False;
-  FillChar(Layout, SizeOf(Layout), 0);
+  ZeroMemory(@Layout, SizeOf(Layout));
   for Index := 0 to LongInt(Image.SectionCount) - 1 do
     SectionOffsets[Index] := ModuleSectionNotPlaced;
 

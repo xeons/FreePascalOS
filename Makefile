@@ -51,6 +51,8 @@
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
 #   make driver-rebind-qemu-test  Drivers restarted, rebound, unbound and bound while in use; nothing left in the ledger
+#   make module-loader-qemu-test  Driver modules loaded: signed, unsigned, refused (bad signature, unknown
+#                   symbol, outside the KPI), usb-video by name, usb-audio on hot plug and at boot
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
@@ -595,7 +597,8 @@ $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FOR
 		rm -f $(KERNEL_OBJECT_DIRECTORY)/*.ppu; echo "$(KERNEL_FLAGS)" > $(KERNEL_FLAGS_STAMP); fi
 	@# FPC recompiles only the direct users of a changed interface: the
 	@# indirect ones (and the users of inline routines) are removed here.
-	@python3 scripts/invalidate-stale-units.py $(KERNEL_OBJECT_DIRECTORY) $(KERNEL_UNIT_DIRECTORIES)
+	@python3 scripts/invalidate-stale-units.py $(KERNEL_OBJECT_DIRECTORY) $(KERNEL_UNIT_DIRECTORIES) \
+		> $(KERNEL_OBJECT_DIRECTORY)/invalidated.txt && cat $(KERNEL_OBJECT_DIRECTORY)/invalidated.txt
 	@# Which modules are built in, the units the kernel carries for the
 	@# others; then, the kernel compiled, the modules against its units and
 	@# the export table its link takes (scripts/build-modules.py).
@@ -603,6 +606,13 @@ $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FOR
 		--generated $(MODULE_GENERATED_DIRECTORY) --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
 		$(addprefix --unit-directory ,$(KERNEL_UNIT_DIRECTORIES))
 	$(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas
+	@# Units recompiled in a cycle (Kernel.Threads and
+	@# Kernel.Arch.ContextSwitch) can be left recording each other's old
+	@# checksums after many were removed; the kernel's link does not mind,
+	@# but a module compiled against them would see them compile again. A
+	@# second pass makes them agree (it recompiles only those).
+	@if [ -s $(KERNEL_OBJECT_DIRECTORY)/invalidated.txt ]; then \
+		echo "$(TARGET_FPC) (second pass)"; $(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas; fi
 	python3 -I scripts/build-modules.py build --plan $(MODULE_GENERATED_DIRECTORY)/modules-plan.json \
 		--fpc "$(TARGET_FPC)" --flags "$(KERNEL_FLAGS)" --kernel-objects $(KERNEL_OBJECT_DIRECTORY) \
 		--rtl $(RTL_KERNEL_DIRECTORY) --output $(MODULE_DIRECTORY) --version $(SYSTEM_VERSION) \
@@ -1279,6 +1289,10 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 # second COM port and an SD card. DRIVERS= picks parts
 # (net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci);
 # TEST_KERNEL_OPTIONS=driver.check=all for checking mode.
+.PHONY: module-loader-qemu-test
+module-loader-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-module-loader.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 .PHONY: driver-rebind-qemu-test
 driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)

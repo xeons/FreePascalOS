@@ -148,6 +148,9 @@ function ModuleSymbolType(constref Symbol: TElf64Symbol): Byte;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 function SectionAt(Sections: PElfSectionHeader; Index: LongWord): PElfSectionHeader; inline;
 begin
   Result := @Sections[Index];
@@ -186,7 +189,7 @@ var
   Symbol: PElf64Symbol;
   SymbolTables: LongWord;
 begin
-  FillChar(Image, SizeOf(Image), 0);
+  ZeroMemory(@Image, SizeOf(Image));
   if (Contents = nil) or (Size < SizeOf(TElf64FileHeader)) then
     Exit(ModuleImageTooSmall);
   Header := PElf64FileHeader(Contents);
