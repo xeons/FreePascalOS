@@ -113,6 +113,12 @@ type
   not, when it did not recover. Passive level. }
 function RecoverNodeByRestart(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
   Capacity: PtrUInt): TRecoveryRestartOutcome;
+{ The ladder's restart of a node whose driver failed without being
+  stopped (a fault in its start, a stop that faulted): what its driver
+  took is reclaimed, the function fenced and Reset run, and the node is
+  started again. Passive level. }
+function RecoverFailedNode(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
 { The ladder gave up on Node: with CallStop, it and what depends on it
   stop (its class devices failed, as an unbind; the dependents wait for
   it); without (its driver did not return), nothing of its driver is
@@ -1039,6 +1045,51 @@ begin
   FreeKernelMemory(Action);
 end;
 
+function RecoverFailedNode(Node: PDeviceNode; Reset: TRecoveryResetRoutine; Context: Pointer; Reason: PChar;
+  Capacity: PtrUInt): TRecoveryRestartOutcome;
+var
+  Owner: LongWord;
+begin
+  Result := RecoveryRestartRefused;
+  if Capacity > 0 then
+    Reason[0] := #0;
+  if (Node = nil) or (Node^.State <> DeviceStateFailed) or (Node^.HeldStatus <> 0) then
+  begin
+    CopyText(Reason, 'it is not failed', Capacity);
+    Exit;
+  end;
+  AcquireMutex(ActionLock);
+  Owner := LongWord(Node^.Id);
+  ForgetNodeHealthReporters(Node);
+  { Its class devices wait for the driver to come back. }
+  HoldClassDevicesOfNode(Owner, ClassHoldWait, 0);
+  FenceNode(Node);
+  { Threads of its driver may still run: its registers become the fence
+    page's instead of being unmapped under them. }
+  FenceLedgerDeviceMemory(Owner);
+  UnregisterPowerHandlersOf(Owner);
+  MarkLedgerOwnerRemoved(Owner);
+  if CheckRemovedOwner(Owner, 'its driver''s failure') > 0 then
+    ReclaimLedgerOwner(Owner);
+  if Assigned(Reset) then
+    Reset(Node, Context);
+  { No BoundCount to give back: a failed start never counted, a failed
+    stop gave its count back (MarkDeviceNodeFailed). }
+  if PrepareNodeForBinding(Node) then
+    BindDevices;
+  if Node^.State = DeviceStateStarted then
+    RetryFailedChildren(Node);
+  SettleClassDevicesOfNode(Owner);
+  if Node^.State = DeviceStateStarted then
+    Result := RecoveryRestartRecovered
+  else
+  begin
+    CopyText(Reason, @Node^.StatusText[0], Capacity);
+    Result := RecoveryRestartNotStarted;
+  end;
+  ReleaseMutex(ActionLock);
+end;
+
 function DisableFailedNode(Node: PDeviceNode; CallStop: Boolean; Reason: PChar): LongWord;
 var
   Action: PAbiDeviceAction;
@@ -1068,6 +1119,8 @@ begin
     HoldClassDevicesOfNode(LongWord(Node^.Id), ClassHoldFail, 0);
     SettleClassDevicesOfNode(LongWord(Node^.Id));
     MarkDeviceNodeFailed(Node, Reason);
+    { Its registers are the fence page's from now on. }
+    FenceLedgerDeviceMemory(LongWord(Node^.Id));
   end;
   FenceNode(Node);
   HoldDeviceNode(Node, DeviceStatusStartFailedDriver, Reason);

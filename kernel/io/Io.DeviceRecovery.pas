@@ -134,7 +134,9 @@ uses
   Io.PciBus,
   Io.PciReset,
   Io.PciErrorRecovery,
-  Io.Pci;
+  Io.Pci,
+  Kernel.RecoveryPoints,
+  Modules.Loader;
 
 const
   PendingCapacity = 32;
@@ -479,7 +481,10 @@ begin
   Reset.Strength := Strength;
   Reset.Text[0] := #0;
   Reset.Done := False;
-  Outcome := RecoverNodeByRestart(Node, @ResetForRecovery, @Reset, Reason, Capacity);
+  if Node^.State = DeviceStateFailed then
+    Outcome := RecoverFailedNode(Node, @ResetForRecovery, @Reset, Reason, Capacity)
+  else
+    Outcome := RecoverNodeByRestart(Node, @ResetForRecovery, @Reset, Reason, Capacity);
   if Reset.Text[0] <> #0 then
     SayNode(Node, @Reset.Text[0], nil);
   Result := Outcome = RecoveryRestartRecovered;
@@ -636,6 +641,13 @@ begin
   until False;
 end;
 
+{ A driver call that faulted, unwound at its recovery point
+  (Io.DriverCalls). }
+procedure NoteDriverCallFault(Node: PDeviceNode);
+begin
+  ReportDeviceFailure(Node, DeviceFailureDriverFault, 'a fault in its driver''s routine');
+end;
+
 { The device manager's deadlines (Io.DriverCalls). }
 procedure NoteDriverCallHang(Node: PDeviceNode; What: PChar);
 begin
@@ -715,6 +727,11 @@ begin
   PendingCount := 0;
   RegisterBusRecovery(DeviceBusPci, nil, @ResetPciNode);
   SetDriverCallWatchdog(@NoteDriverCallHang);
+  SetDriverCallFaultReport(@NoteDriverCallFault);
+  { Faults in modules' code survived at the device manager's and the
+    frameworks' recovery points. }
+  SetRecoverableCodeQuery(@IsModuleCodeAddress);
+  InitializeRecoveryPoints;
   SetPciRecoveryRestart(@RestartBelowPort);
 end;
 

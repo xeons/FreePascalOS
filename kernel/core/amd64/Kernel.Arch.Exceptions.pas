@@ -69,6 +69,21 @@ type
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
 procedure SetUserExceptionHandler(Handler: TUserExceptionHandler);
 procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
+
+type
+  { Offered a kernel-mode exception the kernel would panic on
+    (Kernel.RecoveryPoints): True if it changed Frame so that the thread
+    goes on (resumed at a recovery point). Called with interrupts
+    disabled; takes no lock. }
+  TKernelFaultHandler = function(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord): Boolean;
+
+procedure SetKernelFaultHandler(Handler: TKernelFaultHandler);
+{ Frame returns to Resume(Argument) instead of the instruction that
+  faulted (the argument register set; the stack pointer is the
+  resumed routine's own business). }
+procedure ArchRedirectFrame(Frame: PTrapFrame; Resume: Pointer; Argument: Pointer);
+{ The interrupted code ran with interrupts enabled. }
+function ArchFrameInterruptsEnabled(Frame: PTrapFrame): Boolean;
 procedure SetMachineCheckHandler(Handler: TMachineCheckHandler);
 { At start, before the source can send an NMI. }
 procedure AddNonMaskableInterruptHandler(Handler: TNonMaskableInterruptHandler);
@@ -182,6 +197,26 @@ procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
 begin
   UserDebugTrapHandler := Handler;
 end;
+
+var
+  KernelFaultHandler: TKernelFaultHandler = nil;
+
+procedure ArchRedirectFrame(Frame: PTrapFrame; Resume: Pointer; Argument: Pointer);
+begin
+  Frame^.Rip := QWord(Resume);
+  Frame^.Rdi := QWord(Argument);
+end;
+
+function ArchFrameInterruptsEnabled(Frame: PTrapFrame): Boolean;
+begin
+  Result := (Frame^.Rflags and RflagsInterruptEnable) <> 0;
+end;
+
+procedure SetKernelFaultHandler(Handler: TKernelFaultHandler);
+begin
+  KernelFaultHandler := Handler;
+end;
+
 
 function IsProcessorException(Vector: Byte): Boolean;
 begin
@@ -348,6 +383,12 @@ begin
     UserExceptionHandler(Frame, ExceptionNames[Vector], FaultAddress);
     Exit;
   end;
+
+  { A driver's fault, survived at its recovery point. Not a machine
+    check's or an NMI's (handled above, or never survivable). }
+  if (Vector <> VectorNonMaskableInterrupt) and (Vector <> VectorMachineCheck) and
+     Assigned(KernelFaultHandler) and KernelFaultHandler(Frame, ExceptionNames[Vector], FaultAddress) then
+    Exit;
 
   SetPanicTraceStart(TrapFrameInstructionPointer(Frame), TrapFrameFramePointer(Frame));
   BeginKernelPanic(PanicUnhandledProcessorException, 'unhandled processor exception');

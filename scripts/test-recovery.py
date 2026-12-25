@@ -249,6 +249,10 @@ if shell:
           wait_for_pattern(r'recovered from a fault in its driver', 60))
     check('module fault: the ladder started it again',
           wait_for_pattern(r'\[recovery\][^\n]*\(recovery-test\): recovered', 60))
+    check('module fault: its register mapping switched to the fence page',
+          wait_for_pattern(r'register mappings switched to the fence page', 30))
+    check('module fault: the faulted start\'s mapping reads all ones',
+          wait_for_pattern(r"faulted start's mapping reads 0x(?i:ffffffff)", 30))
     check('module fault: the test driver runs', wait_for_pattern(r'\[recovery-test\][^\n]*running', 30))
 
     # --- The hung NVMe request -----------------------------------------------

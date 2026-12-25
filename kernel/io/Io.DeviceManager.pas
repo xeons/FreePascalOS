@@ -233,7 +233,10 @@ uses
   Io.DeviceStartPlanning,
   Kernel.LedgerOwners,
   Io.ResourceLedger,
-  Io.RuntimePower;
+  Io.RuntimePower,
+  Kernel.RecoveryPoints,
+  Io.RecoveryPolicy,
+  Io.DeviceRecovery;
 
 const
   DisableListLength = 256;
@@ -996,9 +999,24 @@ end;
 
 { The driver's StartDevice as the node's ledger owner (a node bound
   again after its driver's removal is no longer removed). }
+type
+  TStartCall = record
+    Node: PDeviceNode;
+    Driver: PDriverDescription;
+    Status: TDeviceStartStatus;
+  end;
+  PStartCall = ^TStartCall;
+
+procedure CallStartDevice(Argument: Pointer);
+begin
+  PStartCall(Argument)^.Status := PStartCall(Argument)^.Driver^.StartDevice(PStartCall(Argument)^.Node);
+end;
+
 function RunDriverStart(Node: PDeviceNode; Driver: PDriverDescription): TDeviceStartStatus;
 var
   PreviousOwner: LongWord;
+  Call: TStartCall;
+  Point: TRecoveryPoint;
 begin
   Inc(StartSequenceCounter);
   Node^.StartSequence := StartSequenceCounter;
@@ -1012,7 +1030,20 @@ begin
     local_pci_probe; Io.RuntimePower). }
   PrepareRuntimePowerForStart(Node);
   PreviousOwner := EnterLedgerOwner(LongWord(Node^.Id));
-  Result := Driver^.StartDevice(Node);
+  { A fault in the start is unwound here (Kernel.RecoveryPoints): the
+    start failed, and the recovery ladder takes the node. }
+  Call.Node := Node;
+  Call.Driver := Driver;
+  Call.Status := DeviceStartFailed;
+  if CallWithRecoveryPoint(@CallStartDevice, @Call, Point) then
+    Result := Call.Status
+  else
+  begin
+    SayRecoveredFault(Point, @Node^.Location[0], 'start');
+    SetNodeReason(Node, 'a fault in its driver''s start');
+    Result := DeviceStartFailed;
+    ReportDeviceFailure(Node, DeviceFailureDriverFault, 'a fault in its start');
+  end;
   LeaveLedgerOwner(PreviousOwner);
   FinishRuntimePowerStart(Node, Result = DeviceStartOk);
 end;

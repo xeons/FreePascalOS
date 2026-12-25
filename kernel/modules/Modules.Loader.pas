@@ -86,6 +86,9 @@ function LoadedModuleCount: LongInt;
 function GetLoadedModule(Index: LongInt; out Info: TLoadedModuleInfo): Boolean;
 { The loaded module whose block holds Address; -1 if none. }
 function FindModuleOfAddress(Address: QWord): LongInt;
+{ Address is in a loaded module's code. No lock, no allocation (the
+  exception handler's recovery points ask). }
+function IsModuleCodeAddress(Address: QWord): Boolean;
 { Signatures must verify (driver.require-signature). }
 function ModuleSignaturesRequired: Boolean;
 

@@ -42,6 +42,12 @@ interface
 
 { Frees what can be freed of Owner's; how many things were freed. }
 function ReclaimLedgerOwner(Owner: LongWord): LongWord;
+{ Recovery's fence for a driver that may still be running (it faulted,
+  or its stop did not return): Owner's device memory mappings are
+  switched to the fence page (Memory.DeviceMapping.FenceDeviceMemory)
+  rather than unmapped, so its stale pointers neither fault nor reach
+  the device; how many were. Passive level. }
+function FenceLedgerDeviceMemory(Owner: LongWord): LongWord;
 
 implementation
 
@@ -129,6 +135,51 @@ begin
   DebugWrite(': reclaimed ');
   DebugWriteDecimal(Result);
   DebugWriteLine(' of what its driver left');
+  DebugEndMessage;
+end;
+
+function FenceLedgerDeviceMemory(Owner: LongWord): LongWord;
+var
+  Entries: array[0..Batch - 1] of TLedgerEntry;
+  Count: LongInt;
+  Index: LongInt;
+  Skip: LongInt;
+  More: Boolean;
+  Fenced: Boolean;
+  Previous: TLedgerOwner;
+  Node: PDeviceNode;
+begin
+  Result := 0;
+  if Owner = LedgerOwnerKernel then
+    Exit;
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  Skip := 0;
+  repeat
+    Count := CopyLedgerEntries(Owner, Skip, @Entries[0], Batch, More);
+    Fenced := False;
+    for Index := 0 to Count - 1 do
+      if (Entries[Index].Kind = DeviceLedgerDeviceMemory) and
+         FenceDeviceMemory(Pointer(PtrUInt(Entries[Index].Key)), Entries[Index].Size) then
+      begin
+        Inc(Result);
+        Fenced := True;
+      end
+      else
+        Inc(Skip);
+  until (Count = 0) or (not More and not Fenced);
+  LeaveLedgerOwner(Previous);
+  if Result = 0 then
+    Exit;
+  Node := FindDeviceNode(Owner);
+  DebugBeginMessage;
+  DebugWriteTag('ledger');
+  if Node <> nil then
+    DebugWrite(@Node^.Location[0])
+  else
+    DebugWriteDecimal(Owner);
+  DebugWrite(': ');
+  DebugWriteDecimal(Result);
+  DebugWriteLine(' register mappings switched to the fence page');
   DebugEndMessage;
 end;
 
