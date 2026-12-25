@@ -34,8 +34,12 @@
   an I2C device's bus (Driver.I2cBus: its address, GPIO lines, ACPI
   methods) over its grant (Driver.GrantI2cBus) and modelled for tests
   (Driver.I2cReplay); a HID collection's bus (Driver.HidBus, modelled
-  there too) over its grant (Driver.GrantHidBus); a driver package's
-  manifest (Driver.Manifest).
+  there too) over its grant (Driver.GrantHidBus); a PCI function's bus
+  (Driver.PciBus: configuration space, BARs, interrupts, DMA) over its
+  grant (Driver.GrantPciBus; modelled for tests by Driver.PciModel,
+  built with the tests, beside the kernel's policy unit) and the virtio
+  PCI transport on it (Driver.VirtioPci); a driver package's manifest
+  (Driver.Manifest).
   /bin/driverhost runs one driver package from /lib/drivers with it.
 }
 unit Driver.Contents;
@@ -62,7 +66,11 @@ uses
   Driver.HidBus,
   Driver.GrantHidBus,
   Driver.Manifest,
-  Driver.UsbAccessRules;
+  Driver.UsbAccessRules,
+  PendingDriversAbi,
+  Driver.PciBus,
+  Driver.GrantPciBus,
+  Driver.VirtioPci;
 
 implementation
 

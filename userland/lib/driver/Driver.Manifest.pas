@@ -39,7 +39,8 @@
                              driver.test=usb (an I2C one: driver.test=i2c)
     [publishes] classes      "keyboard-light", "gamepad", "camera", "serial",
                              "service" (a user-mode class service's
-                             driver), "sensor", "nvmem", "test"
+                             driver), "sensor", "nvmem", "test",
+                             "random", "input", "block" (1.5)
     [service] port = "NAME"  the class service's port the driver service
                              connects the host to (DriverClassService)
     [[match]]                each a table of conditions, all to hold:
@@ -67,6 +68,18 @@
                              power, enumeration and sleep methods)
       dsm = ["UUID/1,2"]     the _DSM functions it may call, per UUID
                              (function 0, the query, always)
+    [[match]] of a PCI function (1.5): bus = "pci" and
+      id = ["pci:v1AF4d1044", "pci:v10EC"]   vendor and device, or the
+                             vendor alone
+      pci-class = "FF0000/FF0000"  the class code under a mask (Linux's
+                             PCI_DEVICE_CLASS)
+    [grant] of a PCI function (1.5):
+      dma = true             DMA buffers (in a domain of its own)
+      ports = true           its I/O BARs
+      config-write = ["0x40-0x4F"]  configuration registers it may write
+                             (its own, past the standard header)
+      aspm = true, ltr = true  the link's ASPM and clock request bits,
+                             the LTR enable
 
   An id (or text) list makes one index match per item (with the table's
   other conditions). Errors name the line.
@@ -80,7 +93,8 @@ interface
 uses
   SysUtils,
   Classes,
-  Abi.SystemCalls;
+  Abi.SystemCalls,
+  PendingDriversAbi;
 
 type
   EManifest = class(Exception);
@@ -103,6 +117,10 @@ type
     AcpiFunctions: array of TAbiDriverAcpiFunctions;
     { [service] port: the class service's port ('' none). }
     ServicePort: string;
+    { 1.5, a PCI driver's [grant]: DriverPciRight*, the configuration
+      ranges it may write. }
+    PciRights: LongWord;
+    PciRanges: array of TAbiDriverPciConfigRange;
   end;
 
 { Raises EManifest on what it cannot read. }
@@ -113,6 +131,10 @@ function LoadDriverManifest(const Path: string): TDriverManifest;
 function ManifestToServiceEntry(const Manifest: TDriverManifest): TAbiDriverServiceDriver;
 function ClassKindOfName(const Name: string): LongWord;
 function ClassKindName(Kind: LongWord): string;
+{ 1.5: whether the manifest's matches are PCI functions' (its grant
+  policy then goes to the kernel before its entry), and the policy. }
+function ManifestIsPci(const Manifest: TDriverManifest): Boolean;
+function ManifestToPciPolicy(const Manifest: TDriverManifest): TAbiDriverServicePciPolicy;
 
 implementation
 
@@ -137,6 +159,12 @@ begin
     Result := DriverClassSerial
   else if Name = 'service' then
     Result := DriverClassService
+  else if Name = 'random' then
+    Result := DriverClassRandom
+  else if Name = 'input' then
+    Result := DriverClassInput
+  else if Name = 'block' then
+    Result := DriverClassBlock
   else
     Result := 0;
 end;
@@ -152,6 +180,9 @@ begin
     DriverClassNvmem: Result := 'nvmem';
     DriverClassSerial: Result := 'serial';
     DriverClassService: Result := 'service';
+    DriverClassRandom: Result := 'random';
+    DriverClassInput: Result := 'input';
+    DriverClassBlock: Result := 'block';
   else
     Result := 'unknown';
   end;
@@ -319,12 +350,30 @@ type
     TextKind: LongWord;
   end;
 
-{ usb:vXXXX or usb:vXXXXpYYYY into Match. }
+{ usb:vXXXX or usb:vXXXXpYYYY (pci:vXXXX or pci:vXXXXdYYYY for a PCI
+  match) into Match. }
 procedure ApplyId(Line: LongInt; const Id: string; var Match: TAbiDriverMatch);
 var
   Rest: string;
   ProductAt: LongInt;
 begin
+  if Match.Bus = DeviceBusPci then
+  begin
+    if Copy(Id, 1, 5) <> 'pci:v' then
+      Fail(Line, 'a PCI id (pci:vXXXXdYYYY) was expected: ' + Id);
+    Rest := Copy(Id, 6, MaxInt);
+    ProductAt := Pos('d', LowerCase(Rest));
+    if ProductAt = 0 then
+      Match.Vendor := ParseHex(Line, Rest)
+    else
+    begin
+      Match.Vendor := ParseHex(Line, Copy(Rest, 1, ProductAt - 1));
+      Match.Product := ParseHex(Line, Copy(Rest, ProductAt + 1, MaxInt));
+    end;
+    if (Match.Vendor > $FFFF) or ((Match.Product <> DriverMatchAny) and (Match.Product > $FFFF)) then
+      Fail(Line, 'a PCI id has 16-bit vendor and device: ' + Id);
+    Exit;
+  end;
   if Copy(Id, 1, 5) <> 'usb:v' then
     Fail(Line, 'a USB id (usb:vXXXXpYYYY) was expected: ' + Id);
   Rest := Copy(Id, 6, MaxInt);
@@ -357,8 +406,20 @@ begin
   begin
     if Unquote(Line, Value) = 'i2c' then
       Table.Fields.Bus := DeviceBusI2c
+    else if Unquote(Line, Value) = 'pci' then
+      Table.Fields.Bus := DeviceBusPci
     else if Unquote(Line, Value) <> 'usb' then
-      Fail(Line, 'only USB and I2C matches are known');
+      Fail(Line, 'only USB, I2C and PCI matches are known');
+  end
+  else if Key = 'pci-class' then
+  begin
+    Range := Unquote(Line, Value).Split(['/']);
+    if Length(Range) <> 2 then
+      Fail(Line, 'a class code and mask (CCSSPP/MMMMMM) was expected: ' + Value);
+    Table.Fields.DeviceClass := ParseHex(Line, Range[0]);
+    Table.Fields.DeviceSubclass := ParseHex(Line, Range[1]);
+    if (Table.Fields.DeviceClass > $FFFFFF) or (Table.Fields.DeviceSubclass > $FFFFFF) then
+      Fail(Line, 'a 24-bit class code and mask were expected: ' + Value);
   end
   else if (Key = 'acpi-id') or (Key = 'compatible') or (Key = 'name') then
   begin
@@ -443,6 +504,7 @@ var
   Part: LongInt;
   Number: LongInt;
   Character: Char;
+  Range: TAbiDriverPciConfigRange;
 begin
   if Key = 'acpi-methods' then
   begin
@@ -480,6 +542,45 @@ begin
       end;
       SetLength(Manifest.AcpiFunctions, Length(Manifest.AcpiFunctions) + 1);
       Manifest.AcpiFunctions[High(Manifest.AcpiFunctions)] := Entry;
+    end;
+  end
+  else if (Key = 'dma') or (Key = 'ports') or (Key = 'aspm') or (Key = 'ltr') then
+  begin
+    if (Value <> 'true') and (Value <> 'false') then
+      Fail(Line, 'true or false was expected: ' + Value);
+    if Value = 'true' then
+    begin
+      if Key = 'dma' then
+        Manifest.PciRights := Manifest.PciRights or DriverPciRightDma
+      else if Key = 'ports' then
+        Manifest.PciRights := Manifest.PciRights or DriverPciRightPorts
+      else if Key = 'aspm' then
+        Manifest.PciRights := Manifest.PciRights or DriverPciRightAspm
+      else
+        Manifest.PciRights := Manifest.PciRights or DriverPciRightLtr;
+    end;
+  end
+  else if Key = 'config-write' then
+  begin
+    Items := ParseStringArray(Line, Value);
+    for Index := 0 to High(Items) do
+    begin
+      Numbers := Items[Index].Split(['-']);
+      if Length(Numbers) = 1 then
+      begin
+        SetLength(Numbers, 2);
+        Numbers[1] := Numbers[0];
+      end;
+      if Length(Numbers) <> 2 then
+        Fail(Line, 'a range (0xFIRST-0xLAST) was expected: ' + Items[Index]);
+      if Length(Manifest.PciRanges) >= DriverPciMaximumConfigRanges then
+        Fail(Line, Format('more than %d configuration ranges', [DriverPciMaximumConfigRanges]));
+      Range.First := ParseHex(Line, StringReplace(Trim(Numbers[0]), '0x', '', [rfIgnoreCase]));
+      Range.Last := ParseHex(Line, StringReplace(Trim(Numbers[1]), '0x', '', [rfIgnoreCase]));
+      if (Range.First < $40) or (Range.Last > $FFF) or (Range.First > Range.Last) then
+        Fail(Line, 'a configuration range within 0x40-0xFFF was expected: ' + Items[Index]);
+      SetLength(Manifest.PciRanges, Length(Manifest.PciRanges) + 1);
+      Manifest.PciRanges[High(Manifest.PciRanges)] := Range;
     end;
   end
   else if Key <> 'kind' then
@@ -603,7 +704,9 @@ begin
       raise EManifest.Create('unknown mode: ' + Result.Modes[Index]);
   for Index := 0 to High(Tables) do
   begin
-    if Tables[Index].Fields.Bus = DeviceBusI2c then
+    if (Tables[Index].Fields.Bus = DeviceBusPci) and (Length(Tables[Index].Texts) <> 0) then
+      raise EManifest.Create('acpi-id, compatible and name are I2C match keys')
+    else if Tables[Index].Fields.Bus = DeviceBusI2c then
     begin
       if (Length(Tables[Index].Texts) = 0) or (Length(Tables[Index].Ids) <> 0) then
         raise EManifest.Create('an I2C match needs an acpi-id, compatible or name (and no USB id)');
@@ -684,6 +787,27 @@ begin
     raise EManifest.CreateFmt('more than %d _DSM UUIDs', [DriverIndexMaximumAcpiFunctions]);
   for Index := 0 to High(Manifest.AcpiFunctions) do
     Result.AcpiFunctions[Index] := Manifest.AcpiFunctions[Index];
+end;
+
+function ManifestIsPci(const Manifest: TDriverManifest): Boolean;
+begin
+  Result := (Length(Manifest.Matches) > 0) and (Manifest.Matches[0].Bus = DeviceBusPci);
+end;
+
+function ManifestToPciPolicy(const Manifest: TDriverManifest): TAbiDriverServicePciPolicy;
+var
+  Index: LongInt;
+begin
+  Result := Default(TAbiDriverServicePciPolicy);
+  Result.Header.Size := SizeOf(Result);
+  Result.Header.Kind := DriverServiceRegisterPciPolicy;
+  if Length(Manifest.Name) >= DriverNameLength then
+    raise EManifest.Create('the name is too long');
+  Move(Manifest.Name[1], Result.Name[0], Length(Manifest.Name));
+  Result.Rights := Manifest.PciRights;
+  Result.RangeCount := Length(Manifest.PciRanges);
+  for Index := 0 to High(Manifest.PciRanges) do
+    Result.Ranges[Index] := Manifest.PciRanges[Index];
 end;
 
 end.
