@@ -275,12 +275,60 @@ begin
   StopMediatekReorder(ReorderTid, Pool);
 end;
 
+{ mt7921's duplicate check: mac80211's ieee80211_rx_h_check_dup on the
+  frames mt76 does not mark RX_FLAG_DUP_VALIDATED. }
+procedure TestDuplicates;
+var
+  Last: array[0..16] of Word;
+  Frame: array[0..31] of Byte;
+  Index: Integer;
+begin
+  for Index := 0 to 16 do
+    Last[Index] := $FFFF;
+  { QoS data from the AP, TID 2, normal ack, sequence control 0x0450. }
+  FillChar(Frame, SizeOf(Frame), 0);
+  Frame[0] := $88;
+  Frame[1] := $02;
+  Frame[4] := $02;
+  Frame[22] := $50;
+  Frame[23] := $04;
+  Frame[24] := 2;
+  Check(not ReorderValidatesDuplicates(@Frame[0], 26, 0), 'dup: no session, mac80211 checks');
+  Check(ReorderValidatesDuplicates(@Frame[0], 26, 1 shl 2), 'dup: a session on its TID, DUP_VALIDATED');
+  Check(not ReorderValidatesDuplicates(@Frame[0], 26, 1 shl 3), 'dup: a session on another TID only');
+  Frame[24] := 2 or $20;
+  Check(not ReorderValidatesDuplicates(@Frame[0], 26, 1 shl 2), 'dup: the no-ack policy is outside the session');
+  Frame[24] := 2 or $60;
+  Check(ReorderValidatesDuplicates(@Frame[0], 26, 1 shl 2), 'dup: block-ack policy in the session');
+  Frame[24] := $0A;
+  Check(not ReorderValidatesDuplicates(@Frame[0], 26, $FF), 'dup: TID 10 has no session (mask 0x0f)');
+  Frame[0] := $C8;
+  Frame[24] := 2;
+  Check(not ReorderValidatesDuplicates(@Frame[0], 26, $FF), 'dup: a QoS null is not status->aggr');
+  Frame[0] := $88;
+  Frame[4] := $01;
+  Check(not ReorderValidatesDuplicates(@Frame[0], 26, $FF), 'dup: group-addressed is not status->aggr');
+  Frame[4] := $02;
+  Frame[0] := $08;
+  Check(not ReorderValidatesDuplicates(@Frame[0], 24, $FF), 'dup: non-QoS data is not status->aggr');
+  { The check itself (shared with rtw88). }
+  Frame[0] := $88;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[2] = $0450), 'dup: the first copy, remembered');
+  Frame[1] := $0A;
+  Check(IsDuplicateFrame(Last, @Frame[0], 26), 'dup: a retry of the last one is dropped');
+  Frame[23] := $05;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 26) and (Last[2] = $0550), 'dup: a retry of a new number passes');
+  Frame[0] := $08;
+  Check(not IsDuplicateFrame(Last, @Frame[0], 24) and (Last[16] = $0550), 'dup: non-QoS frames in entry 16');
+end;
+
 procedure TestMediatekBlockAck;
 begin
   TestCommands;
   TestActionFrames;
   TestReorder;
   TestBlockAckRequest;
+  TestDuplicates;
 end;
 
 end.

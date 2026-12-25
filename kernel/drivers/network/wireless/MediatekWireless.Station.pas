@@ -136,6 +136,7 @@ uses
   MediatekWireless.BringUp,
   MediatekWireless.Country,
   MediatekWireless.BlockAck,
+  MediatekWireless.BlockAckCommands,
   Debug.Output;
 
 const
@@ -695,6 +696,9 @@ begin
   Clear(Adapter);
   Send(Adapter, McuCeCommand(McuCeSetEdca), BuildEdca(@Adapter^.CommandBuffer[0], BssIndex, 0, Association.UseQos),
     False);
+  { sta_info_alloc: last_seq_ctrl starts at USHRT_MAX. }
+  for Index := Low(Adapter^.LastSequenceControl) to High(Adapter^.LastSequenceControl) do
+    Adapter^.LastSequenceControl[Index] := $FFFF;
   Adapter^.Associated := True;
   Adapter^.PowerSave := False;
   Result := True;
@@ -1018,6 +1022,18 @@ begin
     WirelessFrameReceived(Adapter^.Wireless, Frame, Length, Info);
 end;
 
+{ The TIDs with a receive block-ack session (wcid->aggr), bit n for
+  TID n. }
+function ActiveReorderTids(Adapter: PMediatekAdapter): Byte;
+var
+  Tid: Integer;
+begin
+  Result := 0;
+  for Tid := 0 to 7 do
+    if Adapter^.Reorder[Tid].Active then
+      Result := Result or Byte(1 shl Tid);
+end;
+
 procedure ReceiveFrame(Adapter: PMediatekAdapter; Data: PByte; Length: Integer);
 var
   Frame: TReceivedFrame;
@@ -1044,6 +1060,13 @@ begin
     moves its TID's reorder window (the 802.11 layer drops control
     frames). }
   if InterceptMediatekBlockAckRequest(Adapter, Body, Frame.Length) then
+    Exit;
+  { mac80211's ieee80211_rx_h_check_dup for the access point's frames,
+    except those mt76's reordering marked RX_FLAG_DUP_VALIDATED (QoS
+    data of a TID with a session: the reorder buffer drops the copies). }
+  if Adapter^.Associated and (Frame.Length >= 24) and SameAddress(@Body[10], @Adapter^.Bssid[0]) and
+    not ReorderValidatesDuplicates(Body, Frame.Length, ActiveReorderTids(Adapter)) and
+    IsDuplicateFrame(Adapter^.LastSequenceControl, Body, Frame.Length) then
     Exit;
   { Block-ack requests and DELBAs are the driver's (mac80211's for mt76). }
   if (Body[0] = $D0) and not Frame.DecryptFailed and (((Body[1] and $40) = 0) or Frame.Decrypted) and

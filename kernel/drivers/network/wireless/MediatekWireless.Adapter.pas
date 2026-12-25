@@ -221,6 +221,9 @@ type
     BlockAckCount: Integer;
     { mac80211's unexpected_agg: one DELBA for a TID without a session. }
     UnexpectedBlockAck: TUnexpectedBlockAck;
+    { sta->last_seq_ctrl of the access point (IEEE80211_NUM_TIDS + 1):
+      mac80211's ieee80211_rx_h_check_dup for frames outside a session. }
+    LastSequenceControl: array[0..16] of Word;
     { Frames are built here by the worker. }
     WorkerFrame: array[0..63] of Byte;
 

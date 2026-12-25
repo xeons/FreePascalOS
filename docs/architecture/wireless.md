@@ -850,9 +850,18 @@ hardware.**
   `unexpected_agg` set once per TID and cleared only at a session start
   (and with a new station), the reorder lock held around every buffer
   change with the worker's timeouts and the receive path, frames freed
-  exactly once. Left: mt7921 frames outside a session get no duplicate
-  check (mac80211's `ieee80211_rx_h_check_dup`; the replay check
-  covers protected networks).
+  exactly once. Duplicate detection (also 2026-12-25): mac80211's
+  `ieee80211_rx_h_check_dup` on the access point's frames once
+  associated, skipped (as mt76's `RX_FLAG_DUP_VALIDATED`) for unicast
+  QoS data, not QoS null, not no-ack, of a TID with a session, whose
+  copies the reorder buffer drops; a retry repeating the last sequence
+  control of its TID (or of the non-QoS frames) is dropped,
+  `last_seq_ctrl` from USHRT_MAX at association; control, extension,
+  null-function and group-addressed frames unchecked. Before, open
+  networks handed retransmitted copies to IP (the replay check covers
+  protected frames only). `IsDuplicateFrame` and
+  `ReorderValidatesDuplicates` are `MediatekWireless.BlockAckCommands`'
+  (rtw88 uses the first), host-tested in `WirelessTest.MediatekBlockAck`.
 - `MediatekWireless.Worker`: a thread per adapter ("mt76-work"):
   block-ack requests, the reorder timeouts, runtime power management.
 - `MediatekWireless.PowerManagement`: runtime power management (mt792x's

@@ -414,7 +414,8 @@ multicast addr1), and added mac80211's duplicate detection
 the AP's last sequence control of its TID, or of its non-QoS frames, is
 dropped; `last_seq_ctrl` from USHRT_MAX at the station's add; control,
 extension, null-function and group-addressed frames unchecked;
-`IsDuplicateFrame` in `RealtekWirelessAc.BlockAckFrames`, host-tested).
+`IsDuplicateFrame`, since shared with mt7921 in
+`MediatekWireless.BlockAckCommands`, host-tested).
 Before, open networks handed retransmitted copies to IP. Matched: the
 BAR parse and the release up to its start, the DELBA's bytes (recipient,
 reason 38, protected under MFP), `unexpected_agg` once per TID and

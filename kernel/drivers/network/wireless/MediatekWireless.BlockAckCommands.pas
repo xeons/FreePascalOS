@@ -151,6 +151,21 @@ function NoteUnexpectedBlockAck(var State: TUnexpectedBlockAck; Tid: Byte): Bool
 procedure ClearUnexpectedBlockAck(var State: TUnexpectedBlockAck; Tid: Byte);
 { The TIDs whose DELBA is to go out now (the pending bits taken). }
 function TakeUnexpectedBlockAcks(var State: TUnexpectedBlockAck): Byte;
+{ ieee80211_rx_h_check_dup (IEEE 802.11-2012 9.3.2.10) for a frame
+  (its 802.11 header first) from the station whose sta->last_seq_ctrl
+  is Last (IEEE80211_NUM_TIDS + 1 entries, from USHRT_MAX): True for a
+  retransmission (the retry bit) whose sequence control equals the last
+  one of its TID (QoS data) or of the non-QoS frames; otherwise the
+  sequence control is remembered. Control and extension frames, (QoS)
+  null functions and group-addressed frames are not checked (False).
+  Shared by rtw88 and mt7921, which both leave it to mac80211; whole
+  frames only (no RX_FLAG_AMSDU_MORE subframes). }
+function IsDuplicateFrame(var Last: array of Word; Frame: PByte; Length: Integer): Boolean;
+{ mt76_rx_aggr_reorder's RX_FLAG_DUP_VALIDATED, which makes mac80211
+  skip that check: unicast QoS data that is not a QoS null
+  (status->aggr), not under the no-ack policy, of a TID with a session
+  (wcid->aggr[tid]; ActiveTids has bit n for TID n). }
+function ReorderValidatesDuplicates(Frame: PByte; Length: Integer; ActiveTids: Byte): Boolean;
 
 implementation
 
@@ -352,6 +367,66 @@ function TakeUnexpectedBlockAcks(var State: TUnexpectedBlockAck): Byte;
 begin
   Result := State.Pending;
   State.Pending := 0;
+end;
+
+function IsDuplicateFrame(var Last: array of Word; Frame: PByte; Length: Integer): Boolean;
+var
+  Index, QosOffset: Integer;
+  SequenceControl: Word;
+begin
+  Result := False;
+  if (Length < 24) or (High(Last) < 16) then
+    Exit;
+  { IEEE80211_FTYPE_CTL and IEEE80211_FTYPE_EXT. }
+  if (Frame[0] and $04) <> 0 then
+    Exit;
+  { ieee80211_is_any_nullfunc: IEEE80211_STYPE_NULLFUNC and
+    IEEE80211_STYPE_QOS_NULLFUNC data frames. }
+  if ((Frame[0] and $FC) = $48) or ((Frame[0] and $FC) = $C8) then
+    Exit;
+  { is_multicast_ether_addr(hdr->addr1): only an MLD keeps those. }
+  if (Frame[4] and 1) <> 0 then
+    Exit;
+  { ieee80211_parse_qos: seqno_idx is the TID for QoS data
+    (IEEE80211_QOS_CTL_TID_MASK), IEEE80211_NUM_TIDS otherwise. }
+  Index := 16;
+  if (Frame[0] and $8C) = $88 then
+  begin
+    { ieee80211_get_qos_ctl: after the fourth address when there is one. }
+    if (Frame[1] and 3) = 3 then
+      QosOffset := 30
+    else
+      QosOffset := 24;
+    if Length < QosOffset + 2 then
+      Exit;
+    Index := Frame[QosOffset] and $0F;
+  end;
+  SequenceControl := Frame[22] or (Word(Frame[23]) shl 8);
+  if ((Frame[1] and $08) <> 0) and (Last[Index] = SequenceControl) then
+    Exit(True);
+  Last[Index] := SequenceControl;
+end;
+
+function ReorderValidatesDuplicates(Frame: PByte; Length: Integer; ActiveTids: Byte): Boolean;
+var
+  QosOffset: Integer;
+  Tid: Byte;
+begin
+  Result := False;
+  { ieee80211_is_data_qos, not ieee80211_is_qos_nullfunc, unicast. }
+  if (Length < 24) or ((Frame[0] and $8C) <> $88) or ((Frame[0] and $FC) = $C8) or ((Frame[4] and 1) <> 0) then
+    Exit;
+  if (Frame[1] and 3) = 3 then
+    QosOffset := 30
+  else
+    QosOffset := 24;
+  if Length < QosOffset + 2 then
+    Exit;
+  { IEEE80211_QOS_CTL_ACK_POLICY_NOACK (1 in bits 5-6). }
+  if ((Frame[QosOffset] shr 5) and 3) = 1 then
+    Exit;
+  Tid := Frame[QosOffset] and $0F;
+  Result := (Tid < BlockAckTids) and ((ActiveTids and (1 shl Tid)) <> 0);
 end;
 
 end.
