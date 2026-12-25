@@ -2286,6 +2286,20 @@ $(DEVICE_CLASSES_TEST): tools/DeviceClassesTest/DeviceClassesTest.pas kernel/io/
 device-classes-test: $(DEVICE_CLASSES_TEST)
 	$(DEVICE_CLASSES_TEST)
 
+# The runtime power state machine (docs/architecture/
+# driver-framework-runtime-power.md): use counts, idle delays, parents
+# kept up by their children, suppliers, failures, deferred resumes.
+RUNTIME_POWER_TEST := build/tools/RuntimePowerTest
+
+$(RUNTIME_POWER_TEST): tools/RuntimePowerTest/RuntimePowerTest.pas kernel/io/Io.RuntimePowerEngine.pas \
+		shared/Runtime.Memory.pas
+	@mkdir -p build/tools/runtime-power-test-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -FEbuild/tools -FUbuild/tools/runtime-power-test-units $<
+
+.PHONY: runtime-power-host-test
+runtime-power-host-test: $(RUNTIME_POWER_TEST)
+	$(RUNTIME_POWER_TEST)
+
 # The legacy Memory Stick driver (ms_block) over a simulated stick: boot
 # page and register encodings, the scan's map, reads with ECC states,
 # writes, the cache, failures and power cuts.
