@@ -323,14 +323,15 @@ begin
   if RegionIsEmpty(Region) then
     Exit;
   OffsetRegion(Region, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
+  { The back buffer must be the panel (turned, when the screen is): a
+    device that came back at another size (Server.ScreenPresence could
+    not set its mode again) would have the copy run past its
+    framebuffer's lines or the back buffer's. Nothing is shown then. }
+  if (Screen^.BackBuffer.Width <> ScreenWidth(Screen)) or (Screen^.BackBuffer.Height <> ScreenHeight(Screen)) then
+    Exit;
+  IntersectRegionWithRectangle(Region, MakeRectangle(0, 0, Screen^.BackBuffer.Width, Screen^.BackBuffer.Height));
   if Screen^.Rotation <> RotationNormal then
   begin
-    { The back buffer must be the panel turned: a device that came back
-      at another size (Server.ScreenPresence could not set its mode
-      again) would map the picture's pixels off both. }
-    if (Screen^.BackBuffer.Width <> ScreenWidth(Screen)) or (Screen^.BackBuffer.Height <> ScreenHeight(Screen)) then
-      Exit;
-    IntersectRegionWithRectangle(Region, MakeRectangle(0, 0, Screen^.BackBuffer.Width, Screen^.BackBuffer.Height));
     TurnRegion(Screen, Region, Panel);
     SortByTop(Panel);
     Started := KernelGetTime(TimeUptimeNanoseconds);

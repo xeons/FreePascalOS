@@ -634,8 +634,10 @@ the modes stay the panel's. Turning goes through `ChangeRotation`
 copies a turned screen a panel line at a time (each damaged
 rectangle's place on the panel, `PanelRectangle`; each pixel read from
 the back buffer where the turned picture has it, the pointer blended
-there) and flushes the panel's rectangles (nothing while the back buffer is
-not the panel turned: a panel that came back at another size); the
+there) and flushes the panel's rectangles. A screen, turned or not, is not
+presented while its back buffer is not the panel (turned): a panel
+that came back at another size and whose mode could not be set again
+shows nothing rather than having the copy run past its lines; the
 device's own cursor is not used on a turned screen (it cannot be
 turned). An absolute pointer
 (the panel's touchscreen) maps across the first screen, its position
