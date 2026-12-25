@@ -333,9 +333,14 @@ are the command's side.
   veneers and GOT slots are checked by the host test (decoded
   instruction by instruction), but **loading on real arm64 hardware is
   untested**: no arm64 machine, QEMU's or the Pi 5, has loaded a
-  module yet. The Pi boots with the drivers in its image until one has;
-  `BUILTIN=` on arm64 makes a module of each (its plan, which checks
-  every module's units, passes).
+  module yet. The Pi boots with the drivers in its image until one has.
+  `ARCH=arm64 BUILTIN=` builds the 50 modules with no warning and
+  `kpi-check` finds no violation; the host test links each and decodes
+  every relocated field (64673 checks), and that kernel passes QEMU
+  virt's boot test (EL1, EL2, `max`, GICv3) with its loader up and its
+  export table read. It loads no module there: modules come from the
+  system volume, and an arm64 system disk needs its C runtime (mlibc),
+  which the review did not build.
 - **The boot set** (storage and USB as boot modules the loader passes)
   is phase 6: today the drivers the system volume needs are built in,
   so `/lib/modules` can be read at all.
