@@ -1494,12 +1494,13 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/drivers/platform/Drivers.ChromeEcPowerDelivery.pas kernel/drivers/platform/Drivers.AmdPmcMailbox.pas \
 		kernel/drivers/hid/Drivers.HidFieldTable.pas kernel/drivers/hid/Drivers.HidSensors.pas \
 		kernel/io/Io.SensorMountMatrix.pas shared/SensorOrientation.pas \
+		userland/system/displayserver/Server.Rotation.pas userland/lib/drawing/Drawing.Rectangles.pas \
 		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
 		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/laptop-platform-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power -Fukernel/io \
-		-Fushared -Futools/LaptopPlatformTest -FEbuild/tools -FUbuild/tools/laptop-platform-units \
-		tools/LaptopPlatformTest/LaptopPlatformTest.pas
+		-Fushared -Futools/LaptopPlatformTest -Fuuserland/system/displayserver -Fuuserland/lib/drawing -FEbuild/tools \
+		-FUbuild/tools/laptop-platform-units tools/LaptopPlatformTest/LaptopPlatformTest.pas
 
 laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
 	$(LAPTOP_PLATFORM_TEST)

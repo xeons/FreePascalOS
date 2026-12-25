@@ -42,6 +42,12 @@
   (their bounding rectangle when there are many), so the device copies
   only those to the host.
 
+  A turned screen (Server.Screen's Rotation) is copied a panel line at
+  a time too: each rectangle's place on the panel (PanelRectangle) from
+  the top down, each pixel read from the back buffer where the turned
+  picture has it, the pointer blended over it there; the panel's
+  rectangles are flushed.
+
   Every pass is timed for the display server's statistics
   (Server.FrameStatistics); when checking (displayserver
   --check-presents, Server.PresentChecks) also counted on their own.
@@ -57,6 +63,7 @@ uses
   Drawing.Rectangles,
   Drawing.Regions,
   Drawing.Surfaces,
+  Server.Rotation,
   Server.Screen;
 
 { Region (desktop pixels) is right in the back buffers and goes to the
@@ -209,6 +216,78 @@ begin
     end;
 end;
 
+{ A turned screen: Region (the screen's pixels) put on the panel, a
+  panel line at a time, every rectangle's span on it. Panel: Region's
+  rectangles on the panel, ordered by their tops. }
+procedure CopyTurnedLines(Screen: PScreen; const Panel: TRegion);
+var
+  Cursor: TRectangle;
+  Bounds: TRectangle;
+  Rectangle: TRectangle;
+  Target: PLongWord;
+  Source: PLongWord;
+  { How far the back buffer's pixel moves for the next panel pixel. }
+  Step: PtrInt;
+  PanelY: LongInt;
+  PanelX: LongInt;
+  X: LongInt;
+  Y: LongInt;
+  StepX: LongInt;
+  StepY: LongInt;
+  Index: LongInt;
+  Pixel: LongWord;
+  Swap: Boolean;
+begin
+  Cursor := CursorOnScreen(Screen);
+  Bounds := RegionBounds(Panel);
+  Swap := Screen^.Device.Format <> DisplayFormatBlueGreenRed;
+  StepX := 0;
+  StepY := 0;
+  case Screen^.Rotation of
+    RotationLeftUp: StepY := 1;
+    RotationRightUp: StepY := -1;
+  else
+    StepX := -1;
+  end;
+  Step := PtrInt(StepY) * Screen^.BackBuffer.Stride + StepX;
+  for PanelY := Bounds.Top to Bounds.Bottom - 1 do
+  begin
+    Target := FramebufferLine(Screen, PanelY);
+    for Index := 0 to Panel.Count - 1 do
+    begin
+      Rectangle := Panel.Rectangles[Index];
+      if Rectangle.Top > PanelY then
+        Break;
+      if Rectangle.Bottom <= PanelY then
+        Continue;
+      ScreenPointOfPanel(Screen, Rectangle.Left, PanelY, X, Y);
+      Source := SurfaceLine(Screen^.BackBuffer, Y) + X;
+      for PanelX := Rectangle.Left to Rectangle.Right - 1 do
+      begin
+        Pixel := Source^;
+        if (X >= Cursor.Left) and (X < Cursor.Right) and (Y >= Cursor.Top) and (Y < Cursor.Bottom) then
+          Pixel := BlendColors(Pixel, SurfaceLine(Screen^.SoftwareCursorImage, Y - Cursor.Top)[X - Cursor.Left]);
+        if Swap then
+          Pixel := SwapRedAndBlue(Pixel);
+        Target[PanelX] := Pixel;
+        Inc(Source, Step);
+        Inc(X, StepX);
+        Inc(Y, StepY);
+      end;
+    end;
+  end;
+end;
+
+{ Region (the screen's pixels) on the panel. }
+procedure TurnRegion(Screen: PScreen; const Region: TRegion; out Panel: TRegion);
+var
+  Index: LongInt;
+begin
+  ClearRegion(Panel);
+  for Index := 0 to Region.Count - 1 do
+    AddRectangleToRegion(Panel, PanelRectangle(Screen, Region.Rectangles[Index]));
+end;
+
 procedure Flush(Screen: PScreen; const Rectangle: TRectangle);
 begin
   FlushDisplay(Screen^.Device, Rectangle.Left, Rectangle.Top, RectangleWidth(Rectangle), RectangleHeight(Rectangle));
@@ -232,6 +311,7 @@ end;
 procedure PresentScreen(Screen: PScreen);
 var
   Region: TRegion;
+  Panel: TRegion;
   Started: Int64;
   Elapsed: Int64;
 begin
@@ -243,6 +323,19 @@ begin
   if RegionIsEmpty(Region) then
     Exit;
   OffsetRegion(Region, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
+  if Screen^.Rotation <> RotationNormal then
+  begin
+    TurnRegion(Screen, Region, Panel);
+    SortByTop(Panel);
+    Started := KernelGetTime(TimeUptimeNanoseconds);
+    CopyTurnedLines(Screen, Panel);
+    Elapsed := KernelGetTime(TimeUptimeNanoseconds) - Started;
+    NotePresent(RegionArea(Panel), Elapsed);
+    if CheckingPresents then
+      NotePresentPass(Screen^.Number, RegionArea(Panel), Elapsed);
+    FlushRegion(Screen, Panel);
+    Exit;
+  end;
   SortByTop(Region);
   Started := KernelGetTime(TimeUptimeNanoseconds);
   CopyLines(Screen, Region);

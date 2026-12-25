@@ -509,6 +509,12 @@ const
     scales it once, as it composes, instead of the program filling a
     whole window with it first. Not answered. }
   RequestSetSurfaceScaling = 72;
+  { Window 0; Value: 1 the first display's rotation is locked (it keeps
+    the way it is turned, Server.AutoRotation), 0 it follows the device
+    again in tablet mode; Flags: DisplayRemember to keep it
+    (Display/RotationLock). Answered by EventDisplayDescribed for
+    display 0. }
+  RequestSetRotationLock = 73;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -553,9 +559,12 @@ const
   { The answer to RequestDescribeDisplay, RequestSetScale and
     RequestSetDisplayMode. Flags: DisplayExists, or 0 if there is no
     such display (nothing else is filled in). Width, Height: its size in
-    pixels; Value: its DPI; Code: its scale in percent; Left, Top,
-    SurfaceWidth, SurfaceHeight: its place and size on the desktop in
-    logical units. }
+    pixels (turned with its picture); Value: its DPI; Code: its scale in
+    percent; Left, Top, SurfaceWidth, SurfaceHeight: its place and size
+    on the desktop in logical units; Flags also DisplayCanRotate (it
+    turns by itself in tablet mode: it has an accelerometer),
+    DisplayRotationLocked, and its rotation in DisplayRotationMask
+    (DisplayRotation*). }
   EventDisplayDescribed = 113;
   { The answer to RequestDescribeDisplayMode. Width, Height: the mode in
     pixels, 0 if there is no such mode; Flags: DisplayModeCurrent if the
@@ -822,10 +831,21 @@ const
   HelloAnswersPings = $01;
 
   DisplayExists = $01;
+  DisplayCanRotate = $02;
+  DisplayRotationLocked = $04;
+  { EventDisplayDescribed's Flags and DisplayRotationMask: how the
+    picture is turned on the panel (the device's left side, right side
+    or bottom up). }
+  DisplayRotationMask = $30;
+  DisplayRotationNormal = $00;
+  DisplayRotationLeftUp = $10;
+  DisplayRotationRightUp = $20;
+  DisplayRotationBottomUp = $30;
   DisplayModeCurrent = $01;
-  { Flags of RequestSetScale and RequestSetDisplayMode: the server keeps
-    the new scale or mode in the system's settings (Display/N/Scale,
-    Display/N/Mode) and gives the display it the next time it starts.
+  { Flags of RequestSetScale, RequestSetDisplayMode and
+    RequestSetRotationLock: the server keeps the new scale, mode or lock
+    in the system's settings (Display/N/Scale, Display/N/Mode,
+    Display/RotationLock) and gives the display it the next time it starts.
     Without it the change lasts until the server ends. }
   DisplayRemember = $01;
 

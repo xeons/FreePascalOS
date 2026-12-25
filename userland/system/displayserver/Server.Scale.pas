@@ -221,8 +221,8 @@ var
   Index: LongInt;
 begin
   Message := NewMessage(EventScaleChanged, 0);
-  Message.Width := Screens[0].Device.Width;
-  Message.Height := Screens[0].Device.Height;
+  Message.Width := ScreenWidth(@Screens[0]);
+  Message.Height := ScreenHeight(@Screens[0]);
   Message.Value := Screens[0].Dpi;
   Message.Code := Screens[0].ScalePercent;
   for Index := 0 to ClientCount - 1 do

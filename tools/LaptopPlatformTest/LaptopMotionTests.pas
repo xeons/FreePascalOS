@@ -21,7 +21,9 @@
   (Drivers.HidSensors, after Linux's hid-sensor-hub, hid-sensor-accel-3d
   and hid-sensors' attributes), the mount matrix's text, the screen's
   orientation with its thresholds and hysteresis and the hinge angle
-  (SensorOrientation).
+  (SensorOrientation), and the display server's turned screen
+  (Server.Rotation: the picture's pixels on the panel, a touchscreen's
+  position across the turned picture).
 
   The descriptors are built here, item by item, laid out as a
   convertible's sensor hub lays its sensors out (an accelerometer in a
@@ -46,6 +48,8 @@ uses
   Drivers.HidSensors,
   Io.SensorMountMatrix,
   SensorOrientation,
+  Drawing.Rectangles,
+  Server.Rotation,
   LaptopTestChecks;
 
 type
@@ -377,6 +381,88 @@ begin
   Check(HingeAngle(Vector(9.81, 0, 0.5), Vector(9.81, 0.5, 0)) < 0, 'the hinge upright: undefined');
 end;
 
+procedure TestRotation;
+const
+  PanelWidth = 7;
+  PanelHeight = 4;
+  Maximum = 1000;
+var
+  Rotation: TScreenRotation;
+  Seen: array[0..PanelWidth * PanelHeight - 1] of Boolean;
+  PanelX, PanelY, X, Y: LongInt;
+  PictureWidth, PictureHeight: LongInt;
+  Each: TRectangle;
+  Alike, Within: Boolean;
+  Parsed: TScreenRotation;
+  Name: string;
+  PositionX, PositionY: LongInt;
+begin
+  for Rotation := Low(TScreenRotation) to High(TScreenRotation) do
+  begin
+    Name := RotationName(Rotation);
+    Check(ParseRotation(Name, Parsed) and (Parsed = Rotation), 'rotation ' + Name + ': its name');
+    PictureWidth := PanelWidth;
+    PictureHeight := PanelHeight;
+    if RotationIsQuarter(Rotation) then
+    begin
+      PictureWidth := PanelHeight;
+      PictureHeight := PanelWidth;
+    end;
+    FillChar(Seen, SizeOf(Seen), 0);
+    Alike := True;
+    Within := True;
+    for PanelY := 0 to PanelHeight - 1 do
+      for PanelX := 0 to PanelWidth - 1 do
+      begin
+        PicturePointOfPanel(Rotation, PanelWidth, PanelHeight, PanelX, PanelY, X, Y);
+        if (X < 0) or (X >= PictureWidth) or (Y < 0) or (Y >= PictureHeight) then
+        begin
+          Within := False;
+          Continue;
+        end;
+        Seen[Y * PictureWidth + X] := True;
+        { The picture's pixel's rectangle is that panel pixel. }
+        Each := TurnedRectangle(Rotation, PanelWidth, PanelHeight, MakeRectangle(X, Y, 1, 1));
+        if (Each.Left <> PanelX) or (Each.Top <> PanelY) or (RectangleWidth(Each) <> 1) or
+           (RectangleHeight(Each) <> 1) then
+          Alike := False;
+      end;
+    Check(Within, 'rotation ' + Name + ': every panel pixel shows one of the picture''s');
+    for X := 0 to High(Seen) do
+      if not Seen[X] then
+        Within := False;
+    Check(Within, 'rotation ' + Name + ': and every picture pixel is shown');
+    Check(Alike, 'rotation ' + Name + ': a pixel''s rectangle is where it is shown');
+    Each := TurnedRectangle(Rotation, PanelWidth, PanelHeight, MakeRectangle(0, 0, PictureWidth, PictureHeight));
+    Check((Each.Left = 0) and (Each.Top = 0) and (Each.Right = PanelWidth) and (Each.Bottom = PanelHeight),
+      'rotation ' + Name + ': the whole picture is the whole panel');
+  end;
+  { Left side up: the picture's top along the panel's left edge, its
+    left along the panel's bottom (the panel's top left shows the
+    picture's top right). }
+  PicturePointOfPanel(RotationLeftUp, PanelWidth, PanelHeight, 0, 0, X, Y);
+  Check((X = PanelHeight - 1) and (Y = 0), 'left-up: the panel''s top left shows the picture''s top right');
+  PicturePointOfPanel(RotationRightUp, PanelWidth, PanelHeight, 0, 0, X, Y);
+  Check((X = 0) and (Y = PanelWidth - 1), 'right-up: the panel''s top left shows the picture''s bottom left');
+  PicturePointOfPanel(RotationBottomUp, PanelWidth, PanelHeight, 0, 0, X, Y);
+  Check((X = PanelWidth - 1) and (Y = PanelHeight - 1), 'bottom-up: the panel''s top left shows its bottom right');
+  { A touch where the panel shows a picture pixel lands on that pixel. }
+  for Rotation := Low(TScreenRotation) to High(TScreenRotation) do
+  begin
+    PositionX := 0;
+    PositionY := 0;
+    TurnPanelPosition(Rotation, Maximum, PositionX, PositionY);
+    PicturePointOfPanel(Rotation, Maximum + 1, Maximum + 1, 0, 0, X, Y);
+    Check((PositionX = X) and (PositionY = Y), 'rotation ' + RotationName(Rotation) +
+      ': a touch at the panel''s top left is on the picture pixel shown there');
+    PositionX := 250;
+    PositionY := 900;
+    TurnPanelPosition(Rotation, Maximum, PositionX, PositionY);
+    PicturePointOfPanel(Rotation, Maximum + 1, Maximum + 1, 250, 900, X, Y);
+    Check((PositionX = X) and (PositionY = Y), 'rotation ' + RotationName(Rotation) + ': and anywhere else');
+  end;
+end;
+
 procedure TestMotionSensors;
 begin
   TestConvertibleHub;
@@ -385,6 +471,7 @@ begin
   TestHwdbEntries;
   TestOrientation;
   TestHinge;
+  TestRotation;
 end;
 
 end.

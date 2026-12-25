@@ -105,6 +105,7 @@ uses
   SerialLineSettings,
   CharacterColumns,
   DriverRings,
+  SensorOrientation,
   Sys.SerialSettingsText,
   Sys.SerialPorts,
   Sys.Cameras,
