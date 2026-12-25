@@ -33,8 +33,10 @@
   (Linux: at the namespace scan) and its state initialized then
   (acpi_bus_init_power: the resources of the state it is in counted);
   every PCI function's companion is asked about as it is attached
-  (Io.PciPower.PreparePciCompanionPower), so the resources the PCI
-  devices share are counted from boot.
+  (Io.PciPower.PreparePciCompanionPower), and every ACPI platform
+  device whose _PR0 names resources once the namespace is loaded
+  (InitializeAcpiPlatformDevicePower), so the resources the devices
+  share are counted from boot.
   Power resources are counted only by the devices this unit manages:
   Firmware.AcpiFans and system sleep's wake arming (Io.AcpiWake) turn
   theirs on and off themselves, as before; unused resources are never
@@ -94,6 +96,12 @@ function AcpiDeviceHasMethod(Node: Pointer; Name: PChar): Boolean;
 function AcpiStateName(State: Byte): PChar;
 { How many power resources are known and how many are on now. }
 procedure CountAcpiPowerResources(out Known, TurnedOn: LongInt);
+{ Once the namespace is loaded: every ACPI platform device whose _PR0
+  names power resources initialized (acpi_bus_attach's
+  acpi_bus_init_power: the resources of the state it is in counted), so
+  a resource it shares with a managed device (an I2C controller and the
+  touchpad below it) is not turned off under it. }
+procedure InitializeAcpiPlatformDevicePower;
 
 implementation
 
@@ -104,10 +112,12 @@ uses
   Firmware.AmlValues,
   Firmware.AmlNamespace,
   Firmware.AmlInterpreter,
-  Firmware.AcpiDeviceWalk;
+  Firmware.AcpiDeviceWalk,
+  Io.PlatformDevices;
 
 const
-  { Every PCI function's companion is counted from boot (Io.PciPower). }
+  { Every PCI function's companion is counted from boot (Io.PciPower),
+    and every ACPI platform device with power resources (its load). }
   MaximumDevices = 256;
   MaximumResources = 64;
   MaximumListed = 8;
@@ -842,6 +852,23 @@ begin
   else
     Result := 'unknown';
   end;
+end;
+
+procedure InitializeAcpiPlatformDevicePower;
+var
+  Index: Integer;
+  Device: PPlatformDevice;
+begin
+  if not AcpiNamespaceIsLoaded then
+    Exit;
+  Enter;
+  for Index := 0 to PlatformDeviceCount - 1 do
+  begin
+    Device := PlatformDeviceAt(Index);
+    if (Device <> nil) and (Device^.Node <> nil) and (Device^.PowerResourceCount > 0) then
+      InitializedDevice(Device^.Node);
+  end;
+  Leave;
 end;
 
 procedure CountAcpiPowerResources(out Known, TurnedOn: LongInt);

@@ -79,6 +79,7 @@ uses
   Firmware.AcpiPciRouting,
   Io.Pci,
   Io.AcpiDevices,
+  Io.AcpiDevicePower,
   Io.AcpiEmbeddedController,
   Debug.Output,
   Debug.RepeatGate;
@@ -574,6 +575,9 @@ begin
   ReportLoad(Tables, Failures, BuildPciRouting);
   ReportPlatformDevices(EnumerateAcpiDevices);
   Loaded := True;
+  { acpi_bus_attach's acpi_bus_init_power for the devices with power
+    resources: their resources counted from the start. }
+  InitializeAcpiPlatformDevicePower;
 end;
 
 function AcpiNamespaceIsLoaded: Boolean;
