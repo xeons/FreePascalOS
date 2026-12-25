@@ -36,7 +36,7 @@ BacklightLevels
 SerialLineSettings
 
 [subject memory]
-Memory.KernelHeap: AllocateKernelMemory AllocateZeroedKernelMemory FreeKernelMemory SetKernelMemoryOwner
+Memory.KernelHeap: AllocateKernelMemory AllocateZeroedKernelMemory FreeKernelMemory SetKernelMemoryOwner KernelHeapArenaOf
 Memory.DeviceMapping: MapDeviceMemory UnmapDeviceMemory
 Memory.Layout: PhysicalToVirtual RoundUpToPage RoundDownToPage PagesForBytes
 Memory.PhysicalPages: AllocateZeroedPhysicalPage AllocateZeroedPhysicalPageBelow AllocateZeroedContiguousPhysicalPages FreePhysicalPage GetPhysicalMemoryStatistics

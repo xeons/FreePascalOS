@@ -254,6 +254,10 @@ if shell:
     check('usb: the stick\'s disk is there and reads', stick is not None)
 
     # --- A fault in module code --------------------------------------------
+    check('separated allocations: the test module\'s blocks are in its own heap arena',
+          wait_for_pattern(r'\[recovery-test\][^\n]*its blocks are in its own heap arena', 60))
+    check('separated allocations: its write past its block faulted on the guard page',
+          wait_for_pattern(r'recoveryfault: its start writes past its heap block', 30))
     check('module fault: the start faulted and was unwound at its recovery point',
           wait_for_pattern(r'recovered from a fault in its driver', 60))
     check('module fault: the ladder started it again',

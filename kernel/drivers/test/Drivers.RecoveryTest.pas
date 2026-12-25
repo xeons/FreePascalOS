@@ -52,6 +52,7 @@ uses
   Processes.Thread,
   Relay.Index,
   Memory.DeviceMapping,
+  Memory.KernelHeap,
   Debug.Output;
 
 const
@@ -61,12 +62,15 @@ const
   EduIdentification = $00;
   EduRegisterBytes = 4096;
   ThreadPriority = 12;
+  { A small block and a large one (its own pages, guard pages around). }
+  SmallProbeBytes = 64;
+  LargeProbeBytes = 8192;
+  HeapBlockHeaderBytes = 16;
+  PageBytes = 4096;
 
 var
   Matches: array[0..1] of TDeviceMatch;
   Description: TDriverDescription;
-  { Written through by the deliberate fault (never set). }
-  Nowhere: PLongWord = nil;
   Registers: PByte;
   StaleRegisters: PByte;
   FaultedOnce: Boolean;
@@ -85,7 +89,9 @@ begin
 end;
 
 { driver.test=recoveryfault: the first start faults in this module's
-  own code (the fault-in= rules fault before the driver's code runs). }
+  own code (the fault-in= rules fault before the driver's code runs):
+  it writes past the end of its large heap block, into the guard page
+  after it (its separated allocations). }
 function FaultWanted: Boolean;
 begin
   Result := not FaultedOnce and DriverTestOptionHas('recoveryfault');
@@ -128,6 +134,7 @@ var
   Pci: PPciDevice;
   Bar: TPciBar;
   Identification: LongWord;
+  Small, Large: PByte;
 begin
   Result := DeviceStartFailed;
   Pci := PciOfNode(Node);
@@ -150,14 +157,37 @@ begin
   Registers := MapDeviceMemory(Bar.PhysicalAddress, EduRegisterBytes);
   if Registers = nil then
     Exit;
+  { Separated allocations: this module's blocks come from its own heap
+    arena. }
+  Small := AllocateKernelMemory(SmallProbeBytes);
+  Large := AllocateKernelMemory(LargeProbeBytes);
+  if (Small <> nil) and (Large <> nil) and (KernelHeapArenaOf(Small) > 0) and
+     (KernelHeapArenaOf(Small) = KernelHeapArenaOf(Large)) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('recovery-test');
+    DebugWrite(@Node^.Location[0]);
+    DebugWrite(': its blocks are in its own heap arena (');
+    DebugWriteDecimal(KernelHeapArenaOf(Small));
+    DebugWriteLine(')');
+    DebugEndMessage;
+  end
+  else
+    Say(Node, 'its blocks are in the kernel''s heap');
   if FaultWanted then
   begin
-    Say(Node, 'driver.test=recoveryfault: its start writes through nil');
+    Say(Node, 'driver.test=recoveryfault: its start writes past its heap block into the guard page');
     { What the next start looks at; the mapping stays the faulted
-      start's, left for recovery to fence. }
+      start's, left for recovery to fence (the blocks are lost to the
+      fault, as a faulted driver's are until its module is unloaded). }
     StaleRegisters := Registers;
-    Nowhere^ := $DEAD;
+    { The block's pages end PageBytes - 16 bytes after the last whole
+      page its data starts in; the next page is the guard. }
+    PByte(Large)[((LargeProbeBytes + HeapBlockHeaderBytes + PageBytes - 1) div PageBytes) * PageBytes -
+      HeapBlockHeaderBytes] := $DE;
   end;
+  FreeKernelMemory(Small);
+  FreeKernelMemory(Large);
   Identification := PLongWord(Registers + EduIdentification)^;
   if (Identification and $FF) <> $ED then
   begin

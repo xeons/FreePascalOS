@@ -418,13 +418,36 @@ begin
   Module.SymbolCount := Kept;
 end;
 
+{ The kernel heap's arena for an allocation from Caller
+  (Memory.KernelHeap, "separated allocations"): a module's code gets
+  its module's (its index and one), anything else the kernel's. No lock,
+  as IsModuleCodeAddress. }
+function ModuleArenaOfCaller(Caller: QWord): LongInt;
+var
+  Index: LongInt;
+begin
+  Result := 0;
+  if not AddressIsInModuleArea(Caller) then
+    Exit;
+  for Index := 0 to ModuleCount - 1 do
+    if (Caller >= Modules[Index].CodeStart) and (Caller < Modules[Index].CodeEnd) then
+    begin
+      if Index < KernelHeapArenaLimit then
+        Result := Index + 1;
+      Exit;
+    end;
+end;
+
 procedure InitializeModuleLoader;
+var
+  ArenasOn: Boolean;
 begin
   InitializeMutex(LoaderLock);
   InitializeModuleArea;
   ModuleCount := 0;
   LoaderReady := KernelExportTableIsValid;
   SetModuleSymbolRoutines(@FindModuleSymbol, @IsModuleCodeAddress);
+  ArenasOn := SetKernelHeapArenas(@ModuleArenaOfCaller);
   DebugBeginMessage;
   DebugWriteTag('modules');
   if LoaderReady then
@@ -441,6 +464,13 @@ begin
   else
     DebugWriteLine('no export table: modules cannot be loaded');
   DebugEndMessage;
+  if not ArenasOn then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('modules');
+    DebugWriteLine('no address space for heap arenas: modules allocate from the kernel''s');
+    DebugEndMessage;
+  end;
 end;
 
 function ModuleSignaturesRequired: Boolean;

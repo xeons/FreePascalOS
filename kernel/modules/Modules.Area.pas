@@ -56,7 +56,8 @@ type
 
 procedure InitializeModuleArea;
 { A block of PageCount zeroed pages, mapped read-write and not
-  executable; 0 if the area or memory is used up. }
+  executable, an unmapped guard page after it; 0 if the area or memory
+  is used up. }
 function AllocateModuleBlock(PageCount: QWord): QWord;
 { Gives PageCount pages from Address the permissions of Protection. }
 function ProtectModulePages(Address, PageCount: QWord; Protection: TModuleProtection): Boolean;
@@ -167,14 +168,17 @@ begin
   Result := 0;
   if PageCount = 0 then
     Exit;
-  Result := TakeRange(PageCount);
+  { An unmapped guard page after every block: a module's stray write
+    past its data faults instead of reaching the next module
+    (driver-framework-recovery.md, "Separated allocations"). }
+  Result := TakeRange(PageCount + 1);
   if Result = 0 then
     Exit;
   { The kernel's general pages: those of the kernel image are never freed,
     a refused or (later) unloaded module's are. }
   if not MapNewPages(Result, PageCount, PageUsageGeneral, MappingWritable) then
   begin
-    GiveRange(Result, PageCount);
+    GiveRange(Result, PageCount + 1);
     Exit(0);
   end;
   PagesInUse := PagesInUse + PageCount;
@@ -217,7 +221,7 @@ begin
   if (Address = 0) or (PageCount = 0) then
     Exit;
   UnmapAndFreePages(Address, PageCount);
-  GiveRange(Address, PageCount);
+  GiveRange(Address, PageCount + 1);
   PagesInUse := PagesInUse - PageCount;
 end;
 

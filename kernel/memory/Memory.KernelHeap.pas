@@ -31,6 +31,19 @@
   which lets FreeKernelMemory work with nothing but the pointer and catch
   double frees and stray pointers.
 
+  Modules get their own (docs/architecture/driver-framework-recovery.md,
+  "Separated allocations"; Linux's per-user kmem_cache and
+  CONFIG_RANDOM_KMALLOC_CACHES, whose kmalloc picks a copy of the
+  caches by the caller's address): an allocation whose caller is a
+  module's code is served by that module's arena, size classes of its
+  own carved from slabs of SlabPages pages in its own window of the
+  dynamic region, each slab followed by an unmapped guard page; its
+  large blocks have a guard page before and after. A module's stray
+  write past a block reaches its own blocks or faults, never the
+  kernel's or another module's. The kernel's own allocations (and a
+  module's made through a kernel routine) stay in the kernel's size
+  classes.
+
   With the kernel option "heapchecks" (Memory.HeapChecks) blocks are
   filled when they are allocated and when they are freed, small blocks
   carry a guard after the requested bytes, and freed small blocks wait
@@ -84,6 +97,25 @@ type
 
 procedure SetKernelHeapInjection(Injection: TKernelHeapInjection);
 
+const
+  { Arena 0 is the kernel's; 1 .. KernelHeapArenaLimit modules'. }
+  KernelHeapArenaLimit = 128;
+
+type
+  { The arena of an allocation made from code at Caller (a return
+    address): 0 for the kernel's, 1 .. KernelHeapArenaLimit for a
+    module's. Lock free, any level the heap is called at. }
+  TKernelHeapArenaQuery = function(Caller: QWord): LongInt;
+
+{ Turns the modules' arenas on (the module loader, before the first
+  module): their windows reserved. False if the address space is not
+  there. Passive level. }
+function SetKernelHeapArenas(Query: TKernelHeapArenaQuery): Boolean;
+{ The arena Block (from AllocateKernelMemory) came from; -1 if none. }
+function KernelHeapArenaOf(Block: Pointer): LongInt;
+{ What a module's arena holds: blocks in use and pages (its slabs'). }
+procedure KernelHeapArenaUse(Arena: LongInt; out Blocks, Pages: QWord);
+
 type
   { The resource ledger's (Io.ResourceLedger) record of a block taken or
     given back by an owner whose driver is in checking mode: Frame is
@@ -133,9 +165,29 @@ type
     PagesOwned: QWord;
   end;
 
+const
+  { A module arena's slab: pages carved into one class's blocks, then
+    an unmapped guard page. }
+  SlabPages = 4;
+  { Each module arena's window of the dynamic region: 1 GiB. }
+  ArenaWindowBytes = QWord(1) shl 30;
+
+type
+  TModuleArena = record
+    Classes: array[0..SizeClassCount - 1] of TSizeClass;
+    { The next slab's address in its window. }
+    NextSlab: QWord;
+    Slabs: QWord;
+  end;
+
 var
   SizeClasses: array[0..SizeClassCount - 1] of TSizeClass;
   HeapLock: TSpinLock;
+  { The modules' arenas: their windows one after another from
+    ArenaWindowsStart. }
+  ModuleArenas: array[1..KernelHeapArenaLimit] of TModuleArena;
+  ArenaWindowsStart: QWord = 0;
+  ArenaQuery: TKernelHeapArenaQuery = nil;
   LargeAllocationCount: QWord;
   LargeAllocationPages: QWord;
   HeapReclaimer: TKernelHeapReclaimer;
@@ -283,70 +335,131 @@ end;
 
 { Puts a small block on its class's free list. Called with the heap
   lock held. }
+{ The arena of a small block's address: 0 outside the windows. }
+function ArenaOfAddress(Address: QWord): LongInt;
+begin
+  Result := 0;
+  if (ArenaWindowsStart <> 0) and (Address >= ArenaWindowsStart) and
+     (Address - ArenaWindowsStart < QWord(KernelHeapArenaLimit) * ArenaWindowBytes) then
+    Result := LongInt((Address - ArenaWindowsStart) div ArenaWindowBytes) + 1;
+end;
+
+type
+  PSizeClass = ^TSizeClass;
+
+{ The size class Block's arena keeps it in. }
+function ClassOf(Block: PBlockHeader): PSizeClass;
+var
+  Arena: LongInt;
+begin
+  Arena := ArenaOfAddress(QWord(Block));
+  if Arena = 0 then
+    Result := @SizeClasses[Block^.SizeClass]
+  else
+    Result := @ModuleArenas[Arena].Classes[Block^.SizeClass];
+end;
+
 procedure PushFreeSmallBlock(Block: PBlockHeader);
 var
-  ClassIndex: LongWord;
+  SizeClass: PSizeClass;
 begin
-  ClassIndex := Block^.SizeClass;
+  SizeClass := ClassOf(Block);
   Block^.Magic := HeaderMagicFree;
-  Block^.NextFree := SizeClasses[ClassIndex].FreeList;
-  SizeClasses[ClassIndex].FreeList := Block;
+  Block^.NextFree := SizeClass^.FreeList;
+  SizeClass^.FreeList := Block;
 end;
 
 { Splits a fresh page into blocks for the class. Called with the heap
   lock held. }
-function RefillSizeClass(ClassIndex: Integer): Boolean;
+procedure CarveBlocks(ClassIndex: Integer; Start: PByte; Bytes: QWord);
 var
-  PagePhysical: QWord;
-  PageStart: PByte;
   BlockSize: QWord;
   Offset: QWord;
   Block: PBlockHeader;
 begin
-  PagePhysical := AllocatePhysicalPage(PageUsageKernelHeap);
-  if PagePhysical = 0 then
-    Exit(False);
-
-  PageStart := PByte(PhysicalToVirtual(PagePhysical));
   BlockSize := SizeClassBytes[ClassIndex];
   Offset := 0;
-  while Offset + BlockSize <= PageSize do
+  while Offset + BlockSize <= Bytes do
   begin
-    Block := PBlockHeader(PageStart + Offset);
+    Block := PBlockHeader(Start + Offset);
     Block^.SizeClass := Byte(ClassIndex);
     if KernelHeapCheckLevel <> HeapChecksOff then
       FillNewFreeBlock(Block);
     PushFreeSmallBlock(Block);
     Offset := Offset + BlockSize;
   end;
+end;
 
+function RefillSizeClass(ClassIndex: Integer): Boolean;
+var
+  PagePhysical: QWord;
+begin
+  PagePhysical := AllocatePhysicalPage(PageUsageKernelHeap);
+  if PagePhysical = 0 then
+    Exit(False);
+  CarveBlocks(ClassIndex, PByte(PhysicalToVirtual(PagePhysical)), PageSize);
   Inc(SizeClasses[ClassIndex].PagesOwned);
   Result := True;
 end;
 
-function AllocateSmallBlock(ClassIndex: Integer; ByteCount: QWord; Owner: LongWord): Pointer;
+{ A module arena's next slab for ClassIndex: mapped outside the heap
+  lock (taken again here), its guard page left unmapped. Called and
+  returns with the heap lock held (PreviousLevel: the level to go back
+  to). }
+function RefillArenaClass(Arena: LongInt; ClassIndex: Integer; var PreviousLevel: TPriorityLevel): Boolean;
+var
+  Slab: QWord;
+begin
+  Result := False;
+  Slab := ModuleArenas[Arena].NextSlab;
+  if Slab + (SlabPages + 1) * PageSize > ArenaWindowsStart + QWord(Arena) * ArenaWindowBytes then
+    Exit;
+  ModuleArenas[Arena].NextSlab := Slab + (SlabPages + 1) * PageSize;
+  ReleaseSpinLock(HeapLock, PreviousLevel);
+  Result := MapNewPages(Slab, SlabPages, PageUsageKernelHeap, MappingWritable);
+  PreviousLevel := AcquireSpinLock(HeapLock);
+  if not Result then
+    Exit;
+  CarveBlocks(ClassIndex, PByte(Slab), SlabPages * PageSize);
+  Inc(ModuleArenas[Arena].Classes[ClassIndex].PagesOwned, SlabPages);
+  Inc(ModuleArenas[Arena].Slabs);
+end;
+
+function AllocateSmallBlock(ClassIndex: Integer; ByteCount: QWord; Owner: LongWord; Arena: LongInt): Pointer;
 var
   PreviousLevel: TPriorityLevel;
   Block: PBlockHeader;
+  SizeClass: PSizeClass;
+  Refilled: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(HeapLock);
+  if Arena = 0 then
+    SizeClass := @SizeClasses[ClassIndex]
+  else
+    SizeClass := @ModuleArenas[Arena].Classes[ClassIndex];
 
-  if SizeClasses[ClassIndex].FreeList = nil then
+  { (A slab mapped outside the lock: another may have filled the list
+    meanwhile, which is as good.) }
+  if SizeClass^.FreeList = nil then
   begin
-    if not RefillSizeClass(ClassIndex) then
+    if Arena = 0 then
+      Refilled := RefillSizeClass(ClassIndex)
+    else
+      Refilled := RefillArenaClass(Arena, ClassIndex, PreviousLevel) or (SizeClass^.FreeList <> nil);
+    if not Refilled then
     begin
       ReleaseSpinLock(HeapLock, PreviousLevel);
       Exit(nil);
     end;
   end;
 
-  Block := SizeClasses[ClassIndex].FreeList;
+  Block := SizeClass^.FreeList;
   if Block^.Magic <> HeaderMagicFree then
     KernelPanicWithCode(PanicHeapCorruption, 'kernel heap free list is corrupted',
-      QWord(Block), Block^.Magic, QWord(ClassIndex), 0);
+      QWord(Block), Block^.Magic, QWord(ClassIndex), QWord(Arena));
 
-  SizeClasses[ClassIndex].FreeList := Block^.NextFree;
-  Inc(SizeClasses[ClassIndex].BlocksInUse);
+  SizeClass^.FreeList := Block^.NextFree;
+  Inc(SizeClass^.BlocksInUse);
 
   if KernelHeapCheckLevel <> HeapChecksOff then
     CheckFreeBlockBeforeReuse(Block);
@@ -379,7 +492,25 @@ begin
   Result := StartAddress;
 end;
 
-function AllocateLargeBlock(TotalBytes: QWord; Owner: LongWord): Pointer;
+{ A module's large block: an unmapped guard page before and after. }
+function AllocateGuardedPages(PageCount: QWord): QWord;
+var
+  RangeStart: QWord;
+begin
+  Result := 0;
+  RangeStart := AllocateVirtualRange(PageCount + 2);
+  if RangeStart = 0 then
+    Exit;
+  if not MapNewPages(RangeStart + PageSize, PageCount, PageUsageKernelHeap, MappingWritable) then
+  begin
+    FreeVirtualRange(RangeStart, PageCount + 2);
+    Exit;
+  end;
+  Result := RangeStart + PageSize;
+end;
+
+{ A large block's SizeClass holds its arena (not 0: guarded). }
+function AllocateLargeBlock(TotalBytes: QWord; Owner: LongWord; Arena: LongInt): Pointer;
 var
   PageCount: QWord;
   StartAddress: QWord;
@@ -387,13 +518,16 @@ var
   PreviousLevel: TPriorityLevel;
 begin
   PageCount := PagesForBytes(TotalBytes);
-  StartAddress := AllocateMappedPages(PageCount, PageUsageKernelHeap);
+  if Arena <> 0 then
+    StartAddress := AllocateGuardedPages(PageCount)
+  else
+    StartAddress := AllocateMappedPages(PageCount, PageUsageKernelHeap);
   if StartAddress = 0 then
     Exit(nil);
 
   Block := PBlockHeader(StartAddress);
   Block^.Magic := HeaderMagicLargeAllocated;
-  Block^.SizeClass := 0;
+  Block^.SizeClass := Byte(Arena);
   Block^.PageCount := PageCount;
 
   PreviousLevel := AcquireSpinLock(HeapLock);
@@ -420,23 +554,87 @@ begin
   HeapReclaimer := Reclaimer;
 end;
 
-function TryAllocate(ByteCount, TotalBytes: QWord; Owner: LongWord): Pointer;
+function TryAllocate(ByteCount, TotalBytes: QWord; Owner: LongWord; Arena: LongInt): Pointer;
 begin
   if TotalBytes <= LargestSmallBlock then
-    Result := AllocateSmallBlock(SizeClassFor(TotalBytes), ByteCount, Owner)
+    Result := AllocateSmallBlock(SizeClassFor(TotalBytes), ByteCount, Owner, Arena)
   else
-    Result := AllocateLargeBlock(TotalBytes, Owner);
+    Result := AllocateLargeBlock(TotalBytes, Owner, Arena);
 end;
 
-{ Built with a frame (rbp chain): the ledger's back trace of the taker
-  starts at it. }
-{$push}
-{$stackframes on}
-function AllocateKernelMemory(ByteCount: QWord): Pointer;
+function SetKernelHeapArenas(Query: TKernelHeapArenaQuery): Boolean;
+var
+  Arena: LongInt;
+begin
+  if ArenaWindowsStart = 0 then
+  begin
+    ArenaWindowsStart := AllocateVirtualRange(QWord(KernelHeapArenaLimit) * (ArenaWindowBytes div PageSize));
+    if ArenaWindowsStart = 0 then
+      Exit(False);
+    for Arena := 1 to KernelHeapArenaLimit do
+    begin
+      FillMemory(@ModuleArenas[Arena], SizeOf(TModuleArena), 0);
+      ModuleArenas[Arena].NextSlab := ArenaWindowsStart + QWord(Arena - 1) * ArenaWindowBytes;
+    end;
+  end;
+  ArenaQuery := Query;
+  Result := True;
+end;
+
+function ArenaOfCaller(Caller: QWord): LongInt;
+var
+  Query: TKernelHeapArenaQuery;
+begin
+  Result := 0;
+  Query := ArenaQuery;
+  if Assigned(Query) then
+  begin
+    Result := Query(Caller);
+    if (Result < 0) or (Result > KernelHeapArenaLimit) then
+      Result := 0;
+  end;
+end;
+
+function KernelHeapArenaOf(Block: Pointer): LongInt;
+var
+  Header: PBlockHeader;
+begin
+  Result := -1;
+  if Block = nil then
+    Exit;
+  Header := PBlockHeader(Block) - 1;
+  if Header^.Magic = HeaderMagicSmallAllocated then
+    Result := ArenaOfAddress(QWord(Header))
+  else if Header^.Magic = HeaderMagicLargeAllocated then
+    Result := Header^.SizeClass;
+end;
+
+procedure KernelHeapArenaUse(Arena: LongInt; out Blocks, Pages: QWord);
+var
+  ClassIndex: Integer;
+  PreviousLevel: TPriorityLevel;
+begin
+  Blocks := 0;
+  Pages := 0;
+  if (Arena < 1) or (Arena > KernelHeapArenaLimit) then
+    Exit;
+  PreviousLevel := AcquireSpinLock(HeapLock);
+  for ClassIndex := 0 to SizeClassCount - 1 do
+  begin
+    Blocks := Blocks + ModuleArenas[Arena].Classes[ClassIndex].BlocksInUse;
+    Pages := Pages + ModuleArenas[Arena].Classes[ClassIndex].PagesOwned;
+  end;
+  ReleaseSpinLock(HeapLock, PreviousLevel);
+end;
+
+{ Frame: the public entry's frame pointer (the ledger's back trace of
+  the taker starts at it); Caller: its return address (the arena). }
+function AllocateFor(ByteCount: QWord; Frame, Caller: QWord): Pointer;
 var
   TotalBytes: QWord;
   Reclaimer: TKernelHeapReclaimer;
   Owner: LongWord;
+  Arena: LongInt;
 begin
   if ByteCount = 0 then
     Exit(nil);
@@ -444,25 +642,41 @@ begin
   Owner := CurrentLedgerOwner;
   if (Owner <> LedgerOwnerKernel) and Assigned(HeapInjection) and HeapInjection(Owner) then
     Exit(nil);
+  Arena := ArenaOfCaller(Caller);
   TotalBytes := ByteCount + SizeOf(TBlockHeader);
-  Result := TryAllocate(ByteCount, TotalBytes, Owner);
+  Result := TryAllocate(ByteCount, TotalBytes, Owner, Arena);
   if Result = nil then
   begin
     Reclaimer := HeapReclaimer;
     if Assigned(Reclaimer) and Reclaimer(PagesForBytes(TotalBytes) + 1) then
-      Result := TryAllocate(ByteCount, TotalBytes, Owner);
+      Result := TryAllocate(ByteCount, TotalBytes, Owner, Arena);
   end;
   if (Result <> nil) and Assigned(LedgerTaken) and LedgerOwnerIsChecked(Owner) then
-    LedgerTaken(Result, ByteCount, Owner, ReadFramePointer);
+    LedgerTaken(Result, ByteCount, Owner, Frame);
 end;
-{$pop}
+
+{ Built with a frame (rbp chain): the return address in it is the
+  caller's. }
+{$push}
+{$stackframes on}
+function AllocateKernelMemory(ByteCount: QWord): Pointer;
+var
+  Frame: QWord;
+begin
+  Frame := ReadFramePointer;
+  Result := AllocateFor(ByteCount, Frame, PQWord(Frame + QWord(SizeOf(QWord)))^);
+end;
 
 function AllocateZeroedKernelMemory(ByteCount: QWord): Pointer;
+var
+  Frame: QWord;
 begin
-  Result := AllocateKernelMemory(ByteCount);
+  Frame := ReadFramePointer;
+  Result := AllocateFor(ByteCount, Frame, PQWord(Frame + QWord(SizeOf(QWord)))^);
   if Result <> nil then
     ZeroMemory(Result, ByteCount);
 end;
+{$pop}
 
 procedure CheckSizeClass(Block: PBlockHeader);
 begin
@@ -502,7 +716,7 @@ begin
     PrepareFreedSmallBlock(Block, Caller);
 
   PreviousLevel := AcquireSpinLock(HeapLock);
-  Dec(SizeClasses[Block^.SizeClass].BlocksInUse);
+  Dec(ClassOf(Block)^.BlocksInUse);
   if KernelHeapCheckLevel <> HeapChecksQuarantine then
     PushFreeSmallBlock(Block);
   ReleaseSpinLock(HeapLock, PreviousLevel);
@@ -518,9 +732,11 @@ var
   PreviousLevel: TPriorityLevel;
   StartAddress: QWord;
   PageCount: QWord;
+  Guarded: Boolean;
 begin
   StartAddress := QWord(Block);
   PageCount := Block^.PageCount;
+  Guarded := Block^.SizeClass <> 0;
   Block^.Magic := HeaderMagicFree;
 
   PreviousLevel := AcquireSpinLock(HeapLock);
@@ -530,6 +746,12 @@ begin
   ReleaseSpinLock(HeapLock, PreviousLevel);
 
   UnmapAndFreePages(StartAddress, PageCount);
+  { A guarded block's range: its guard pages too. }
+  if Guarded then
+  begin
+    StartAddress := StartAddress - PageSize;
+    PageCount := PageCount + 2;
+  end;
   if KernelHeapCheckLevel = HeapChecksQuarantine then
     QuarantineAddressRange(StartAddress, PageCount)
   else
@@ -578,12 +800,16 @@ end;
 function KernelHeapPagesOwned: QWord;
 var
   ClassIndex: Integer;
+  Arena: LongInt;
   PreviousLevel: TPriorityLevel;
 begin
   PreviousLevel := AcquireSpinLock(HeapLock);
   Result := LargeAllocationPages;
   for ClassIndex := 0 to SizeClassCount - 1 do
     Result := Result + SizeClasses[ClassIndex].PagesOwned;
+  if ArenaWindowsStart <> 0 then
+    for Arena := 1 to KernelHeapArenaLimit do
+      Result := Result + ModuleArenas[Arena].Slabs * SlabPages;
   ReleaseSpinLock(HeapLock, PreviousLevel);
 end;
 
@@ -592,6 +818,8 @@ var
   ClassIndex: Integer;
   SmallPages: QWord;
   SmallBlocks: QWord;
+  Arena: LongInt;
+  ArenaSlabs, ArenaBlocks: QWord;
 begin
   SmallPages := 0;
   SmallBlocks := 0;
@@ -610,7 +838,25 @@ begin
   DebugWriteDecimal(LargeAllocationCount);
   DebugWrite(' large allocations in ');
   DebugWriteDecimal(LargeAllocationPages);
-  DebugWriteLine(' pages');
+  DebugWrite(' pages');
+  ArenaSlabs := 0;
+  ArenaBlocks := 0;
+  if ArenaWindowsStart <> 0 then
+    for Arena := 1 to KernelHeapArenaLimit do
+    begin
+      ArenaSlabs := ArenaSlabs + ModuleArenas[Arena].Slabs;
+      for ClassIndex := 0 to SizeClassCount - 1 do
+        ArenaBlocks := ArenaBlocks + ModuleArenas[Arena].Classes[ClassIndex].BlocksInUse;
+    end;
+  if ArenaSlabs > 0 then
+  begin
+    DebugWrite(', modules'' arenas ');
+    DebugWriteDecimal(ArenaBlocks);
+    DebugWrite(' blocks in ');
+    DebugWriteDecimal(ArenaSlabs * SlabPages);
+    DebugWrite(' pages');
+  end;
+  DebugWriteLine('');
   if KernelHeapCheckLevel = HeapChecksQuarantine then
     WriteKernelHeapQuarantineSummary;
   DebugEndMessage;
