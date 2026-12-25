@@ -54,7 +54,10 @@
   a root bus (quirk_no_pm_reset); Samsung's a80c and a80d waited for
   after an FLR though they claim Immediate Readiness
   (quirk_no_imm_ready). A hot plug slot's own reset
-  (pci_dev_reset_slot_function) and CXL's bus reset are not built.
+  (pci_dev_reset_slot_function) and CXL's bus reset are not built; a
+  bus reset below a hot plug port keeps the port's rescans from taking
+  its link down for a removal (Io.PciHotplug.BeginPciLinkReset), what
+  pciehp_reset_slot does for Linux by masking the slot's link events.
 
   The recovery ladder asks for the function's reset first, and for the
   strongest the bus offers (the bus method, when there is one) after a
@@ -97,6 +100,7 @@ uses
   Io.Pci,
   Io.PciBus,
   Io.PciPower,
+  Io.PciHotplug,
   Io.AcpiDevicePower;
 
 const
@@ -406,12 +410,16 @@ var
   Control: Word;
 begin
   BridgePci := PciOfNode(Bridge);
+  { The link goes down: a hot plug port's rescan meanwhile must not take
+    it for a removal (pciehp_reset_slot's part). }
+  BeginPciLinkReset;
   Control := PciRead16(BridgePci, BridgeControl);
   PciWrite16(BridgePci, BridgeControl, Control or BridgeControlSecondaryReset);
   SleepMilliseconds(SecondaryResetHoldMilliseconds);
   PciWrite16(BridgePci, BridgeControl, Control and not BridgeControlSecondaryReset);
   Result := WaitForPciSecondaryBus(Bridge) and
     WaitForPciFunctionReady(PciOfNode(Node), ResetReadyPollMilliseconds);
+  EndPciLinkReset;
 end;
 
 function DeviceSpecificKind(Pci: PPciDevice): TDeviceSpecificKind;
