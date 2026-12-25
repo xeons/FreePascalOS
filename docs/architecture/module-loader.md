@@ -203,9 +203,11 @@ first two steps:
    the KPI`);
 6. the relocations (`apply_relocations`), each checked for range as
    Linux's `apply_relocate_add` does (amd64: 64, PC32, PLT32, 32, 32S,
-   PC64; arm64: the ABS, PREL, MOVW, ADR, LDST, CALL26/JUMP26 and GOT
-   families, calls out of range through veneers, GOT references through
-   a table of the module's own);
+   PC64; arm64: the ABS and PREL data forms, ADR and ADRP, the LDST and
+   ADD low 12 bits, CALL26/JUMP26, CONDBR19, TSTBR14, LD_PREL_LO19 and
+   the GOT pair, calls out of range through veneers, GOT references
+   through a table of the module's own; no MOVW form, which Free Pascal
+   and GNU as do not make here: refused by type);
 7. `.fpos.init` checked (every routine inside the module's code);
 8. the protections;
 9. its symbol table read (`add_kallsyms`), the module listed, then its
@@ -218,13 +220,19 @@ Where it differs from Linux, and why:
   file before it is verified. Here the signature is a section, so the
   section table is read to find it: `OpenModuleImage` bounds-checks
   every header, table and string before anything is used (the host
-  test feeds it 16 malformed variants), and nothing else of the file is
-  read before the signature verifies.
-- **The entries run under the loader's mutex.** Linux runs a module's
-  init after dropping `module_mutex` (the module is `COMING`). An entry
-  here must not load a module itself (`RequestModule` from an entry
-  would wait on the mutex); none does, and devices it makes are only
-  queued for the requests thread.
+  test feeds it 20 malformed variants), and nothing else of the file is
+  read before the signature verifies. Since an unsigned module loads by
+  default, these checks are the only guard for any file, not only for
+  the signature's search.
+- **The entries run under the loader's mutex** (and the index lock of
+  `Modules.Requests`, which loads hold too). Linux runs a module's init
+  after dropping `module_mutex` (the module is `COMING`). Both mutexes
+  are recursive, so an entry may call `RequestModule` on its own thread;
+  devices it makes are only queued for the requests thread. The one
+  circle is the binding lock: an entry takes it to register its
+  drivers, so a driver's start (which runs under it) must not wait for
+  the index or loader lock. `RequestModule` refuses there with a log
+  line (`DeviceBindingIsHeldHere`); no caller does it.
 - **An arm64 call with an addend that needs a veneer is refused**
   (Linux makes a PLT entry per symbol and addend); FPC and GNU as make
   calls with no addend.
@@ -335,15 +343,17 @@ are the command's side.
 ## Tests
 
 - `make module-loader-host-test` (host): the amd64 link of sample
-  objects compared byte for byte with GNU ld's at the same base, the
-  arm64 link decoded instruction by instruction, refusals (out of
-  range, unknown symbols, common symbols, bad sections, 16 malformed
+  objects (`tools/ModuleLoaderTest/sample-*.s`) compared byte for byte
+  with GNU ld's at the same base, the arm64 link decoded instruction by
+  instruction (every type the loader applies), refusals (out of
+  range, unknown symbols, common symbols, bad sections, 20 malformed
   ELF variants), index parsing and 10 bad indexes, 35 rule round trips
   and 6 invalid rules; with the built modules present it also links
   each `.fmod` and compares it with GNU ld's (250 checks).
 - `make kernel-crypto-test` (host): Ed25519 verification on RFC
-  8032's tests 1 to 3 and altered signatures, keys and messages, and S
-  equal to L.
+  8032's tests 1 to 3 and altered signatures, keys and messages, S
+  equal to L, and keys that are no canonical encoding or of small
+  order.
 - `make module-loader-qemu-test` (QEMU, two boots, 35 checks): the
   loader up, the index read, the boot pass loading `bochs`, `e1000` and
   `i801` for q35's devices and the boot class modules
@@ -362,6 +372,89 @@ are the command's side.
 - `make module-rules` is no test but the rules' source: it boots,
   loads every module by name and writes the rules the loader names
   (those of the boot pass's modules too) into `kernel/modules.list`.
+
+## The review against Linux (after phase 5)
+
+A second pass compared the loader with Linux 7.3.7 line by line
+(`kernel/module/main.c`, `strict_rwx.c`, `signing.c`,
+`arch/x86/kernel/module.c`, `arch/arm64/kernel/module.c` and
+`module-plts.c`, `drivers/hid/hid-core.c`). What it changed:
+
+- **Out of bounds reads from a crafted file** (`Modules.ElfImage`): the
+  symbol table's string table could be section 0, whose offset and
+  size are never checked against the file; the null symbol's name was
+  not checked; a section of type NULL had "bytes" at an unchecked
+  offset, and a NOBITS or NULL `.fpos.signature` or `.fpos.manifest`
+  was copied from nil. Section 0 must now be the null section with no
+  size and no address (`elf_validity_cache_sechdrs`), names are checked
+  from symbol 0 (`elf_validity_cache_strtab`), and NULL sections have no
+  bytes.
+- **A section both writable and executable** is refused
+  (`module_enforce_rwx_sections`); it had been placed with the code.
+- **arm64 ABS16 and ABS32** take an unsigned value only, as
+  `reloc_data` checks `RELOC_OP_ABS`.
+- **Ed25519**: the key must be a canonical encoding (RFC 8032 5.1.3)
+  and not of small order (the neutral element as the key verified
+  `R = B, S = 1` for any message). The key is the kernel's own, so this
+  guards against a damaged export table, not a forger.
+- **Demand loading**: a queue overflow was lost (the thread read the
+  flag only from its last take); a failed index read is given back.
+- **The host test's samples** were never committed (`*.s` is ignored);
+  they are, and the arm64 sample has every type the loader applies.
+- **A build from nothing** failed at the first module (`Kernel.Threads`
+  compiled again): the kernel's second compile pass runs always.
+- **Sound inputs** give their ring's pages back when the input cannot be
+  made.
+
+Where it matches: the header and section table checks with their
+overflow (`RangeInside` is `validate_section_offset`), one symbol table
+with a string table ending in a zero, symbols' sections, the x86-64
+types and their overflow checks (PC32 checked too, which Linux leaves
+out) and the nonzero field refusal, the arm64 types with Linux's ranges,
+common symbols refused, weak undefined ones 0, W^X (the block read-write
+and not executable until relocated, then code read and execute,
+read-only data read only; no page both at any time), a bad signature
+refused even when signatures are not required and a missing or unknown
+key loaded as unsigned (`module_sig_check` without `MODULE_SIG_FORCE`),
+every failure freeing the block and the load's tables, a failed module
+not tried again for each device, the HID fallback's rebind
+(`__hid_bus_driver_added`), Intel's late takeover
+(`aperture_remove_conflicting_pci_devices`, with the firmware's display
+given back when the takeover fails, which Linux cannot), and the lock
+free lookup of module routines for back traces (a module counts only
+once its record and table are complete; nothing is unloaded).
+
+Deliberate differences, kept:
+
+- **Relocation offsets are bounds-checked** against their section
+  (Linux trusts a signed module's); so are `.fpos.init`'s routines.
+- **No `.init` sections**: Free Pascal makes none, so nothing is freed
+  after the entries (Linux's `do_free_init`).
+- **The export table keeps hashes, not names**: a name with another
+  name's hash would bind to that exported symbol. A module can only
+  reach exported addresses that way, and a module is kernel code
+  anyway; the build compares names (`modpost`), so a collision there is
+  refused.
+- **Veneers only for symbols the module does not define**, and none
+  for a call with an addend (Linux's PLTs take both); no erratum 843419
+  veneers (Cortex-A53 r0p0 to r0p4; the Pi 5 has Cortex-A76).
+- **Ed25519 without the cofactor** (RFC 8032 5.1.7 allows either; R is
+  compared as bytes, so a non-canonical R never verifies).
+- **The gamepad driver's class rule** (`usb:ic03isc00`) outranks the
+  HID fallback on every HID interface that is not a boot interface, so
+  loading `usb-gamepads` rebinds such interfaces (a keyboard's media
+  keys, a mouse's extra interface) once: the driver declines anything
+  without a joystick or game pad collection and HID takes it back. The
+  same holds for `qmk-backlight` (`usb:v32ACic03`) on the Framework
+  keyboards, which needs the raw HID collection (usage page FF60h).
+  Neither can keep a keyboard or a mouse.
+
+Left open:
+
+- **Sound inputs register without a lock**: a headset's input
+  (Bluetooth's thread) and a codec's (a driver's start) registering at
+  the same moment could clash while the names move along. This was
+  true of the numbering before; the moves make it wider.
 
 ## Module symbols in back traces
 

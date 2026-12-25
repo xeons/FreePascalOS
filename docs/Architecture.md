@@ -2247,6 +2247,7 @@ driver modules as built: the module list, .fmod files (ELF relocatable, manifest
 - [/dev/modules and the drivers command](architecture/module-loader.md#devmodules-and-the-drivers-command)
 - [What is built in, and why](architecture/module-loader.md#what-is-built-in-and-why)
 - [Tests](architecture/module-loader.md#tests)
+- [The review against Linux (after phase 5)](architecture/module-loader.md#the-review-against-linux-after-phase-5)
 - [Module symbols in back traces](architecture/module-loader.md#module-symbols-in-back-traces)
 
 ### [OpenJDK](architecture/openjdk.md)

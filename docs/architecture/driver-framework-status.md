@@ -80,6 +80,14 @@ What phase 5 found:
 - **The boot list was written too early.** The `[devices]` list is
   written before the system volume exists; the nodes a module's
   driver took get their lines again after the boot pass.
+- **The review against Linux after it** ([module-loader.md](module-loader.md),
+  "The review against Linux") found out of bounds reads a crafted
+  file could cause in the ELF checks (which guard every file, since an
+  unsigned module loads by default), a writable and executable section
+  placed with the code, Ed25519 keys of small order or not canonical
+  accepted, a lost queue overflow, the host test's samples never
+  committed and a build from nothing failing at its first module; all
+  fixed.
 
 What phase 4 found:
 
