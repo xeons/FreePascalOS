@@ -34,10 +34,27 @@ removed from the output folder and recompiled. Changes to an
 implementation alone are left to the compiler, which handles them.
 
     invalidate-stale-units.py OUTPUT-FOLDER UNIT-FOLDER...
+    invalidate-stale-units.py --compile COMPILER [OPTION...] SOURCE
+
+The second form does the same for one compiler run and then runs it:
+the output folder is the run's -FU (else -FE) folder, the unit folders
+its -Fu and -Fi folders and the source's own. The host tools and tests
+are built this way (HOST_FPC in the Makefile). Runs that share an
+output folder take turns (a lock on OUTPUT-FOLDER/.interface-hashes.lock).
+
+Why the compiler misses inline routines: FPC 3.2 writes the node tree
+it inlines into the .ppu with every checksum turned off
+(tprocdef.ppuwrite in compiler/symdef.pas), so a body change leaves the
+unit's checksums as they were and its users keep the old body.
 
 The hashes are kept in OUTPUT-FOLDER/interface-hashes.json. Without
-that file (a first build) every compiled unit is removed.
+that file (a first build) every compiled unit is removed. Units the
+file names that this run does not see (another tool built into the
+same folder) keep their hashes.
 """
+
+import fcntl
+import subprocess
 
 import hashlib
 import json
@@ -96,8 +113,7 @@ def describe(path, folders):
     return hashlib.sha256(seen.encode("latin-1")).hexdigest(), used
 
 
-def main():
-    output, folders = sys.argv[1], sys.argv[2:]
+def invalidate(output, folders):
     units = {}
     for folder in folders:
         if not os.path.isdir(folder):
@@ -144,9 +160,44 @@ def main():
         print(f"invalidate-stale-units: {removed // 2 or removed} units depend on a changed interface;"
               " recompiling them")
     os.makedirs(output, exist_ok=True)
+    if previous is not None:
+        hashes = {**previous, **hashes}
     with open(store, "w") as handle:
         json.dump(hashes, handle, indent=0, sort_keys=True)
 
 
+def compile_run(command):
+    """Invalidates for one compiler run (its -FU/-FE, -Fu, -Fi and the
+    source's folder), then runs it; the compiler's exit status."""
+    output = None
+    executable_output = None
+    folders = []
+    for argument in command[1:]:
+        if argument.startswith("-FU"):
+            output = argument[3:]
+        elif argument.startswith("-FE"):
+            executable_output = argument[3:]
+        elif argument.startswith(("-Fu", "-Fi")):
+            folders.extend(part for part in argument[3:].split(";") if part)
+        elif not argument.startswith(("-", "@")) and argument.endswith((".pas", ".pp", ".lpr")):
+            folders.append(os.path.dirname(argument) or ".")
+    output = output or executable_output
+    if output is None:
+        return subprocess.call(command)
+    os.makedirs(output, exist_ok=True)
+    with open(os.path.join(output, ".interface-hashes.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        invalidate(output, list(dict.fromkeys(folders)))
+        sys.stdout.flush()
+        return subprocess.call(command)
+
+
+def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "--compile":
+        return compile_run(sys.argv[2:])
+    invalidate(sys.argv[1], sys.argv[2:])
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

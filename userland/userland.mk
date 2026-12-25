@@ -774,7 +774,7 @@ $(CONTENT_BLOCKING_COMPILER): tools/ContentBlockingCompile/ContentBlockingCompil
 		$(wildcard userland/lib/contentblocking/*.pas) userland/lib/http/Http.PublicSuffixes.pas \
 		$(wildcard userland/lib/javascript/*.pas)
 	@mkdir -p build/tools/content-blocking-compile-units
-	fpc -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Fuuserland/lib/contentblocking -Fuuserland/lib/javascript -Fuuserland/lib/http \
+	$(HOST_FPC) -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Fuuserland/lib/contentblocking -Fuuserland/lib/javascript -Fuuserland/lib/http \
 		-FUbuild/tools/content-blocking-compile-units -o$@ tools/ContentBlockingCompile/ContentBlockingCompile.pas
 
 $(CONTENT_BLOCKING_STAMP): $(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) \
@@ -811,7 +811,7 @@ $(TIME_ZONE_STAMP): $(wildcard $(addprefix $(TIME_ZONE_SOURCE)/,$(TIME_ZONE_FILE
 $(CMAP_COMPILER): $(wildcard tools/CMapCompile/*.pas) $(wildcard userland/lib/pdf/*.pas) $(wildcard userland/lib/pdf/*.inc) \
 		$(wildcard userland/lib/compression/*.pas)
 	@mkdir -p build/tools/cmap-compile-units
-	fpc -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Futools/CMapCompile -Fuuserland/lib/pdf -Fuuserland/lib/compression \
+	$(HOST_FPC) -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Futools/CMapCompile -Fuuserland/lib/pdf -Fuuserland/lib/compression \
 		-Fuuserland/lib/cryptography -Fuuserland/lib/image -Fuuserland/lib/font -Fuuserland/lib/drawing \
 		-Fushared -Fishared -FUbuild/tools/cmap-compile-units -o$@ tools/CMapCompile/CMapCompile.pas
 
