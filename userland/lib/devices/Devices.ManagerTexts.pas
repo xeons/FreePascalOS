@@ -61,6 +61,10 @@ uses
   SysUtils,
   Abi.SystemCalls;
 
+{ PENDING ABI: the module unload status codes until Abi.Devices.inc has
+  them (the commit marked ABI-DEPENDENT removes this). }
+{$include PendingModulesAbi.inc}
+
 function StatusOfDeviceState(State: LongWord): TDeviceStatus;
 begin
   case State of
@@ -128,6 +132,8 @@ begin
     DeviceStatusRecoveryLimit: Result := 'DEVICE-DISABLED/RECOVERY-LIMIT';
     DeviceStatusDriverHung: Result := 'DEVICE-DISABLED/DRIVER-HUNG';
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
+    DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
+    DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
   else
     Result := Format('DEVICE-STATUS/%.4x', [Code]);
   end;

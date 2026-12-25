@@ -35,6 +35,9 @@ uses
   Sys.SystemSettings;
 
 function DeviceActionRequest(const Request: TSystemSettingsRequest): LongInt;
+{ SystemRequestModuleAction: the module of a device's driver unloaded,
+  reloaded or rolled back, as root (ControlDevicesModuleAction). }
+function ModuleActionRequest(const Request: TSystemSettingsRequest): LongInt;
 
 implementation
 
@@ -44,6 +47,10 @@ uses
   Sys.Kernel,
   Sys.Errors,
   SystemSettings.Report;
+
+{ PENDING ABI: module unload and swap until Abi.Devices.inc has them (the
+  commit marked ABI-DEPENDENT removes this). }
+{$include PendingModulesAbi.inc}
 
 const
   DeviceManagerPath = '/dev/devices';
@@ -91,6 +98,37 @@ begin
   case Action.Severity of
     DeviceImpactForcedOnly: Result := ErrorBusy;
     DeviceImpactRefused: Result := ErrorNotPermitted;
+  else
+    Result := ErrorIo;
+  end;
+end;
+
+function ModuleActionRequest(const Request: TSystemSettingsRequest): LongInt;
+var
+  Action: TAbiModuleAction;
+  Handle: Int64;
+  Answer: Int64;
+begin
+  if (Request.ProcessId = 0) or not (Request.PlatformValue in [ModuleActionUnload, ModuleActionReload,
+     ModuleActionRollback]) then
+    Exit(ErrorInvalidArgument);
+  FillChar(Action, SizeOf(Action), 0);
+  Action.Action := Request.PlatformValue;
+  Action.Flags := ModuleActionOfNode;
+  Action.Count := LongWord(Request.ProcessId);
+  Handle := KernelOpen(DeviceManagerPath, OpenRead);
+  if Handle < 0 then
+    Exit(ErrorNotFound);
+  Answer := KernelControlHandleWithData(Handle, ControlDevicesModuleAction, @Action, SizeOf(Action),
+    ControlDataIn or ControlDataOut);
+  KernelClose(Handle);
+  if Answer < 0 then
+    Exit(ErrorCodeOf(Answer));
+  Say(Format('module %s of device %d, action %d: outcome %d %s', [StrPas(PChar(@Action.Name[0])), Request.ProcessId,
+    Action.Action, Action.Outcome, StrPas(PChar(@Action.Reason[0]))]));
+  case Action.Outcome of
+    ModuleOutcomeDone, ModuleOutcomeKept: Result := ErrorNone;
+    ModuleOutcomeRefused, ModuleOutcomeNotLoaded: Result := ErrorBusy;
   else
     Result := ErrorIo;
   end;
