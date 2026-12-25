@@ -95,6 +95,13 @@ function DeferDriverStartup(Stage: TDriverStartupStage; Routine: TDriverStartupC
 { Runs Stage's routines (the kernel's start-up), those registered while
   it runs too. }
 procedure RunDriverStartup(Stage: TDriverStartupStage);
+{ Stage is passed over (the start-up decided its built-in routines are
+  not wanted: the watchdog stage with a watchdog already there). It
+  counts as run from now on, and the modules' entries registered for it
+  run all the same, as a module's init always runs: else they would wait
+  for a stage that never comes, and every later module's entry for it
+  too. }
+procedure PassDriverStartup(Stage: TDriverStartupStage);
 { True once Stage has begun to run: a routine for it is called at once
   rather than registered. }
 function DriverStartupStageHasRun(Stage: TDriverStartupStage): Boolean;
@@ -180,7 +187,8 @@ begin
   Result := StageRan[Stage];
 end;
 
-procedure RunDriverStartup(Stage: TDriverStartupStage);
+{ Runs Stage's routines, or only the modules' (ModulesOnly). }
+procedure RunStageRoutines(Stage: TDriverStartupStage; ModulesOnly: Boolean);
 var
   Index: Integer;
   Entry: TStartupRoutine;
@@ -198,7 +206,7 @@ begin
     Found := False;
     while (Index < RoutineCount) and not Found do
     begin
-      if Routines[Index].Stage = Stage then
+      if (Routines[Index].Stage = Stage) and not (ModulesOnly and Assigned(Routines[Index].Plain)) then
       begin
         Entry := Routines[Index];
         Found := True;
@@ -214,6 +222,16 @@ begin
         Entry.WithContext(Entry.Context);
     end;
   until not Found;
+end;
+
+procedure RunDriverStartup(Stage: TDriverStartupStage);
+begin
+  RunStageRoutines(Stage, False);
+end;
+
+procedure PassDriverStartup(Stage: TDriverStartupStage);
+begin
+  RunStageRoutines(Stage, True);
 end;
 
 end.

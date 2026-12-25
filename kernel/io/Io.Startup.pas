@@ -270,9 +270,13 @@ begin
   if not WatchdogPolicyStarted then
   begin
     if not WatchdogIsPresent then
-      RunDriverStartup(DriverStageWatchdog);
+      RunDriverStartup(DriverStageWatchdog)
+    else
+      PassDriverStartup(DriverStageWatchdog);
     StartWatchdogPolicy;
-  end;
+  end
+  else
+    PassDriverStartup(DriverStageWatchdog);
   { The PCI I/O space window (AArch64: from the root bridge's _CRS). }
   InitializePciPortWindow;
   { Serial ports for programs (the console's stays the kernel's): the
