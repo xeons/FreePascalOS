@@ -1550,6 +1550,12 @@ boot modules as built: the boot-set file and its folder on the ESP, the UEFI loa
 - [The installer and the installed system](architecture/boot-set.md#the-installer-and-the-installed-system)
 - [Built in for development](architecture/boot-set.md#built-in-for-development)
 - [Decisions](architecture/boot-set.md#decisions)
+- [Review (after)](architecture/boot-set.md#review-after)
+  - [What matches](architecture/boot-set.md#what-matches)
+  - [What was wrong, fixed](architecture/boot-set.md#what-was-wrong-fixed)
+  - [Differences kept](architecture/boot-set.md#differences-kept)
+  - [The laptops' boot paths](architecture/boot-set.md#the-laptops-boot-paths)
+    - Intel VMD and RST ([in The laptops' boot paths](architecture/boot-set.md#the-laptops-boot-paths))
 - [Left for later](architecture/boot-set.md#left-for-later)
 - [Tests](architecture/boot-set.md#tests)
 

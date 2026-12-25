@@ -270,6 +270,158 @@ Where the design was silent or left a choice:
   other devices, I2C and Bluetooth HID), and moving them into library
   modules buys nothing for the boot set.
 
+## Review (after)
+
+A second pass after phase 6, by a reviewer who had not built it,
+against UEFI, Linux 7.3.7 (`init/initramfs.c`, `kernel/module/main.c`'s
+`resolve_symbol`, `depmod` and `modules.dep`, udev's coldplug) and the
+user's laptops.
+
+### What matches
+
+- **The loader against UEFI.** Each file is opened, sized with
+  `GetInfo` and read with one `Read` whose byte count must be the
+  file's (a short read is an error, as for the kernel); a missing file
+  is `EFI_NOT_FOUND` (named as missing), a file too large for memory is
+  `EFI_OUT_OF_RESOURCES` (named as no memory), the boot-set file is
+  refused above 64 KiB. The pages are `AllocatePages` of the
+  OS-defined type `0x80000005`, which the final memory map hands over
+  as `MemoryRegionBootModules`, like the kernel's and the RAM disk's
+  types; a file that is no module goes back to the firmware at once.
+  The parser of the boot-set file reads only within the file, takes
+  names of `a-z 0-9 -` shorter than 48 bytes, and at most 32 modules
+  (the rest named); a module's path is built in a bounded buffer. A
+  network boot asks the server first and falls back to the boot volume
+  only on `EFI_NOT_FOUND` (HTTP 404, a TFTP error), as for the kernel.
+- **The kernel side.** The boot information's version must be 9 (else
+  the kernel panics naming the incompatible loader). Every module the
+  loader read goes through the module loader's full checks, signature
+  included, so the loader's lack of one is covered. The files' pages
+  are freed once, after the link, only within the memory map's boot
+  module ranges and only while they are still `PageUsageGeneral`; the
+  link order is the file's, which the build writes with each library
+  before its dependents (`ordered_by_dependencies`). Each entry runs at
+  the stage of its built-in call: `register` at the new registration
+  stage after `RegisterBuiltinDrivers`, PS/2 at `input`, the USB class
+  drivers at `usb-drivers`, the platform hosts at `io-system-started`,
+  the port watchers at `threads` (a controller bound later starts its
+  watcher itself, `WatchersMayRun`). A missing storage module is said
+  by the loader (red, 3 s), by the kernel at the link, and again under
+  the storage summary when no volume comes; the kernel keeps waiting
+  for a volume, as before, rather than hanging silently.
+- **Dependencies.** The build finds a module's `depends` from the units
+  it uses (modpost's way), refuses a dependency on a module that is no
+  library and circles between libraries, and lets a dependent's
+  undefined symbols be only the kernel's exports or its dependencies'
+  (a symbol reached through a library's library fails the build). At
+  load, the kernel's table is searched first, then the dependencies in
+  the manifest's order; a dependency not loaded or not a library
+  refuses the module. `Modules.Requests` loads the dependencies first,
+  as `modprobe` does from `modules.dep`, and `BUILTIN=` builds a
+  module's libraries in with it.
+- **Linux's initramfs.** `populate_rootfs` unpacks the initramfs the
+  boot loader handed over, and its `/init` (udev) coldplugs the devices
+  there (`udevadm trigger`), loading what it has; after `switch_root`
+  the real root's udev coldplugs again and loads what the initramfs
+  lacked. The boot set and the boot pass are the same two steps: the
+  linked set, then the index's rules for every node. `request_module`
+  (a `modprobe` by alias) is `RequestModule`.
+- **The game controllers' hosts (8caaa883).** Set up once: the built-in
+  virtual controllers' entry at the input stage calls
+  `InitializeGamepadHosts` first, on the start-up thread, before any
+  module can load; the USB transport's later call returns at once (an
+  `AtomicExchange` on a flag). No other caller.
+- **Interrupt level and Free Pascal.** The new code runs on the start-up
+  or module thread; `DeferDriverStartup`'s spin lock covers only the
+  check and the table, never a call; loops are signed or `while`
+  loops, no function reads a constant of its name.
+
+### What was wrong, fixed
+
+- **The Raspberry Pi 4 SD card had no boot set**
+  (`make-pi-sd-image.py`): the UEFI loader said the boot volume had lost
+  its boot set and waited 3 s at every standalone boot (arm64 builds
+  every module in, so its file names none, but a missing file is a
+  damaged volume). The card now carries `FreePascalOS/boot`.
+- **A stage the start-up passes over never ran its modules' entries.**
+  The watchdog stage is skipped when a watchdog is there already; it
+  stayed "not run", so `DeferDriverStartup` took every module's entry
+  for it, the boot set's and every later module's, for a stage that
+  never came. `PassDriverStartup` now marks it run and calls the
+  modules' entries (not the built-in routines), as a module's init
+  always runs. No module has such an entry today.
+- **The kernel took the loader's base and size on trust.** A module
+  whose file is not inside the memory map's boot module ranges is not
+  linked (`not linked: the loader did not put it in boot module
+  memory`), and `LinkBootSet` runs once (a second call would have read
+  the pages it gave back).
+- **Messages.** A boot-set file longer than the loader takes counts as
+  read (the modules past the limit were said to be missing because "the
+  loader read no boot set"); an unreadable file on a kernel with every
+  boot module built in no longer lists an empty set as missing; and
+  with no system volume the storage summary now lists the modules
+  `driver.builtin-only` or `driver.disable=` kept out too, which
+  explain a missing disk as well as a missing file (they were left out,
+  so `driver.builtin-only` on a default image waited for a volume with
+  no reason given).
+- **Tests added**: `usb-core.fmod` removed (its dependents refused for
+  it, the boot pass loads it from `/lib/modules`, then them, in that
+  order) and `driver.builtin-only` (nothing linked, the storage summary
+  says why).
+
+### Differences kept
+
+- **Resolution only against the declared dependencies.** Linux's
+  `resolve_symbol` searches every loaded module's exports and refuses a
+  module exporting a symbol another already exports
+  (`verify_exported_symbols`). Here a dependent sees only the kernel and
+  its `depends`, and symbols are unit-qualified Pascal names whose
+  units the build gives one module each, so two modules cannot export
+  one symbol; only a hash collision inside one library is checked (the
+  kernel's table is hash-only too, 64-bit FNV-1a).
+- **No reference counts on libraries yet**: Linux's `ref_module` keeps
+  a library loaded while a dependent is; nothing unloads before phase 7.
+- **The kernel does not reorder the boot-set file.** The build writes
+  each library first; a hand-written file in the wrong order refuses the
+  dependents, which then fall back to `/lib/modules` (where
+  `Modules.Requests` orders them).
+- **One generic set, and a missing boot module not fatal**, are safe:
+  every storage path of the user's machines is in the set (below), the
+  fallback covers what is not needed for the system volume, and what is
+  needed is named on the screen. Linux's generic initramfs (dracut
+  without `--hostonly`) makes the same choice; with `--hostonly` a
+  moved disk does not boot, which the generic set avoids.
+- **`driver.builtin-only` links no boot module**, as the design's table
+  says ("no modules at all"): on an image without `BUILTIN=` it leaves
+  no storage driver. It is a diagnosis option, now explained on the
+  screen; `safemode` keeps the boot set.
+- **arm64's order**: with `BUILTIN=` on arm64 the boot set registers
+  AHCI before virtio-blk, where the built-in table registers virtio-blk
+  first; volumes are found by UUID, and arm64 builds everything in.
+- **A disabled library**: `driver.disable=usb-core` makes its
+  dependents "refused" at the link and "not there" at the boot pass;
+  the wording names the library either way.
+
+### The laptops' boot paths
+
+| Machine | System volume | Boot set modules it needs | Input before the volume |
+|---|---|---|---|
+| Acer Spin SP111-31 (Apollo Lake) | eMMC on SDHCI 8086:5ACC (or the USB stick on xHCI 5AA8) | `sdhci` (the PCI slot table names 5ACC; `mmc-core` is in the kernel), or `usb-core` + `usb-storage` | PS/2 keyboard: `i8042` (ACPI PNP0303 nodes bound by the built-in ACPI core drivers, the hooks from the module at the registration stage); the touchscreen and the sensor hub are I2C, demand modules from the volume |
+| Asus E210MA (Gemini Lake) | eMMC on SDHCI 8086:31CC, or the stick | `sdhci`, or `usb-core` + `usb-storage` | PS/2 keyboard (`i8042`; `asus-wmi` depends on it and loads from the volume); the I2C touchpad is a demand module |
+| Framework Laptop 16 (AMD) | NVMe, or the stick | `nvme`, or `usb-core` + `usb-storage` | the keyboard and numpad modules are USB HID (`usb-hid`); a plain USB device on a USB4 port needs no connection manager, so `usb4` (a demand module) is only needed for a stick behind a USB4 dock |
+| MSI Raider GE76 12UE (Alder Lake) | two Samsung NVMe drives (144D:A80C, A808), VMD off | `nvme` | the SteelSeries keyboard is USB HID (`usb-hid`) |
+
+**Intel VMD and RST** have no driver: with VMD switched on in the
+firmware (RST mode), the NVMe drives sit behind the VMD device
+(8086:467F on Alder Lake) and no driver sees them, as before phase 6.
+The GE76 as tested (Linux's `lspci` on it) has VMD off. A VMD driver
+would have to be a boot module, as Linux's `vmd` must be in the
+initramfs.
+
+None of these needs I2C HID before the system volume: nothing asks for
+input before the volume is mounted, and the touch devices load with the
+boot pass.
+
 ## Left for later
 
 - A per-machine boot set written by the installer, with the generic one
@@ -282,7 +434,7 @@ Where the design was silent or left a choice:
 ## Tests
 
 `make boot-set-qemu-test` (`scripts/test-boot-set.py`, QEMU q35 with
-KVM when there, 10 boots, 44 checks):
+KVM when there, 12 boots, 48 checks):
 
 - the system volume on AHCI, virtio-blk, NVMe, a USB stick and an SD
   card (SDHCI 3.00): the loader read the whole set, the kernel linked
@@ -295,6 +447,11 @@ KVM when there, 10 boots, 44 checks):
   the storage summary names it again;
 - `usb-hid.fmod` removed: named, then loaded from `/lib/modules` by the
   boot pass for the USB keyboard, the shell starts;
+- `driver.builtin-only` (`rootwait=2`): nothing linked, no system
+  volume, and the storage summary says the option kept `ahci` out;
+- `usb-core.fmod` removed, a USB keyboard and stick: `usb-storage` and
+  `usb-hid` refused for the library they depend on, the boot pass loads
+  `usb-core` from `/lib/modules`, then both;
 - `usb-storage.fmod` with a damaged signature and a USB stick attached:
   refused naming the signature, the system volume's copy loads for the
   stick;
