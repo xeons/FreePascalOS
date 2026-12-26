@@ -243,6 +243,25 @@ five 4-byte board infos); the port asked for 108, which would have
 refused a firmware that sends exactly the structure even with the
 header order right.
 
+### HTC credits
+
+WMI is the only endpoint with credit flow. READY gives the credit
+count and size (`use_fw_tx_credits`), the WMI endpoint gets them all at
+its connect, and each command takes `DIV_ROUND_UP(len, credit_size)`,
+its 8-byte HTC header counted. The target gives them back in the
+trailer of a received message (flag 0x02, `trailer_len` in the header's
+fifth byte) on any endpoint, as records behind a 4-byte header (`struct
+ath10k_ath10k_htc_record_hdr`: id, len, two pad bytes); a credit record
+holds 4-byte reports (endpoint, credits, two pads). The port once read
+2-byte record headers, so every report fell on the pad bytes: the
+QCA9377 on the Acer gives two credits, the init command and vdev_create
+took them, and vdev_delete (`ath10k_core_reset_rx_filter`) stopped the
+boot with `wmi command 05002 timed out waiting for credits`. The parse
+is `AtherosWireless.HtcFrames` now, and `make wireless-test` runs READY,
+the commands, the trailer and the next command through it. Endpoint ids
+go to 8 (`ATH10K_HTC_EP_COUNT` is 9) and SETUP_COMPLETE_EX is 12 bytes
+with its id; the port had 8 endpoints and sent 14 bytes.
+
 ### Log lines (tag `ath10k`)
 
 - `failed to parse service ready (N, L bytes): ...` (Linux prints only

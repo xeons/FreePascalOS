@@ -42,7 +42,8 @@
   target's credit size, returned in the trailer's credit reports), the
   control endpoint's READY and CONNECT_SERVICE_RESP, connecting a
   service and SETUP_COMPLETE_EX. Messages to send are copied into the
-  uplink pipe's bounce slot with their header.
+  uplink pipe's bounce slot with their header. The wire format and the
+  credit arithmetic are AtherosWireless.HtcFrames'.
 }
 unit AtherosWireless.Htc;
 
@@ -52,24 +53,10 @@ unit AtherosWireless.Htc;
 interface
 
 uses
-  AtherosWireless.Types;
+  AtherosWireless.Types,
+  AtherosWireless.HtcFrames;
 
 const
-  HtcControlEndpoint = 0;
-  HtcFlagNeedCreditUpdate = $01;
-  HtcFlagTrailerPresent = $02;
-  HtcMessageReady = 1;
-  HtcMessageConnectService = 2;
-  HtcMessageConnectServiceResponse = 3;
-  HtcMessageSetupCompleteExtended = 5;
-  HtcMessageSendSuspendComplete = 6;
-  HtcRecordCredits = 1;
-  HtcRecordLookahead = 2;
-  HtcRecordLookaheadBundle = 3;
-  HtcConnectDisableCreditFlow = $0008;
-  HtcConnectReceiveAllocationShift = 8;
-  HtcConnectStatusSuccess = 0;
-  HtcReadyExtendedAlternateDataMask = $FFF;
   HtcWaitMilliseconds = 1000;
   HtcConnectMilliseconds = 1000;
 
@@ -98,6 +85,7 @@ function HtcStart(Device: PAtherosDevice): Integer;
 { An endpoint's credits (WMI's wait for them). }
 function HtcEndpointCredits(Device: PAtherosDevice; Endpoint: Integer): LongInt;
 
+
 implementation
 
 uses
@@ -111,7 +99,6 @@ uses
 
 const
   ErrorNotFound = -2;
-  ErrorNoMemory = -12;
   ErrorInvalid = -22;
   ErrorAgain = -11;
   ErrorNoBuffers = -105;
@@ -123,12 +110,6 @@ const
 function GetLe16(Data: PByte): Word; inline;
 begin
   Result := Word(Data[0]) or (Word(Data[1]) shl 8);
-end;
-
-procedure PutLe16(Data: PByte; Value: Word); inline;
-begin
-  Data[0] := Value and $FF;
-  Data[1] := Value shr 8;
 end;
 
 procedure ControlReceived(Device: PAtherosDevice; Data: PByte; Length: Integer);
@@ -167,6 +148,8 @@ begin
   end;
   Device^.TotalCredits := 0;
   Device^.CreditSize := 0;
+  Device^.AlternateCreditSize := 0;
+  Device^.MaximumMessagesPerBundle := 0;
   Device^.WmiEndpoint := -1;
   Device^.HttEndpoint := -1;
   { The pseudo control service. }
@@ -183,7 +166,7 @@ end;
 function HtcSend(Device: PAtherosDevice; Endpoint: Integer; Payload: PByte; Length: Integer): Integer;
 var
   State: ^TAtherosEndpoint;
-  Credits: LongInt;
+  Before: LongInt;
   Slot: PByte;
   Address: LongWord;
   Item: array[0..0] of TPipeItem;
@@ -198,26 +181,17 @@ begin
   Pipe := State^.UplinkPipe;
   if (Length < 0) or (LongWord(Length + HtcHeaderBytes) > Device^.Pipes[Pipe].BounceBytes) then
     Exit(ErrorInvalid);
-  Credits := 0;
   PreviousLevel := AcquireSpinLock(Device^.HtcLock);
-  if State^.CreditFlow then
+  { ath10k_htc_consume_credit: DIV_ROUND_UP(skb->len, tx_credit_size),
+    the header counted. }
+  Before := State^.Credits;
+  if not HtcConsumeCredits(State^.Credits, State^.CreditFlow, Length + HtcHeaderBytes, State^.CreditSize) then
   begin
-    { DIV_ROUND_UP(skb->len, tx_credit_size), the header counted. }
-    Credits := (Length + HtcHeaderBytes + State^.CreditSize - 1) div State^.CreditSize;
-    if State^.Credits < Credits then
-    begin
-      ReleaseSpinLock(Device^.HtcLock, PreviousLevel);
-      Exit(ErrorAgain);
-    end;
-    Dec(State^.Credits, Credits);
+    ReleaseSpinLock(Device^.HtcLock, PreviousLevel);
+    Exit(ErrorAgain);
   end;
   Slot := BounceSlot(Device, Pipe, Address);
-  FillChar(Slot^, HtcHeaderBytes, 0);
-  Slot[0] := Endpoint;
-  if State^.CreditFlow then
-    Slot[1] := HtcFlagNeedCreditUpdate;
-  PutLe16(Slot + 2, Length);
-  Slot[5] := State^.Sequence;
+  WriteHtcHeader(Slot, Endpoint, State^.CreditFlow, Length, State^.Sequence);
   Inc(State^.Sequence);
   if Length > 0 then
     Move(Payload^, Slot[HtcHeaderBytes], Length);
@@ -228,7 +202,8 @@ begin
   Result := 0;
   if not SendItems(Device, Pipe, Item, 1) then
   begin
-    Inc(State^.Credits, Credits);
+    { ath10k_htc_release_credit. }
+    State^.Credits := Before;
     Result := ErrorNoBuffers;
   end;
   ReleaseSpinLock(Device^.HtcLock, PreviousLevel);
@@ -250,10 +225,7 @@ begin
   if State^.CreditFlow then
     Exit(ErrorInvalid);
   PreviousLevel := AcquireSpinLock(Device^.HtcLock);
-  FillChar(Buffer^, HtcHeaderBytes, 0);
-  Buffer[0] := Endpoint;
-  PutLe16(Buffer + 2, PayloadLength);
-  Buffer[5] := State^.Sequence;
+  WriteHtcHeader(Buffer, Endpoint, False, PayloadLength, State^.Sequence);
   Inc(State^.Sequence);
   Item[0].Context := Context;
   Item[0].Address := BusAddress;
@@ -274,56 +246,28 @@ begin
   ReleaseSpinLock(Device^.HtcLock, PreviousLevel);
 end;
 
-procedure ProcessCreditReport(Device: PAtherosDevice; Report: PByte; Length: Integer);
-var
-  Count, Index: Integer;
-  Eid: Byte;
-  PreviousLevel: TPriorityLevel;
-begin
-  { struct ath10k_htc_credit_report: eid, credits, two pad bytes. }
-  Count := Length div 4;
-  PreviousLevel := AcquireSpinLock(Device^.HtcLock);
-  for Index := 0 to Count - 1 do
-  begin
-    Eid := Report[Index * 4];
-    if Eid >= HtcEndpointCount then
-      Break;
-    Inc(Device^.Endpoints[Eid].Credits, Report[Index * 4 + 1]);
-  end;
-  ReleaseSpinLock(Device^.HtcLock, PreviousLevel);
-  { ep_tx_credits: WMI's waiter for credits. }
-  if Count > 0 then
-    SignalEvent(Device^.CreditsReturned);
-end;
-
+{ ath10k_htc_process_trailer and its credit reports: the credits go to
+  their endpoints, then WMI's waiter is woken (ep_tx_credits). }
 function ProcessTrailer(Device: PAtherosDevice; Buffer: PByte; Length: Integer): Boolean;
 var
-  RecordId, RecordLength: Integer;
+  Returned: THtcCreditReturn;
+  Index: Integer;
+  Any: Boolean;
+  PreviousLevel: TPriorityLevel;
 begin
-  while Length > 0 do
-  begin
-    if Length < 2 then
-      Exit(False);
-    RecordId := Buffer[0];
-    RecordLength := Buffer[1];
-    if RecordLength > Length then
-      Exit(False);
-    case RecordId of
-      HtcRecordCredits:
-        begin
-          if RecordLength < 4 then
-            Exit(False);
-          ProcessCreditReport(Device, Buffer + 2, RecordLength);
-        end;
-      { Look-ahead reports are for SDIO's bundles: their contents are
-        checked only there. }
-      HtcRecordLookahead, HtcRecordLookaheadBundle:
-        ;
+  FillChar(Returned, SizeOf(Returned), 0);
+  Result := ProcessHtcTrailer(Buffer, Length, Device^.MaximumMessagesPerBundle, Returned) = HtcFrameOk;
+  Any := False;
+  PreviousLevel := AcquireSpinLock(Device^.HtcLock);
+  for Index := 0 to HtcEndpointCount - 1 do
+    if Returned[Index] <> 0 then
+    begin
+      Inc(Device^.Endpoints[Index].Credits, Returned[Index]);
+      Any := True;
     end;
-    Inc(Buffer, 2 + RecordLength);
-    Dec(Length, 2 + RecordLength);
-  end;
-  Result := True;
+  ReleaseSpinLock(Device^.HtcLock, PreviousLevel);
+  if Any then
+    SignalEvent(Device^.CreditsReturned);
 end;
 
 procedure HtcReceive(Device: PAtherosDevice; Data: PByte; Length: Integer);
@@ -332,27 +276,14 @@ var
   PayloadLength, TrailerLength: Integer;
   Handler: TAtherosMessageHandler;
 begin
-  if Length < HtcHeaderBytes then
-    Exit;
-  Eid := Data[0];
-  if Eid >= HtcEndpointCount then
+  if CheckHtcReceive(Data, Length, Eid, PayloadLength, TrailerLength) <> HtcFrameOk then
     Exit;
   if Device^.Endpoints[Eid].Service = ServiceUnused then
     Exit;
-  PayloadLength := GetLe16(Data + 2);
-  if PayloadLength + HtcHeaderBytes > HtcMaximumLength then
-    Exit;
-  if Length - HtcHeaderBytes < PayloadLength then
-    Exit;
-  TrailerLength := 0;
-  if (Data[1] and HtcFlagTrailerPresent) <> 0 then
-  begin
-    TrailerLength := Data[4];
-    if (TrailerLength < 2) or (TrailerLength > PayloadLength) then
-      Exit;
+  if TrailerLength > 0 then
     if not ProcessTrailer(Device, Data + HtcHeaderBytes + PayloadLength - TrailerLength, TrailerLength) then
       Exit;
-  end;
+  { A message of only a trailer is dropped once its credits are in. }
   if PayloadLength - TrailerLength <= 0 then
     Exit;
   Handler := Device^.EndpointHandlers[Eid];
@@ -368,7 +299,7 @@ end;
 function HtcWaitTarget(Device: PAtherosDevice): Integer;
 var
   Engine: Integer;
-  Message: PByte;
+  Ready: THtcReady;
 begin
   if not WaitControlResponse(Device, HtcWaitMilliseconds) then
   begin
@@ -381,49 +312,33 @@ begin
       Exit(ErrorTimedOut);
   end;
   ResetEvent(Device^.ControlResponseDone);
-  { hdr (2) + struct ath10k_htc_ready (6). }
-  if Device^.ControlResponseLength < 8 then
-    Exit(ErrorCommunication);
-  Message := @Device^.ControlResponse[0];
-  if GetLe16(Message) <> HtcMessageReady then
-    Exit(ErrorCommunication);
-  { use_fw_tx_credits is set for both chips. }
-  Device^.TotalCredits := GetLe16(Message + 2);
-  Device^.CreditSize := GetLe16(Message + 4);
-  if (Device^.TotalCredits = 0) or (Device^.CreditSize = 0) then
-    Exit(ErrorCommunication);
-  Device^.AlternateCreditSize := 0;
-  { The extended message (ready_ext: version, bundle size, reserved). }
-  if Device^.ControlResponseLength >= 2 + 10 then
-    Device^.AlternateCreditSize := GetLe16(Message + 10) and HtcReadyExtendedAlternateDataMask;
+  Result := ParseHtcReady(@Device^.ControlResponse[0], Device^.ControlResponseLength, Ready);
+  if Result <> HtcFrameOk then
+    Exit;
+  Device^.TotalCredits := Ready.TotalCredits;
+  Device^.CreditSize := Ready.CreditSize;
+  Device^.AlternateCreditSize := Ready.AlternateCreditSize;
+  Device^.MaximumMessagesPerBundle := Ready.MaximumMessagesPerBundle;
   Result := 0;
 end;
 
 function HtcConnectService(Device: PAtherosDevice; Service: Word; Handler: TAtherosMessageHandler;
   out Endpoint: Integer): Integer;
 var
-  Message: array[0..7] of Byte;
-  Response: PByte;
-  Allocation: Word;
-  Flags: Word;
+  Message: array[0..HtcConnectServiceMessageBytes - 1] of Byte;
+  Response: THtcConnectResponse;
+  Allocation: Byte;
   DisableCreditFlow: Boolean;
-  Eid: Integer;
-  MaximumSize: Word;
   State: ^TAtherosEndpoint;
 begin
   Endpoint := -1;
+  { ath10k_htc_get_credit_allocation: only the WMI control service has
+    flow control, and all the credits. }
   Allocation := 0;
-  { Only the WMI control service has flow control: all the credits. }
   if Service = ServiceWmiControl then
-    Allocation := Device^.TotalCredits;
-  Flags := (Allocation shl HtcConnectReceiveAllocationShift) and $FF00;
+    Allocation := Byte(Device^.TotalCredits);
   DisableCreditFlow := Service <> ServiceWmiControl;
-  if DisableCreditFlow then
-    Flags := Flags or HtcConnectDisableCreditFlow;
-  FillChar(Message, SizeOf(Message), 0);
-  PutLe16(@Message[0], HtcMessageConnectService);
-  PutLe16(@Message[2], Service);
-  PutLe16(@Message[4], Flags);
+  BuildHtcConnectService(@Message[0], Service, Allocation, DisableCreditFlow);
   ResetEvent(Device^.ControlResponseDone);
   Result := HtcSend(Device, HtcControlEndpoint, @Message[0], SizeOf(Message));
   if Result <> 0 then
@@ -431,22 +346,19 @@ begin
   if not WaitControlResponse(Device, HtcConnectMilliseconds) then
     Exit(ErrorTimedOut);
   ResetEvent(Device^.ControlResponseDone);
-  Response := @Device^.ControlResponse[0];
-  if (GetLe16(Response) <> HtcMessageConnectServiceResponse) or (Device^.ControlResponseLength < 2 + 6) then
+  if ParseHtcConnectResponse(@Device^.ControlResponse[0], Device^.ControlResponseLength, Response) <> HtcFrameOk then
     Exit(ErrorProtocol);
-  if Response[4] <> HtcConnectStatusSuccess then
+  if Response.Status <> HtcConnectStatusSuccess then
     Exit(ErrorProtocol);
-  Eid := Response[5];
-  MaximumSize := GetLe16(Response + 6);
-  if Eid >= HtcEndpointCount then
+  if Response.Endpoint >= HtcEndpointCount then
     Exit(ErrorProtocol);
-  if MaximumSize = 0 then
+  if Response.MaximumMessageSize = 0 then
     Exit(ErrorProtocol);
-  State := @Device^.Endpoints[Eid];
+  State := @Device^.Endpoints[Response.Endpoint];
   if State^.Service <> ServiceUnused then
     Exit(ErrorProtocol);
   State^.Service := Service;
-  State^.MaximumMessage := MaximumSize;
+  State^.MaximumMessage := Response.MaximumMessageSize;
   State^.Credits := Allocation;
   State^.CreditSize := Device^.CreditSize;
   if (Service = ServiceHttData) and (Device^.AlternateCreditSize <> 0) then
@@ -458,21 +370,19 @@ begin
   end;
   if DisableCreditFlow then
     State^.CreditFlow := False;
-  Device^.EndpointHandlers[Eid] := Handler;
+  Device^.EndpointHandlers[Response.Endpoint] := Handler;
   State^.Connected := True;
-  Endpoint := Eid;
+  Endpoint := Response.Endpoint;
   Result := 0;
 end;
 
 function HtcStart(Device: PAtherosDevice): Integer;
 var
-  Message: array[0..13] of Byte;
+  Message: array[0..HtcSetupCompleteExtendedBytes - 1] of Byte;
+  Length: Integer;
 begin
-  { hdr + struct ath10k_htc_setup_complete_extended, flags 0 (the RX
-    bundle flag is SDIO's). }
-  FillChar(Message, SizeOf(Message), 0);
-  PutLe16(@Message[0], HtcMessageSetupCompleteExtended);
-  Result := HtcSend(Device, HtcControlEndpoint, @Message[0], SizeOf(Message));
+  Length := BuildHtcSetupCompleteExtended(@Message[0]);
+  Result := HtcSend(Device, HtcControlEndpoint, @Message[0], Length);
 end;
 
 end.

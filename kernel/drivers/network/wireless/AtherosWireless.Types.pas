@@ -70,7 +70,8 @@ uses
   AtherosWireless.WmiEvents,
   AtherosWireless.WmiCommands,
   AtherosWireless.WmiPeerCommands,
-  AtherosWireless.Capabilities;
+  AtherosWireless.Capabilities,
+  AtherosWireless.HtcFrames;
 
 const
   { Receive slots of the copy engines that bring messages (CE1, CE2):
@@ -100,11 +101,6 @@ const
     sent on CE4 with their HTC header. }
   ControlSlotCount = 16;
   ControlSlotBytes = 256;
-  { HTC (htc.h). }
-  HtcEndpointCount = 8;
-  HtcHeaderBytes = 8;
-  HtcControlResponseCapacity = 256;
-  HtcMaximumLength = 4096;
   { WMI. }
   WmiCommandHeaderBytes = 4;
   WmiCommandCapacity = 2048 - HtcHeaderBytes - WmiCommandHeaderBytes;
@@ -234,6 +230,8 @@ type
     TotalCredits: LongInt;
     CreditSize: LongInt;
     AlternateCreditSize: LongInt;
+    { The extended READY's max_msgs_per_htc_bundle (0 without it). }
+    MaximumMessagesPerBundle: LongInt;
     ControlResponse: array[0..HtcControlResponseCapacity - 1] of Byte;
     ControlResponseLength: Integer;
     ControlResponseDone: TEvent;
