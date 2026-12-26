@@ -817,7 +817,7 @@ rule pci pci:v1AF4d1050
 module intel-gpu
 description Intel GPUs (i915)
 arch amd64
-roots Drivers.IntelGpu
+roots Drivers.IntelGpu Drivers.IntelDpMstStreams
 entry register Drivers.IntelGpu RegisterIntelGpuDriver
 rule pci pci:v8086c03
 

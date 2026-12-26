@@ -84,7 +84,7 @@ From the survey's per-machine gaps and class entries:
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` | usbnet, cdc_ether, rndis_host, cdc_ncm, ax88179_178a and r8152 (RTL8152 to RTL8159, firmware, the configuration choice) built ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB Ethernet"); real-adapter checks left |
 | USB audio class 2 | common | `sound/usb/` | UAC1, UAC2 and UAC3 (BADD too) built: formats, clocks, rates, explicit and implicit feedback, the mixer's volume and gain, quirks ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB audio class 2 and 3"); untested on a real UAC2 device |
-| DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
+| DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` | built: the alternate mode bus, the DP alternate mode driver, UCSI's alternate modes, Intel's Type-C ports, AMD DCN 3.1's USB-C paths ([usb-typec-displayport.md](usb-typec-displayport.md)); MST sideband messages, topology, payloads and Intel's stream steps ([displayport-mst.md](displayport-mst.md)); MST and Type-C in the modeset, AMD MST and real-hub checks left |
 | RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
 | Firmware update | all | `drivers/firmware/efi/capsule-loader.c` | built: the kernel's side (firmware-variables.md, "Capsules and the ESRT") |
 
@@ -94,10 +94,15 @@ SMBus and the kernel's side of capsule updates are built ("Watchdogs",
 in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"), and since then Intel's PMC core, AMD's PMF and sensor fusion
 hub, SteelSeries, the virtio devices, EHCI, USB Ethernet, USB audio
-class 2 and 3 and igc (each in "As built" below); the rest of its rows are left,
-each a driver of its own: the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's
-isochronous transfers and sleep, ath11k and ath12k, and DisplayPort
-alternate mode and MST.
+class 2 and 3 and igc (each in "As built" below), and DisplayPort
+alternate mode and MST up to the modeset
+([usb-typec-displayport.md](usb-typec-displayport.md),
+[displayport-mst.md](displayport-mst.md)). The rest of its rows are
+left, each a driver of its own: the Pi 5's brcmfmac, VC4/V3D and DWC2,
+EHCI's isochronous transfers and sleep, and ath11k and ath12k. For
+DisplayPort alternate mode and MST, the modeset's use of them (MST
+connectors, the TC link references at DDI enable, Intel's out-of-band
+hotplug) and AMD's MST streams are left.
 
 ### As built: the remaining items
 

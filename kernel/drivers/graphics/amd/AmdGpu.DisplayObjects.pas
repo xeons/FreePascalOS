@@ -77,6 +77,8 @@ const
   AmdConnectorDisplayPort = $13;
   AmdConnectorEdp = $14;
   AmdConnectorUsbC = $17;
+  { atomfirmware.h's encoder caps. }
+  AtomEncoderCapRecordUsbCType = $100;
 
 type
   TAmdDisplayPath = record
@@ -90,6 +92,12 @@ type
     HasDdc: Boolean;
     I2cId: Byte;
     DdcRegister: Word;
+    { The encoder's ATOM_ENCODER_CAP_RECORD (object table v1.4 only:
+      Linux's bios_parser_get_encoder_cap_info has none in v1.5). }
+    HasEncoderCaps: Boolean;
+    EncoderCaps: LongWord;
+    { ATOM_ENCODER_CAP_RECORD_USB_C_TYPE: DP_IS_USB_C. }
+    IsUsbC: Boolean;
   end;
 
   TAmdDisplayPaths = record
@@ -126,6 +134,8 @@ const
   ObjectTableHeaderBytes = 8;
   PathBytes = 16;
   RecordTypeI2c = 1;
+  RecordTypeEncoderCaps = 20;
+  EncoderCapsRecordBytes = 6;
   LastRecordType = $FF;
   MaximumRecords = 256;
   I2cRecordBytes = 4;
@@ -241,6 +251,36 @@ begin
   end;
 end;
 
+{ get_encoder_cap_record. }
+procedure FindEncoderCaps(Bios: PByte; Size: LongWord; ObjectTable: Word; RecordOffset: Word;
+  var Path: TAmdDisplayPath);
+var
+  Offset: LongWord;
+  Count: LongInt;
+  RecordType: Byte;
+  RecordBytes: Byte;
+begin
+  Offset := LongWord(RecordOffset) + ObjectTable;
+  for Count := 1 to MaximumRecords do
+  begin
+    if Offset + 2 > Size then
+      Exit;
+    RecordType := Bios[Offset];
+    RecordBytes := Bios[Offset + 1];
+    if (RecordType = LastRecordType) or (RecordBytes = 0) then
+      Exit;
+    if (RecordType = RecordTypeEncoderCaps) and (RecordBytes >= EncoderCapsRecordBytes) and
+       (Offset + EncoderCapsRecordBytes <= Size) then
+    begin
+      Path.HasEncoderCaps := True;
+      Path.EncoderCaps := LongWord(ReadWord(Bios, Offset + 2)) or (LongWord(ReadWord(Bios, Offset + 4)) shl 16);
+      Path.IsUsbC := (Path.EncoderCaps and AtomEncoderCapRecordUsbCType) <> 0;
+      Exit;
+    end;
+    Inc(Offset, RecordBytes);
+  end;
+end;
+
 function ParseAmdDisplayPaths(Bios: PByte; Size: LongWord; ObjectTable, PinTable, DceTable: Word;
   out Paths: TAmdDisplayPaths): Boolean;
 var
@@ -275,6 +315,9 @@ begin
     Path^.EncoderObject := Encoder;
     Path^.Transmitter := AmdTransmitterOfEncoder(Encoder);
     FindDdc(Bios, Size, ObjectTable, PinTable, ReadWord(Bios, Entry + 2), Path^);
+    { v1.4's encoder_recordoffset. }
+    if Minor = 4 then
+      FindEncoderCaps(Bios, Size, ObjectTable, ReadWord(Bios, Entry + 8), Path^);
     Inc(Paths.Count);
   end;
   Result := True;

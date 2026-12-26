@@ -79,6 +79,10 @@ uses
   Io.TypecStates,
   Io.TypecConnectors,
   Io.UcsiProtocol,
+  Io.TypecAltModes,
+  Io.TypecDisplayPort,
+  Io.UcsiAltModes,
+  Graphics.ConnectorHotplug,
   Debug.Output;
 
 const
@@ -98,6 +102,8 @@ type
     PortModes: array[0..UcsiMaximumModes - 1] of TUcsiAltMode;
     Port: PTypecPort;
     Supply: PPowerSupply;
+    { The connector's alternate modes (Io.UcsiAltModes) on the bus. }
+    Alt: TUcsiAltConnector;
   end;
 
   PUcsi = ^TUcsi;
@@ -211,6 +217,71 @@ begin
 end;
 
 { --- Connectors ----------------------------------------------------------- }
+
+{ ucsi_send_command for the alternate modes: the answer's length, or
+  Linux's errno (busy, timed out, not supported, I/O). }
+function AltModeCommand(Context: Pointer; Command: QWord; Data: PByte; Size: LongWord): LongInt;
+begin
+  Result := UcsiRunCommand(PUcsi(Context)^.Box, Command, Data, Size, False);
+  case Result of
+    UcsiBusy: Result := TypecErrorBusy;
+    UcsiTimedOut: Result := TypecErrorTimedOut;
+    UcsiNotSupported: Result := TypecErrorNotSupported;
+    UcsiFailed, UcsiTransportFailed: Result := -5;
+  end;
+end;
+
+{ ucsi_find_fwnode: the connector's child node of the UCSI device (no
+  "reg" property is read: the Number-th child device, in the
+  namespace's order). }
+function ConnectorFirmwareNode(Ucsi: PUcsi; Number: LongWord): Pointer;
+var
+  Children: array[0..15] of PAmlNode;
+  Count: LongInt;
+  Child: PAmlNode;
+begin
+  Result := nil;
+  if Ucsi^.Device^.Node = nil then
+    Exit;
+  Count := 0;
+  Child := PAmlNode(Ucsi^.Device^.Node)^.FirstChild;
+  while (Child <> nil) and (Count <= High(Children)) do
+  begin
+    if Child^.Kind = NodeDevice then
+    begin
+      Children[Count] := Child;
+      Inc(Count);
+    end;
+    Child := Child^.NextSibling;
+  end;
+  { The namespace keeps the newest child first. }
+  if (Number >= 1) and (LongInt(Number) <= Count) then
+    Result := Children[Count - LongInt(Number)];
+end;
+
+{ The connector's alternate modes after a status: the partner's modes
+  registered on a connection or a CAM change (ucsi_check_altmodes), taken
+  away on a disconnection, and the drivers' work run. }
+procedure SyncAltModes(Ucsi: PUcsi; Connector: PUcsiConnector; WasConnected: Boolean);
+var
+  State: TTypecPortState;
+begin
+  if not Connector^.Reading.Status.Connected then
+  begin
+    if UcsiPartnerModeCount(@Connector^.Alt) > 0 then
+      UcsiUnregisterPartnerModes(@Connector^.Alt);
+    Exit;
+  end;
+  UcsiPortState(Ucsi^.Capability, Connector^.Reading, State);
+  Connector^.Alt.Port.DataHost := State.DataHost;
+  if not WasConnected or ((Connector^.Reading.Status.Change and (UcsiChangeConnect or UcsiChangeCam)) <> 0) then
+  begin
+    if ((Connector^.Reading.Status.Change and UcsiChangeConnect) <> 0) and WasConnected then
+      UcsiUnregisterPartnerModes(@Connector^.Alt);
+    UcsiCheckAltModes(@Connector^.Alt);
+  end;
+  RunTypecPortWork(@Connector^.Alt.Port);
+end;
 
 function StatusSize(Ucsi: PUcsi): LongWord;
 begin
@@ -388,6 +459,7 @@ begin
     if not WasConnected or ((Connector^.Reading.Status.Change and (UcsiChangeConnect or UcsiChangeCam)) <> 0) then
       ReadPartnerModes(Ucsi, Connector);
   end;
+  SyncAltModes(Ucsi, Connector, WasConnected);
   Publish(Ucsi, Connector);
 end;
 
@@ -402,6 +474,10 @@ begin
     SizeOf(Data), False) >= 0 then
     DecodeUcsiConnectorCapability(@Data[0], Ucsi^.Box.Version, Connector^.Reading.Capability);
   ReadPortModes(Ucsi, Connector);
+  InitializeUcsiAltConnector(Connector^.Alt, Ucsi, @AltModeCommand, Connector^.Number, Ucsi^.Box.Version,
+    Ucsi^.Capability.Features, Ucsi^.Capability.AltModes);
+  Connector^.Alt.Port.FirmwareNode := ConnectorFirmwareNode(Ucsi, Connector^.Number);
+  UcsiRegisterPortModes(@Connector^.Alt);
   Connector^.Port := RegisterTypecPort(Ucsi^.Node, Connector^.Number - 1);
   Name[0] := #0;
   AppendText(@Name[0], SizeOf(Name), 'ucsi-source-psy-');
@@ -591,6 +667,8 @@ begin
       AtomicStore(Instances[Index], 0);
   for Index := 0 to Ucsi^.ConnectorCount - 1 do
   begin
+    { The thread has ended: the modes are this thread's now. }
+    UcsiUnregisterPortModes(@Ucsi^.Connectors[Index].Alt);
     UnregisterTypecPort(Ucsi^.Connectors[Index].Port);
     Ucsi^.Connectors[Index].Port := nil;
     UnregisterPowerSupply(Ucsi^.Connectors[Index].Supply);
@@ -623,6 +701,9 @@ begin
     RegisterNotifyHandler(@NoteUcsiNotify);
     NotifyRegistered := True;
   end;
+  { The DisplayPort alternate mode driver, its HPD to the connectors. }
+  TypecDisplayPortHotplugSink := @ReportConnectorHotplug;
+  RegisterTypecDisplayPortDriver;
   RegisterAcpiPlatformDriver(UcsiDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
   SetAcpiPlatformDriverStop(UcsiDriver, @StopUcsi, @RemoveUcsi, nil, nil);
 end;

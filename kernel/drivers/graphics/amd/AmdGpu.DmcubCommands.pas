@@ -62,6 +62,13 @@ const
     version, panel_mask, aux_inst, pad, backlight_control_type,
     min_luminance, max_luminance, min_backlight_pwm, max_backlight_pwm. }
   AbmSetBacklightPayloadBytes = 32;
+  { DMUB_CMD__VBIOS, DMUB_CMD__VBIOS_TRANSMITTER_QUERY_DP_ALT and
+    dmub_rb_cmd_transmitter_query_dp_alt_data: phy_id, is_usb,
+    is_dp_alt_disable, is_dp4. }
+  DmcubCommandVbios = 128;
+  DmcubVbiosTransmitterQueryDpAlt = 26;
+  QueryDpAltPayloadBytes = 4;
+  DmcubHeaderReturnStatus = $10000;
 
 type
   TDmcubCommand = array[0..DmcubCommandBytes - 1] of Byte;
@@ -69,6 +76,10 @@ type
 procedure MakeDmcubHeader(out Command: TDmcubCommand; CommandType, SubType, PayloadBytes: Byte);
 { ABM's backlight: Level 0..65535 of the PWM's range, panel Panel. }
 procedure MakeDmcubBacklightCommand(out Command: TDmcubCommand; Level: Word; Panel: LongWord);
+{ query_dp_alt_from_dmub's command for PHY PhyId (UNIPHY A = 0). }
+procedure MakeDmcubQueryDpAltCommand(out Command: TDmcubCommand; PhyId: Byte);
+{ The reply DMCUB wrote over the command. }
+procedure ReadDmcubQueryDpAltReply(constref Command: TDmcubCommand; out IsUsb, IsDpAltDisable, IsDp4: Boolean);
 
 implementation
 
@@ -105,6 +116,19 @@ begin
   PutLongWord(Command, Payload + 4, Level);
   Command[Payload + 8] := DmcubAbmControlVersion1;
   Command[Payload + 9] := Byte(1 shl (Panel and 7));
+end;
+
+procedure MakeDmcubQueryDpAltCommand(out Command: TDmcubCommand; PhyId: Byte);
+begin
+  MakeDmcubHeader(Command, DmcubCommandVbios, DmcubVbiosTransmitterQueryDpAlt, QueryDpAltPayloadBytes);
+  Command[4] := PhyId;
+end;
+
+procedure ReadDmcubQueryDpAltReply(constref Command: TDmcubCommand; out IsUsb, IsDpAltDisable, IsDp4: Boolean);
+begin
+  IsUsb := Command[5] <> 0;
+  IsDpAltDisable := Command[6] <> 0;
+  IsDp4 := Command[7] <> 0;
 end;
 
 end.

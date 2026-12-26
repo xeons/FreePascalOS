@@ -116,6 +116,7 @@ uses
   AmdGpu.AtomTables,
   AmdGpu.DdcEngine,
   AmdGpu.DisplayObjects,
+  AmdGpu.UsbcPorts,
   AmdGpu.DisplayIoRegisters;
 
 const
@@ -599,6 +600,8 @@ begin
   State^.DpReferenceClockKhz := ReadDpReferenceClock(Gpu);
   InitializeMutex(State^.Lock);
   ReadDisplayPaths(State);
+  if State^.HasPaths then
+    LogAmdUsbcPaths(Gpu, State^.Paths);
   for Index := 0 to High(Pipes) do
     AddPort(State, Pipes[Index]);
   Routines.PortCount := @PortCount;

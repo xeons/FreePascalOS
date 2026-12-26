@@ -50,6 +50,8 @@ uses
   CacheTests,
   HdmiTests,
   HotplugTests,
+  TypecPortTests,
+  MstStreamTests,
   UapiTests;
 
 begin
@@ -77,6 +79,8 @@ begin
   else
     RunHdmiTests('');
   RunHotplugTests;
+  RunTypecPortTests;
+  RunMstStreamTests;
   RunUapiTests;
   if Failures > 0 then
   begin

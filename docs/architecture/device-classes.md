@@ -220,6 +220,12 @@ lists, blocks and unblocks.
 The MSI GE76's `\_SB.UBTC` (USBC000) has `_STA` 0, so it is not
 enumerated and nothing binds, as on Linux.
 
+The ports' and partners' alternate modes are registered from UCSI
+(GET_ALTERNATE_MODES, GET_CURRENT_CAM, and SET_NEW_CAM when the PPM
+allows overrides). They sit on the alternate mode bus, where the
+DisplayPort alternate mode driver binds by SVID. That is described in
+[usb-typec-displayport.md](usb-typec-displayport.md).
+
 ## The SCSI command layer
 
 `Io.ScsiSense` decodes sense data in the fixed and descriptor formats
