@@ -96,8 +96,9 @@ the stronger the case:
 ### By class
 
 "Kernel" means kernel mode stays the default; "user" that the design
-puts the driver in a driver host; "later" that it is kernel mode today
-and a candidate once the earlier phases have proved the cost.
+puts the driver in a driver host. The rows the design first left
+"later" (kernel mode, a candidate once the earlier phases had proved
+the cost) were decided at U6 with measurements, and say so.
 
 | Class | Default | Why |
 |---|---|---|
@@ -107,8 +108,8 @@ and a candidate once the earlier phases have proved the cost.
 | Boot keyboard and mouse (USB HID boot devices, PS/2), I2C-HID touchpad | kernel | boot menu, debug shell, console; touchpad sits on kernel I2C and is needed at the login screen even if the driver service is down |
 | GPU and display (Intel, AMD, virtio-gpu), backlight | kernel | page flip and submission budgets; the user-mode half already exists (Mesa) |
 | Ethernet, Wi-Fi, virtio-net | kernel | receive path budget; network boot |
-| Bluetooth transport and HCI, L2CAP | kernel for now | sound and input paths; see "Bluetooth profiles" below |
-| HD Audio, ACP, HDMI audio | kernel for now | sound period deadlines; later candidates |
+| Bluetooth transport and HCI, L2CAP | kernel | sound and input paths; see "Bluetooth profiles" below |
+| HD Audio, ACP, HDMI audio | kernel (decided at U6) | sound period deadlines; the mixer and the display drivers are kernel ([U6](driver-framework-user-mode-u6.md)) |
 | Embedded controller, platform (PMC), GPIO, I2C controllers, USB4, Type-C port control | kernel | under other kernel drivers; in the suspend path |
 | TPM, hardware random numbers, RTC, watchdog | kernel | used by the kernel itself (measured boot later, entropy, the clock, panic reboot) |
 | **USB HID gadgets and vendor HID protocols** (lighting such as the QMK/VIA keyboard backlight, macropads, vendor gamepads: Xbox GIP, DualSense, Switch Pro; sensor hubs) | **user** | untrusted parsing, vendor-specific code, 1 kHz at most |
@@ -117,14 +118,14 @@ and a candidate once the earlier phases have proved the cost.
 | **Fingerprint readers** (the Framework's Goodix) | **user** | no Linux kernel driver exists; libfprint drives it over USB |
 | **Smart card readers (CCID)**, **NFC** | **user** | as on Linux (pcsc-lite's CCID driver; neard) |
 | **USB serial adapters** (CDC ACM, FTDI, CP210x, CH34x) | **user** | low rate; many quirky chips |
-| **USB network dongles and phone tethering** (CDC ECM/NCM, RNDIS) | **user, later** | hundreds of megabits at most and batchable; kernel first if network boot over a dongle is wanted |
+| USB network dongles and phone tethering (CDC ECM/NCM, RNDIS) | kernel (decided at U6) | the user-mode bulk path measured below a gigabit dongle, and received frames would cross twice; network boot over a dongle ([U6](driver-framework-user-mode-u6.md)) |
 | **WWAN modems** (MBIM/QMI control) | **user** | control protocols are user space on Linux too (ModemManager); the data path is a network adapter published through the relay |
 | **Firmware update** (capsule staging aside), device flashing tools | **user** | rare, risky, vendor-specific |
 | **Sensors** (ambient light, accelerometer, lid angle through HID sensor hubs) | **user** | a few samples a second |
-| **Card readers** (Realtek RTS5261 and relatives) | **user, later** | not on the boot path; needs PCI grants with DMA |
-| **USB audio** | **later** | needs the 1 ms isochronous budget measured first |
-| **HD Audio, ACP** | **later** | Fuchsia runs its audio drivers in user mode; not before USB audio has proved the budget |
-| **Bluetooth profiles** (SDP, RFCOMM, HFP, A2DP and its SBC encoder, GATT, HOGP) | **later** | see below |
+| **Card readers** (Realtek RTS5261 and relatives) | **user** (U5: `rtsx-pci`) | not on the boot path; needs PCI grants with DMA |
+| USB audio | kernel (decided at U6) | the budget measured and met (99.9th percentile under 0.5 ms against 5 ms periods), but the periods go from the kernel's mixer to the kernel's xHCI driver: a host between them buys little ([U6](driver-framework-user-mode-u6.md)) |
+| HD Audio, ACP | kernel (decided at U6) | as USB audio; HDMI audio is tied to the display drivers ([U6](driver-framework-user-mode-u6.md)) |
+| Bluetooth profiles (SDP, RFCOMM, HFP, A2DP and its SBC encoder, GATT, HOGP) | kernel (decided at U6) | see below |
 
 **Bluetooth profiles.** Today the whole stack is in the kernel
 (`kernel/bluetooth`: HCI, L2CAP, pairing, SDP, RFCOMM, the hands-free
@@ -138,7 +139,11 @@ parses bytes a remote device chose, so it is a good candidate for a
 process. Proposal: keep the transport, HCI, L2CAP, pairing and voice
 links in the kernel; move the profiles into the Bluetooth service as
 an L2CAP client (a new L2CAP channel device), in the last migration
-phase. Open question 7.
+phase. Open question 7. Decided at U6
+([U6 as built](driver-framework-user-mode-u6.md)): the stack stays
+whole in the kernel, since A2DP and hands-free audio would cross into
+a process and back for every period and Bluetooth keyboards must work
+at the login screen with the driver service down.
 
 ### Dual-mode drivers
 
@@ -913,15 +918,15 @@ harness that replaces these with real figures per machine.
 | Keyboard, mouse, gamepad (USB HID) | 1 ms to 8 ms reports (125 Hz to 1 kHz; some mice 8 kHz) | at most 200 µs added from interrupt to event queue at the 99.9th percentile | user mode fits at up to 1 kHz. 8 kHz mice report in bursts that batch into one wake-up; if that fails the budget, the generic HID pointer path stays in the kernel, which it does anyway for boot |
 | Touchpad (I2C-HID) | 7 to 10 ms reports | same | fits, but stays in the kernel (see the table above) |
 | Camera (UVC) | 16 to 33 ms a frame; isochronous transfers complete every 1 ms in batches | one wake-up per completed batch of isochronous packets, no copy | fits easily |
-| USB audio | 1 ms service interval; periods of 5 to 10 ms | wake-up jitter under 500 µs at real-time priority, no copy | should fit; must be measured before the move |
-| HD Audio | periods of 5 to 10 ms, one interrupt a period | same | fits on paper; not before USB audio |
+| USB audio | 1 ms service interval; periods of 5 to 10 ms | wake-up jitter under 500 µs at real-time priority, no copy | measured at U6: 10 to 88 µs median, under 0.5 ms at the 99.9th percentile, no period missed; fits, stays in the kernel |
+| HD Audio | periods of 5 to 10 ms, one interrupt a period | same | fits on paper; stays in the kernel (U6) |
 | Printers, scanners, fingerprint, smart cards, NFC, lighting, firmware update | seconds | none | fits |
 | USB serial | up to a few megabaud | 1 ms batches | fits |
 | USB mass storage (UAS) | 50 to 200 µs a command, 400 MB/s and more | 10 to 20 µs a command is 10 to 20 percent | stays in the kernel (also boot set) |
 | NVMe | 10 to 20 µs a command, up to a million a second | a hop would double the latency | kernel |
-| SD card readers | 300 MB/s at best, milliseconds a command | negligible | fits (later) |
+| SD card readers | 300 MB/s at best, milliseconds a command | negligible | fits; user mode since U5 (`rtsx-pci`) |
 | Ethernet at 1 to 2.5 Gb/s | 80,000 to 200,000 packets a second | only with batching: 64 packets a wake-up, pools mapped for DMA | possible, as the seL4 and Fuchsia network drivers show, but the receive path into the kernel's stack then crosses twice. Kernel |
-| USB network dongles, tethering | under 100,000 packets a second, already batched by NCM | batched | fits (later) |
+| USB network dongles, tethering | under 100,000 packets a second, already batched by NCM | batched | measured at U6 through libusb: 27 to 29 MB/s in 1 KiB reads in QEMU, against 40 to 47 MB/s in the kernel; kernel |
 | Wi-Fi | as Ethernet, plus firmware timing | | kernel |
 | GPU | page flip deadlines under 1 ms, submission rates of thousands a second | | kernel |
 
@@ -1267,6 +1272,12 @@ code; an input device's lock lights in protocol 1.6).
 **U6. Evaluate the "later" rows** with measurements from the dual-mode
 drivers: USB audio; USB network dongles; Bluetooth profiles into the
 Bluetooth service; possibly HD Audio.
+
+Built: [U6 as built](driver-framework-user-mode-u6.md) (all four stay
+in the kernel: USB audio's budget is met but its periods go from the
+kernel's mixer to the kernel's xHCI driver; the user-mode bulk path is
+below a gigabit dongle; Bluetooth audio and input; HD Audio after USB
+audio).
 
 **Never planned to move:** the boot set, GPUs, Wi-Fi, Ethernet, host
 controllers and bus drivers, the embedded controller and platform

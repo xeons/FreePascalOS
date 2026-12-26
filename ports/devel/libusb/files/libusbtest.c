@@ -30,6 +30,13 @@
  *   libusbtest hotplug VID:PID SECONDS
  *                                prints "arrived" and "left" as the
  *                                device comes and goes
+ *   libusbtest bulk-read VID:PID MEBIBYTES [BYTES]
+ *                                claims a mass storage interface (bulk
+ *                                only) and reads MEBIBYTES from block 0
+ *                                by READ(10) commands of BYTES (4096 by
+ *                                default): the rate, the commands and
+ *                                their average time (the user-mode
+ *                                path's cost per transfer, U6)
  *
  * Each prints "libusbtest: ok" at the end when everything worked.
  */
@@ -272,6 +279,167 @@ out:
 	return failed;
 }
 
+static double seconds_now(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+}
+
+/* The SCSI status of a CSW that is not "good": the command's sense
+   is to be asked for (a disk reports a unit attention once after its
+   driver let it go). */
+#define STORAGE_CHECK_CONDITION 1
+
+/* One bulk-only transport command with data in: the CBW, the data, the
+   CSW. 0, STORAGE_CHECK_CONDITION, or a libusb error. */
+static int storage_command(libusb_device_handle *handle, unsigned char bulk_out, unsigned char bulk_in, uint32_t tag,
+	const unsigned char *cdb, int cdb_length, unsigned char *data, int length)
+{
+	unsigned char command[31], status[13];
+	int moved, error;
+
+	memset(command, 0, sizeof(command));
+	put32(command, 0x43425355);
+	put32(command + 4, tag);
+	put32(command + 8, (uint32_t)length);
+	command[12] = length ? 0x80 : 0;
+	command[13] = 0;
+	command[14] = (unsigned char)cdb_length;
+	memcpy(command + 15, cdb, (size_t)cdb_length);
+	error = libusb_bulk_transfer(handle, bulk_out, command, sizeof(command), &moved, 2000);
+	if (error != 0 || moved != (int)sizeof(command)) {
+		printf("libusbtest: the CBW: %s, %d bytes\n", libusb_error_name(error), moved);
+		return error ? error : LIBUSB_ERROR_IO;
+	}
+	if (length) {
+		error = libusb_bulk_transfer(handle, bulk_in, data, length, &moved, 2000);
+		if (error == LIBUSB_ERROR_PIPE)
+			libusb_clear_halt(handle, bulk_in);
+		else if (error != 0) {
+			printf("libusbtest: the data: %s, %d bytes\n", libusb_error_name(error), moved);
+			return error;
+		} else if (moved != length)
+			printf("libusbtest: the data: %d bytes of %d\n", moved, length);
+	}
+	error = libusb_bulk_transfer(handle, bulk_in, status, sizeof(status), &moved, 2000);
+	if (error != 0 || moved != (int)sizeof(status)) {
+		printf("libusbtest: the CSW: %s, %d bytes\n", libusb_error_name(error), moved);
+		return error ? error : LIBUSB_ERROR_IO;
+	}
+	if (get32(status) != 0x53425355 || get32(status + 4) != tag) {
+		printf("libusbtest: the CSW: signature %08x, tag %u of %u\n", get32(status), get32(status + 4), tag);
+		return LIBUSB_ERROR_IO;
+	}
+	return status[12] ? STORAGE_CHECK_CONDITION : 0;
+}
+
+static int storage_read(libusb_device_handle *handle, unsigned char bulk_out, unsigned char bulk_in, uint32_t *tag,
+	uint32_t block, uint16_t blocks, unsigned char *data, int length)
+{
+	unsigned char cdb[10], sense_cdb[6], sense[18];
+	int error, attempt;
+
+	memset(cdb, 0, sizeof(cdb));
+	cdb[0] = 0x28;
+	cdb[2] = (unsigned char)(block >> 24);
+	cdb[3] = (unsigned char)(block >> 16);
+	cdb[4] = (unsigned char)(block >> 8);
+	cdb[5] = (unsigned char)block;
+	cdb[7] = (unsigned char)(blocks >> 8);
+	cdb[8] = (unsigned char)blocks;
+	for (attempt = 0; attempt < 3; attempt++) {
+		error = storage_command(handle, bulk_out, bulk_in, (*tag)++, cdb, sizeof(cdb), data, length);
+		if (error != STORAGE_CHECK_CONDITION)
+			return error;
+		/* REQUEST SENSE, then the read again. */
+		memset(sense_cdb, 0, sizeof(sense_cdb));
+		sense_cdb[0] = 0x03;
+		sense_cdb[4] = sizeof(sense);
+		error = storage_command(handle, bulk_out, bulk_in, (*tag)++, sense_cdb, sizeof(sense_cdb), sense,
+			sizeof(sense));
+		if (error < 0)
+			return error;
+		printf("libusbtest: READ(10) at block %u: check condition, sense key %x, ASC %02x\n", block,
+			sense[2] & 0x0F, sense[12]);
+	}
+	return LIBUSB_ERROR_IO;
+}
+
+static int bulk_read(libusb_context *context, const char *ids, int mebibytes, int bytes)
+{
+	libusb_device_handle *handle = open_ids(context, ids);
+	struct libusb_config_descriptor *configuration;
+	unsigned char bulk_in = 0, bulk_out = 0, *data;
+	int interface_number = -1, item, endpoint, error, failed = 1;
+	uint32_t block = 0, tag = 1, commands = 0, total;
+	double started, elapsed;
+
+	if (!handle)
+		return 1;
+	if (bytes < 512 || bytes % 512 || bytes > 65536 || mebibytes < 1) {
+		printf("libusbtest: bulk-read: BYTES a multiple of 512 up to 65536, MEBIBYTES at least 1\n");
+		libusb_close(handle);
+		return 1;
+	}
+	if (libusb_get_active_config_descriptor(libusb_get_device(handle), &configuration) == 0) {
+		for (item = 0; item < configuration->bNumInterfaces; item++) {
+			const struct libusb_interface_descriptor *setting = &configuration->interface[item].altsetting[0];
+
+			if (setting->bInterfaceClass != LIBUSB_CLASS_MASS_STORAGE || setting->bInterfaceProtocol != 0x50)
+				continue;
+			interface_number = setting->bInterfaceNumber;
+			for (endpoint = 0; endpoint < setting->bNumEndpoints; endpoint++) {
+				const struct libusb_endpoint_descriptor *found = &setting->endpoint[endpoint];
+
+				if ((found->bmAttributes & 3) != LIBUSB_TRANSFER_TYPE_BULK)
+					continue;
+				if (found->bEndpointAddress & LIBUSB_ENDPOINT_IN)
+					bulk_in = found->bEndpointAddress;
+				else
+					bulk_out = found->bEndpointAddress;
+			}
+		}
+		libusb_free_config_descriptor(configuration);
+	}
+	if (interface_number < 0 || !bulk_in || !bulk_out) {
+		printf("libusbtest: no bulk-only mass storage interface\n");
+		libusb_close(handle);
+		return 1;
+	}
+	error = libusb_claim_interface(handle, interface_number);
+	if (error != 0) {
+		printf("libusbtest: claim interface %d: %s\n", interface_number, libusb_error_name(error));
+		libusb_close(handle);
+		return 1;
+	}
+	data = malloc((size_t)bytes);
+	total = (uint32_t)mebibytes * 1048576u;
+	started = seconds_now();
+	while (block * 512u < total) {
+		error = storage_read(handle, bulk_out, bulk_in, &tag, block, (uint16_t)(bytes / 512), data, bytes);
+		if (error != 0) {
+			printf("libusbtest: READ(10) at block %u: %s\n", block, libusb_error_name(error));
+			goto out;
+		}
+		commands++;
+		block += (uint32_t)bytes / 512u;
+	}
+	elapsed = seconds_now() - started;
+	printf("libusbtest: bulk-read: %d MiB in %.0f ms (%.1f MB/s), %u commands of %d bytes, %.0f us each "
+		"(3 bulk transfers, %d ring entries)\n", mebibytes, elapsed * 1000.0, (double)total / elapsed / 1e6,
+		commands, bytes, elapsed * 1e6 / commands, 2 + (bytes + 4095) / 4096);
+	failed = 0;
+out:
+	free(data);
+	libusb_release_interface(handle, interface_number);
+	libusb_close(handle);
+	if (!failed)
+		printf("libusbtest: ok\n");
+	return failed;
+}
+
 static uint16_t watched_vendor, watched_product;
 static int arrived, left;
 
@@ -344,8 +512,11 @@ int main(int argc, char **argv)
 		result = mtp_device_info(context, argv[2]);
 	else if (argc == 4 && strcmp(argv[1], "hotplug") == 0)
 		result = watch_hotplug(context, argv[2], atoi(argv[3]));
+	else if ((argc == 4 || argc == 5) && strcmp(argv[1], "bulk-read") == 0)
+		result = bulk_read(context, argv[2], atoi(argv[3]), argc == 5 ? atoi(argv[4]) : 4096);
 	else
-		fprintf(stderr, "usage: libusbtest list | control VID:PID | mtp VID:PID | hotplug VID:PID SECONDS\n");
+		fprintf(stderr, "usage: libusbtest list | control VID:PID | mtp VID:PID | hotplug VID:PID SECONDS | "
+			"bulk-read VID:PID MEBIBYTES [BYTES]\n");
 	libusb_exit(context);
 	return result;
 }

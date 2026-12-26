@@ -128,6 +128,10 @@ struct transfer_priv {
 	struct grant *grant;
 	size_t done;
 	size_t piece;
+	/* The endpoint's wMaxPacketSize (bulk and interrupt): a piece
+	   that came back a whole number of packets did not end the
+	   transfer, as a host controller goes on to the next packet. */
+	size_t max_packet;
 	uint64_t request_id;
 	int status;
 	int cancelled;
@@ -494,14 +498,20 @@ static int open_grant(struct libusb_device_handle *handle, uint8_t number, struc
 	return LIBUSB_SUCCESS;
 }
 
-static int grant_has_endpoint(struct grant *grant, unsigned char endpoint)
+/* The grant's endpoint, NULL if it has not got it. */
+static const struct fpos_grant_usb_endpoint *grant_endpoint(struct grant *grant, unsigned char endpoint)
 {
 	int index;
 
 	for (index = 0; index < grant->description.endpoint_count && index < FPOS_GRANT_USB_MAXIMUM_ENDPOINTS; index++)
 		if (grant->description.endpoints[index].address == endpoint)
-			return 1;
-	return 0;
+			return &grant->description.endpoints[index];
+	return NULL;
+}
+
+static int grant_has_endpoint(struct grant *grant, unsigned char endpoint)
+{
+	return grant_endpoint(grant, endpoint) != NULL;
 }
 
 /* --- Transfers --------------------------------------------------------------- */
@@ -625,9 +635,13 @@ static void take_completion(struct handle_priv *hpriv, struct grant *grant, cons
 				grant->base + FPOS_DRIVER_RING_POOL_OFFSET + (size_t)slot * BACKEND_SLOT_BYTES, moved);
 		tpriv->done += moved;
 		itransfer->transferred = (int)tpriv->done;
-		/* The next piece, unless it ended short or failed. */
-		if (entry->status == FPOS_ERROR_NONE && moved == tpriv->piece && tpriv->done < (size_t)transfer->length &&
-		    !tpriv->cancelled) {
+		/* The next piece, unless it ended short or failed. An IN piece
+		   ends short only at a short packet: the kernel reads a bulk
+		   IN endpoint ahead in reads of its own size (1024 bytes), so
+		   fewer bytes than asked that are whole packets go on. */
+		if (entry->status == FPOS_ERROR_NONE && tpriv->done < (size_t)transfer->length && !tpriv->cancelled &&
+		    (moved == tpriv->piece ||
+		     (is_in && moved > 0 && tpriv->max_packet > 0 && moved % tpriv->max_packet == 0))) {
 			grant->slot_used[slot] = 0;
 			slot = -1;
 			if (submit_piece(hpriv, itransfer) == LIBUSB_SUCCESS)
@@ -1092,6 +1106,8 @@ static int backend_submit_transfer(struct usbi_transfer *itransfer)
 		return LIBUSB_ERROR_NOT_FOUND;
 	}
 	tpriv->grant = grant;
+	if (transfer->type != LIBUSB_TRANSFER_TYPE_CONTROL)
+		tpriv->max_packet = grant_endpoint(grant, transfer->endpoint)->maximum_packet & 0x7FF;
 	error = submit_piece(hpriv, itransfer);
 	pthread_mutex_unlock(&hpriv->lock);
 	return error;

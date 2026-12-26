@@ -32,6 +32,14 @@
                                  among them) and waits up to 15 s for
                                  the level read back from the lights to
                                  be PERCENT
+    usbdrivertest audio SECONDS  starts usbisotest's audio period
+                                 measurement (/dev/usbisotest0..9) for
+                                 SECONDS and prints how busy the
+                                 processors were meanwhile ("busy 1.2%
+                                 of 4"); the driver logs the figures
+    usbdrivertest busy SECONDS   how busy the processors are over
+                                 SECONDS (a kernel driver's stream for
+                                 comparison)
 
   Exit status 0 when it did what it was asked, 1 otherwise.
 }
@@ -43,10 +51,12 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Sys.Kernel,
-  Sys.Platform;
+  Sys.Platform,
+  Sys.SystemUsage;
 
 const
   DriverControlUsbTestCounters = 1;
+  DriverControlUsbTestAudioPeriods = 2;
   LightWaitMilliseconds = 15000;
 
 function OpenUsbTest(out Path: string): Int64;
@@ -169,6 +179,49 @@ begin
   Result := False;
 end;
 
+function Busy(Seconds: LongInt): Boolean;
+var
+  Before, After: TSystemUsage;
+  Tenths: LongWord;
+begin
+  GetSystemUsage(Before);
+  Sleep(Seconds * 1000);
+  GetSystemUsage(After);
+  Tenths := AllProcessorsBusyTenths(Before, After);
+  WriteLn('usbdrivertest: busy ', Tenths div 10, '.', Tenths mod 10, '% of ', OnlineProcessors(After),
+    ' over ', Seconds, ' s');
+  Result := True;
+end;
+
+function Audio(Seconds: LongInt): Boolean;
+var
+  Index: LongInt;
+  Handle: Int64;
+  Outcome: Int64;
+begin
+  Handle := -ErrorNotFound;
+  for Index := 0 to 9 do
+  begin
+    Handle := KernelOpen(PChar('/dev/usbisotest' + IntToStr(Index)), OpenRead or OpenWrite);
+    if Handle >= 0 then
+      Break;
+  end;
+  if Handle < 0 then
+  begin
+    WriteLn('usbdrivertest: no /dev/usbisotestN (error ', -Handle, ')');
+    Exit(False);
+  end;
+  Outcome := KernelControlHandle(Handle, DriverControlUsbTestAudioPeriods, Seconds);
+  KernelClose(Handle);
+  if Outcome < 0 then
+  begin
+    WriteLn('usbdrivertest: the measurement did not start (error ', -Outcome, ')');
+    Exit(False);
+  end;
+  WriteLn('usbdrivertest: audio periods for ', Seconds, ' s');
+  Result := Busy(Seconds);
+end;
+
 var
   Done: Boolean;
 
@@ -181,9 +234,13 @@ begin
     Done := Counters
   else if (ParamStr(1) = 'light') and (ParamCount = 2) then
     Done := Light(StrToIntDef(ParamStr(2), 50))
+  else if (ParamStr(1) = 'audio') and (ParamCount = 2) then
+    Done := Audio(StrToIntDef(ParamStr(2), 10))
+  else if (ParamStr(1) = 'busy') and (ParamCount = 2) then
+    Done := Busy(StrToIntDef(ParamStr(2), 10))
   else
   begin
-    WriteLn('usage: usbdrivertest read N | wait-read | counters | light PERCENT');
+    WriteLn('usage: usbdrivertest read N | wait-read | counters | light PERCENT | audio SECONDS | busy SECONDS');
     Done := False;
   end;
   if not Done then

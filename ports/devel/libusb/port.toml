@@ -1,7 +1,7 @@
 [port]
 name = "libusb"
 version = "1.0.29"
-revision = 1
+revision = 2
 summary = "C library for USB device access from programs"
 description = """
 libusb lets a program talk to a USB device itself: list the devices and
@@ -10,8 +10,9 @@ and interrupt transfers, synchronously or asynchronously, with hotplug
 callbacks. This port installs the static and shared libraries, the
 header and the pkg-config file, libusb's own examples listdevs and
 testlibusb, and libusbtest, which lists devices, sends control
-transfers, asks an MTP device for its information by bulk transfers and
-watches for a device coming and going.
+transfers, asks an MTP device for its information by bulk transfers,
+watches for a device coming and going, and reads a USB stick by
+bulk-only transport commands to time the user-mode path.
 """
 homepage = "https://libusb.info"
 license = "LGPL-2.1-or-later"
@@ -30,7 +31,10 @@ libusb_open opens the first interface no driver has, for control
 transfers; a program that is not root is authorized by the driver
 service's rules in /etc/drivers/usb-access. Interfaces a driver has are
 busy: drivers are never detached for a program. Transfers longer than
-4 KiB go as pieces of one pool slot each. Hotplug: the device list is
+4 KiB go as pieces of one pool slot each; an IN piece that comes back
+short but a whole number of packets goes on (the kernel reads a bulk IN
+endpoint ahead, 1024 bytes at a time), as a host controller ends a
+transfer only at a short packet (revision 2). Hotplug: the device list is
 read every half second. Not supported: isochronous transfers, bulk
 streams, choosing a configuration, resetting a device.
 """

@@ -51,6 +51,7 @@
 #   make user-mode-pci-qemu-test  user-mode PCI drivers behind intel-iommu and amd-iommu: virtio-rng, virtio-input,
 #                         rtl8139test's DMA, crashes, DMA faults, interrupt hangs (QEMU)
 #   make usb-camera-test   usb-video in user and kernel mode on the virtual camera, isochronous OUT on usb-audio (QEMU)
+#   make user-mode-u6-measurements  USB audio periods and USB bulk reads in both modes, the U6 figures (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-classes-test  The class devices' table, attributes, power supply words, hwmon names,
 #                         light triggers, SCSI sense and SD registers (host)
@@ -1319,6 +1320,10 @@ rtsx-pci-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: usb-camera-test
 usb-camera-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-camera-user-mode.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+.PHONY: user-mode-u6-measurements
+user-mode-u6-measurements: esp $(SYSTEM_DISK)
+	scripts/measure-user-mode-u6.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 .PHONY: interrupt-remapping-test
 interrupt-remapping-test: esp $(SYSTEM_DISK)
