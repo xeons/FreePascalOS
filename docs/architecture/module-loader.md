@@ -72,7 +72,8 @@ and why (in Linux's direction wherever Linux has one:
   (driver-framework.md, "As built (phase 8)").
 - **rule BUS TEXT [device]**: the module's drivers' match rules, as
   `FormatMatchRule` writes them (`usb:ic01isc01`, `pci:v8086d2725`,
-  `acpi:PNP0C14`, `hdaudio:v10EC`), with `device` for a USB device
+  `acpi:PNP0C14`, `hdaudio:v10EC`, `sdio:v02D0dA9BF` for an SDIO
+  card's function node), with `device` for a USB device
   driver's rule (it matches the device, not its interfaces). They are
   not written by hand: `make module-rules` boots the system, loads every
   module by name and writes the rules the loader says the index lacks

@@ -1531,6 +1531,7 @@ USB transport, Intel firmware setup, HCI, L2CAP (LE credit channels), pairing (S
 - [Bluetooth transport over USB](architecture/bluetooth.md#bluetooth-transport-over-usb)
 - [Intel firmware setup](architecture/bluetooth.md#intel-firmware-setup)
 - [Qualcomm ROME setup](architecture/bluetooth.md#qualcomm-rome-setup)
+- [Broadcom over the UART (hci_bcm, the Raspberry Pi 5)](architecture/bluetooth.md#broadcom-over-the-uart-hci_bcm-the-raspberry-pi-5)
 - [HCI core](architecture/bluetooth.md#hci-core)
 - [Voice links and the hands-free audio gateway](architecture/bluetooth.md#voice-links-and-the-hands-free-audio-gateway)
 - [Linux parity audit (Intel over USB, HCI init)](architecture/bluetooth.md#linux-parity-audit-intel-over-usb-hci-init)

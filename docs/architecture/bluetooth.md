@@ -235,6 +235,83 @@ controller ran from its ROM, unpatched. The files
 (`rampatch_usb_00000302.bin`, `nvm_usb_00000302.bin`,
 `LICENSE.QualcommAtheros-ath10k`) are in `scripts/bluetooth-firmware.list`.
 
+## Broadcom over the UART (hci_bcm, the Raspberry Pi 5)
+
+The Pi 5's CYW43455 has its Bluetooth on a UART, not USB:
+`Drivers.BroadcomBluetooth` is Linux's `hci_bcm.c` with the serdev and
+8250 parts it needs, and `BroadcomBluetooth.Setup` is btbcm.c's
+initialization and patchram download with hci_bcm's speed changes
+(pure logic over hooks, so `bluetooth-test` runs it against a modelled
+chip). Built in on arm64; also a module (`hci-bcm`, rule
+`dt:brcm,bcm7271-uart`).
+
+- **The UART.** `brcm,bcm7271-uart` (the BCM2712's 8250, PORT_BCM7271:
+  a 32-byte FIFO loaded 32 at a time, FCR ENABLE_FIFO | R_TRIG_01 (40h),
+  auto flow control), `reg-shift` 2, 32-bit access, the clock from
+  `clock-frequency` (96 MHz). The driver declines a UART without a
+  child of hci_bcm's compatibles (13 of them). The divisor is
+  8250's rounded one, (clock + speed * 8) / (speed * 16).
+- **The child.** `brcm,bcm43438-bt`: `max-speed` 3000000, no
+  `brcm,requires-autobaud-mode`, `shutdown-gpios` on gio 29 (BT_ON),
+  no host wake. `drive_rts_on_open` as Linux sets it for bcm43438-bt
+  and bcm4349-bt. If the GPIO controller has no driver yet the setup
+  waits for it for up to 10 s (Linux defers the probe), then says
+  `shutdown-gpios' controller (BT_ON) has no driver`.
+- **Open and setup** (hci_uart_setup and bcm_setup), in order: flow
+  control and RTS off, power on (BT_ON high, 100 ms), flow control and
+  RTS on; host 115200 Bd; Broadcom's Update UART Baud Rate (FC18) to
+  the operating speed (above 3 Mbd FC45 sets the UART clock to 48 MHz
+  first), the host to it; btbcm_initialize: Reset (0C03, 100 ms),
+  Read Local Version (1001), Read Verbose Config (FC79), Read
+  Controller Features (FC6E), Read Local Name (0C14); the chip name from
+  the UART subversion table (6119h is BCM4345C0); the patch, tried as
+  `brcm/BCM4345C0.raspberrypi,5-model-b.hcd`, `brcm/BCM4345C0.hcd`,
+  then `brcm/BCM.<board>.hcd` and `brcm/BCM.hcd`; Download Minidrive
+  (FC2E), 50 ms, the file's records, 250 ms; host back to 115200, FC18
+  again, host at speed; btbcm_finalize: the initialization again, Read
+  BD_ADDR (1009) checked against Broadcom's default addresses (a
+  default one gets `INVALID_BDADDR`: `BCM: Using default device
+  address`), the strict duplicate filter quirk. A corrupt patch fails
+  the second initialization, as on Linux.
+- **Receive.** The interrupt only moves the FIFO into an 8 KiB ring
+  (the head published after a barrier) and queues a deferred call; the
+  ring full, it masks the receive interrupt until drained. The deferred
+  call feeds the H4 parser (h4_recv_buf's table: ACL, SCO, events, ISO,
+  and Broadcom's LM_DIAG (07h, 63 bytes) and the null, 31h and 34h
+  vendor packets) and hands whole packets to the HCI core. A byte no
+  packet type starts is counted and dropped, as h4_recv_buf drops it.
+- **Transmit**: polled on THRE, 32 bytes per FIFO load, 1 s until `the
+  UART did not send (CTS held off)`.
+- **Firmware**: `BCM4345C0.hcd` is not in linux-firmware. `make
+  bluetooth-firmware`'s fetch (scripts/fetch-gpu-firmware.sh) takes it
+  from the RPi-Distro bluez-firmware repository (a shallow sparse clone
+  into `~/Downloads/sources/bluez-firmware-rpi`; that repository's
+  links name `BCM4345C0.raspberrypi,5-model-b.hcd` as the same file),
+  and `scripts/bluetooth-firmware-rpi.list` puts it on the system disk
+  as `/lib/firmware/brcm/BCM4345C0.hcd` with `LICENSE.cypress` and a
+  `WHENCE.bluetooth-rpi`; never committed.
+
+What a Pi 5 logs:
+```
+[hci_bcm] the Bluetooth UART, operating speed (Bd) 3000000
+[hci_bcm] chip BCM4345C0
+[hci_bcm] loaded brcm/BCM4345C0.hcd
+[hci_bcm] local name BCM4345C0 ...
+```
+then the HCI core's lines as for USB controllers. Failures: `BCM:
+firmware Patch file not found` (the ROM runs; the system disk lacks
+the file), `BCM: Patch failed` / `the patch failed: the controller runs
+its ROM`, `Failed to set baudrate` (the UART stays at 115200),
+`BCM: Download Minidrv command failed`, `No reset resource, using
+default baud rate`, and a command timeout from the HCI core when the
+chip does not answer at all (BT_ON, or the UART's pins).
+
+Differences from Linux: no runtime power management or host wake (the
+Pi 5 has no host-wake line), no ACPI and no `brcm,bt-pcm-*` settings
+(the Pi 5 routes no PCM), the UART is driven by the Bluetooth driver
+itself rather than a serdev tty, and stopping the driver is refused
+(the controller is kept).
+
 ## HCI core
 
 `Bluetooth.Controller` holds a controller: the transport's routines,
@@ -923,7 +1000,12 @@ timeout, a stream restored after a restart, AVRCP's answers and
 pass through to consumer usages, the hands-free AT sequence to an
 mSBC voice link and the CVSD fallback, HSP's button, GATT discovery
 and HOGP's report map to the input device with numbered reports, the
-lights written back and the battery level). 544 checks in all.
+lights written back and the battery level), and hci_bcm's setup
+(`BluetoothTest.Broadcom`: the firmware names, the exact order of
+commands and speed changes against a modelled BCM4345C0, the path
+without a patch, a corrupt patch, the 4 Mbd clock command, the H4
+parser, and the real `BCM4345C0.hcd` parsed when it was fetched).
+581 checks in all.
 
 The kernel's channel devices, the hand-off and the restart run only
 on hardware (no controller in QEMU): see "Profiles in the service"
@@ -951,4 +1033,6 @@ Left for later:
 - the PlayStation controllers' Bluetooth report modes (their USB
   modes work);
 - Intel's ROM parts (variants 07h/08h), other vendors' firmware setup
-  (Realtek, MediaTek), more than one controller.
+  (Realtek, MediaTek), more than one controller;
+- hci_bcm's runtime power management and host wake, its ACPI ids, and
+  the PCM settings (`brcm,bt-pcm-*`).

@@ -11,8 +11,9 @@ driver framework's status in
 
 ## The port
 
-`Drivers.BroadcomWireless` (module `brcmfmac`, class system, built in
-on arm64) is Linux 7.3.7's `drivers/net/wireless/broadcom/brcm80211/
+`Drivers.BroadcomWireless` (module `brcmfmac`, a demand module with
+the 24 `sdio:vVVVVdDDDD` rules of `brcmf_sdmmc_ids`, built in on arm64)
+is Linux 7.3.7's `drivers/net/wireless/broadcom/brcm80211/
 brcmfmac/` for the SDIO chips, in these units:
 
 | Unit | Linux | What |
@@ -23,6 +24,16 @@ brcmfmac/` for the SDIO chips, in these units:
 | `BroadcomWireless.Protocol` | `bcdc.c`, `fwil.c`, `fweh.c` | the BCDC command header and its ids and retries, the 4-byte data header, plain commands, iovars and bsscfg iovars (bsscfg 0), the event frame's checks and big-endian message |
 | `BroadcomWireless.Station` | `cfg80211.c`, `feature.c`, `cyw/core.c`, `d11.c` | the features (`cap` and the probed iovars, the chip lists, `wlc_ver`'s major for SAE_EXT), the io type (`BRCMF_C_GET_VERSION`) and its chanspecs (d11n and d11ac), `brcmf_config_dongle` (power save, `bcn_timeout`, `roam_off`, the roam trigger and delta, `arp_ol`/`arpoe`, `ndoe`, `BRCMF_C_SET_FAKEFRAG`), the default join preference, escan (version 2, or 1 without `scan_ver`; the channels and SSIDs as Linux lays them out; the abort), `brcmf_cfg80211_connect` (`wpaie`, `BRCMF_C_SET_ASSOC_PREFER`, `wpa_auth`, `auth`, `wsec`, the key management with `mfp`, `sup_wpa` 0 with FWSUP, the bsscfg `join` with `BRCMF_C_SET_SSID` as fallback), disconnect (`BRCMF_C_DISASSOC` with an `scb_val`), `brcmf_link_down`, `add_key`/`del_key` (`wsec_key`, the TKIP MIC swap, `rxiv`, `BRCMF_PRIMARY_KEY`), power save (`BRCMF_C_SET_PM`), the connect events (`brcmf_is_linkup`, `is_linkdown`, `is_nonetwork`, the association's elements from `assoc_info`, `assoc_req_ies`, `assoc_resp_ies`), roaming and MIC failures, the CYW firmware's external SAE (`EXT_AUTH_REQ`, `mgmt_frame` and its `MGMT_FRAME_TXS`, `EXT_AUTH_FRAME_RX` rebuilt as an 802.11 frame, `auth_status`), and the data path's 802.3 frames to and from 802.11 |
 | `Drivers.BroadcomWireless` | `bcmsdh.c`'s id table and probe, `core.c`, `common.c`, `fweh.c`'s worker, `cfg80211.c`'s registration | the SDIO driver (function 1 taken, function 2 starts a thread), the firmware files through `RequestDeviceFirmware`, the DT's `local-mac-address`, `brcmf_sdio_bus_preinit`'s `bus:txglomalign`, `brcmf_c_preinit_dcmds` (MAC, revision info, the CLM blob in 1400-byte chunks with `clmload_status` on failure, `ver`, `clmver`, `mpc`, the join preference, the event mask with the station's events, the scan times, `txbf`), `BRCMF_C_SET_INFRA` and `BRCMF_C_UP`, the features, the io type and the dongle's configuration, the adapter registered with the wireless layer (FullMAC: the Connect, Disconnect and ExternalAuthenticationDone extensions), escan results handed up as probe responses, the event worker, the keys after the pending EAPOL frames (`brcmf_netdev_wait_pend8021x`), the data path |
+
+How it binds: each function of an SDIO card on a host with a device
+node is a function sub-node (`mmc.sdio`, Io.SubFunctions) below the
+host's node, its identifiers Linux's modalias (`sdio:c07v02D0dA9BF`)
+and `sdio:v02D0dA9BF`; the module index's rules load brcmfmac only
+when such a card is there (before, as a `system` module, it loaded on
+every machine with no device for it), and the device manager binds
+the nodes to its sub-function driver, which probes each function as
+`brcmf_ops_sdio_probe` does. A host without a node (the host tests)
+offers its functions to the registered SDIO drivers directly.
 
 The chip's thread runs the bus's DPC: woken by the in-band interrupt
 (the SDIO core's per-card worker calls it with the host claimed), and
@@ -246,9 +257,5 @@ What a failure line means:
 - The console and crash dump, `cfg80211_classify8021d` (the priority is
   the layer's TID, which the layer took from the frame's DSCP already),
   P2P, AP mode, PNO, WOWL, TDLS and the firmware supplicant.
-- Bluetooth: hci_bcm over the Pi 5's UART (`brcm,bcm7271-uart`, an
-  8250 with `reg-shift` 2 and a 96 MHz clock, the `brcm,bcm43438-bt`
-  child with `max-speed` 3000000 and `shutdown-gpios` on gio 29),
-  btbcm's patchram download of `BCM4345C0.hcd` (from the RPi-Distro
-  bluez-firmware repository; not in linux-firmware), the baud rate
-  change and host wake.
+- Bluetooth is hci_bcm's, in [bluetooth.md](bluetooth.md), "Broadcom
+  over the UART".
