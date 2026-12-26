@@ -78,7 +78,7 @@ From the survey's per-machine gaps and class entries:
 | brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
-| EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` | built: "The USB core and EHCI" in "As built"; isochronous, runtime power and sleep left |
+| EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-q.c`, `ehci-sched.c`, `ehci-hub.c`, `ehci-pci.c`, `pci-quirks.c` | built: "The USB core and EHCI" in "As built" (isochronous, Clear-TT-Buffer, runtime power, system sleep and ehci-pci's quirks included) |
 | virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | all built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound", "virtio-9p", "virtio-fs" and "virtio-iommu" in "As built") |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
@@ -95,9 +95,8 @@ in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"), and since then Intel's PMC core, AMD's PMF and sensor fusion
 hub, SteelSeries, the virtio devices, EHCI, USB Ethernet and USB audio
 class 2 and 3 (each in "As built" below); the rest of its rows are left,
-each a driver of its own: the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's
-isochronous transfers and sleep, igc, ath11k and ath12k, and DisplayPort
-alternate mode and MST.
+each a driver of its own: the Pi 5's brcmfmac, VC4/V3D and DWC2, igc,
+ath11k and ath12k, and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
 
@@ -1107,28 +1106,124 @@ Linux 7.3.7: `drivers/usb/core/hcd.c` (`usb_hcd`, `hc_driver`),
   head of AMD/ATI SB700/SB800 (1022:7808, 1002:4396), NVIDIA's 2 GB
   limit (MCP04, CK804, CK8, CK8S) and MCP89's per-port change events
   off, VIA VT6212's sleep time, Genesys GL880S's port count, the serial
-  bus release number at PCI 60h.
+  bus release number at PCI 60h; then the AMD PLL quirk (`pci-quirks.c`'s
+  `usb_amd_quirk_pll`, in `Drivers.UsbAmdChipset` with
+  `usb_amd_find_chipset_info`'s SB600/SB700/SB800/Hudson-2/Bolton/
+  Yangtze/Taishan detection from the SMBus function's revision and the
+  north bridge 9601h/1510h/9600h: the A-link's power management held
+  off through PM index CD6h and the AB window, and the north bridge's
+  PCIe power down bits, while any isochronous transfer is linked, under
+  its own spin lock), SB600/early SB700's freeze workaround (PCI 53h
+  bit 3 where `usb_amd_hang_symptom_quirk`), MosChip's frame index read
+  twice at microframe 0, Kunpeng920's Synopsys async pointer given again
+  after each IAA (`end_iaa_cycle`), Zhaoxin's latched wakeup cleared on
+  resume (`ehci_zx_wakeup_clear`), Quark X1000's I/O threshold and early
+  NForce2's missing selective suspend.
+- **Isochronous** (`Drivers.EhciIsochronous`, pure; `ehci-sched.c`):
+  `iso_stream_init`'s shapes (HS_USECS_ISO, the TT's time with think
+  time, `smask_out`, the IN C-mask of USB 2.0 11.18.4 3.c), the slot
+  search of `iso_stream_schedule` from the end of the period with
+  `itd_slot_ok` and `sitd_slot_ok` (`tt_available` with the TT budget
+  of interrupt and isochronous endpoints alike) and
+  `reserve_release_iso_bandwidth`; the start as URB_ISO_ASAP with the
+  scheduling threshold (`i_thresh`: 2 + IST microframes, or a frame),
+  `last_iso_frame` as the base and the schedule's end refused;
+  `itd_patch`/`itd_link` (iTDs after the frame's other iTDs and siTDs,
+  before its queue heads, up to seven buffer pointers, a page shared by
+  consecutive packets) and `sitd_patch`/`sitd_link` (first in the
+  frame; an OUT's start splits counted with ALL or BEGIN); `scan_isoc`
+  from `last_iso_frame` to now, leaving descriptors still active in the
+  frame now (a siTD's complete splits in the next one too) and not
+  reusing a descriptor finished in this frame; `itd_complete` and
+  `sitd_complete`'s statuses (missed: still active, or a siTD's missed
+  microframe alone). The core's pull model feeds it: a stream takes its
+  class driver's packets up to its limit, each interrupting every
+  InterruptEvery'th and when the class driver ran dry; per-stream start
+  and stop (stopping stops queueing; what is queued completes); a close
+  finishes what is in flight as stopped, waits 2 ms and gives the
+  bandwidth back. A full speed stream needs a TT (a device on a root
+  port went to the companion).
+- **Clear-TT-Buffer** (`ehci-q.c`'s `ehci_clear_tt_buffer`, hub.c's
+  `usb_hub_clear_tt_buffer`): a split control or bulk transaction that
+  failed (not a stall) or was given up makes its hub clear the TT's
+  buffer (CLEAR_TT_BUFFER, a control endpoint's both directions, the TT
+  number 1 or the port) before the queue head goes back on the ring.
+- **Power** (`ehci-hub.c`, `ehci-hcd.c`): a root port suspended
+  (SetPortFeature SUSPEND: wake on disconnect and over-current) and
+  resumed (resume signaling for USB_RESUME_TIMEOUT, a remote wakeup's
+  20 ms, PORT_RESUME cleared within 2 ms, TRSMRCY) for USB selective
+  suspend; a remote wakeup (PORT_RESUME on a suspended device's port)
+  seen by the port watcher asks the device's resume. The controller's
+  runtime suspend is `ehci_bus_suspend` (schedules quiesced, every
+  enabled port suspended, wake bits as the port is connected or not,
+  5 ms for full speed idle, halted, IAA cleared) then `ehci_suspend`
+  (interrupts off); its resume `ehci_resume` (CONFIGFLAG still set: the
+  power was kept) then `ehci_bus_resume` (the registers given again,
+  run, Bugzilla #8190's 8 ms, the bus-suspended ports resumed, the
+  interrupts on). As `usb_hcd_pci_probe`, a controller whose function
+  cannot wake at runtime (no PME) keeps its usage held and never
+  suspends; power/control starts "on". System sleep (the buses' stage)
+  runs the same bus suspend and resume, with remote wakeup set on the
+  devices whose configuration has it for suspend to idle (cleared on
+  waking); after a power loss (suspend to RAM: CONFIGFLAG clear) the
+  controller is halted, reset and run on its schedules and every device
+  is set up again in place, hubs first (port reset, its address and
+  configuration, data toggles reset, its pipes' reads queued again, its
+  class drivers' resume handlers), as hub_activate's reset-resume with
+  persist; one that does not come back is taken away.
 - **Where it differs from Linux:** a device does one transfer at a
   time through bounce pages of its own (the core's contract, as with
   xHCI); the async schedule stays on (Linux turns it off when idle);
   a periodic unlink waits 2 ms rather than tracking the frame; the IAA
   doorbell is waited for 10 ms then the status is read (Linux's IAA
-  watchdog); no Clear-TT-Buffer after a split transaction's error;
-  ehci-pci.c's AMD PLL, SB600 hang, MosChip frame index, Synopsys and
-  Zhaoxin quirks are not done (none on the target machines). Left:
-  isochronous transfers (iTDs, siTDs: a class driver's isochronous
-  open fails), runtime power, system sleep (devices are set up afresh
-  after a resume), and OHCI and UHCI (the survey's decision: a low or
-  full speed device on a companion port is said so in the log and not
-  driven).
+  watchdog). Isochronous: packets come one at a time from the class
+  driver, not as URBs (an interrupt every InterruptEvery'th packet and
+  where the class driver ran dry, where Linux's is at each URB's end);
+  the stream's slot and bandwidth are chosen when it is opened (Linux:
+  at its first URB), so a stream with no room is refused at once; a
+  packet in two pieces must meet at a page boundary (the core's rings
+  do); the AMD PLL quirk follows the controller's linked isochronous
+  descriptors going from none to some and back (Linux counts URBs:
+  the same 0-1 transitions). Linux's own oddity is kept: a high speed
+  stream's bandwidth phase is its phase (its bw_period is 0), so a
+  stream whose phase is 8 or more reserves nothing. Clear-TT-Buffer
+  runs before the endpoint goes back on the schedule, synchronously
+  (Linux: through the hub's TT work, the queue head relinked when it
+  completes). Power: early NForce2's missing selective suspend refuses
+  a port suspend (Linux answers without suspending); no TDI PHY low
+  power or Freescale errata (not on PCI); udelay(150) is a 1 ms sleep;
+  a bus suspend for system sleep that finds a port resuming halts all
+  the same (Linux fails the suspend and tries again); a controller is
+  busy for runtime suspend while isochronous descriptors are linked;
+  after a power loss every device is set up again in place without
+  asking its class driver for reset_resume, and ports a companion had
+  are not handed over again (`ehci_handover_companion_ports`): the port
+  watcher's reset path gives them back. Left: OHCI and UHCI (the
+  survey's decision: a low or full speed device on a companion port is
+  said so in the log and not driven).
 - **Tests:** `make usb-descriptor-test` (EHCI's rules against values
   worked out by hand from Linux's formulas: qTDs, queue heads, bus
   times, intervals, slots in the schedule with a TT, the port
-  hand-off) and `make ehci-qemu-test` (usb-ehci with a keyboard, a
-  tablet and a disk; ICH9's EHCI with three UHCI companions, a mouse
-  and a full speed hub handed to a companion; a disk and a keyboard
-  plugged in and out). QEMU's hub is full speed only, so a device
-  behind a high speed hub's TT is tested by the rules only.
+  hand-off; the isochronous shapes, slots, bandwidth, iTD and siTD
+  words and statuses, then a model controller walking a 256-frame list
+  microframe by microframe while the driver scans and refills each
+  frame: a high speed 3x1024 IN stream, full speed OUT and IN streams
+  through a TT, 2000 and 400 packets around the list many times, missed
+  frames, a babble, stop, restart and close, the AMD PLL hook balanced)
+  and `make ehci-qemu-test` (usb-ehci with a keyboard, a tablet and a
+  disk; ICH9's EHCI with three UHCI companions, a mouse and a full
+  speed hub handed to a companion; a disk and a keyboard plugged in and
+  out; suspend to idle with them, remote wakeup armed, nothing taken
+  away, a keyboard plugged in after; the tablet's autosuspend with its
+  root port suspended, its remote wakeup by QMP, its suspend again; the
+  controller kept up for lack of PME as Linux keeps it, then a keyboard
+  plugged in). QEMU's hub is full speed only and its isochronous
+  devices (usb-audio) are full speed, which QEMU refuses on an EHCI
+  port ("speed mismatch"), so isochronous transfers and devices behind
+  a TT are tested by the model and the rules only; QEMU's EHCI has no
+  PME, so the controller's own runtime suspend runs only on hardware
+  that can wake (its bus suspend and resume are the ones suspend to
+  idle runs).
 
 ## Migration plan
 

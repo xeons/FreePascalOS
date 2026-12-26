@@ -32,7 +32,20 @@ shell:
   not driven here (no UHCI driver: the class survey's decision);
 - a USB disk plugged in through QEMU's monitor gets nodes and a disk,
   which go when it is unplugged; a keyboard likewise (its interrupt
-  endpoint scheduled in the periodic tree).
+  endpoint scheduled in the periodic tree);
+- suspend to idle with the EHCI devices (ehci_bus_suspend, ehci_suspend,
+  then ehci_resume and ehci_bus_resume with the power kept): it wakes,
+  remote wakeup was armed on the devices that have it, nothing was taken
+  away, the USB disk is still there and a keyboard plugged in after is
+  set up;
+- runtime power (devices power ... idle on): the tablet autosuspends
+  (its root port suspended), moving it (QMP) is its remote wakeup
+  (PORT_RESUME seen by the port watcher), and with the keyboard and disk
+  allowed too the controller suspends (bus suspend with every port
+  suspended), comes back when idle power-down is forbidden again, and
+  sets up a plugged keyboard after. QEMU's EHCI has no PME, so a remote
+  wakeup or a plug while the controller itself is suspended is not
+  tested.
 
     test-ehci.py <esp-directory> <system-disk-image>
 
@@ -98,6 +111,7 @@ qemu = subprocess.Popen([
     '-drive', 'if=none,id=hot,format=raw,file=' + os.path.join(work, 'hot.img'),
     '-serial', 'pipe:' + os.path.join(work, 'serial'),
     '-monitor', 'unix:' + monitor_path + ',server,nowait',
+    '-qmp', 'unix:' + os.path.join(work, 'qmp.socket') + ',server=on,wait=off',
     '-display', 'none', '-no-reboot'],
     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
     stderr=open(os.path.join(work, 'qemu-errors.log'), 'wb'))
@@ -172,6 +186,64 @@ def monitor(command):
             return ''
 
 
+def move_tablet():
+    """Moves QEMU's usb-tablet (QMP input-send-event): its remote wakeup."""
+    import json
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    connection.settimeout(5)
+    try:
+        connection.connect(os.path.join(work, 'qmp.socket'))
+        reader = connection.makefile('r')
+        reader.readline()
+        connection.sendall(b'{"execute": "qmp_capabilities"}\n')
+        reader.readline()
+        for value in (8000, 16000, 24000):
+            # The tablet is the only absolute pointer: it takes the events.
+            event = {'execute': 'input-send-event',
+                     'arguments': {'events': [{'type': 'abs', 'data': {'axis': 'x', 'value': value}},
+                                              {'type': 'abs', 'data': {'axis': 'y', 'value': value}}]}}
+            connection.sendall((json.dumps(event) + '\n').encode())
+            reader.readline()
+            time.sleep(0.3)
+        return True
+    except OSError:
+        return False
+    finally:
+        connection.close()
+
+
+def listed_location(pattern):
+    for line in listed:
+        if re.search(pattern, line):
+            return line.split(' ')[0]
+    return None
+
+
+def connected_to(node_id):
+    text, ok = run('devices show ' + node_id, 'PARENT' + str(len(received)))
+    found = re.search(r'Connected to: [^\r\n]*\[([^\]\r\n]+)\]', text)
+    return found.group(1) if found else None
+
+
+def power_line(node_id):
+    text, ok = run('devices show ' + node_id, 'POWER' + str(len(received)))
+    for line in text.splitlines():
+        if 'power.runtime:' in line:
+            return line.strip()
+    return ''
+
+
+def wait_power(node_id, word, seconds):
+    end = time.time() + seconds
+    line = ''
+    while time.time() < end:
+        line = power_line(node_id)
+        if word in line:
+            return True, line
+        collect(1)
+    return False, line
+
+
 def count_disks():
     text, ok = run('ls /dev | grep -c "^disk[0-9]*$"', 'COUNT' + str(len(received)))
     found = re.search(r'^(\d+)\s*$', text, re.M)
@@ -227,6 +299,79 @@ if shell:
     collect(6)
     text = received[start:].decode('utf-8', 'replace')
     checks.append(('and taken away when unplugged', 'device unplugged' in text))
+
+    # Suspend to idle with the EHCI devices.
+    start = len(received)
+    type_line('suspend --idle --wake-after-ms 1500; echo IDLE"-$?"')
+    woke = wait_for('IDLE-0', 120, start)
+    collect(2)
+    after = received[start:].decode('utf-8', 'replace')
+    checks.append(('suspend to idle woke with the EHCI devices', woke and 'woke from suspend to idle after' in after))
+    checks.append(('remote wakeup armed on the devices that have it before',
+                   'devices may wake the machine (remote wakeup)' in after))
+    checks.append(('no device taken away by the sleep', 'taken away' not in after and 'lost its state' not in after))
+    checks.append(('the USB disk still a disk after waking', count_disks() == disks_before))
+    start = len(received)
+    monitor('device_add usb-kbd,bus=ehci.0,id=hotkbd2')
+    collect(6)
+    text = received[start:].decode('utf-8', 'replace')
+    checks.append(('a keyboard plugged in after waking set up at high speed',
+                   re.search(r'device 0627:0001, high speed', text) is not None))
+    monitor('device_del hotkbd2')
+    collect(5)
+
+    # Runtime power.
+    tablet_interface = listed_location(r':1\.0 0627:0001 USB HID: started, hid')
+    keyboard_interface = listed_location(r':1\.0 0627:0001 USB HID boot keyboard: started, hid')
+    disk_interface = listed_location(r':1\.0 \S+ USB mass storage: started, usb-storage')
+    if tablet_interface and keyboard_interface and disk_interface:
+        tablet = 'usb/' + tablet_interface.split(':')[0]
+        keyboard = 'usb/' + keyboard_interface.split(':')[0]
+        disk = 'usb/' + disk_interface.split(':')[0]
+        controller = connected_to(tablet)
+        steps = 0
+        while controller is not None and not controller.startswith('pci/') and steps < 3:
+            controller = connected_to(controller)
+            steps += 1
+        run('devices power %s idle on' % tablet, 'TABLETAUTO')
+        suspended, line = wait_power(tablet, 'suspended', 20)
+        print('[ehci] tablet: ' + line)
+        checks.append(('the idle tablet autosuspends (its root port suspended)', suspended))
+        start = len(received)
+        moved = move_tablet()
+        woke = wait_for(': remote wakeup', 15, start)
+        checks.append(('moving it is its remote wakeup (PORT_RESUME)', moved and woke))
+        resumed = 'did not come back' not in received[start:].decode('utf-8', 'replace')
+        suspended, line = wait_power(tablet, 'suspended', 20)
+        checks.append(('it resumed and suspends again after', woke and resumed and suspended))
+        if controller is not None:
+            run('devices power %s idle on' % keyboard, 'KEYBOARDAUTO')
+            run('devices power %s idle on' % disk, 'DISKAUTO')
+            run('devices power %s idle on' % controller, 'CONTROLLERAUTO')
+            # Linux keeps a controller whose function cannot wake at
+            # runtime (no PME: QEMU's) up; one that can suspends.
+            held = 'kept up at runtime: its function cannot wake' in log
+            suspended, line = wait_power(controller, 'suspended', 8 if held else 30)
+            print('[ehci] controller: ' + line)
+            checks.append(('with every device down the controller suspends, or is kept up without PME',
+                           suspended != held and (suspended or 'active' in line)))
+            start = len(received)
+            run('devices power %s idle off' % controller, 'CONTROLLERON')
+            active, line = wait_power(controller, 'active', 15)
+            checks.append(('and resumes when idle power-down is forbidden', active))
+            text = received[start:].decode('utf-8', 'replace')
+            checks.append(('its state kept (no set up afresh)', 'lost its state' not in text))
+            start = len(received)
+            monitor('device_add usb-kbd,bus=ehci.0,id=hotkbd3')
+            collect(8)
+            text = received[start:].decode('utf-8', 'replace')
+            checks.append(('a keyboard plugged in after its resume set up',
+                           re.search(r'device 0627:0001, high speed', text) is not None))
+        else:
+            checks.append(('the tablet\'s controller found', False))
+    else:
+        checks.append(('the tablet, keyboard and disk listed', False))
+    checks.append(('no kernel panic', b'KERNEL PANIC' not in received))
 if qemu.poll() is None:
     qemu.kill()
 qemu.wait()
