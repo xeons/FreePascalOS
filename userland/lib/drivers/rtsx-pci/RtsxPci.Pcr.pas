@@ -297,6 +297,8 @@ type
     procedure Delay(Microseconds: LongWord);
 
     function CheckDevFlag(Flag: LongWord): Boolean;
+    { is_version: this device id at this IC version. }
+    function IsVersion(Pid: Word; Version: Byte): Boolean;
     procedure SetDevFlag(Flag: LongWord);
     procedure ClearDevFlag(Flag: LongWord);
 
@@ -709,6 +711,11 @@ begin
     OnDelay(Microseconds)
   else
     Sleep((Microseconds + 999) div 1000);
+end;
+
+function TRtsxPcr.IsVersion(Pid: Word; Version: Byte): Boolean;
+begin
+  Result := (DeviceId = Pid) and (IcVersion = Version);
 end;
 
 function TRtsxPcr.CheckDevFlag(Flag: LongWord): Boolean;
