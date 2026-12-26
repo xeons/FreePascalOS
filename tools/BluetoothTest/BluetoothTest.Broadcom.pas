@@ -304,10 +304,10 @@ var
 procedure Collect(Context: Pointer; Kind: Byte; Packet: PByte; Length: LongWord);
 var
   Text: AnsiString;
-  Index: LongWord;
+  Index: Integer;
 begin
   Text := IntToStr(Kind) + ':';
-  for Index := 0 to Length - 1 do
+  for Index := 0 to Integer(Length) - 1 do
     Text := Text + IntToHex(Packet[Index], 2);
   Delivered.Add(Text);
 end;
