@@ -79,6 +79,7 @@ const
 procedure CheckDeadlines(Relay: PRelay; Now: QWord);
 var
   Index: LongWord;
+  MaskedSince: QWord;
 begin
   if (Relay^.Phase = PhaseWaitingForHost) and (Now > Relay^.PhaseDeadline) then
     Relay^.PendingFailure := FailureStartRefused
@@ -97,12 +98,19 @@ begin
     Relay^.PendingFailure := FailureRequestHang;
     Exit;
   end;
+  { MaskedSince is set by the deferred delivery on any processor, so it
+    can be later than Now, read before it: read once, and only a time
+    before Now counts (Now - MaskedSince would wrap). }
   for Index := 0 to GrantMaximumResources - 1 do
-    if (Relay^.Interrupts[Index] <> nil) and (Relay^.Interrupts[Index]^.MaskedSince <> 0) and
-       (Now - Relay^.Interrupts[Index]^.MaskedSince > ScaledDeadline(Relay, InterruptAcknowledgeDeadline)) then
+    if Relay^.Interrupts[Index] <> nil then
     begin
-      Relay^.PendingFailure := FailureInterruptHang;
-      Exit;
+      MaskedSince := Relay^.Interrupts[Index]^.MaskedSince;
+      if (MaskedSince <> 0) and (Now > MaskedSince) and
+         (Now - MaskedSince > ScaledDeadline(Relay, InterruptAcknowledgeDeadline)) then
+      begin
+        Relay^.PendingFailure := FailureInterruptHang;
+        Exit;
+      end;
     end;
   if (Relay^.Phase = PhaseRunning) and (Relay^.NextInjectedCrash <> 0) and (Now >= Relay^.NextInjectedCrash) then
   begin

@@ -17,7 +17,9 @@ design.
 
 ## What exists
 
-- **Protocol 1.5** (`shared/Abi.Drivers.inc`): the bus kind
+- **Protocol 1.5** (`shared/Abi.Drivers.inc`, `DriverProtocolMinor`
+  5; built behind an interim `shared/PendingDriversAbi.inc` and moved
+  in by the last commit): the bus kind
   `DriverBusPciFunction` and the grant kinds `DriverGrantPci`,
   `DriverGrantDma`, `DriverGrantPorts`; grant calls 1160 to 1171 (the
   description, configuration reads and writes, mapping a BAR, port
@@ -127,7 +129,7 @@ design.
 
 ## Tests
 
-- `make pci-driver-replay-test` (host, 71 checks): the configuration
+- `make pci-driver-replay-test` (host, 72 checks): the configuration
   write policy (every refusal kind, ASPM and LTR masked writes with and
   without the rights, vendor capabilities, ranges, bad accesses), the
   manifests' PCI keys, virtio-rng on a modelled virtio device (status
@@ -135,7 +137,8 @@ design.
   cancelled in flight), virtio-input on a modelled tablet (its
   published capabilities and ranges, frames at SYN_REPORT, buffers
   given back), rtl8139test on a modelled RTL8139 (loopback through DMA,
-  INTx masked and acknowledged, hang-irq, bad DMA counted as a fault).
+  INTx taken during a long loop and acknowledged, hang-irq, bad DMA
+  counted as a fault).
 - `make user-mode-pci-qemu-test` (QEMU; `PCI_TESTS=` picks machines):
   see the script's header. 87 checks: 40 behind `intel-iommu`
   (`intremap=on,caching-mode=on`) and 40 behind `amd-iommu`
@@ -186,3 +189,10 @@ design.
   the host.
 - **driver.disable= disabled the node.** A node whose every driver was
   disabled stayed disabled when another driver came; it is offered now.
+- **The hang check raced the delivery.** The relay's worker compared
+  its time with an interrupt's MaskedSince, which a delivery on another
+  processor could set after the worker read the time: `Now -
+  MaskedSince` wrapped and a healthy host was ended for an interrupt
+  "not acknowledged". MaskedSince is read once and only a time before
+  Now counts. A driver that answers a long request as it starts it
+  (rtl8139test's loop) takes its interrupts inside the request.

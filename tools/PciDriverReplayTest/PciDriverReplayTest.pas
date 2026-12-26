@@ -257,13 +257,13 @@ function TVirtioModel.ReadBar(Index: LongWord; Offset: QWord; Width: LongWord): 
 var
   Queue: ^TModelQueue;
   Value: QWord;
-  Shift: LongWord;
+  Shift: LongInt;
 begin
   Result := 0;
   if (Offset >= DeviceAt) and (Offset < DeviceAt + $100) then
   begin
-    for Shift := 0 to Width - 1 do
-      Result := Result or (LongWord(ReadDevice(Offset - DeviceAt + Shift)) shl (8 * Shift));
+    for Shift := 0 to LongInt(Width) - 1 do
+      Result := Result or (LongWord(ReadDevice(Offset - DeviceAt + LongWord(Shift))) shl (8 * Shift));
     Exit;
   end;
   if Offset = IsrAt then
@@ -403,12 +403,12 @@ type
 
 function TRngModel.Serve(Queue: LongWord; Buffer: PByte; Bytes: LongWord): LongWord;
 var
-  Index: LongWord;
+  Index: LongInt;
 begin
   { Half of what was asked at most, as a device may. }
   Result := (Bytes + 1) div 2;
-  for Index := 0 to Result - 1 do
-    Buffer[Index] := Byte(Served + Index + 1);
+  for Index := 0 to LongInt(Result) - 1 do
+    Buffer[Index] := Byte(Served + LongWord(Index) + 1);
   Inc(Served, Result);
 end;
 
@@ -671,7 +671,7 @@ type
 
 function TRtl8139Model.ReadBar(Index: LongWord; Offset: QWord; Width: LongWord): LongWord;
 var
-  Shift: LongWord;
+  Shift: LongInt;
 begin
   Result := 0;
   if Offset = RegisterCommand then
@@ -681,13 +681,13 @@ begin
       Result := Result or CommandBufferEmpty;
     Exit;
   end;
-  for Shift := 0 to Width - 1 do
-    Result := Result or (LongWord(Registers[(Offset + Shift) and $FF]) shl (8 * Shift));
+  for Shift := 0 to LongInt(Width) - 1 do
+    Result := Result or (LongWord(Registers[(Offset + QWord(Shift)) and $FF]) shl (8 * Shift));
 end;
 
 procedure TRtl8139Model.WriteBar(Index: LongWord; Offset: QWord; Width: LongWord; Value: LongWord);
 var
-  Shift: LongWord;
+  Shift: LongInt;
 begin
   case Offset of
     RegisterTransmitAddress0..RegisterTransmitAddress0 + 12:
@@ -710,8 +710,8 @@ begin
         end;
       end;
   else
-    for Shift := 0 to Width - 1 do
-      Registers[(Offset + Shift) and $FF] := Byte(Value shr (8 * Shift));
+    for Shift := 0 to LongInt(Width) - 1 do
+      Registers[(Offset + QWord(Shift)) and $FF] := Byte(Value shr (8 * Shift));
   end;
 end;
 
@@ -774,15 +774,20 @@ begin
       IntToStr(Done.Value) + ')');
     Check(Model.Looped = 40, 'rtl8139test: through the card''s DMA');
     Line := Model.InterruptOf(GrantPciLineResource);
-    Check(Line.Masked and (Line.Pending > 0), 'model: INTx masked once it fired');
-    Fire(Driver, Model);
-    Check(not Line.Masked and (Line.Acknowledged = 1), 'rtl8139test: the interrupt acknowledged after the status');
+    Check(not Line.Masked and (Line.Acknowledged >= 1),
+      'rtl8139test: INTx taken and acknowledged during the loop, not left masked (' + IntToStr(Line.Acknowledged) + ')');
     Check(PWord(@Model.Registers[RegisterInterruptStatus])^ = 0, 'rtl8139test: the status written back to clear');
+    PWord(@Model.Registers[RegisterInterruptStatus])^ := InterruptTransmitOk;
+    Model.RaiseInterrupt(GrantPciLineResource);
+    Check(Line.Masked, 'model: INTx masked once it fired');
+    Fire(Driver, Model);
+    Check(not Line.Masked and (PWord(@Model.Registers[RegisterInterruptStatus])^ = 0),
+      'rtl8139test: the interrupt acknowledged after the status');
     Request.Free;
     Request := TTestRequest.Create(2, DriverRequestControl, Rtl8139TestHangInterrupt, 0, 0);
     Driver.StartRequest(Request.Request);
     Fire(Driver, Model);
-    Check(Line.Masked and (Line.Acknowledged = 1), 'rtl8139test: hang-irq leaves the line masked, unacknowledged');
+    Check(Line.Masked, 'rtl8139test: hang-irq leaves the line masked, unacknowledged');
     Request.Free;
     Request := TTestRequest.Create(3, DriverRequestControl, Rtl8139TestBadDma, 0, 0);
     Driver.StartRequest(Request.Request);

@@ -139,6 +139,7 @@ type
     procedure SendFrame(Sequence: LongWord);
     function ReceiveFrame(Sequence: LongWord; TimeoutMilliseconds: LongWord): Boolean;
     function Loopback(Count: LongWord): LongInt;
+    procedure ServiceInterrupt;
   public
     destructor Destroy; override;
     function Name: string; override;
@@ -323,6 +324,17 @@ begin
   SetPorts32(RegisterTransmitStatus0 + Slot * 4, TestFrameBytes or TransmitEarlyThreshold256);
 end;
 
+{ A loopback is answered as it is started, so the host's loop does not
+  take the card's interrupts meanwhile: taken here, or the line would
+  stay masked past the relay's deadline through a long loop. }
+procedure TRtl8139TestDriver.ServiceInterrupt;
+var
+  Count: QWord;
+begin
+  if (FInterrupt <> nil) and not FHanging and (FInterrupt.Take(Count) = ErrorNone) and (Count > 0) then
+    InterruptFired(FInterrupt, Count);
+end;
+
 function TRtl8139TestDriver.ReceiveFrame(Sequence: LongWord; TimeoutMilliseconds: LongWord): Boolean;
 var
   Deadline: QWord;
@@ -337,6 +349,7 @@ begin
   begin
     if GetTickCount64 > Deadline then
       Exit;
+    ServiceInterrupt;
     Sleep(1);
   end;
   ReadWriteBarrier;
@@ -369,6 +382,7 @@ begin
     SendFrame(FLooped + Sequence);
     if ReceiveFrame(FLooped + Sequence, 1000) then
       Inc(Result);
+    ServiceInterrupt;
   end;
   Inc(FLooped, Result);
 end;
