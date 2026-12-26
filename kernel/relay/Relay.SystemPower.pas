@@ -96,7 +96,7 @@ end;
 
 function SuspendRelayHosts: Boolean;
 var
-  Index: LongWord;
+  Index: LongInt;
   Relay: PRelay;
   Asked: LongWord;
   Waiting: LongWord;
@@ -104,9 +104,9 @@ var
 begin
   Result := True;
   Asked := 0;
-  for Index := 0 to RelayCount - 1 do
+  for Index := 0 to LongInt(RelayCount) - 1 do
   begin
-    Relay := RelayAt(Index);
+    Relay := RelayAt(LongWord(Index));
     if not HasRunningHost(Relay) then
       Continue;
     Relay^.HostSuspended := False;
@@ -122,9 +122,9 @@ begin
   GiveUpAt := UptimeMilliseconds + SuspendDeadline + 200;
   repeat
     Waiting := 0;
-    for Index := 0 to RelayCount - 1 do
+    for Index := 0 to LongInt(RelayCount) - 1 do
     begin
-      Relay := RelayAt(Index);
+      Relay := RelayAt(LongWord(Index));
       if (Relay <> nil) and (Relay^.SuspendAsked or (Relay^.SuspendSent and not Relay^.HostSuspended and
          not Relay^.RestartAfterResume)) and HasRunningHost(Relay) then
         Inc(Waiting);
@@ -153,12 +153,12 @@ end;
 
 procedure ResumeRelayHosts;
 var
-  Index: LongWord;
+  Index: LongInt;
   Relay: PRelay;
 begin
-  for Index := 0 to RelayCount - 1 do
+  for Index := 0 to LongInt(RelayCount) - 1 do
   begin
-    Relay := RelayAt(Index);
+    Relay := RelayAt(LongWord(Index));
     if Relay = nil then
       Continue;
     Relay^.SuspendAsked := False;
