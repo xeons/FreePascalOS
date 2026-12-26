@@ -2574,9 +2574,10 @@ the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI h
 
 ### [Broadcom and Cypress FullMAC Wi-Fi (brcmfmac over SDIO)](architecture/wireless-brcmfmac.md)
 
-the brcmfmac port for the Raspberry Pi 4's and 5's CYW43455 over SDIO: the chip, the bus, the firmware files, BCDC, fwil and fweh, the preinit commands and escan, the generated Linux values and the modelled chip test, what each log line on a Pi 5 means, what is left (connect, keys, power save, the data path, the FullMAC connect in the wireless layer, hci_bcm)
+the brcmfmac port for the Raspberry Pi 4's and 5's CYW43455 over SDIO: the chip, the bus, the firmware files, BCDC, fwil and fweh, the preinit commands, the station (escan, connect, keys, power save, the CYW external SAE, the data path) and the wireless layer's FullMAC connect, the generated Linux values and the modelled chip test, what each log line on a Pi 5 means, what is left
 
 - [The port](architecture/wireless-brcmfmac.md#the-port)
+  - [The FullMAC connect](architecture/wireless-brcmfmac.md#the-fullmac-connect)
 - [Firmware](architecture/wireless-brcmfmac.md#firmware)
 - [Tests](architecture/wireless-brcmfmac.md#tests)
 - [What a Pi 5 logs](architecture/wireless-brcmfmac.md#what-a-pi-5-logs)
