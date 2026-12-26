@@ -2416,6 +2416,13 @@ migration phase 3 of the driver framework as far as it is built: the driver cont
   - [Tests](architecture/stop-and-start.md#tests)
   - [What phase 3 found](architecture/stop-and-start.md#what-phase-3-found)
 
+### [Class survey drivers: platform, virtio, network and display link](architecture/survey-drivers.md)
+
+As built: the class survey's remaining platform, virtio, network and display-link drivers (Intel PMC core, AMD PMF, AMD SFH, SteelSeries, igc, the virtio devices, DisplayPort alternate mode and MST), each read from Linux 7.3.7 and compared after; the diagnostic views (/dev/NAME, debugfs's equivalent)
+
+- [Diagnostic views](architecture/survey-drivers.md#diagnostic-views)
+- [Intel PMC core](architecture/survey-drivers.md#intel-pmc-core)
+
 ### [Touchpads](architecture/touchpad.md)
 
 laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel GPIO controllers, DesignWare I2C masters (AMD ACPI ones, Intel LPSS PCI ones and their ACPI companions), HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page

@@ -300,6 +300,9 @@ uses
 {$ifdef BUILTIN_AMD_PMC}
   Drivers.AmdPmc,
 {$endif}
+{$ifdef BUILTIN_INTEL_PMC_CORE}
+  Drivers.IntelPmc,
+{$endif}
 {$ifdef BUILTIN_USB4}
   Usb4.Domains,
 {$endif}
@@ -448,6 +451,9 @@ begin
 {$endif}
 {$ifdef BUILTIN_AMD_PMC}
   RegisterAmdPmcIdle;
+{$endif}
+{$ifdef BUILTIN_INTEL_PMC_CORE}
+  RegisterIntelPmcIdle;
 {$endif}
 {$ifdef BUILTIN_USB4}
   RegisterUsb4PlatformControls;

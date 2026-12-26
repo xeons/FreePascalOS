@@ -71,7 +71,7 @@ From the survey's per-machine gaps and class entries:
 | SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` | built: see "As built" |
 | Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) | built: versions 2 (QEMU), 4 (P2SB), 5 (the Broxton PMC: Acer, Asus), 6 (MSI); and WDAT |
 | PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` | built: see "As built" |
-| Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` |
+| Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` and every generation's file | built: [survey-drivers.md](survey-drivers.md), "Intel PMC core" (left: the PMT telemetry views) |
 | AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` |
 | AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` |
 | SteelSeries per-key keyboard light | MSI | no Linux driver (OpenRGB's protocol notes) |

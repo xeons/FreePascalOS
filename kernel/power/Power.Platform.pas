@@ -144,7 +144,6 @@ var
   { The controller's registration started (Power.PlatformProviders'
     generation; 0: none yet). }
   StartedControllerGeneration: QWord;
-  IdleDeviceWasStarted: Boolean;
   InputSource: Word;
   { The ac or button driver's list changed (noted by their hook). }
   BoundDevicesChanged: Boolean;
@@ -770,9 +769,8 @@ begin
     TakeControllerLid;
     Result := True;
   end;
-  if not IdleDeviceWasStarted and Assigned(LowPowerIdleDevice.Start) then
+  if LowPowerIdleDevicesPending and Assigned(LowPowerIdleDevice.Start) then
   begin
-    IdleDeviceWasStarted := True;
     LowPowerIdleDevice.Start();
     Result := True;
   end;

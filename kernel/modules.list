@@ -1257,6 +1257,13 @@ class system
 roots Drivers.AmdPmc
 entry register Drivers.AmdPmc RegisterAmdPmcIdle
 
+module intel-pmc-core
+description Intel's power management controller: S0ix residency, LTRs, substates and their views (intel_pmc_core)
+arch amd64
+class system
+roots Drivers.IntelPmc
+entry register Drivers.IntelPmc RegisterIntelPmcIdle
+
 module hdmi-audio
 description The Raspberry Pi's HDMI audio (vc4-hdmi audio)
 arch arm64
