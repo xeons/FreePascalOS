@@ -1799,7 +1799,10 @@ var
 begin
   Result := False;
   AcquireMutex(BindLock);
-  if (Node^.State <> DeviceStateNoDriver) or (Node^.Driver <> nil) or (Node^.HeldStatus <> 0) then
+  { A node disabled only because every driver it had was (driver.disable=)
+    is as one without a driver to a driver new since. }
+  if ((Node^.State <> DeviceStateNoDriver) and not ((Node^.State = DeviceStateDisabled) and
+      (Node^.StatusCode = DeviceStatusDisabledDriver))) or (Node^.Driver <> nil) or (Node^.HeldStatus <> 0) then
   begin
     ReleaseMutex(BindLock);
     Exit;

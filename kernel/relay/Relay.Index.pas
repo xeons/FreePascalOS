@@ -134,6 +134,13 @@ procedure ListIndexedDrivers(out List: TAbiDriverIndexList);
   (none: True). }
 function IndexedConditionHolds(Driver: PIndexedDriver; Index: LongWord; Node: PDeviceNode): Boolean;
 
+{ 1.5: a PCI driver's grant policy (DriverServiceRegisterPciPolicy),
+  kept by name (the service sends it before the driver's entry); False
+  if the table is full. }
+function SetPciPolicy(constref Entry: TAbiDriverServicePciPolicy): Boolean;
+{ The policy of DriverName (False, and none, if it has none). }
+function FindPciPolicy(DriverName: PChar; out Entry: TAbiDriverServicePciPolicy): Boolean;
+
 implementation
 
 uses
@@ -156,6 +163,9 @@ var
   ModeText: array[0..OptionCapacity - 1] of Char;
   UsbTestsWanted: Boolean;
   I2cTestsWanted: Boolean;
+  PciTestsWanted: Boolean;
+  PciPolicies: array[0..MaximumIndexed - 1] of TAbiDriverServicePciPolicy;
+  PciPolicyCount: LongWord;
 
 { The mode driver.mode= gives Name: 1 user, 0 kernel, -1 none. }
 function ForcedMode(Name: PChar): LongInt;
@@ -221,6 +231,7 @@ begin
     ModeText[0] := #0;
   UsbTestsWanted := DriverTestOptionHas('usb');
   I2cTestsWanted := DriverTestOptionHas('i2c');
+  PciTestsWanted := DriverTestOptionHas('pci');
 end;
 
 function FreeEntryLocked: PIndexedDriver;
@@ -314,6 +325,26 @@ begin
   Entry^.InterfaceProtocol := Match.InterfaceProtocol;
   Entry^.InterfaceNumber := Match.InterfaceNumber;
   Entry^.Rank := Match.Rank;
+  { 1.5, PCI: the vendor and device, the 24-bit class code in
+    DeviceClass under the mask in DeviceSubclass (MatchAny: no class);
+    the USB fields mean nothing. }
+  if Match.Bus = DeviceBusPci then
+  begin
+    Entry^.BcdDeviceLow := MatchAny;
+    Entry^.BcdDeviceHigh := MatchAny;
+    Entry^.DeviceClass := MatchAny;
+    Entry^.DeviceSubclass := MatchAny;
+    Entry^.DeviceProtocol := MatchAny;
+    Entry^.InterfaceClass := MatchAny;
+    Entry^.InterfaceSubclass := MatchAny;
+    Entry^.InterfaceProtocol := MatchAny;
+    Entry^.InterfaceNumber := MatchAny;
+    if (Match.DeviceClass <> DriverMatchAny) and (Match.DeviceSubclass <> DriverMatchAny) then
+    begin
+      Entry^.ClassCode := Match.DeviceClass and $FFFFFF;
+      Entry^.ClassMask := Match.DeviceSubclass and $FFFFFF;
+    end;
+  end;
   { Which of the table's entries matched: its index. }
   Entry^.Data := Pointer(PtrUInt(Index));
   CopyText(@Driver^.PropertyNames[Index][0], @Match.PropertyName[0], DriverPropertyLength);
@@ -333,7 +364,7 @@ end;
 
 function MatchIsWellFormed(const Match: TAbiDriverMatch; const Text: TAbiDriverMatchText): Boolean;
 begin
-  Result := (Match.Bus in [DeviceBusUsb, DeviceBusI2c]) and (Match.Rank <= DeviceRankUserChoice) and
+  Result := (Match.Bus in [DeviceBusUsb, DeviceBusI2c, DeviceBusPci]) and (Match.Rank <= DeviceRankUserChoice) and
     (Match.PropertyName[DriverPropertyLength - 1] = #0) and (Match.PropertyValue[DriverPropertyLength - 1] = #0);
   if Match.Bus = DeviceBusI2c then
     Result := Result and (Text.Kind in [DriverMatchTextAcpiId, DriverMatchTextCompatible, DriverMatchTextI2cName]) and
@@ -366,7 +397,8 @@ begin
        (Entry.Matches[Index - 1].Bus <> MatchBusOf(Entry)) then
       Exit;
   if ((Entry.Flags and DriverIndexTest) <> 0) and not UsbTestsWanted and
-     not ((MatchBusOf(Entry) = DeviceBusI2c) and I2cTestsWanted) then
+     not ((MatchBusOf(Entry) = DeviceBusI2c) and I2cTestsWanted) and
+     not ((MatchBusOf(Entry) = DeviceBusPci) and PciTestsWanted) then
   begin
     Error := ErrorAccessDenied;
     Exit;
@@ -556,6 +588,53 @@ begin
     Exit(Have = Wanted);
   Result := ReadNodeTextProperty(Node, @Driver^.PropertyNames[Index][0], @Text[0], SizeOf(Text)) and
     TextIsEqual(@Text[0], @Driver^.PropertyValues[Index][0]);
+end;
+
+function SetPciPolicy(constref Entry: TAbiDriverServicePciPolicy): Boolean;
+var
+  Index: LongWord;
+  Name: array[0..DriverNameLength - 1] of Char;
+begin
+  CopyText(@Name[0], @Entry.Name[0], DriverNameLength);
+  Name[DriverNameLength - 1] := #0;
+  if Name[0] = #0 then
+    Exit(False);
+  AcquireMutex(IndexLock);
+  Result := True;
+  for Index := 1 to PciPolicyCount do
+    if TextIsEqual(@PciPolicies[Index - 1].Name[0], @Name[0]) then
+    begin
+      PciPolicies[Index - 1] := Entry;
+      PciPolicies[Index - 1].Name[DriverNameLength - 1] := #0;
+      ReleaseMutex(IndexLock);
+      Exit;
+    end;
+  if PciPolicyCount < MaximumIndexed then
+  begin
+    PciPolicies[PciPolicyCount] := Entry;
+    PciPolicies[PciPolicyCount].Name[DriverNameLength - 1] := #0;
+    Inc(PciPolicyCount);
+  end
+  else
+    Result := False;
+  ReleaseMutex(IndexLock);
+end;
+
+function FindPciPolicy(DriverName: PChar; out Entry: TAbiDriverServicePciPolicy): Boolean;
+var
+  Index: LongWord;
+begin
+  FillMemory(@Entry, SizeOf(Entry), 0);
+  Result := False;
+  AcquireMutex(IndexLock);
+  for Index := 1 to PciPolicyCount do
+    if TextIsEqual(@PciPolicies[Index - 1].Name[0], DriverName) then
+    begin
+      Entry := PciPolicies[Index - 1];
+      Result := True;
+      Break;
+    end;
+  ReleaseMutex(IndexLock);
 end;
 
 end.

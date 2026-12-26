@@ -139,6 +139,11 @@ type
     SuppressedLines: QWord;
     FaultHandler: TDmaFaultHandler;
     FaultContext: Pointer;
+    { A user-mode driver's DMA (EnterGrantDmaDomain): the translated
+      domain of the function's own it has while a host drives it (kept
+      for the function's next grant), and the domain it had before. }
+    GrantDomain: PDmaDomain;
+    DomainBeforeGrant: PDmaDomain;
   end;
 
   TDmaRemapOperations = record
@@ -168,6 +173,9 @@ type
     { Reads the fault logs; ReportDmaFault for each. On the fault
       thread. }
     PollFaults: procedure;
+    { Interrupt remapping is on through these IOMMUs (a DMA write to
+      the interrupt window cannot forge an interrupt). }
+    RemapsInterrupts: Boolean;
   end;
   PDmaRemapOperations = ^TDmaRemapOperations;
 
@@ -198,6 +206,22 @@ function DmaRemapGroupOf(Device: PDmaRemapDevice): Integer;
   asks for the identity domain (its group's), with a log line naming
   Reason; False once a translated mapping was made. }
 function RequestDirectDma(Pci: PPciDevice; Reason: PChar): Boolean;
+
+{ A user-mode driver's DMA (U5, Relay.PciDevices;
+  docs/architecture/driver-framework-user-mode.md, "DMA"): Pci, alone in
+  its group, is put in a translated domain of its own, empty but for
+  the firmware's reserved regions (the same domain for the function's
+  every grant: what one host mapped is unmapped before the next). nil
+  and Refusal (GrantDmaRefused*) when that cannot be: no translation
+  (DmaRemappingOff, pass-through, a function whose group sees physical
+  memory), no interrupt remapping, a group of several functions, no
+  memory for the domain. Passive level; bus mastering off. }
+function EnterGrantDmaDomain(Pci: PPciDevice; out Refusal: LongWord): PDmaRemapDevice;
+{ The grant ended (its buffers unmapped): Pci back in the domain it had
+  before. }
+procedure LeaveGrantDmaDomain(Pci: PPciDevice);
+{ Whether the IOMMUs remap interrupts too. }
+function DmaRemappingCoversInterrupts: Boolean;
 
 { Maps [Physical, Physical + Bytes) for Device: DeviceAddress the
   first byte's device address (offset kept). AlignmentBytes,
@@ -250,6 +274,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Runtime.Atomic,
+  Abi.SystemCalls,
   Memory.Layout,
   Memory.PhysicalPages,
   Kernel.PriorityLevel,
@@ -1068,6 +1093,101 @@ begin
   DebugWrite('sees physical memory: ');
   DebugWriteLine(Reason);
   DebugEndMessage;
+end;
+
+{ --- User-mode drivers' domains ---------------------------------------------------------- }
+
+function DmaRemappingCoversInterrupts: Boolean;
+begin
+  Result := Active and Driver.RemapsInterrupts;
+end;
+
+function GroupMemberCount(Index: Integer): Integer;
+var
+  Root: Integer;
+  Member: Integer;
+begin
+  Root := GroupRoot(Index);
+  Result := 0;
+  for Member := 0 to DeviceCount - 1 do
+    if GroupRoot(Member) = Root then
+      Inc(Result);
+end;
+
+function EnterGrantDmaDomain(Pci: PPciDevice; out Refusal: LongWord): PDmaRemapDevice;
+var
+  Index: Integer;
+  Device: PDmaRemapDevice;
+begin
+  Result := nil;
+  Refusal := GrantDmaRefusedNoIommu;
+  if not Active or (CurrentMode <> DmaRemappingTranslated) then
+    Exit;
+  Index := IndexOfPci(Pci);
+  if Index < 0 then
+    Exit;
+  Device := @Devices[Index];
+  if Device^.Domain = nil then
+    Exit;
+  if (Device^.Domain <> Device^.GrantDomain) and (Device^.Domain^.Kind <> DmaDomainTranslated) then
+    Exit;
+  if not Driver.RemapsInterrupts then
+  begin
+    Refusal := GrantDmaRefusedNoInterruptRemapping;
+    Exit;
+  end;
+  if GroupMemberCount(Index) <> 1 then
+  begin
+    Refusal := GrantDmaRefusedSharedGroup;
+    Exit;
+  end;
+  if Device^.Domain = Device^.GrantDomain then
+  begin
+    Refusal := 0;
+    Exit(Device);
+  end;
+  if Device^.GrantDomain = nil then
+    Device^.GrantDomain := NewTranslatedDomain(Device^.Segment, Device^.RequesterId);
+  if Device^.GrantDomain = nil then
+  begin
+    Refusal := GrantDmaRefusedNoDomain;
+    Exit;
+  end;
+  Device^.GrantDomain^.AlwaysStrict := True;
+  Device^.DomainBeforeGrant := Device^.Domain;
+  Dec(Device^.Domain^.DeviceCount);
+  Device^.Domain := Device^.GrantDomain;
+  Inc(Device^.Domain^.DeviceCount);
+  if not Device^.Fenced then
+    AttachRequesters(Index, Device^.Domain);
+  { What the earlier domain's mappings left in the caches. }
+  Driver.FlushRange(Device^.Domain, 0, 0);
+  WriteDevicePrefix(Device^);
+  DebugWriteLine('in a translated domain of its own for a user-mode driver');
+  DebugEndMessage;
+  Refusal := 0;
+  Result := Device;
+end;
+
+procedure LeaveGrantDmaDomain(Pci: PPciDevice);
+var
+  Index: Integer;
+  Device: PDmaRemapDevice;
+begin
+  Index := IndexOfPci(Pci);
+  if Index < 0 then
+    Exit;
+  Device := @Devices[Index];
+  if (Device^.GrantDomain = nil) or (Device^.Domain <> Device^.GrantDomain) or
+     (Device^.DomainBeforeGrant = nil) then
+    Exit;
+  Dec(Device^.Domain^.DeviceCount);
+  Device^.Domain := Device^.DomainBeforeGrant;
+  Device^.DomainBeforeGrant := nil;
+  Inc(Device^.Domain^.DeviceCount);
+  if not Device^.Fenced then
+    AttachRequesters(Index, Device^.Domain);
+  Driver.FlushRange(Device^.GrantDomain, 0, 0);
 end;
 
 { --- Mapping ----------------------------------------------------------------------------- }

@@ -325,6 +325,9 @@ Io.HardwareReports: RegisterUsbReports RegisterUsb4Reports RegisterCodecReports 
 [subject user-mode drivers]
 Relay.Index
 Relay.HidCollections
+# A dual-mode PCI driver's user-mode side (U5): its function bound to a
+# relay instead of the kernel's probe.
+Relay.PciDevices: BindPciNodeToRelay StopPciRelayBinding NodeIsBoundToPciRelay
 Relay.Admin: SetGpioSimulatorPull
 # What a bus's side of the relay (USB's: interfaces bound to relays,
 # raw access, rematching, the tests' virtual devices) builds on: the
