@@ -269,9 +269,25 @@ procedure AddToTranslatorBudget(var Budget: TEhciBudget; const Shape: TEhciPerio
 function EhciScheduleInterrupt(var Shape: TEhciPeriodicShape; const Bandwidth: TEhciBandwidth;
   const TranslatorBandwidth: TEhciTranslatorBandwidth; const Budget: TEhciBudget; HasTranslator: Boolean;
   var RandomFrame: LongWord): Boolean;
+{ tt_available (CONFIG_USB_EHCI_TT_NEWSCHED): whether the TT's frames
+  of Shape's bandwidth period from Frame have room for its TT time
+  starting in Microframe, over the TT's frame bandwidth and budget.
+  Interrupt and isochronous endpoints share it. }
+function EhciTranslatorAvailable(const Shape: TEhciPeriodicShape; const TranslatorBandwidth: TEhciTranslatorBandwidth;
+  const Budget: TEhciBudget; Frame, Microframe: LongWord): Boolean;
+{ check_period: room in every Microperiod'th microframe from Microframe
+  of Frame for Usecs more (80% of a microframe for periodic transfers). }
+function EhciCheckPeriod(const Bandwidth: TEhciBandwidth; Frame, Microframe, Microperiod, Usecs: LongWord): Boolean;
 { reserve_release_intr_bandwidth: Sign 1 reserves, -1 gives back. }
 procedure EhciReserveInterrupt(const Shape: TEhciPeriodicShape; var Bandwidth: TEhciBandwidth;
   var TranslatorBandwidth: TEhciTranslatorBandwidth; Sign: Integer);
+{ qtd_copy_status: a halted qTD's token that means a stall (-EPIPE: the
+  error counter not run out, no babble, no missed microframe of an IN),
+  not an error. }
+function EhciHaltIsStall(Token: LongWord): Boolean;
+{ usb_hub_clear_tt_buffer's wValue for the endpoint (devinfo): its
+  number, the device's address, control or bulk, IN. }
+function EhciClearTranslatorInfo(DeviceAddress, EndpointNumber: LongWord; IsControl, IsInput: Boolean): Word;
 { The root port's status before its reset (ehci_hub_control's
   SetPortFeature RESET): a low speed device (line status K, not enabled)
   goes to the companion; and after it (check_reset_complete): not
@@ -660,6 +676,17 @@ begin
   Result := True;
 end;
 
+function EhciTranslatorAvailable(const Shape: TEhciPeriodicShape; const TranslatorBandwidth: TEhciTranslatorBandwidth;
+  const Budget: TEhciBudget; Frame, Microframe: LongWord): Boolean;
+begin
+  Result := TranslatorAvailable(Shape, TranslatorBandwidth, Budget, Frame, Microframe);
+end;
+
+function EhciCheckPeriod(const Bandwidth: TEhciBandwidth; Frame, Microframe, Microperiod, Usecs: LongWord): Boolean;
+begin
+  Result := CheckPeriod(Bandwidth, Frame, Microframe, Microperiod, Usecs);
+end;
+
 function CheckInterruptSchedule(const Shape: TEhciPeriodicShape; const Bandwidth: TEhciBandwidth;
   const TranslatorBandwidth: TEhciTranslatorBandwidth; const Budget: TEhciBudget; HasTranslator: Boolean;
   Frame, Microframe: LongWord; out CompleteMask: LongWord): Boolean;
@@ -787,6 +814,32 @@ begin
       Index := Index + Shape.BandwidthPeriod;
     end;
   end;
+end;
+
+function EhciHaltIsStall(Token: LongWord): Boolean;
+begin
+  Result := False;
+  if (Token and QtdHalted) = 0 then
+    Exit;
+  if (Token and QtdBabble) <> 0 then
+    Exit;
+  if ((Token and QtdMissedMicroframe) <> 0) and (((Token shr 8) and 3) = PidIn) then
+    Exit;
+  Result := ((Token shr 10) and 3) <> 0;
+end;
+
+function EhciClearTranslatorInfo(DeviceAddress, EndpointNumber: LongWord; IsControl, IsInput: Boolean): Word;
+const
+  TransferControl = 0;
+  TransferBulk = 2;
+begin
+  Result := (EndpointNumber and $0F) or ((DeviceAddress and $7F) shl 4);
+  if IsControl then
+    Result := Result or (TransferControl shl 11)
+  else
+    Result := Result or (TransferBulk shl 11);
+  if IsInput then
+    Result := Result or $8000;
 end;
 
 function EhciPortBeforeReset(Status: LongWord): TEhciPortDecision;

@@ -2390,7 +2390,7 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
 		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
 		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
-		kernel/drivers/usb/Drivers.EhciRules.pas kernel/drivers/hid/Drivers.SteelSeriesReports.pas \
+		kernel/drivers/usb/Drivers.EhciRules.pas kernel/drivers/usb/Drivers.EhciIsochronous.pas kernel/drivers/hid/Drivers.SteelSeriesReports.pas \
 		kernel/drivers/gamepads/Drivers.SteelSeriesWheel.pas kernel/drivers/network/Drivers.UsbNetFraming.pas kernel/drivers/network/Drivers.Ax88179Rules.pas \
 		$(wildcard kernel/drivers/network/Drivers.R8152*.pas) kernel/drivers/usb/Drivers.UsbVendorConfigurations.pas \
 		kernel/cryptography/Cryptography.Sha256.pas $(wildcard tools/UsbDescriptorTest/r8152/*.trace) \

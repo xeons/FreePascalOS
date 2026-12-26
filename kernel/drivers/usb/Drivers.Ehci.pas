@@ -115,6 +115,7 @@ uses
   Kernel.Scheduler,
   Kernel.Clock,
   Kernel.LedgerOwners,
+  Memory.Layout,
   Io.Dma,
   Io.Pci,
   Io.PciBus,
@@ -135,6 +136,8 @@ uses
   Drivers.UsbHubs,
   Drivers.XhciContexts,
   Drivers.EhciRules,
+  Drivers.EhciIsochronous,
+  Drivers.UsbAmdChipset,
   Debug.Output;
 
 const
@@ -249,9 +252,20 @@ type
     Failures: LongWord;
   end;
 
+  { An isochronous stream on one of a device's endpoints: its
+    descriptors' memory, its TT's budget record (-1: high speed). }
+  PEhciIsoRecord = ^TEhciIsoRecord;
+  TEhciIsoRecord = record
+    Address: Byte;
+    Translator: Integer;
+    Dma: TDmaBuffer;
+    Stream: TEhciIsoStream;
+  end;
+
   { A device as this driver keeps it. }
   TEhciDevice = object(TUsbDevice)
     Endpoints: array[0..MaximumEndpoints] of PEhciEndpoint;
+    Isochronous: array[0..MaximumIsochronousStreams - 1] of PEhciIsoRecord;
     { The setup packet's page and the bounce pages. }
     SetupDma: TDmaBuffer;
     BounceDma: array[0..BouncePages - 1] of TDmaBuffer;
@@ -292,6 +306,20 @@ type
     FrameList: PLongWord;
     FrameListSize: LongWord;
     Shadow: ^PEhciEndpoint;
+    { The iTDs and siTDs at the front of each frame. }
+    Iso: TEhciIsoSchedule;
+    IsoShadow: PPEhciIsoDescriptor;
+    { ehci-pci.c's: MosChip's frame index read twice where its
+      microframe is 0 (frame_index_bug); the AMD PLL held while
+      isochronous transfers run (amd_pll_fix); the async list pointer
+      given again after each IAA (has_synopsys_hc_bug); Zhaoxin's wakeup
+      cleared on resume (zx_wakeup_clear_needed); no selective suspend
+      (NVIDIA's early NForce2). }
+    FrameIndexBug: Boolean;
+    AmdPllFix: Boolean;
+    HasSynopsysBug: Boolean;
+    ZhaoxinWakeupClear: Boolean;
+    NoSelectiveSuspend: Boolean;
     { The async ring's head (with its halted dummy, which short reads
       stop at), and the AMD dummy queue head. }
     AsyncHead: TEhciEndpoint;
@@ -326,6 +354,9 @@ type
     IsDead: Boolean;
     IsDeathHandled: Boolean;
     IsStopped: Boolean;
+    { Its root hub suspended (ehci_bus_suspend: halted, the ports
+      suspended) and the controller's interrupts off (ehci_suspend). }
+    IsSuspended: Boolean;
   end;
 
 var
@@ -347,6 +378,16 @@ end;
 function ReadStatus(Controller: PEhciController): LongWord;
 begin
   Result := Read32(Controller^.Operational, EhciStatus);
+end;
+
+{ ehci_read_frame_index: FRINDEX, read again where its microframe is 0
+  on a MosChip MCS9990 (it updates the microframe counter a little
+  before the frame counter). }
+function ReadFrameIndex(Controller: PEhciController): LongWord;
+begin
+  Result := Read32(Controller^.Operational, EhciFrameIndex);
+  if Controller^.FrameIndexBug and ((Result and 7) = 0) then
+    Result := Read32(Controller^.Operational, EhciFrameIndex);
 end;
 
 function PortRegister(PortNumber: LongWord): LongWord;
@@ -510,6 +551,7 @@ procedure RingAsyncAdvance(Controller: PEhciController);
 var
   Deadline: QWord;
   Status: LongWord;
+  Advanced: Boolean;
 begin
   if Controller^.IsDead or Controller^.IsStopped then
     Exit;
@@ -519,22 +561,30 @@ begin
   Controller^.Command := Controller^.Command and not CmdAsyncAdvanceDoorbell;
   Read32(Controller^.Operational, EhciCommand);
   Deadline := ClockTickCount + MillisecondsToTicks(AsyncAdvanceMilliseconds);
+  Advanced := False;
   repeat
     if WaitForEventWithOptions(Controller^.AsyncAdvanced, 1, False) = WaitSignaled then
-      Exit;
-    { Polled, or the interrupt lost (ehci's lost IAA). }
-    Status := ReadStatus(Controller);
-    if Status = ControllerGoneValue then
+      Advanced := True
+    else
     begin
-      Controller^.IsDead := True;
-      Exit;
+      { Polled, or the interrupt lost (ehci's lost IAA). }
+      Status := ReadStatus(Controller);
+      if Status = ControllerGoneValue then
+      begin
+        Controller^.IsDead := True;
+        Exit;
+      end;
+      if (Status and StsAsyncAdvance) <> 0 then
+      begin
+        Write32(Controller^.Operational, EhciStatus, StsAsyncAdvance);
+        Advanced := True;
+      end;
     end;
-    if (Status and StsAsyncAdvance) <> 0 then
-    begin
-      Write32(Controller^.Operational, EhciStatus, StsAsyncAdvance);
-      Exit;
-    end;
-  until ClockTickCount > Deadline;
+  until Advanced or (ClockTickCount > Deadline);
+  { end_iaa_cycle: a Synopsys controller (Kunpeng920) loses its place
+    in the async list; it is given the head again. }
+  if Controller^.HasSynopsysBug then
+    Write32(Controller^.Operational, EhciAsyncNext, Controller^.AsyncHead.QueueHeadBus);
 end;
 
 { start_unlink_async + end_unlink_async: off the ring and the doorbell
@@ -609,7 +659,7 @@ begin
       if Previous = nil then
       begin
         Controller^.Shadow[Frame] := Endpoint;
-        Controller^.FrameList[Frame] := Endpoint^.QueueHeadBus or EhciTypeQh;
+        EhciSetFrameTree(Controller^.Iso, Frame, Endpoint^.QueueHeadBus or EhciTypeQh);
       end
       else
       begin
@@ -655,9 +705,9 @@ begin
         begin
           Controller^.Shadow[Frame] := Endpoint^.NextPeriodic;
           if Endpoint^.NextPeriodic <> nil then
-            Controller^.FrameList[Frame] := Endpoint^.NextPeriodic^.QueueHeadBus or EhciTypeQh
+            EhciSetFrameTree(Controller^.Iso, Frame, Endpoint^.NextPeriodic^.QueueHeadBus or EhciTypeQh)
           else
-            Controller^.FrameList[Frame] := EmptyFrameEntry(Controller);
+            EhciSetFrameTree(Controller^.Iso, Frame, EmptyFrameEntry(Controller));
         end
         else
         begin
@@ -741,6 +791,10 @@ begin
       if (Device^.Endpoints[Index] <> nil) and (Device^.Endpoints[Index]^.Kind = EhciInterrupt) and
          (Device^.Endpoints[Index]^.Translator = Translator) and Device^.Endpoints[Index]^.Linked then
         AddToTranslatorBudget(Budget, Device^.Endpoints[Index]^.Shape);
+    { The TT's isochronous streams (its ps_list holds both). }
+    for Index := 0 to MaximumIsochronousStreams - 1 do
+      if (Device^.Isochronous[Index] <> nil) and (Device^.Isochronous[Index]^.Translator = Translator) then
+        AddToTranslatorBudget(Budget, Device^.Isochronous[Index]^.Stream.Shape.Periodic);
   end;
 end;
 
@@ -928,10 +982,57 @@ begin
   Endpoint^.Busy := False;
 end;
 
+{ Running: neither dead, stopped nor suspended. }
+function ControllerIsLive(Controller: PEhciController): Boolean;
+begin
+  Result := not Controller^.IsDead and not Controller^.IsStopped and not Controller^.IsSuspended;
+end;
+
+function EhciControlTransfer(Device: PEhciDevice; RequestType, Request: Byte; Value, Index: Word;
+  Buffer: Pointer; Length: Word): Boolean; forward;
+
+{ ehci_clear_tt_buffer with hub.c's hub_clear_tt_buffer: a split
+  control or bulk transaction that failed (not a stall: some hubs'
+  TTs stop sending isochronous packets after a clear that follows one)
+  or was given up may have left the TT's buffer busy, so the hub is
+  told to clear it (CLEAR_TT_BUFFER; a control endpoint's both
+  directions) before the queue head goes back on the ring
+  (qh_link_async waits for clearing_tt). Passive level. }
+procedure ClearTranslatorBuffer(Controller: PEhciController; Endpoint: PEhciEndpoint);
+const
+  RequestTypeClassOther = $23;
+  RequestClearTranslatorBuffer = 8;
+var
+  Device: PEhciDevice;
+  Hub: PEhciDevice;
+  Info: Word;
+  Translator: Word;
+  IsControl: Boolean;
+begin
+  Device := Endpoint^.Device;
+  if (Device^.Speed = UsbSpeedHigh) or (Device^.Translator.HubSlot = 0) or (Endpoint^.Kind = EhciInterrupt) or
+     (Device^.Translator.HubSlot > MaximumAddresses) then
+    Exit;
+  Hub := Controller^.Devices[Device^.Translator.HubSlot];
+  if (Hub = nil) or Hub^.IsGone then
+    Exit;
+  IsControl := Endpoint^.Kind = EhciControl;
+  Info := EhciClearTranslatorInfo(Device^.SlotId, Endpoint^.Address and $0F, IsControl, Endpoint^.IsInput);
+  if Device^.Translator.IsMultiple then
+    Translator := Device^.Translator.PortNumber
+  else
+    Translator := 1;
+  if IsControl then
+    EhciControlTransfer(Hub, RequestTypeClassOther, RequestClearTranslatorBuffer, Info xor $8000, Translator, nil, 0);
+  EhciControlTransfer(Hub, RequestTypeClassOther, RequestClearTranslatorBuffer, Info, Translator, nil, 0);
+end;
+
 { A transfer that ended early or was given up: the queue head off the
   schedule, its qTDs made inactive, its overlay at the dummy again
-  (qh_refresh), back on the schedule. Passive level. }
-procedure RecoverEndpoint(Controller: PEhciController; Endpoint: PEhciEndpoint; ResetToggle: Boolean);
+  (qh_refresh), the TT's buffer cleared if ClearTranslator, back on the
+  schedule. Passive level. }
+procedure RecoverEndpoint(Controller: PEhciController; Endpoint: PEhciEndpoint; ResetToggle: Boolean;
+  ClearTranslator: Boolean = False);
 var
   Index: Integer;
   PreviousLevel: TPriorityLevel;
@@ -943,6 +1044,8 @@ begin
   PointOverlayAtDummy(Endpoint, ResetToggle);
   FreeChain(Endpoint);
   ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+  if ClearTranslator and not PEhciDevice(Endpoint^.Device)^.IsGone and ControllerIsLive(Controller) then
+    ClearTranslatorBuffer(Controller, Endpoint);
   if not PEhciDevice(Endpoint^.Device)^.IsGone then
     Relink(Controller, Endpoint);
 end;
@@ -986,8 +1089,10 @@ begin
     EhciPending:
       begin
         Result := EhciGivenUp;
-        RecoverEndpoint(Controller, Endpoint, False);
+        RecoverEndpoint(Controller, Endpoint, False, True);
       end;
+    EhciHalted:
+      RecoverEndpoint(Controller, Endpoint, False, not EhciHaltIsStall(Endpoint^.HaltToken));
   else
     RecoverEndpoint(Controller, Endpoint, False);
   end;
@@ -1399,6 +1504,328 @@ begin
   ReleaseMutex(Device^.TransferLock);
 end;
 
+{ --- Isochronous streams ------------------------------------------------------------- }
+
+procedure IsoBarrier;
+begin
+  FullMemoryBarrier;
+end;
+
+{ The AMD PLL quirk around the controller's isochronous transfers
+  (itd_link_urb's and itd_complete's usb_amd_quirk_pll_disable and
+  _enable as bandwidth_isoc_reqs leaves and reaches 0). }
+procedure IsoBusyChanged(Context: Pointer; Busy: Boolean);
+begin
+  if Busy then
+    UsbAmdQuirkPllDisable
+  else
+    UsbAmdQuirkPllEnable;
+end;
+
+procedure PrepareIsoOut(Context: Pointer; Physical: QWord; Length: LongWord);
+begin
+  PrepareDmaToDevice(PDmaAttributes(Context)^, PhysicalToVirtual(Physical), Length);
+end;
+
+{ The controller's isochronous part over its frame list (after
+  MakeSchedules). }
+procedure SetUpIsoSchedule(Controller: PEhciController);
+begin
+  InitializeEhciIsoSchedule(Controller^.Iso, Controller^.FrameList, Controller^.FrameListSize, Controller^.IsoShadow,
+    EhciIsoThreshold(Controller^.CapabilityParameters), Controller^.UsesDummyQueueHead, EmptyFrameEntry(Controller));
+  Controller^.Iso.Barrier := @IsoBarrier;
+  if Controller^.AmdPllFix then
+    Controller^.Iso.BusyChanged := @IsoBusyChanged;
+end;
+
+function IsoSlotOf(Device: PEhciDevice; Address: Byte): Integer;
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    if (Device^.Isochronous[Slot] <> nil) and (Device^.Isochronous[Slot]^.Address = Address) then
+      Exit(Slot);
+  Result := -1;
+end;
+
+{ Every streaming stream filled again (the scan finished packets).
+  Caller holds the lock. }
+procedure FillIsoStreamsLocked(Controller: PEhciController);
+var
+  Address: Integer;
+  Slot: Integer;
+  Device: PEhciDevice;
+  Now: LongWord;
+begin
+  if not ControllerIsLive(Controller) then
+    Exit;
+  Now := ReadFrameIndex(Controller);
+  for Address := 1 to MaximumAddresses do
+  begin
+    Device := Controller^.Devices[Address];
+    if (Device = nil) or Device^.IsGone then
+      Continue;
+    for Slot := 0 to MaximumIsochronousStreams - 1 do
+      if (Device^.Isochronous[Slot] <> nil) and Device^.Isochronous[Slot]^.Stream.Streaming then
+        FillEhciIsoStream(Controller^.Iso, Device^.Isochronous[Slot]^.Stream, Now);
+  end;
+end;
+
+{ scan_isoc, then the streams fed again. Caller holds the lock. }
+procedure ScanIsochronousLocked(Controller: PEhciController);
+begin
+  if Controller^.Iso.LinkedCount > 0 then
+    ScanEhciIsochronous(Controller^.Iso, ReadFrameIndex(Controller), ControllerIsLive(Controller));
+  FillIsoStreamsLocked(Controller);
+end;
+
+{ An isochronous stream opened on endpoint Address (iso_stream_find
+  with iso_stream_init, then iso_stream_schedule's search for the
+  stream's slot and its bandwidth reserved: here when it is opened, so
+  that a stream with no room is refused at once). }
+function OpenIsochronousStream(Device: PEhciDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+var
+  Controller: PEhciController;
+  Shape: TEhciIsoShape;
+  TranslatorHub: LongWord;
+  TranslatorPort: LongWord;
+  Slot: Integer;
+  Index: Integer;
+  Iso: PEhciIsoRecord;
+  Count: Integer;
+  Budget: TEhciBudget;
+  Empty: TEhciTranslatorBandwidth;
+  Scheduled: Boolean;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := False;
+  Controller := PEhciController(Device^.Controller);
+  if Device^.IsGone or ((Address and $0F) = 0) or ((Address and $70) <> 0) or (EndpointOf(Device, Address) <> nil) or
+     (IsoSlotOf(Device, Address) >= 0) or (Routines.NextPacket = nil) then
+    Exit;
+  Slot := -1;
+  for Index := MaximumIsochronousStreams - 1 downto 0 do
+    if Device^.Isochronous[Index] = nil then
+      Slot := Index;
+  if Slot < 0 then
+    Exit;
+  TranslatorHub := 0;
+  TranslatorPort := 0;
+  if Device^.Speed <> UsbSpeedHigh then
+  begin
+    { A full speed stream needs its hub's TT (one on a root port went to
+      the companion). }
+    if Device^.Translator.HubSlot = 0 then
+      Exit;
+    TranslatorHub := Device^.Translator.HubSlot;
+    TranslatorPort := Device^.Translator.PortNumber;
+  end;
+  if not EhciIsoStreamShape(Device^.Speed, (Address and $80) <> 0, Address and $0F, Device^.SlotId, RawMaximumPacket,
+     Interval, TranslatorHub, TranslatorPort, TranslatorThinkTime(Device), Controller^.FrameListSize, Shape) then
+    Exit;
+  Iso := PEhciIsoRecord(AllocateZeroedKernelMemory(SizeOf(TEhciIsoRecord)));
+  if Iso = nil then
+    Exit;
+  if Limit < 1 then
+    Limit := 1;
+  if Limit > MaximumIsochronousPackets then
+    Limit := MaximumIsochronousPackets;
+  Count := 2 * Limit + 16;
+  if Count > MaximumEhciIsoDescriptors then
+    Count := MaximumEhciIsoDescriptors;
+  if not AllocateDmaBuffer(Controller^.Host.Dma, (QWord(Count) * EhciIsoDescriptorBytes + 4095) and not QWord(4095),
+     DmaShared, Iso^.Dma) then
+  begin
+    FreeKernelMemory(Iso);
+    Exit;
+  end;
+  ZeroMemory(Iso^.Dma.Address, (QWord(Count) * EhciIsoDescriptorBytes + 4095) and not QWord(4095));
+  Iso^.Address := Address;
+  Iso^.Translator := -1;
+  FillMemory(@Empty[0], SizeOf(Empty), 0);
+  FillMemory(@Budget[0], SizeOf(Budget), 0);
+  AcquireMutex(Controller^.Host.PortLock);
+  if not Shape.IsHighSpeed then
+  begin
+    Iso^.Translator := TranslatorOf(Controller, Device);
+    if Iso^.Translator >= 0 then
+    begin
+      ComputeTranslatorBudget(Controller, Iso^.Translator, Budget);
+      Scheduled := EhciScheduleIsoStream(Shape, Controller^.Bandwidth,
+        Controller^.Translators[Iso^.Translator].Bandwidth, Budget, Controller^.RandomFrame);
+      if Scheduled then
+        EhciReserveIso(Shape, Controller^.Bandwidth, Controller^.Translators[Iso^.Translator].Bandwidth, 1);
+    end
+    else
+      Scheduled := False;
+  end
+  else
+  begin
+    Scheduled := EhciScheduleIsoStream(Shape, Controller^.Bandwidth, Empty, Budget, Controller^.RandomFrame);
+    if Scheduled then
+      EhciReserveIso(Shape, Controller^.Bandwidth, Empty, 1);
+  end;
+  if Scheduled then
+  begin
+    InitializeEhciIsoStream(Iso^.Stream, Shape, Limit, InterruptEvery, Routines, Context, Iso^.Dma.Address,
+      LongWord(Iso^.Dma.DeviceAddress), Count);
+    Iso^.Stream.PrepareOut := @PrepareIsoOut;
+    Iso^.Stream.PrepareContext := @Controller^.Host.Dma;
+    PreviousLevel := AcquireSpinLock(Controller^.Lock);
+    Device^.Isochronous[Slot] := Iso;
+    ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+  end;
+  ReleaseMutex(Controller^.Host.PortLock);
+  if not Scheduled then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('usb');
+    WriteUsbDeviceLocation(Device);
+    DebugWrite(': isochronous endpoint ');
+    DebugWriteHex(Address, 2);
+    DebugWriteLine(': no room in the periodic schedule');
+    DebugEndMessage;
+    FreeDmaBuffer(Iso^.Dma);
+    FreeKernelMemory(Iso);
+    Exit;
+  end;
+  EnablePeriodicSchedule(Controller);
+  Result := True;
+end;
+
+{ A stream closed: its descriptors out of the schedule, its packets in
+  flight finished as stopped, a frame or two for the controller to let
+  go of them, its bandwidth given back (ehci_endpoint_disable's
+  reserve_release_iso_bandwidth), its memory freed. Passive level. }
+procedure CloseIsochronousStream(Device: PEhciDevice; Slot: Integer);
+var
+  Controller: PEhciController;
+  Iso: PEhciIsoRecord;
+  PreviousLevel: TPriorityLevel;
+  Empty: TEhciTranslatorBandwidth;
+begin
+  Controller := PEhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.Lock);
+  Iso := Device^.Isochronous[Slot];
+  if Iso <> nil then
+  begin
+    FinishStoppedEhciIsoStream(Controller^.Iso, Iso^.Stream);
+    ReleaseEhciIsoStream(Iso^.Stream);
+    Device^.Isochronous[Slot] := nil;
+  end;
+  ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+  if Iso = nil then
+    Exit;
+  if ControllerIsLive(Controller) then
+    SleepMilliseconds(2);
+  AcquireMutex(Controller^.Host.PortLock);
+  FillMemory(@Empty[0], SizeOf(Empty), 0);
+  if Iso^.Translator >= 0 then
+    EhciReserveIso(Iso^.Stream.Shape, Controller^.Bandwidth, Controller^.Translators[Iso^.Translator].Bandwidth, -1)
+  else
+    EhciReserveIso(Iso^.Stream.Shape, Controller^.Bandwidth, Empty, -1);
+  ReleaseMutex(Controller^.Host.PortLock);
+  FreeDmaBuffer(Iso^.Dma);
+  FreeKernelMemory(Iso);
+end;
+
+procedure CloseIsochronousStreams(Device: PEhciDevice);
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    CloseIsochronousStream(Device, Slot);
+end;
+
+{ A stream's queueing started (its packets fed from the first slot of
+  its phase after the threshold) or stopped (what is queued still
+  completes). Any level. }
+procedure SetIsochronousStreaming(Device: PEhciDevice; Slot: Integer; Streaming: Boolean);
+var
+  Controller: PEhciController;
+  PreviousLevel: TPriorityLevel;
+  Iso: PEhciIsoRecord;
+begin
+  Controller := PEhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.Lock);
+  Iso := Device^.Isochronous[Slot];
+  if Iso <> nil then
+  begin
+    Iso^.Stream.Streaming := Streaming and not Device^.IsGone;
+    if Iso^.Stream.Streaming and ControllerIsLive(Controller) then
+      FillEhciIsoStream(Controller^.Iso, Iso^.Stream, ReadFrameIndex(Controller));
+  end;
+  ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+end;
+
+function EhciOpenIsochronousOut(Device: PEhciDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+begin
+  Result := ((Address and $80) = 0) and ((MaximumPacket and $7FF) <> 0) and
+    OpenIsochronousStream(Device, Address, MaximumPacket, Interval, Limit, InterruptEvery, Routines, Context);
+end;
+
+function EhciOpenIsochronousIn(Device: PEhciDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+begin
+  Result := ((Address and $80) <> 0) and ((RawMaximumPacket and $7FF) <> 0) and
+    OpenIsochronousStream(Device, Address, RawMaximumPacket, Interval, Limit, InterruptEvery, Routines, Context);
+end;
+
+procedure EhciCloseIsochronousEndpoint(Device: PEhciDevice; Address: Byte);
+var
+  Slot: Integer;
+begin
+  Slot := IsoSlotOf(Device, Address);
+  if Slot >= 0 then
+    CloseIsochronousStream(Device, Slot);
+end;
+
+procedure EhciStartIsochronous(Device: PEhciDevice);
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    SetIsochronousStreaming(Device, Slot, True);
+end;
+
+procedure EhciStopIsochronous(Device: PEhciDevice);
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    SetIsochronousStreaming(Device, Slot, False);
+end;
+
+procedure EhciStartIsochronousEndpoint(Device: PEhciDevice; Address: Byte);
+var
+  Slot: Integer;
+begin
+  Slot := IsoSlotOf(Device, Address);
+  if Slot >= 0 then
+    SetIsochronousStreaming(Device, Slot, True);
+end;
+
+procedure EhciStopIsochronousEndpoint(Device: PEhciDevice; Address: Byte);
+var
+  Slot: Integer;
+begin
+  Slot := IsoSlotOf(Device, Address);
+  if Slot >= 0 then
+    SetIsochronousStreaming(Device, Slot, False);
+end;
+
+function EhciDeviceStreamsOpen(Device: PEhciDevice): Boolean;
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.Isochronous[Slot] <> nil then
+      Exit(True);
+  Result := False;
+end;
+
 { --- Repeating reads ---------------------------------------------------------------- }
 
 { The next read of a pipe on its endpoint. Caller holds the lock. }
@@ -1505,6 +1932,7 @@ begin
   { A device being set up has no address yet. }
   if Controller^.SettingUp <> nil then
     SignalEvent(Controller^.SettingUp^.TransferDone);
+  ScanIsochronousLocked(Controller);
   ReleaseSpinLock(Controller^.Lock, PreviousLevel);
 end;
 
@@ -1647,6 +2075,10 @@ begin
        UsbInterface^, Endpoint^.Address) then
       CloseEndpoint(Device, Index);
   end;
+  for Index := 0 to MaximumIsochronousStreams - 1 do
+    if (Device^.Isochronous[Index] <> nil) and UsbInterfaceHasEndpoint(Device^.Configuration,
+       Device^.ConfigurationLength, UsbInterface^, Device^.Isochronous[Index]^.Address) then
+      CloseIsochronousStream(Device, Index);
   ReleaseMutex(Device^.TransferLock);
 end;
 
@@ -1886,6 +2318,7 @@ procedure ReleaseDevice(Controller: PEhciController; Device: PEhciDevice);
 var
   Index: Integer;
 begin
+  CloseIsochronousStreams(Device);
   for Index := MaximumEndpoints downto 0 do
     if Device^.Endpoints[Index] <> nil then
       CloseEndpoint(Device, Index);
@@ -2233,6 +2666,9 @@ begin
       Device^.Endpoints[Index]^.Handler := nil;
       Device^.Endpoints[Index]^.IsPipe := False;
     end;
+  for Index := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.Isochronous[Index] <> nil then
+      Device^.Isochronous[Index]^.Stream.Streaming := False;
   SignalEvent(Device^.TransferDone);
   ReleaseSpinLock(Controller^.Lock, PreviousLevel);
 end;
@@ -2619,6 +3055,9 @@ begin
   Controller^.Shadow := AllocateZeroedKernelMemory(Controller^.FrameListSize * SizeOf(Pointer));
   if Controller^.Shadow = nil then
     Exit;
+  Controller^.IsoShadow := AllocateZeroedKernelMemory(Controller^.FrameListSize * SizeOf(Pointer));
+  if Controller^.IsoShadow = nil then
+    Exit;
   { The async ring's head: linked to itself, H set, halted, its dummy
     the stop for short reads (hw_alt_next of their qTDs). }
   Head := @Controller^.AsyncHead;
@@ -2641,6 +3080,7 @@ begin
   end;
   for Frame := 0 to Controller^.FrameListSize - 1 do { unsigned-loop: the frame list has 256, 512 or 1024 entries }
     Controller^.FrameList[Frame] := EmptyFrameEntry(Controller);
+  SetUpIsoSchedule(Controller);
   Result := True;
 end;
 
@@ -2651,6 +3091,9 @@ begin
   if Controller^.Shadow <> nil then
     FreeKernelMemory(Controller^.Shadow);
   Controller^.Shadow := nil;
+  if Controller^.IsoShadow <> nil then
+    FreeKernelMemory(Controller^.IsoShadow);
+  Controller^.IsoShadow := nil;
   FreeDmaBuffer(Controller^.AsyncHead.PageDma);
   FreeDmaBuffer(Controller^.DummyQueueHead.PageDma);
 end;
@@ -2712,6 +3155,13 @@ const
   VendorStMicro = $104A;
   VendorHuawei = $19E5;
   VendorAspeed = $1A03;
+  VendorIntel = $8086;
+  VendorNetmos = $9710;
+  VendorZhaoxin = $1D17;
+  { Intel Quark X1000's I/O threshold, at HOSTPC (operational 84h). }
+  QuarkX1000 = $0939;
+  QuarkThresholdRegister = $84;
+  QuarkMaximumThreshold = $007F007F;
 var
   Pci: PPciDevice;
   Value: Byte;
@@ -2729,9 +3179,16 @@ begin
         { MCP89: no per-port change events. }
         $0D9D:
           AllowPerPortChange := False;
+        { NForce2 before revision A4: no selective suspend. }
+        $0068:
+          if Pci^.Revision < $A4 then
+            Controller^.NoSelectiveSuspend := True;
       end;
     VendorAmd:
       begin
+        { The PLL held while isochronous transfers run. }
+        if UsbAmdQuirkPllCheck then
+          Controller^.AmdPllFix := True;
         if Pci^.DeviceId = $7463 then
         begin
           ReportController(Controller, 'an AMD8111, which does not work (AMD errata): not used');
@@ -2741,8 +3198,34 @@ begin
           Controller^.UsesDummyQueueHead := True;
       end;
     VendorAti:
-      if Pci^.DeviceId = $4396 then
-        Controller^.UsesDummyQueueHead := True;
+      begin
+        if UsbAmdQuirkPllCheck then
+          Controller^.AmdPllFix := True;
+        if Pci^.DeviceId = $4396 then
+          Controller^.UsesDummyQueueHead := True;
+        { SB600 and early SB700: devices stop answering unless bit 3 of
+          53h is set (the USB freeze workaround). }
+        if ((Pci^.DeviceId = $4386) or (Pci^.DeviceId = $4396)) and UsbAmdHangSymptomQuirk then
+        begin
+          ReportController(Controller, 'applying the AMD SB600/SB700 USB freeze workaround');
+          PciWrite8(Pci, $53, PciRead8(Pci, $53) or (1 shl 3));
+        end;
+      end;
+    VendorNetmos:
+      { MosChip's frame index. }
+      Controller^.FrameIndexBug := True;
+    VendorHuawei:
+      { Kunpeng920's Synopsys controller: the async list pointer given
+        again after each async advance. }
+      if Pci^.DeviceId = $A239 then
+        Controller^.HasSynopsysBug := True;
+    VendorZhaoxin:
+      if (Pci^.DeviceId = $3104) and ((Pci^.Revision and $F0) = $90) then
+        Controller^.ZhaoxinWakeupClear := True;
+    VendorIntel:
+      { ehci_pci_reinit: Quark X1000's I/O threshold at its most. }
+      if Pci^.DeviceId = QuarkX1000 then
+        Write32(Controller^.Operational, QuarkThresholdRegister, QuarkMaximumThreshold);
     VendorAspeed:
       if Pci^.DeviceId = $2603 then
         Controller^.IsAspeed := True;
@@ -3012,22 +3495,53 @@ begin
   EhciReleaseReports(PEhciDevice(Device), Address);
 end;
 
-{ Isochronous transfers are not done yet: refused. }
 function OperationOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 begin
-  Result := False;
+  Result := EhciOpenIsochronousOut(PEhciDevice(Device), Address, MaximumPacket, Interval, Limit, InterruptEvery,
+    Routines, Context);
 end;
 
 function OperationOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
   Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 begin
-  Result := False;
+  Result := EhciOpenIsochronousIn(PEhciDevice(Device), Address, RawMaximumPacket, Interval, Limit, InterruptEvery,
+    Routines, Context);
+end;
+
+procedure OperationCloseIsochronous(Device: PUsbDevice);
+begin
+  CloseIsochronousStreams(PEhciDevice(Device));
+end;
+
+procedure OperationCloseIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  EhciCloseIsochronousEndpoint(PEhciDevice(Device), Address);
+end;
+
+procedure OperationStartIsochronous(Device: PUsbDevice);
+begin
+  EhciStartIsochronous(PEhciDevice(Device));
+end;
+
+procedure OperationStopIsochronous(Device: PUsbDevice);
+begin
+  EhciStopIsochronous(PEhciDevice(Device));
+end;
+
+procedure OperationStartIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  EhciStartIsochronousEndpoint(PEhciDevice(Device), Address);
+end;
+
+procedure OperationStopIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  EhciStopIsochronousEndpoint(PEhciDevice(Device), Address);
 end;
 
 function OperationDeviceStreamsOpen(Device: PUsbDevice): Boolean;
 begin
-  Result := False;
+  Result := EhciDeviceStreamsOpen(PEhciDevice(Device));
 end;
 
 { ehci_get_frame: FRINDEX in frames. }
@@ -3036,7 +3550,7 @@ var
   Controller: PEhciController;
 begin
   Controller := PEhciController(Device^.Controller);
-  Result := (Read32(Controller^.Operational, EhciFrameIndex) shr 3) and $7FF;
+  Result := (ReadFrameIndex(Controller) shr 3) and $7FF;
 end;
 
 function OperationDeviceCanDoStreams(Device: PUsbDevice): Boolean;
@@ -3195,12 +3709,12 @@ const
     ReleaseReports: @OperationReleaseReports;
     OpenIsochronousOut: @OperationOpenIsochronousOut;
     OpenIsochronousIn: @OperationOpenIsochronousIn;
-    CloseIsochronous: nil;
-    CloseIsochronousEndpoint: nil;
-    StartIsochronous: nil;
-    StopIsochronous: nil;
-    StartIsochronousEndpoint: nil;
-    StopIsochronousEndpoint: nil;
+    CloseIsochronous: @OperationCloseIsochronous;
+    CloseIsochronousEndpoint: @OperationCloseIsochronousEndpoint;
+    StartIsochronous: @OperationStartIsochronous;
+    StopIsochronous: @OperationStopIsochronous;
+    StartIsochronousEndpoint: @OperationStartIsochronousEndpoint;
+    StopIsochronousEndpoint: @OperationStopIsochronousEndpoint;
     DeviceStreamsOpen: @OperationDeviceStreamsOpen;
     CurrentFrame: @OperationCurrentFrame;
     DeviceCanDoStreams: @OperationDeviceCanDoStreams;
