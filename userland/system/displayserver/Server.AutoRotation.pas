@@ -21,7 +21,8 @@
   as iio-sensor-proxy and the desktop do on Linux.
 
   The orientation comes from the display's accelerometer in the sensors
-  class (an IIO device "accel_3d" or "gravity" whose label is not
+  class (an IIO device with accel_x/y/z channels, the HID hub's
+  "accel_3d" or an I2C chip's, or a "gravity" vector, whose label is not
   "accel-base": Linux's readers take an unlabelled one for the
   display's): its raw axes times in_accel_scale, turned by its
   in_accel_mount_matrix (a gravity vector's in_gravity_*, as Linux
@@ -154,8 +155,10 @@ begin
   for Index := 0 to High(Devices) do
   begin
     Name := ClassAttributeText(Devices[Index], 'name');
-    if (Name <> 'accel_3d') and (Name <> 'gravity') then
-      Continue;
+    { Any device with accelerometer axes, as iio-sensor-proxy takes
+      them (the HID sensor hub's "accel_3d", bmc150's "BMA250E",
+      kxcjk-1013's "i2c-KIOX000A:00", ...); a gravity vector by its
+      own channels. }
     if not HasClassAttribute(Devices[Index], AxesPrefix(Devices[Index]) + 'x_raw') then
       Continue;
     Place := ClassAttributeText(Devices[Index], 'label');
@@ -165,7 +168,7 @@ begin
         TakeSensor(BaseSensor, Devices[Index]);
     end
     { A gravity vector only when there is no accelerometer. }
-    else if not DisplaySensor.Found or ((Name = 'accel_3d') and
+    else if not DisplaySensor.Found or ((Name <> 'gravity') and
             (ClassAttributeText(DisplaySensor.Device, 'name') = 'gravity')) then
       TakeSensor(DisplaySensor, Devices[Index]);
   end;

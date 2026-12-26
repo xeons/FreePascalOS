@@ -1097,6 +1097,35 @@ entry register Drivers.I2cHid RegisterI2cHidDriver
 rule i2c acpi:ACPI0C50
 rule i2c acpi:PNP0C50
 
+module i2c-accelerometers
+description I2C accelerometers: Bosch BMA2xx/BMC150/BMI055 (bmc150-accel), Kionix (kxcjk-1013), Memsic (mxc4005)
+roots Drivers.I2cAccelerometers
+entry register Drivers.I2cAccelerometers RegisterI2cAccelerometerDriver
+rule i2c acpi:BMA0255
+rule i2c acpi:BMA0280
+rule i2c acpi:BMA222
+rule i2c acpi:BMA222E
+rule i2c acpi:BMA250E
+rule i2c acpi:BMC150A
+rule i2c acpi:BMI055A
+rule i2c acpi:BOSC0200
+rule i2c acpi:BSBA0150
+rule i2c acpi:DUAL250E
+rule i2c acpi:KIOX0008
+rule i2c acpi:KIOX0009
+rule i2c acpi:KIOX000A
+rule i2c acpi:KIOX010A
+rule i2c acpi:KIOX020A
+rule i2c acpi:KXCJ1008
+rule i2c acpi:KXCJ1013
+rule i2c acpi:KXCJ9000
+rule i2c acpi:KXJ2109
+rule i2c acpi:KXTJ1009
+rule i2c acpi:SMO8500
+rule i2c acpi:MXC4005
+rule i2c acpi:MXC6655
+rule i2c acpi:MDA6655
+
 module hid-sensor-hub
 description HID sensor hubs (hid-sensor-hub)
 roots Drivers.HidSensorHub

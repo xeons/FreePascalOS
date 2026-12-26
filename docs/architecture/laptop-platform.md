@@ -663,7 +663,11 @@ toggle on or off; 5 the keyboard dock with that capability; 4, 7 and 8
 nothing; others "Unknown function number - f - k"); failing to install
 its handler fails the driver; without the event GUID the radios are read
 every second (quirk 3's WLAN as a hardware block). Left out: the
-Predator/Nitro gaming features, the BST0001 accelerometer, EC raw mode.
+Predator/Nitro gaming features, EC raw mode. The BST0001 accelerometer
+(`acer_wmi_accel_setup`): its `_INI` at the start and on resume, and on
+event 5 `RDVL`'s first three package elements as signed 16-bit axes, in
+the sensor class as `Acer BMA150 accelerometer` (`accel_x` to `accel_z`;
+Linux's input device has no scale, so 16384 is taken as 1 g).
 
 ## Calls, settings and pages
 

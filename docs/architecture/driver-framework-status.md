@@ -57,7 +57,7 @@ From the rows above (3a, 3b, 4a):
 |---|---|---|
 | UAS, with xHCI streams | `drivers/usb/storage/uas.c`, `uas-detect.h`, `unusual_uas.h`; `drivers/usb/host/xhci-mem.c` (`xhci_alloc_stream_info`), `xhci.c` (`xhci_alloc_streams`), `xhci-ring.c` (stream rings) | built: see "As built" below |
 | TPM random number generator | `drivers/char/tpm/tpm-chip.c` (`tpm_add_hwrng`, `tpm_hwrng_read`), `tpm2-cmd.c` (`tpm2_get_random`) | built before phase 8 (`Drivers.TpmChips`: `tpm-rng-N` in the entropy sources, `make tpm-test`); row 3b's note was stale |
-| Accelerometers beyond the HID sensor hub's | `drivers/platform/x86/acer-wmi.c` (BST0001), `drivers/iio/accel/bmc150-accel-core.c`, `bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c` | see "As built" below |
+| Accelerometers beyond the HID sensor hub's | `drivers/platform/x86/acer-wmi.c` (BST0001), `drivers/iio/accel/bmc150-accel-core.c`, `bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c` | built: see "As built" below |
 | The MSI EC, MSI WMI | `drivers/platform/x86/msi-ec.c`, `msi-ec.h`, `msi-wmi.c` | built: see "As built" below |
 | HDMI/DP audio on AMD's other DCNs and HDMI outputs | `drivers/gpu/drm/amd/display/dc/dce/dce_audio.c`, `dce_audio.h`, the DCNs' `dcn*_resource.c` audio register lists | see "As built" below |
 | Descriptions from firmware | `drivers/acpi/property.c` (`_DSD` data nodes, `acpi_graph_*`), `drivers/base/property.c` (`fwnode_graph_*`), `drivers/of/property.c` (`of_graph_*`), `sound/soc/amd/acp/amd-acpi-mach.c`, `sound/soc/intel/common/soc-acpi-intel-adl-match.c`, `-glk-match.c`, `-bxt-match.c` | see "As built" below |
@@ -161,6 +161,44 @@ Dequeue fields, read before and compared after:
   without, the file system read and write tests on both and the images
   checked on the host, a Bulk-Only stick left to usb-storage, a
   rebind, an unplug, the restart's reset).
+
+**Accelerometers.** Linux 7.3.7's `bmc150-accel-core.c`,
+`bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c`,
+`industrialio-acpi.c` and acer-wmi's accelerometer, read before and
+compared after:
+
+- `i2c-accelerometers` (`Drivers.I2cAccelerometers`,
+  `Drivers.AccelerometerChips`): the 24 ACPI IDs of the three match
+  tables on I2C nodes; each chip's `chip_init` as Linux writes it
+  (bmc150: soft reset, chip ID against its five chips, normal mode, 125
+  Hz, +-4 g, slope, latched interrupts; kxcjk-1013 with its five
+  chipset register sets: standby, 12-bit, +-4 g, data rate kept,
+  interrupt polarity, operation, KIOX010A's laptop-mode `_DSM`; mxc4005:
+  reset, both masks), the axes as `read_raw` gives them, the scale
+  tables, sampling rates, IIO names, Linux's mount matrix sources and
+  labels; BOSC0200 and DUAL250E pairs with the base's chip from the
+  second I2cSerialBus (`ROMK`, `accel-base`) and DUAL250E's angle
+  `_DSM` (270 then 90 degrees, at the start and a second after resume;
+  new `CheckDeviceFunctions` and `EvaluateDeviceFunctionWithBuffer` in
+  `Firmware.AcpiDeviceFunctions`, `acpi_check_dsm` and a buffer
+  argument); suspend and resume as the system sleep callbacks. The
+  display server's auto-rotation takes any sensor with `accel_x` (as
+  iio-sensor-proxy does), not only `accel_3d`.
+- acer-wmi's BST0001 (`Drivers.AcerWmi`): `_INI`, `RDVL` on event 5.
+- Differences: no IIO buffers, triggers or motion events (the axes are
+  read every 100 ms; Linux reads them when asked, and iio-sensor-proxy
+  polls without a trigger); bmc150's temperature channel is not
+  registered (the sensor class has no offsets); runtime autosuspend
+  (2 s in Linux) is not used, the chips stay on between reads;
+  BST0001's scale is assumed (Linux reports input events without one).
+- Tests: `make laptop-platform-test` (93 checks against register
+  models: the ID tables, every `chip_init`'s writes in order, an
+  unknown bmc150 chip ID refused, axis decoding at 8, 10, 12, 14 bits
+  in either byte order, scales, rates, names, suspend and resume).
+  QEMU has none of these chips; on a machine with one the log line
+  `[accel] <path> (<HID>): <name>, chip id 0x.., scale ..., mount
+  matrix from ...` and the auto-rotation's "the display's
+  accelerometer" line are the check.
 
 **The MSI EC and MSI WMI.** Linux 7.3.7's `msi-ec.c`, `msi-ec.h` and
 `msi-wmi.c`, read before and compared after:

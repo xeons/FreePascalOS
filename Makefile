@@ -1708,9 +1708,9 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		userland/system/displayserver/Server.Rotation.pas userland/lib/drawing/Drawing.Rectangles.pas \
 		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
 		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas \
-		kernel/drivers/platform/Drivers.MsiEcConfigurations.pas
+		kernel/drivers/platform/Drivers.MsiEcConfigurations.pas kernel/drivers/i2c/Drivers.AccelerometerChips.pas
 	@mkdir -p build/tools/laptop-platform-units
-	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power -Fukernel/io \
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/drivers/i2c -Fukernel/power -Fukernel/io \
 		-Fushared -Futools/LaptopPlatformTest -Fuuserland/system/displayserver -Fuuserland/lib/drawing -FEbuild/tools \
 		-FUbuild/tools/laptop-platform-units tools/LaptopPlatformTest/LaptopPlatformTest.pas
 

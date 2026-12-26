@@ -43,11 +43,17 @@
   off by bit 1), 4 backlight (acpi-video's), 5 the keyboard dock (with
   that capability), 7 the gaming turbo key (nothing without the gaming
   capabilities), 8 AC; others "Unknown function number - f - k".
+  The BST0001 accelerometer (acer_wmi_accel_setup, with the event
+  GUID): its _INI at the start and resume (acer_gsensor_init), and on
+  event 5 RDVL's four-element package, its first three as signed 16-bit
+  axes (acer_gsensor_event). Linux reports them as an input device's
+  ABS_X/Y/Z (-16384 to 16384, "Acer BMA150 accelerometer"); here the
+  sensor class has them as accel_x/y/z of a sensor of that name, the
+  scale taking 16384 as 1 g (Linux gives none).
   Suspend turns the mail LED off and keeps its state, resume sets it
   again (acer_suspend, acer_resume); removal turns it off.
   Left out, with reasons: the Predator/Nitro gaming features (turbo,
-  fans, LEDs, platform profile, hwmon: not these laptops), the BST0001
-  accelerometer (not on these machines), EC raw mode and the module
+  fans, LEDs, platform profile, hwmon: not these laptops), EC raw mode and the module
   options (off by default), the vendor backlight (see above).
 }
 unit Drivers.AcerWmi;
@@ -74,6 +80,13 @@ uses
   Io.PlatformKeys,
   Io.Lights,
   Io.PowerManagement,
+  Io.PlatformDevices,
+  Io.AcpiNamespace,
+  Io.Sensors,
+  Io.SensorMountMatrix,
+  Firmware.AmlNamespace,
+  Firmware.AmlValues,
+  Firmware.AmlInterpreter,
   Drivers.WmiBlocks,
   Drivers.AcerWmiKeys,
   Drivers.AcerWmiQuirks,
@@ -118,6 +131,9 @@ type
     PollWake: TEvent;
     PollEnded: TEvent;
     Polling: Boolean;
+    { The BST0001 accelerometer's device and sensor. }
+    Gsensor: PPlatformDevice;
+    GsensorSensor: PSensor;
   end;
 
 var
@@ -207,6 +223,8 @@ begin
   end;
 end;
 
+function GsensorInit(Acer: PAcerWmi): Boolean; forward;
+
 procedure ResumeAcer(Context: Pointer);
 var
   Acer: PAcerWmi;
@@ -214,6 +232,96 @@ begin
   Acer := PAcerWmi(Context);
   if HasCap(Acer, AcerCapMailLed) then
     SetValue(Acer, AcerCapMailLed, Acer^.SavedMailLed);
+  if Acer^.GsensorSensor <> nil then
+    GsensorInit(Acer);
+end;
+
+{ --- The BST0001 accelerometer --------------------------------------------------------- }
+
+function GsensorInit(Acer: PAcerWmi): Boolean;
+var
+  Value: TAmlValue;
+begin
+  Result := False;
+  if (Acer^.Gsensor = nil) or (Acer^.Gsensor^.Node = nil) or not AcpiNamespaceIsLoaded then
+    Exit;
+  LockAmlInterpreter;
+  Result := EvaluatePath(PAmlNode(Acer^.Gsensor^.Node), '_INI', nil, 0, Value);
+  if Result then
+    ReleaseValue(Value);
+  UnlockAmlInterpreter;
+end;
+
+procedure GsensorEvent(Acer: PAcerWmi);
+var
+  Value: TAmlValue;
+  Axes: array[0..2] of LongInt;
+  Index: LongInt;
+  Good: Boolean;
+begin
+  if (Acer^.GsensorSensor = nil) or (Acer^.Gsensor^.Node = nil) then
+    Exit;
+  Good := False;
+  LockAmlInterpreter;
+  if EvaluatePath(PAmlNode(Acer^.Gsensor^.Node), 'RDVL', nil, 0, Value) then
+  begin
+    if (Value.Kind = AmlPackage) and (Value.Package^.Count = 4) then
+    begin
+      Good := True;
+      for Index := 0 to 2 do
+        if Value.Package^.Elements[Index].Kind = AmlInteger then
+          Axes[Index] := SmallInt(Word(Value.Package^.Elements[Index].Integer))
+        else
+          Good := False;
+    end;
+    ReleaseValue(Value);
+  end;
+  UnlockAmlInterpreter;
+  if not Good then
+    Exit;
+  ReportSensorValue(Acer^.GsensorSensor, 0, Axes[0], False);
+  ReportSensorValue(Acer^.GsensorSensor, 1, Axes[1], False);
+  ReportSensorValue(Acer^.GsensorSensor, 2, Axes[2], True);
+end;
+
+{ acer_wmi_accel_setup: the first present BST0001. }
+procedure SetUpGsensor(Acer: PAcerWmi);
+var
+  Index: Integer;
+  Device: PPlatformDevice;
+begin
+  Index := FindPlatformDevice('BST0001', 0);
+  while Index >= 0 do
+  begin
+    Device := PlatformDeviceAt(Index);
+    if (Device <> nil) and ((Device^.Status and DeviceStatusPresent) <> 0) then
+    begin
+      Acer^.Gsensor := Device;
+      Break;
+    end;
+    Index := FindPlatformDevice('BST0001', Index + 1);
+  end;
+  if Acer^.Gsensor = nil then
+    Exit;
+  Acer^.GsensorSensor := RegisterSensor(Acer^.Node, 'Acer BMA150 accelerometer');
+  if Acer^.GsensorSensor = nil then
+  begin
+    DebugWriteLine('[acer-wmi] Cannot enable accelerometer');
+    Acer^.Gsensor := nil;
+    Exit;
+  end;
+  { 9.80665 / 16384 m/s^2 }
+  AddSensorChannel(Acer^.GsensorSensor, 'accel_x', '0.000599');
+  AddSensorChannel(Acer^.GsensorSensor, 'accel_y', '0.000599');
+  AddSensorChannel(Acer^.GsensorSensor, 'accel_z', '0.000599');
+  SetSensorMountMatrix(Acer^.GsensorSensor, IdentityMountMatrixText, 'identity');
+  { acer_gsensor_open }
+  GsensorInit(Acer);
+  DebugBeginMessage;
+  DebugWrite('[acer-wmi] Acer BMA150 accelerometer at ');
+  DebugWrite(@Acer^.Gsensor^.Path[0]);
+  DebugWriteLine('');
+  DebugEndMessage;
 end;
 
 { --- Radios ------------------------------------------------------------------------------ }
@@ -371,11 +479,13 @@ begin
     HotkeyEvent: NoteHotkey(Acer, Data);
     { acpi-video's. }
     BacklightEvent: ;
-    { acer_gsensor_event has no accelerometer here; the dock's state is
-      byte 6 (kbd_dock_state). }
+    { acer_gsensor_event, then the dock's state: byte 6 (kbd_dock_state). }
     AccelerometerOrDockEvent:
+    begin
+      GsensorEvent(Acer);
       if HasCap(Acer, AcerCapKeyboardDock) then
         ReportPlatformSwitch(Acer^.Keys, InputSwitchTabletMode, Ord(KeyboardDockIsTablet(Data.Bytes[6])));
+    end;
     { The turbo key (4) and the mode key (5) do something only with the
       gaming capabilities, which are not driven. }
     GamingTurboKeyEvent: ;
@@ -498,6 +608,11 @@ begin
   end;
   if Acer^.Events then
     WmiRemoveNotifyHandler(EventGuid);
+  if Acer^.GsensorSensor <> nil then
+  begin
+    UnregisterSensor(Acer^.GsensorSensor);
+    Acer^.GsensorSensor := nil;
+  end;
   { Its tablet-mode switch goes with it. }
   ForgetPlatformKeys(Acer^.Keys);
   for Index := 0 to RadioCount - 1 do
@@ -546,6 +661,7 @@ begin
     end;
     if HasCap(Acer, AcerCapKeyboardDock) and ReadKeyboardDockState(Tablet) then
       ReportPlatformSwitch(Acer^.Keys, InputSwitchTabletMode, Ord(Tablet));
+    SetUpGsensor(Acer);
   end;
   if HasCap(Acer, AcerCapMailLed) then
     Acer^.MailLight := RegisterLight(Acer^.Node, 'acer-wmi::mail', 1, 0, nil, @SetMailLight, Acer);
