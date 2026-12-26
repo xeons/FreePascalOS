@@ -79,6 +79,7 @@
 #   make virtio-used-ring-test  Virtio used ring ids, lengths and queue sizes checked (host)
 #   make virtio-devices-test  virtio-mmio's command line form and the virtio devices' messages (host)
 #   make virtio-mmio-qemu-test  virtio-mmio on QEMU's microvm: ACPI (legacy and modern) and the command line
+#   make fuse-client-test          the FUSE client and virtiofs against a scripted FUSE server (host)
 #   make virtio-9p-qemu-test       9p over virtio: mount -t 9p on QEMU's -virtfs, cache modes, xattrs, mmio
 #   make virtio-console-qemu-test  virtio-console: multiport ports and the console on PCI, the console on virtio-mmio
 #   make virtio-sound-qemu-test  virtio-snd: playback heard by QEMU, capture, a restart, virtio-mmio
@@ -1000,7 +1001,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: module-loader-host-test touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test capsule-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test firmware-description-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
+test: module-loader-host-test touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test fuse-client-test scheduler-policy-test responsiveness-policy-test clock-page-test capsule-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test firmware-description-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1994,6 +1995,22 @@ $(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(w
 	@mkdir -p build/tools/fs-image-units
 	$(HOST_FPC) -O1 $(HOST_TEST_FLAGS) -Futools/FileSystemImageTest/stubs -Futools/FileSystemImageTest -Fukernel/filesystems \
 		-Fukernel/runtime -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
+
+# The FUSE client and the virtiofs file system against a scripted FUSE
+# server (docs/architecture/file-systems.md, "Shared folders (virtio-fs)").
+FUSE_CLIENT_TEST := build/tools/FuseClientTest
+
+$(FUSE_CLIENT_TEST): tools/FuseClientTest/FuseClientTest.pas $(wildcard tools/FuseClientTest/stubs/*.pas) \
+		$(wildcard tools/FileSystemImageTest/stubs/*.pas) kernel/filesystems/FileSystem.Fuse.pas \
+		kernel/filesystems/FileSystem.FuseClient.pas kernel/filesystems/FileSystem.FuseProtocol.pas \
+		kernel/filesystems/FileSystem.TransportChannels.pas kernel/filesystems/FileSystem.Types.pas
+	@mkdir -p build/tools/fuse-client-units
+	$(HOST_FPC) -O1 $(HOST_TEST_FLAGS) -Futools/FuseClientTest/stubs -Futools/FileSystemImageTest/stubs \
+		-Fukernel/filesystems -Fukernel/runtime -Fushared -FEbuild/tools -FUbuild/tools/fuse-client-units $<
+
+.PHONY: fuse-client-test
+fuse-client-test: $(FUSE_CLIENT_TEST)
+	$(FUSE_CLIENT_TEST)
 
 $(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py tools/FileSystemImageTest/fscrypt_reference.py \
 		scripts/ntfs-tool.py scripts/hfsplus-tool.py scripts/apple_compression.py scripts/apfs-tool.py

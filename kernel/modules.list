@@ -1232,6 +1232,13 @@ rule pci pci:v1AF4d1049
 rule pci pci:v1AF4d1009
 rule sub sub:virtio-mmio.9p
 
+module virtio-fs
+description Virtio file system (virtio-fs: FUSE shared folders by tag, mount -t virtiofs)
+roots Drivers.VirtioFs
+entry register Drivers.VirtioFs RegisterVirtioFsDriver
+rule pci pci:v1AF4d105A
+rule sub sub:virtio-mmio.fs
+
 module virtio-snd
 description Virtio sound cards (virtio-snd: PCM playback and capture, jacks, channel maps, controls)
 roots Drivers.VirtioSound

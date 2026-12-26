@@ -1245,6 +1245,74 @@ sides, the cache modes and extended attributes in the kernel's
 changes the host makes, a second mount refused, a restart refused
 while mounted, microvm over virtio-mmio).
 
+### Shared folders (virtio-fs)
+
+`mount -t virtiofs TAG /path` mounts a virtio-fs device's tag: the
+host's virtiofsd (or any vhost-user-fs backend) serves a folder over
+FUSE. The pieces follow Linux 7.3.7's `fs/fuse` (`virtio_fs.c`,
+`inode.c`, `dir.c`, `file.c`, `readdir.c`, `xattr.c`) and
+`uapi/linux/fuse.h` 7.46:
+
+| Unit | What it does |
+|---|---|
+| `FileSystem.FuseProtocol` | fuse.h's request and reply records, opcodes, INIT flags, the compat sizes (pure) |
+| `FileSystem.FuseClient` | a FUSE session: INIT, every request the file system makes, the reply checks (pure apart from the channel and the log) |
+| `FileSystem.Fuse` | the `virtiofs` file system: nodes, lookup counts and FORGET, open handles, directories, extended attributes |
+| `Drivers.VirtioFs` | the device (module `virtio-fs`, `pci:v1AF4d105A`, `sub:virtio-mmio.fs`): the tag, the hiprio and request queues, a transport channel of kind FUSE |
+
+The device's configuration is a 36-byte tag and `num_request_queues`:
+an empty tag or one with a newline is refused (`virtio_fs_read_tag`),
+and so is 0 queues. Queue 0 (hiprio) carries FORGET, which has no
+reply; queue 1 (`requests.0`) the rest. A request is one chain: the
+header and arguments out, the reply header and reply in, the buffers
+sized by the queue as `virtio_fs_get_tree` does (`max_pages_limit` is
+the queue size less FUSE_HEADER_OVERHEAD, at most 256 pages).
+
+`FUSE_INIT` offers ASYNC_READ, ATOMIC_O_TRUNC, BIG_WRITES, DONT_MASK,
+NO_OPEN_SUPPORT, PARALLEL_DIROPS, HANDLE_KILLPRIV(_V2), ABORT_ERROR,
+MAX_PAGES, CACHE_SYMLINKS, NO_OPENDIR_SUPPORT, SETXATTR_EXT, INIT_EXT,
+HAS_EXPIRE_ONLY and NO_EXPORT_SUPPORT, and takes up what the server
+answers of those as `process_init_reply`: max_pages (with name_max
+4095 above one page), max_write (at least 4096; 4096 before minor 5),
+max_readahead, time_gran; a wrong major or a failed INIT fails the
+mount. Replies are checked as `virtio_fs_verify_response` and
+`fuse_simple_request` do (the unique, the length, an error with a
+body, an error that is no errno), a node id of 0 is ENOENT and the
+root's or invalid attributes EIO (`fuse_valid_type`,
+`fuse_invalid_attr`). ENOSYS answers turn the operation off as Linux
+does (OPEN and OPENDIR with NO_OPEN(DIR)_SUPPORT, FLUSH, FSYNC,
+FSYNCDIR, SETXATTR, GETXATTR, LISTXATTR, REMOVEXATTR, CREATE falling
+back to MKNOD and OPEN, SYNCFS), and servers before minor 23/9/12
+get the old record sizes (`fuse_adjust_compat`).
+
+The VFS node cache keeps one node per FUSE node id: a lookup that
+finds it cached moves its lookup count and fresh attributes in
+(`UpdateCachedNode`, as `fuse_iget` does); a node leaving the cache is
+flushed and released if it was opened and then forgotten with its
+count (`fuse_evict_inode`). Options: `dax=never` and `dax=inode`
+(nothing is mapped); `dax` and `dax=always` are EINVAL, as on a
+kernel without FUSE_DAX.
+
+Deviations: requests go with uid, gid and pid 0 (the VFS checks the
+permissions; `default_permissions` is implied); INIT is synchronous
+(Linux sends it in the background); the INIT flags taken up are
+masked by those offered; attribute and entry timeouts are not kept
+(every lookup asks); a second mount of a tag is EBUSY (Linux shares
+the superblock); one request queue is used whatever
+`num_request_queues` says; READDIR only (no READDIRPLUS), 32 KiB at a
+time; no DAX window, no notifications (the notification queue is
+not offered), no FUSE passthrough or io_uring.
+
+Test: `make fuse-client-test` (host, 432 checks): the client and the
+file system against a scripted FUSE server written from fuse.h (INIT
+and its failures, the options, files read and written in max_write
+and max_pages pieces, 1000 directory entries over several READDIRs,
+renames, links, symlinks, extended attributes with their size
+queries, every ENOSYS fallback, a minor-8 server with max_pages 1,
+broken replies, FORGET counts and no kernel memory left behind).
+QEMU's `vhost-user-fs` needs virtiofsd, which is not installed, so
+there is no QEMU test.
+
 ### Owners on FAT and exFAT
 
 FAT and exFAT have no owners or permission bits

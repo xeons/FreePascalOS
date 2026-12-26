@@ -65,6 +65,7 @@ uses
   FileSystem.MountViews,
   FileSystem.MountNamespaces,
   FileSystem.NineP,
+  FileSystem.Fuse,
   Processes.Process,
   Processes.Thread,
   Processes.Handles,
@@ -78,12 +79,13 @@ const
   VolumesPrefix = '/volumes/';
   MemoryTypeName = 'tmpfs';
   NinePTypeWord = '9p';
+  VirtioFsTypeWord = 'virtiofs';
 
 { A shared folder's type: its source is a mount tag, its options partly
   the driver's own. }
 function IsSharedFolderType(FileSystemType: PChar): Boolean;
 begin
-  Result := TextIsEqual(FileSystemType, NinePTypeWord);
+  Result := TextIsEqual(FileSystemType, NinePTypeWord) or TextIsEqual(FileSystemType, VirtioFsTypeWord);
 end;
 
 { A shared folder driver's errno as the call returns it. }
@@ -172,11 +174,19 @@ begin
   Volume := nil;
   Created := False;
   Source := @Request.Source[0];
-  { mount -t 9p TAG DIR: a new volume of the
+  { mount -t 9p TAG DIR, mount -t virtiofs TAG DIR: a new volume of the
     share whose channel is named TAG. }
   if TextIsEqual(@Request.FileSystemType[0], NinePTypeWord) then
   begin
     Volume := MountNinePVolume(Source, DriverOptions, Options, Error);
+    if Volume = nil then
+      Exit(SharedFolderError(Error));
+    Created := True;
+    Exit(ErrorNone);
+  end;
+  if TextIsEqual(@Request.FileSystemType[0], VirtioFsTypeWord) then
+  begin
+    Volume := MountVirtioFsVolume(Source, DriverOptions, Options, Error);
     if Volume = nil then
       Exit(SharedFolderError(Error));
     Created := True;

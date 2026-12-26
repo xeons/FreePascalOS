@@ -79,7 +79,7 @@ From the survey's per-machine gaps and class entries:
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` | built: "The USB core and EHCI" in "As built"; isochronous, runtime power and sleep left |
-| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio, console, sound and 9p built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound" and "virtio-9p" in "As built"); fs and iommu left |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio, console, sound, 9p and fs built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound", "virtio-9p" and "virtio-fs" in "As built"); iommu left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
@@ -95,7 +95,7 @@ in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"); the rest of its rows are left, each a driver of its own:
 Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
 keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's isochronous
-transfers and sleep, virtio-fs and virtio-iommu, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+transfers and sleep, virtio-iommu, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
 and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
@@ -610,6 +610,18 @@ cancelled); extended attributes are kernel calls only. The compare
 pass made a bogus RWRITE count -EIO, as `p9_client_write` does (it was
 taken as the asked size). Test: `make virtio-9p-qemu-test` (62
 checks).
+
+**virtio-fs.** Linux 7.3.7's `fs/fuse/virtio_fs.c`, the FUSE core it
+uses (`inode.c`'s INIT, `dir.c`, `file.c`, `readdir.c`, `xattr.c`,
+`dev.c`'s request checks) and `uapi/linux/fuse.h` 7.46 and
+`virtio_fs.h`, read before and compared after: `Drivers.VirtioFs`
+(module `virtio-fs`), the FUSE client and the `virtiofs` file system
+([file-systems.md](file-systems.md), "Shared folders (virtio-fs)",
+with the deviations). The compare pass kept the INIT flags masked by
+those offered (Linux takes any it is answered with; a server answering
+more is out of protocol). Test: `make fuse-client-test` (host, 432
+checks against a scripted FUSE server); no QEMU test, as QEMU's
+vhost-user-fs needs virtiofsd.
 
 **virtio-sound.** Linux 7.3.7's `sound/virtio/` (virtio_card.c,
 virtio_ctl_msg.c, virtio_pcm.c, virtio_pcm_msg.c, virtio_pcm_ops.c,

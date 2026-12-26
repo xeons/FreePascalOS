@@ -63,7 +63,7 @@ Kernel.LedgerOwners: CurrentLedgerOwner EnterLedgerOwner LeaveLedgerOwner
 [subject processors]
 Kernel.Arch.ModelSpecificAccess: ReadModelSpecificRegisterSafely
 Kernel.Arch.Cpu: CpuRelax SaveAndDisableInterrupts RestoreInterrupts ExecuteCpuid ReadModelSpecificRegister WriteModelSpecificRegister DisableAsynchronousAborts EnableAsynchronousAborts
-Kernel.Processors: CurrentProcessorIndex
+Kernel.Processors: CurrentProcessorIndex OnlineProcessorCount
 Kernel.ProcessorPerformance: CurrentPowerProfile
 Kernel.PerformancePolicy:
 Kernel.PriorityBoosts:
