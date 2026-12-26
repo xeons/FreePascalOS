@@ -64,7 +64,7 @@ interface
 uses
   Io.DeviceNodes,
   Drivers.UsbDescriptors,
-  Drivers.Xhci;
+  Drivers.UsbCore;
 
 { Registers the generic device driver ("usb"), before any node is made. }
 procedure RegisterUsbDeviceDriver;

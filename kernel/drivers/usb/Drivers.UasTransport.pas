@@ -57,7 +57,7 @@ interface
 
 uses
   Io.Dma,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UasProtocol;
 
 type

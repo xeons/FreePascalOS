@@ -75,7 +75,7 @@ uses
   Io.RuntimePowerEngine,
   Io.RuntimePower,
   Io.AcpiDevicePower,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Io.I2cBuses,
   Kernel.LatencyLimits,
   Runtime.Memory,

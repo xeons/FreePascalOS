@@ -367,13 +367,13 @@ Modules.ProtectionKeys: ModuleProtectionKeysAreOn ProtectionKeyProbeAddress Prot
 [library usb-core]
 # The USB host stack the USB function drivers outside kernel/drivers/usb
 # use (Bluetooth, the Realtek card reader): the bus, descriptors,
-# interfaces and the xHCI transfers.
+# interfaces, the core's transfers and isochronous packets (every host
+# controller driver's: Drivers.UsbCore).
 Drivers.UsbBus
 Drivers.UsbDescriptors
 Drivers.UsbInterfaces
-Drivers.Xhci
-Drivers.XhciIsochronous
-Drivers.XhciIsochronousTracking
+Drivers.UsbCore
+Drivers.UsbIsochronous
 # Device speeds and locations the class drivers read.
 Drivers.UsbTopology
 # Whether an interface asks for remote wakeup (the HID driver's).

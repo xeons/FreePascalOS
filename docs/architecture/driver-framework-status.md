@@ -78,7 +78,7 @@ From the survey's per-machine gaps and class entries:
 | brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
-| EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` |
+| EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` | built: "The USB core and EHCI" in "As built"; isochronous, runtime power and sleep left |
 | virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon built ("virtio-balloon" in "As built"); the rest left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
@@ -94,7 +94,7 @@ SMBus and the kernel's side of capsule updates are built ("Watchdogs",
 in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"); the rest of its rows are left, each a driver of its own:
 Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
-keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI, the virtio
+keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, the virtio
 devices listed but the balloon, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
 and DisplayPort alternate mode and MST.
 
@@ -669,10 +669,12 @@ What phase 4 found:
   replaces: each module's registration routine is what the table calls
   now.
 
-What phase 4 leaves to later phases: the USB bus interface is still
-part of the xHCI driver (`usb-core` exports `Drivers.Xhci`), which a
-second host controller driver would split; the driver groups are
-still directories, which phase 5's manifests make exact.
+What phase 4 left to later phases: the USB bus interface was still
+part of the xHCI driver (`usb-core` exported `Drivers.Xhci`), which a
+second host controller driver would split (split with the class
+survey's EHCI: `Drivers.UsbCore`, "The USB core and EHCI" in "As
+built" below); the driver groups were still directories, which phase
+5's manifests made exact.
 
 What phase 3b found is in [device-classes.md](device-classes.md), "What
 phase 3b found".
@@ -874,6 +876,92 @@ What phase 1's device tree step found:
 - **The GIC's ITS and v2m frames are no devices**, nor are the clock
   outputs or pin configurations below their controllers: links to them
   are links to the controller.
+
+#### The USB core and EHCI
+
+Linux 7.3.7: `drivers/usb/core/hcd.c` (`usb_hcd`, `hc_driver`),
+`urb.c`, `message.c`, `hub.c`'s `hub_port_init`.
+
+- **`Drivers.UsbCore` is the host controller independent core.** A
+  `TUsbHostController` (Linux's `usb_hcd`) carries a table of
+  operations (`hc_driver`: control, bulk and interrupt transfers,
+  endpoints, repeating reads, isochronous streams, bulk streams and
+  queued transfers, hub devices, reset, take away, runtime power, and
+  the controller's own visit, port summary and port watcher). The
+  device record `TUsbDevice` is an object each host controller driver's
+  record inherits (`TXhciDevice = object(TUsbDevice)`), with the fields
+  class drivers and the hub driver read; a queued transfer has 256
+  bytes the host controller driver keeps its own state in. Every class
+  driver's call (`UsbControlTransfer`, `UsbBulkTransfer`,
+  `UsbStartInterruptIn`, ...) keeps its name and signature and goes
+  through the device's controller; an operation a controller lacks
+  fails. The core keeps the controllers' list (`UsbHostControllerCount`,
+  `VisitUsbDevices`, `WriteUsbPortSummary`, `StartUsbPortWatchers`) and
+  what every controller driver needs of hub.c (placing a device in the
+  tree, its descriptors and first configuration, its setup line, telling
+  its class drivers it went).
+- **xHCI is one host controller driver behind it**
+  (`Drivers.Xhci`, interface: its registration only); the
+  isochronous packet types every controller's streams use moved to
+  `Drivers.UsbIsochronous`. The `usb-core` library exports
+  `Drivers.UsbCore` and `Drivers.UsbIsochronous` where it exported
+  `Drivers.Xhci` and its isochronous units. The USB tests run as they
+  did (usb-descriptor, camera, usb-nodes, usb-hub, uas,
+  usb-user-mode-driver, usb-camera, usb-storage-recovery, usb-ledger;
+  usb-u3-driver but its raw libusb programs, which a worktree's image
+  does not have).
+- **EHCI** (`Drivers.Ehci`, its pure rules in `Drivers.EhciRules`;
+  Linux's `ehci-hcd.c`, `ehci-q.c`, `ehci-sched.c`, `ehci-hub.c`,
+  `ehci-pci.c`, `pci-quirks.c`'s `quirk_usb_disable_ehci`) is the second
+  host controller driver behind the core, in `usb-core` (rule
+  `pci:c0C0320`; part of the boot set, so a USB disk on an EHCI port
+  holds a system volume). As Linux: the firmware's ownership taken by
+  the legacy support capability's semaphore (a second, then overruled,
+  SMIs off, CONFIGFLAG cleared if it owned it), `ehci_halt`,
+  `ehci_reset` (250 ms), `ehci_init`'s USBCMD (interrupt threshold 1
+  microframe, per-port change events, a 512-frame list where the size
+  can be chosen, no park), `ehci_run` (segment 0, CONFIGFLAG, 5 ms,
+  halt clear within 100 ms; Aspeed's CMD_RUN), INTR_MASK; DMA below
+  4 GB (Linux never sets a 64-bit mask). Transfers as `ehci-q.c`:
+  `qtd_fill`'s 16-20 KiB qTDs, `qh_urb_transaction`'s stages (the
+  zero length IN status of a control transfer without data, a short
+  read's alt_next at the async head's halted dummy), `qh_make`'s
+  characteristics (NAK reload 4 at high speed, 0 through a TT, the
+  control endpoint flag below high speed) and `qh_append_tds`' dummy
+  swap. Interrupt endpoints in the periodic tree by `qh_link_periodic`'s
+  order, scheduled as `qh_schedule` with `check_intr_schedule`,
+  `check_period` and the TT_NEWSCHED budget (`tt_available`,
+  `compute_tt_budget`, `max_tt_usecs`, 900 us a TT frame), bandwidth
+  reserved and given back (`reserve_release_intr_bandwidth`). Root
+  ports as `ehci-hub.c` with hub.c's waits (debounce 100/25/2000 ms,
+  a 50 ms reset seen after 60, reset recovery 10 + 40 ms): a low speed
+  device to the companion before the reset, a full speed one after it
+  (PORT_OWNER). ehci-pci.c's quirks: AMD8111 refused, the dummy queue
+  head of AMD/ATI SB700/SB800 (1022:7808, 1002:4396), NVIDIA's 2 GB
+  limit (MCP04, CK804, CK8, CK8S) and MCP89's per-port change events
+  off, VIA VT6212's sleep time, Genesys GL880S's port count, the serial
+  bus release number at PCI 60h.
+- **Where it differs from Linux:** a device does one transfer at a
+  time through bounce pages of its own (the core's contract, as with
+  xHCI); the async schedule stays on (Linux turns it off when idle);
+  a periodic unlink waits 2 ms rather than tracking the frame; the IAA
+  doorbell is waited for 10 ms then the status is read (Linux's IAA
+  watchdog); no Clear-TT-Buffer after a split transaction's error;
+  ehci-pci.c's AMD PLL, SB600 hang, MosChip frame index, Synopsys and
+  Zhaoxin quirks are not done (none on the target machines). Left:
+  isochronous transfers (iTDs, siTDs: a class driver's isochronous
+  open fails), runtime power, system sleep (devices are set up afresh
+  after a resume), and OHCI and UHCI (the survey's decision: a low or
+  full speed device on a companion port is said so in the log and not
+  driven).
+- **Tests:** `make usb-descriptor-test` (EHCI's rules against values
+  worked out by hand from Linux's formulas: qTDs, queue heads, bus
+  times, intervals, slots in the schedule with a TT, the port
+  hand-off) and `make ehci-qemu-test` (usb-ehci with a keyboard, a
+  tablet and a disk; ICH9's EHCI with three UHCI companions, a mouse
+  and a full speed hub handed to a companion; a disk and a keyboard
+  plugged in and out). QEMU's hub is full speed only, so a device
+  behind a high speed hub's TT is tested by the rules only.
 
 ## Migration plan
 

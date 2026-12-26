@@ -72,7 +72,7 @@ uses
   Memory.KernelHeap,
   Kernel.Events,
   Kernel.LedgerOwners,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Io.DeviceMatching,

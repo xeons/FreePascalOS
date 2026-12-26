@@ -74,7 +74,7 @@ uses
   Kernel.LedgerOwners,
   Memory.KernelHeap,
   Io.DiskArrival,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.Memstick.Host,
   Drivers.Memstick.Core,
   Drivers.Memstick.Protocol,

@@ -64,7 +64,7 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Memory.KernelHeap,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Io.DeviceMatching,

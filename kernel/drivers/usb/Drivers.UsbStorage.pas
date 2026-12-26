@@ -101,7 +101,7 @@ uses
   Io.Manager,
   Io.BlockDevice,
   Io.DiskArrival,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Io.DeviceMatching,

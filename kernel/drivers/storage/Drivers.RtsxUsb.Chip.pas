@@ -57,7 +57,7 @@ interface
 
 uses
   Kernel.Mutex,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.RtsxUsb.Registers,
   Drivers.RtsxUsb.Commands;
 

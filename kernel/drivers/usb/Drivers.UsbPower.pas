@@ -74,7 +74,7 @@ interface
 
 uses
   Io.DeviceNodes,
-  Drivers.Xhci;
+  Drivers.UsbCore;
 
 { The USB bus's runtime power routines registered (at the USB drivers'
   registration, before any node is made). }

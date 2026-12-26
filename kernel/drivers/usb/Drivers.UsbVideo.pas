@@ -60,7 +60,7 @@ uses
   Io.DeviceNodes,
   Io.UsbMatching,
   Drivers.UsbTopology,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UvcDescriptors,
   Drivers.UvcControls,
   Drivers.UsbVideoDevice,

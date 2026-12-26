@@ -47,8 +47,10 @@ unit Drivers.XhciIsochronousTracking;
 
 interface
 
+uses
+  Drivers.UsbIsochronous;
+
 const
-  MaximumIsochronousPackets = 128;
 
   { Completion codes this unit tells apart (xHCI table 6-90). }
   IsochronousCodeSuccess = 1;
@@ -61,20 +63,6 @@ const
   IsochronousCodeStoppedShortPacket = 28;
 
 type
-  TIsochronousPacketStatus = (
-    { It moved its bytes (Length of them). }
-    IsochronousPacketDone,
-    { Not served in its interval: nothing moved. }
-    IsochronousPacketMissed,
-    { An error (babble, transaction error...): Length what moved. }
-    IsochronousPacketFailed,
-    { The endpoint was stopped while it was queued. }
-    IsochronousPacketStopped);
-
-  { Told of each packet finished, oldest first. }
-  TIsochronousPacketFinished = procedure(Context: Pointer; Tag: QWord; Status: TIsochronousPacketStatus;
-    Length: LongWord);
-
   TIsochronousTracking = record
     { How many may be in flight (at most MaximumIsochronousPackets). }
     Limit: Integer;

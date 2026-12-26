@@ -80,7 +80,7 @@ uses
   Abi.SystemCalls,
   Kernel.Clock,
   Io.EventLatency,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Io.DeviceMatching,
