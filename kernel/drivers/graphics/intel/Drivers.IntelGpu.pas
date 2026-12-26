@@ -113,6 +113,7 @@ uses
   Drivers.IntelBuffers,
   Drivers.IntelGemDomains,
   Drivers.IntelCacheRules,
+  Drivers.IntelTypecPortSetup,
   Drivers.IntelDiagnostics,
   Drivers.IntelForcewake,
   Drivers.IntelGtIdentity,
@@ -403,6 +404,7 @@ begin
     Exit;
   ReadVbt(Gpu);
   LogIntelVbt(Gpu);
+  LogIntelTypecPorts(Gpu);
   DumpIntelDisplayRegisters(Gpu, 'as the firmware left them');
   { Gen9 LP's wells are managed by reference (Drivers.IntelGen9Power):
     every INIT well on until the first commit; the others' requests the
