@@ -1008,10 +1008,26 @@ begin
       TModuleRoutine(Pointer(Module^.InitRecords[Index].Routine))();
 end;
 
+{ A table holding a copy's addresses (its symbols' values, its exports)
+  is cleared before it goes back to the heap: a block allocated there
+  next and not written in full would keep them, and the copies of a
+  module are linked at the same place again and again, so the module
+  unloader's reference scan (Modules.References) would read them as
+  references into the next copy (a cycle seen kept by the symbol values
+  of the copy before). Linux has no such scan, so nothing to clear. }
+procedure FreeAddressTable(Table: Pointer; Bytes: QWord);
+begin
+  if Table = nil then
+    Exit;
+  ZeroMemory(Table, Bytes);
+  FreeKernelMemory(Table);
+end;
+
 procedure FreeModuleCopy(Slot: LongInt; Waits: TModuleWaitRoutine);
 var
   Module: ^TLoadedModule;
   Symbols: PModuleSymbol;
+  SymbolsBytes: QWord;
 begin
   if (Slot < 0) or (Slot >= ModuleCount) then
     Exit;
@@ -1025,6 +1041,7 @@ begin
   { Unknown to the lock-free readers first (back traces, the arenas'
     lookup, recovery points' code check). }
   Symbols := Module^.Symbols;
+  SymbolsBytes := QWord(Module^.SymbolCount) * SizeOf(TModuleSymbol);
   Module^.SymbolCount := 0;
   Module^.CodeStart := 0;
   Module^.CodeEnd := 0;
@@ -1036,13 +1053,11 @@ begin
     Waits();
   AcquireMutex(LoaderLock);
   Module^.Symbols := nil;
-  if Symbols <> nil then
-    FreeKernelMemory(Symbols);
+  FreeAddressTable(Symbols, SymbolsBytes);
   FreeModuleBlock(Module^.Info.Base, Module^.PageCount);
   if Module^.ThunkBlock <> 0 then
     FreeModuleBlock(Module^.ThunkBlock, Module^.ThunkPages);
-  if Module^.LibraryExports <> nil then
-    FreeKernelMemory(Module^.LibraryExports);
+  FreeAddressTable(Module^.LibraryExports, QWord(Module^.LibraryExportCount + 1) * SizeOf(TModuleExport));
   if Module^.Manifest <> nil then
     FreeKernelMemory(Module^.Manifest);
   if Module^.List.Modules <> nil then
@@ -1567,8 +1582,7 @@ procedure FreeWork(var Work: TLoadWork; KeepBlock: Boolean);
 begin
   if Work.SectionOffsets <> nil then
     FreeKernelMemory(Work.SectionOffsets);
-  if Work.SymbolValues <> nil then
-    FreeKernelMemory(Work.SymbolValues);
+  FreeAddressTable(Work.SymbolValues, SizeOf(QWord) * (QWord(Work.Image.SymbolCount) + 1));
   if Work.Slots.AddressSlots <> nil then
     FreeKernelMemory(Work.Slots.AddressSlots);
   if Work.Slots.VeneerSlots <> nil then
@@ -1582,8 +1596,7 @@ begin
       FreeKernelMemory(Work.List.Modules);
     if Work.List.Rules <> nil then
       FreeKernelMemory(Work.List.Rules);
-    if Work.LibraryExports <> nil then
-      FreeKernelMemory(Work.LibraryExports);
+    FreeAddressTable(Work.LibraryExports, SizeOf(TModuleExport) * QWord(Work.LibraryExportCount + 1));
   end;
   if not KeepBlock and (Work.Block <> 0) then
     FreeModuleBlock(Work.Block, Work.PageCount);
