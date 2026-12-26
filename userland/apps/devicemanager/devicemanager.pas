@@ -181,7 +181,9 @@ begin
   Window.SetTimelineFilter(TimelineKind, TimelineSeverity, EarlierBoots);
   Window.Show;
   Window.Start(View, DeviceId, Page, Attention);
-  if (ActKey <> '') and ActionOfKey(ActKey, ActKind) then
+  if ActKey = 'undo' then
+    Window.UndoAction(0)
+  else if (ActKey <> '') and ActionOfKey(ActKey, ActKind) then
     Window.ActOnChosen(ActKind);
   RunMessageLoop;
   Window.Free;

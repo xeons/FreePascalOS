@@ -27,7 +27,8 @@
   system volume it says so once and keeps nothing.
 
   Before the first write it runs what the start hook gives it (the
-  persistent device actions: DriverService.PersistentActions).
+  persistent device settings: DriverService.Settings), and each look
+  approves the USB4 devices allowed that came (ApplyApprovalsNow).
 }
 unit DriverService.BootRecords;
 
@@ -52,7 +53,8 @@ uses
   Devices.Model,
   Devices.ManagerReader,
   Devices.ManagerKernel,
-  Devices.BootHistory;
+  Devices.BootHistory,
+  DriverService.Settings;
 
 const
   DevicesPath = '/dev/devices';
@@ -72,6 +74,8 @@ type
 procedure Say(const Text: string);
 begin
   WriteLn('driverservice: ', Text);
+  { The thread's own output buffer: the log service gets the line now. }
+  Flush(Output);
 end;
 
 constructor TBootRecordThread.Create(Hook: TBootStartHook);
@@ -125,6 +129,7 @@ begin
         end;
         LastSave := UptimeMilliseconds;
       end;
+      ApplyApprovalsNow;
       Sleep(SaveCheckMilliseconds);
     until Terminated;
   finally

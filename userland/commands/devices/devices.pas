@@ -34,8 +34,28 @@
   devices show DEVICE --tab power|performance  one tab of it: its power
                            (holds, wake, the standby constraint) or its
                            counters (rates over a second)
-  devices power DEVICE [idle on|off]  its power; idle on allows idle
-                           power-down, off keeps it up (root)
+  devices power DEVICE [idle on|off] [wake on|off]  its power; idle on
+                           allows idle power-down, off keeps it up; wake
+                           lets it wake the machine from sleep or not;
+                           kept for the next boots (root)
+  devices disable DEVICE   leave it without a driver, now and at every
+                           boot; enable DEVICE gives it one again (root)
+  devices bind DEVICE DRIVER --always  this driver for it at every boot
+                           (an override); bind DEVICE --always goes back
+                           to the matcher's choice
+  devices allow|block DEVICE  an external (USB4) device's PCIe tunnel
+                           allowed when it is connected, or not (root)
+  devices drivers disable|enable NAME  a driver disabled or enabled, now
+                           and at every boot (driver.disable=) (root)
+  devices undo [N]         undo the newest action that can be undone, or
+                           action N: an action of its own (root)
+  devices actions          the actions kept (/var/lib/drivers/actions.txt)
+                           with who made them and their undo
+                           The kept actions that could cost control of
+                           the machine (the keyboard the console reads,
+                           the display in use, this SSH session's
+                           network) wait for Enter within 15 s and are
+                           undone without it; --keep keeps them at once
   devices top              every device's interrupts and requests per
                            second over -t SECONDS (default 2), busiest first
   devices problems         only what is not working, with the reasons
@@ -137,8 +157,10 @@ uses
   DevicesCommand.Actions,
   DevicesCommand.Health,
   DevicesCommand.Power,
+  DevicesCommand.Persistent,
   Devices.Timeline,
   Devices.BootHistory,
+  Devices.DeviceSettings,
   Sys.BootStart;
 
 const
@@ -152,7 +174,15 @@ const
     '  by-dependency        by dependency: suppliers and what needs them'#10 +
     '  by-power             by power state, with what holds each up'#10 +
     '  show DEVICE          one device in full (--tab power|performance: one tab)'#10 +
-    '  power DEVICE [idle on|off]  its power; allow or forbid idle power-down (root)'#10 +
+    '  power DEVICE [idle on|off] [wake on|off]  its power; allow or forbid idle'#10 +
+    '                       power-down, wake from sleep; kept for the next boots (root)'#10 +
+    '  disable DEVICE       leave it without a driver, now and at every boot (root)'#10 +
+    '  enable DEVICE        give it a driver again (root)'#10 +
+    '  bind DEVICE DRIVER --always  this driver at every boot (no DRIVER: the matcher''s)'#10 +
+    '  allow|block DEVICE   an external (USB4) device''s PCIe tunnel allowed or not (root)'#10 +
+    '  drivers disable|enable NAME  a driver off or on, now and at every boot (root)'#10 +
+    '  undo [N]             undo the newest action, or action N (root)'#10 +
+    '  actions              the actions kept, with who made them and their undo'#10 +
     '  top                  interrupts and requests per second (-t SECONDS, default 2)'#10 +
     '  problems             only what is not working, with the reasons'#10 +
     '  why DEVICE           why this driver, or what it waits for'#10 +
@@ -195,6 +225,8 @@ const
     '      --dry-run              actions: only show what the action affects'#10 +
     '  -y, --yes                  actions: do not ask'#10 +
     '      --force                actions: the system volume''s disk too'#10 +
+    '      --always               bind: keep it as an override for every boot'#10 +
+    '      --keep                 keep a provisional action without waiting for Enter'#10 +
     '      --kind=KIND            reset: flr (the default), port, bus or none'#10 +
     '      --tab=TAB              show: power or performance'#10 +
     '      --kind=KINDS           timeline: hotplug, binding, waits, power, failures, firmware,'#10 +
@@ -219,6 +251,8 @@ const
   OptionSeverity = 14;
   OptionSince = 15;
   OptionBoot = 16;
+  OptionAlways = 17;
+  OptionKeep = 18;
 
 type
   PDeviceSource = ^TDeviceSource;
@@ -266,7 +300,9 @@ begin
     CommandOption(#0, 'tab', True, OptionTab),
     CommandOption(#0, 'severity', True, OptionSeverity),
     CommandOption(#0, 'since', True, OptionSince),
-    CommandOption(#0, 'boot', True, OptionBoot)], Usage);
+    CommandOption(#0, 'boot', True, OptionBoot),
+    CommandOption(#0, 'always', False, OptionAlways),
+    CommandOption(#0, 'keep', False, OptionKeep)], Usage);
   Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
@@ -295,6 +331,8 @@ begin
       OptionSeverity: SeverityText := Value;
       OptionSince: SinceText := Value;
       OptionBoot: BootText := Value;
+      OptionAlways: ActionOptions.Always := True;
+      OptionKeep: ActionOptions.Keep := True;
     end;
   Command := 'list';
   for Index := 0 to CommandLine.OperandCount - 1 do
@@ -352,7 +390,10 @@ begin
     { The running system's tree with the boots the driver service kept:
       remembered devices and the earlier timelines. }
     if Path = '' then
+    begin
       AddEarlierBoots(Tree, DefaultBootHistoryFolder, BootStartNanoseconds);
+      AddJournalEvents(Tree, DefaultDriverStateFolder, BootStartNanoseconds);
+    end;
   finally
     if KeptSource <> nil then
       KeptSource^ := Source
@@ -750,10 +791,43 @@ begin
       else
       begin
         NeedOperands(3);
-        if Operands[1] <> 'idle' then
-          FailWithUsageHint(Format('''%s'': power DEVICE takes idle on|off', [Operands[1]]));
-        SetDeviceIdlePolicy(Source, OperandDevice(Tree), Operands[2]);
+        ActionOptions.AsJson := AsJson;
+        SetPowerSwitch(Source, Tree, OperandDevice(Tree), Operands[1], Operands[2], ActionOptions);
       end;
+    end
+    else if (Command = 'disable') or (Command = 'enable') or (Command = 'allow') or (Command = 'block') or
+            ((Command = 'bind') and ActionOptions.Always) then
+    begin
+      ActionOptions.AsJson := AsJson;
+      if Command = 'bind' then
+      begin
+        NeedOperandsBetween(1, 2);
+        if Operands.Count = 2 then
+          ActionOptions.Driver := Operands[1];
+      end
+      else
+        NeedOperands(1);
+      RunPersistentDeviceCommand(Source, Tree, OperandDevice(Tree), Command, ActionOptions);
+    end
+    else if Command = 'undo' then
+    begin
+      NeedOperandsBetween(0, 1);
+      ActionOptions.AsJson := AsJson;
+      if Operands.Count = 0 then
+        UndoAction(Source, Tree, 0, ActionOptions)
+      else
+        UndoAction(Source, Tree, StrToIntDef(StringReplace(Operands[0], '#', '', []), -1), ActionOptions);
+    end
+    else if Command = 'actions' then
+    begin
+      NeedOperands(0);
+      ShowActions(AsJson);
+    end
+    else if (Command = 'drivers') and (Operands.Count = 2) and ((Operands[0] = 'disable') or
+            (Operands[0] = 'enable')) then
+    begin
+      ActionOptions.AsJson := AsJson;
+      RunDriverSwitch(Source, Tree, Operands[1], Operands[0] = 'disable', ActionOptions);
     end
     else if Command = 'top' then
     begin

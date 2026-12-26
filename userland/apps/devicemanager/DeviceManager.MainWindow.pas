@@ -95,6 +95,8 @@ type
     FAttentionItem: TMenuItem;
     FHiddenItem: TMenuItem;
     FActionItems: array[TDeviceManagerAction] of TMenuItem;
+    FEditMenu: TMenuItem;
+    FUndoItem: TMenuItem;
     FSummary: TPanel;
     FSummaryLabel: TLabel;
     FFilterBar: TPanel;
@@ -145,6 +147,8 @@ type
     procedure ExitChosen(Item: TMenuItem);
     procedure AboutChosen(Item: TMenuItem);
     procedure ActionChosen(Item: TMenuItem);
+    procedure EditOpening(Item: TMenuItem);
+    procedure UndoChosen(Item: TMenuItem);
     procedure EnableActions;
   protected
     procedure TimerFired(TimerId: LongWord); override;
@@ -158,6 +162,8 @@ type
     { Does Kind to the device chosen (the Action menu's), then reads the
       devices again. }
     procedure ActOnChosen(Kind: TDeviceManagerAction);
+    { Edit > Undo: kept action Number (0: the newest). }
+    procedure UndoAction(Number: Integer);
     { The timeline's filter at start (--timeline-kind and the like). }
     procedure SetTimelineFilter(Kind: Integer; Severity: TEventSeverity; Earlier: Boolean);
     { The running system's devices (not a recording): the boots the
@@ -180,6 +186,7 @@ uses
   HardwareReport.Destination,
   Devices.Report,
   Devices.BootHistory,
+  Devices.DeviceSettings,
   Sys.BootStart,
   DeviceManager.Output;
 
@@ -241,6 +248,12 @@ begin
   AddItemAccelerator(Self, Item, KeyS, ModifierControl);
   Menu.AddSeparator;
   Menu.Add('E&xit', @ExitChosen);
+  { Edit: Undo the newest kept action (Ctrl+Z), then the last few. }
+  FEditMenu := FMenuBar.Menu.Add('&Edit');
+  FEditMenu.OnOpening := @EditOpening;
+  FUndoItem := FEditMenu.Add('&Undo', @UndoChosen, 'Ctrl+Z');
+  FUndoItem.Tag := 0;
+  AddItemAccelerator(Self, FUndoItem, KeyZ, ModifierControl);
   Menu := FMenuBar.Menu.Add('&View');
   for View := Low(TDeviceView) to High(TDeviceView) do
   begin
@@ -401,7 +414,10 @@ procedure TDeviceManagerWindow.ReadDevices;
 begin
   FSource.ReadTree(FDeviceTree);
   if FLiveSystem then
+  begin
     AddEarlierBoots(FDeviceTree, DefaultBootHistoryFolder, BootStartNanoseconds);
+    AddJournalEvents(FDeviceTree, DefaultDriverStateFolder, BootStartNanoseconds);
+  end;
   FLogLines.Free;
   FLogLines := FSource.KernelLogLines;
   NoteRates;
@@ -512,7 +528,7 @@ begin
   Key := '';
   if FTreePane.Chosen <> nil then
     Key := FTreePane.Chosen.Key;
-  if not RunDeviceAction(Self, FSource, Node, Kind) then
+  if not RunDeviceAction(Self, FSource, FDeviceTree, Node, Kind) then
     Exit;
   { Its state changed: read again, the same device chosen. }
   ReadDevices;
@@ -527,6 +543,56 @@ end;
 procedure TDeviceManagerWindow.ActionChosen(Item: TMenuItem);
 begin
   ActOnChosen(TDeviceManagerAction(Item.Tag));
+end;
+
+procedure TDeviceManagerWindow.EditOpening(Item: TMenuItem);
+var
+  Undoable: TDeviceActionEntries;
+  Index: Integer;
+  Entry: TMenuItem;
+begin
+  Undoable := UndoableActions(ReadActionJournal(DefaultDriverStateFolder), UndoListLength);
+  FEditMenu.DeleteFrom(1);
+  if Length(Undoable) = 0 then
+  begin
+    FUndoItem.Text := '&Undo';
+    FUndoItem.Enabled := False;
+    Exit;
+  end;
+  FUndoItem.Text := '&Undo ' + Undoable[0].Verb + ' ' + Undoable[0].Target;
+  FUndoItem.Enabled := FSource.DeviceManager <> nil;
+  if Length(Undoable) < 2 then
+    Exit;
+  FEditMenu.AddSeparator;
+  for Index := 0 to High(Undoable) do
+  begin
+    Entry := FEditMenu.Add(Format('Undo #%d: %s %s (%s)', [Undoable[Index].Number, Undoable[Index].Verb,
+      Undoable[Index].Target, Undoable[Index].Time]), @UndoChosen);
+    Entry.Tag := Undoable[Index].Number;
+    Entry.Enabled := FUndoItem.Enabled;
+  end;
+end;
+
+procedure TDeviceManagerWindow.UndoChosen(Item: TMenuItem);
+begin
+  UndoAction(Item.Tag);
+end;
+
+procedure TDeviceManagerWindow.UndoAction(Number: Integer);
+var
+  Key: string;
+begin
+  if FSource.DeviceManager = nil then
+    Exit;
+  Key := '';
+  if FTreePane.Chosen <> nil then
+    Key := FTreePane.Chosen.Key;
+  if not RunUndo(Self, FSource, FDeviceTree, Number) then
+    Exit;
+  ReadDevices;
+  ShowView;
+  if (Key <> '') and FTreePane.Choose(Key) then
+    ShowChosen;
 end;
 
 procedure TDeviceManagerWindow.ShowSummary;

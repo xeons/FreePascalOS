@@ -444,6 +444,11 @@ def device_action(session, device_id, key, output):
     session.machine.monitor_command('sendkey ret')
     if session.wait_for_line(output, r'password-asked', 10):
         session.machine.type_keys('root\n')
+    # A change that could cost control of the machine (an input device
+    # in use): kept with Keep, which has the focus.
+    if session.wait_for_line(output, r'keep-asked \d+', 8):
+        time.sleep(1)
+        session.machine.monitor_command('sendkey ret')
     ended = session.wait_for_line(output, r'action %s %s (done|not done.*|refused.*|cancelled)' %
                                   (key, re.escape(device_id)), 90)
     check('%s: done' % key, ended is not None and ended.group(1) == 'done', ended.group(0) if ended else '')
@@ -467,6 +472,7 @@ def test_actions(session, tree):
         check('disable: the port is left without a driver', status not in (None, 'started'), repr(status))
         status = device_action(session, mouse_id, 'enable', '/tmp/dm-enable.out')
         check('enable: the port is started again', status == 'started', repr(status))
+    test_undo(session, mouse[0]['id'] if mouse else None)
     session.output('devicemanager --act restart pci/0000:00:1f.2 > /tmp/dm-protected.out 2>&1 &')
     refused = session.wait_for_line('/tmp/dm-protected.out', r'action restart pci/0000:00:1f.2 refused: (.*)', 60)
     protected = session.wait_for_line('/tmp/dm-protected.out', r'action restart pci/0000:00:1f.2 forced-only', 5)
@@ -479,6 +485,50 @@ def test_actions(session, tree):
     session.machine.monitor_command('sendkey alt-f4')
     time.sleep(2)
     test_reset_eject_rescan(session)
+
+
+def undo_newest(session, output):
+    """devicemanager --act undo: Edit > Undo, going on in its box."""
+    session.output('devicemanager --act undo > %s 2>&1 &' % output)
+    shown = session.wait_for_line(output, r'undo #(\d+) ', 60)
+    time.sleep(2)
+    session.machine.monitor_command('sendkey ret')
+    if session.wait_for_line(output, r'password-asked', 10):
+        session.machine.type_keys('root\n')
+    ended = session.wait_for_line(output, r'undo #(\d+) (done|not done.*|cancelled)', 90)
+    time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    return ended
+
+
+def test_undo(session, mouse_id):
+    """Disable and Enable are kept and journalled; Edit > Undo undoes the
+    newest (the enable: the port without a driver), then that undo."""
+    if not mouse_id:
+        return
+    listed = run_as_root(session, 'devices actions', '/tmp/dm-actions.out', 30)
+    check('undo: the window\'s disable and enable are kept with their undo',
+          re.search(r'disable acpi/\S+ .*\(undo: enable', listed) is not None and
+          re.search(r'enable acpi/\S+ .*\(undo: disable', listed) is not None, listed[-500:])
+    first = undo_newest(session, '/tmp/dm-undo1.out')
+    check('undo: Edit > Undo undoes the enable', first is not None and first.group(2) == 'done',
+          first.group(0) if first else '')
+    shown = session.output("devices show '%s'" % mouse_id)
+    check('undo: the port is without a driver again', re.search(r'Code:\s+DEVICE-UNBOUND/BY-ADMINISTRATOR', shown) is not None,
+          shown[-300:])
+    second = undo_newest(session, '/tmp/dm-undo2.out')
+    check('undo: and undoing that gives it its driver again', second is not None and second.group(2) == 'done',
+          second.group(0) if second else '')
+    # Its driver's start may take a moment (the PS/2 mouse's reset).
+    for attempt in range(6):
+        shown = session.output("devices show '%s'" % mouse_id)
+        if re.search(r'Status:\s+\[ok\] Started', shown):
+            break
+        time.sleep(2)
+    status_line = re.search(r'Status:.*', shown)
+    check('undo: the port has its driver', re.search(r'Status:\s+\[ok\] Started', shown) is not None,
+          status_line.group(0) if status_line else shown[-300:])
 
 
 def test_reset_eject_rescan(session):

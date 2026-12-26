@@ -72,7 +72,10 @@ type
     DriverDisabledBySafeMode,
     { Its module was being started when the machine last stopped, and
       driver.last-known-good=on leaves it out (Modules.LastKnownGood). }
-    DriverDisabledByLastKnownGood);
+    DriverDisabledByLastKnownGood,
+    { The administrator's drivers disable, for the rest of this boot (the
+      next boots have it in driver.disable=). }
+    DriverDisabledByAdministrator);
 
 { Name (a driver's, which a module's stand-in shares with its module)
   is disabled for this boot for Reason; before its driver registers
@@ -83,6 +86,15 @@ function DriverDisableReason(Name: PChar): TDriverDisableReason;
 { The status code (DEVICE-DISABLED/...) and the words for Reason. }
 function DisabledStatusCode(Reason: TDriverDisableReason): LongWord;
 function DisableReasonText(Reason: TDriverDisableReason): PChar;
+{ The administrator's drivers disable and enable now (/dev/modules
+  "disable NAME", "enable NAME"): the registered driver Name is
+  disabled or enabled for the rest of this boot, whatever disabled it
+  before (driver.disable=, safe mode, last known good). The devices it
+  drives are not stopped here: the caller unbinds them, after showing
+  their impact. Enabling offers it the devices without a driver it
+  matches (those left disabled by it among them), then binds. False if
+  the list of names is full. Passive level. }
+function SetDriverDisabledByAdministrator(Name: PChar; Disabled: Boolean): Boolean;
 
 type
   { What the frameworks above nodes (Io.SubFunctions,
@@ -353,6 +365,10 @@ var
     Reason: TDriverDisableReason;
   end;
   BootDisableCount: LongInt;
+  { The names the administrator enabled again this boot (drivers
+    enable): not disabled for any reason. }
+  AdministratorEnabled: array[0..MaximumBootDisables - 1] of array[0..BootDisableNameLength - 1] of Char;
+  AdministratorEnabledCount: LongInt;
   { The bind loop's working memory (the bind lock held). }
   Plan: PStartPlan;
   HookSets: array[0..MaximumHookSets - 1] of TDeviceManagerHooks;
@@ -459,6 +475,9 @@ function DriverDisableReason(Name: PChar): TDriverDisableReason;
 var
   Index: LongInt;
 begin
+  for Index := 0 to AdministratorEnabledCount - 1 do
+    if TextIsEqual(@AdministratorEnabled[Index][0], Name) then
+      Exit(DriverNotDisabled);
   if NameIsDisabled(Name) then
     Exit(DriverDisabledByOption);
   for Index := 0 to BootDisableCount - 1 do
@@ -492,6 +511,7 @@ begin
   case Reason of
     DriverDisabledBySafeMode: Result := 'safe mode';
     DriverDisabledByLastKnownGood: Result := 'last known good: it was starting when the machine last stopped';
+    DriverDisabledByAdministrator: Result := 'the administrator (drivers disable)';
   else
     Result := 'driver.disable=';
   end;
@@ -1847,6 +1867,136 @@ begin
       Result := False;
   end;
   ReleaseMutex(BindLock);
+end;
+
+procedure ForgetAdministratorEnable(Name: PChar);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to AdministratorEnabledCount - 1 do
+    if TextIsEqual(@AdministratorEnabled[Index][0], Name) then
+    begin
+      AdministratorEnabled[Index] := AdministratorEnabled[AdministratorEnabledCount - 1];
+      Dec(AdministratorEnabledCount);
+      Exit;
+    end;
+end;
+
+procedure ForgetBootDisable(Name: PChar);
+var
+  Index: LongInt;
+begin
+  Index := 0;
+  while Index < BootDisableCount do
+    if TextIsEqual(@BootDisables[Index].Name[0], Name) then
+    begin
+      BootDisables[Index] := BootDisables[BootDisableCount - 1];
+      Dec(BootDisableCount);
+    end
+    else
+      Inc(Index);
+end;
+
+{ Node (without a driver, or left disabled) looked at again for Driver
+  (enabled now): its candidates found again, those that declined kept
+  declined, and Found if one may be tried. The bind lock held. }
+procedure OfferNodeToEnabledDriver(Node: PDeviceNode; DriverIndex: LongInt);
+var
+  Index: LongInt;
+  Kept: LongInt;
+  Rank: LongWord;
+  Score: LongInt;
+  Declined: array[0..DeviceMaximumCandidates - 1] of LongInt;
+  DeclinedCount: LongInt;
+begin
+  if ((Node^.State <> DeviceStateNoDriver) and (Node^.State <> DeviceStateDisabled)) or (Node^.Driver <> nil) or
+     (Node^.HeldStatus <> 0) or (MatchOf(Drivers[DriverIndex], Node, Rank, Score) = nil) then
+    Exit;
+  DeclinedCount := 0;
+  for Index := 0 to Node^.CandidateCount - 1 do
+    if Node^.Candidates[Index].Outcome = DeviceCandidateDeclined then
+    begin
+      Declined[DeclinedCount] := Node^.Candidates[Index].DriverIndex;
+      Inc(DeclinedCount);
+    end;
+  FindCandidates(Node);
+  for Index := 0 to Node^.CandidateCount - 1 do
+    for Kept := 0 to DeclinedCount - 1 do
+      if Node^.Candidates[Index].DriverIndex = Declined[Kept] then
+        Node^.Candidates[Index].Outcome := DeviceCandidateDeclined;
+  if ChosenIndex(Node) >= 0 then
+    SetDeviceNodeState(Node, DeviceStateFound, DeviceStatusNone, nil, 0);
+end;
+
+function SetDriverDisabledByAdministrator(Name: PChar; Disabled: Boolean): Boolean;
+var
+  Index: LongInt;
+  Position: LongInt;
+  Count: LongInt;
+  Ids: PQWord;
+  Node: PDeviceNode;
+begin
+  Result := False;
+  if (Name = nil) or (Name^ = #0) then
+    Exit;
+  AcquireMutex(BindLock);
+  ForgetAdministratorEnable(Name);
+  ForgetBootDisable(Name);
+  if Disabled then
+  begin
+    if NameIsDisabled(Name) then
+      Result := True
+    else if BootDisableCount < MaximumBootDisables then
+    begin
+      CopyText(@BootDisables[BootDisableCount].Name[0], Name, BootDisableNameLength);
+      BootDisables[BootDisableCount].Reason := DriverDisabledByAdministrator;
+      Inc(BootDisableCount);
+      Result := True;
+    end;
+  end
+  else if AdministratorEnabledCount < MaximumBootDisables then
+  begin
+    CopyText(@AdministratorEnabled[AdministratorEnabledCount][0], Name, BootDisableNameLength);
+    Inc(AdministratorEnabledCount);
+    Result := True;
+  end;
+  for Index := 0 to DriverCount - 1 do
+    if (Drivers[Index] <> @VacantDriver) and TextIsEqual(Drivers[Index]^.Name, Name) then
+    begin
+      { A disabled module's stand-in (Modules.Requests: no routines, only
+        its rules) is never enabled: it retires, so the module's own
+        drivers may register under the name. }
+      if not Assigned(Drivers[Index]^.StartDevice) then
+        Drivers[Index]^.Retiring := not Disabled
+      else
+        Drivers[Index]^.Disabled := DriverDisableReason(Name) <> DriverNotDisabled;
+    end;
+  ReleaseMutex(BindLock);
+  if Disabled or not Result then
+    Exit;
+  Ids := AllocateKernelMemory(SizeOf(QWord) * MaximumDeviceNodes);
+  if Ids = nil then
+    Exit;
+  LockDeviceTree;
+  Count := DeviceNodeCount;
+  if Count > MaximumDeviceNodes then
+    Count := MaximumDeviceNodes;
+  for Position := 0 to Count - 1 do
+    Ids[Position] := QWord(DeviceNodeAt(Position)^.Id);
+  UnlockDeviceTree;
+  AcquireMutex(BindLock);
+  for Index := 0 to DriverCount - 1 do
+    if (Drivers[Index] <> @VacantDriver) and not Drivers[Index]^.Retiring and
+       Assigned(Drivers[Index]^.StartDevice) and TextIsEqual(Drivers[Index]^.Name, Name) then
+      for Position := 0 to Count - 1 do
+      begin
+        Node := FindDeviceNode(Ids[Position]);
+        if Node <> nil then
+          OfferNodeToEnabledDriver(Node, Index);
+      end;
+  ReleaseMutex(BindLock);
+  FreeKernelMemory(Ids);
+  BindDevices;
 end;
 
 { --- Stop and start (Io.DeviceStopping) ------------------------------------- }

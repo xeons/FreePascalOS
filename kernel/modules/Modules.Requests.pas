@@ -61,7 +61,11 @@
 
   /dev/modules: reading it lists the modules (loaded, with their
   address, size and signature, or not), writing "load NAME" loads one
-  by name (the drivers command, drivers modules and drivers load). Its
+  by name (the drivers command, drivers modules and drivers load),
+  "disable NAME" and "enable NAME" disable or enable a driver for the
+  rest of this boot (drivers disable and enable, which also keep it in
+  driver.disable= for the next boots; the devices are unbound by the
+  command, after their impact). Its
   last lines say "safe-mode on" in safe mode and "last-known-good NAME
   disabled" (or "named") when the last boot stopped while NAME was
   starting.
@@ -900,6 +904,9 @@ begin
     begin
       if States[Position] = ModuleStateFailed then
         States[Position] := ModuleStateAvailable;
+      { Disabled at start, enabled since (drivers enable). }
+      if (States[Position] = ModuleStateDisabled) and (DriverDisableReason(Name) = DriverNotDisabled) then
+        States[Position] := ModuleStateAvailable;
       if States[Position] = ModuleStateAvailable then
       begin
         ReleaseMutex(IndexLock);
@@ -1179,6 +1186,16 @@ begin
     if LoadModuleByName(Name) then
       Exit(ErrorNone);
     Exit(ErrorNotFound);
+  end;
+  if TextIsEqual(Verb, 'disable') or TextIsEqual(Verb, 'enable') then
+  begin
+    if not SetDriverDisabledByAdministrator(Name, TextIsEqual(Verb, 'disable')) then
+      Exit(ErrorOutOfMemory);
+    { A module's driver enabled again: its module loaded if it is not,
+      then the devices left disabled offered to its drivers. }
+    if TextIsEqual(Verb, 'enable') and LoadModuleByName(Name) then
+      SetDriverDisabledByAdministrator(Name, False);
+    Exit(ErrorNone);
   end;
   Action := PAbiModuleAction(AllocateZeroedKernelMemory(SizeOf(TAbiModuleAction)));
   if Action = nil then

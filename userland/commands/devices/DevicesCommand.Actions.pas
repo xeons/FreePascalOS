@@ -35,6 +35,7 @@ unit DevicesCommand.Actions;
 interface
 
 uses
+  Abi.SystemCalls,
   Devices.Model,
   Devices.Source;
 
@@ -50,11 +51,19 @@ type
     Driver: string;
     { reset: --kind (flr, port, bus, none; empty: flr). }
     ResetKind: string;
+    { bind --always: kept as an override for the next boots. }
+    Always: Boolean;
+    { --keep: a provisional action kept without waiting for Enter. }
+    Keep: Boolean;
   end;
 
 { Command is unbind, bind, rebind, restart, cycle, reset or eject. }
 procedure RunDeviceActionCommand(Source: TDeviceSource; Node: TDeviceNode; const Command: string;
   constref Options: TDeviceActionOptions);
+{ The impact a dry run gave, as lines. }
+procedure PrintImpact(constref Action: TAbiDeviceAction; const Command: string);
+{ Asks on the terminal; True for y or yes. }
+function Ask(const Question: string): Boolean;
 { drivers check NAME cycle=N: cycles every device NAME drives. }
 procedure CycleDriverDevices(Source: TDeviceSource; Tree: TDeviceTree; const DriverName: string;
   constref Options: TDeviceActionOptions);
@@ -64,7 +73,6 @@ implementation
 uses
   Classes,
   SysUtils,
-  Abi.SystemCalls,
   Json.Values,
   Util.Messages,
   Devices.ManagerReader,

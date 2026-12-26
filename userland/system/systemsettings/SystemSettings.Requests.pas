@@ -259,7 +259,7 @@ begin
     SystemRequestApproveUsb4Device: Result := ApproveUsb4DeviceRequest(Request);
     SystemRequestSetTimeSync: Result := SetTimeSyncRequest(Request);
     SystemRequestSetHardwareClockLocalTime: Result := SetHardwareClockLocalTimeRequest(Request);
-    SystemRequestDeviceAction: Result := DeviceActionRequest(Request);
+    SystemRequestDeviceAction: Result := DeviceActionRequest(Peer, Request);
     SystemRequestModuleAction: Result := ModuleActionRequest(Request);
   else
     Result := ErrorInvalidArgument;

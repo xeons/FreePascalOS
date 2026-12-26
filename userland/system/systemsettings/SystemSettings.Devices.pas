@@ -22,8 +22,11 @@
   restart, rebind, reset or eject of a device, and a rescan, done as
   root through /dev/devices (ControlDevicesAction, ControlDevicesRescan).
   An eject unmounts the volumes of the device's disks first
-  (Sys.SafeRemoval). Never forced; checking mode's cycling is not
-  offered. Logged:
+  (Sys.SafeRemoval). Disable (an unbind) and enable (a bind with no
+  driver named) are kept for the next boots and journalled with who
+  asked (Devices.PersistentActions), and SystemDeviceUndo undoes a kept
+  action. Never forced; checking mode's cycling is not offered.
+  Logged:
     [systemsettings] device 12 restart: done, 0 leaks
 }
 unit SystemSettings.Devices;
@@ -34,9 +37,10 @@ unit SystemSettings.Devices;
 interface
 
 uses
+  Abi.SystemCalls,
   Sys.SystemSettings;
 
-function DeviceActionRequest(const Request: TSystemSettingsRequest): LongInt;
+function DeviceActionRequest(const Peer: TAbiChannelPeer; const Request: TSystemSettingsRequest): LongInt;
 { SystemRequestModuleAction: the module of a device's driver unloaded,
   reloaded or rolled back, as root (ControlDevicesModuleAction). }
 function ModuleActionRequest(const Request: TSystemSettingsRequest): LongInt;
@@ -46,10 +50,15 @@ implementation
 uses
   Classes,
   SysUtils,
-  Abi.SystemCalls,
   Sys.Kernel,
   Sys.Errors,
   Sys.SafeRemoval,
+  Util.Accounts,
+  Devices.Model,
+  Devices.Source,
+  Devices.Contents,
+  Devices.DeviceSettings,
+  Devices.PersistentActions,
   SystemSettings.Report;
 
 { PENDING ABI: the Device Manager's M3 to M6 additions until
@@ -147,7 +156,47 @@ begin
   end;
 end;
 
-function DeviceActionRequest(const Request: TSystemSettingsRequest): LongInt;
+{ Disable, enable (Verb) or the undo of kept action Number, kept, as
+  the Device Manager asked for Who. }
+function Kept(const Who, Verb: string; NodeId: QWord; Number: Integer; Automatic: Boolean): LongInt;
+var
+  Source: TDeviceSource;
+  Tree: TDeviceTree;
+  Node: TDeviceNode;
+  Outcome: TPersistentOutcome;
+  Done: Boolean;
+begin
+  Source := OpenDeviceSource;
+  Tree := TDeviceTree.Create;
+  try
+    if (Source.DeviceManager = nil) or not Source.ReadTree(Tree) then
+      Exit(ErrorNotFound);
+    if Verb = 'undo' then
+    begin
+      Done := UndoPersistentAction(Source.DeviceManager, Tree, DefaultDriverStateFolder, Number, Who, Automatic,
+        Outcome);
+      Say(Format('undo #%d for %s: %s', [Number, Who, Outcome.Text]));
+    end
+    else
+    begin
+      Node := Tree.FindKernelNode(NodeId);
+      if Node = nil then
+        Exit(ErrorNotFound);
+      Done := DoPersistentAction(Source.DeviceManager, Tree, DefaultDriverStateFolder, Verb, Node.Id, '', '', Who, 0,
+        False, Outcome);
+      Say(Format('device %d %s for %s, kept (#%d): %s', [NodeId, Verb, Who, Outcome.Entry.Number, Outcome.Text]));
+    end;
+    if Done then
+      Result := ErrorNone
+    else
+      Result := ErrorIo;
+  finally
+    Tree.Free;
+    Source.Free;
+  end;
+end;
+
+function DeviceActionRequest(const Peer: TAbiChannelPeer; const Request: TSystemSettingsRequest): LongInt;
 var
   Action: TAbiDeviceAction;
   Handle: Int64;
@@ -155,6 +204,13 @@ var
 begin
   if Request.PlatformValue = SystemDeviceRescan then
     Exit(Rescan);
+  if Request.PlatformValue = SystemDeviceUndo then
+    Exit(Kept(UserNameOrNumber(Peer.UserId), 'undo', 0, Integer(Request.ProcessId),
+      StrPas(PChar(@Request.Text[0])) = 'auto'));
+  if (Request.ProcessId <> 0) and (Request.PlatformValue = DeviceActionUnbind) then
+    Exit(Kept(UserNameOrNumber(Peer.UserId), 'disable', Request.ProcessId, 0, False));
+  if (Request.ProcessId <> 0) and (Request.PlatformValue = DeviceActionBind) and (Request.Text[0] = #0) then
+    Exit(Kept(UserNameOrNumber(Peer.UserId), 'enable', Request.ProcessId, 0, False));
   if (Request.ProcessId = 0) or not (Request.PlatformValue in [DeviceActionUnbind, DeviceActionBind,
      DeviceActionRebind, DeviceActionRestart, DeviceActionPowerPolicy, DeviceActionReset, DeviceActionEject]) then
     Exit(ErrorInvalidArgument);

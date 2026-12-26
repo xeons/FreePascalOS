@@ -212,6 +212,9 @@ const
   { SystemRequestDeviceAction's PlatformValue for a rescan (no
     DeviceAction* has it). }
   SystemDeviceRescan = $100;
+  { ... for undoing kept action ProcessId (0: the newest; Text "auto":
+    an automatic undo, a provisional action not kept). }
+  SystemDeviceUndo = $101;
   { Output: the output's number; PlatformValue: the route (AudioRoute*);
     Text: the equalizer in Audio.EqualizerDesign's text form ("on -3
     limit hp:100:0:0.71 ..."); FullName: the preset's name ("" for one

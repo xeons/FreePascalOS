@@ -49,6 +49,14 @@ q35, driven over the serial console.
   volume gone); the NVMe disk's eject powers its slot off; a built-in
   device (the xHCI controller) is refused as not removable; devices
   rescan offers the devices without a driver again.
+- Kept actions and undo (a disk of its own, two boots): devices
+  disable of the network card and power idle off of the xHCI controller
+  are journalled (devices actions) and given again by the driver service
+  at the next boot; devices undo enables the card again and the undo is
+  journalled as an action of its own, in the timeline; disabling the
+  USB keyboard the console reads is provisional: undone by itself
+  without Enter within 15 s, kept with it; drivers disable and enable
+  virtio-net unbind and bind its card again.
 
     test-control.py <esp-directory> <system-disk-image>
 
@@ -372,6 +380,91 @@ if shell:
               machine.wait_for(r'hot plug: ejected, the slot is powered off', 30))
     output = machine.run('devices rescan')
     check('rescan: done', has(output, r'^rescanned: \d+ functions arrived'))
+machine.stop()
+
+# --- kept actions and undo -------------------------------------------------------
+
+def run_confirming(machine, command, seconds=90):
+    """command, Enter sent once it asks to keep the change."""
+    machine.counter += 1
+    marker = 'DONE%d' % machine.counter
+    start = len(machine.log())
+    machine.send(command.encode() + b'; echo ' + marker.encode() + b'-$?\r')
+    if machine.wait_for(r'press Enter within \d+ s', 60, start):
+        machine.collect(1)
+        machine.send(b'\r')
+    machine.wait_for(re.escape(marker) + r'-\d', seconds, start + len(command))
+    machine.collect(0.3)
+    return machine.log()[start:]
+
+
+disk = os.path.join(work, 'system-kept.img')
+shutil.copy(system_disk, disk)
+machine = Machine('kept-first', '', system_disk_arguments(disk, snapshot=False), NETWORK)
+shell = machine.wait_for(SHELL, 240)
+check('kept actions: the machine starts', shell)
+if shell:
+    machine.collect(5)
+    output = machine.run('devices disable 1af4:1000 --yes')
+    check('kept actions: devices disable of the network card is done and journalled',
+          has(output, r'disable: done, .*\(#\d+; undo: devices undo \d+\)'))
+    output = machine.run('devices show 1af4:1000')
+    check('kept actions: the card has no driver', has(output, r'Code:\s+DEVICE-UNBOUND/BY-ADMINISTRATOR'))
+    output = machine.run('devices power 1b36:000d idle off')
+    check('kept actions: power idle off is kept', has(output, r'power idle: done'))
+    output = machine.run('devices actions')
+    check('kept actions: devices actions lists both with their undo',
+          has(output, r'^#\d+ .* root disable pci/\S+ \(undo: enable') and
+          has(output, r'^#\d+ .* root idle-power pci/\S+ off \(undo: idle-power'))
+    machine.run('sync')
+machine.stop()
+
+machine = Machine('kept-second', '', system_disk_arguments(disk, snapshot=False), NETWORK)
+shell = machine.wait_for(SHELL, 240)
+check('kept actions: the next boot starts', shell)
+if shell:
+    machine.collect(10)
+    output = machine.run('log -s driverservice -g settings')
+    check('kept actions: the driver service gives them again at start',
+          has(output, r'settings: disable pci/\S+:') and has(output, r'settings: \d+ applied from'))
+    output = machine.run('devices show 1af4:1000')
+    check('kept actions: the card is still without a driver after the boot', has(output, r'Code:\s+DEVICE-UNBOUND/BY-ADMINISTRATOR'))
+    output = machine.run('devices power 1b36:000d')
+    check('kept actions: the controller is still kept up', has(output, r'Idle power-down: forbidden'))
+    output = machine.run('devices undo 1')
+    check('kept actions: devices undo 1 enables it again', has(output, r'undo: done, .*\(#\d+'))
+    output = machine.run('devices show 1af4:1000')
+    check('kept actions: the card has its driver again', has(output, r'virtio-net') and
+          not has(output, r'Code:\s+DEVICE-UNBOUND/BY-ADMINISTRATOR'))
+    output = machine.run('devices actions')
+    check('kept actions: the undo is an action of its own, the first says it was undone',
+          has(output, r'^#\d+ .* enable pci/\S+ \(undoes #1\)') and has(output, r'^#1 .*\(undone by #\d+\)'))
+    output = machine.run('devices timeline --kind configuration')
+    check('kept actions: this boot\'s undo in the timeline with its own undo', has(output, r'action.*enable by root') and
+          has(output, r'Undo: disable'))
+    tree = machine.run('devices tree')
+    keyboard = re.search(r'\[(usb/[^\]]+)\] #\d+\s+driver (?:hid|usb-hid|usbhid)', tree)
+    check('kept actions: the USB keyboard\'s node (%s)' % (keyboard.group(1) if keyboard else 'none'), keyboard)
+    if keyboard:
+        output = machine.run('devices disable %s --yes' % keyboard.group(1), 90)
+        check('provisional: disabling the keyboard the console reads waits for Enter',
+              has(output, r'disable: provisional: it stops .*input device in use'))
+        check('provisional: without Enter within 15 s it is undone by itself',
+              has(output, r'not confirmed within 15 s: undone'))
+        output = machine.run('devices show %s' % keyboard.group(1))
+        check('provisional: the keyboard has its driver again', not has(output, r'Code:\s+DEVICE-UNBOUND/BY-ADMINISTRATOR'))
+        output = run_confirming(machine, 'devices disable %s --yes' % keyboard.group(1))
+        check('provisional: with Enter it is kept', has(output, r'disable: kept') and has(output, r'disable: done'))
+        output = machine.run('devices undo')
+        check('provisional: and undone by devices undo', has(output, r'undo: done'))
+        output = machine.run('devices actions')
+        check('provisional: the automatic undo is journalled as one', has(output, r'\(automatic\)'))
+    output = machine.run('devices drivers disable virtio-net --yes')
+    check('drivers disable: virtio-net off, its card unbound', has(output, r'disabled, 1 devices unbound'))
+    output = machine.run('devices drivers enable virtio-net')
+    check('drivers enable: on again, its card bound again', has(output, r'enabled, 1 devices bound again'))
+    output = machine.run('devices show 1af4:1000')
+    check('drivers enable: the card has virtio-net again', not has(output, r'DEVICE-NO-DRIVER'))
 machine.stop()
 
 failed = False

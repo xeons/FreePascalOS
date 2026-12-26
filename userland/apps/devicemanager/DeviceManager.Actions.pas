@@ -39,6 +39,16 @@
   the hot plug ports again and offers the devices without a driver to
   the drivers (ControlDevicesRescan); it says "action rescan done N".
 
+  Disable and Enable are kept for the next boots and journalled with
+  their inverse (Devices.PersistentActions: /var/lib/drivers); one that
+  could cost control of the machine (the keyboard the console reads,
+  the display in use) is kept only if Keep is pressed within 15 s
+  (Controls.KeepChangesDialog), else undone by itself. Edit > Undo
+  undoes the newest kept action, its submenu the last few (RunUndo):
+  each an action of its own with its impact shown first; it says
+  "undo #N done", "undo #N not done: TEXT" or "undo #N cancelled", and
+  "action KEY ID kept" or "action KEY ID reverted" after the countdown.
+
   Each first asks the device manager what it would affect (a dry run,
   which anyone may make) and shows it: the devices it reaches, the
   class devices' users and what happens to each (waits, fails, goes).
@@ -84,8 +94,10 @@ function ActionOfKey(const Key: string; out Kind: TDeviceManagerAction): Boolean
 function ActionFits(Node: TDeviceNode; Kind: TDeviceManagerAction): Boolean;
 { Does Kind to Node as described above; True if it was done. Rescan
   takes no node (nil). }
-function RunDeviceAction(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
+function RunDeviceAction(Owner: TWindow; Source: TDeviceSource; Tree: TDeviceTree; Node: TDeviceNode;
   Kind: TDeviceManagerAction): Boolean;
+{ Undoes kept action Number (0: the newest), after showing it. }
+function RunUndo(Owner: TWindow; Source: TDeviceSource; Tree: TDeviceTree; Number: Integer): Boolean;
 
 implementation
 
@@ -96,6 +108,9 @@ uses
   Sys.SystemSettings,
   Sys.SafeRemoval,
   Controls.MessageBoxes,
+  Controls.KeepChangesDialog,
+  Devices.DeviceSettings,
+  Devices.PersistentActions,
   SystemPanels.Administrator,
   DeviceManager.Output;
 
@@ -491,7 +506,177 @@ begin
   end;
 end;
 
-function RunDeviceAction(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
+procedure SayLine(const Text: string);
+begin
+  Say(Text);
+end;
+
+{ The kept action just made (Number, 0: the newest) undone by itself:
+  root at once, anyone else through the system settings service. }
+function UndoAutomatically(Owner: TWindow; Source: TDeviceSource; Tree: TDeviceTree; Number: Integer): Boolean;
+var
+  Outcome: TPersistentOutcome;
+  Request: TSystemSettingsRequest;
+begin
+  if RunningAsRoot then
+    Exit(UndoPersistentAction(Source.DeviceManager, Tree, DefaultDriverStateFolder, Number, CurrentUserName, True,
+      Outcome));
+  Request := NewSystemSettingsRequest(SystemRequestDeviceAction);
+  Request.PlatformValue := SystemDeviceUndo;
+  Request.ProcessId := QWord(Number);
+  SetRequestText(Request.Text, 'auto');
+  Result := SendAsAdministrator(Owner, Request) = ErrorNone;
+end;
+
+{ Disable and Enable, kept: root here, anyone else through the system
+  settings service (which keeps them too); then the countdown when it
+  could cost control of the machine. }
+function Persist(Owner: TWindow; Source: TDeviceSource; Tree: TDeviceTree; Node: TDeviceNode;
+  Kind: TDeviceManagerAction; var Action: TAbiDeviceAction; out Failure: string): Boolean;
+var
+  Outcome: TPersistentOutcome;
+  Verb: string;
+  Number: Integer;
+  Prefix: string;
+  Keep: TKeepChangesOptions;
+  Provisional: string;
+begin
+  Prefix := Format('action %s %s', [Keys[Kind], Node.Id]);
+  Provisional := ProvisionalReason(Action, False);
+  Number := 0;
+  if RunningAsRoot then
+  begin
+    if Kind = ActionDisable then
+      Verb := 'disable'
+    else
+      Verb := 'enable';
+    Result := DoPersistentAction(Source.DeviceManager, Tree, DefaultDriverStateFolder, Verb, Node.Id, '', '',
+      CurrentUserName, 0, False, Outcome);
+    Failure := Outcome.Text;
+    Number := Outcome.Entry.Number;
+  end
+  else
+    Result := CarryOut(Owner, Source, Action, Failure);
+  if not Result or (Provisional = '') then
+    Exit;
+  Say(Prefix + ' provisional: ' + Provisional);
+  Keep := DefaultKeepChangesOptions(Titles[Kind], 'Keep this change? ' + Provisional + '.');
+  Keep.Say := @SayLine;
+  if AskToKeepChanges(Owner, Keep) then
+    Say(Prefix + ' kept')
+  else if UndoAutomatically(Owner, Source, Tree, Number) then
+  begin
+    Say(Prefix + ' reverted');
+    Failure := 'reverted: not kept within the time';
+    Result := False;
+  end
+  else
+    Say(Prefix + ' not reverted: the undo failed');
+end;
+
+function RunUndo(Owner: TWindow; Source: TDeviceSource; Tree: TDeviceTree; Number: Integer): Boolean;
+var
+  Entries, Undoable: TDeviceActionEntries;
+  Entry: TDeviceActionEntry;
+  Position: Integer;
+  Options: TChoiceBoxOptions;
+  Outcome: TPersistentOutcome;
+  Request: TSystemSettingsRequest;
+  Error: LongInt;
+  Prefix: string;
+  Impact: TAbiDeviceAction;
+  Node: TDeviceNode;
+  Text: string;
+begin
+  Result := False;
+  Entries := ReadActionJournal(DefaultDriverStateFolder);
+  if Number = 0 then
+  begin
+    Undoable := UndoableActions(Entries, 1);
+    if Length(Undoable) = 0 then
+    begin
+      Say('undo nothing');
+      Exit;
+    end;
+    Entry := Undoable[0];
+  end
+  else
+  begin
+    Position := FindAction(Entries, Number);
+    if Position < 0 then
+    begin
+      Say(Format('undo #%d not done: no such action', [Number]));
+      Exit;
+    end;
+    Entry := Entries[Position];
+  end;
+  Prefix := Format('undo #%d', [Entry.Number]);
+  Text := 'Undo ' + ActionText(Entry) + '?' + LineEnding + LineEnding + 'This does: ' + UndoText(Entry) + '.';
+  { Its own impact, where it stops or binds a driver. }
+  Node := nil;
+  if Tree <> nil then
+    Node := Tree.Find(Entry.Target);
+  if (Node <> nil) and (Node.KernelId <> 0) and ((Entry.InverseVerb = 'disable') or (Entry.InverseVerb = 'enable') or
+     (Entry.InverseVerb = 'bind') or (Entry.InverseVerb = 'unbind-override')) then
+  begin
+    FillChar(Impact, SizeOf(Impact), 0);
+    Impact.NodeId := Node.KernelId;
+    if Entry.InverseVerb = 'disable' then
+      Impact.Action := DeviceActionUnbind
+    else if Node.Driver <> '' then
+      Impact.Action := DeviceActionRebind
+    else
+      Impact.Action := DeviceActionBind;
+    Impact.Flags := DeviceActionDryRun;
+    if AskDeviceManager(Source, Impact) = ErrorNone then
+    begin
+      Say(Format('%s %s affected %d users %d', [Prefix, SeverityKey(Impact.Severity), Impact.AffectedCount,
+        Impact.UserCount]));
+      Text := Text + LineEnding + LineEnding + ImpactText(Impact);
+    end;
+  end;
+  SetLength(Options.Captions, 2);
+  Options.Captions[0] := '&Undo';
+  Options.Captions[1] := 'Cancel';
+  Options.CancelIndex := 1;
+  Options.CheckBoxText := '';
+  Options.Checked := False;
+  Options.OnShowing := nil;
+  if ShowChoiceBox('Undo', Text, Options, SignQuestion, Owner) <> 0 then
+  begin
+    Say(Prefix + ' cancelled');
+    Exit;
+  end;
+  if RunningAsRoot then
+  begin
+    Result := UndoPersistentAction(Source.DeviceManager, Tree, DefaultDriverStateFolder, Entry.Number,
+      CurrentUserName, False, Outcome);
+    Text := Outcome.Text;
+  end
+  else
+  begin
+    Request := NewSystemSettingsRequest(SystemRequestDeviceAction);
+    Request.PlatformValue := SystemDeviceUndo;
+    Request.ProcessId := QWord(Entry.Number);
+    Error := SendAsAdministrator(Owner, Request);
+    Result := Error = ErrorNone;
+    Text := RefusalText(Error);
+    if Error = ErrorInterrupted then
+    begin
+      Say(Prefix + ' cancelled');
+      Exit;
+    end;
+  end;
+  if Result then
+    Say(Prefix + ' done')
+  else
+  begin
+    Say(Prefix + ' not done: ' + Text);
+    ShowMessageBox('Undo', 'The undo did not go through: ' + Text, MessageOk, SignError, Owner);
+  end;
+end;
+
+function RunDeviceAction(Owner: TWindow; Source: TDeviceSource; Tree: TDeviceTree; Node: TDeviceNode;
   Kind: TDeviceManagerAction): Boolean;
 var
   Action: TAbiDeviceAction;
@@ -598,7 +783,10 @@ begin
       MessageOk, SignWarning, Owner);
     Exit;
   end;
-  Result := CarryOut(Owner, Source, Action, Failure);
+  if Kind in [ActionDisable, ActionEnable] then
+    Result := Persist(Owner, Source, Tree, Node, Kind, Action, Failure)
+  else
+    Result := CarryOut(Owner, Source, Action, Failure);
   if Result then
   begin
     Say(Prefix + ' done');

@@ -57,6 +57,7 @@ uses
   Devices.PowerTexts,
   Devices.Timeline,
   Devices.BootHistory,
+  Devices.DeviceSettings,
   Devices.Json,
   Devices.TextOutput,
   DevicesTest.Records,
@@ -563,6 +564,110 @@ begin
     (ListBootRecords(Root)[KeptBoots - 1].Number = 5), 'boot history: the last 10 boots are kept, the oldest removed');
 end;
 
+{ Devices.DeviceSettings: the settings file, the inverses, the journal
+  and its undo, this boot's actions in the timeline. }
+procedure CheckDeviceSettings(const Scratch: string);
+const
+  Boot = Int64(5000000000000);
+var
+  Folder: string;
+  Settings, Again: TDeviceSettings;
+  Verb, Value: string;
+  Entry, Undo: TDeviceActionEntry;
+  Entries, Undoable: TDeviceActionEntries;
+  Tree: TDeviceTree;
+  Index, Added: Integer;
+  Found: Boolean;
+begin
+  Folder := IncludeTrailingPathDelimiter(Scratch) + 'drivers-state';
+  RemoveTree(Folder);
+  Settings := TDeviceSettings.Create;
+  Again := TDeviceSettings.Create;
+  try
+    ApplyVerb(Settings, 'disable', 'pci/0000:00:05.0', '');
+    ApplyVerb(Settings, 'bind', 'pci/0000:00:03.0', 'e1000e');
+    ApplyVerb(Settings, 'idle-power', 'pci/0000:00:04.0', 'off');
+    ApplyVerb(Settings, 'allow', 'usb4:0123456789abcdef', '');
+    ApplyVerb(Settings, 'driver-disable', 'rtl8139', '');
+    Check(Settings.SaveToFolder(Folder), 'settings: written');
+    Again.LoadFromFolder(Folder);
+    Check((Again.Count = 5) and (Again.ValueOf(SettingDisabled, 'pci/0000:00:05.0') = 'yes') and
+      (Again.ValueOf(SettingDriver, 'pci/0000:00:03.0') = 'e1000e') and
+      (Again.ValueOf(SettingIdlePower, 'pci/0000:00:04.0') = 'off') and
+      (Again.ValueOf(SettingApproval, 'usb4:0123456789abcdef') = 'allow') and
+      (Again.ValueOf(SettingDriverDisabled, 'rtl8139') = 'yes'), 'settings: read back, each kind');
+    ApplyVerb(Again, 'enable', 'pci/0000:00:05.0', '');
+    Check((Again.Count = 4) and (Again.ValueOf(SettingDisabled, 'pci/0000:00:05.0') = ''),
+      'settings: enable takes the disable away');
+    Check(InverseOf(Settings, 'disable', 'x', '', '', Verb, Value) and (Verb = 'enable'),
+      'inverse: disable is undone by enable');
+    Check(InverseOf(Settings, 'bind', 'pci/0000:00:03.0', 'igb', '', Verb, Value) and (Verb = 'bind') and
+      (Value = 'e1000e'), 'inverse: an override goes back to the one before');
+    Check(InverseOf(Settings, 'bind', 'pci/0000:00:09.0', 'igb', '', Verb, Value) and (Verb = 'unbind-override'),
+      'inverse: a first override goes back to the matcher''s choice');
+    Check(InverseOf(Settings, 'idle-power', 'pci/0000:00:08.0', 'off', 'on', Verb, Value) and
+      (Verb = 'idle-power') and (Value = 'on'), 'inverse: a switch goes back to the state the device had');
+    Check(InverseOf(Settings, 'allow', 'usb4:1', '', '', Verb, Value) and (Verb = 'block'),
+      'inverse: allow is undone by block');
+    Check(not InverseOf(Settings, 'reset', 'x', '', '', Verb, Value) and (NotUndoableReason('reset') <> ''),
+      'inverse: a reset cannot be undone, and says why');
+  finally
+    Again.Free;
+    Settings.Free;
+  end;
+  Entry := Default(TDeviceActionEntry);
+  Entry.Verb := 'disable';
+  Entry.Target := 'pci/0000:00:05.0';
+  Entry.Who := 'root';
+  Entry.InverseVerb := 'enable';
+  Entry.BootStart := Boot;
+  Entry.Uptime := 1500;
+  Check(AppendActionJournal(Folder, Entry) and (Entry.Number = 1), 'journal: the first action is #1');
+  Entry.Verb := 'reset';
+  Entry.InverseVerb := '';
+  Entry.Uptime := 2500;
+  AppendActionJournal(Folder, Entry);
+  Undo := Default(TDeviceActionEntry);
+  Undo.Verb := 'enable';
+  Undo.Target := 'pci/0000:00:05.0';
+  Undo.InverseVerb := 'disable';
+  Undo.UndoOf := 1;
+  Undo.BootStart := Boot;
+  Undo.Uptime := 3500;
+  Check(AppendActionJournal(Folder, Undo) and (Undo.Number = 3), 'journal: an undo is an action of its own (#3)');
+  Entries := ReadActionJournal(Folder);
+  Check((Length(Entries) = 3) and (Entries[0].UndoneBy = 3) and (Entries[2].UndoOf = 1),
+    'journal: the undone action names its undo');
+  Undoable := UndoableActions(Entries, UndoListLength);
+  Check((Length(Undoable) = 1) and (Undoable[0].Number = 3),
+    'journal: what can be undone: not the undone, not the reset');
+  Check(Pos('(undone by #3)', ActionText(Entries[0])) > 0, 'journal: its text says it was undone');
+  Tree := TDeviceTree.Create;
+  try
+    Added := AddJournalEvents(Tree, Folder, Boot + 1000000000);
+    Found := False;
+    for Index := 0 to Tree.EventCount - 1 do
+      if (Tree.Event(Index).Kind = 'action') and (Pos('#3 enable', Tree.Event(Index).Text) > 0) and
+         (Pos('Undo: disable', Tree.Event(Index).Text) > 0) then
+        Found := True;
+    Check((Added = 3) and Found, 'timeline: this boot''s actions with their undo');
+    Check(AddJournalEvents(Tree, Folder, Boot + 60 * Int64(1000000000)) = 0,
+      'timeline: another boot''s actions are not this boot''s');
+  finally
+    Tree.Free;
+  end;
+  for Index := 1 to KeptJournalEntries + 5 do
+  begin
+    Entry := Default(TDeviceActionEntry);
+    Entry.Verb := 'idle-power';
+    Entry.Target := 'x';
+    AppendActionJournal(Folder, Entry);
+  end;
+  Entries := ReadActionJournal(Folder);
+  Check((Length(Entries) = KeptJournalEntries) and (Entries[High(Entries)].Number = KeptJournalEntries + 8),
+    'journal: the last 200 kept, numbers going on');
+end;
+
 procedure CheckDeviceManager(const Scratch: string);
 var
   Folder: string;
@@ -586,6 +691,7 @@ begin
   end;
   WriteDeviceManagerRecording(Folder);
   CheckBootHistory(Scratch, Folder);
+  CheckDeviceSettings(Scratch);
   CheckShiftingRead(Folder);
 end;
 
