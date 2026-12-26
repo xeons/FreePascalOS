@@ -2112,7 +2112,7 @@ AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas tools/AmdGpuLogic
 	kernel/drivers/graphics/amd/AmdGpu.BusPath.pas kernel/drivers/graphics/amd/AmdGpu.DpMessages.pas \
 	kernel/drivers/graphics/amd/AmdGpu.DmcubCommands.pas kernel/drivers/graphics/amd/AmdGpu.DisplayIoRegisters.pas \
 	kernel/drivers/graphics/amd/AmdGpu.DdcEngine.pas kernel/drivers/graphics/amd/AmdGpu.DisplayObjects.pas \
-	kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
+	kernel/drivers/graphics/amd/AmdGpu.AtomInterpreter.pas kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
 
 $(AMDGPU_LOGIC_TEST): $(AMDGPU_LOGIC_SOURCES)
 	@mkdir -p build/tools/amdgpu-logic-units

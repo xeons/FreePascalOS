@@ -128,6 +128,8 @@ type
 
   TAmdGpu = record
     Pci: PPciDevice;
+    { Its device node (the runtime power's). }
+    Node: Pointer;
     { The function's place in Io.Pci's list (for Io.PciSizes). }
     PciIndex: LongInt;
     { The bridges above it, nearest first; the last is the root port. }

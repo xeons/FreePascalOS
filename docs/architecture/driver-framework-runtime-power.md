@@ -1,6 +1,6 @@
 # Driver framework: runtime power (phase 4a, as built)
 
-<!-- summary: Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker thread), PCI D-states and PME, ACPI device power and power resources, PCI ports, system sleep's direct complete, the standby constraint check, NVMe APST, USB selective suspend and xHCI, LPSS, DesignWare and i801 I2C, amdgpu (BOCO left off), class holds, resume latency requests and the processor latency limit; policy defaults against Linux, the differences kept on purpose, the tests -->
+<!-- summary: Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker thread), PCI D-states and PME, ACPI device power and power resources, PCI ports, system sleep's direct complete, the standby constraint check, NVMe APST, USB selective suspend and xHCI, LPSS, DesignWare and i801 I2C, amdgpu (BOCO up to stage 1), class holds, resume latency requests and the processor latency limit; policy defaults against Linux, the differences kept on purpose, the tests -->
 
 This is a part of the [driver framework](driver-framework.md) design
 (its "Power management" section is the plan); the phase's row is in
@@ -283,16 +283,19 @@ modelled (the controller is resumed for system sleep like the others).
 
 ## amdgpu
 
-BOCO stays off. `AmdGpu.PlatformPower` says what Linux's
-`amdgpu_device_detect_runtime_pm_mode` would choose (ATPX's PX; BOCO
-when the root port has `_PR3`; else BACO) and honours
-`amdgpu.runpm=0`. Turning it on needs what the driver does not have:
-the video BIOS's ASIC init (an ATOM interpreter), the PSP's bootloader
-steps and the SMU's firmware run again, every IP block set up again
-(`amdgpu_device_resume`), the display lit again, and the idle check
-(`amdgpu_pmops_runtime_checks`: no display on, no user of the render
-node). With those, BOCO would be: the non-console dGPU only, 5000 ms,
-allowed, the root port's `_PR3` cutting the power.
+`AmdGpu.RuntimePowerMode` chooses as Linux's
+`amdgpu_device_detect_runtime_pm_mode` (ATPX's PX; BOCO when the root
+port has `_PR3`; else BACO; `amdgpu.runpm`). BOCO is used while the
+driver holds no state in the GPU (bring-up stopped at stage 0 or 1, the
+default) and the GPU shows nothing (not the console's, no lit pipe, no
+KMS device): 5000 ms, allowed, the bus's D3 and the root port's `_PR3`.
+Resume posts the card again through the AtomBIOS interpreter
+(`AmdGpu.AsicInit`) when its registers are mapped and
+`amdgpu_device_need_post` says so. Past stage 1 BOCO stays off (the
+PSP's, SMU's and IP blocks' resume is not built), and PX and BACO are
+only logged. The GPU's HD Audio function has no runtime power, so
+while it is bound the root port stays up (the GPU function reaches
+D3hot only). See driver-framework-status.md, "amdgpu BOCO".
 
 ## Class holds
 
@@ -344,7 +347,7 @@ resume latency, the system wakeup latency QoS.
 | `nvme` | no runtime suspend; APST set up from Identify after the I/O queues and after every reset (`Drivers.NvmeApst`) | `nvme_configure_apst`: no runtime PM for NVMe | the same table: 100 ms to the deepest state within 15000 us, 2000 ms to the deepest within 100000 us, nothing past `default_ps_max_latency_us` (100000); Linux's NO_APST and NO_DEEPEST_PS quirks by PCI ID, model and DMI. Found in the after-pass: the model must match whole (the rest spaces), as `string_matches` does, not as a prefix |
 | `usb` devices, hubs, `xhci` | above ("USB") | `driver.c`, `hub.c`, `xhci.c`, `xhci-pci.c` | above |
 | `intel-lpss-i2c`, `designware-i2c`, `i801-smbus` | above ("I2C") | `intel-lpss(-pci).c`, `i2c-designware-*.c`, `i2c-i801.c` | above |
-| `amdgpu` | says the mode, BOCO off | `amdgpu_drv.c`, `amdgpu_device.c` | above |
+| `amdgpu` | BOCO while it holds no GPU state | `amdgpu_drv.c`, `amdgpu_device.c` | above |
 | `runtime-power-test` | the QEMU test's driver | | |
 
 NVMe's option: `nvme.ps-max-latency-us=N` (Linux's
@@ -362,7 +365,7 @@ NVMe's option: `nvme.ps-max-latency-us=N` (Linux's
 | xHCI | allowed on `XHCI_DEFAULT_PM_RUNTIME_ALLOW` controllers | the same |
 | USB devices | 2 s autosuspend where every interface driver supports it | the same; fewer drivers opt in |
 | LPSS I2C, DesignWare I2C, i801 | 1000 ms, allowed | the same |
-| amdgpu | BOCO, BACO or PX by the platform | off (above) |
+| amdgpu | BOCO, BACO or PX by the platform | BOCO up to stage 1; PX, BACO off (above) |
 | NVIDIA GPU | nouveau's runtime PM | no driver |
 
 ## Tests
@@ -449,7 +452,7 @@ registers at 200h, reset 0 then 7), `i2c_dw_runtime_suspend`,
 i801's claim; `nvme_configure_apst` and its quirks (PCI ids, models,
 the DMI checks are exact matches as `dmi_match`); the latency limits
 and the idle choice (`menu_select`'s break at the first state too slow);
-amdgpu (BOCO really off: only a log line, its node never takes part).
+amdgpu (BOCO only while no GPU state is held; PX and BACO a log line).
 
 Further differences found and kept (safe, or documented above):
 
@@ -475,7 +478,7 @@ Further differences found and kept (safe, or documented above):
 ## What is left of 4a
 
 Nothing of the phase's plan. Left by choice, with the reasons above:
-amdgpu BOCO (the driver cannot bring the GPU back from power off),
+amdgpu BOCO past stage 1, PX and BACO (the IP blocks' resume is not built),
 the USB drivers that do not opt in to autosuspend yet (video, card
 readers, Bluetooth, audio, CDC ACM), audio capture's class hold,
 `/dev/cpu_dma_latency`. Not yet run on the laptops: the LPSS and

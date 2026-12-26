@@ -42,7 +42,8 @@ uses
   BusPathTests,
   DisplayPortTests,
   DisplayIoTests,
-  DdcTests;
+  DdcTests,
+  AtomTests;
 
 begin
   RunDiscoveryTests;
@@ -58,6 +59,7 @@ begin
   RunDisplayPortTests;
   RunDisplayIoTests;
   RunDdcTests;
+  RunAtomTests;
   if Failures > 0 then
   begin
     WriteLn('AMDGPU LOGIC TEST: ', Failures, ' of ', Checks, ' checks failed');

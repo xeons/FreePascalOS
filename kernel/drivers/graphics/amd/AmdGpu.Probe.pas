@@ -87,6 +87,8 @@ uses
   AmdGpu.Identify,
   AmdGpu.Common,
   AmdGpu.Psp,
+  AmdGpu.AsicInit,
+  AmdGpu.RuntimePowerMode,
   AmdGpu.VramWindow,
   AmdGpu.Kms,
   AmdGpu.Removal,
@@ -318,12 +320,17 @@ begin
   if not GoesOnAfter(Gpu, AmdStageInterrupts) then
     Exit;
   { The PSP's bootloader and the SMU's firmware expect the state the
-    video BIOS's ASIC init leaves; on a card the firmware did not post
-    (a laptop's discrete GPU may be left so) the driver, which has no
-    ATOM interpreter, stays away from them. }
+    video BIOS's ASIC init leaves; a card the firmware did not post (a
+    laptop's discrete GPU may be left so) is posted first, as
+    amdgpu_device_init does when amdgpu_device_need_post says so. }
+  if not Gpu^.AsicInitDone and not Gpu^.Integrated then
+  begin
+    AmdAnnounceStep(Gpu, 'posting the card: the video BIOS''s ASIC init through the AtomBIOS interpreter');
+    PostAmdGpu(Gpu);
+  end;
   if not Gpu^.AsicInitDone then
   begin
-    AmdLog(Gpu, 'stage 4 (PSP) not run: the firmware did not run ASIC init (or it cannot be told), and the PSP and ' +
+    AmdLog(Gpu, 'stage 4 (PSP) not run: ASIC init did not complete (or it cannot be told), and the PSP and ' +
       'the SMU are not given firmware on a card in an unknown state');
     SayFailed(Gpu, AmdStagePsp);
     PspUp := False;
@@ -429,6 +436,7 @@ begin
   EnterLedgerOwner(LedgerOwnerKernel);
   FullMemoryBarrier;
   Gpu^.BringUpRunning := False;
+  EnableAmdRuntimePower(Gpu);
 end;
 
 procedure StartGpu(Node: PDeviceNode; Pci: PPciDevice; PciIndex: LongInt; FramebufferPhysical: QWord);
@@ -439,6 +447,7 @@ begin
   if Gpu = nil then
     Exit;
   Gpu^.Pci := Pci;
+  Gpu^.Node := Node;
   Gpu^.PciIndex := PciIndex;
   Gpu^.FirmwareFramebufferPhysical := FramebufferPhysical;
   Gpu^.MemoryIndexHigh := -1;
@@ -529,6 +538,9 @@ begin
   { amdgpu_pci_remove (AmdGpu.Removal). }
   AmdGpuDescription.NodeStopRefusal := @RefuseAmdGpuStop;
   AmdGpuDescription.StopDevice := @StopAmdGpu;
+  AmdGpuDescription.RuntimeIdle := @AmdGpuRuntimeIdle;
+  AmdGpuDescription.RuntimeSuspend := @AmdGpuRuntimeSuspend;
+  AmdGpuDescription.RuntimeResume := @AmdGpuRuntimeResume;
   AmdGpuDescription.RemoveDevice := @RemoveAmdGpu;
 end;
 

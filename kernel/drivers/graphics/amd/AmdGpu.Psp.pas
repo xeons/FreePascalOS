@@ -91,6 +91,9 @@ function LoadFirmwareThroughPsp(Gpu: PAmdGpu; const FirmwareFile: TAmdFirmwareFi
   (psp_v13_0_ring_stop's GFX_CTRL_CMD_ID_DESTROY_RINGS); the TMR, in
   VRAM the driver no longer uses, is only let go of (psp_tmr_terminate
   frees its buffer object). The secure OS keeps running. }
+{ amdgpu_psp_wait_for_bootloader, before the video BIOS's ASIC init
+  (amdgpu_device_asic_init on GC 11 and later). }
+function WaitForAmdPspBootloader(Gpu: PAmdGpu): Boolean;
 procedure StopAmdPsp(Gpu: PAmdGpu);
 { What the PSP's state took from the heap: the secure OS's file and
   the state. }
@@ -295,12 +298,10 @@ begin
   Result := ReadIpRegister(Gpu, AmdIpMp0, StateOf(Gpu)^.Registers.SignOfLife) <> 0;
 end;
 
-function WaitForBootloader(Gpu: PAmdGpu): Boolean;
+function WaitForBootloaderOf(Gpu: PAmdGpu; State: PPspState): Boolean;
 var
   Try_: LongInt;
-  State: PPspState;
 begin
-  State := StateOf(Gpu);
   for Try_ := 1 to State^.BootloaderTries do
   begin
     { Quietly but the last time. }
@@ -313,6 +314,23 @@ begin
         WaitMilliseconds, 'the PSP bootloader to be ready (C2PMSG_35 bit 31)'));
   end;
   Result := False;
+end;
+
+function WaitForBootloader(Gpu: PAmdGpu): Boolean;
+begin
+  Result := WaitForBootloaderOf(Gpu, StateOf(Gpu));
+end;
+
+function WaitForAmdPspBootloader(Gpu: PAmdGpu): Boolean;
+var
+  State: ^TPspState;
+begin
+  State := AllocateZeroedKernelMemory(SizeOf(TPspState));
+  if State = nil then
+    Exit(False);
+  ChooseRegisters(Gpu, State);
+  Result := WaitForBootloaderOf(Gpu, State);
+  FreeKernelMemory(State);
 end;
 
 { psp_copy_fw: into the 1 MiB private buffer, the rest zero. }
