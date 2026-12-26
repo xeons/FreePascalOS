@@ -1,6 +1,6 @@
 # The boot set (phase 6 of the driver framework)
 
-<!-- summary: boot modules as built: the boot-set file and its folder on the ESP, the UEFI loader reading them into memory for the kernel, the kernel linking them before the buses make nodes with their entries at their start stages, library modules (usb-core, i8042), the load classes boot and system, what happens when a boot module is missing, damaged or refused, BUILTIN= for development images, the installer, the decisions taken where the design was silent, and the tests -->
+<!-- summary: boot modules as built: the boot-set file and its folder on the ESP, the UEFI loader reading them into memory for the kernel, the kernel linking them before the buses make nodes with their entries at their start stages, library modules (usb-core, i8042), the load classes boot and system, what happens when a boot module is missing, damaged or refused, BUILTIN= for development images, the installer and this machine's boot set (written at install from the devices, kept up to date by the driver service, the generic set the boot menu's second choice), the decisions taken where the design was silent, and the tests -->
 
 This is phase 6 of the [driver framework](driver-framework.md) design
 ("Boot set: modules the boot loader loads", "Built in for development",
@@ -20,7 +20,8 @@ drivers, whichever has the answer.
 | The boot-set file and its folder | `scripts/build-modules.py` (`write_boot_set`), the Makefile's `esp` target |
 | What the kernel's build expects | generated `boot-set-modules.inc` (`ExpectedBootSetText`, `BuiltinModulesText`) |
 | The loader | `boot/uefi/Loader.BootSet.pas` (called from `OsLoader.RunLoader`) |
-| The hand-off | `shared/Boot.Information.pas` (version 9: `BootSetState`, `BootModules`, `MemoryRegionBootModules`) |
+| The hand-off | `shared/Boot.Information.pas` (version 9: `BootSetState`, `BootModules`, `MemoryRegionBootModules`; version 10: `BootSetKind`, `BootSetFileName`) |
+| This machine's set | `userland/lib/devices/Devices.BootSets.pas`, `Installation.BootFiles`, `DriverService.BootSet`, `devices drivers boot-set` |
 | Linking in the kernel | `kernel/modules/Modules.BootSet.pas` |
 | Entries at their stages | `kernel/io/Io.DriverStartup.pas` (`DeferDriverStartup`, `DriverStageRegistration`) |
 | Library modules at load | `kernel/modules/Modules.Loader.pas` |
@@ -50,8 +51,10 @@ these were built in.
 
 The modules are 816 KiB together (usb-core 437 KiB of it), against a
 kernel of 16 MB: the "far smaller than the whole kernel" of the
-design. One boot set, the generic one, is on every image, the
-installed system's too (below, "Decisions").
+design. The generic boot set is on every image; an installed system
+boots a set of its own, written from its devices, with the generic one
+kept beside it as the boot menu's second choice (below, "This
+machine's boot set").
 
 ## The build
 
@@ -177,6 +180,13 @@ devices', which PS/2 starts in) and before any bus makes a node:
 - the files' pages go back to the page allocator (the linked modules
   are copies in the module area).
 
+With a set written for this machine (below) the build's other boot
+modules are *left out*, not missing: one line names them (`[bootset]
+left out of this machine's boot set: virtio-blk nvme ...`), they count
+as no problem, and the summary says `this machine's boot set, 6 of the
+build's left out`; a module read from another file than `boot-set`
+is named after the time (`(boot-set.generic)`).
+
 `driver.builtin-only` links none; `driver.disable=NAME` skips that
 module (and its node says Disabled, as in phase 5).
 
@@ -206,11 +216,68 @@ copy the ESP directory whole, so every image has `\FreePascalOS\boot`.
 The installer's live system keeps the ESP's files in
 `/var/cache/installer/esp`, and `Installation.BootFiles` copies the
 whole `\FreePascalOS` folder (but `options.txt`, `menu.txt` and the
-reports) to the new ESP: the installed system has the same boot set.
-`make install-test` checks the installed ESP has the boot-set file and
-every module it names, and boots the installed system (from virtio-blk)
+reports) to the new ESP, then writes this machine's boot set over the
+copied one, which stays as `boot-set.generic` (below, "This machine's
+boot set").
+`make install-test` checks the installed ESP has this machine's
+boot-set file, the generic one and every module they name, and boots the installed system (from virtio-blk)
 with them; `make installer-image-test` checks the live image carries
 them.
+
+## This machine's boot set
+
+The design's answer to its open question 1, as built: the installer
+writes a boot set for the machine it runs on, from the devices the live
+system drives (the disk it installs to among them), and keeps the
+generic one beside it:
+
+    \FreePascalOS\boot\boot-set          this machine's: a "machine"
+                                        line, then its modules
+    \FreePascalOS\boot\boot-set.generic  the build's, as the medium had it
+    \FreePascalOS\menu.txt               timeout = 0: the first choice
+                                        at once; the second, "with the
+                                        generic boot set", adds
+                                        bootset=generic
+
+`Devices.BootSets` chooses: a boot module of the generic set stays when
+one of its drivers drives a device here (the device manager's module
+list, each copy's `Nodes`), when it has no rules in `modules.index`
+(`i8042`: no device of its own to judge it by), or when a module that
+stays depends on it (`usb-core` for `usb-hid`); the rest are left out,
+and the file says which and why each stays (`# ahci: drives 1
+device`). On a q35 machine installing onto virtio-blk from an AHCI
+medium without USB that is `ahci virtio-blk i8042`.
+
+The loader reads `boot-set` as before; a `machine` line marks the set
+(`BootSetKind`), and its line says so: `Boot set: this machine's, 3 of
+3 modules read`. The kernel option `bootset=NAME` reads
+`boot-set.NAME` instead (`Boot set: \FreePascalOS\boot\boot-set.generic
+(bootset=)`), and `boot-set` when there is no such file (said in red);
+the boot menu's second choice is that option. A module the set left out
+that a device turns out to need is loaded from `/lib/modules` by the
+boot pass, as any missing boot module; the disk the system volume is
+on is the one that has to be in the set, and the generic choice covers
+a disk moved to another machine or a controller switched to another
+mode.
+
+**After driver changes.** The driver service (`DriverService.BootSet`,
+on its boot record thread) reads the module list at each look; when the
+modules driving devices change (a module loaded from `/lib/modules` for
+a disk controller or a USB keyboard the set left out, `drivers load`, a
+swap or reload), it writes the set again with what drives devices now
+added (`driverservice: this machine's boot set now has usb-core
+usb-hid`). It only adds: a module the set had stays though it drives
+nothing this boot (a disk unplugged for one boot keeps its driver); a
+module the generic set no longer names is dropped. An image that was
+never installed keeps the generic set: only a set with a `machine` line
+is touched. The module files are not rewritten: both sets use the
+ESP's `NAME.fmod`, which the installer copied.
+
+`devices drivers boot-set` (and `drivers boot-set`) shows the boot
+volume's set, the generic one and what this machine's would hold now;
+`drivers boot-set machine` writes this machine's now (an image made
+with `make-usb-image.sh` and installed by hand), `drivers boot-set
+generic` makes the generic one the boot set again (root).
 
 ## Built in for development
 
@@ -227,14 +294,26 @@ kernel says `built into this kernel` if a stale file names one.
 
 Where the design was silent or left a choice:
 
-- **One generic boot set everywhere, the installed system too** (open
-  question 1). The installer copies the live image's set rather than
-  writing one per machine: 816 KiB is little on a 256 MiB ESP, a disk
-  moved to another machine (or its controller switched from RAID to
-  AHCI) still boots, and nothing has to guess the machine's storage
-  path. Linux's distributions ship a generic initramfs too unless told
-  to make a host-only one (`dracut --hostonly`). A per-machine set stays
-  possible: the file is a list, the kernel links what it names.
+- **A boot set for the machine, the generic one beside it** (open
+  question 1, the design's proposal). At first the installer copied the
+  live image's set; it now writes one from the machine's devices, as
+  `dracut --hostonly` makes a host-only initramfs from the running
+  system, and keeps the generic set as the boot menu's second choice,
+  as distributions keep a generic "rescue" initramfs entry. A disk
+  moved to another machine, or a controller switched from RAID to AHCI,
+  boots with that choice. Chosen by the devices each module drives (the
+  device manager's list), not by guessing the storage path: every
+  storage and input module that drives something stays, which is the
+  disk's controller and the keyboard's.
+- **The set grows, never shrinks, after the installation.** The driver
+  service adds what comes to drive devices and keeps what the set had,
+  so an absent device costs at most a module's link time; removing a
+  module would turn one boot with a disk unplugged into a boot without
+  its driver.
+- **No new boot information beyond the kind and the file name**
+  (version 10): the loader tells the kernel the set is the machine's,
+  so the build's other modules are not reported missing; the rest of
+  the hand-off is as before.
 - **Classes `boot` and `system`.** `boot` is the boot set; the old
   always-loaded class (the Framework EC, AMD's PMC: drivers with no
   node of their own) is now `system`, as NT's `SERVICE_SYSTEM_START`
@@ -265,6 +344,12 @@ Where the design was silent or left a choice:
   needs no boot module because the system volume is the RAM disk the
   loader fetched. The design's "network card drivers when booting from
   the network" has nothing to do yet.
+- **arm64 hardware builds everything in.** arm64 builds every module
+  in (`BUILTIN=all`, an empty boot set) and stays so: its boards boot
+  from one SD card or disk whose controller is known per board, the
+  device tree names it, and no arm64 machine needs a choice of storage
+  drivers at boot; `BUILTIN=` on arm64 still builds the boot set (zero
+  warnings) for when a board needs one.
 - **mmc-core, virtio-pci, hid-core stay in the kernel** as library
   units: they serve drivers on both sides (the Wi-Fi SDIO path, virtio's
   other devices, I2C and Bluetooth HID), and moving them into library
@@ -424,17 +509,15 @@ boot pass.
 
 ## Left for later
 
-- A per-machine boot set written by the installer, with the generic one
-  as a boot menu fallback (the design's proposal for question 1).
-- The boot set on arm64 hardware: arm64 builds every module in until a
-  board has loaded one (phase 5); `BUILTIN=` on arm64 builds the boot
-  set (zero warnings) but no arm64 machine has linked it.
-- Replacing a boot module while running is phase 7 (unload).
+- Nothing of the design's: arm64 hardware is decided above, and a
+  boot module is replaced while running as any module is, by phase 7's
+  swap (`drivers reload`; the system volume's driver is refused, as for
+  any module).
 
 ## Tests
 
 `make boot-set-qemu-test` (`scripts/test-boot-set.py`, QEMU q35 with
-KVM when there, 12 boots, 48 checks):
+KVM when there, 15 boots, 60 checks):
 
 - the system volume on AHCI, virtio-blk, NVMe, a USB stick and an SD
   card (SDHCI 3.00): the loader read the whole set, the kernel linked
@@ -460,6 +543,19 @@ KVM when there, 12 boots, 48 checks):
 - no boot-set file: the loader says so, the kernel names the eight
   modules its build expected, and under the storage summary `ahci:
   missing`.
+
+Also: this machine's set (ahci and i8042, the generic one as
+`boot-set.generic`): the loader reads it as the machine's, the kernel
+links both and leaves the other six out without a problem, the USB
+keyboard's `usb-core` and `usb-hid` load from `/lib/modules`, the driver
+service adds them to the set and says so, `drivers boot-set` shows both
+sets, `drivers boot-set generic` puts the generic one back;
+`bootset=generic` reads `boot-set.generic` and links all eight;
+`bootset=nosuch` is said and `boot-set` read. `make install-test`
+checks the installed ESP's set is the machine's (`ahci`, `virtio-blk`,
+no NVMe, SD or USB storage), `boot-set.generic` and every module it
+names, `menu.txt`'s two choices, and that the installed system boots
+the machine's set with nothing missing.
 
 `make module-loader-qemu-test` (36 checks) checks the boot set linked
 from the boot set beside the boot pass's modules, and that nothing else

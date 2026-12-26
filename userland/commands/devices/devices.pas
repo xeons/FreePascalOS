@@ -209,6 +209,9 @@ const
     '  drivers health [DEVICE] [diagnose|dump|recover|clear|dumps REPORTER]'#10 +
     '                       the drivers'' health reporters (dump, recover, clear: root);'#10 +
     '                       dumps: the dumps saved in /var/log/devices'#10 +
+    '  drivers boot-set [machine|generic]'#10 +
+    '                       the boot volume''s boot set; machine: this machine''s written'#10 +
+    '                       now, generic: the generic one again (root)'#10 +
     '  check DRIVER cycle=N cycle every device DRIVER drives'#10 +
     '  find TEXT            the devices that mention TEXT'#10 +
     '  report               write the hardware report with the devices'#10 +

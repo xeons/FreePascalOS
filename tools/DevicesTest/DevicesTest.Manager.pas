@@ -58,7 +58,7 @@ uses
   Devices.Timeline,
   Devices.BootHistory,
   Devices.HealthDumps,
-
+  Devices.BootSets,
   Devices.DeviceSettings,
   Devices.Parity,
   Devices.DriverTexts,
@@ -464,6 +464,66 @@ end;
 
 { Devices.HealthDumps: files numbered per reporter, the newest kept,
   a device id made a folder name, a long dump cut, the folder's cap. }
+{ This machine's boot set (Devices.BootSets) chosen from a module list. }
+procedure CheckBootSets;
+const
+  GenericText = '# comment'#10'interface 00AB'#10'module ahci'#10'module virtio-blk'#10'module nvme'#10 +
+    'module usb-core'#10'module sdhci'#10'module usb-storage'#10'module usb-hid'#10'module i8042'#10;
+  IndexText = 'interface 00AB'#10'module ahci'#10'rule pci pci:c010601'#10'module virtio-blk'#10'rule pci x'#10 +
+    'module nvme'#10'rule pci y'#10'module usb-core'#10'library'#10'rule pci z'#10'module sdhci'#10'rule pci s'#10 +
+    'module usb-storage'#10'depends usb-core'#10'rule usb a'#10'module usb-hid'#10'depends usb-core'#10 +
+    'rule usb b'#10'module i8042'#10'library'#10;
+var
+  Generic, None, Written, Again: TBootSetFile;
+  Index: TIndexedModules;
+  ModuleUses: TBootSetModuleUses;
+  Chosen, Grown: TMachineBootSet;
+  Text: string;
+begin
+  Generic := ParseBootSetText(GenericText);
+  Check((Length(Generic.Modules) = 8) and not Generic.Machine and (Generic.InterfaceLine = 'interface 00AB'),
+    'boot sets: the generic file read (8 modules, no machine line)');
+  Index := ParseModuleIndex(IndexText);
+  Check((Length(Index) = 8) and (Length(Index[6].Depends) = 1) and (Index[6].Depends[0] = 'usb-core') and
+    (Index[7].RuleCount = 0), 'boot sets: modules.index read (depends, rules)');
+  SetLength(ModuleUses, 4);
+  ModuleUses[0].Name := 'ahci';
+  ModuleUses[0].Nodes := 1;
+  ModuleUses[1].Name := 'virtio-blk';
+  ModuleUses[1].Nodes := 2;
+  ModuleUses[2].Name := 'usb-hid';
+  ModuleUses[2].Nodes := 0;
+  ModuleUses[3].Name := 'nvme';
+  ModuleUses[3].Nodes := 0;
+  None := Default(TBootSetFile);
+  Chosen := ChooseMachineBootSet(Generic, Index, ModuleUses, None);
+  Check(SameModules(Chosen.Modules, ['ahci', 'virtio-blk', 'i8042']),
+    'boot sets: a disk on AHCI and virtio: those drivers and i8042 (no rules) stay (' +
+    string.Join(' ', Chosen.Modules) + ')');
+  Check(SameModules(Chosen.LeftOut, ['nvme', 'usb-core', 'sdhci', 'usb-storage', 'usb-hid']),
+    'boot sets: the rest left out, in the generic order');
+  Check((Chosen.Reasons[1] = 'drives 2 devices') and (Chosen.Reasons[2] = 'no rules: nothing to judge it by'),
+    'boot sets: each kept module says why');
+  Text := MachineBootSetText(Generic, Chosen, 'the test');
+  Written := ParseBootSetText(Text);
+  Check(Written.Machine and SameModules(Written.Modules, Chosen.Modules) and (Written.InterfaceLine = 'interface 00AB'),
+    'boot sets: the written file reads back as this machine''s, the interface line kept');
+  Check(Pos('# Left out: nvme usb-core sdhci usb-storage usb-hid', Text) > 0, 'boot sets: the file names what it left out');
+  { A USB keyboard's usb-hid comes to drive a device: it and usb-core
+    join; what the set had stays though it drives nothing now. }
+  ModuleUses[0].Nodes := 0;
+  ModuleUses[2].Nodes := 1;
+  Grown := ChooseMachineBootSet(Generic, Index, ModuleUses, Written);
+  Check(SameModules(Grown.Modules, ['ahci', 'virtio-blk', 'usb-core', 'usb-hid', 'i8042']),
+    'boot sets: usb-hid driving a keyboard joins with usb-core, which it needs; ahci stays (' +
+    string.Join(' ', Grown.Modules) + ')');
+  Check(Grown.Reasons[2] = 'usb-hid needs it', 'boot sets: usb-core is there because usb-hid needs it');
+  Again := ParseBootSetText('machine'#10'module ahci'#10'module gone-module'#10);
+  Grown := ChooseMachineBootSet(Generic, Index, ModuleUses, Again);
+  Check(not SameModules(Grown.Modules, Again.Modules) and (Pos('gone-module', string.Join(' ', Grown.Modules)) = 0),
+    'boot sets: a module the generic set no longer names is dropped');
+  Check(Pos('bootset=generic', MachineBootMenuText) > 0, 'boot sets: the boot menu''s second choice is the generic set');
+end;
 
 procedure CheckHealthDumps(const Scratch: string);
 var
@@ -904,6 +964,7 @@ begin
   WriteDeviceManagerRecording(Folder);
   CheckBootHistory(Scratch, Folder);
   CheckHealthDumps(Scratch);
+  CheckBootSets;
   CheckDeviceSettings(Scratch);
   CheckDriverTools(Scratch);
   CheckShiftingRead(Folder);

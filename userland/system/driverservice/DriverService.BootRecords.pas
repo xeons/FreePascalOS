@@ -30,7 +30,8 @@
   persistent device settings: DriverService.Settings), and each look
   approves the USB4 devices allowed that came (ApplyApprovalsNow) and
   saves the health reporters' held dumps as files
-  (DriverService.HealthDumps).
+  (DriverService.HealthDumps) and keeps this machine's boot set up to
+  date (DriverService.BootSet).
 }
 unit DriverService.BootRecords;
 
@@ -57,7 +58,8 @@ uses
   Devices.ManagerKernel,
   Devices.BootHistory,
   DriverService.Settings,
-  DriverService.HealthDumps;
+  DriverService.HealthDumps,
+  DriverService.BootSet;
 
 const
   DevicesPath = '/dev/devices';
@@ -136,6 +138,7 @@ begin
       end;
       ApplyApprovalsNow;
       SaveHeldHealthDumps(Reader, Boot.Number);
+      KeepMachineBootSet(Reader);
       Sleep(SaveCheckMilliseconds);
     until Terminated;
   finally

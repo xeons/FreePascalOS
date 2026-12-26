@@ -44,6 +44,13 @@ any disk is there.
 - A file that is no module (sdhci): the loader says so and skips it.
 - No boot-set file: the loader and the kernel say the boot set is
   missing, naming the modules this kernel's build expected.
+- This machine's boot set (an installed system's: ahci and i8042, the
+  generic one as boot-set.generic): read and linked as such, the others
+  left out and not missing; the USB keyboard's usb-core and usb-hid
+  come from /lib/modules and the driver service adds them to the set;
+  drivers boot-set shows both, drivers boot-set generic puts the
+  generic one back; bootset=generic (the boot menu's second choice)
+  reads boot-set.generic, and bootset= naming no file reads boot-set.
 
     test-boot-set.py [--storage-only] <esp-directory> <system-disk-image>
 
@@ -125,8 +132,23 @@ def elf_section(data, wanted):
     raise KeyError(wanted)
 
 
+def esp_image(folder, path):
+    """An MBR disk with one FAT16 partition holding folder: QEMU's vvfat
+    (fat:rw:) asserts when a program replaces a file by renaming over it,
+    which is how the driver service writes the boot set."""
+    with open(path, 'wb') as stream:
+        stream.truncate(128 * 1024 * 1024)
+    subprocess.run(['sfdisk', '-q', path], input=b'label: dos\nstart=2048, type=ef\n', check=True,
+                   stdout=subprocess.DEVNULL)
+    subprocess.run(['mkfs.fat', '-F', '16', '--offset', '2048', '-n', 'FPOSBOOT', path,
+                    str((128 * 1024 * 1024 - 2048 * 512) // 1024)], check=True, stdout=subprocess.DEVNULL)
+    image = path + '@@1M'
+    subprocess.run(['mcopy', '-s', '-Q', '-i', image] + [os.path.join(folder, name) for name in os.listdir(folder)] +
+                   ['::'], check=True)
+
+
 class Machine:
-    def __init__(self, name, options, disk, devices=(), change_esp=None):
+    def __init__(self, name, options, disk, devices=(), change_esp=None, image=False):
         self.name = name
         self.directory = os.path.join(work, name)
         os.makedirs(self.directory)
@@ -138,6 +160,11 @@ class Machine:
             file.write(('mode=text autologin=root ' + options + ' ' +
                         os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
         shutil.copy(firmware_variables, os.path.join(self.directory, 'vars.fd'))
+        if image:
+            esp_image(esp, os.path.join(self.directory, 'esp.img'))
+            boot_drive = 'format=raw,file=' + os.path.join(self.directory, 'esp.img')
+        else:
+            boot_drive = 'format=raw,file=fat:rw:' + esp
         os.mkfifo(os.path.join(self.directory, 'serial.out'))
         os.mkfifo(os.path.join(self.directory, 'serial.in'))
         accelerator = ['-accel', 'kvm'] if os.access('/dev/kvm', os.W_OK) else []
@@ -145,7 +172,7 @@ class Machine:
             'qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '1G', '-smp', '2'] + accelerator + [
             '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
             '-drive', 'if=pflash,format=raw,file=' + os.path.join(self.directory, 'vars.fd'),
-            '-drive', 'format=raw,file=fat:rw:' + esp,
+            '-drive', boot_drive,
             '-device', 'qemu-xhci,id=xhci,p2=8,p3=8',
             '-device', 'usb-kbd,bus=xhci.0'] + disk + list(devices) + [
             '-serial', 'pipe:' + os.path.join(self.directory, 'serial'),
@@ -154,6 +181,37 @@ class Machine:
             stderr=open(os.path.join(self.directory, 'qemu-errors.log'), 'wb'))
         self.serial_out = os.open(os.path.join(self.directory, 'serial.out'), os.O_RDONLY | os.O_NONBLOCK)
         self.received = bytearray()
+        self.serial_in = None
+        self.counter = 0
+
+    def open_input(self):
+        deadline = time.time() + 30
+        while self.serial_in is None and time.time() < deadline and self.qemu.poll() is None:
+            try:
+                descriptor = os.open(os.path.join(self.directory, 'serial.in'), os.O_WRONLY | os.O_NONBLOCK)
+                os.set_blocking(descriptor, True)
+                self.serial_in = os.fdopen(descriptor, 'wb', buffering=0)
+            except OSError:
+                time.sleep(0.1)
+        return self.serial_in is not None
+
+    def run(self, command, seconds=60):
+        """Types command into the shell: what it printed and whether it exited 0."""
+        if not self.open_input():
+            return '', False
+        self.counter += 1
+        marker = 'DONE%d' % self.counter
+        start = len(self.received)
+        for byte in (command + '; echo ' + marker + '-$?').encode() + b'\r':
+            try:
+                self.serial_in.write(bytes([byte]))
+            except BrokenPipeError:
+                return '', False
+            time.sleep(0.01)
+        self.wait_for(re.escape(marker) + r'-\d', seconds)
+        text = self.received[start:].decode('utf-8', 'replace')
+        found = re.search(re.escape(marker) + r'-(\d+)', text[len(command):])
+        return text, found is not None and found.group(1) == '0'
 
     def wait_for(self, pattern, seconds):
         end = time.time() + seconds
@@ -367,6 +425,86 @@ check('no module: the rest linked',
 check('no module: the shell started', shell)
 
 # --- no boot-set file ----------------------------------------------------------------
+
+
+# --- this machine's boot set (written by the installer) -----------------------
+
+
+def machine_set(names):
+    """An installed system's boot folder: boot-set for this machine
+    (names), the build's kept as boot-set.generic."""
+    def change(folder):
+        shutil.copy(os.path.join(folder, 'boot-set'), os.path.join(folder, 'boot-set.generic'))
+        with open(os.path.join(folder, 'boot-set.generic')) as stream:
+            interface = [line for line in stream if line.startswith('interface ')]
+        with open(os.path.join(folder, 'boot-set'), 'w') as stream:
+            stream.write('# this machine\'s boot set, as the installer writes it\nmachine\n' + ''.join(interface) +
+                         ''.join('module %s\n' % name for name in names))
+    return change
+
+
+left_out = [name for name in boot_set if name not in ('ahci', 'i8042')]
+machine = Machine('machine-set', '', system_disk_arguments('ahci', system_disk), change_esp=machine_set(['ahci', 'i8042']),
+                  image=True)
+shell = machine.wait_for(SHELL, 180)
+log = machine.log()
+check('this machine\'s set: the loader reads it as such',
+      has(log, r"Boot set: this machine's, 2 of 2 modules read"))
+check('this machine\'s set: the kernel links both, the build\'s others left out, not missing',
+      has(log, r"\[bootset\] linked 2 of the 2 modules the loader passed in \d+ ms; this machine's boot set, %d of "
+               r"the build's left out\r?$" % len(left_out)) and
+      has(log, r"\[bootset\] left out of this machine's boot set: " + re.escape(' '.join(left_out))) and
+      not has(log, r'\[bootset\] \S+: not in the boot set'))
+check('this machine\'s set: the USB keyboard\'s usb-core and usb-hid come from /lib/modules',
+      has(log, r'\[modules\] linked usb-core at (?!.*from the boot set)') and
+      has(log, r'\[modules\] linked usb-hid at (?!.*from the boot set)'))
+check('this machine\'s set: the shell started', shell)
+grown = ''
+for attempt in range(15):
+    grown, ok = machine.run('cat /volumes/disk0p1/FreePascalOS/boot/boot-set')
+    if ok and re.search(r'^module usb-hid', grown, re.M):
+        break
+    time.sleep(2)
+check('this machine\'s set: the driver service adds usb-core and usb-hid, which now drive devices',
+      re.search(r'^machine', grown, re.M) and re.search(r'^module usb-core', grown, re.M) and
+      re.search(r'^module usb-hid', grown, re.M) and re.search(r'^module ahci', grown, re.M) and
+      not re.search(r'^module nvme', grown, re.M))
+text, ok = machine.run('log -s driverservice -g "boot set"')
+check('this machine\'s set: the driver service says so',
+      ok and re.search(r"this machine's boot set now has [^\n]*usb-core", text) and
+      re.search(r"this machine's boot set now has [^\n]*usb-hid", text))
+text, ok = machine.run('drivers boot-set')
+check('drivers boot-set: this machine\'s, and the generic one',
+      ok and "boot set: this machine's" in text and 'generic (boot-set.generic' in text and
+      re.search(r"this machine's now: ahci usb-core usb-hid i8042; left out: virtio-blk nvme sdhci usb-storage", text))
+text, ok = machine.run('drivers boot-set generic')
+again, ok2 = machine.run('cat /volumes/disk0p1/FreePascalOS/boot/boot-set')
+check('drivers boot-set generic: the generic set is the boot set again',
+      ok and ok2 and not re.search(r'^machine', again, re.M) and
+      all(re.search(r'^module %s\r?$' % re.escape(name), again, re.M) for name in boot_set))
+machine.stop()
+
+machine = Machine('generic-choice', 'bootset=generic', system_disk_arguments('ahci', system_disk),
+                  change_esp=machine_set(['ahci', 'i8042']))
+shell = machine.wait_for(SHELL, 180)
+log = machine.log()
+machine.stop()
+count = len(boot_set)
+check('the boot menu\'s generic choice (bootset=generic): the loader reads boot-set.generic, every module',
+      has(log, r'Boot set: \\FreePascalOS\\boot\\boot-set\.generic \(bootset=\)') and
+      has(log, r'Boot set: %d of %d modules read' % (count, count)))
+check('the generic choice: the kernel links them all from it',
+      has(log, r'\[bootset\] linked %d of the %d modules the loader passed in \d+ ms \(boot-set\.generic\)\r?$' %
+          (count, count)))
+check('the generic choice: the shell started', shell)
+
+machine = Machine('no-such-set', 'bootset=nosuch', system_disk_arguments('ahci', system_disk))
+shell = machine.wait_for(SHELL, 180)
+log = machine.log()
+machine.stop()
+check('bootset= naming no file: said, and boot-set read instead',
+      has(log, r'Boot set: bootset=nosuch names no boot set on the boot volume: reading boot-set') and
+      has(log, r'Boot set: %d of %d modules read' % (count, count)) and shell)
 
 
 def remove_set(folder):

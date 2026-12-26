@@ -88,6 +88,8 @@ uses
   Devices.DriverTexts,
   Devices.Parity,
   Devices.PersistentActions,
+  Devices.BootSets,
+  Util.BootOptions,
   DevicesCommand.Manager;
 
 const
@@ -502,6 +504,90 @@ begin
   end;
 end;
 
+function ReadText(const Path: string): string;
+var
+  Lines: TStringList;
+begin
+  Result := '';
+  if not FileExists(Path) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.LoadFromFile(Path);
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+  end;
+end;
+
+{ drivers boot-set [machine|generic]: the boot volume's boot set, or
+  this machine's written now, or the generic one made the boot set
+  again (docs/architecture/boot-set.md). }
+procedure BootSetCommand(Source: TDeviceSource; Operands: TStrings);
+var
+  Volume, Folder, IndexText: string;
+  Current, Generic: TBootSetFile;
+  ModuleUses: TBootSetModuleUses;
+  Chosen: TMachineBootSet;
+  Update: TBootSetUpdate;
+  Lines: TStringList;
+  Text: string;
+begin
+  Volume := FindBootVolume;
+  if Volume = '' then
+    Fail(1, 'drivers boot-set: no writable boot volume is mounted');
+  Folder := Volume + '/FreePascalOS';
+  if (Operands.Count = 2) and (Operands[1] = 'machine') then
+  begin
+    NeedRoot('boot-set');
+    if not UpdateMachineBootSet(Folder, 'drivers boot-set machine', Source.DeviceManager, False, Update) then
+      Fail(1, 'drivers boot-set machine: ' + Update.Problem);
+    Text := '';
+    if not Update.Changed then
+      Text := ' (as it was)';
+    WriteLn(Format('drivers boot-set machine: %s/boot/boot-set: %s; left out: %s%s', [Folder,
+      string.Join(' ', Update.Modules), string.Join(' ', Update.LeftOut), Text]));
+    Exit;
+  end;
+  if (Operands.Count = 2) and (Operands[1] = 'generic') then
+  begin
+    NeedRoot('boot-set');
+    if not FileExists(Folder + '/boot/' + GenericBootSetFileName) then
+      Fail(1, 'drivers boot-set generic: no ' + Folder + '/boot/' + GenericBootSetFileName +
+        ' (the boot set is the generic one)');
+    Lines := TStringList.Create;
+    try
+      Lines.Text := ReadText(Folder + '/boot/' + GenericBootSetFileName);
+      Lines.SaveToFile(Folder + '/boot/' + BootSetFileName);
+    finally
+      Lines.Free;
+    end;
+    WriteLn('drivers boot-set generic: ', Folder, '/boot/boot-set is the generic one again');
+    Exit;
+  end;
+  if Operands.Count <> 1 then
+    FailWithUsageHint('usage: drivers boot-set [machine|generic]');
+  Current := ParseBootSetText(ReadText(Folder + '/boot/' + BootSetFileName));
+  if Current.Machine then
+    WriteLn('boot set: this machine''s (', Folder, '/boot/boot-set): ', string.Join(' ', Current.Modules))
+  else
+    WriteLn('boot set: the generic one (', Folder, '/boot/boot-set): ', string.Join(' ', Current.Modules));
+  if FileExists(Folder + '/boot/' + GenericBootSetFileName) then
+  begin
+    Generic := ParseBootSetText(ReadText(Folder + '/boot/' + GenericBootSetFileName));
+    WriteLn('generic (boot-set.generic, the boot menu''s bootset=generic): ', string.Join(' ', Generic.Modules));
+  end
+  else
+    Generic := Current;
+  IndexText := ReadText(RunningModuleIndexPath);
+  if (IndexText <> '') and ReadModuleUses(Source.DeviceManager, ModuleUses) then
+  begin
+    Chosen := ChooseMachineBootSet(Generic, ParseModuleIndex(IndexText), ModuleUses, Current);
+    WriteLn('this machine''s now: ', string.Join(' ', Chosen.Modules), '; left out: ',
+      string.Join(' ', Chosen.LeftOut));
+  end;
+end;
+
 function RunDriversSubcommand(Source: TDeviceSource; Tree: TDeviceTree; Operands: TStrings; AsJson, Installed,
   Yes: Boolean): Boolean;
 var
@@ -577,6 +663,8 @@ begin
   end
   else if Verb = 'trace' then
     TraceCommand(Source, Tree, Operands)
+  else if Verb = 'boot-set' then
+    BootSetCommand(Source, Operands)
   else if Verb = 'install' then
   begin
     NeedCount(Operands, 2, 'install FILE|PACKAGE');
