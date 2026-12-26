@@ -518,6 +518,13 @@ begin
   Ath11kWmiAttach(Wmi^, Platform, Htc, Scenario.CreditFlow, Scenario.SinglePdevOnly, Scenario.RxdmaPerPdev,
     Scenario.MaximumRadios);
   Wmi^.Endpoints[0] := 1;
+  { ath11k_wmi_attach's mode, which ath11k_htc_init's endpoint count
+    follows. }
+  if Scenario.SinglePdevOnly and (Scenario.RxdmaPerPdev > 1) then
+    Check(Wmi^.PreferredHardwareMode = WmiHostHwModeSingle, 'ath11k wmi ' + Scenario.Name +
+      ': attach prefers the single mode')
+  else
+    Check(Wmi^.PreferredHardwareMode = WmiHostHwModeMax, 'ath11k wmi ' + Scenario.Name + ': attach prefers none');
   for Index := 0 to High(Scenario.Events) do
   begin
     Event := HexBytes(Scenario.Events[Index].Data);

@@ -2550,7 +2550,7 @@ the ath10k port for QCA9377, QCA6174 and QCA6164: probe and bring-up order, firm
 
 ### [Qualcomm Wi-Fi (ath11k)](architecture/wireless-ath11k.md)
 
-the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI host, the IPC router and QMI, the firmware conversation to firmware ready, the generated tables and their host tests, what is left before an adapter
+the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI host, the IPC router and QMI, the firmware conversation, the HAL, copy engines, HTC, HTT's version and WMI to the unified ready event, the definitions generated from Linux's headers and the host tests that run Linux's own hal.c and wmi.c, what is left before an adapter
 
 - [Qualcomm 802.11ax Wi-Fi (ath11k: QCA6390, WCN6855, QCN9074)](architecture/wireless-ath11k.md#qualcomm-80211ax-wi-fi-ath11k-qca6390-wcn6855-qcn9074)
   - [Units](architecture/wireless-ath11k.md#units)

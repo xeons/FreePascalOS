@@ -128,7 +128,8 @@ type
   end;
 
 { ath11k_htc_init, with the WMI endpoint count of the preferred hardware
-  mode (ath11k_wmi_attach leaves it WMI_HOST_HW_MODE_MAX: the radios). }
+  mode ath11k_wmi_attach chose (WMI_HOST_HW_MODE_MAX: the radios;
+  WMI_HOST_HW_MODE_SINGLE on single-pdev chips with two RXDMAs: one). }
 function Ath11kHtcInitialize(var Htc: TAth11kHtc; const Platform: TAth11kHtcPlatform; CreditFlow,
   SupportsShadowRegisters: Boolean; ServiceMap: PAth11kServicePipe; ServiceMapLength: Integer;
   PreferredHardwareMode, MaximumRadios: LongWord): Integer;

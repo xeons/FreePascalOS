@@ -614,20 +614,13 @@ end;
 { ath11k_core_start from HTC's ready message: ath11k_dp_htt_connect,
   ath11k_wmi_connect, ath11k_htc_start, the service ready wait,
   ath11k_wmi_cmd_init, the unified ready wait, the DBS hardware mode of
-  single-pdev chips with two RXDMAs, and HTT's version. ath11k_wmi_attach
-  goes here too: it only sets the preferred hardware mode, which HTC's
-  initialization reads as Linux's does (WMI_HOST_HW_MODE_MAX). }
+  single-pdev chips with two RXDMAs, and HTT's version. }
 function StartWmi(Device: PQualcommDevice): Integer;
 var
-  Platform: TAth11kWmiPlatform;
   Parameters: PAth11kHardwareParameters;
   Index: Integer;
 begin
   Parameters := Device^.Parameters;
-  ZeroMemory(@Platform, SizeOf(Platform));
-  Platform.Context := Device;
-  Ath11kWmiAttach(Device^.Wmi, Platform, @Device^.Htc, Parameters^.CreditFlow, Parameters^.SinglePdevOnly,
-    Parameters^.RxdmaPerPdev, Parameters^.MaximumRadios);
   Result := Ath11kHttConnect(Device^.Htt, @Device^.Htc, Device, nil);
   if Result <> 0 then
   begin
@@ -704,6 +697,7 @@ end;
 function StartWlan(Device: PQualcommDevice): Integer;
 var
   HtcPlatform: TAth11kHtcPlatform;
+  WmiPlatform: TAth11kWmiPlatform;
 begin
   Ath11kCopyEngineShadowConfiguration(Device^.Engines);
   Result := Ath11kQmiFirmwareStart(Device^.Qmi, Ath11kFirmwareModeNormal,
@@ -723,6 +717,13 @@ begin
     Exit;
   end;
   Device^.EnginesReady := True;
+  { ath11k_wmi_attach: the preferred hardware mode HTC's endpoint count
+    follows (WMI_HOST_HW_MODE_SINGLE on single-pdev chips with two
+    RXDMAs: one WMI endpoint). }
+  ZeroMemory(@WmiPlatform, SizeOf(WmiPlatform));
+  WmiPlatform.Context := Device;
+  Ath11kWmiAttach(Device^.Wmi, WmiPlatform, @Device^.Htc, Device^.Parameters^.CreditFlow,
+    Device^.Parameters^.SinglePdevOnly, Device^.Parameters^.RxdmaPerPdev, Device^.Parameters^.MaximumRadios);
   ZeroMemory(@HtcPlatform, SizeOf(HtcPlatform));
   HtcPlatform.Context := Device;
   HtcPlatform.Send := @HtcSend;
@@ -731,7 +732,7 @@ begin
   HtcPlatform.PollSendCompleted := @HtcPollSendCompleted;
   Result := Ath11kHtcInitialize(Device^.Htc, HtcPlatform, Device^.Parameters^.CreditFlow,
     Device^.Parameters^.SupportsShadowRegisters, Ath11kServicePipeTables[Device^.Tables^.ServiceMapTable],
-    Device^.Parameters^.ServiceMapLength, WmiHostHwModeMax, Device^.Parameters^.MaximumRadios);
+    Device^.Parameters^.ServiceMapLength, Device^.Wmi.PreferredHardwareMode, Device^.Parameters^.MaximumRadios);
   if Result <> 0 then
   begin
     ReportNumber(Device, 'failed to init htc: ', Result);

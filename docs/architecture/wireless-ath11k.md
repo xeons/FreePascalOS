@@ -1,6 +1,6 @@
 # Qualcomm Wi-Fi (ath11k)
 
-<!-- summary: the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI host, the IPC router and QMI, the firmware conversation to firmware ready, the generated tables and their host tests, what is left before an adapter -->
+<!-- summary: the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI host, the IPC router and QMI, the firmware conversation, the HAL, copy engines, HTC, HTT's version and WMI to the unified ready event, the definitions generated from Linux's headers and the host tests that run Linux's own hal.c and wmi.c, what is left before an adapter -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md). The 802.11 layer the driver
@@ -53,11 +53,41 @@ MHI) are in the generated parameter table but have no bus driver.
   - `tools/WirelessTest/WirelessTest.QualcommLayouts.inc` by
     `make-qualcomm-layouts.py`: MHI and QRTR sizes, offsets and
     constants, and `ath11k/mhi.c`'s controller configurations.
+  - `QualcommWireless.HalDefinitions` and `QualcommWireless.WmiDefinitions`
+    by `tools/WirelessTest/make-qualcomm-wlan.py`: the top-level
+    definitions of `hal*.h`, `rx_desc.h`, `ce.h`, `htc.h`, `dp*.h`,
+    `hw.h` and `wmi.h` copied into one C file, compiled, and what does
+    not compile alone (host structures with locks, macros of the
+    driver's state; `build/qualcomm-wlan-left-out.txt`) left out one gcc
+    error at a time. Every device structure is a packed record at gcc's
+    offsets (bit fields and unions as reserved bytes), every `#define`
+    and enum member as gcc evaluates it (the numbers of `core.h`,
+    `reg.h`, `mac.h`, `debug.h`, `dp_tx.c`, nl80211's bands too, and
+    `core.h`'s `struct ath11k_smbios_bdf`), and the tables as Linux's own
+    code makes them: `hw.c`'s copy engine, service, ring mask, TCL-to-WBM
+    and HAL tables, `ce.c`'s host attributes, the SRNG configuration of
+    `hal.c`'s `ath11k_hal_srng_create_config` run for every register
+    table, the HAL register macros per table, `wmi.c`'s TLV policy as
+    minimum lengths, what each `ath11k_hw_params` entry names, and the
+    `wmi_init_config` of each `ath11k_hw_ops`. The same run writes the
+    host test's includes `WirelessTest.QualcommWlanLayouts.inc` (every
+    record's size and offsets), `WirelessTest.QualcommHalTrace.inc` and
+    `WirelessTest.QualcommWmiTrace.inc` (below).
 - Pure, host-tested: `QualcommWireless.Hardware` (the device table, the
   revision read, the MSI users of `pcic.c`, the windowed register
   access, `ath11k_pci_sw_reset`, the MHI configurations),
-  `QualcommWireless.Qmi` (`qmi.c`'s events, `core.c`'s board names and
-  board-2.bin search, `fw.c`'s firmware-2.bin).
+  `QualcommWireless.Qmi` (`qmi.c`'s events, `core.c`'s board names,
+  board-2.bin search and SMBIOS board variant, `fw.c`'s firmware-2.bin,
+  `ath11k_qmi_firmware_start` and `_stop`),
+  `QualcommWireless.Hal` (`hal.c`: SRNG rings, set-up writes, rdp and
+  wrp, producer and consumer access, LMAC rings through shared memory,
+  shadow registers, copy engine and link descriptors),
+  `QualcommWireless.CopyEngine` (`ce.c`: pipes, the three rings of each,
+  the MSI data of each ring, receive buffers, send and reap, the copy
+  engines' shadow registers), `QualcommWireless.Htc` (`htc.c`),
+  `QualcommWireless.Htt` (the HTT service and version exchange of
+  `dp.c`, `dp_tx.c`, `dp_rx.c`), `QualcommWireless.Wmi` (`wmi.c` to the
+  unified ready event, with `hw.c`'s resource configurations).
 - Kernel: `Drivers.QualcommWireless` (PCI, MSI, DMA, firmware files, the
   thread).
 
@@ -87,8 +117,25 @@ MHI) are in the generated parameter table but have no bus driver.
    database, the board data (board-2.bin by the full name, without the
    variant, by chip id, then board.bin) in 6144-byte BDF segments,
    M3 by address and size, then firmware ready.
-5. The driver says `firmware ready` with the chip and board ids and
-   stops: the rest is not written (below).
+5. The driver says `firmware ready` with the chip and board ids.
+   At probe the HAL (`ath11k_hal_srng_init`: rdp, wrp, the generated
+   SRNG configuration) and the copy engine pipes of the chip's host
+   table were set up, the MSI address and data read from the MSI
+   capability.
+6. `ath11k_core_start_firmware`: the copy engines' shadow registers,
+   then wlan_ini (where `fw_wmi_diag_event`), the WLAN configuration
+   (`hw.c`'s target copy engines and service map, the shadow registers
+   v2 of chips with `supports_shadow_regs`, at most 36) and mission mode.
+7. `ath11k_ce_init_pipes`, HTC initialized with the endpoint count of
+   the preferred hardware mode, the receive buffers posted, HTC's ready
+   message (`htc ready: N credits of M bytes`).
+8. `ath11k_core_start`'s order: the HTT data service, a WMI control
+   service per endpoint, HTC's setup complete, the service ready events
+   (service ready, service available, service ready ext and ext2), the
+   init command, the unified ready event, the DBS hardware mode on
+   single-pdev chips with two RXDMAs, HTT's version (major 3). The
+   driver says `wmi ready` with the MAC address and stops: the data path
+   and the adapter are not written (below).
 
 One thread does all of it. The MSI handler only queues a deferred call;
 the deferred call signals the thread's event; every wait of MHI, the
@@ -103,13 +150,21 @@ ath11k 03:00.0 17cb:1103: mhi in mission mode
 ath11k 03:00.0 17cb:1103: ath11k: chip_id 0x2
 ath11k 03:00.0 17cb:1103: ath11k: board_id 0xff
 ath11k 03:00.0 17cb:1103: firmware ready: wcn6855 hw2.1, chip_id 0x2, board_id 0xff, fw_version 0x110cffff
-ath11k 03:00.0 17cb:1103: the WLAN start (copy engines, HAL, HTC, WMI, data path) is not written yet; no adapter
+ath11k 03:00.0 17cb:1103: htc ready: 1 credits of 1792 bytes
+ath11k 03:00.0 17cb:1103: wmi ready: xx:xx:xx:xx:xx:xx, radios 1, rf chains 2, htt 3.N
+ath11k 03:00.0 17cb:1103: the data path (dp.c, dp_rx.c, dp_tx.c) and the adapter (mac.c, reg.c) are not written yet; no adapter
 ```
 
 `could not load ath11k/.../amss.bin (make wifi-firmware, then make
 system-disk)` when the firmware is missing; `no board data for` with the
 name it looked for; `firmware crashed: MHI_CB_EE_RDDM` when the firmware
-dies (no recovery yet).
+dies (no recovery yet). On the way after firmware ready a step that
+fails says what Linux's would (`failed to start firmware`, `failed to
+connect to HTC`, `failed to receive wmi service ready event`, `failed to
+send wmi init cmd`, `failed to receive wmi unified ready event`, `failed
+to send htt version request message`) with the error number. A machine
+whose SMBIOS has a QCA board variant (type 0xF8) says `smbios bdf
+variant: NAME`.
 
 ### Firmware
 
@@ -140,32 +195,53 @@ the repository.
 - `WirelessTest.QualcommQmiFlow`: board names, linux-firmware's WCN6855
   board-2.bin (from the firmware folder, else
   `~/Downloads/sources/ath11k-firmware`; skipped when neither has it),
-  and the whole QMI exchange with a modelled WCN6855 firmware.
+  the SMBIOS variant search, and the whole QMI exchange with a modelled
+  WCN6855 firmware, past firmware ready through wlan_ini, the WLAN
+  configuration (decoded and compared with `hw.c`'s tables) and the mode.
+- `WirelessTest.QualcommWlan`: every record of the generated units
+  against gcc's sizes and offsets; Linux's own `hal.c`, compiled on the
+  host with stubs (`qualcomm_hal_trace.py`), and `QualcommWireless.Hal`
+  through the same ring set-ups and accesses on four register tables
+  (with and without shadow registers), every register read and write,
+  ring id, entry and descriptor compared; the copy engines and HTC
+  against a modelled chip on WCN6855's tables (ring sizes, shadow
+  registers, receive buffers, the ready message, service connection, a
+  trailer's credit report, a send); the TLV walk and its policy; and
+  Linux's own `wmi.c` and `hw.c` functions (`qualcomm_wmi_trace.py`) on
+  events built with `wmi.h`'s structures for three chips (single pdev
+  with two RXDMAs, QCN9074, a DBS chip): the state Linux keeps
+  (capabilities, the service map, the preferred mode, the pdevs and
+  their bands, regulatory capabilities, direct buffer rings, addresses)
+  and every byte of the init and set hardware mode commands compared
+  with `QualcommWireless.Wmi`'s.
 
 QEMU has none of these chips; the driver itself is only built and
 loaded by the module tests.
 
 ### What is left
 
-In Linux's order after firmware ready (`ath11k_core_qmi_firmware_ready`):
+In Linux's order after the unified ready event:
 
-- `ath11k_qmi_firmware_start`: WLAN configuration (the target copy
-  engine and service tables of `hw.c`, the shadow registers v2 from the
-  HAL), WLAN mode; `ath11k_qmi_wlanfw_wlan_ini_send` where used.
-- HAL (`hal.c`, the SRNG table and ring setup, `hal_rx.c`, `hal_tx.c`,
-  descriptor layouts to generate from `hal_desc.h`, `rx_desc.h`),
-  copy engines (`ce.c`), the CE and DP MSI assignment (`pcic.c`'s CE
-  and ext IRQ groups; one MSI shared, or multiple vectors).
-- HTC (`htc.c`), HTT (`dp.c`, `dp_rx.c`, `dp_tx.c`), WMI (`wmi.c` with
-  its TLV policy table, service ready, ready, regulatory events), the
-  MAC operations into `Wireless.Adapters` (scan, connect with WPA2 and
-  WPA3-SAE, keys, power save, rate reports), `reg.c`.
+- The data path: `ath11k_dp_alloc` (the WBM idle link list, the TCL,
+  REO and WBM rings, the TX completion rings), `ath11k_dp_pdev_reo_setup`
+  and `hw_ops->reo_setup`, `ath11k_core_pdev_create` (the pdev's RXDMA
+  rings and their HTT SRNG set-up messages, the RX filters), the ext IRQ
+  groups of `pcic.c` (on the one MSI, serviced by the thread), RX
+  refill, `dp_rx.c`'s REO destination processing into 802.11 frames,
+  `dp_tx.c`'s TCL enqueue and completions, HTT's other T2H messages
+  (peer map, PPDU stats); `hal_rx.c`, `hal_tx.c`.
+- `mac.c` into `Wireless.Adapters` (vdev create/start/up, scan with the
+  WMI scan commands and the BSS reports, connect with WPA2 and WPA3-SAE,
+  peer assoc, keys, power save, rate reports), `reg.c` with the
+  regulatory channel list events (`WMI_REG_CHAN_LIST_CC_EXT_EVENTID`,
+  handed to the platform's event handler today) and the SMBIOS country
+  (`Qmi.SmbiosAlpha2`, read but not yet applied).
+- Multiple MSI vectors for the copy engines and DP groups: the kernel
+  connects one plain MSI (multi-vector is MSI-X only), so every chip
+  runs on `msi_config_one_msi`; the copy engines' MSI data follow it.
 - Recovery: `reset_work` on MHI_CB_EE_RDDM, the RDDM dump, the restart
   through the recovery ladder; suspend and resume (`ath11k_mhi_suspend`,
   `mhi_pm_resume_force`).
-- The SMBIOS board variant (`ath11k_core_check_smbios`, type 0xF8), the
-  calibration file name `cal-pci-<address>.bin` (QCN9074 looks for
-  caldata.bin only), the QRTR HELLO retry when the channel is full.
 - ath12k (WCN7850, QCN9274): its own MHI configuration, QMI messages
   (`make-qualcomm-qmi.py ath12k` is prepared for it) and everything
   above for its HAL.
