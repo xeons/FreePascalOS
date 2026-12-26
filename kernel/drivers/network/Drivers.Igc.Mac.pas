@@ -1068,12 +1068,18 @@ begin
     LtrMinimum := LtrMinimum div 1024
   else
     LtrMinimum := LtrMinimum div 32768;
+  { u32 arithmetic: a threshold of 0 wraps, as in C. }
+  {$push}{$rangechecks off}{$overflowchecks off}
   LtrMinimum := LtrMinimum - 1;
+  {$pop}
   if ScaleMaximum = IgcLtrmaxvScale1024 then
     LtrMaximum := LtrMaximum div 1024
   else
     LtrMaximum := LtrMaximum div 32768;
+  { u32 arithmetic: a threshold of 0 wraps, as in C. }
+  {$push}{$rangechecks off}{$overflowchecks off}
   LtrMaximum := LtrMaximum - 1;
+  {$pop}
   { Only write the LTR thresholds if they differ from before. }
   Ltrv := IgcRead(Hardware, IgcLtrminv);
   if LtrMinimum <> (Ltrv and IgcLtrminvLtrvMask) then
