@@ -87,6 +87,13 @@ function MountVolumeReporting(Device: PBlockDevice; const Options: TMountOptions
 { A new memory volume (tmpfs) with Options (size=, mode=, ...); nil if
   memory ran out or the list is full. }
 function MountMemoryVolume(const Options: TMountOptions): PVolume;
+{ A new volume of a driver without a block device (a shared folder's:
+  FileSystem.NineP, FileSystem.Fuse), named NamePrefix and a number
+  (9p1, virtiofs1, ...). MountData is in Volume^.DriverData when the
+  driver's Mount runs, which replaces it. nil (with the driver's
+  Status) if it would not mount or the list is full. }
+function MountVirtualVolume(Driver: PFileSystemDriver; NamePrefix: PChar; const Options: TMountOptions;
+  MountData: Pointer; out Status: TFileSystemStatus): PVolume;
 { Applies new options to a mounted volume: noexec, nosuid, discard and
   the owners of formats without them at once; "ro" writes the volume
   back and makes it read-only. A read-only volume stays read-only
@@ -164,6 +171,7 @@ uses
   FileSystem.WritePolicy,
   FileSystem.Discards,
   FileSystem.Memory,
+  FileSystem.TransportChannels,
   Debug.Output;
 
 var
@@ -180,6 +188,8 @@ var
   LastVolumeNumber: Int64;
   { The last number in a memory volume's name (tmpfs1, ...). }
   LastMemoryVolumeNumber: Int64;
+  { The same for other volumes without a device (9p1, virtiofs1, ...). }
+  LastVirtualVolumeNumber: Int64;
   TheSystemVolume: PVolume;
   { Signaled when a volume is listed (WaitForVolumeArrival). }
   VolumeArrived: TEvent;
@@ -204,6 +214,7 @@ begin
   InitializeVolumeDiscards;
   InitializeMounts;
   InitializeWritePolicy;
+  InitializeTransportChannels;
 
   RegisterFileSystemDriver(FatFileSystemDriver);
   RegisterFileSystemDriver(ExFatFileSystemDriver);
@@ -422,6 +433,28 @@ begin
     Exit;
   CopyText(@Volume^.Name[0], 'tmpfs', VolumeNameLength);
   AppendNumber(@Volume^.Name[0], VolumeNameLength, QWord(AtomicIncrement(LastMemoryVolumeNumber)));
+  Status := Volume^.Driver^.Mount(Volume);
+  if Status <> StatusSuccess then
+  begin
+    FreeKernelMemory(Volume);
+    Exit;
+  end;
+  Result := ListVolume(Volume);
+end;
+
+function MountVirtualVolume(Driver: PFileSystemDriver; NamePrefix: PChar; const Options: TMountOptions;
+  MountData: Pointer; out Status: TFileSystemStatus): PVolume;
+var
+  Volume: PVolume;
+begin
+  Result := nil;
+  Status := StatusOutOfMemory;
+  Volume := NewVolume(Driver, nil, Options);
+  if Volume = nil then
+    Exit;
+  CopyText(@Volume^.Name[0], NamePrefix, VolumeNameLength);
+  AppendNumber(@Volume^.Name[0], VolumeNameLength, QWord(AtomicIncrement(LastVirtualVolumeNumber)));
+  Volume^.DriverData := MountData;
   Status := Volume^.Driver^.Mount(Volume);
   if Status <> StatusSuccess then
   begin

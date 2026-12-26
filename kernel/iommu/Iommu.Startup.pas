@@ -19,7 +19,9 @@
 {
   DMA remapping's start (after the PCI buses are known, before any
   driver): the mode from iommu= or the default, then the IOMMU the
-  firmware describes (an IVRS: AMD-Vi; a DMAR: VT-d).
+  firmware describes (an IVRS: AMD-Vi; a DMAR: VT-d; a VIOT or a
+  device tree naming one: the virtio IOMMU, whose built-in driver
+  registered its start with Io.DmaRemapping).
 
   The default is decided here and nowhere else: translated in checked
   builds and under a hypervisor (the QEMU tests), off on real hardware
@@ -40,6 +42,7 @@ implementation
 uses
   Kernel.Arch.Cpu,
   Firmware.Acpi,
+  Firmware.DeviceTree,
   Io.DmaRemapping,
   Iommu.AmdDomains,
   Iommu.IntelDomains,
@@ -65,23 +68,39 @@ begin
   {$endif}
 end;
 
+procedure WriteOffLine;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('iommu');
+  DebugWriteLine('DMA remapping off (iommu=on to turn it on)');
+  DebugEndMessage;
+end;
+
 procedure StartIommu;
 var
   Mode: TDmaRemappingMode;
   HasIvrs: Boolean;
   HasDmar: Boolean;
+  HasViot: Boolean;
 begin
   HasIvrs := FindAcpiTable('IVRS', 0) <> nil;
   HasDmar := FindAcpiTable('DMAR', 0) <> nil;
-  if not HasIvrs and not HasDmar then
+  HasViot := FindAcpiTable('VIOT', 0) <> nil;
+  if not HasIvrs and not HasDmar and not HasViot and not DeviceTreeIsAvailable then
     Exit;
   Mode := DmaRemappingModeFromOptions(DefaultMode);
+  if not HasIvrs and not HasDmar then
+  begin
+    { A virtio IOMMU (VIOT or the device tree): its driver looks. }
+    if Mode <> DmaRemappingOff then
+      StartVirtualIommu(Mode)
+    else if HasViot then
+      WriteOffLine;
+    Exit;
+  end;
   if Mode = DmaRemappingOff then
   begin
-    DebugBeginMessage;
-    DebugWriteTag('iommu');
-    DebugWriteLine('DMA remapping off (iommu=on to turn it on)');
-    DebugEndMessage;
+    WriteOffLine;
     Exit;
   end;
   if HasIvrs then

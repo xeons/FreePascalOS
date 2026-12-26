@@ -64,6 +64,8 @@ uses
   FileSystem.MountTable,
   FileSystem.MountViews,
   FileSystem.MountNamespaces,
+  FileSystem.NineP,
+  FileSystem.Fuse,
   Processes.Process,
   Processes.Thread,
   Processes.Handles,
@@ -76,6 +78,27 @@ const
   DevicePrefix = '/dev/';
   VolumesPrefix = '/volumes/';
   MemoryTypeName = 'tmpfs';
+  NinePTypeWord = '9p';
+  VirtioFsTypeWord = 'virtiofs';
+
+{ A shared folder's type: its source is a mount tag, its options partly
+  the driver's own. }
+function IsSharedFolderType(FileSystemType: PChar): Boolean;
+begin
+  Result := TextIsEqual(FileSystemType, NinePTypeWord) or TextIsEqual(FileSystemType, VirtioFsTypeWord);
+end;
+
+{ A shared folder driver's errno as the call returns it. }
+function SharedFolderError(Error: LongInt): LongInt;
+begin
+  case Error of
+    ErrorNotFound, ErrorBusy, ErrorInvalidArgument, ErrorOutOfMemory, ErrorAccessDenied, ErrorNotPermitted,
+    ErrorUnsupported:
+      Result := Error;
+  else
+    Result := ErrorIo;
+  end;
+end;
 
 function Failure(Error: LongInt): Int64;
 begin
@@ -140,16 +163,35 @@ begin
 end;
 
 { The volume a mount request names, made if need be (Created). }
-function VolumeForRequest(const Request: TAbiMountRequest; var Options: TMountOptions;
+function VolumeForRequest(const Request: TAbiMountRequest; var Options: TMountOptions; DriverOptions: PChar;
   out Volume: PVolume; out Created: Boolean): LongInt;
 var
   Source: PChar;
   Device: PBlockDevice;
   Status: TFileSystemStatus;
+  Error: LongInt;
 begin
   Volume := nil;
   Created := False;
   Source := @Request.Source[0];
+  { mount -t 9p TAG DIR, mount -t virtiofs TAG DIR: a new volume of the
+    share whose channel is named TAG. }
+  if TextIsEqual(@Request.FileSystemType[0], NinePTypeWord) then
+  begin
+    Volume := MountNinePVolume(Source, DriverOptions, Options, Error);
+    if Volume = nil then
+      Exit(SharedFolderError(Error));
+    Created := True;
+    Exit(ErrorNone);
+  end;
+  if TextIsEqual(@Request.FileSystemType[0], VirtioFsTypeWord) then
+  begin
+    Volume := MountVirtioFsVolume(Source, DriverOptions, Options, Error);
+    if Volume = nil then
+      Exit(SharedFolderError(Error));
+    Created := True;
+    Exit(ErrorNone);
+  end;
   if TextIsEqual(@Request.FileSystemType[0], MemoryTypeName) then
   begin
     Volume := MountMemoryVolume(Options);
@@ -367,6 +409,7 @@ var
   Request: PAbiMountRequest;
   Options: TMountOptions;
   ErrorPosition: Integer;
+  DriverOptions: array[0..AbiMountTextCapacity - 1] of Char;
   Volume: PVolume;
   Created: Boolean;
   KernelPath: TPathBuffer;
@@ -394,7 +437,14 @@ begin
     Request^.FileSystemType[AbiTextCapacity - 1] := #0;
     Request^.Options[AbiMountTextCapacity - 1] := #0;
     SetDefaultMountOptions(Options);
-    if not ParseMountOptions(@Request^.Options[0], Options, ErrorPosition) then
+    DriverOptions[0] := #0;
+    if IsSharedFolderType(@Request^.FileSystemType[0]) and (Flags = 0) then
+    begin
+      if not ParseMountOptionsKeepingRest(@Request^.Options[0], Options, @DriverOptions[0],
+        SizeOf(DriverOptions), ErrorPosition) then
+        Error := ErrorInvalidArgument;
+    end
+    else if not ParseMountOptions(@Request^.Options[0], Options, ErrorPosition) then
       Error := ErrorInvalidArgument;
   end;
   if (Error = ErrorNone) and (Flags = MountWritePolicy) then
@@ -411,7 +461,7 @@ begin
     Error := ApplyMountFlags(Flags, Request^, @KernelPath[0], Options)
   else if Error = ErrorNone then
   begin
-    Error := VolumeForRequest(Request^, Options, Volume, Created);
+    Error := VolumeForRequest(Request^, Options, @DriverOptions[0], Volume, Created);
     if (Error = ErrorNone) and (Request^.Target[0] <> #0) then
     begin
       Status := MountAtDirectory(Volume, @KernelPath[0]);
@@ -573,6 +623,20 @@ begin
   Information.IsUnbindable := Ord(Description.IsUnbindable);
 end;
 
+{ Options as mount lists them: a memory volume's size and mode, a
+  shared folder's own options after the common ones. }
+procedure FormatVolumeOptions(Volume: PVolume; const Options: TMountOptions; var Information: TAbiMountInformation);
+begin
+  FormatMountOptions(Options, Volume^.Driver^.HasNoOwners,
+    Volume^.Driver^.IsVirtual and (Volume^.DriverOptions[0] = #0),
+    @Information.Options[0], AbiMountTextCapacity);
+  if Volume^.DriverOptions[0] <> #0 then
+  begin
+    AppendText(@Information.Options[0], AbiMountTextCapacity, ',');
+    AppendText(@Information.Options[0], AbiMountTextCapacity, @Volume^.DriverOptions[0]);
+  end;
+end;
+
 { The options of Volume as one mount with MountFlags shows them. }
 procedure DescribeOptions(Volume: PVolume; MountFlags: LongWord; var Information: TAbiMountInformation);
 var
@@ -582,8 +646,7 @@ begin
   Options.ReadOnly := Options.ReadOnly or ((MountFlags and MountFlagReadOnly) <> 0);
   Options.NoExecute := Options.NoExecute or ((MountFlags and MountFlagNoExecute) <> 0);
   Options.NoSetId := Options.NoSetId or ((MountFlags and MountFlagNoSetId) <> 0);
-  FormatMountOptions(Options, Volume^.Driver^.HasNoOwners, Volume^.Driver^.IsVirtual,
-    @Information.Options[0], AbiMountTextCapacity);
+  FormatVolumeOptions(Volume, Options, Information);
 end;
 
 { Where the caller sees Volume. }
@@ -624,11 +687,12 @@ begin
     CopyText(@Information.Source[0], DevicePrefix, AbiTextCapacity);
     AppendText(@Information.Source[0], AbiTextCapacity, @Volume^.Device^.Name[0]);
   end
+  else if Volume^.Source[0] <> #0 then
+    CopyText(@Information.Source[0], @Volume^.Source[0], AbiTextCapacity)
   else
     CopyText(@Information.Source[0], @Volume^.TypeName[0], AbiTextCapacity);
   CopyText(@Information.FileSystemType[0], @Volume^.TypeName[0], AbiTextCapacity);
-  FormatMountOptions(Volume^.Options, Volume^.Driver^.HasNoOwners, Volume^.Driver^.IsVirtual,
-    @Information.Options[0], AbiMountTextCapacity);
+  FormatVolumeOptions(Volume, Volume^.Options, Information);
   Information.VolumeNumber := Volume^.Number;
 end;
 

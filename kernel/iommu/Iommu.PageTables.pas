@@ -118,6 +118,14 @@ function UnmapIommuRange(var Table: TIommuPageTable; Iova, ByteCount: QWord): QW
 { What device address Iova reaches; False if nothing is mapped there. }
 function TranslateIommuAddress(constref Table: TIommuPageTable; Iova: QWord; out Physical: QWord;
   out Access: Byte): Boolean;
+{ The first run of mappings at or after From: Start its first device
+  address, Physical where it goes, Bytes as long as the pages follow
+  each other in device and physical addresses with the same Access (at
+  most MaximumBytes; 0 no limit). False if nothing is mapped from From
+  on. Empty tables are skipped whole (the virtio IOMMU's replay of a
+  domain's mappings). }
+function NextIommuMapping(constref Table: TIommuPageTable; From, MaximumBytes: QWord; out Start, Physical,
+  Bytes: QWord; out Access: Byte): Boolean;
 
 implementation
 
@@ -464,6 +472,78 @@ begin
     Entries := Table.PageAddress(Table.Context, Entry and AddressMask);
     Dec(Current);
   end;
+end;
+
+{ The first mapped page at or after Iova below the table at Entries
+  (Level), Base the device address Entries starts at. }
+function FindMappedPage(constref Table: TIommuPageTable; Entries: PQWord; Level: Integer; Base, Iova: QWord;
+  out Found: QWord): Boolean;
+var
+  Index: Integer;
+  Entry: QWord;
+  EntryBase: QWord;
+  Step: QWord;
+begin
+  Result := False;
+  Found := 0;
+  Step := QWord(1) shl LevelShift(Level);
+  if Iova > Base then
+    Index := EntryIndex(Iova, Level)
+  else
+    Index := 0;
+  while Index < IommuEntriesPerTable do
+  begin
+    Entry := Entries[Index];
+    EntryBase := Base + QWord(Index) * Step;
+    if EntryIsPresent(Table, Entry) then
+    begin
+      if EntryIsLargePage(Table, Entry, Level) then
+      begin
+        if Iova > EntryBase then
+          Found := Iova and not QWord(IommuPageSize - 1)
+        else
+          Found := EntryBase;
+        Exit(True);
+      end;
+      if FindMappedPage(Table, Table.PageAddress(Table.Context, Entry and AddressMask), Level - 1, EntryBase,
+        Iova, Found) then
+        Exit(True);
+    end;
+    Inc(Index);
+  end;
+end;
+
+function NextIommuMapping(constref Table: TIommuPageTable; From, MaximumBytes: QWord; out Start, Physical,
+  Bytes: QWord; out Access: Byte): Boolean;
+var
+  Next: QWord;
+  NextPhysical: QWord;
+  NextAccess: Byte;
+  Span: QWord;
+begin
+  Start := 0;
+  Physical := 0;
+  Bytes := 0;
+  Access := 0;
+  Result := False;
+  Span := IommuTableSpan(Table);
+  if (Table.Root = nil) or (From >= Span) then
+    Exit;
+  if not FindMappedPage(Table, Table.Root, Table.Levels, 0, From, Start) then
+    Exit;
+  if not TranslateIommuAddress(Table, Start, Physical, Access) then
+    Exit;
+  Physical := Physical and not QWord(IommuPageSize - 1);
+  Bytes := IommuPageSize;
+  Next := Start + IommuPageSize;
+  while (Next < Span) and ((MaximumBytes = 0) or (Bytes < MaximumBytes)) and
+        TranslateIommuAddress(Table, Next, NextPhysical, NextAccess) and
+        (NextPhysical = Physical + Bytes) and (NextAccess = Access) do
+  begin
+    Inc(Bytes, IommuPageSize);
+    Inc(Next, IommuPageSize);
+  end;
+  Result := True;
 end;
 
 end.

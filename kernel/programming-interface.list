@@ -63,7 +63,7 @@ Kernel.LedgerOwners: CurrentLedgerOwner EnterLedgerOwner LeaveLedgerOwner
 [subject processors]
 Kernel.Arch.ModelSpecificAccess: ReadModelSpecificRegisterSafely
 Kernel.Arch.Cpu: CpuRelax SaveAndDisableInterrupts RestoreInterrupts ExecuteCpuid ReadModelSpecificRegister WriteModelSpecificRegister DisableAsynchronousAborts EnableAsynchronousAborts
-Kernel.Processors: CurrentProcessorIndex
+Kernel.Processors: CurrentProcessorIndex OnlineProcessorCount
 Kernel.ProcessorPerformance: CurrentPowerProfile
 Kernel.PerformancePolicy:
 Kernel.PriorityBoosts:
@@ -121,7 +121,11 @@ Io.RequestWatchdog: RegisterRequestWatch RequestLimitFor ReportRequestHang
 [subject the DMA service]
 Io.Dma
 Io.NodeDma
-Io.DmaRemapping: RequestDirectDma DmaRemappingIsActive DmaRemappingFlushIsLazy SetDmaRemappingFlushLazy MapDmaPages UnmapDmaPages SetDmaFaultHandler FenceDmaDevice UnfenceDmaDevice
+Io.DmaRemapping: RequestDirectDma DmaRemappingIsActive DmaRemappingFlushIsLazy SetDmaRemappingFlushLazy MapDmaPages UnmapDmaPages SetDmaFaultHandler FenceDmaDevice UnfenceDmaDevice RegisterVirtualIommuStarter StartDmaRemapping CreateDomainPageTable ReserveDmaRange ReportDmaFault
+# The virtio IOMMU's driver: its domains' own page tables, and where the
+# firmware says it is (VIOT, the device tree).
+Iommu.PageTables: DestroyIommuPageTable IommuTableSpan NextIommuMapping
+Firmware.ViotTable
 
 [subject the firmware service]
 Io.Firmware
@@ -208,6 +212,8 @@ Io.ScsiDevices
 Io.ScsiSense
 Io.MemoryCards
 Io.MmcCardRegisters
+# Shared folders: a 9P or FUSE transport registers its channels by tag.
+FileSystem.TransportChannels: RegisterTransportChannel UnregisterTransportChannel TransportChannelInUse
 
 [subject network adapters and wireless]
 Io.NetworkAdapters

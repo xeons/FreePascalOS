@@ -171,6 +171,7 @@ uses
   Drivers.Rp1,
 {$ifdef CPUX86_64}
   Iommu.EduSelfTest,
+  Iommu.VirtioDomains,
 {$endif}
 {$ifdef BUILTIN_INTEL_GPU}
   Drivers.IntelGpu,
@@ -512,6 +513,7 @@ begin
   RegisterRp1Driver;
 {$ifdef CPUX86_64}
   RegisterIommuSelfTestDriver;
+  RegisterVirtioIommuDriver;
 {$endif}
   { With the I/O system: the ACPI GPIO and I2C controllers first (the
     touch devices' lines and buses), then the PCI drivers. }

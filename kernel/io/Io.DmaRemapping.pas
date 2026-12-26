@@ -167,8 +167,12 @@ type
     { After a mapping, where the IOMMU caches absent entries (Intel
       caching mode, AMD NpCache); nil if never. }
     FlushAfterMap: procedure(Domain: PDmaDomain; Iova, Bytes: QWord);
+    { Told of every unmap of a translated domain at once, before any
+      invalidation (the virtio IOMMU's UNMAP request: it keeps its own
+      mappings, not the table); nil if the IOMMU reads the table. }
+    UnmapRange: procedure(Domain: PDmaDomain; Iova, Bytes: QWord);
     { Maps the firmware's reserved regions for requester Id into a new
-      translated domain (MapDmaIdentityRange). }
+      translated domain (MapDmaIdentityRange, ReserveDmaRange). }
     AddReservedRegions: procedure(Domain: PDmaDomain; Segment, RequesterId: Word);
     { Reads the fault logs; ReportDmaFault for each. On the fault
       thread. }
@@ -178,6 +182,18 @@ type
     RemapsInterrupts: Boolean;
   end;
   PDmaRemapOperations = ^TDmaRemapOperations;
+
+  { A built-in IOMMU driver the firmware tables of Iommu.Startup do not
+    name (the virtio IOMMU, found by VIOT or the device tree): starts
+    DMA remapping in Mode if it finds its IOMMU. }
+  TDmaRemapStarter = function(Mode: TDmaRemappingMode): Boolean;
+
+{ The virtio IOMMU's driver registers its start (Io.BuiltinDrivers,
+  before Iommu.Startup runs). }
+procedure RegisterVirtualIommuStarter(Starter: TDmaRemapStarter);
+{ Iommu.Startup: no IVRS and no DMAR; the registered starter's answer,
+  False if none. }
+function StartVirtualIommu(Mode: TDmaRemappingMode): Boolean;
 
 { The mode the options ask for, DefaultMode if they do not. }
 function DmaRemappingModeFromOptions(DefaultMode: TDmaRemappingMode): TDmaRemappingMode;
@@ -243,6 +259,11 @@ function CreateDomainPageTable(Domain: PDmaDomain; Format: TIommuTableFormat; Le
 { For the IOMMU driver: [Start, Start + Bytes) reachable one to one in
   translated Domain (reserved, never given out). }
 function MapDmaIdentityRange(Domain: PDmaDomain; Start, Bytes: QWord; Access: Byte): Boolean;
+
+{ For the IOMMU driver: device addresses [Start, Start + Bytes) of
+  translated Domain are never given out (and not mapped: the virtio
+  IOMMU's reserved and MSI regions). }
+procedure ReserveDmaRange(Domain: PDmaDomain; Start, Bytes: QWord);
 
 { For the IOMMU driver's fault reading: a fault of requester Id. }
 procedure ReportDmaFault(Segment, RequesterId: Word; Address: QWord; IsWrite: Boolean; Reason: LongWord;
@@ -327,6 +348,19 @@ var
   WindowCount: Integer = 0;
 
 { --- Options ---------------------------------------------------------------------- }
+
+var
+  VirtualIommuStarter: TDmaRemapStarter = nil;
+
+procedure RegisterVirtualIommuStarter(Starter: TDmaRemapStarter);
+begin
+  VirtualIommuStarter := Starter;
+end;
+
+function StartVirtualIommu(Mode: TDmaRemappingMode): Boolean;
+begin
+  Result := Assigned(VirtualIommuStarter) and VirtualIommuStarter(Mode);
+end;
 
 function DmaRemappingModeFromOptions(DefaultMode: TDmaRemappingMode): TDmaRemappingMode;
 var
@@ -612,6 +646,27 @@ begin
         Result := False;
     Inc(Page);
   end;
+  ReleaseSpinLock(Domain^.Lock, PreviousLevel);
+end;
+
+procedure ReserveDmaRange(Domain: PDmaDomain; Start, Bytes: QWord);
+var
+  First: QWord;
+  Last: QWord;
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Domain = nil) or (Domain^.Kind <> DmaDomainTranslated) or (Bytes = 0) then
+    Exit;
+  First := Start div IommuPageSize;
+  Last := (Start + Bytes - 1) div IommuPageSize;
+  if Last < Start div IommuPageSize then
+    Last := High(QWord) div IommuPageSize;
+  if First > Domain^.Space.HighestPage then
+    Exit;
+  if Last > Domain^.Space.HighestPage then
+    Last := Domain^.Space.HighestPage;
+  PreviousLevel := AcquireSpinLock(Domain^.Lock);
+  ReserveIovaPages(Domain^.Space, First, Last);
   ReleaseSpinLock(Domain^.Lock, PreviousLevel);
 end;
 
@@ -1360,6 +1415,8 @@ begin
     Exit;
   end;
   UnmapIommuRange(Domain^.Table, First * IommuPageSize, PageCount * IommuPageSize);
+  if Assigned(Driver.UnmapRange) then
+    Driver.UnmapRange(Domain, First * IommuPageSize, PageCount * IommuPageSize);
   Inc(Domain^.UnmapCount);
   if FlushLazy and not Domain^.AlwaysStrict then
   begin

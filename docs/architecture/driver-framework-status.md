@@ -79,7 +79,7 @@ From the survey's per-machine gaps and class entries:
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` | built: "The USB core and EHCI" in "As built"; isochronous, runtime power and sleep left |
-| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio, console and sound built ("virtio-balloon", "virtio-mmio", "virtio-console" and "virtio-sound" in "As built"); fs/9p and iommu left |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | all built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound", "virtio-9p", "virtio-fs" and "virtio-iommu" in "As built") |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` | usbnet, cdc_ether, rndis_host, cdc_ncm, ax88179_178a and r8152 (RTL8152 to RTL8159, firmware, the configuration choice) built ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB Ethernet"); real-adapter checks left |
@@ -95,7 +95,7 @@ in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"); the rest of its rows are left, each a driver of its own:
 Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
 keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's isochronous
-transfers and sleep, the virtio devices but the balloon, mmio, console and sound, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+transfers and sleep, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
 and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
@@ -592,6 +592,61 @@ Unix sockets: the name, data both ways, a read ending when the host
 closes, the console's output, a restart; microvm with
 virtio-serial-device without multiport: the console's output: 18
 checks).
+
+**virtio-9p.** Linux 7.3.7's `net/9p/client.c`, `protocol.c`,
+`trans_virtio.c`, `fs/9p` (`v9fs.c`, `vfs_super.c`, `vfs_inode.c`,
+`vfs_inode_dotl.c`, `vfs_file.c`, `vfs_dir.c`, `vfs_addr.c`,
+`xattr.c`, `cache.c`) and `uapi/linux/virtio_9p.h`, read before and
+compared after: the transport `Drivers.Virtio9p` (module `virtio-9p`)
+and the 9P2000.L file system `mount -t 9p` with its options, cache
+modes and extended attributes ([file-systems.md](file-systems.md),
+"Shared folders (9p)"). Deviations: one attach per mount (Linux
+attaches per user with `access=user`; here the VFS checks the
+permissions); only 9P2000.L (a server answering 9P2000.u is refused,
+where Linux would speak it); requests copied through two DMA buffers
+of msize, one at a time, rather than zero-copy pages; no page cache,
+so `mmap` and `loose` write through; no Tflush (a request is not
+cancelled); extended attributes are kernel calls only. The compare
+pass made a bogus RWRITE count -EIO, as `p9_client_write` does (it was
+taken as the asked size). Test: `make virtio-9p-qemu-test` (62
+checks).
+
+**virtio-fs.** Linux 7.3.7's `fs/fuse/virtio_fs.c`, the FUSE core it
+uses (`inode.c`'s INIT, `dir.c`, `file.c`, `readdir.c`, `xattr.c`,
+`dev.c`'s request checks) and `uapi/linux/fuse.h` 7.46 and
+`virtio_fs.h`, read before and compared after: `Drivers.VirtioFs`
+(module `virtio-fs`), the FUSE client and the `virtiofs` file system
+([file-systems.md](file-systems.md), "Shared folders (virtio-fs)",
+with the deviations). The compare pass kept the INIT flags masked by
+those offered (Linux takes any it is answered with; a server answering
+more is out of protocol). Test: `make fuse-client-test` (host, 432
+checks against a scripted FUSE server); no QEMU test, as QEMU's
+vhost-user-fs needs virtiofsd.
+
+**virtio-iommu.** Linux 7.3.7's `drivers/iommu/virtio-iommu.c`,
+`drivers/acpi/viot.c`, `drivers/iommu/of_iommu.c` (and `of_map_id`),
+`uapi/linux/virtio_iommu.h` and ACPICA's VIOT records, read before and
+compared after: `Firmware.ViotTable` (the VIOT and the device tree's
+`iommu-map`, `iommu-map-mask` and `iommus`) and `Iommu.VirtioDomains`
+(built in, started by `Iommu.Startup` with no IVRS and no DMAR)
+under `Io.DmaRemapping`, beside AMD-Vi and VT-d
+([iommu.md](iommu.md), "The virtio IOMMU"): probe and its RESV_MEM
+properties, attach (bypass with BYPASS_CONFIG), map and unmap, the
+event queue's faults to `ReportDmaFault`. Deviations: requests are
+sent and waited for one at a time (Linux queues a domain's MAPs and
+waits once); a failed MAP is logged and the mapping kept (Linux fails
+the map); the replay after a domain's last endpoint left sends one MAP
+a page (Linux one a mapping, from its interval tree); there is no
+DETACH (functions are never released here); one virtio IOMMU, PCI
+only. The compare pass found nothing to change. Tests: `make
+iommu-test` (VIOT and device tree cases, the mapping walk: 366 checks
+in all) and `make virtio-iommu-qemu-test` (q35 with `virtio-iommu-pci`:
+16 of 17 functions translated, the core boot test's disks and network
+through it, 497 of 502 coretest checks, the 5 failing being the
+worktree's missing packages, and the `edu` self test: DMA through
+device addresses, the bad DMA reported as a page fault at its address
+from the event queue, fencing, 13.8 us strict and 9.5 us lazy for a
+map and unmap).
 
 **virtio-sound.** Linux 7.3.7's `sound/virtio/` (virtio_card.c,
 virtio_ctl_msg.c, virtio_pcm.c, virtio_pcm_msg.c, virtio_pcm_ops.c,

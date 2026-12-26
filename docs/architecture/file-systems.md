@@ -1170,6 +1170,149 @@ unmounted. Memory volumes are made by `MountMemoryVolume`
 (`CallMountVolume` with type `tmpfs`), named `tmpfs1`, `tmpfs2`, ...;
 the root gets `mode=` (rwxrwxrwt by default).
 
+### Shared folders (9p)
+
+`mount -t 9p TAG DIRECTORY` mounts a host folder a virtio-9p device
+offers under its mount tag (QEMU's `-virtfs local,...,mount_tag=TAG`),
+speaking 9P2000.L as Linux 7.3.7's `net/9p` and `fs/9p` do. The parts:
+
+- `FileSystem.TransportChannels`: the channels a transport offers, by
+  kind (9P now, FUSE next) and tag. A mount claims one (Linux's
+  `p9_virtio_create`: "no channels available for device TAG", ENOENT
+  for no such tag, EBUSY for one already mounted); the channel's
+  `Exchange` sends one request and waits for its reply. In the KPI, so
+  a transport can be a module.
+- `Drivers.Virtio9p` (module `virtio-9p`, `pci:v1AF4d1049`,
+  `pci:v1AF4d1009`, `sub:virtio-mmio.9p`): `p9_virtio_probe` (the
+  MOUNT_TAG feature required, the tag from the configuration, at most
+  NAME_MAX bytes; maxsize PAGE_SIZE * (VIRTQUEUE_NUM - 3) = 512000);
+  each request the request buffer and the reply buffer as one chain.
+  The node's property `mount_tag` holds the tag. It refuses to stop
+  while its share is mounted, where Linux's `p9_virtio_remove` waits.
+- `FileSystem.NinePProtocol` (the messages' formats, as
+  `protocol.c`'s), `FileSystem.NinePClient` (`client.c`: Tversion with
+  the msize negotiation, "Limiting 'msize'", at least 4096; fids, the
+  lowest free one first; one request at a time with tag 0; Rlerror's
+  errno; the bogus count checks) and `FileSystem.NineP` (the file
+  system: `vfs_*.c`, `v9fs.c`).
+- Options, as `v9fs_parse_param` takes them (unknown ones ignored, as
+  Linux does): `trans=virtio`, `version=9p2000.L` (the only one),
+  `msize=`, `uname=`, `aname=`, `access=user|client|any|UID`
+  (`client` by default), `cache=none|readahead|mmap|loose|fscache` or
+  a number, `debug=`, `dfltuid=`, `dfltgid=`, `noxattr`, `posixacl`,
+  `ignoreqv`, `directio`, `privport`, `locktimeout=`, `afid=`,
+  `nodevmap`; `noextend` is refused. The listing writes them back
+  (`trans=virtio,msize=...,cache=...`).
+
+Mounting attaches once (uname, aname, n_uname as Linux), so a volume
+is one session: the VFS checks permissions on the attributes the
+server gives (`access=client`), and a file is created with the
+creator's uid and the group of a setgid folder. A node walks to its
+own fid; reading and writing open a second fid lazily (O_RDWR, else
+the one the file allows) that lives until the node goes, since the VFS
+has no open and close calls for drivers. Tlcreate's fid is kept as the
+new file's. Removal is Tunlinkat (AT_REMOVEDIR for folders), renames
+Trenameat (Trename where the server answers EOPNOTSUPP), truncation
+and times Tsetattr, hard links Tlink, sync Tfsync, free space Tstatfs.
+Listing reads Treaddir into a buffer of msize - 24 bytes and keeps the
+server's offsets in the cursor.
+
+The cache modes, as far as the VFS goes: without CACHE_META every
+lookup's Tgetattr updates the node already in the cache (the new
+`UpdateCachedNode` call, which the 9p driver gives), so a held node
+sees the host's changes; with it (`loose`, `fscache`) the cached
+node's attributes are kept until it leaves the cache. CACHE_FILE
+(`readahead`, `mmap`, `loose`) reads msize - 24 bytes ahead into the
+node, refreshed when the qid's version moves (a version of 0 counts
+as unknown, unless `ignoreqv`), dropped on a write. There is no page
+cache, so writes are always written through and CACHE_WRITEBACK
+changes nothing.
+
+Extended attributes: `GetPathExtendedAttribute`,
+`ListPathExtendedAttributes`, `SetPathExtendedAttribute` and
+`RemovePathExtendedAttribute` in `FileSystem.Files`, with the driver
+calls `GetExtendedAttribute`, `ListExtendedAttributes` and
+`SetExtendedAttribute` (a nil value removes). 9p does them as
+`v9fs_xattr_get`/`set`: Txattrwalk and reads (the size first), and
+Txattrcreate, a write and Tclunk; removal is Txattrcreate with size 0
+and XATTR_REPLACE. They are kernel calls only for now (no system calls
+yet). `noxattr` turns them off.
+
+Test: `make virtio-9p-qemu-test` (62 checks: the shell's file
+operations on q35, a 6 MiB file both ways with checksums on both
+sides, the cache modes and extended attributes in the kernel's
+`sharedfolder.selftest=TAG` (`Kernel.SharedFolderSelfTest`) against
+changes the host makes, a second mount refused, a restart refused
+while mounted, microvm over virtio-mmio).
+
+### Shared folders (virtio-fs)
+
+`mount -t virtiofs TAG /path` mounts a virtio-fs device's tag: the
+host's virtiofsd (or any vhost-user-fs backend) serves a folder over
+FUSE. The pieces follow Linux 7.3.7's `fs/fuse` (`virtio_fs.c`,
+`inode.c`, `dir.c`, `file.c`, `readdir.c`, `xattr.c`) and
+`uapi/linux/fuse.h` 7.46:
+
+| Unit | What it does |
+|---|---|
+| `FileSystem.FuseProtocol` | fuse.h's request and reply records, opcodes, INIT flags, the compat sizes (pure) |
+| `FileSystem.FuseClient` | a FUSE session: INIT, every request the file system makes, the reply checks (pure apart from the channel and the log) |
+| `FileSystem.Fuse` | the `virtiofs` file system: nodes, lookup counts and FORGET, open handles, directories, extended attributes |
+| `Drivers.VirtioFs` | the device (module `virtio-fs`, `pci:v1AF4d105A`, `sub:virtio-mmio.fs`): the tag, the hiprio and request queues, a transport channel of kind FUSE |
+
+The device's configuration is a 36-byte tag and `num_request_queues`:
+an empty tag or one with a newline is refused (`virtio_fs_read_tag`),
+and so is 0 queues. Queue 0 (hiprio) carries FORGET, which has no
+reply; queue 1 (`requests.0`) the rest. A request is one chain: the
+header and arguments out, the reply header and reply in, the buffers
+sized by the queue as `virtio_fs_get_tree` does (`max_pages_limit` is
+the queue size less FUSE_HEADER_OVERHEAD, at most 256 pages).
+
+`FUSE_INIT` offers ASYNC_READ, ATOMIC_O_TRUNC, BIG_WRITES, DONT_MASK,
+NO_OPEN_SUPPORT, PARALLEL_DIROPS, HANDLE_KILLPRIV(_V2), ABORT_ERROR,
+MAX_PAGES, CACHE_SYMLINKS, NO_OPENDIR_SUPPORT, SETXATTR_EXT, INIT_EXT,
+HAS_EXPIRE_ONLY and NO_EXPORT_SUPPORT, and takes up what the server
+answers of those as `process_init_reply`: max_pages (with name_max
+4095 above one page), max_write (at least 4096; 4096 before minor 5),
+max_readahead, time_gran; a wrong major or a failed INIT fails the
+mount. Replies are checked as `virtio_fs_verify_response` and
+`fuse_simple_request` do (the unique, the length, an error with a
+body, an error that is no errno), a node id of 0 is ENOENT and the
+root's or invalid attributes EIO (`fuse_valid_type`,
+`fuse_invalid_attr`). ENOSYS answers turn the operation off as Linux
+does (OPEN and OPENDIR with NO_OPEN(DIR)_SUPPORT, FLUSH, FSYNC,
+FSYNCDIR, SETXATTR, GETXATTR, LISTXATTR, REMOVEXATTR, CREATE falling
+back to MKNOD and OPEN, SYNCFS), and servers before minor 23/9/12
+get the old record sizes (`fuse_adjust_compat`).
+
+The VFS node cache keeps one node per FUSE node id: a lookup that
+finds it cached moves its lookup count and fresh attributes in
+(`UpdateCachedNode`, as `fuse_iget` does); a node leaving the cache is
+flushed and released if it was opened and then forgotten with its
+count (`fuse_evict_inode`). Options: `dax=never` and `dax=inode`
+(nothing is mapped); `dax` and `dax=always` are EINVAL, as on a
+kernel without FUSE_DAX.
+
+Deviations: requests go with uid, gid and pid 0 (the VFS checks the
+permissions; `default_permissions` is implied); INIT is synchronous
+(Linux sends it in the background); the INIT flags taken up are
+masked by those offered; attribute and entry timeouts are not kept
+(every lookup asks); a second mount of a tag is EBUSY (Linux shares
+the superblock); one request queue is used whatever
+`num_request_queues` says; READDIR only (no READDIRPLUS), 32 KiB at a
+time; no DAX window, no notifications (the notification queue is
+not offered), no FUSE passthrough or io_uring.
+
+Test: `make fuse-client-test` (host, 432 checks): the client and the
+file system against a scripted FUSE server written from fuse.h (INIT
+and its failures, the options, files read and written in max_write
+and max_pages pieces, 1000 directory entries over several READDIRs,
+renames, links, symlinks, extended attributes with their size
+queries, every ENOSYS fallback, a minor-8 server with max_pages 1,
+broken replies, FORGET counts and no kernel memory left behind).
+QEMU's `vhost-user-fs` needs virtiofsd, which is not installed, so
+there is no QEMU test.
+
 ### Owners on FAT and exFAT
 
 FAT and exFAT have no owners or permission bits
