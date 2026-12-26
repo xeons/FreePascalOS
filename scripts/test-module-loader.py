@@ -263,13 +263,14 @@ check('and loaded the modules of the machine\'s display, network card and SMBus 
       has(log, r'\[modules\] linked e1000 at ') and has(log, r'\[modules\] linked i801 at '))
 check('and the network card works (its address configured)', machine.wait_for('eth0: configured', 60))
 check('and the system class modules (the platform thread\'s providers, which no node names)',
-      has(log, r'\[modules\] linked framework-platform at ') and has(log, r'\[modules\] linked amd-pmc at '))
+      has(log, r'\[modules\] linked framework-platform at ') and has(log, r'\[modules\] linked msi-ec at ') and
+      has(log, r'\[modules\] linked amd-pmc at '))
 check('the boot set linked from the loader\'s copies (storage, USB, PS/2)',
       has(log, r'\[modules\] linked ahci at .*, from the boot set') and
       has(log, r'\[modules\] linked usb-core at .*, a library of \d+ symbols, from the boot set') and
       has(log, r'\[bootset\] linked 8 of the 8 modules the loader passed'))
 check('but no module that no device needs',
-      not has(log, r'\[modules\] linked (?!bochs|e1000|i801|framework-platform|amd-pmc|.*from the boot set)'))
+      not has(log, r'\[modules\] linked (?!bochs|e1000|i801|framework-platform|msi-ec|amd-pmc|.*from the boot set)'))
 if shell:
     text, ok = machine.run('drivers modules')
     check('drivers modules lists the index', ok and has(text, r'^available module-test disabled 0 rules') and

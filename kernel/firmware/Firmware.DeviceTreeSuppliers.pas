@@ -38,7 +38,8 @@
     after the interrupt-map of every nexus on the way
     (of_irq_parse_one); interrupt-map: each entry's parent.
   - remote-endpoint, in the node's endpoints below its ports: the
-    device the remote endpoint's port belongs to.
+    device the remote endpoint's port belongs to (above "ports",
+    "in-ports" or "out-ports": of_graph_get_port_parent).
   - post-init-providers is ignored (FWLINK_FLAG_IGNORE).
   - iommus, iommu-map and dmas are Linux's optional bindings: only with
     fw_devlink=strict do they hold a probe back. They are reported as
@@ -87,7 +88,8 @@ implementation
 uses
   Abi.SystemCalls,
   DeviceTree.Addresses,
-  Firmware.DeviceTreeInterrupts;
+  Firmware.DeviceTreeInterrupts,
+  Firmware.DeviceTreeGraph;
 
 const
   MaximumEntries = 256;
@@ -429,18 +431,8 @@ end;
   port; the port's parent the device, or "ports" below it
   (of_graph_get_port_parent). }
 function PortParentOf(constref Tree: TDeviceTree; Endpoint: LongInt): LongInt;
-var
-  Name: PChar;
 begin
-  Result := ParentNode(Tree, Endpoint);
-  if Result = NoNode then
-    Exit;
-  Result := ParentNode(Tree, Result);
-  if Result = NoNode then
-    Exit;
-  Name := NodeName(Tree, Result);
-  if DeviceTreeTextIsEqual(Name, 'ports') then
-    Result := ParentNode(Tree, Result);
+  Result := DeviceTreePortParent(Tree, Endpoint);
 end;
 
 { remote-endpoint in the endpoints below Node (Node's ports). }

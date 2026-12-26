@@ -613,6 +613,7 @@ Users:
 | `hd-audio` | `codecN` (`hd-audio.codec`, the codec's vendor, device, revision, subsystem; codec address N) | `hda-codec-realtek` (vendor 10EC, Linux's fix-ups for the Framework and MSI boards), `hda-codec-hdmi` (Intel 2800-28FF, 0054, 29FB; AMD AA01, 791A; NVIDIA), `hda-codec-generic` (fallback) |
 | `hda-codec-hdmi` | the composite `display-audio` (parts: `codec`, this codec; `display`, the GPU's display node: an Intel GPU on bus 0, or the function at the codec's slot) | `display-audio`: needs the display driver's side (`Graphics.DisplayAudio`: ports, ELDs, power up, port audio on and off, a poll; Intel's and AMD's DCN 3.1.4 drivers provide it); the pins' jacks follow its ports |
 | `snd-pci-ps` (AMD ACP 6.3) | `pdm-dma` (`acp.pdm-dma`) when there are PDM microphones | `acp-pdm-dma` (the ring and the audio input) |
+| `hd-audio` (Intel's DSPs), `snd-pci-ps` (ACP revisions other than 6.3) | the composite `sound-machine` (parts: `controller`; `codec`, the ACPI device the table matched; `amplifier`, each quirk codec), from Linux's `snd_soc_acpi_*_machines` (`Drivers.SoundMachines`) | none: the I2S machine and codec drivers are not built; `machine.driver` names Linux's |
 | `cros-ec-lpc` (Framework EC) | `hwmon`, `charge-control`, `keyboard-leds`, `usbpd-charger` by the EC's feature flags, as `cros_ec_dev`'s cells | `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger`: each lets its function answer (fans and sensors, the charge limit, the keyboard light, the USB-C ports) |
 
 A codec's jacks are its node's properties (`jack.headphone` = "plugged
@@ -784,13 +785,16 @@ resource ledger's ([resource-ledger.md](resource-ledger.md)).
   probe timeout, which we do not have); the device-less targets of
   unresolved links are not told apart from targets Linux would wait
   for.
-- Composites and sub-nodes: a composite's description comes from a
-  driver; none is read from firmware yet (ACPI's `_DSD` graph, the
-  device tree's ports, the sound machine tables). The display side of
-  HDMI audio is Intel's (Tiger Lake, Alder Lake) and AMD's DCN 3.1.4
-  only, DisplayPort SST and (Intel) HDMI; the other AMD DCNs register
-  no provider and their `display-audio` fails with its reason; NVIDIA
-  has no display driver at all, so its composite waits.
+- Composites and sub-nodes: the firmware's graphs (ACPI's `_DSD` data
+  nodes, the device tree's ports) are read (`Io.FirmwareGraph`, the
+  `graph.endpointN` properties) but make no composite of their own: a
+  driver that needs its remote asks `FirmwareGraphRemoteDevice`, as
+  Linux's do. The sound machine tables make `sound-machine` composites
+  with no driver (the I2S machine and codec drivers are not built).
+  The display side of HDMI audio is Intel's (Tiger Lake, Alder Lake)
+  and AMD's on every DCN the driver knows, DisplayPort SST and HDMI;
+  NVIDIA has no display driver at all (deferred), so its composite
+  waits.
   Intel LPSS is not split (its PCI functions are one I2C controller
   each here, with no IDMA driver to give a sub-node).
 - ACPI: a parent is a supplier, so an ACPI device below a PCI function

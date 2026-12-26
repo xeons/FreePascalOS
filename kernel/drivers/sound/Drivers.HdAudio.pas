@@ -52,6 +52,7 @@ procedure RegisterHdAudioDriver;
 implementation
 
 uses
+  Drivers.SoundMachineNodes,
   Abi.SystemCalls,
   Io.PowerManagement,
   Memory.KernelHeap,
@@ -565,7 +566,11 @@ end;
 function StartHdAudioController(Node: PDeviceNode): TDeviceStartStatus;
 begin
   if StartController(Node, PciOfNode(Node)) then
+  begin
+    { An Intel DSP's I2S machine, if its table finds one. }
+    RegisterSoundMachine(Node, PciOfNode(Node));
     Exit(DeviceStartOk);
+  end;
   { What it took goes (the ledger finds nothing of the node's). }
   if Node^.DriverContext <> nil then
   begin
