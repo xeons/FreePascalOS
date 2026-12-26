@@ -246,6 +246,11 @@ begin
   begin
     ZeroMemory(Event, SizeOf(TAbiUserHidEvent));
     Event^.Kind := UserHidEventStart;
+    { uhid_hid_start's dev_flags: the report types that carry ids. }
+    if Device^.Input.Description.UsesReportIds then
+      PQWord(@Event^.Data[0])^ := UserHidNumberedFeatureReports or UserHidNumberedOutputReports or
+        UserHidNumberedInputReports;
+    Event^.Size := SizeOf(QWord);
     Device^.StartPending := False;
     Result := ErrorNone;
   end

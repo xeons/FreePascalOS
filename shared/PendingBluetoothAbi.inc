@@ -237,6 +237,13 @@ const
 
   ControlUserHidCreate = 760;
 
+  { The dev_flags of a Start event (a QWord in Data, as struct
+    uhid_start_req): the report types whose reports start with their
+    id (UHID_DEV_NUMBERED_*_REPORTS). }
+  UserHidNumberedFeatureReports = $1;
+  UserHidNumberedOutputReports = $2;
+  UserHidNumberedInputReports = $4;
+
   { TAbiUserHidEvent.Kind (Linux's enum uhid_event_type). }
   UserHidEventDestroy = 1;
   UserHidEventStart = 2;

@@ -396,7 +396,8 @@ endif
 $(SYSTEM_LIBRARY): $(RTL_USER_DIRECTORY)/si_prc.ppu $(wildcard userland/lib/system/*.pas) \
 		shared/Runtime.Memory.pas shared/Runtime.Text.pas shared/Runtime.Time.pas shared/Abi.SystemCalls.pas \
 		shared/AddressSelection.pas shared/SerialLineSettings.pas shared/Abi.Graphics.pas \
-		shared/CharacterColumns.pas shared/DriverRings.pas shared/SensorOrientation.pas $(wildcard shared/Abi.*.inc)
+		shared/CharacterColumns.pas shared/DriverRings.pas shared/SensorOrientation.pas $(wildcard shared/Abi.*.inc) \
+		shared/PendingBluetoothAbi.pas shared/PendingBluetoothAbi.inc
 	@rm -rf $(SYSTEM_LIBRARY_OBJECTS)
 	@mkdir -p $(SYSTEM_LIBRARY_OBJECTS) $(USER_LIBRARY_OUTPUT)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fushared -Fuuserland/lib/system \
@@ -1354,10 +1355,15 @@ $(WIRELESS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WIRELESS_LIBRARY_OBJECTS) -Fu$
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(WIRELESS_PROGRAMS): $(WIRELESS_LIBRARY) $(CONFIGURATION_LIBRARY)
 # The Bluetooth service moves the default sound output to Bluetooth
-# headphones while they play (libaudio's Audio.Outputs).
+# headphones while they play (libaudio's Audio.Outputs). Its profiles
+# share the stack's pure units with the kernel (kernel/bluetooth: the
+# packet reader and writer, the SBC codec information and AVDTP's
+# numbers), as the host tests do.
 $(USER_PROGRAM_OUTPUT)/bluetoothservice: EXTRA_PROGRAM_LIBRARIES := -laudio
-$(USER_PROGRAM_OUTPUT)/bluetoothservice: EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS)
-$(USER_PROGRAM_OUTPUT)/bluetoothservice: $(AUDIO_LIBRARY)
+$(USER_PROGRAM_OUTPUT)/bluetoothservice: EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fukernel/bluetooth
+$(USER_PROGRAM_OUTPUT)/bluetoothservice: $(AUDIO_LIBRARY) kernel/bluetooth/Bluetooth.A2dpCodec.pas \
+	kernel/bluetooth/Bluetooth.Packets.pas kernel/bluetooth/Bluetooth.SbcFrames.pas \
+	kernel/bluetooth/Bluetooth.SbcTables.pas kernel/bluetooth/Bluetooth.Definitions.pas
 # mediaplay plays and checks media files through libmedia, on the audio
 # device of libaudio, with libvideo's VP8 and VP9 decoders.
 MEDIA_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,mediaplay)

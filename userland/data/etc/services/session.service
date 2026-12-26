@@ -2,6 +2,9 @@
 description   = Login and the desktop on the screen
 program       = /bin/sessionmanager
 needs         = displayserver
+# After Bluetooth is up (not needing it): the paired keyboards' keys
+# are in the kernel before anyone logs in.
+after         = bluetooth
 modes         = graphical
 restart       = on-failure
 restart-limit = 5

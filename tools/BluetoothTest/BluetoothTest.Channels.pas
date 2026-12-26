@@ -84,6 +84,7 @@ begin
   Check(Peer.LocalMps = 50, 'the peer''s MPS from a 54-byte link');
   Check(Peer.ReceiveCredits = 300 div 50 + 1, 'the peer gives 7 credits');
   Outcome := LeReceivePart;
+  if Frames > 0 then
   for Index := 0 to Frames - 1 do
   begin
     Length := BuildLeFrame(Flow, @Sdu[0], 300, Index, @Frame[0]);

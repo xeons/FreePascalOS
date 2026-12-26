@@ -21,7 +21,9 @@
   A2DP 1.3) and the hands-free audio gateway (HFP 1.7 on RFCOMM server
   channel HandsFreeGatewayChannel: service classes 111Fh and 1203h,
   network 0, supported features with wideband speech when the
-  controller can). Service Search, Service Attribute and Service
+  controller can), and the AVRCP target (avrcp.c's avrcp_tg_record:
+  class 110Ch, L2CAP PSM 23, AVCTP 1.4, AVRCP 1.6, categories 1 to 4
+  and player settings, "AVRCP TG"). Service Search, Service Attribute and Service
   Search Attribute requests, with continuation states for answers cut
   to the asker's maximum. Pure.
 }
@@ -35,6 +37,7 @@ interface
 const
   SourceRecordHandle = $00010001;
   GatewayRecordHandle = $00010002;
+  TargetRecordHandle = $00010003;
   HandsFreeGatewayChannel = 1;
   { The record's SupportedFeatures: wideband speech (HFP 1.7, 5.3). }
   GatewayFeatureWidebandSpeech = $0020;
@@ -51,7 +54,13 @@ uses
   Bluetooth.SdpElements;
 
 type
-  TOurRecord = (RecordSource, RecordGateway);
+  TOurRecord = (RecordSource, RecordGateway, RecordTarget);
+
+const
+  UuidAvctp = $0017;
+  UuidRemoteTarget = $110C;
+  UuidRemoteControl = $110E;
+  AvctpPsm = $0017;
 
 var
   GatewayFeatures: Word;
@@ -63,10 +72,12 @@ end;
 
 function HandleOf(Kind: TOurRecord): LongWord;
 begin
-  if Kind = RecordSource then
-    Result := SourceRecordHandle
+  case Kind of
+    RecordSource: Result := SourceRecordHandle;
+    RecordGateway: Result := GatewayRecordHandle;
   else
-    Result := GatewayRecordHandle;
+    Result := TargetRecordHandle;
+  end;
 end;
 
 procedure PutProtocol(var Writer: TPacketWriter; Uuid, Parameter: Word);
@@ -130,6 +141,8 @@ begin
     Sequence := BeginSdpSequence(Writer);
     if Kind = RecordSource then
       PutSdpUuid16(Writer, UuidAudioSource)
+    else if Kind = RecordTarget then
+      PutSdpUuid16(Writer, UuidRemoteTarget)
     else
     begin
       PutSdpUuid16(Writer, UuidHandsFreeGateway);
@@ -145,6 +158,11 @@ begin
     begin
       PutProtocol(Writer, UuidL2cap, $0019);
       PutProtocol(Writer, UuidAvdtp, $0103);
+    end
+    else if Kind = RecordTarget then
+    begin
+      PutProtocol(Writer, UuidL2cap, AvctpPsm);
+      PutProtocol(Writer, UuidAvctp, $0104);
     end
     else
     begin
@@ -167,6 +185,8 @@ begin
     Sequence := BeginSdpSequence(Writer);
     if Kind = RecordSource then
       PutProtocol(Writer, UuidAdvancedAudio, $0103)
+    else if Kind = RecordTarget then
+      PutProtocol(Writer, UuidRemoteControl, $0106)
     else
       PutProtocol(Writer, UuidHandsFree, $0107);
     EndSdpSequence(Writer, Sequence);
@@ -176,6 +196,8 @@ begin
     PutSdpUnsigned16(Writer, $0100);
     if Kind = RecordSource then
       PutSdpText(Writer, 'Audio Source')
+    else if Kind = RecordTarget then
+      PutSdpText(Writer, 'AVRCP TG')
     else
       PutSdpText(Writer, 'Voice Gateway');
   end;
@@ -190,6 +212,8 @@ begin
     PutSdpUnsigned16(Writer, AttributeSupportedFeatures);
     if Kind = RecordSource then
       PutSdpUnsigned16(Writer, $0001)
+    else if Kind = RecordTarget then
+      PutSdpUnsigned16(Writer, $0001 or $0002 or $0004 or $0008 or $0010)
     else
       PutSdpUnsigned16(Writer, GatewayFeatures);
   end;
@@ -202,6 +226,8 @@ begin
     Exit(True);
   if Kind = RecordSource then
     Result := (Uuid = UuidAudioSource) or (Uuid = UuidAvdtp) or (Uuid = UuidAdvancedAudio)
+  else if Kind = RecordTarget then
+    Result := (Uuid = UuidRemoteTarget) or (Uuid = UuidAvctp) or (Uuid = UuidRemoteControl)
   else
     Result := (Uuid = UuidHandsFreeGateway) or (Uuid = UuidGenericAudio) or (Uuid = UuidRfcomm) or
       (Uuid = UuidHandsFree);

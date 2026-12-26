@@ -400,8 +400,8 @@ begin
     'our gateway record: classes 111Fh and 1203h');
   Request := HexToBytes('02 0002 0008 3503 19 1002 0005 00');
   AnswerLength := AnswerSdpRequest(@Request[0], Length(Request), @Answer[0], SizeOf(Answer));
-  CheckBytes(@Answer[0], AnswerLength, '03 0002 000d 0002 0002 00010001 00010002 00',
-    'a browse search finds both records');
+  CheckBytes(@Answer[0], AnswerLength, '03 0002 0011 0003 0003 00010001 00010002 00010003 00',
+    'a browse search finds the three records (source, gateway, remote control target)');
 end;
 
 procedure TestVoiceLinks;
