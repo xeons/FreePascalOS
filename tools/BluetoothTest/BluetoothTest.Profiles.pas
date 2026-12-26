@@ -652,6 +652,17 @@ begin
   Send(13, [AvcStatus, AvcSubunitPanel shl 3, AvcOperationVendorDependent, $00, $19, $58, AvrcpGetPlayStatus, 0,
     0, 0]);
   Check(Pos('30000009' + 'FFFFFFFFFFFFFFFF01', HexOf(Control.Last)) > 0, 'Get Play Status: unknown length, playing');
+  Send(15, [AvcStatus, AvcSubunitPanel shl 3, AvcOperationVendorDependent, $00, $12, $34, AvrcpGetPlayStatus, 0,
+    0, 0]);
+  CheckHex(HexOf(Control.Last), 'F2110E' + '084800', 'another company: NOT IMPLEMENTED, no operands (avrcp.c)');
+  Send(1, [AvcStatus, AvcSubunitPanel shl 3, AvcOperationVendorDependent, $00, $19, $58, AvrcpGetCapabilities, 0,
+    0, 2, CapabilityEventsSupported]);
+  CheckHex(HexOf(Control.Last), '12110E' + '0A4800' + '001958' + '10000001' + '02',
+    'a parameter length that does not match: PARAM_NOT_FOUND');
+  Send(2, [AvcControl, AvcSubunitPanel shl 3, AvcOperationVendorDependent, $00, $19, $58, AvrcpGetPlayStatus, 0,
+    0, 0]);
+  CheckHex(HexOf(Control.Last), '22110E' + '0A4800' + '001958' + '30000001' + '00',
+    'Get Play Status as a control command: INVALID_COMMAND');
   Send(14, [AvcStatus, $FF, AvcOperationUnitInfo, $FF, $FF, $FF, $FF, $FF], $1234);
   CheckHex(HexOf(Control.Last), 'E31234', 'another profile id: the IPID bit');
   Target.Free;
@@ -827,8 +838,12 @@ begin
   Answer([AttHandleValueNotification, 20, 0, $02, 0, $04, 0, 0, 0, 0, 0]);
   Check(Hid.Reports[0] = '010200040000000000', 'an input report notified: its id put first (bt_uhid_input)');
   Report := Bytes([1, $02]);
+  Check(Client.SendReport(UserHidOutputReport, Report) and (HexOf(Att.Last) = '12' + '1800' + '02'),
+    'the keyboard lights: a Write Request to the output report (it takes writes), the id taken off');
+  Client.Characteristics[3].Properties := $06;
   Check(Client.SendReport(UserHidOutputReport, Report) and (HexOf(Att.Last) = '52' + '1800' + '02'),
-    'the keyboard lights: Write Command to the output report, the id taken off');
+    'one that takes only writes without response: Write Command (forward_report)');
+  Answer([AttWriteResponse]);
   Answer([AttHandleValueNotification, 34, 0, 55]);
   Check(Kernel.Battery = 55, 'a battery notification: 55%');
   Answer([AttHandleValueIndication, 34, 0, 54]);

@@ -43,7 +43,8 @@
   device; output and feature reports the kernel sends back (keyboard
   lights) go out with Write Command (hog-lib.c's forward_report);
   Battery Level notifications are the battery. The protocol mode is
-  left as it is (report mode by default, HOGP 1.0 4.8).
+  read, and a device in boot mode put in report mode, as hog-lib.c
+  does.
 
   As server we have nothing to show: requests get "attribute not
   found" (or our MTU), indications are confirmed.
@@ -98,6 +99,11 @@ const
   UuidReport = $2A4D;
   UuidBatteryLevel = $2A19;
   UuidPnpId = $2A50;
+  UuidProtocolMode = $2A4E;
+  HogProtocolModeBoot = 0;
+  HogProtocolModeReport = 1;
+  PropertyWriteWithoutResponse = $04;
+  PropertyWrite = $08;
   HogReportInput = 1;
   HogReportOutput = 2;
   HogReportFeature = 3;
@@ -493,6 +499,17 @@ begin
       Exit;
     end;
   end;
+  if FReading = 2 then
+  begin
+    FReading := 3;
+    Index := FindCharacteristic(UuidProtocolMode);
+    if Index >= 0 then
+    begin
+      FCursor := Index;
+      SendRead(Characteristics[Index].ValueHandle, 0);
+      Exit;
+    end;
+  end;
   { The HID device first, so the reports it starts with are taken. }
   if (System.Length(ReportMap) > 0) and (Hid <> nil) and not FHidMade then
     FHidMade := Hid.Make(Name, UserHidBusBluetooth, Vendor, Product, Version, ReportMap) = 0;
@@ -554,6 +571,12 @@ begin
         if Assigned(OnBattery) then
           OnBattery(Data[0]);
       end;
+    3:
+      { hog-lib.c's proto_mode_read_cb: a device in boot protocol mode
+        is put in report mode (Write Command). }
+      if (Length >= 1) and (Data[0] = HogProtocolModeBoot) then
+        SendAtt([AttWriteCommand, Characteristics[FCursor].ValueHandle and $FF,
+          Characteristics[FCursor].ValueHandle shr 8, HogProtocolModeReport]);
   end;
   NextRead;
 end;
@@ -703,7 +726,12 @@ begin
        (Characteristics[Index].ReportId = ReportId) and (System.Length(Report) - Skip + 3 <= Mtu) then
     begin
       SetLength(Packet, 3 + System.Length(Report) - Skip);
-      Packet[0] := AttWriteCommand;
+      { forward_report: Write Request if the report takes it, else Write
+        Command. }
+      if (Characteristics[Index].Properties and PropertyWrite) <> 0 then
+        Packet[0] := AttWriteRequest
+      else
+        Packet[0] := AttWriteCommand;
       Packet[1] := Characteristics[Index].ValueHandle and $FF;
       Packet[2] := Characteristics[Index].ValueHandle shr 8;
       if System.Length(Report) > Skip then

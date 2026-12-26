@@ -116,7 +116,10 @@ begin
   StartLeFlowControl(Peer, 100, 54, @PeerBuffer[0]);
   Frame[0] := 4;
   Frame[1] := 0;
-  Check(TakeLeFrame(Peer, @Frame[0], 10, ReturnCredits) = LeReceiveFailed, 'more data than the SDU length ends it');
+  Check(TakeLeFrame(Peer, @Frame[0], 10, ReturnCredits) = LeReceiveDropped,
+    'more data than the SDU length: dropped, the channel goes on (no disconnection in Linux)');
+  StartLeFlowControl(Peer, 100, 54, @PeerBuffer[0]);
+  Check(TakeLeFrame(Peer, @Frame[0], 1, ReturnCredits) = LeReceiveDropped, 'a first K-frame of 1 byte: dropped');
   StartLeFlowControl(Peer, 100, 54, @PeerBuffer[0]);
   Check(TakeLeFrame(Peer, @Frame[0], 51, ReturnCredits) = LeReceiveFailed, 'a K-frame past our MPS ends it');
   StartLeFlowControl(Peer, 100, 54, @PeerBuffer[0]);

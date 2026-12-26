@@ -84,6 +84,7 @@ const
   AvrcpEventTrackChanged = $02;
   AvrcpStatusInvalidCommand = $00;
   AvrcpStatusInvalidParameter = $01;
+  AvrcpStatusParameterNotFound = $02;
   AvrcpPlayStatusStopped = $00;
   AvrcpPlayStatusPlaying = $01;
   AvrcpPlayStatusPaused = $02;
@@ -242,29 +243,52 @@ var
   begin
     SetLength(Frame, 10 + Length(Parameters));
     Frame[0] := Code;
+    Frame[7] := 0;
     PutWord(Frame, 8, Length(Parameters));
     for Index := 0 to High(Parameters) do
       Frame[10 + Index] := Parameters[Index];
   end;
 
 begin
-  { ctype, subunit, opcode, company (3), PDU id, packet type, length (2). }
-  if Length(Frame) < 10 then
+  { ctype, subunit, opcode, company (3), PDU id, packet type, length
+    (2); as avrcp.c's handle_vendordep_pdu checks them. }
+  if Length(Frame) < 6 then
   begin
     Frame[0] := AvcRejected;
     Exit;
   end;
   Company := (Frame[3] shl 16) or (Frame[4] shl 8) or Frame[5];
+  if Company <> IeeeBluetoothSig then
+  begin
+    Frame[0] := AvcNotImplemented;
+    SetLength(Frame, 3);
+    Exit;
+  end;
+  if Length(Frame) < 10 then
+  begin
+    SetLength(Frame, 10);
+    Answer(AvcRejected, [AvrcpStatusInvalidCommand]);
+    Exit;
+  end;
   PduId := Frame[6];
+  Frame[7] := 0;
   ParametersLength := (Frame[8] shl 8) or Frame[9];
-  if (Company <> IeeeBluetoothSig) or (Length(Frame) < 10 + ParametersLength) then
+  if Length(Frame) - 10 <> ParametersLength then
+  begin
+    Answer(AvcRejected, [AvrcpStatusParameterNotFound]);
+    Exit;
+  end;
+  { Each command has its type (handler->code). }
+  if ((PduId = AvrcpRegisterNotification) and (Frame[0] <> AvcNotify)) or
+     ((PduId in [AvrcpGetCapabilities, AvrcpGetPlayStatus, AvrcpGetElementAttributes]) and
+     (Frame[0] <> AvcStatus)) then
   begin
     Answer(AvcRejected, [AvrcpStatusInvalidCommand]);
     Exit;
   end;
   case PduId of
     AvrcpGetCapabilities:
-      if (Frame[0] <> AvcStatus) or (ParametersLength <> 1) then
+      if ParametersLength <> 1 then
         Answer(AvcRejected, [AvrcpStatusInvalidParameter])
       else if Frame[10] = CapabilityCompanyId then
         Answer(AvcStable, [CapabilityCompanyId, 1, $00, $19, $58])
@@ -281,7 +305,7 @@ begin
       Answer(AvcStable, [0]);
     AvrcpRegisterNotification:
       begin
-        if (Frame[0] <> AvcNotify) or (ParametersLength <> 5) then
+        if ParametersLength <> 5 then
         begin
           Answer(AvcRejected, [AvrcpStatusInvalidParameter]);
           Exit;

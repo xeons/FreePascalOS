@@ -59,6 +59,10 @@ type
     LeReceivePart,
     { An SDU is whole (Sdu, SduLength). }
     LeReceiveSdu,
+    { A first K-frame without its SDU length, or with more data than
+      it names: dropped, the channel goes on (l2cap_ecred_data_rcv's
+      -EINVAL without a disconnection). }
+    LeReceiveDropped,
     { The peer broke the rules: disconnect. }
     LeReceiveFailed);
 
@@ -173,12 +177,14 @@ begin
   if not Flow.InSdu then
   begin
     if Length < LeSduLengthSize then
-      Exit(LeReceiveFailed);
+      Exit(LeReceiveDropped);
     SduLength := Data[0] or (LongWord(Data[1]) shl 8);
     Inc(Data, LeSduLengthSize);
     Dec(Length, LeSduLengthSize);
-    if (SduLength > Flow.LocalMtu) or (Length > SduLength) then
+    if SduLength > Flow.LocalMtu then
       Exit(LeReceiveFailed);
+    if Length > SduLength then
+      Exit(LeReceiveDropped);
     if Length > 0 then
       Move(Data^, Flow.Sdu^, Length);
     Flow.SduLength := SduLength;
