@@ -66,6 +66,8 @@ uses
   Io.Dma,
   Io.NodeDma,
   Io.Firmware,
+  Firmware.ReportTables,
+  Abi.SystemCalls,
   Io.PciMessageInterrupts,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -78,14 +80,23 @@ uses
   Mhi.Host,
   Qualcomm.Qrtr,
   QualcommWireless.HardwareTables,
+  QualcommWireless.HalDefinitions,
+  QualcommWireless.WmiDefinitions,
   QualcommWireless.Hardware,
-  QualcommWireless.Qmi;
+  QualcommWireless.Qmi,
+  QualcommWireless.Hal,
+  QualcommWireless.CopyEngine,
+  QualcommWireless.Htc,
+  QualcommWireless.Htt,
+  QualcommWireless.Wmi;
 
 const
   StageProbe = 1;
   StageMissionMode = 2;
   StageFull = 9;
   MaximumDmaBuffers = 400;
+  { af_qrtr.c's msecs_to_jiffies(100) for the say_hello work. }
+  QrtrHelloRetryMilliseconds = 100;
   ThreadStackBytes = 256 * 1024;
   ThreadEndMilliseconds = 25000;
   FirmwareReadyMilliseconds = 30000;
@@ -133,6 +144,17 @@ type
     DmaBuffers: array[0..MaximumDmaBuffers - 1] of TDmaBuffer;
     Mhi: TMhiController;
     Qmi: TAth11kQmi;
+    Tables: ^TAth11kParameterTables;
+    MsiAddress: QWord;
+    MsiData: LongWord;
+    HalReady: Boolean;
+    EnginesReady: Boolean;
+    FirmwareStarted: Boolean;
+    Hal: TAth11kHal;
+    Engines: TAth11kCopyEngines;
+    Htc: TAth11kHtc;
+    Htt: TAth11kHtt;
+    Wmi: TAth11kWmi;
   end;
   PQualcommDevice = ^TQualcommDevice;
 
@@ -410,6 +432,334 @@ begin
   SayEnd;
 end;
 
+{ ath11k_core_check_smbios: the board variant and country of the
+  platform's SMBIOS table; the device's name for the calibration file. }
+procedure CheckSmbios(Device: PQualcommDevice);
+const
+  Digits: PChar = '0123456789abcdef';
+var
+  Header: TAbiSmbiosTables;
+  Table: PByte;
+  Name: PChar;
+
+  procedure Hex(Value: LongWord; Count: Integer; var At: Integer);
+  var
+    Index: Integer;
+  begin
+    for Index := Count - 1 downto 0 do
+    begin
+      Name[At] := Digits[(Value shr (4 * Index)) and $F];
+      Inc(At);
+    end;
+  end;
+
+var
+  At: Integer;
+begin
+  { dev_name: "%04x:%02x:%02x.%d", for cal-pci-<name>.bin. }
+  Name := @Device^.Qmi.DeviceName[0];
+  At := 0;
+  Hex(Device^.Pci^.Segment, 4, At);
+  Name[At] := ':';
+  Inc(At);
+  Hex(Device^.Pci^.Bus, 2, At);
+  Name[At] := ':';
+  Inc(At);
+  Hex(Device^.Pci^.Device, 2, At);
+  Name[At] := '.';
+  Name[At + 1] := Char(Ord('0') + (Device^.Pci^.FunctionNumber and 7));
+  Name[At + 2] := #0;
+  Table := ReportedSmbiosTable(Header);
+  if Table = nil then
+    Ath11kQmiCheckSmbios(Device^.Qmi, nil, 0)
+  else
+    Ath11kQmiCheckSmbios(Device^.Qmi, Table, Header.TableLength);
+  if Device^.Qmi.SmbiosBoardDataExtension[0] <> #0 then
+  begin
+    SayDevice(Device, 'smbios bdf variant: ');
+    DebugWrite(@Device^.Qmi.SmbiosBoardDataExtension[0]);
+    SayEnd;
+  end;
+end;
+
+{ --- HAL, copy engines and HTC's platform ------------------------------------------ }
+
+function HalRead(Context: Pointer; Offset: LongWord): LongWord;
+begin
+  Result := Ath11kRead32(PQualcommDevice(Context)^.Access, Offset);
+end;
+
+procedure HalWrite(Context: Pointer; Offset, Value: LongWord);
+begin
+  Ath11kWrite32(PQualcommDevice(Context)^.Access, Offset, Value);
+end;
+
+function AllocateMemory(Context: Pointer; Size: PtrUInt): Pointer;
+begin
+  Result := AllocateZeroedKernelMemory(Size);
+end;
+
+procedure FreeMemory(Context: Pointer; Memory: Pointer);
+begin
+  FreeKernelMemory(Memory);
+end;
+
+{ The copy engines' receive: HTC's (ath11k_htc_rx_completion_handler);
+  HTT's target-to-host messages on CE5 wait for the data path. }
+procedure EngineReceive(Context: Pointer; Pipe: Integer; Handler: LongWord; Data: PByte; Length: LongWord);
+var
+  Device: PQualcommDevice;
+begin
+  Device := PQualcommDevice(Context);
+  if Handler = Ath11kCopyEngineHandlerHtcRxCompletionHandler then
+    Ath11kHtcReceive(Device^.Htc, Data, Length);
+end;
+
+function HtcSend(Context: Pointer; Pipe: Integer; Data: PByte; Length: LongWord; TransferId: Word): Integer;
+begin
+  Result := Ath11kCopyEngineSend(PQualcommDevice(Context)^.Engines, Pipe, Data, Length, TransferId);
+end;
+
+{ The interrupt's work on the thread: MHI (the router), then every copy
+  engine (one MSI is shared by all of them). }
+procedure HtcPump(Context: Pointer; Milliseconds: LongWord);
+var
+  Device: PQualcommDevice;
+begin
+  Device := PQualcommDevice(Context);
+  QmiPump(Context, Milliseconds);
+  if Device^.EnginesReady then
+    Ath11kCopyEngineServiceAll(Device^.Engines);
+end;
+
+procedure HtcPollSendCompleted(Context: Pointer; Pipe: Integer);
+var
+  Device: PQualcommDevice;
+begin
+  Device := PQualcommDevice(Context);
+  if (Pipe >= 0) and (Pipe < Device^.Engines.Count) and
+    ((Device^.Engines.Pipes[Pipe].AttributeFlags and CeAttrDisIntr) <> 0) then
+    Ath11kCopyEngineService(Device^.Engines, Pipe);
+end;
+
+function HtcMilliseconds(Context: Pointer): QWord;
+begin
+  Result := UptimeMilliseconds;
+end;
+
+{ ath11k_pci_alloc_msi's ab->pci.msi: what the MSI capability holds. }
+procedure ReadMessageAddress(Device: PQualcommDevice);
+var
+  Capability: Word;
+  Control: Word;
+begin
+  Device^.MsiAddress := 0;
+  Device^.MsiData := 0;
+  Capability := FindPciCapability(Device^.Pci, PciCapabilityMessageInterrupts);
+  if Capability = 0 then
+    Exit;
+  Control := PciRead16(Device^.Pci, Capability + 2);
+  Device^.MsiAddress := PciRead32(Device^.Pci, Capability + 4);
+  if (Control and $80) <> 0 then
+  begin
+    Device^.MsiAddress := Device^.MsiAddress or (QWord(PciRead32(Device^.Pci, Capability + 8)) shl 32);
+    Device^.MsiData := PciRead16(Device^.Pci, Capability + $C);
+  end
+  else
+    Device^.MsiData := PciRead16(Device^.Pci, Capability + 8);
+end;
+
+{ ath11k_pci_probe's ath11k_hal_srng_init and ath11k_ce_alloc_pipes. }
+function PrepareRings(Device: PQualcommDevice): Integer;
+var
+  HalPlatform: TAth11kHalPlatform;
+  EnginePlatform: TAth11kCopyEnginePlatform;
+  Index: Integer;
+  VectorCount, UserBaseData, BaseVector: LongWord;
+begin
+  Device^.Tables := nil;
+  for Index := 0 to Ath11kHardwareParameterCount - 1 do
+    if @Ath11kHardwareParameterTable[Index] = Device^.Parameters then
+      Device^.Tables := @Ath11kParameterTableIndexes[Index];
+  if (Device^.Tables = nil) or (Device^.Tables^.HostCopyEngineTable < 0) then
+    Exit(Ath11kHalErrorInvalid);
+  ZeroMemory(@HalPlatform, SizeOf(HalPlatform));
+  HalPlatform.Context := Device;
+  HalPlatform.ReadRegister := @HalRead;
+  HalPlatform.WriteRegister := @HalWrite;
+  HalPlatform.AllocateDma := @AllocateDma;
+  HalPlatform.FreeDma := @FreeDma;
+  Result := Ath11kHalInitialize(Device^.Hal, HalPlatform, Device^.Parameters^.RegisterTable,
+    Device^.Parameters^.SupportsShadowRegisters);
+  if Result <> 0 then
+    Exit;
+  Device^.HalReady := True;
+  ZeroMemory(@EnginePlatform, SizeOf(EnginePlatform));
+  EnginePlatform.Context := Device;
+  EnginePlatform.AllocateDma := @AllocateDma;
+  EnginePlatform.FreeDma := @FreeDma;
+  EnginePlatform.AllocateMemory := @AllocateMemory;
+  EnginePlatform.FreeMemory := @FreeMemory;
+  EnginePlatform.Receive := @EngineReceive;
+  Result := Ath11kCopyEngineAllocatePipes(Device^.Engines, EnginePlatform, @Device^.Hal,
+    Ath11kCopyEngineAttributeTables[Device^.Tables^.HostCopyEngineTable], Device^.Parameters^.CopyEngineCount,
+    Device^.Parameters^.CreditFlow);
+  if Result <> 0 then
+    Exit;
+  if Device^.MessageInterrupt and Ath11kUserMsiAssignment(Device^.MsiConfiguration, 'CE', Device^.MsiData,
+    VectorCount, UserBaseData, BaseVector) then
+    Ath11kCopyEngineSetMessageInterrupt(Device^.Engines, Device^.MsiAddress, UserBaseData, VectorCount);
+end;
+
+{ ath11k_core_start from HTC's ready message: ath11k_dp_htt_connect,
+  ath11k_wmi_connect, ath11k_htc_start, the service ready wait,
+  ath11k_wmi_cmd_init, the unified ready wait, the DBS hardware mode of
+  single-pdev chips with two RXDMAs, and HTT's version. }
+function StartWmi(Device: PQualcommDevice): Integer;
+var
+  Parameters: PAth11kHardwareParameters;
+  Index: Integer;
+begin
+  Parameters := Device^.Parameters;
+  Result := Ath11kHttConnect(Device^.Htt, @Device^.Htc, Device, nil);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to connect to HTT: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiConnect(Device^.Wmi);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to connect wmi: ', Result);
+    Exit;
+  end;
+  Result := Ath11kHtcStart(Device^.Htc);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to start HTC: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiWaitServiceReady(Device^.Wmi);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to receive wmi service ready event: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiCommandInit(Device^.Wmi, Ath11kOperationsWmiInitConfig[Device^.Tables^.Operations],
+    Parameters^.VdevCount, Parameters^.PeerCount);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to send wmi init cmd: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiWaitUnifiedReady(Device^.Wmi);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to receive wmi unified ready event: ', Result);
+    Exit;
+  end;
+  if Parameters^.SinglePdevOnly and (Parameters^.RxdmaPerPdev > 1) then
+  begin
+    Result := Ath11kWmiSetHardwareMode(Device^.Wmi, WmiHostHwModeDbs);
+    if Result <> 0 then
+    begin
+      ReportNumber(Device, 'failed to send dbs mode: ', Result);
+      Exit;
+    end;
+  end;
+  Result := Ath11kHttVersionRequest(Device^.Htt);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to send htt version request message: ', Result);
+    Exit;
+  end;
+  SayDevice(Device, 'wmi ready: ');
+  for Index := 0 to 5 do
+  begin
+    if Index > 0 then
+      DebugWrite(':');
+    DebugWriteHex(Device^.Wmi.MacAddress[Index], 2);
+  end;
+  DebugWrite(', radios ');
+  DebugWriteDecimal(Device^.Wmi.RadioCount);
+  DebugWrite(', rf chains ');
+  DebugWriteDecimal(Device^.Wmi.TargetCapabilities.NumRfChains);
+  DebugWrite(', htt ');
+  DebugWriteDecimal(Device^.Htt.TargetMajor);
+  DebugWrite('.');
+  DebugWriteDecimal(Device^.Htt.TargetMinor);
+  SayEnd;
+end;
+
+{ ath11k_core_qmi_firmware_ready up to HTC's ready message:
+  ath11k_core_start_firmware, ath11k_ce_init_pipes, ath11k_htc_init,
+  ath11k_hif_start, ath11k_htc_wait_target. }
+function StartWlan(Device: PQualcommDevice): Integer;
+var
+  HtcPlatform: TAth11kHtcPlatform;
+  WmiPlatform: TAth11kWmiPlatform;
+begin
+  Ath11kCopyEngineShadowConfiguration(Device^.Engines);
+  Result := Ath11kQmiFirmwareStart(Device^.Qmi, Ath11kFirmwareModeNormal,
+    Ath11kTargetPipeTables[Device^.Tables^.TargetCopyEngineTable], Device^.Parameters^.TargetCopyEngineCount,
+    Ath11kServicePipeTables[Device^.Tables^.ServiceMapTable], Device^.Parameters^.ServiceMapLength,
+    @Device^.Hal.ShadowRegisterAddress[0], Device^.Hal.ShadowRegisterCount);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to start firmware: ', Result);
+    Exit;
+  end;
+  Device^.FirmwareStarted := True;
+  Result := Ath11kCopyEngineInitializePipes(Device^.Engines);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to initialize CE: ', Result);
+    Exit;
+  end;
+  Device^.EnginesReady := True;
+  { ath11k_wmi_attach: the preferred hardware mode HTC's endpoint count
+    follows (WMI_HOST_HW_MODE_SINGLE on single-pdev chips with two
+    RXDMAs: one WMI endpoint). }
+  ZeroMemory(@WmiPlatform, SizeOf(WmiPlatform));
+  WmiPlatform.Context := Device;
+  Ath11kWmiAttach(Device^.Wmi, WmiPlatform, @Device^.Htc, Device^.Parameters^.CreditFlow,
+    Device^.Parameters^.SinglePdevOnly, Device^.Parameters^.RxdmaPerPdev, Device^.Parameters^.MaximumRadios);
+  ZeroMemory(@HtcPlatform, SizeOf(HtcPlatform));
+  HtcPlatform.Context := Device;
+  HtcPlatform.Send := @HtcSend;
+  HtcPlatform.Pump := @HtcPump;
+  HtcPlatform.Milliseconds := @HtcMilliseconds;
+  HtcPlatform.PollSendCompleted := @HtcPollSendCompleted;
+  Result := Ath11kHtcInitialize(Device^.Htc, HtcPlatform, Device^.Parameters^.CreditFlow,
+    Device^.Parameters^.SupportsShadowRegisters, Ath11kServicePipeTables[Device^.Tables^.ServiceMapTable],
+    Device^.Parameters^.ServiceMapLength, Device^.Wmi.PreferredHardwareMode, Device^.Parameters^.MaximumRadios);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to init htc: ', Result);
+    Exit;
+  end;
+  { ath11k_pcic_start: the copy engines' receive buffers. }
+  Result := Ath11kCopyEnginePostReceiveBuffers(Device^.Engines);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to post rx buf: ', Result);
+    Exit;
+  end;
+  Result := Ath11kHtcWaitTarget(Device^.Htc);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to connect to HTC: ', Result);
+    Exit;
+  end;
+  SayDevice(Device, 'htc ready: ');
+  DebugWriteDecimal(Device^.Htc.TotalTransmitCredits);
+  DebugWrite(' credits of ');
+  DebugWriteDecimal(Device^.Htc.TargetCreditSize);
+  DebugWrite(' bytes');
+  SayEnd;
+  Result := StartWmi(Device);
+end;
+
 { --- Bring-up ---------------------------------------------------------------------- }
 
 { ath11k_pci_aspm_disable and ath11k_pci_aspm_restore. }
@@ -520,6 +870,13 @@ end;
 { ath11k_pci_power_down. }
 procedure PowerDown(Device: PQualcommDevice);
 begin
+  if Device^.EnginesReady then
+    Ath11kCopyEngineCleanupPipes(Device^.Engines);
+  Device^.EnginesReady := False;
+  { ath11k_qmi_firmware_stop. }
+  if Device^.FirmwareStarted then
+    Ath11kQmiFirmwareStop(Device^.Qmi);
+  Device^.FirmwareStarted := False;
   AspmRestore(Device);
   Ath11kForceWake(Device^.Access);
   if Device^.TransferPrepared then
@@ -560,6 +917,14 @@ var
 begin
   Status := InitializeQmi(Device);
   if Status = 0 then
+    CheckSmbios(Device);
+  if Status = 0 then
+  begin
+    Status := PrepareRings(Device);
+    if Status <> 0 then
+      ReportNumber(Device, 'failed to set up the rings and copy engines: ', Status);
+  end;
+  if Status = 0 then
     Status := RegisterMhi(Device);
   if Status <> 0 then
     Exit;
@@ -581,13 +946,20 @@ begin
   end;
   Device^.TransferPrepared := True;
   Device^.Access.DeviceInitDone := True;
+  Deadline := UptimeMilliseconds + FirmwareReadyMilliseconds;
+  { qrtr_node_enqueue: a HELLO the full channel refused (-EAGAIN) is
+    sent again 100 ms later (the say_hello work), until it goes. }
   Status := QrtrSayHello(Device^.Qmi.Router);
+  while (Status = MhiErrorTryAgain) and not Device^.Stopping and (UptimeMilliseconds < Deadline) do
+  begin
+    QmiPump(Device, QrtrHelloRetryMilliseconds);
+    Status := QrtrSayHello(Device^.Qmi.Router);
+  end;
   if Status <> 0 then
   begin
     ReportNumber(Device, 'failed to say hello to the firmware: ', Status);
     Exit;
   end;
-  Deadline := UptimeMilliseconds + FirmwareReadyMilliseconds;
   while not Device^.Stopping and not Device^.Qmi.FirmwareReady and not Device^.Qmi.Failed and
     (UptimeMilliseconds < Deadline) do
   begin
@@ -619,7 +991,10 @@ begin
   DebugWrite(', fw_version 0x');
   DebugWriteHex(Device^.Qmi.Target.FirmwareVersion, 8);
   SayEnd;
-  Report(Device, 'the WLAN start (copy engines, HAL, HTC, WMI, data path) is not written yet; no adapter');
+  if StartWlan(Device) <> 0 then
+    Exit;
+  Report(Device, 'the data path (dp.c, dp_rx.c, dp_tx.c) and the adapter (mac.c, reg.c) are not written yet; ' +
+    'no adapter');
 end;
 
 procedure BringUp(Context: Pointer);
@@ -691,7 +1066,10 @@ begin
   { ath11k_pci_alloc_msi: one vector (msi_config_one_msi). }
   Device^.MessageInterrupt := ConnectPciMessageInterrupt(Pci, @HandleInterrupt, Device);
   if Device^.MessageInterrupt then
+  begin
     Device^.MsiConfiguration := @Ath11kOneMsiConfiguration;
+    ReadMessageAddress(Device);
+  end;
   SayDevice(Device, Device^.Parameters^.Name);
   DebugWrite(', soc version ');
   DebugWriteDecimal(Major);
@@ -759,6 +1137,10 @@ begin
   if Device = nil then
     Exit;
   Ath11kQmiRelease(Device^.Qmi);
+  Ath11kCopyEngineFreePipes(Device^.Engines);
+  if Device^.HalReady then
+    Ath11kHalRelease(Device^.Hal);
+  Device^.HalReady := False;
   if Device^.AmssFile <> nil then
     ReleaseFirmware(Device^.AmssFile);
   Device^.AmssFile := nil;

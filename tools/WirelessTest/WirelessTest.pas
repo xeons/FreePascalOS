@@ -81,6 +81,7 @@ uses
   WirelessTest.QualcommQrtr,
   WirelessTest.QualcommHardware,
   WirelessTest.QualcommQmiFlow,
+  WirelessTest.QualcommWlan,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -429,5 +430,6 @@ begin
   TestQualcommQrtr;
   TestQualcommHardware;
   TestQualcommQmiFlow(FirmwareFolder);
+  TestQualcommWlan;
   FinishChecks('WIRELESS TEST');
 end.

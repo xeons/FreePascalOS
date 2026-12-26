@@ -50,7 +50,8 @@ uses
   Qualcomm.QmiEncoding,
   Qualcomm.Qrtr,
   QualcommWireless.HardwareTables,
-  QualcommWireless.QmiMessages;
+  QualcommWireless.QmiMessages,
+  QualcommWireless.HalDefinitions;
 
 const
   { qmi.c. }
@@ -148,6 +149,12 @@ type
     BdfSearch: LongWord;
     Router: TQrtrRouter;
     Target: TAth11kTargetInformation;
+    { ath11k_core_check_smbios's results, from Ath11kQmiCheckSmbios:
+      the board data extension and the country (ab->new_alpha2). }
+    SmbiosBoardDataExtension: array[0..Ath11kQmiBdfExtStrLength - 1] of Char;
+    SmbiosAlpha2: array[0..1] of Char;
+    { dev_name of the PCI function ("0000:01:00.0"), for cal-pci-*.bin. }
+    DeviceName: array[0..15] of Char;
     TargetMemory: array[0..Ath11kQmiWlanfwMaxNumMemSegV01 - 1] of TAth11kTargetMemory;
     MemorySegmentCount: Integer;
     TargetMemoryDelayed: Boolean;
@@ -201,6 +208,20 @@ procedure Ath11kQmiRelease(var Qmi: TAth11kQmi);
 { The AMSS image for MHI: firmware-2.bin's, else nil (amss.bin is the
   driver's to load). }
 function Ath11kQmiAmssImage(var Qmi: TAth11kQmi; out Size: PtrUInt): PByte;
+{ ath11k_core_check_smbios over the SMBIOS table (dmi_walk): the first
+  type 0xF8 structure of length 9 whose string starts BDF_ gives the
+  variant; every such structure before it may set the country. }
+procedure Ath11kFindSmbiosVariant(Table: PByte; Length: LongWord; Variant: PChar; Capacity: Integer;
+  var Alpha2: array of Char);
+procedure Ath11kQmiCheckSmbios(var Qmi: TAth11kQmi; Table: PByte; Length: LongWord);
+{ ath11k_qmi_firmware_start: wlan_ini (where fw_wmi_diag_event), the WLAN
+  configuration (the target copy engines, the service map, the shadow
+  registers v2 of chips with supports_shadow_regs) and the mode. }
+function Ath11kQmiFirmwareStart(var Qmi: TAth11kQmi; Mode: LongWord; TargetPipes: PAth11kTargetPipe;
+  TargetPipeCount: Integer; ServicePipes: PAth11kServicePipe; ServicePipeCount: Integer; Shadow: PLongWord;
+  ShadowCount: Integer): Integer;
+{ ath11k_qmi_firmware_stop: mode off. }
+function Ath11kQmiFirmwareStop(var Qmi: TAth11kQmi): Integer;
 
 implementation
 
@@ -856,9 +877,10 @@ begin
   Report(Qmi, 'ath11k: fw_version', Qmi.Target.FirmwareVersion);
   Report(Qmi, @Qmi.Target.FirmwareBuildTimestamp[0], -1);
   Report(Qmi, BuildId, -1);
-  { ath11k_core_check_smbios and ath11k_core_check_dt: no SMBIOS
-    variant string read yet, no device tree on PCI. }
-  Qmi.Target.BoardDataExtension[0] := #0;
+  { ath11k_core_check_smbios (read at probe, Ath11kQmiCheckSmbios);
+    ath11k_core_check_dt: no device tree on PCI. }
+  CopyMemory(@Qmi.Target.BoardDataExtension[0], @Qmi.SmbiosBoardDataExtension[0],
+    SizeOf(Qmi.Target.BoardDataExtension));
 end;
 
 { ath11k_qmi_load_file_target_mem (no fixed BDF address on PCI). }
@@ -941,6 +963,7 @@ var
   BdfType: Byte;
   Size: LongWord;
   CalibrationName: array[0..Ath11kQmiMaxBdfFileNameSize - 1] of Char;
+  Position: Integer;
 begin
   FileData := nil;
   FileSize := 0;
@@ -1003,8 +1026,7 @@ begin
   if (Result < 0) or (BdfType = Ath11kQmiBdfTypeElf) or (BdfType = Ath11kQmiBdfTypeRegdb) then
     Exit;
   { The calibration data: from the EEPROM, or cal-pci-<device>.bin
-    (the device name is the PCI address, which the driver does not
-    name here) and then caldata.bin. }
+    (the PCI address, Qmi.DeviceName) and then caldata.bin. }
   if Qmi.Target.EepromCalibrationData <> 0 then
   begin
     ZeroMemory(@CalibrationName[0], SizeOf(CalibrationName));
@@ -1012,7 +1034,14 @@ begin
       Ath11kQmiFileTypeEeprom);
     Exit;
   end;
-  if not LoadFile(Qmi, Ath11kDefaultCalibrationFile, SingleFile, SingleSize) then
+  { cal-<bus>-<id>.bin, then caldata.bin. }
+  ZeroMemory(@CalibrationName[0], SizeOf(CalibrationName));
+  Position := 0;
+  Append(@CalibrationName[0], SizeOf(CalibrationName), Position, 'cal-pci-');
+  Append(@CalibrationName[0], SizeOf(CalibrationName), Position, @Qmi.DeviceName[0]);
+  Append(@CalibrationName[0], SizeOf(CalibrationName), Position, '.bin');
+  if ((Qmi.DeviceName[0] = #0) or not LoadFile(Qmi, @CalibrationName[0], SingleFile, SingleSize)) and
+    not LoadFile(Qmi, Ath11kDefaultCalibrationFile, SingleFile, SingleSize) then
   begin
     Report(Qmi, 'ath11k: no calibration data file', -1);
     Exit(Ath11kErrorNoEntry);
@@ -1198,6 +1227,193 @@ function Ath11kQmiAmssImage(var Qmi: TAth11kQmi; out Size: PtrUInt): PByte;
 begin
   Size := Qmi.AmssSize;
   Result := Qmi.AmssData;
+end;
+
+{ ath11k_qmi_wlanfw_wlan_ini_send. }
+function WlanIni(var Qmi: TAth11kQmi; Enable: Boolean): Integer;
+var
+  Message: TQmiWlanfwWlanIniReqMsgV01;
+  Response: TQmiWlanfwWlanIniRespMsgV01;
+begin
+  ZeroMemory(@Message, SizeOf(Message));
+  ZeroMemory(@Response, SizeOf(Response));
+  Message.EnablefwlogValid := 1;
+  Message.Enablefwlog := Ord(Enable);
+  Result := Request(Qmi, QmiWlanfwWlanIniReqV01, QmiWlanfwWlanIniReqMsgV01MaxLen,
+    @QmiWlanfwWlanIniReqMsgV01Elements[0], @Message, @QmiWlanfwWlanIniRespMsgV01Elements[0], @Response,
+    'ath11k: qmi failed to send wlan fw ini');
+end;
+
+{ ath11k_qmi_wlanfw_wlan_cfg_send. }
+function WlanConfiguration(var Qmi: TAth11kQmi; TargetPipes: PAth11kTargetPipe; TargetPipeCount: Integer;
+  ServicePipes: PAth11kServicePipe; ServicePipeCount: Integer; Shadow: PLongWord; ShadowCount: Integer): Integer;
+var
+  Request_: TQmiWlanfwWlanCfgReqMsgV01;
+  Message: ^TQmiWlanfwWlanCfgReqMsgV01;
+  Response: TQmiWlanfwWlanCfgRespMsgV01;
+  Index: Integer;
+begin
+  Message := @Request_;
+  if (TargetPipeCount > Length(Message^.TgtCfg)) or (ServicePipeCount > Length(Message^.SvcCfg)) then
+    Exit(Ath11kErrorInvalid);
+  ZeroMemory(Message, SizeOf(TQmiWlanfwWlanCfgReqMsgV01));
+  ZeroMemory(@Response, SizeOf(Response));
+  Message^.HostVersionValid := 1;
+  CopyText(@Message^.HostVersion[0], SizeOf(Message^.HostVersion), Ath11kHostVersionString);
+  Message^.TgtCfgValid := 1;
+  Message^.TgtCfgLen := TargetPipeCount;
+  for Index := 0 to TargetPipeCount - 1 do
+  begin
+    Message^.TgtCfg[Index].PipeNum := TargetPipes[Index].PipeNumber;
+    Message^.TgtCfg[Index].PipeDir := TargetPipes[Index].Direction;
+    Message^.TgtCfg[Index].Nentries := TargetPipes[Index].Entries;
+    Message^.TgtCfg[Index].NbytesMax := TargetPipes[Index].MaximumBytes;
+    Message^.TgtCfg[Index].Flags := TargetPipes[Index].Flags;
+  end;
+  Message^.SvcCfgValid := 1;
+  Message^.SvcCfgLen := ServicePipeCount;
+  for Index := 0 to ServicePipeCount - 1 do
+  begin
+    Message^.SvcCfg[Index].ServiceId := ServicePipes[Index].ServiceId;
+    Message^.SvcCfg[Index].PipeDir := ServicePipes[Index].Direction;
+    Message^.SvcCfg[Index].PipeNum := ServicePipes[Index].PipeNumber;
+  end;
+  Message^.ShadowRegValid := 0;
+  if Qmi.Parameters^.SupportsShadowRegisters then
+  begin
+    Message^.ShadowRegV2Valid := 1;
+    if ShadowCount > QmiWlanfwMaxNumShadowRegV2V01 then
+      ShadowCount := QmiWlanfwMaxNumShadowRegV2V01;
+    Message^.ShadowRegV2Len := ShadowCount;
+    for Index := 0 to ShadowCount - 1 do
+      Message^.ShadowRegV2[Index].Addr := Shadow[Index];
+  end;
+  Result := Request(Qmi, QmiWlanfwWlanCfgReqV01, QmiWlanfwWlanCfgReqMsgV01MaxLen,
+    @QmiWlanfwWlanCfgReqMsgV01Elements[0], Message, @QmiWlanfwWlanCfgRespMsgV01Elements[0], @Response,
+    'ath11k: qmi failed to send wlan cfg');
+end;
+
+{ ath11k_qmi_wlanfw_mode_send. }
+function WlanMode(var Qmi: TAth11kQmi; Mode: LongWord): Integer;
+var
+  Message: TQmiWlanfwWlanModeReqMsgV01;
+  Response: TQmiWlanfwWlanModeRespMsgV01;
+begin
+  ZeroMemory(@Message, SizeOf(Message));
+  ZeroMemory(@Response, SizeOf(Response));
+  Message.Mode := Mode;
+  Message.HwDebugValid := 1;
+  Message.HwDebug := 0;
+  Result := Request(Qmi, QmiWlanfwWlanModeReqV01, QmiWlanfwWlanModeReqMsgV01MaxLen,
+    @QmiWlanfwWlanModeReqMsgV01Elements[0], @Message, @QmiWlanfwWlanModeRespMsgV01Elements[0], @Response,
+    'ath11k: qmi failed to send wlan fw mode');
+end;
+
+function Ath11kQmiFirmwareStart(var Qmi: TAth11kQmi; Mode: LongWord; TargetPipes: PAth11kTargetPipe;
+  TargetPipeCount: Integer; ServicePipes: PAth11kServicePipe; ServicePipeCount: Integer; Shadow: PLongWord;
+  ShadowCount: Integer): Integer;
+begin
+  if Qmi.Parameters^.FirmwareWmiDiagnosticEvent then
+  begin
+    Result := WlanIni(Qmi, True);
+    if Result < 0 then
+      Exit;
+  end;
+  Result := WlanConfiguration(Qmi, TargetPipes, TargetPipeCount, ServicePipes, ServicePipeCount, Shadow,
+    ShadowCount);
+  if Result < 0 then
+    Exit;
+  Result := WlanMode(Qmi, Mode);
+end;
+
+function Ath11kQmiFirmwareStop(var Qmi: TAth11kQmi): Integer;
+begin
+  Result := WlanMode(Qmi, Ath11kFirmwareModeOff);
+end;
+
+{ ath11k_core_check_cc_code_bdfext for one structure. }
+procedure CheckStructure(Structure: PByte; Variant: PChar; Capacity: Integer; var Alpha2: array of Char);
+var
+  Bdf: PAth11kSmbiosBdf;
+  Text: PChar;
+  Index, MagicLength, TextLength_, Limit: Integer;
+begin
+  if Variant[0] <> #0 then
+    Exit;
+  Bdf := PAth11kSmbiosBdf(Structure);
+  if (Bdf^.Hdr[0] <> Ath11kSmbiosBdfExtType) or (Bdf^.Hdr[1] <> Ath11kSmbiosBdfExtLength) then
+    Exit;
+  case Bdf^.CountryCodeFlag of
+    Ath11kSmbiosCcIso:
+      begin
+        Alpha2[0] := Char((Bdf^.CcCode shr 8) and $FF);
+        Alpha2[1] := Char(Bdf^.CcCode and $FF);
+      end;
+    Ath11kSmbiosCcWw:
+      begin
+        Alpha2[0] := '0';
+        Alpha2[1] := '0';
+      end;
+  end;
+  if Bdf^.BdfEnabled = 0 then
+    Exit;
+  { bdf_ext: right after the structure, the first of its strings. }
+  Text := PChar(Structure + SizeOf(TAth11kSmbiosBdf));
+  MagicLength := Length(Ath11kSmbiosBdfExtMagic);
+  for Index := 0 to MagicLength - 1 do
+    if Text[Index] <> Ath11kSmbiosBdfExtMagic[Index + 1] then
+      Exit;
+  TextLength_ := 0;
+  while Text[TextLength_] <> #0 do
+    Inc(TextLength_);
+  Limit := TextLength_;
+  if Limit > Capacity then
+    Limit := Capacity;
+  for Index := 0 to Limit - 1 do
+    if (Text[Index] < ' ') or (Text[Index] > '~') then
+      Exit;
+  { strscpy: what fits and the zero; a longer name stays cut (Linux only
+    notes it). }
+  Index := 0;
+  while (Text[MagicLength + Index] <> #0) and (Index < Capacity - 1) do
+  begin
+    Variant[Index] := Text[MagicLength + Index];
+    Inc(Index);
+  end;
+  Variant[Index] := #0;
+end;
+
+procedure Ath11kFindSmbiosVariant(Table: PByte; Length: LongWord; Variant: PChar; Capacity: Integer;
+  var Alpha2: array of Char);
+var
+  Position, Next: LongWord;
+  StructureType: Byte;
+begin
+  Variant[0] := #0;
+  Position := 0;
+  { dmi_decode_table. }
+  while Position + 4 <= Length do
+  begin
+    StructureType := Table[Position];
+    Next := Position + Table[Position + 1];
+    while (Next + 1 < Length) and ((Table[Next] <> 0) or (Table[Next + 1] <> 0)) do
+      Inc(Next);
+    if Next + 1 < Length then
+      CheckStructure(Table + Position, Variant, Capacity, Alpha2);
+    Position := Next + 2;
+    if StructureType = 127 then
+      Break;
+  end;
+end;
+
+procedure Ath11kQmiCheckSmbios(var Qmi: TAth11kQmi; Table: PByte; Length: LongWord);
+begin
+  Qmi.SmbiosAlpha2[0] := #0;
+  Qmi.SmbiosAlpha2[1] := #0;
+  Qmi.SmbiosBoardDataExtension[0] := #0;
+  if Table <> nil then
+    Ath11kFindSmbiosVariant(Table, Length, @Qmi.SmbiosBoardDataExtension[0], SizeOf(Qmi.SmbiosBoardDataExtension),
+      Qmi.SmbiosAlpha2);
 end;
 
 end.
