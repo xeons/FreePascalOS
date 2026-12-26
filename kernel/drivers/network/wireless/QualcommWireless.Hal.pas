@@ -180,6 +180,7 @@ function FieldGet(Mask: QWord; Value: LongWord): LongWord;
 implementation
 
 uses
+  Runtime.Memory,
   Runtime.Atomic;
 
 function MaskShift(Mask: QWord): Integer;
@@ -219,7 +220,7 @@ function Ath11kHalInitialize(var Hal: TAth11kHal; const Platform: TAth11kHalPlat
 var
   RingType: Integer;
 begin
-  FillChar(Hal, SizeOf(Hal), 0);
+  ZeroMemory(@Hal, SizeOf(Hal));
   if RegisterTable > High(Ath11kSrngConfigurations) then
     Exit(Ath11kHalErrorInvalid);
   Hal.Platform := Platform;
@@ -231,7 +232,7 @@ begin
   Hal.Rdp := Platform.AllocateDma(Platform.Context, SizeOf(LongWord) * HalSrngRingIdMax, Hal.RdpBus);
   if Hal.Rdp = nil then
     Exit(Ath11kHalErrorNoMemory);
-  FillChar(Hal.Rdp^, SizeOf(LongWord) * HalSrngRingIdMax, 0);
+  ZeroMemory(Hal.Rdp, SizeOf(LongWord) * HalSrngRingIdMax);
   Hal.Wrp := Platform.AllocateDma(Platform.Context, SizeOf(LongWord) * HalSrngNumLmacRings, Hal.WrpBus);
   if Hal.Wrp = nil then
   begin
@@ -239,7 +240,7 @@ begin
     Hal.Rdp := nil;
     Exit(Ath11kHalErrorNoMemory);
   end;
-  FillChar(Hal.Wrp^, SizeOf(LongWord) * HalSrngNumLmacRings, 0);
+  ZeroMemory(Hal.Wrp, SizeOf(LongWord) * HalSrngNumLmacRings);
   Result := 0;
 end;
 
@@ -259,12 +260,12 @@ end;
 
 procedure Ath11kHalClear(var Hal: TAth11kHal);
 begin
-  FillChar(Hal.Srngs, SizeOf(Hal.Srngs), 0);
-  FillChar(Hal.ShadowRegisterAddress, SizeOf(Hal.ShadowRegisterAddress), 0);
+  ZeroMemory(@Hal.Srngs, SizeOf(Hal.Srngs));
+  ZeroMemory(@Hal.ShadowRegisterAddress, SizeOf(Hal.ShadowRegisterAddress));
   if Hal.Rdp <> nil then
-    FillChar(Hal.Rdp^, SizeOf(LongWord) * HalSrngRingIdMax, 0);
+    ZeroMemory(Hal.Rdp, SizeOf(LongWord) * HalSrngRingIdMax);
   if Hal.Wrp <> nil then
-    FillChar(Hal.Wrp^, SizeOf(LongWord) * HalSrngNumLmacRings, 0);
+    ZeroMemory(Hal.Wrp, SizeOf(LongWord) * HalSrngNumLmacRings);
   Hal.ShadowRegisterCount := 0;
 end;
 
@@ -461,7 +462,7 @@ begin
   for Index := 0 to HalSrngNumRegGrp - 1 do
     Srng^.RegisterBase[Index] := Configuration^.RegisterStart[Index] +
       LongWord(RingNumber) * Configuration^.RegisterSize[Index];
-  FillChar(Srng^.RingBase^, (Srng^.EntrySize * Srng^.EntryCount) shl 2, 0);
+  ZeroMemory(Srng^.RingBase, (Srng^.EntrySize * Srng^.EntryCount) shl 2);
   Base := Srng^.RegisterBase[HalSrngRegGrpR2];
   Srng^.HostPointer := nil;
   if Srng^.RingDirection = HalSrngDirSrc then
@@ -532,7 +533,7 @@ end;
 
 procedure Ath11kHalSrngParameters(const Srng: TAth11kSrng; out Parameters: TAth11kSrngParameters);
 begin
-  FillChar(Parameters, SizeOf(Parameters), 0);
+  ZeroMemory(@Parameters, SizeOf(Parameters));
   Parameters.RingBaseBus := Srng.RingBaseBus;
   Parameters.RingBase := Srng.RingBase;
   Parameters.EntryCount := Srng.EntryCount;

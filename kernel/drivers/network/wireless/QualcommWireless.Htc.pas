@@ -148,6 +148,9 @@ function Ath11kHtcMapServiceToPipe(ServiceMap: PAth11kServicePipe; Length: Integ
 
 implementation
 
+uses
+  Runtime.Memory;
+
 function FieldPrepare(Mask: QWord; Value: QWord): LongWord;
 var
   Shift: Integer;
@@ -216,7 +219,7 @@ var
 begin
   for Index := Ath11kHtcEp0 to Ath11kHtcEpCount - 1 do
   begin
-    FillChar(Htc.Endpoints[Index], SizeOf(TAth11kHtcEndpoint), 0);
+    ZeroMemory(@Htc.Endpoints[Index], SizeOf(TAth11kHtcEndpoint));
     Htc.Endpoints[Index].ServiceId := Ath11kHtcSvcIdUnused;
     Htc.Endpoints[Index].EndpointId := Index;
     Htc.Endpoints[Index].TransmitCreditFlow := True;
@@ -255,7 +258,7 @@ begin
   Header^.CtrlInfo := FieldPrepare(HtcHdrControlbytes1, Endpoint^.SequenceNumber);
   Inc(Endpoint^.SequenceNumber);
   if Length > 0 then
-    Move(Payload^, Htc.Transmit[SizeOf(TAth11kHtcHdr)], Length);
+    CopyMemory(@Htc.Transmit[SizeOf(TAth11kHtcHdr)], Payload, Length);
   Result := Htc.Platform.Send(Htc.Platform.Context, Endpoint^.UplinkPipe, @Htc.Transmit[0], Total, EndpointId);
   if (Result <> 0) and CreditFlowEnabled then
   begin
@@ -355,7 +358,7 @@ begin
           Htc.ControlResponseLength := BodyLength;
           if Htc.ControlResponseLength > Ath11kHtcMaxCtrlMsgLen then
             Htc.ControlResponseLength := Ath11kHtcMaxCtrlMsgLen;
-          Move(Body^, Htc.ControlResponse[0], Htc.ControlResponseLength);
+          CopyMemory(@Htc.ControlResponse[0], Body, Htc.ControlResponseLength);
           Htc.ControlResponseDone := True;
         end;
       Ath11kHtcMsgSendSuspendComplete:
@@ -456,8 +459,8 @@ var
   TransmitAllocation: Byte;
   Endpoint: PAth11kHtcEndpoint;
 begin
-  FillChar(Response, SizeOf(Response), 0);
-  FillChar(Reply, SizeOf(Reply), 0);
+  ZeroMemory(@Response, SizeOf(Response));
+  ZeroMemory(@Reply, SizeOf(Reply));
   DisableCreditFlow := False;
   TransmitAllocation := 0;
   if Request.ServiceId = Ath11kHtcSvcIdRsvdCtrl then
@@ -469,7 +472,7 @@ begin
   else
   begin
     TransmitAllocation := CreditAllocation(Htc, Request.ServiceId);
-    FillChar(Message, SizeOf(Message), 0);
+    ZeroMemory(@Message, SizeOf(Message));
     Message.MsgSvcId := FieldPrepare(HtcMsgMessageid, Ath11kHtcMsgConnectServiceId);
     Flags := FieldPrepare(Ath11kHtcConnFlagsRecvAlloc, TransmitAllocation);
     if not ((Request.ServiceId = Ath11kHtcSvcIdWmiControl) or (Request.ServiceId = Ath11kHtcSvcIdWmiControlMac1) or
@@ -491,7 +494,7 @@ begin
       Exit;
     if not WaitControlResponse(Htc, Ath11kHtcConnSvcTimeoutHz) then
       Exit(Ath11kHtcErrorTimedOut);
-    Move(Htc.ControlResponse[0], Reply, SizeOf(Reply));
+    CopyMemory(@Reply, @Htc.ControlResponse[0], SizeOf(Reply));
     MessageId := FieldGet(HtcMsgMessageid, Reply.MsgSvcId);
     if (MessageId <> Ath11kHtcMsgConnectServiceRespId) or (Htc.ControlResponseLength < SizeOf(Reply)) then
       Exit(Ath11kHtcErrorProtocol);
@@ -530,7 +533,7 @@ function Ath11kHtcStart(var Htc: TAth11kHtc): Integer;
 var
   Message: TAth11kHtcSetupCompleteExtended;
 begin
-  FillChar(Message, SizeOf(Message), 0);
+  ZeroMemory(@Message, SizeOf(Message));
   Message.MsgId := FieldPrepare(HtcMsgMessageid, Ath11kHtcMsgSetupCompleteExId);
   if not Htc.CreditFlow then
     Message.Flags := Message.Flags or Ath11kGlobalDisableCreditFlow;
@@ -544,7 +547,7 @@ var
   Request: TAth11kHtcConnectRequest;
   Response: TAth11kHtcConnectResponse;
 begin
-  FillChar(Htc, SizeOf(Htc), 0);
+  ZeroMemory(@Htc, SizeOf(Htc));
   Htc.Platform := Platform;
   Htc.CreditFlow := CreditFlow;
   Htc.SupportsShadowRegisters := SupportsShadowRegisters;
@@ -561,7 +564,7 @@ begin
   else
     Htc.WmiEndpointCount := MaximumRadios;
   end;
-  FillChar(Request, SizeOf(Request), 0);
+  ZeroMemory(@Request, SizeOf(Request));
   Request.MaximumSendQueueDepth := Ath11kNumControlTxBuffers;
   Request.ServiceId := Ath11kHtcSvcIdRsvdCtrl;
   Result := Ath11kHtcConnectService(Htc, Request, Response);

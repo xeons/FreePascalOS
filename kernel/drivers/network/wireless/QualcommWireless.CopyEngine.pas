@@ -154,6 +154,7 @@ function Ath11kCopyEngineMsiIndex(var Engines: TAth11kCopyEngines; CopyEngineId:
 implementation
 
 uses
+  Runtime.Memory,
   Runtime.Atomic;
 
 { roundup_pow_of_two. }
@@ -174,7 +175,7 @@ begin
   Ring := Platform^.AllocateMemory(Platform^.Context, SizeOf(TAth11kCopyEngineRing));
   if Ring = nil then
     Exit(Ath11kCopyEngineErrorNoMemory);
-  FillChar(Ring^, SizeOf(Ring^), 0);
+  ZeroMemory(Ring, SizeOf(Ring^));
   Ring^.Entries := Entries;
   Ring^.EntriesMask := Entries - 1;
   Ring^.HalRingId := -1;
@@ -183,7 +184,7 @@ begin
   Ring^.Lengths := Platform^.AllocateMemory(Platform^.Context, Entries * SizeOf(LongWord));
   if (Ring^.Descriptors = nil) or (Ring^.Lengths = nil) then
     Exit(Ath11kCopyEngineErrorNoMemory);
-  FillChar(Ring^.Lengths^, Entries * SizeOf(LongWord), 0);
+  ZeroMemory(Ring^.Lengths, Entries * SizeOf(LongWord));
   if BufferSize > 0 then
   begin
     Ring^.BufferSize := BufferSize;
@@ -219,7 +220,7 @@ var
   Pipe: PAth11kCopyEnginePipe;
   Entries: LongWord;
 begin
-  FillChar(Engines, SizeOf(Engines), 0);
+  ZeroMemory(@Engines, SizeOf(Engines));
   if (Count < 0) or (Count > Ath11kCopyEngineMaximum) then
     Exit(Ath11kCopyEngineErrorInvalid);
   Engines.Platform := Platform;
@@ -328,7 +329,7 @@ var
   Attribute: PAth11kCopyEngineAttributes;
   Interrupts: Boolean;
 begin
-  FillChar(Parameters, SizeOf(Parameters), 0);
+  ZeroMemory(@Parameters, SizeOf(Parameters));
   Attribute := @Engines.Attributes[CopyEngineId];
   Parameters.RingBaseBus := Ring^.DescriptorsBus;
   Parameters.RingBase := Ring^.Descriptors;
@@ -581,7 +582,7 @@ begin
   ByteSwap := 0;
   if (Pipe^.AttributeFlags and CeAttrByteSwapData) <> 0 then
     ByteSwap := 1;
-  Move(Data^, (Ring^.Buffers + WriteIndex * Ring^.BufferSize)^, Length);
+  CopyMemory((Ring^.Buffers + WriteIndex * Ring^.BufferSize), Data, Length);
   FullMemoryBarrier;
   Ath11kHalCopyEngineSourceSet(Descriptor, Ring^.BuffersBus + QWord(WriteIndex) * Ring^.BufferSize, Length,
     TransferId, ByteSwap);
