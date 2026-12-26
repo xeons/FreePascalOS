@@ -7,7 +7,7 @@
 # binds the collection to a relay running this, with a HID grant on its
 # report ids.
 name = "hid-sensor-hub"
-version = "1.1.0"
+version = "1.1.1"
 license = "GPL-3.0-or-later"
 reference = "Linux 7.3 drivers/hid/hid-sensor-hub.c, drivers/iio/light/hid-sensor-als.c, drivers/iio/accel/hid-sensor-accel-3d.c, drivers/iio/common/hid-sensors"
 mode = ["user", "kernel"]

@@ -27,13 +27,18 @@
     Drivers.FrameworkPlatform): started and polled by the platform
     thread, its lid switch, its part of the platform state and its
     battery, the charge limit and fan controls, its USB-C ports.
-  - The low-power idle device (AMD's PMC, Drivers.AmdPmc): looked for by
-    the platform thread, told on entering and leaving suspend to idle,
-    asked whether the last one reached S0i3.
+  - The low-power idle devices (AMD's PMC, Drivers.AmdPmc; Intel's PMC
+    core, Drivers.IntelPmc): looked for by the platform thread, told on
+    entering and leaving suspend to idle, asked whether the last one
+    reached S0i3. Up to four are kept (the built-in table registers
+    every vendor's; the one that finds its hardware does the work): the
+    core calls them through one table (LowPowerIdleDevice) whose
+    routines call each in turn, and whose report is the first known.
   - The USB4 controls (Usb4.Domains): the tunnel policy and approving a
     device.
 
-  One of each; a table registered again replaces the one before.
+  One controller and one USB4 table; a table registered again
+  replaces the one before (an idle device's by its Start routine).
   Registered from the built-in table (Io.BuiltinDrivers) before the
   platform thread starts, or by a module loaded in the boot pass after
   it started: the thread is told (SetProviderAddedHook) and starts the
@@ -142,6 +147,9 @@ procedure SetProviderAddedHook(Hook: TProviderAddedHook);
 { The core's side: the tables as registered (all nil without a driver;
   the controller's through AcquirePlatformController). }
 function LowPowerIdleDevice: TLowPowerIdleOperations;
+{ An idle device registered whose Start has not run (the composite
+  table's Start runs only those). }
+function LowPowerIdleDevicesPending: Boolean;
 function Usb4Controls: TUsb4ControlOperations;
 
 implementation
@@ -152,6 +160,9 @@ uses
   Kernel.Clock,
   Kernel.Scheduler;
 
+const
+  MaximumIdleDevices = 4;
+
 var
   Controller: TPlatformControllerOperations;
   { Calls in the controller's routines now, and whether it is going (no
@@ -159,7 +170,9 @@ var
   ControllerCalls: Int64;
   ControllerGoing: PtrUInt;
   ControllerGenerationCount: QWord;
-  IdleDevice: TLowPowerIdleOperations;
+  IdleDevices: array[0..MaximumIdleDevices - 1] of TLowPowerIdleOperations;
+  IdleDeviceStarted: array[0..MaximumIdleDevices - 1] of Boolean;
+  IdleDeviceCount: LongInt;
   Usb4: TUsb4ControlOperations;
   ProviderAdded: TProviderAddedHook;
 
@@ -227,10 +240,101 @@ begin
 end;
 
 procedure RegisterLowPowerIdleDevice(constref Operations: TLowPowerIdleOperations);
+var
+  Index: LongInt;
+  Slot: LongInt;
 begin
-  IdleDevice := Operations;
+  Slot := -1;
+  for Index := 0 to IdleDeviceCount - 1 do
+    if IdleDevices[Index].Start = Operations.Start then
+      Slot := Index;
+  if Slot < 0 then
+  begin
+    if IdleDeviceCount >= MaximumIdleDevices then
+      Exit;
+    Slot := IdleDeviceCount;
+    Inc(IdleDeviceCount);
+  end;
+  IdleDeviceStarted[Slot] := False;
+  IdleDevices[Slot] := Operations;
   if Assigned(ProviderAdded) then
     ProviderAdded();
+end;
+
+procedure StartIdleDevices;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to IdleDeviceCount - 1 do
+    if not IdleDeviceStarted[Index] then
+    begin
+      IdleDeviceStarted[Index] := True;
+      if Assigned(IdleDevices[Index].Start) then
+        IdleDevices[Index].Start();
+    end;
+end;
+
+procedure StopIdleDevices;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to IdleDeviceCount - 1 do
+    if Assigned(IdleDevices[Index].Stop) then
+      IdleDevices[Index].Stop();
+end;
+
+procedure IdleDevicesStarted(Node: PDeviceNode);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to IdleDeviceCount - 1 do
+    if Assigned(IdleDevices[Index].Started) then
+      IdleDevices[Index].Started(Node);
+end;
+
+procedure EnterIdleDevices;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to IdleDeviceCount - 1 do
+    if Assigned(IdleDevices[Index].Enter) then
+      IdleDevices[Index].Enter();
+end;
+
+procedure LeaveIdleDevices(SleptMilliseconds: QWord);
+var
+  Index: LongInt;
+begin
+  { The other way round. }
+  for Index := IdleDeviceCount - 1 downto 0 do
+    if Assigned(IdleDevices[Index].Leave) then
+      IdleDevices[Index].Leave(SleptMilliseconds);
+end;
+
+procedure ReportIdleDevices(out Report: TLowPowerIdleReport);
+var
+  Index: LongInt;
+begin
+  Report.Known := False;
+  Report.ReachedS0i3 := False;
+  Report.S0i3Microseconds := 0;
+  for Index := 0 to IdleDeviceCount - 1 do
+    if Assigned(IdleDevices[Index].GetReport) then
+    begin
+      IdleDevices[Index].GetReport(Report);
+      if Report.Known then
+        Exit;
+    end;
+end;
+
+function LowPowerIdleDevicesPending: Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  for Index := 0 to IdleDeviceCount - 1 do
+    if not IdleDeviceStarted[Index] then
+      Exit(True);
 end;
 
 procedure RegisterUsb4Controls(constref Operations: TUsb4ControlOperations);
@@ -240,7 +344,17 @@ end;
 
 function LowPowerIdleDevice: TLowPowerIdleOperations;
 begin
-  Result := IdleDevice;
+  if IdleDeviceCount = 0 then
+  begin
+    FillMemory(@Result, SizeOf(Result), 0);
+    Exit;
+  end;
+  Result.Start := @StartIdleDevices;
+  Result.Stop := @StopIdleDevices;
+  Result.Started := @IdleDevicesStarted;
+  Result.Enter := @EnterIdleDevices;
+  Result.Leave := @LeaveIdleDevices;
+  Result.GetReport := @ReportIdleDevices;
 end;
 
 function Usb4Controls: TUsb4ControlOperations;

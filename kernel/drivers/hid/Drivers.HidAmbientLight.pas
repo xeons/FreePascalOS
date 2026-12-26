@@ -227,9 +227,11 @@ begin
     Data := Payload + 1;
     DataLength := Length - 1;
   end;
+  { Every reading, whatever the sensor's state says: Linux's
+    als_capture_sample takes the illuminance without looking at it (AMD's
+    sensor fusion hub sends Ready as 2 with its states counted from 0,
+    which reads as "not available"). }
   if not DecodeIlluminance(Light^.Sensor, Data, DataLength, MilliLux, State) then
-    Exit;
-  if (State <> SensorStateReady) and (State <> SensorStateUndefined) then
     Exit;
   Inc(Light^.Readings);
   ReportAmbientLight(MilliLux);

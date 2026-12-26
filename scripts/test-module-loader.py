@@ -265,13 +265,14 @@ check('and loaded the modules of the machine\'s display, network card, SMBus hos
 check('and the network card works (its address configured)', machine.wait_for('eth0: configured', 60))
 check('and the system class modules (the platform thread\'s providers, which no node names)',
       has(log, r'\[modules\] linked framework-platform at ') and has(log, r'\[modules\] linked msi-ec at ') and
-      has(log, r'\[modules\] linked amd-pmc at ') and has(log, r'\[modules\] linked wdat-wdt at '))
+      has(log, r'\[modules\] linked amd-pmc at ') and has(log, r'\[modules\] linked intel-pmc-core at ') and
+      has(log, r'\[modules\] linked wdat-wdt at '))
 check('the boot set linked from the loader\'s copies (storage, USB, PS/2)',
       has(log, r'\[modules\] linked ahci at .*, from the boot set') and
       has(log, r'\[modules\] linked usb-core at .*, a library of \d+ symbols, from the boot set') and
       has(log, r'\[bootset\] linked 8 of the 8 modules the loader passed'))
 check('but no module that no device needs',
-      not has(log, r'\[modules\] linked (?!bochs|e1000|i801|lpc-ich|itco-wdt|framework-platform|msi-ec|amd-pmc|wdat-wdt|'
+      not has(log, r'\[modules\] linked (?!bochs|e1000|i801|lpc-ich|itco-wdt|framework-platform|msi-ec|amd-pmc|intel-pmc-core|wdat-wdt|'
                    r'.*from the boot set)'))
 if shell:
     text, ok = machine.run('drivers modules')
