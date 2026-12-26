@@ -1224,6 +1224,14 @@ rule pci pci:v1AF4d1043
 rule pci pci:v1AF4d1003
 rule sub sub:virtio-mmio.console
 
+module virtio-9p
+description Virtio 9P transport (virtio-9p: shared folders by mount tag, mount -t 9p)
+roots Drivers.Virtio9p
+entry register Drivers.Virtio9p RegisterVirtio9pDriver
+rule pci pci:v1AF4d1049
+rule pci pci:v1AF4d1009
+rule sub sub:virtio-mmio.9p
+
 module virtio-snd
 description Virtio sound cards (virtio-snd: PCM playback and capture, jacks, channel maps, controls)
 roots Drivers.VirtioSound

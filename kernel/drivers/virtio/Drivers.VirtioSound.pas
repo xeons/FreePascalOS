@@ -831,7 +831,7 @@ begin
     Card^.JackCount := MaximumJacks;
   if QueryInfo(Card, RequestJackInfo, 0, Card^.JackCount, JackInfoBytes, Info) <> ErrorNone then
     Exit(False);
-  for Index := 0 to Card^.JackCount - 1 do
+  for Index := 0 to Card^.JackCount - 1 do { unsigned-loop: the count is not 0 here (Exit above) }
   begin
     Entry := Info.Address + Index * JackInfoBytes;
     Card^.Jacks[Index].FunctionNode := PLongWord(Entry)^;
@@ -871,7 +871,7 @@ begin
     Card^.StreamCount := MaximumStreams;
   if QueryInfo(Card, RequestPcmInfo, 0, Card^.StreamCount, PcmInfoBytes, Info) <> ErrorNone then
     Exit(False);
-  for Index := 0 to Card^.StreamCount - 1 do
+  for Index := 0 to Card^.StreamCount - 1 do { unsigned-loop: the count is not 0 here (Exit above) }
   begin
     Entry := Info.Address + Index * PcmInfoBytes;
     Stream := @Card^.Streams[Index];
@@ -941,7 +941,7 @@ begin
     Card^.ChannelMapCount := MaximumStreams;
   if QueryInfo(Card, RequestChannelMapInfo, 0, Card^.ChannelMapCount, ChannelMapInfoBytes, Info) <> ErrorNone then
     Exit(False);
-  for Index := 0 to Card^.ChannelMapCount - 1 do
+  for Index := 0 to Card^.ChannelMapCount - 1 do { unsigned-loop: the count is not 0 here (Exit above) }
   begin
     Entry := Info.Address + Index * ChannelMapInfoBytes;
     { "direction channels: positions" as the node's chmapN. }
@@ -1009,7 +1009,7 @@ begin
     Card^.ControlCount := MaximumControls;
   if QueryInfo(Card, RequestControlInfo, 0, Card^.ControlCount, ControlInfoBytes, Info) <> ErrorNone then
     Exit(False);
-  for Index := 0 to Card^.ControlCount - 1 do
+  for Index := 0 to Card^.ControlCount - 1 do { unsigned-loop: the count is not 0 here (Exit above) }
   begin
     Entry := Info.Address + Index * ControlInfoBytes;
     Control := @Card^.Controls[Index];

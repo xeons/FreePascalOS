@@ -79,6 +79,7 @@
 #   make virtio-used-ring-test  Virtio used ring ids, lengths and queue sizes checked (host)
 #   make virtio-devices-test  virtio-mmio's command line form and the virtio devices' messages (host)
 #   make virtio-mmio-qemu-test  virtio-mmio on QEMU's microvm: ACPI (legacy and modern) and the command line
+#   make virtio-9p-qemu-test       9p over virtio: mount -t 9p on QEMU's -virtfs, cache modes, xattrs, mmio
 #   make virtio-console-qemu-test  virtio-console: multiport ports and the console on PCI, the console on virtio-mmio
 #   make virtio-sound-qemu-test  virtio-snd: playback heard by QEMU, capture, a restart, virtio-mmio
 #   make graphics-logic-test  The graphics framework's range allocator, memory manager,
@@ -1524,6 +1525,14 @@ virtio-mmio-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: virtio-console-qemu-test
 virtio-console-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-virtio-console.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# 9p over virtio: QEMU's -virtfs on scratch folders under build/, the
+# shell's file operations, a 6 MiB file both ways, the cache modes and
+# extended attributes (the kernel's sharedfolder.selftest), and
+# virtio-9p-device on microvm.
+.PHONY: virtio-9p-qemu-test
+virtio-9p-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-virtio-9p.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # virtio-snd: QEMU's virtio-sound-pci on its wav backend (the tones
 # checked by check-audio.py), recording from a second card, a card QEMU

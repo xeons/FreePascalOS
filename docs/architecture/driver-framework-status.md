@@ -79,7 +79,7 @@ From the survey's per-machine gaps and class entries:
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` | built: "The USB core and EHCI" in "As built"; isochronous, runtime power and sleep left |
-| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio, console and sound built ("virtio-balloon", "virtio-mmio", "virtio-console" and "virtio-sound" in "As built"); fs/9p and iommu left |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio, console, sound and 9p built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound" and "virtio-9p" in "As built"); fs and iommu left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
@@ -95,7 +95,7 @@ in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"); the rest of its rows are left, each a driver of its own:
 Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
 keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's isochronous
-transfers and sleep, the virtio devices but the balloon, mmio, console and sound, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+transfers and sleep, virtio-fs and virtio-iommu, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
 and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
@@ -591,6 +591,24 @@ with virtio-serial-pci, a named virtserialport and a virtconsole on
 Unix sockets: the name, data both ways, a read ending when the host
 closes, the console's output, a restart; microvm with
 virtio-serial-device without multiport: the console's output: 18
+checks).
+
+**virtio-9p.** Linux 7.3.7's `net/9p/client.c`, `protocol.c`,
+`trans_virtio.c`, `fs/9p` (`v9fs.c`, `vfs_super.c`, `vfs_inode.c`,
+`vfs_inode_dotl.c`, `vfs_file.c`, `vfs_dir.c`, `vfs_addr.c`,
+`xattr.c`, `cache.c`) and `uapi/linux/virtio_9p.h`, read before and
+compared after: the transport `Drivers.Virtio9p` (module `virtio-9p`)
+and the 9P2000.L file system `mount -t 9p` with its options, cache
+modes and extended attributes ([file-systems.md](file-systems.md),
+"Shared folders (9p)"). Deviations: one attach per mount (Linux
+attaches per user with `access=user`; here the VFS checks the
+permissions); only 9P2000.L (a server answering 9P2000.u is refused,
+where Linux would speak it); requests copied through two DMA buffers
+of msize, one at a time, rather than zero-copy pages; no page cache,
+so `mmap` and `loose` write through; no Tflush (a request is not
+cancelled); extended attributes are kernel calls only. The compare
+pass made a bogus RWRITE count -EIO, as `p9_client_write` does (it was
+taken as the asked size). Test: `make virtio-9p-qemu-test` (62
 checks).
 
 **virtio-sound.** Linux 7.3.7's `sound/virtio/` (virtio_card.c,

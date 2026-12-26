@@ -118,6 +118,7 @@ uses
   Kernel.SecondaryProcessors,
   Kernel.FileSystemTest,
   Kernel.FileSystemWriteTest,
+  Kernel.SharedFolderSelfTest,
   Runtime.Checksums,
   Objects.Manager,
   Objects.Mutexes,
@@ -609,6 +610,10 @@ begin
     journaled ones with a simulated crash that leaves them read-only. }
   if KernelOptionIsSet(OptionFileSystemWriteTests) then
     RunFileSystemWriteTests;
+  { sharedfolder.selftest=TAG: the 9P share's extended attributes and
+    cache modes, in a thread of its own (its transport is a module
+    loaded later). }
+  StartSharedFolderSelfTestIfAsked;
   { The relay test device when asked (driver.test=on), the virtual USB
     devices of the user-mode USB drivers' tests (driver.test=usb-virtual),
     the virtual HID sensor hub (driver.test=hid-virtual). }

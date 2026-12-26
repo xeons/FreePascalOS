@@ -204,6 +204,8 @@ Io.ScsiDevices
 Io.ScsiSense
 Io.MemoryCards
 Io.MmcCardRegisters
+# Shared folders: a 9P or FUSE transport registers its channels by tag.
+FileSystem.TransportChannels: RegisterTransportChannel UnregisterTransportChannel TransportChannelInUse
 
 [subject network adapters and wireless]
 Io.NetworkAdapters

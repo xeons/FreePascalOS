@@ -1170,6 +1170,81 @@ unmounted. Memory volumes are made by `MountMemoryVolume`
 (`CallMountVolume` with type `tmpfs`), named `tmpfs1`, `tmpfs2`, ...;
 the root gets `mode=` (rwxrwxrwt by default).
 
+### Shared folders (9p)
+
+`mount -t 9p TAG DIRECTORY` mounts a host folder a virtio-9p device
+offers under its mount tag (QEMU's `-virtfs local,...,mount_tag=TAG`),
+speaking 9P2000.L as Linux 7.3.7's `net/9p` and `fs/9p` do. The parts:
+
+- `FileSystem.TransportChannels`: the channels a transport offers, by
+  kind (9P now, FUSE next) and tag. A mount claims one (Linux's
+  `p9_virtio_create`: "no channels available for device TAG", ENOENT
+  for no such tag, EBUSY for one already mounted); the channel's
+  `Exchange` sends one request and waits for its reply. In the KPI, so
+  a transport can be a module.
+- `Drivers.Virtio9p` (module `virtio-9p`, `pci:v1AF4d1049`,
+  `pci:v1AF4d1009`, `sub:virtio-mmio.9p`): `p9_virtio_probe` (the
+  MOUNT_TAG feature required, the tag from the configuration, at most
+  NAME_MAX bytes; maxsize PAGE_SIZE * (VIRTQUEUE_NUM - 3) = 512000);
+  each request the request buffer and the reply buffer as one chain.
+  The node's property `mount_tag` holds the tag. It refuses to stop
+  while its share is mounted, where Linux's `p9_virtio_remove` waits.
+- `FileSystem.NinePProtocol` (the messages' formats, as
+  `protocol.c`'s), `FileSystem.NinePClient` (`client.c`: Tversion with
+  the msize negotiation, "Limiting 'msize'", at least 4096; fids, the
+  lowest free one first; one request at a time with tag 0; Rlerror's
+  errno; the bogus count checks) and `FileSystem.NineP` (the file
+  system: `vfs_*.c`, `v9fs.c`).
+- Options, as `v9fs_parse_param` takes them (unknown ones ignored, as
+  Linux does): `trans=virtio`, `version=9p2000.L` (the only one),
+  `msize=`, `uname=`, `aname=`, `access=user|client|any|UID`
+  (`client` by default), `cache=none|readahead|mmap|loose|fscache` or
+  a number, `debug=`, `dfltuid=`, `dfltgid=`, `noxattr`, `posixacl`,
+  `ignoreqv`, `directio`, `privport`, `locktimeout=`, `afid=`,
+  `nodevmap`; `noextend` is refused. The listing writes them back
+  (`trans=virtio,msize=...,cache=...`).
+
+Mounting attaches once (uname, aname, n_uname as Linux), so a volume
+is one session: the VFS checks permissions on the attributes the
+server gives (`access=client`), and a file is created with the
+creator's uid and the group of a setgid folder. A node walks to its
+own fid; reading and writing open a second fid lazily (O_RDWR, else
+the one the file allows) that lives until the node goes, since the VFS
+has no open and close calls for drivers. Tlcreate's fid is kept as the
+new file's. Removal is Tunlinkat (AT_REMOVEDIR for folders), renames
+Trenameat (Trename where the server answers EOPNOTSUPP), truncation
+and times Tsetattr, hard links Tlink, sync Tfsync, free space Tstatfs.
+Listing reads Treaddir into a buffer of msize - 24 bytes and keeps the
+server's offsets in the cursor.
+
+The cache modes, as far as the VFS goes: without CACHE_META every
+lookup's Tgetattr updates the node already in the cache (the new
+`UpdateCachedNode` call, which the 9p driver gives), so a held node
+sees the host's changes; with it (`loose`, `fscache`) the cached
+node's attributes are kept until it leaves the cache. CACHE_FILE
+(`readahead`, `mmap`, `loose`) reads msize - 24 bytes ahead into the
+node, refreshed when the qid's version moves (a version of 0 counts
+as unknown, unless `ignoreqv`), dropped on a write. There is no page
+cache, so writes are always written through and CACHE_WRITEBACK
+changes nothing.
+
+Extended attributes: `GetPathExtendedAttribute`,
+`ListPathExtendedAttributes`, `SetPathExtendedAttribute` and
+`RemovePathExtendedAttribute` in `FileSystem.Files`, with the driver
+calls `GetExtendedAttribute`, `ListExtendedAttributes` and
+`SetExtendedAttribute` (a nil value removes). 9p does them as
+`v9fs_xattr_get`/`set`: Txattrwalk and reads (the size first), and
+Txattrcreate, a write and Tclunk; removal is Txattrcreate with size 0
+and XATTR_REPLACE. They are kernel calls only for now (no system calls
+yet). `noxattr` turns them off.
+
+Test: `make virtio-9p-qemu-test` (62 checks: the shell's file
+operations on q35, a 6 MiB file both ways with checksums on both
+sides, the cache modes and extended attributes in the kernel's
+`sharedfolder.selftest=TAG` (`Kernel.SharedFolderSelfTest`) against
+changes the host makes, a second mount refused, a restart refused
+while mounted, microvm over virtio-mmio).
+
 ### Owners on FAT and exFAT
 
 FAT and exFAT have no owners or permission bits

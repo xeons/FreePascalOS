@@ -88,6 +88,16 @@ const
     keep nanoseconds store them; the others round down). }
   AttributeChangeNanoseconds = $40;
 
+  { TFileSystemDriver.SetExtendedAttribute's flags (XATTR_CREATE and
+    XATTR_REPLACE). }
+  ExtendedAttributeCreate = 1;
+  ExtendedAttributeReplace = 2;
+
+  { The longest source (a shared folder's mount tag) and driver option
+    text a volume keeps for listing. }
+  VolumeSourceLength = 256;
+  VolumeDriverOptionsLength = 256;
+
   { TNodeInformation.VolumeFlags }
   VolumeFlagNoExecute = $01;
   VolumeFlagNoSetId = $02;
@@ -356,6 +366,26 @@ type
       folder or file (StatusNotFound if it is not encrypted). }
     SetEncryptionPolicy: function(Node: PNode; const Policy: TEncryptionPolicy): TFileSystemStatus;
     GetEncryptionPolicy: function(Node: PNode; out Policy: TEncryptionPolicy): TFileSystemStatus;
+    { Optional: a node in use (Cached) was looked up again and the driver
+      made Fresh for it (which the VFS lets go next). A driver whose files
+      change behind its back (a shared folder's) brings Cached up to date
+      from Fresh; drivers of formats only this system writes leave it
+      unset. Volume lock held. }
+    UpdateCachedNode: procedure(Cached, Fresh: PNode);
+    { Optional: extended attributes (Linux's getxattr, setxattr,
+      listxattr and removexattr). Get copies the value of Name into
+      Buffer; Capacity 0 asks only for its Size; StatusNotFound if Node
+      has no such attribute, StatusNoSpace if Buffer is too small. List
+      writes the names, each terminated, the same way. Set gives Name
+      the Size bytes at Value (Flags: ExtendedAttributeCreate fails if
+      it exists, ExtendedAttributeReplace if it does not); Value nil
+      and Size 0 with ExtendedAttributeReplace removes it. }
+    GetExtendedAttribute: function(Node: PNode; Name: PChar; Buffer: Pointer; Capacity: LongWord;
+      out Size: LongWord): TFileSystemStatus;
+    SetExtendedAttribute: function(Node: PNode; Name: PChar; Value: Pointer; Size: LongWord;
+      Flags: LongWord): TFileSystemStatus;
+    ListExtendedAttributes: function(Node: PNode; Buffer: Pointer; Capacity: LongWord;
+      out Size: LongWord): TFileSystemStatus;
     { The format has no owners and no permission bits (FAT, exFAT): the
       VFS makes them up from the mount options (uid, gid, umask, fmask,
       dmask), keeping the driver's read-only attribute. }
@@ -434,6 +464,12 @@ type
       list or mounted anywhere, it is retired when its last node in use
       is let go (FileSystem.Files). Changed with Lock held. }
     RetiresWhenIdle: Boolean;
+    { What mount lists as the source of a volume without a device (a
+      shared folder's mount tag), and the driver's own options as it
+      lists them ("trans=virtio,version=9p2000.L,..."); empty for the
+      others. }
+    Source: array[0..VolumeSourceLength - 1] of Char;
+    DriverOptions: array[0..VolumeDriverOptionsLength - 1] of Char;
     { The node whose change the driver is making (its block cache tag,
       see BeginNodeChange), so that syncing that file later writes back
       only the blocks it dirtied. Changed with Lock held. }

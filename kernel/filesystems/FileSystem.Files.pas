@@ -280,6 +280,19 @@ function SetPathAttributes(Path: PChar; FollowLinks: Boolean;
 { The same for the node of an open file. }
 function SetFileAttributes(OpenedFile: POpenFile; const Changes: TAttributeChanges): TFileSystemStatus;
 
+{ Extended attributes of the node at Path (FollowLinks: of what a final
+  symbolic link points at), through the driver's routines (see
+  TFileSystemDriver.GetExtendedAttribute): StatusUnsupported where the
+  driver has none. For the kernel's own callers: no permission is
+  checked here. }
+function GetPathExtendedAttribute(Path: PChar; FollowLinks: Boolean; Name: PChar; Buffer: Pointer;
+  Capacity: LongWord; out Size: LongWord): TFileSystemStatus;
+function ListPathExtendedAttributes(Path: PChar; FollowLinks: Boolean; Buffer: Pointer; Capacity: LongWord;
+  out Size: LongWord): TFileSystemStatus;
+function SetPathExtendedAttribute(Path: PChar; FollowLinks: Boolean; Name: PChar; Value: Pointer;
+  Size: LongWord; Flags: LongWord): TFileSystemStatus;
+function RemovePathExtendedAttribute(Path: PChar; FollowLinks: Boolean; Name: PChar): TFileSystemStatus;
+
 { Gives the file at ExistingPath the further name NewPath (same volume). }
 function CreateHardLink(ExistingPath: PChar; NewPath: PChar): TFileSystemStatus;
 
@@ -414,6 +427,8 @@ begin
     Cached := NodeFromCacheLink(Entry);
     if Cached^.Information.NodeNumber = Fresh^.Information.NodeNumber then
     begin
+      if Assigned(Volume^.Driver^.UpdateCachedNode) then
+        Volume^.Driver^.UpdateCachedNode(Cached, Fresh);
       Volume^.Driver^.ReleaseNode(Fresh);
       Inc(Cached^.ReferenceCount);
       Exit(Cached);
@@ -2697,6 +2712,78 @@ begin
     ReleaseMutex(Volume^.Lock);
   end;
   FreeTrail(Trail);
+end;
+
+type
+  TExtendedAttributeOperation = (AttributeGet, AttributeList, AttributeSet, AttributeRemove);
+
+function ExtendedAttributeOperation(Operation: TExtendedAttributeOperation; Path: PChar; FollowLinks: Boolean;
+  Name: PChar; Buffer: Pointer; Capacity: LongWord; Flags: LongWord; out Size: LongWord): TFileSystemStatus;
+var
+  Volume: PVolume;
+  View: TMountView;
+  Node: PNode;
+  Driver: PFileSystemDriver;
+begin
+  Size := 0;
+  Result := ResolveWithTrail(Path, FollowLinks, Volume, View, Node, nil);
+  if Result <> StatusSuccess then
+    Exit;
+  Driver := Volume^.Driver;
+  if (Operation in [AttributeSet, AttributeRemove]) and (Volume^.IsReadOnly or IsReadOnlyThrough(Volume, View)) then
+    Result := StatusReadOnly
+  else
+    case Operation of
+      AttributeGet:
+        if Assigned(Driver^.GetExtendedAttribute) then
+          Result := Driver^.GetExtendedAttribute(Node, Name, Buffer, Capacity, Size)
+        else
+          Result := StatusUnsupported;
+      AttributeList:
+        if Assigned(Driver^.ListExtendedAttributes) then
+          Result := Driver^.ListExtendedAttributes(Node, Buffer, Capacity, Size)
+        else
+          Result := StatusUnsupported;
+      AttributeSet:
+        if Assigned(Driver^.SetExtendedAttribute) then
+          Result := Driver^.SetExtendedAttribute(Node, Name, Buffer, Capacity, Flags)
+        else
+          Result := StatusUnsupported;
+      AttributeRemove:
+        if Assigned(Driver^.SetExtendedAttribute) then
+          Result := Driver^.SetExtendedAttribute(Node, Name, nil, 0, ExtendedAttributeReplace)
+        else
+          Result := StatusUnsupported;
+    end;
+  ReleaseNodeReference(Volume, Node);
+  ReleaseMutex(Volume^.Lock);
+end;
+
+function GetPathExtendedAttribute(Path: PChar; FollowLinks: Boolean; Name: PChar; Buffer: Pointer;
+  Capacity: LongWord; out Size: LongWord): TFileSystemStatus;
+begin
+  Result := ExtendedAttributeOperation(AttributeGet, Path, FollowLinks, Name, Buffer, Capacity, 0, Size);
+end;
+
+function ListPathExtendedAttributes(Path: PChar; FollowLinks: Boolean; Buffer: Pointer; Capacity: LongWord;
+  out Size: LongWord): TFileSystemStatus;
+begin
+  Result := ExtendedAttributeOperation(AttributeList, Path, FollowLinks, nil, Buffer, Capacity, 0, Size);
+end;
+
+function SetPathExtendedAttribute(Path: PChar; FollowLinks: Boolean; Name: PChar; Value: Pointer;
+  Size: LongWord; Flags: LongWord): TFileSystemStatus;
+var
+  Ignored: LongWord;
+begin
+  Result := ExtendedAttributeOperation(AttributeSet, Path, FollowLinks, Name, Value, Size, Flags, Ignored);
+end;
+
+function RemovePathExtendedAttribute(Path: PChar; FollowLinks: Boolean; Name: PChar): TFileSystemStatus;
+var
+  Ignored: LongWord;
+begin
+  Result := ExtendedAttributeOperation(AttributeRemove, Path, FollowLinks, Name, nil, 0, 0, Ignored);
 end;
 
 function ResolveNodeForMount(Path: PChar; out Volume: PVolume; out View: TMountView; out Node: PNode;
