@@ -2548,6 +2548,18 @@ the ath10k port for QCA9377, QCA6174 and QCA6164: probe and bring-up order, firm
   - [Log lines (tag `ath10k`)](architecture/wireless-ath10k.md#log-lines-tag-ath10k)
   - [What the port leaves out (and why)](architecture/wireless-ath10k.md#what-the-port-leaves-out-and-why)
 
+### [Qualcomm Wi-Fi (ath11k)](architecture/wireless-ath11k.md)
+
+the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI host, the IPC router and QMI, the firmware conversation to firmware ready, the generated tables and their host tests, what is left before an adapter
+
+- [Qualcomm 802.11ax Wi-Fi (ath11k: QCA6390, WCN6855, QCN9074)](architecture/wireless-ath11k.md#qualcomm-80211ax-wi-fi-ath11k-qca6390-wcn6855-qcn9074)
+  - [Units](architecture/wireless-ath11k.md#units)
+  - [Bring-up](architecture/wireless-ath11k.md#bring-up)
+  - [Log lines](architecture/wireless-ath11k.md#log-lines)
+  - [Firmware](architecture/wireless-ath11k.md#firmware)
+  - [Tests](architecture/wireless-ath11k.md#tests)
+  - [What is left](architecture/wireless-ath11k.md#what-is-left)
+
 ### [Intel Wi-Fi data path audit](architecture/wireless-intel-audit.md)
 
 the Intel driver's data path and the 802.11 layer's receive checks compared line by line with Linux 7.3's iwlwifi and mac80211, with what was fixed and what is left
