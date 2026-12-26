@@ -305,7 +305,7 @@ Power.ThermalZones
 Power.Cooling
 # A laptop's embedded controller, low-power idle device and USB4
 # controls, as the platform thread and the power calls use them.
-Power.PlatformProviders: RegisterPlatformController RegisterLowPowerIdleDevice RegisterUsb4Controls
+Power.PlatformProviders: RegisterPlatformController UnregisterPlatformController RegisterLowPowerIdleDevice RegisterUsb4Controls
 
 [subject options, the log and device files]
 Kernel.Options: KernelOptionIsSet GetKernelOptionValue GetKernelOptionNumber

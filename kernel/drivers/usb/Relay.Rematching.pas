@@ -34,11 +34,12 @@
       vendor and product over the HID driver's class) is rebound by
       phase 3's rebind (Io.DeviceStopping): only that interface's
       driver stops, the device stays configured;
-    - a started node (a USB interface or a function sub-node) bound by
-      a dual-mode driver in the other mode than the one the index
-      settled on (the built-in default at boot, the
-      manifest or /etc/drivers/modes after it) is restarted: its
-      driver's probe binds it again in the mode chosen.
+    - a started node bound by a dual-mode driver in the other mode
+      than the one the index settled on (the built-in default at boot,
+      the manifest or /etc/drivers/modes after it) is restarted: its
+      driver's probe binds it again in the mode chosen. Any node whose
+      driver can stop: a USB interface, a function sub-node (a HID
+      sensor hub), an I2C device, a PCI function (virtio-rng).
 
   An interface claimed along with another (a function's streaming
   interface) is never looked at on its own: it goes with its owner.
@@ -103,9 +104,11 @@ begin
 end;
 
 { Node is bound by a dual-mode driver in the mode the index no longer
-  has for it: a USB interface, or a function sub-node a transport made
-  (a HID sensor hub's collections, i2c-hid's: hid-sensor-hub, bound when
-  i2c-hid started, before the index). A claimed interface
+  has for it, on whichever bus: a USB interface, a function sub-node a
+  transport made (a HID sensor hub's collections, i2c-hid's:
+  hid-sensor-hub, bound when i2c-hid started, before the index), an I2C
+  device, a PCI function (each dual-mode driver's start binds a relay
+  or drives the device itself as its mode says). A claimed interface
   (UsbInterfaceNodeIsClaimed) has no relay of its own even in user
   mode: it is never asked about. }
 function BoundInOtherMode(Node: PDeviceNode): Boolean;
@@ -114,7 +117,7 @@ var
 begin
   Result := False;
   if (Node^.State <> DeviceStateStarted) or (Node^.Driver = nil) or
-     not (Node^.Bus in [DeviceBusUsb, DeviceBusSubFunction]) then
+     (Node^.Bus in [DeviceBusRoot, DeviceBusComposite]) then
     Exit;
   if (Node^.Bus = DeviceBusUsb) and UsbInterfaceNodeIsClaimed(Node) then
     Exit;

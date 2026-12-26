@@ -404,6 +404,12 @@ begin
           FEnding := True;
         end;
       DriverMessagePing: Answer(Header, ErrorNone, nil, 0);
+      DriverMessageSuspend: Answer(Header, FDriver.Suspend, nil, 0);
+      DriverMessageResume:
+        begin
+          FDriver.Resume;
+          Answer(Header, ErrorNone, nil, 0);
+        end;
       DriverMessageOpenClient, DriverMessageCloseClient: TakeClient(Header, Length);
     else
       begin

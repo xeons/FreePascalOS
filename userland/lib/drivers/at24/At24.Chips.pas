@@ -79,6 +79,12 @@ function FindAt24Chip(const Name: string; out Chip: TAt24Chip): Boolean;
 function At24AccessOf(Functionality: LongWord; Address16: Boolean): TAt24Access;
 { How many addresses the chip takes (at24_probe's num_addresses). }
 function At24AddressCount(constref Chip: TAt24Chip): LongWord;
+{ Its dummy clients' spacing (AT24_CHIP_DATA_BS's bank_addr_shift):
+  address N is the chip's plus (N shl the shift); 2 for a 24c1025. }
+function At24BankShift(constref Chip: TAt24Chip): LongWord;
+{ at24_translate_offset: the address index (bank) of Offset, and the
+  offset within it. }
+procedure At24TranslateOffset(constref Chip: TAt24Chip; Offset: LongWord; out Bank, Within: LongWord);
 { The offset adjustment of the serial and MAC chips (at24_get_offset_adj). }
 function At24OffsetAdjust(constref Chip: TAt24Chip): LongWord;
 { The first chunk of a read at Offset of Count bytes (at24_adjust_read_count). }
@@ -190,6 +196,30 @@ begin
   Result := (Chip.ByteLength + Span - 1) div Span;
   if Result = 0 then
     Result := 1;
+end;
+
+function At24BankShift(constref Chip: TAt24Chip): LongWord;
+begin
+  { Only at24_data_24c1025 in Linux 7.3 (i2c id "24c1025", compatible
+    "atmel,24c1025"). }
+  if (Chip.Name = '24c1025') or (Chip.Name = 'atmel,24c1025') then
+    Result := 2
+  else
+    Result := 0;
+end;
+
+procedure At24TranslateOffset(constref Chip: TAt24Chip; Offset: LongWord; out Bank, Within: LongWord);
+begin
+  if (Chip.Flags and At24FlagAddress16) <> 0 then
+  begin
+    Bank := Offset shr 16;
+    Within := Offset and $FFFF;
+  end
+  else
+  begin
+    Bank := Offset shr 8;
+    Within := Offset and $FF;
+  end;
 end;
 
 function At24OffsetAdjust(constref Chip: TAt24Chip): LongWord;

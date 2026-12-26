@@ -72,7 +72,8 @@ stays empty: the APDU path is the host test's, on modelled cards):
   - unplugged: the reader leaves the service, the ledger finds nothing
     left.
 
-Raw access (/dev/usb, lsusb, the libusb port's libusbtest): QEMU's
+Raw access (/dev/usb, lsusb, the libusb port's libusbtest and libusb's
+own examples listdevs and testlibusb): QEMU's
 usb-mtp (46f4:0004, an MTP interface no driver takes) and usb-kbd:
 
   - lsusb lists both, the keyboard's interface driven by the kernel, the
@@ -80,6 +81,8 @@ usb-mtp (46f4:0004, an MTP interface no driver takes) and usb-kbd:
   - libusbtest list, control (GET_STATUS, the device descriptor, the
     product string) and mtp (GetDeviceInfo by bulk transfers) as root;
     the interface free again once the program ended;
+  - listdevs lists both devices; testlibusb -v reads the MTP device's
+    strings and both devices' descriptors;
   - the keyboard's interface: busy;
   - the user, not in group usb: refused by the driver service; with a
     rule for its group in /etc/drivers/usb-access: authorized, and
@@ -741,6 +744,19 @@ def run_raw():
     text, ok = machine.run('libusbtest mtp 46f4:0004', 'MTP', 40)
     machine.check('libusbtest mtp: GetDeviceInfo by bulk transfers',
                   ok and 'command sent' in text and 'response OK' in text and 'libusbtest: ok' in text)
+    # libusb's own examples, built from the release unchanged.
+    text, ok = machine.run('listdevs', 'LISTDEVS', 30)
+    machine.check("libusb's listdevs lists both devices with their bus, address and port",
+                  ok and re.search(r'46f4:0004 \(bus \d+, device \d+\) path: \d+', text) and
+                  re.search(r'0627:0001 \(bus \d+, device \d+\) path: \d+', text))
+    text, ok = machine.run('testlibusb -v', 'TESTLIBUSB', 40)
+    machine.check("libusb's testlibusb -v: the MTP device, its strings read by control transfers and its descriptors",
+                  ok and re.search(r'Dev \(bus \d+, device \d+\): 46F4 - 0004 speed: \S+', text) and
+                  re.search(r'Product:\s+\S', text) and re.search(r'bInterfaceClass:\s+6\b', text) and
+                  re.search(r'bEndpointAddress:\s+8[0-9a-f]h', text))
+    machine.check('and the keyboard, whose interface the kernel has, listed without being opened',
+                  re.search(r'Dev \(bus \d+, device \d+\): 0627 - 0001', text) and
+                  re.search(r'bInterfaceClass:\s+3\b', text))
     listing, ok = machine.run('lsusb -d 46f4:0004', 'AFTER')
     machine.check('the interface is free again after the program ended',
                   ok and re.search(re.escape(place) + r':1\.0  06/01/01 [^\r\n]*  -', listing))

@@ -217,9 +217,8 @@ begin
   Count := Ec.Battery.CycleCount;
 end;
 
-procedure RegisterFrameworkPlatform;
-var
-  Operations: TPlatformControllerOperations;
+{ The table registered, handed back at the module's unload. }
+procedure FillOperations(out Operations: TPlatformControllerOperations);
 begin
   Operations.Start := @StartController;
   Operations.Poll := @PollController;
@@ -233,7 +232,34 @@ begin
   Operations.SetFanDuty := @SetControllerFanDuty;
   Operations.DescribeBattery := @DescribeControllerBattery;
   Operations.ReadBatteryCycleCount := @ReadControllerCycleCount;
-  RegisterPlatformController(Operations);
 end;
 
+var
+  Registered: Boolean;
+
+procedure RegisterFrameworkPlatform;
+var
+  Operations: TPlatformControllerOperations;
+begin
+  FillOperations(Operations);
+  RegisterPlatformController(Operations);
+  Registered := True;
+end;
+
+{ Unloaded (driver-framework-recovery.md, "As built (phase 7)"): the
+  platform layer lets go of the table, the platform thread's calls in
+  it returned, so no pointer into this module stays behind. }
+procedure UnregisterFrameworkPlatform;
+var
+  Operations: TPlatformControllerOperations;
+begin
+  if not Registered then
+    Exit;
+  FillOperations(Operations);
+  UnregisterPlatformController(Operations);
+  Registered := False;
+end;
+
+finalization
+  UnregisterFrameworkPlatform;
 end.

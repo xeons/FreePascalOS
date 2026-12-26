@@ -89,6 +89,9 @@ procedure ReclaimOutstandingRequests(Relay: PRelay);
 procedure FailWaitingRequests(Relay: PRelay; Status: LongInt);
 { Signals the host's submission event if it said it sleeps. }
 procedure WakeHostIfOwed(Relay: PRelay);
+{ After a system suspend: the outstanding requests' deadlines move on by
+  Milliseconds, the time the host was frozen. }
+procedure PostponeRequestDeadlines(Relay: PRelay; Milliseconds: QWord);
 function ProtocolViolation(Relay: PRelay; Detail: LongWord; RequestId: QWord): Boolean;
 
 implementation
@@ -762,6 +765,18 @@ begin
     if Request <> nil then
       CompleteRequest(Request^, Status);
   until Request = nil;
+end;
+
+procedure PostponeRequestDeadlines(Relay: PRelay; Milliseconds: QWord);
+var
+  PreviousLevel: TPriorityLevel;
+  Slot: LongInt;
+begin
+  PreviousLevel := AcquireSpinLock(Relay^.Lock);
+  for Slot := 0 to RelayMaximumOutstanding - 1 do
+    if Relay^.Outstanding[Slot].InUse and (Relay^.Outstanding[Slot].Deadline <> 0) then
+      Inc(Relay^.Outstanding[Slot].Deadline, Milliseconds);
+  ReleaseSpinLock(Relay^.Lock, PreviousLevel);
 end;
 
 procedure ReclaimOutstandingRequests(Relay: PRelay);

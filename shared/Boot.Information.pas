@@ -37,7 +37,7 @@ interface
 const
   { 'FPOSBOOT' in little endian ASCII. }
   BootInformationSignature = QWord($544F4F42534F5046);
-  BootInformationVersion = 9;
+  BootInformationVersion = 10;
 
   MaximumMemoryRegions = 512;
   { The firmware's runtime ranges (its runtime services' code, data and
@@ -78,6 +78,13 @@ const
   BootSetUnreadable = 2;
   { More modules than MaximumBootModules: the first ones were read. }
   BootSetTooManyModules = 3;
+  { BootSetKind (since version 10): the build's set, every storage and
+    input module (boot-set.generic on an installed system), or a set
+    written for this machine (a "machine" line): the build's modules it
+    leaves out are not missing. }
+  BootSetKindGeneric = 0;
+  BootSetKindMachine = 1;
+  BootSetFileNameLength = 32;
   { TBootModule.State: what the loader did with one module. }
   BootModuleRead = 1;
   { No file \FreePascalOS\boot\NAME.fmod (FirmwareStatus says why). }
@@ -221,6 +228,12 @@ type
       module it names, in its order, read or not. }
     BootSetState: LongWord;
     BootModuleCount: LongWord;
+    { BootSetKind*, and the file read ("boot-set", "boot-set.generic"):
+      since version 10; the boot menu's bootset=NAME reads
+      boot-set.NAME. }
+    BootSetKind: LongWord;
+    BootSetReserved: LongWord;
+    BootSetFileName: array[0..BootSetFileNameLength - 1] of Char;
     BootModules: array[0..MaximumBootModules - 1] of TBootModule;
 
     MemoryRegionCount: QWord;

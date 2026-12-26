@@ -25,7 +25,13 @@
 
   \FreePascalOS\boot\boot-set names them, one "module NAME" line each,
   in the order the kernel links them (the build writes it from
-  kernel/modules.list; other lines are skipped). Each is read from
+  kernel/modules.list; other lines are skipped). A "machine" line says
+  the set was written for this machine (by the installer and the driver
+  service, from the devices it has): the build's other boot modules are
+  left out, not missing. The kernel option bootset=NAME (the installed
+  system's boot menu choice bootset=generic) reads
+  \FreePascalOS\boot\boot-set.NAME instead, and boot-set when there
+  is no such file. Each is read from
   \FreePascalOS\boot\NAME.fmod into pages of the loader's boot module
   memory type, which the memory map reports as MemoryRegionBootModules,
   and listed in the boot information whether it was read or not, so the
@@ -65,6 +71,7 @@ uses
   Loader.Console,
   Loader.FileLoading,
   Loader.NetworkBoot,
+  Loader.Options,
   Loader.Arch.Handoff;
 
 const
@@ -77,6 +84,9 @@ const
   { How long the screen shows a boot set with a problem. }
   ProblemDisplayMicroseconds = 3 * 1000 * 1000;
   MaximumModulePathLength = 128;
+  BootSetOptionName = 'bootset';
+  BootSetFileName = 'boot-set';
+  MachineKeyword = 'machine';
 
   ElfTypeRelocatable = 1;
   ElfClass64 = 2;
@@ -190,6 +200,38 @@ begin
   Module.SizeInBytes := ModuleFile.SizeInBytes;
 end;
 
+procedure AppendTo(Destination: PChar; Capacity: PtrUInt; Text: PChar);
+var
+  Length: PtrUInt;
+begin
+  Length := TextLength(Destination);
+  while (Text^ <> #0) and (Length + 1 < Capacity) do
+  begin
+    Destination[Length] := Text^;
+    Inc(Length);
+    Inc(Text);
+  end;
+  Destination[Length] := #0;
+end;
+
+{ True if Text[Start, Finish) is Word, maybe followed by blanks. }
+function IsWord(Text: PChar; Start, Finish: QWord; Word: PChar): Boolean;
+var
+  Length: QWord;
+begin
+  Length := 0;
+  while Word[Length] <> #0 do
+  begin
+    if (Start + Length >= Finish) or (Text[Start + Length] <> Word[Length]) then
+      Exit(False);
+    Inc(Length);
+  end;
+  Inc(Start, Length);
+  while (Start < Finish) and (Text[Start] in [' ', #9, #13]) do
+    Inc(Start);
+  Result := Start = Finish;
+end;
+
 { The modules the boot-set file names, into BootInformation, unread. }
 procedure ParseBootSet(var BootInformation: TBootInformation; Text: PChar; Size: QWord);
 var
@@ -210,7 +252,9 @@ begin
     WordStart := LineStart;
     while (WordStart < Position) and (Text[WordStart] in [' ', #9, #13]) do
       Inc(WordStart);
-    if (Position - WordStart > 7) and (Text[WordStart] = 'm') and (Text[WordStart + 1] = 'o') and
+    if IsWord(Text, WordStart, Position, MachineKeyword) then
+      BootInformation.BootSetKind := BootSetKindMachine
+    else if (Position - WordStart > 7) and (Text[WordStart] = 'm') and (Text[WordStart + 1] = 'o') and
        (Text[WordStart + 2] = 'd') and (Text[WordStart + 3] = 'u') and (Text[WordStart + 4] = 'l') and
        (Text[WordStart + 5] = 'e') and (Text[WordStart + 6] in [' ', #9]) then
     begin
@@ -245,10 +289,62 @@ begin
   end;
 end;
 
-{ The boot-set file, from the server when FromNetwork and it has one. }
-function ReadBootSetFile(FromNetwork: Boolean; out SetFile: TLoadedFile): TEfiStatus;
+{ The boot-set file, from the server when FromNetwork and it has one;
+  bootset=NAME's boot-set.NAME first (its name in BootSetFileName). }
+function ReadBootSetFile(var BootInformation: TBootInformation; FromNetwork: Boolean;
+  out SetFile: TLoadedFile): TEfiStatus;
+var
+  Chosen: array[0..BootSetFileNameLength - 1] of Char;
+  Path: array[0..MaximumModulePathLength - 1] of Char;
+  Index: PtrUInt;
+  Valid: Boolean;
 begin
   Result := EfiNotFound;
+  CopyText(@BootInformation.BootSetFileName[0], BootSetFileName, BootSetFileNameLength);
+  if FindOptionValue(@BootInformation.CommandLine[0], BootSetOptionName, @Chosen[0], SizeOf(Chosen) - 10) and
+     (Chosen[0] <> #0) then
+  begin
+    Valid := True;
+    Index := 0;
+    while Chosen[Index] <> #0 do
+    begin
+      if not IsNameCharacter(Chosen[Index]) then
+        Valid := False;
+      Inc(Index);
+    end;
+    if Valid then
+    begin
+      CopyText(@BootInformation.BootSetFileName[0], BootSetFileName, BootSetFileNameLength);
+      AppendTo(@BootInformation.BootSetFileName[0], BootSetFileNameLength, '.');
+      AppendTo(@BootInformation.BootSetFileName[0], BootSetFileNameLength, @Chosen[0]);
+      if FromNetwork then
+      begin
+        CopyText(@Path[0], NetworkBootFolderPath, SizeOf(Path));
+        AppendTo(@Path[0], SizeOf(Path), @BootInformation.BootSetFileName[0]);
+        Result := FetchNetworkBootFile(@Path[0], TemporaryFileMemory, SetFile);
+      end;
+      if Result = EfiNotFound then
+      begin
+        CopyText(@Path[0], BootFolderPath, SizeOf(Path));
+        AppendTo(@Path[0], SizeOf(Path), @BootInformation.BootSetFileName[0]);
+        Result := LoadFileFromBootVolume(@Path[0], SetFile);
+      end;
+      if Result <> EfiNotFound then
+      begin
+        PrintText('Boot set: ');
+        PrintText(@Path[0]);
+        PrintLine(' (bootset=)');
+        Exit;
+      end;
+    end;
+    ProblemShown := True;
+    SetConsoleColor(EfiTextColorLightRed);
+    PrintText('Boot set: bootset=');
+    PrintText(@Chosen[0]);
+    PrintLine(' names no boot set on the boot volume: reading boot-set');
+    SetConsoleColor(EfiTextColorLightGray);
+    CopyText(@BootInformation.BootSetFileName[0], BootSetFileName, BootSetFileNameLength);
+  end;
   if FromNetwork then
   begin
     Result := FetchNetworkBootFile(NetworkBootSetPath, TemporaryFileMemory, SetFile);
@@ -270,7 +366,8 @@ begin
   ProblemShown := False;
   BootInformation.BootSetState := BootSetNotFound;
   BootInformation.BootModuleCount := 0;
-  Status := ReadBootSetFile(FromNetwork, SetFile);
+  BootInformation.BootSetKind := BootSetKindGeneric;
+  Status := ReadBootSetFile(BootInformation, FromNetwork, SetFile);
   if Status = EfiNotFound then
   begin
     { A kernel with every driver built in has an empty boot set, not
@@ -314,6 +411,8 @@ begin
     Inc(Index);
   end;
   PrintText('Boot set: ');
+  if BootInformation.BootSetKind = BootSetKindMachine then
+    PrintText('this machine''s, ');
   PrintDecimal(Read);
   PrintText(' of ');
   PrintDecimal(BootInformation.BootModuleCount);

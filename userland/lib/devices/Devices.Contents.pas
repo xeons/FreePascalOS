@@ -57,6 +57,8 @@ uses
   Devices.PowerTexts,
   Devices.Timeline,
   Devices.BootHistory,
+  Devices.BootSets,
+  Devices.HealthDumps,
   Devices.DeviceSettings,
   Devices.PersistentActions,
   Devices.Parity,

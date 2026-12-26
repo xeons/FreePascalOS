@@ -84,6 +84,8 @@ const
   { How long the driver service may take to start a host. }
   HostStartDeadline = 10000;
   PingInterval = 10000;
+  { A host's answer to a system Suspend (the suspend goes on without it). }
+  SuspendDeadline = 1000;
   InterruptAcknowledgeDeadline = 2000;
   { The test class's request watchdog. }
   TestClassRequestDeadline = 4000;
@@ -240,6 +242,8 @@ type
   TRelayPlatformAccess = record
     Context: Pointer;
     DescribeI2c: function(Context: Pointer; out Description: TAbiGrantI2cDescription): LongInt;
+    { ControlGrantI2cClaimAddresses (protocol 1.7). }
+    ClaimI2cAddresses: function(Context: Pointer; var Request: TAbiGrantI2cAddresses): LongInt;
     DescribeGpio: function(Context: Pointer; out Description: TAbiGrantGpioDescription): LongInt;
     { ControlGrantGpioRead, ControlGrantGpioWrite, ControlGrantGpioDirection. }
     AccessGpio: function(Context: Pointer; Code: QWord; var Access: TAbiGrantGpioAccess): LongInt;
@@ -487,6 +491,19 @@ type
     DmaFaulted: Boolean;
     EnableAsked: Boolean;
     PendingFailure: TRelayFailure;
+    { System suspend (Relay.SystemPower): asked by the suspend thread,
+      sent by the worker; the host answered Suspend (its devices quiet)
+      and is told Resume after the thaw. A host that did not answer in
+      time is restarted after the resume, as the design says. }
+    SuspendAsked: Boolean;
+    ResumeAsked: Boolean;
+    SuspendSent: Boolean;
+    HostSuspended: Boolean;
+    RestartAfterResume: Boolean;
+    { When Suspend was sent: request deadlines, interrupt acknowledgement
+      and injected crashes wait while the host is frozen, and the
+      requests' deadlines move on by the time asleep at the resume. }
+    SuspendedSince: QWord;
 
     Trace: TRelayTrace;
     { The grant's policy at work (TAbiRelayStatus): bus ring operations

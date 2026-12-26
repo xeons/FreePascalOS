@@ -57,6 +57,8 @@ uses
   Devices.PowerTexts,
   Devices.Timeline,
   Devices.BootHistory,
+  Devices.HealthDumps,
+  Devices.BootSets,
   Devices.DeviceSettings,
   Devices.Parity,
   Devices.DriverTexts,
@@ -460,6 +462,126 @@ begin
   end;
 end;
 
+{ Devices.HealthDumps: files numbered per reporter, the newest kept,
+  a device id made a folder name, a long dump cut, the folder's cap. }
+{ This machine's boot set (Devices.BootSets) chosen from a module list. }
+procedure CheckBootSets;
+const
+  GenericText = '# comment'#10'interface 00AB'#10'module ahci'#10'module virtio-blk'#10'module nvme'#10 +
+    'module usb-core'#10'module sdhci'#10'module usb-storage'#10'module usb-hid'#10'module i8042'#10;
+  IndexText = 'interface 00AB'#10'module ahci'#10'rule pci pci:c010601'#10'module virtio-blk'#10'rule pci x'#10 +
+    'module nvme'#10'rule pci y'#10'module usb-core'#10'library'#10'rule pci z'#10'module sdhci'#10'rule pci s'#10 +
+    'module usb-storage'#10'depends usb-core'#10'rule usb a'#10'module usb-hid'#10'depends usb-core'#10 +
+    'rule usb b'#10'module i8042'#10'library'#10;
+var
+  Generic, None, Written, Again: TBootSetFile;
+  Index: TIndexedModules;
+  ModuleUses: TBootSetModuleUses;
+  Chosen, Grown: TMachineBootSet;
+  Text: string;
+begin
+  Generic := ParseBootSetText(GenericText);
+  Check((Length(Generic.Modules) = 8) and not Generic.Machine and (Generic.InterfaceLine = 'interface 00AB'),
+    'boot sets: the generic file read (8 modules, no machine line)');
+  Index := ParseModuleIndex(IndexText);
+  Check((Length(Index) = 8) and (Length(Index[6].Depends) = 1) and (Index[6].Depends[0] = 'usb-core') and
+    (Index[7].RuleCount = 0), 'boot sets: modules.index read (depends, rules)');
+  SetLength(ModuleUses, 4);
+  ModuleUses[0].Name := 'ahci';
+  ModuleUses[0].Nodes := 1;
+  ModuleUses[1].Name := 'virtio-blk';
+  ModuleUses[1].Nodes := 2;
+  ModuleUses[2].Name := 'usb-hid';
+  ModuleUses[2].Nodes := 0;
+  ModuleUses[3].Name := 'nvme';
+  ModuleUses[3].Nodes := 0;
+  None := Default(TBootSetFile);
+  Chosen := ChooseMachineBootSet(Generic, Index, ModuleUses, None);
+  Check(SameModules(Chosen.Modules, ['ahci', 'virtio-blk', 'i8042']),
+    'boot sets: a disk on AHCI and virtio: those drivers and i8042 (no rules) stay (' +
+    string.Join(' ', Chosen.Modules) + ')');
+  Check(SameModules(Chosen.LeftOut, ['nvme', 'usb-core', 'sdhci', 'usb-storage', 'usb-hid']),
+    'boot sets: the rest left out, in the generic order');
+  Check((Chosen.Reasons[1] = 'drives 2 devices') and (Chosen.Reasons[2] = 'no rules: nothing to judge it by'),
+    'boot sets: each kept module says why');
+  Text := MachineBootSetText(Generic, Chosen, 'the test');
+  Written := ParseBootSetText(Text);
+  Check(Written.Machine and SameModules(Written.Modules, Chosen.Modules) and (Written.InterfaceLine = 'interface 00AB'),
+    'boot sets: the written file reads back as this machine''s, the interface line kept');
+  Check(Pos('# Left out: nvme usb-core sdhci usb-storage usb-hid', Text) > 0, 'boot sets: the file names what it left out');
+  { A USB keyboard's usb-hid comes to drive a device: it and usb-core
+    join; what the set had stays though it drives nothing now. }
+  ModuleUses[0].Nodes := 0;
+  ModuleUses[2].Nodes := 1;
+  Grown := ChooseMachineBootSet(Generic, Index, ModuleUses, Written);
+  Check(SameModules(Grown.Modules, ['ahci', 'virtio-blk', 'usb-core', 'usb-hid', 'i8042']),
+    'boot sets: usb-hid driving a keyboard joins with usb-core, which it needs; ahci stays (' +
+    string.Join(' ', Grown.Modules) + ')');
+  Check(Grown.Reasons[2] = 'usb-hid needs it', 'boot sets: usb-core is there because usb-hid needs it');
+  Again := ParseBootSetText('machine'#10'module ahci'#10'module gone-module'#10);
+  Grown := ChooseMachineBootSet(Generic, Index, ModuleUses, Again);
+  Check(not SameModules(Grown.Modules, Again.Modules) and (Pos('gone-module', string.Join(' ', Grown.Modules)) = 0),
+    'boot sets: a module the generic set no longer names is dropped');
+  Check(Pos('bootset=generic', MachineBootMenuText) > 0, 'boot sets: the boot menu''s second choice is the generic set');
+end;
+
+procedure CheckHealthDumps(const Scratch: string);
+var
+  Root, Path, Big: string;
+  Header: THealthDumpHeader;
+  Files: THealthDumpFiles;
+  Index: Integer;
+begin
+  Root := IncludeTrailingPathDelimiter(Scratch) + 'dumps';
+  RemoveTree(Root);
+  Check(HealthDumpFolderName('FPOS0003:00') = 'FPOS0003_00', 'health dumps: a device id as a folder name');
+  Check(HealthDumpFolderName('pci/0000:00:14.0') = 'pci_0000_00_14.0', 'health dumps: slashes and colons made _');
+  Check(HealthDumpFolderName('..') = '_..', 'health dumps: ".." is no folder name');
+  Header := Default(THealthDumpHeader);
+  Header.DeviceId := 'FPOS0003:00';
+  Header.Driver := 'simulated-radio';
+  Header.Reporter := 'firmware';
+  Header.Boot := 3;
+  Header.Taken := '12.500 s after start';
+  Header.Errors := 2;
+  Path := SaveHealthDump(Root, Header, 'no firmware to dump');
+  Check(ExtractFileName(Path) = 'firmware-000001.dump', 'health dumps: the first file is number 1 (' + Path + ')');
+  Check(Pos('device FPOS0003:00' + LineEnding + 'driver simulated-radio' + LineEnding + 'reporter firmware' +
+    LineEnding + 'boot 3' + LineEnding + 'taken 12.500 s after start' + LineEnding + 'errors 2' + LineEnding +
+    'recoveries 0' + LineEnding + LineEnding + 'no firmware to dump' + LineEnding, ReadHealthDump(Path)) = 1,
+    'health dumps: the header lines, an empty line, the text');
+  for Index := 2 to 6 do
+    SaveHealthDump(Root, Header, 'dump ' + IntToStr(Index));
+  Header.Reporter := 'tx-queue';
+  SaveHealthDump(Root, Header, 'a queue');
+  Files := ListHealthDumps(Root, 'FPOS0003:00', 'firmware');
+  Check((Length(Files) = KeptDumpsPerReporter) and (ExtractFileName(Files[0].Path) = 'firmware-000006.dump') and
+    (ExtractFileName(Files[High(Files)].Path) = 'firmware-000003.dump'),
+    Format('health dumps: the newest %d of a reporter kept, newest first', [KeptDumpsPerReporter]));
+  Files := ListHealthDumps(Root, 'FPOS0003:00', 'tx-queue');
+  Check((Length(Files) = 1) and (Files[0].Reporter = 'tx-queue') and (Files[0].Number = 1),
+    'health dumps: a reporter with a dash in its name is its own');
+  Check(Length(ListHealthDumps(Root, 'FPOS0003:00', '')) = KeptDumpsPerReporter + 1,
+    'health dumps: every reporter''s of a device');
+  SetLength(Big, MaxDumpFileBytes * 2);
+  FillChar(Big[1], Length(Big), 'x');
+  Header.DeviceId := 'big';
+  Path := SaveHealthDump(Root, Header, Big);
+  Files := ListHealthDumps(Root, 'big', '');
+  Check((Length(Files) = 1) and (Files[0].Size <= MaxDumpFileBytes) and (Pos('(cut at', ReadHealthDump(Path)) > 0),
+    'health dumps: a dump longer than the limit is cut and says so');
+  for Index := 1 to (MaxDumpFolderBytes div MaxDumpFileBytes) + 8 do
+  begin
+    Header.DeviceId := 'big' + IntToStr(Index);
+    SaveHealthDump(Root, Header, Big);
+  end;
+  Check((HealthDumpFolderBytes(Root) <= MaxDumpFolderBytes) and
+    (HealthDumpFolderBytes(Root) > MaxDumpFolderBytes - 2 * MaxDumpFileBytes),
+    Format('health dumps: the folder stays within %d bytes (%d)', [MaxDumpFolderBytes, HealthDumpFolderBytes(Root)]));
+  Files := ListHealthDumps(Root, 'big' + IntToStr((MaxDumpFolderBytes div MaxDumpFileBytes) + 8), '');
+  Check((Length(Files) > 0) and FileExists(Files[0].Path), 'health dumps: the newest file is kept');
+end;
+
 { Devices.BootHistory and Devices.Timeline: two boots kept, the first
   with the fixture's devices; a tree of the second gets them as
   remembered devices with the first boot's events; forget; ten kept. }
@@ -841,6 +963,8 @@ begin
   end;
   WriteDeviceManagerRecording(Folder);
   CheckBootHistory(Scratch, Folder);
+  CheckHealthDumps(Scratch);
+  CheckBootSets;
   CheckDeviceSettings(Scratch);
   CheckDriverTools(Scratch);
   CheckShiftingRead(Folder);

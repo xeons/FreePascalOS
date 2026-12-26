@@ -32,7 +32,12 @@
     - the device's address on its bus, through the bus ring: I2C
       transfers (write, read, write then read) and SMBus transactions,
       at the speed the firmware gave (the bus is prepared for it at the
-      first one), as Relay.I2cPolicy allows them;
+      first one), as Relay.I2cPolicy allows them; and the chip's other
+      addresses once claimed (ControlGrantI2cClaimAddresses, protocol
+      1.7: an at24 24c04 answers at two, a 24c00 at eight), each checked
+      free on the bus as Linux's i2c_new_dummy_device checks a dummy
+      client's (no other I2C device of the bus at it, no other grant
+      claimed it), a ring entry naming one by its index;
     - its GPIO lines (its GpioIo and GpioInt resources, in their order):
       reading, writing and the direction of GpioIo lines within their
       IoRestriction, GpioInt lines as interrupt resources of its
@@ -75,6 +80,7 @@ implementation
 uses
   Abi.SystemCalls,
   Runtime.Memory,
+  Memory.KernelHeap,
   Runtime.Text,
   Io.TextBuffers,
   Kernel.Events,
@@ -135,6 +141,8 @@ type
     Device: PPlatformDevice;
     Bus: PI2cBus;
     Address: Word;
+    { Addresses[0] is Address; the rest claimed (Policy.AddressCount). }
+    Addresses: array[0..DriverI2cMaximumAddresses - 1] of Word;
     Speed: LongWord;
     TenBit: Boolean;
     Relay: PRelay;
@@ -344,6 +352,7 @@ var
   Data: array[0..SmbusDataCapacity] of Byte;
   DataLength: LongWord;
   Protocol: LongWord;
+  Address: Word;
 begin
   Binding := PI2cBinding(Context);
   Moved := 0;
@@ -352,17 +361,19 @@ begin
     Exit;
   if not EnsurePrepared(Binding) then
     Exit(ErrorIo);
+  { Checked: the grant's own (0) or one it claimed. }
+  Address := Binding^.Addresses[I2cAddressIndexOf(Entry.Code)];
   if Entry.Operation = DriverI2cTransfer then
   begin
     WriteLength := LongWord(Entry.Value);
     ReadLength := Entry.BufferLength - WriteLength;
     if WriteLength = 0 then
-      Outcome := I2cTransfer(Binding^.Bus, Binding^.Address, nil, 0, Buffer, ReadLength)
+      Outcome := I2cTransfer(Binding^.Bus, Address, nil, 0, Buffer, ReadLength)
     else if ReadLength = 0 then
-      Outcome := I2cTransfer(Binding^.Bus, Binding^.Address, Buffer, WriteLength, nil, 0)
+      Outcome := I2cTransfer(Binding^.Bus, Address, Buffer, WriteLength, nil, 0)
     else
       { The read comes back at the buffer's start, over what was written. }
-      Outcome := I2cTransfer(Binding^.Bus, Binding^.Address, Buffer, WriteLength, Buffer, ReadLength);
+      Outcome := I2cTransfer(Binding^.Bus, Address, Buffer, WriteLength, Buffer, ReadLength);
     Result := I2cResultError(Outcome);
     if Result = ErrorNone then
       Moved := ReadLength;
@@ -377,7 +388,7 @@ begin
   if SmbusIsRead(Entry.Code) and (Protocol <> DriverSmbusI2cBlockData) and
      (Protocol <> DriverSmbusProcessCall) and (Protocol <> DriverSmbusBlockProcessCall) then
     DataLength := 0;
-  Outcome := I2cSmbusTransfer(Binding^.Bus, Binding^.Address, Protocol, SmbusIsRead(Entry.Code),
+  Outcome := I2cSmbusTransfer(Binding^.Bus, Address, Protocol, SmbusIsRead(Entry.Code),
     SmbusCommandOf(Entry.Code), @Data[0], DataLength);
   Result := I2cResultError(Outcome);
   if (Result = ErrorNone) and (DataLength > 0) then
@@ -413,6 +424,9 @@ begin
   Binding := PI2cBinding(Context);
   FillMemory(@Description, SizeOf(Description), 0);
   Description.Address := Binding^.Address;
+  { The addresses it reaches (AddressCount once Abi.Drivers.inc has
+    protocol 1.7). }
+  Description.AddressCount := Word(Binding^.Policy.AddressCount);
   if Binding^.TenBit then
     Description.Flags := DriverI2cTenBitAddress;
   Description.Speed := Binding^.Speed;
@@ -577,6 +591,120 @@ begin
   Result := nil;
 end;
 
+{ --- The chip's other addresses (protocol 1.7) ------------------------------------- }
+
+{ Address is another device's on Binding's bus: an I2C node there at it
+  (Linux's i2c_check_addr_busy over the adapter's clients) or another
+  binding's claimed address. }
+function AddressIsBusy(Binding: PI2cBinding; Address: Word): Boolean;
+var
+  Ids: PQWord;
+  Count, Index, Other: LongInt;
+  Node: PDeviceNode;
+  Device: PPlatformDevice;
+  Connection: PAcpiSerialBusConnection;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := False;
+  PreviousLevel := AcquireSpinLock(BindingsLock);
+  for Index := 0 to MaximumBindings - 1 do
+    if Bindings[Index].InUse and not Bindings[Index].Gone and (@Bindings[Index] <> Binding) and
+       (Bindings[Index].Bus = Binding^.Bus) then
+      for Other := 0 to LongInt(Bindings[Index].Policy.AddressCount) - 1 do
+        if Bindings[Index].Addresses[Other] = Address then
+          Result := True;
+  ReleaseSpinLock(BindingsLock, PreviousLevel);
+  if Result then
+    Exit;
+  Ids := AllocateKernelMemory(SizeOf(QWord) * MaximumDeviceNodes);
+  if Ids = nil then
+    Exit(True);
+  LockDeviceTree;
+  Count := DeviceNodeCount;
+  if Count > MaximumDeviceNodes then
+    Count := MaximumDeviceNodes;
+  Other := 0;
+  for Index := 0 to Count - 1 do
+    if (DeviceNodeAt(Index) <> nil) and (DeviceNodeAt(Index)^.Bus = DeviceBusI2c) then
+    begin
+      Ids[Other] := QWord(DeviceNodeAt(Index)^.Id);
+      Inc(Other);
+    end;
+  UnlockDeviceTree;
+  for Index := 0 to Other - 1 do
+  begin
+    if Ids[Index] = Binding^.NodeId then
+      Continue;
+    Node := FindDeviceNode(Ids[Index]);
+    if Node = nil then
+      Continue;
+    Device := PlatformDeviceOfNode(Node);
+    if Device = nil then
+      Continue;
+    Connection := SerialBusOf(Device);
+    if (Connection <> nil) and not Connection^.TenBitAddressing and (Connection^.Address = Address) and
+       (FindI2cBus(Device, @Connection^.Source[0]) = Binding^.Bus) then
+    begin
+      Result := True;
+      Break;
+    end;
+  end;
+  FreeKernelMemory(Ids);
+end;
+
+function ClaimI2cAddressesOf(Context: Pointer; var Request: TAbiGrantI2cAddresses): LongInt;
+var
+  Binding: PI2cBinding;
+  Wanted: array[0..DriverI2cMaximumAddresses - 1] of Word;
+  Index: LongInt;
+  Address: LongWord;
+  PreviousLevel: TPriorityLevel;
+begin
+  Binding := PI2cBinding(Context);
+  if Binding^.TenBit or (Request.Count = 0) or (Request.Count > DriverI2cMaximumAddresses) or
+     (Request.Shift > 3) then
+    Exit(ErrorInvalidArgument);
+  Wanted[0] := Binding^.Address;
+  for Index := 1 to LongInt(Request.Count) - 1 do
+  begin
+    { i2c_check_addr_validity: 7 bits, not the general call. }
+    Address := LongWord(Binding^.Address) + (LongWord(Index) shl Request.Shift);
+    if (Address = 0) or (Address > $7F) then
+      Exit(ErrorInvalidArgument);
+    if AddressIsBusy(Binding, Word(Address)) then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('relay');
+      DebugWrite(@Binding^.Node^.Location[0]);
+      DebugWrite(': address 0x');
+      DebugWriteHex(Address, 2);
+      DebugWriteLine(' of the chip is another device''s on its bus: refused');
+      DebugEndMessage;
+      Exit(ErrorBusy);
+    end;
+    Wanted[Index] := Word(Address);
+  end;
+  PreviousLevel := AcquireSpinLock(BindingsLock);
+  for Index := 0 to LongInt(Request.Count) - 1 do
+    Binding^.Addresses[Index] := Wanted[Index];
+  Binding^.Policy.AddressCount := Request.Count;
+  ReleaseSpinLock(BindingsLock, PreviousLevel);
+  for Index := 0 to LongInt(Request.Count) - 1 do
+    Request.Addresses[Index] := Wanted[Index];
+  DebugBeginMessage;
+  DebugWriteTag('relay');
+  DebugWrite(@Binding^.Node^.Location[0]);
+  DebugWrite(': the chip''s ');
+  DebugWriteDecimal(Request.Count);
+  DebugWrite(' addresses claimed, 0x');
+  DebugWriteHex(Wanted[0], 2);
+  DebugWrite(' to 0x');
+  DebugWriteHex(Wanted[Request.Count - 1], 2);
+  DebugWriteLine('');
+  DebugEndMessage;
+  Result := ErrorNone;
+end;
+
 procedure ReportBound(Binding: PI2cBinding; DriverName: PChar);
 begin
   DebugBeginMessage;
@@ -644,6 +772,9 @@ begin
   if Binding^.TenBit then
     Binding^.Policy.Functionality := 0;
   Binding^.Policy.MaximumTransfer := DriverI2cTransferMaximum;
+  Binding^.Policy.AddressCount := 1;
+  FillMemory(@Binding^.Addresses[0], SizeOf(Binding^.Addresses), 0);
+  Binding^.Addresses[0] := Binding^.Address;
   Indexed := FindIndexedDriver(DriverName);
   if Indexed <> nil then
     LoadAcpiPolicy(Binding^.Policy, Indexed^.AcpiMethods, Indexed^.AcpiFunctions);
@@ -677,6 +808,7 @@ begin
   Setup.BusBackend.MaximumTransfer := DriverI2cTransferMaximum;
   Setup.Platform.Context := Binding;
   Setup.Platform.DescribeI2c := @DescribeI2cOf;
+  Setup.Platform.ClaimI2cAddresses := @ClaimI2cAddressesOf;
   Setup.Platform.DescribeGpio := @DescribeGpioOf;
   Setup.Platform.AccessGpio := @AccessGpioOf;
   Setup.Platform.EvaluateAcpi := @EvaluateAcpiOf;

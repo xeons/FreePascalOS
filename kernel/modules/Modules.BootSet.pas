@@ -111,7 +111,10 @@ type
     { The build's boot set has it, the boot-set file does not name it. }
     OutcomeNotInFile,
     { The loader said it read it, but not into boot module pages. }
-    OutcomeOutsidePages);
+    OutcomeOutsidePages,
+    { A set written for this machine (BootSetKindMachine) leaves it
+      out: not a problem; /lib/modules has it when a device wants it. }
+    OutcomeLeftOut);
 
   TBootSetEntry = record
     Name: array[0..BootModuleNameLength - 1] of Char;
@@ -130,6 +133,8 @@ type
 
 var
   SetState: LongWord;
+  SetKind: LongWord;
+  SetFileName: array[0..BootSetFileNameLength - 1] of Char;
   Entries: array[0..MaximumEntries - 1] of TBootSetEntry;
   EntryCount: LongInt;
   { How many came from the loader's list (the rest: the build's). }
@@ -211,7 +216,10 @@ begin
       begin
         ZeroMemory(@Entries[EntryCount], SizeOf(TBootSetEntry));
         CopyText(@Entries[EntryCount].Name[0], @Name[0], BootModuleNameLength);
-        Entries[EntryCount].Outcome := OutcomeNotInFile;
+        if SetKind = BootSetKindMachine then
+          Entries[EntryCount].Outcome := OutcomeLeftOut
+        else
+          Entries[EntryCount].Outcome := OutcomeNotInFile;
         Inc(EntryCount);
       end;
     end;
@@ -227,6 +235,11 @@ var
 begin
   Recorded := True;
   SetState := BootInformation.BootSetState;
+  SetKind := BootInformation.BootSetKind;
+  CopyMemory(@SetFileName[0], @BootInformation.BootSetFileName[0], BootSetFileNameLength);
+  SetFileName[BootSetFileNameLength - 1] := #0;
+  if SetFileName[0] = #0 then
+    CopyText(@SetFileName[0], 'boot-set', BootSetFileNameLength);
   EntryCount := 0;
   Index := 0;
   while (Index < BootInformation.BootModuleCount) and (Index < MaximumBootModules) do
@@ -320,6 +333,8 @@ begin
     OutcomeDisabled: AppendText(Text, Capacity, 'disabled by driver.disable=');
     OutcomeBuiltinOnly: AppendText(Text, Capacity, 'not linked: driver.builtin-only');
     OutcomeOutsidePages: AppendText(Text, Capacity, 'not linked: the loader did not put it in boot module memory');
+    OutcomeLeftOut:
+      AppendText(Text, Capacity, 'left out of this machine''s boot set (the boot menu''s generic boot set has it)');
     OutcomeNotInFile:
       if SetFileWasRead then
         AppendText(Text, Capacity, 'not in the boot set the loader read')
@@ -332,7 +347,8 @@ end;
 
 function IsProblem(constref Entry: TBootSetEntry): Boolean;
 begin
-  Result := not (Entry.Outcome in [OutcomeLinked, OutcomeBuiltIn, OutcomeDisabled, OutcomeBuiltinOnly]);
+  Result := not (Entry.Outcome in [OutcomeLinked, OutcomeBuiltIn, OutcomeDisabled, OutcomeBuiltinOnly,
+    OutcomeLeftOut]);
 end;
 
 procedure SayEntry(constref Entry: TBootSetEntry);
@@ -420,6 +436,7 @@ var
   Problems: LongInt;
   Entry: ^TBootSetEntry;
   Summary: array[0..255] of Char;
+  LeftOut: LongInt;
 begin
   if not Recorded or SetLinked then
     Exit;
@@ -459,12 +476,29 @@ begin
       SayEntry(Entry^);
   end;
   Problems := 0;
+  LeftOut := 0;
   for Index := 0 to EntryCount - 1 do
   begin
-    if (Index >= LoaderEntryCount) and SetFileWasRead then
+    if Entries[Index].Outcome = OutcomeLeftOut then
+      Inc(LeftOut)
+    else if (Index >= LoaderEntryCount) and SetFileWasRead then
       SayEntry(Entries[Index]);
     if IsProblem(Entries[Index]) then
       Inc(Problems);
+  end;
+  if LeftOut > 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('bootset');
+    DebugWrite('left out of this machine''s boot set:');
+    for Index := 0 to EntryCount - 1 do
+      if Entries[Index].Outcome = OutcomeLeftOut then
+      begin
+        DebugWrite(' ');
+        DebugWrite(@Entries[Index].Name[0]);
+      end;
+    DebugWriteLine(' (/lib/modules has them; the boot menu''s generic boot set too)');
+    DebugEndMessage;
   end;
   FreeModulePages;
   CopyText(@Summary[0], 'linked ', SizeOf(Summary));
@@ -474,6 +508,18 @@ begin
   AppendText(@Summary[0], SizeOf(Summary), ' modules the loader passed in ');
   AppendDecimalText(@Summary[0], SizeOf(Summary), UptimeMilliseconds - Started);
   AppendText(@Summary[0], SizeOf(Summary), ' ms');
+  if not TextIsEqual(@SetFileName[0], 'boot-set') then
+  begin
+    AppendText(@Summary[0], SizeOf(Summary), ' (');
+    AppendText(@Summary[0], SizeOf(Summary), @SetFileName[0]);
+    AppendText(@Summary[0], SizeOf(Summary), ')');
+  end;
+  if SetKind = BootSetKindMachine then
+  begin
+    AppendText(@Summary[0], SizeOf(Summary), '; this machine''s boot set, ');
+    AppendDecimalText(@Summary[0], SizeOf(Summary), QWord(LeftOut));
+    AppendText(@Summary[0], SizeOf(Summary), ' of the build''s left out');
+  end;
   if Problems > 0 then
   begin
     AppendText(@Summary[0], SizeOf(Summary), '; ');
@@ -489,7 +535,7 @@ end;
   driver.disable=) explains it as well as a missing one. }
 function IsNotLinked(constref Entry: TBootSetEntry): Boolean;
 begin
-  Result := IsProblem(Entry) or (Entry.Outcome in [OutcomeDisabled, OutcomeBuiltinOnly]);
+  Result := IsProblem(Entry) or (Entry.Outcome in [OutcomeDisabled, OutcomeBuiltinOnly, OutcomeLeftOut]);
 end;
 
 procedure WriteBootSetProblems;

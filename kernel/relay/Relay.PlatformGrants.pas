@@ -78,6 +78,24 @@ begin
   Result := Traced(Relay, ControlGrantI2cDescribe, Error, Description.Address);
 end;
 
+function ClaimI2cAddresses(Relay: PRelay; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Request: TAbiGrantI2cAddresses;
+  Error: LongInt;
+begin
+  if not Assigned(Relay^.Platform.ClaimI2cAddresses) then
+    Exit(-ErrorUnsupported);
+  if DataBytes < SizeOf(Request) then
+    Exit(-ErrorInvalidArgument);
+  CopyMemory(@Request, Data, SizeOf(Request));
+  FillMemory(@Request.Addresses[0], SizeOf(Request.Addresses), 0);
+  Error := Relay^.Platform.ClaimI2cAddresses(Relay^.Platform.Context, Request);
+  Request.Size := SizeOf(Request);
+  if Error = ErrorNone then
+    CopyMemory(Data, @Request, SizeOf(Request));
+  Result := Traced(Relay, ControlGrantI2cClaimAddresses, Error, Request.Count);
+end;
+
 function DescribeGpio(Relay: PRelay; Data: Pointer; DataBytes: QWord): Int64;
 var
   Description: TAbiGrantGpioDescription;
@@ -236,6 +254,7 @@ begin
   Handled := True;
   case Code of
     ControlGrantI2cDescribe: Result := DescribeI2c(Relay, Data, DataBytes);
+    ControlGrantI2cClaimAddresses: Result := ClaimI2cAddresses(Relay, Data, DataBytes);
     ControlGrantGpioDescribe: Result := DescribeGpio(Relay, Data, DataBytes);
     ControlGrantGpioRead, ControlGrantGpioWrite, ControlGrantGpioDirection:
       Result := AccessGpio(Relay, Code, Data, DataBytes);

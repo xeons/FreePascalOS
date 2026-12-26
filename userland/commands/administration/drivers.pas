@@ -75,7 +75,7 @@
                                    image hash, devices, references
 
   The Device Manager's drivers subcommands (show, resources, check,
-  install, swap, disable, health, list --installed, and trace, inject
+  install, swap, disable, health, boot-set, list --installed, and trace, inject
   and restart of a kernel driver, not a relay's) are run by devices
   drivers, as devices drivers runs this one's.
 
@@ -596,7 +596,7 @@ var
 begin
   Verb := ParamStr(1);
   if (Verb = 'show') or (Verb = 'resources') or (Verb = 'check') or (Verb = 'install') or (Verb = 'swap') or
-     (Verb = 'disable') or (Verb = 'health') or ((Verb = 'list') and (ParamCount > 1)) then
+     (Verb = 'disable') or (Verb = 'health') or (Verb = 'boot-set') or ((Verb = 'list') and (ParamCount > 1)) then
     HandToDevices;
   if (Verb = 'modules') and (ParamCount = 1) then
   begin

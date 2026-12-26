@@ -40,6 +40,18 @@
     in order; cancel: error E", then "usbisotest: done".
   Its class device (the test class) answers DriverControlUsbTestCounters
   with the packets sent.
+
+  DriverControlUsbTestAudioPeriods (Value: seconds, 1 to 60) measures
+  what an audio driver in user mode would see (U6): setting 1 again,
+  then transfers of PeriodPackets packets (a 5 ms period at full speed)
+  with PeriodsQueued of them queued (10 ms of sound ahead, as an output
+  of two periods keeps), each one resubmitted as it completes, for that
+  long. For each completion it takes how long after the last packet
+  finished (the completion's time) the driver had it, and logs at the
+  end "usbisotest: audio periods: N completions, P packets, M missed,
+  F failed, late L (over a period), host latency median A us, 99th B
+  us, 99.9th C us, max D us". The request completes at once; the
+  measurement ends with setting 0.
 }
 unit UsbIsoTest.Driver;
 
@@ -74,6 +86,21 @@ type
     FCancelId: QWord;
     FCancelStatus: LongInt;
     FElapsed: QWord;
+    { The audio period measurement. }
+    FMeasuring: Boolean;
+    FMeasureEnd: QWord;
+    FMeasureSubmitted: LongInt;
+    FMeasureFinished: LongInt;
+    FMeasurePackets: QWord;
+    FMeasureMissed: QWord;
+    FMeasureFailed: QWord;
+    FMeasureLate: QWord;
+    FLatencies: array of LongWord;
+    FLatencyCount: LongInt;
+    procedure StartMeasuring(Seconds: LongWord);
+    procedure SubmitPeriod;
+    procedure PeriodDone(const Completion: TUsbCompletion);
+    procedure ReportMeasurement;
     procedure ConfigurationRead(const Completion: TUsbCompletion);
     procedure SettingSelected(const Completion: TUsbCompletion);
     procedure SubmitNext;
@@ -90,8 +117,18 @@ type
 
 implementation
 
+uses
+  Sys.Time;
+
 const
   DriverControlUsbTestCounters = 1;
+  DriverControlUsbTestAudioPeriods = 2;
+  PeriodPackets = 5;
+  PeriodsQueued = 2;
+  PeriodMicroseconds = PeriodPackets * 1000;
+  TagMeasureSetting = 6;
+  TagMeasureDone = 7;
+  TagPeriod = 17;
   TransfersWanted = 64;
   TransfersInFlight = 4;
   PacketsEach = 32;
@@ -257,9 +294,142 @@ begin
   end;
 end;
 
+procedure TUsbIsoTestDriver.StartMeasuring(Seconds: LongWord);
+begin
+  FMeasuring := True;
+  FMeasureEnd := Now + QWord(Seconds) * 1000;
+  FMeasureSubmitted := 0;
+  FMeasureFinished := 0;
+  FMeasurePackets := 0;
+  FMeasureMissed := 0;
+  FMeasureFailed := 0;
+  FMeasureLate := 0;
+  FLatencyCount := 0;
+  SetLength(FLatencies, Seconds * (1000 div PeriodPackets) + 16);
+  Submit(UsbSetInterfaceTransfer(TagMeasureSetting, FStreaming, 1));
+end;
+
+procedure TUsbIsoTestDriver.SubmitPeriod;
+var
+  Packets: array[0..PeriodPackets - 1] of TAbiUsbIsochronousPacket;
+  Index: LongInt;
+  Slot: LongInt;
+begin
+  Slot := FMeasureSubmitted mod PeriodsQueued;
+  for Index := 0 to PeriodPackets - 1 do
+  begin
+    Packets[Index] := Default(TAbiUsbIsochronousPacket);
+    Packets[Index].Offset := LongWord(Slot * PeriodPackets + Index) * FPacketBytes;
+    Packets[Index].Length := FPacketBytes;
+  end;
+  Inc(FMeasureSubmitted);
+  Submit(UsbIsochronousTransfer(TagPeriod, DriverUsbIsochronousOut, FEndpoint.Address, Packets));
+end;
+
+procedure TUsbIsoTestDriver.PeriodDone(const Completion: TUsbCompletion);
+var
+  Index: LongInt;
+  Latency: QWord;
+  Taken: QWord;
+begin
+  Taken := MonotonicNanoseconds div 1000;
+  Inc(FMeasureFinished);
+  if (Completion.ReportTime <> 0) and (Taken >= Completion.ReportTime) then
+  begin
+    Latency := Taken - Completion.ReportTime;
+    if Latency > High(LongWord) then
+      Latency := High(LongWord);
+    if Latency > PeriodMicroseconds then
+      Inc(FMeasureLate);
+    if FLatencyCount < Length(FLatencies) then
+    begin
+      FLatencies[FLatencyCount] := LongWord(Latency);
+      Inc(FLatencyCount);
+    end;
+  end;
+  for Index := 0 to High(Completion.Packets) do
+  begin
+    Inc(FMeasurePackets);
+    case Completion.Packets[Index].Status of
+      ErrorNone: ;
+      DriverUsbPacketMissed: Inc(FMeasureMissed);
+    else
+      Inc(FMeasureFailed);
+    end;
+  end;
+  if Completion.Status = ErrorNoDevice then
+  begin
+    FMeasuring := False;
+    Exit;
+  end;
+  if Now < FMeasureEnd then
+    SubmitPeriod
+  else if FMeasureFinished = FMeasureSubmitted then
+    Submit(UsbSetInterfaceTransfer(TagMeasureDone, FStreaming, 0));
+end;
+
+procedure SortLatencies(var Values: array of LongWord; Count: LongInt);
+var
+  Index, Other: LongInt;
+  Value: LongWord;
+  Gap: LongInt;
+begin
+  { Shell sort: a few thousand values. }
+  Gap := Count div 2;
+  while Gap > 0 do
+  begin
+    for Index := Gap to Count - 1 do
+    begin
+      Value := Values[Index];
+      Other := Index;
+      while (Other >= Gap) and (Values[Other - Gap] > Value) do
+      begin
+        Values[Other] := Values[Other - Gap];
+        Dec(Other, Gap);
+      end;
+      Values[Other] := Value;
+    end;
+    Gap := Gap div 2;
+  end;
+end;
+
+procedure TUsbIsoTestDriver.ReportMeasurement;
+
+  function At(Fraction: Double): LongWord;
+  var
+    Index: LongInt;
+  begin
+    if FLatencyCount = 0 then
+      Exit(0);
+    Index := Trunc(Fraction * (FLatencyCount - 1));
+    Result := FLatencies[Index];
+  end;
+
+begin
+  FMeasuring := False;
+  SortLatencies(FLatencies, FLatencyCount);
+  WriteLn(StdErr, Format('usbisotest: audio periods: %d completions, %d packets, %d missed, %d failed, late %d ' +
+    '(over a period), host latency median %d us, 99th %d us, 99.9th %d us, max %d us',
+    [FMeasureFinished, FMeasurePackets, FMeasureMissed, FMeasureFailed, FMeasureLate, At(0.5), At(0.99), At(0.999),
+     At(1.0)]));
+end;
+
 procedure TUsbIsoTestDriver.UsbCompleted(const Completion: TUsbCompletion);
+var
+  Index: LongInt;
 begin
   case Completion.Tag of
+    TagMeasureSetting:
+      if Completion.Status <> ErrorNone then
+      begin
+        FMeasuring := False;
+        WriteLn(StdErr, 'usbisotest: audio periods: setting 1 refused (error ', Completion.Status, ')');
+      end
+      else
+        for Index := 1 to PeriodsQueued do
+          SubmitPeriod;
+    TagPeriod: PeriodDone(Completion);
+    TagMeasureDone: ReportMeasurement;
     TagConfiguration: ConfigurationRead(Completion);
     TagNoSuchSetting:
       if Completion.Status = ErrorNone then
@@ -287,6 +457,18 @@ procedure TUsbIsoTestDriver.ClassRequest(const Request: TDriverRequest);
 begin
   if (Request.Entry.Operation = DriverRequestControl) and (Request.Entry.Code = DriverControlUsbTestCounters) then
     Complete(Request, ErrorNone, Int64(FPackets))
+  else if (Request.Entry.Operation = DriverRequestControl) and
+     (Request.Entry.Code = DriverControlUsbTestAudioPeriods) then
+  begin
+    { Not while the start's own stream runs, nor twice at a time. }
+    if FMeasuring or (FFinished < TransfersWanted) or (Request.Entry.Value < 1) or (Request.Entry.Value > 60) then
+      Complete(Request, ErrorBusy, 0)
+    else
+    begin
+      StartMeasuring(LongWord(Request.Entry.Value));
+      Complete(Request, ErrorNone, 0);
+    end;
+  end
   else
     Complete(Request, ErrorUnsupported, 0);
 end;

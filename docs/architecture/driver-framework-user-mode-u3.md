@@ -2,7 +2,7 @@
 
 <!-- summary: user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x, PL2303), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI, ipps, DNS-SD discovery, kept across its restart) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid (PPS) with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design -->
 
-Status: **built but for raw access** (stage U3 of the
+Status: **built** (stage U3 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
 "Migration" section), on top of [U2](driver-framework-user-mode-u2.md).
 This note says what exists, how it was tested, and where building it
@@ -12,7 +12,7 @@ changed the design.
 |---|---|---|
 | U0 to U2 | built | [U0](driver-framework-user-mode-u0.md), [U1](driver-framework-user-mode-u1.md), [U2](driver-framework-user-mode-u2.md) |
 | **U3** | built: USB serial, printing and scanning, the fingerprint reader, smart card readers, each a package in `/lib/drivers` with its manifest, matched through the driver index, run under `crash-every` and its service or command; host tests on modelled devices and QEMU tests pass; raw access for programs: `/dev/usb`, `lsusb`, the driver service authorizing users by `/etc/drivers/usb-access`, the libusb port with its own back end; real devices untested | `userland/lib/drivers/{usb-serial,usb-printer,goodix-fingerprint,usb-ccid}`, `userland/system/{printservice,fingerprintservice,smartcardservice}`, `userland/commands/{serial,print,scan,fingerprint,smartcard}`, `userland/system/login.pas`, `userland/system/driverservice/DriverService.UsbAccess.pas`, `userland/commands/administration/lsusb.pas`, `ports/devel/libusb`, `kernel/relay` (`Relay.UsbRaw`, `Relay.SerialClass`, `Relay.SerialPortFiles`, `Relay.VirtualPrinter`, `Relay.VirtualScanner`, `Relay.VirtualFingerprint`, changes in `Relay.UsbDevices`, `Relay.UsbPolicy`) |
-| U4 to U6 | not started | |
+| U4 to U6 | built: [U4](driver-framework-user-mode-u4.md), [U5](driver-framework-user-mode-u5.md), [U6](driver-framework-user-mode-u6.md) | |
 
 ## What exists
 
@@ -233,7 +233,10 @@ A program talks to a USB interface no driver has through **/dev/usb**
 - **libusb** (`ports/devel/libusb`, 1.0.29, LGPL-2.1-or-later): the
   library's core and POSIX event and thread code with a back end of
   its own, `files/freepascalos_usb.c`, built by
-  `files/Makefile.freepascalos` (static and shared). Devices and
+  `files/Makefile.freepascalos` (static and shared), with libusb's own
+  examples `listdevs` and `testlibusb` built from the release unchanged
+  and installed beside `libusbtest` (whose `bulk-read` times READ(10)
+  commands on a USB stick for U6). Devices and
   descriptors come from the list; `libusb_open` opens the first
   interface it can (for control transfers), `libusb_claim_interface`
   each other one, each a grant with its bus ring mapped (the ring's
@@ -315,7 +318,10 @@ A program talks to a USB interface no driver has through **/dev/usb**
     second program's bulk transfers working; the keyboard's interface
     busy; the user refused by the driver service, then authorized by a
     rule for its group, both in the Security log; `libusbtest hotplug`
-    seeing the device leave and come back; the ledger clean.
+    seeing the device leave and come back; libusb's `listdevs` (both
+    devices with their bus, address and port) and `testlibusb -v` (the
+    MTP device's strings read by control transfers, both devices'
+    descriptors, the keyboard's without opening it); the ledger clean.
 
 ## What to try on real hardware
 

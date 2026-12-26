@@ -191,6 +191,7 @@ var
   NotifyLockReady: Boolean;
   DriverSlots: array[0..MaximumWmiDrivers - 1] of TWmiDriverSlot;
   DriverSlotCount: LongInt;
+  GoingRoutineAdded: Boolean;
 
 procedure EnsureLock;
 begin
@@ -611,16 +612,45 @@ begin
   Node^.DriverContext := nil;
 end;
 
+{ A module's WMI driver went (Io.DeviceManager's driver going routine,
+  after its nodes were stopped): its slot, which points at the module's
+  driver record and GUID texts, is cleared and free for the next, as
+  Linux's wmi_driver_unregister undoes __wmi_driver_register. }
+procedure ForgetWmiDriver(Driver: PDriverDescription);
+var
+  Index: Integer;
+begin
+  for Index := 0 to DriverSlotCount - 1 do
+    if @DriverSlots[Index].Description = Driver then
+      ZeroMemory(@DriverSlots[Index], SizeOf(DriverSlots[Index]));
+end;
+
 procedure RegisterWmiDriver(constref Driver: TWmiDriver);
 var
   Slot: PWmiDriverSlot;
   Count: Integer;
   Guid: PPChar;
+  Index: Integer;
 begin
-  if DriverSlotCount >= MaximumWmiDrivers then
-    Exit;
-  Slot := @DriverSlots[DriverSlotCount];
-  Inc(DriverSlotCount);
+  if not GoingRoutineAdded then
+  begin
+    AddDriverGoingRoutine(@ForgetWmiDriver);
+    GoingRoutineAdded := True;
+  end;
+  Slot := nil;
+  for Index := 0 to DriverSlotCount - 1 do
+    if DriverSlots[Index].Driver = nil then
+    begin
+      Slot := @DriverSlots[Index];
+      Break;
+    end;
+  if Slot = nil then
+  begin
+    if DriverSlotCount >= MaximumWmiDrivers then
+      Exit;
+    Slot := @DriverSlots[DriverSlotCount];
+    Inc(DriverSlotCount);
+  end;
   Slot^.Driver := @Driver;
   Count := 0;
   Guid := Driver.Guids;
@@ -636,6 +666,10 @@ begin
   Slot^.Description.BusRoutine := Slot;
   Slot^.Description.StopDevice := @StopWmiNode;
   Slot^.Description.RemoveDevice := @RemoveWmiNode;
+  { The description is the core's, the driver the module's: it is the
+    module's driver (its unload unregisters it, and ForgetWmiDriver
+    clears the slot). }
+  SetDriverOwnerAddress(Slot^.Description, @Driver);
 end;
 
 end.

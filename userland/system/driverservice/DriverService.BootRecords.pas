@@ -28,7 +28,10 @@
 
   Before the first write it runs what the start hook gives it (the
   persistent device settings: DriverService.Settings), and each look
-  approves the USB4 devices allowed that came (ApplyApprovalsNow).
+  approves the USB4 devices allowed that came (ApplyApprovalsNow) and
+  saves the health reporters' held dumps as files
+  (DriverService.HealthDumps) and keeps this machine's boot set up to
+  date (DriverService.BootSet).
 }
 unit DriverService.BootRecords;
 
@@ -54,7 +57,9 @@ uses
   Devices.ManagerReader,
   Devices.ManagerKernel,
   Devices.BootHistory,
-  DriverService.Settings;
+  DriverService.Settings,
+  DriverService.HealthDumps,
+  DriverService.BootSet;
 
 const
   DevicesPath = '/dev/devices';
@@ -92,7 +97,7 @@ var
   Info: TAbiDevicesSnapshotInfo;
   LastGeneration, LastSequence: QWord;
   LastSave: QWord;
-  Saved: Boolean;
+  Saved, Recording: Boolean;
 begin
   if Assigned(FHook) then
     FHook();
@@ -103,19 +108,21 @@ begin
       Say('no device manager (' + DevicesPath + '): no boot records');
       Exit;
     end;
-    if not OpenBootRecord(DefaultBootHistoryFolder, BootStartNanoseconds, BootStartedText, Boot) then
+    Recording := OpenBootRecord(DefaultBootHistoryFolder, BootStartNanoseconds, BootStartedText, Boot);
+    if not Recording then
     begin
       Say('cannot write ' + DefaultBootHistoryFolder + ': this boot''s devices are not kept');
-      Exit;
-    end;
-    Say(Format('boot record %d in %s (the last %d boots are kept)', [Boot.Number, Boot.Folder, KeptBoots]));
+      Boot := Default(TDeviceBootInfo);
+    end
+    else
+      Say(Format('boot record %d in %s (the last %d boots are kept)', [Boot.Number, Boot.Folder, KeptBoots]));
     LastGeneration := High(QWord);
     LastSequence := High(QWord);
     LastSave := 0;
     Saved := False;
     repeat
       Info := Default(TAbiDevicesSnapshotInfo);
-      if (Reader.Control(ControlDevicesGetSnapshotInfo, Info, SizeOf(Info)) = ErrorNone) and
+      if Recording and (Reader.Control(ControlDevicesGetSnapshotInfo, Info, SizeOf(Info)) = ErrorNone) and
          ((Info.Generation <> LastGeneration) or (Info.LastEventSequence <> LastSequence)) and
          (not Saved or (UptimeMilliseconds - LastSave >= SaveSpacingMilliseconds)) then
       begin
@@ -130,6 +137,8 @@ begin
         LastSave := UptimeMilliseconds;
       end;
       ApplyApprovalsNow;
+      SaveHeldHealthDumps(Reader, Boot.Number);
+      KeepMachineBootSet(Reader);
       Sleep(SaveCheckMilliseconds);
     until Terminated;
   finally

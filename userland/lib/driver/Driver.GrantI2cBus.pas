@@ -75,6 +75,7 @@ type
     function WriteRegister(Index: LongWord; Offset: QWord; Width: LongWord; Value: QWord): LongInt; override;
     function ConnectInterrupt(Index: LongWord; out Interrupt: TDeviceInterrupt): LongInt; override;
     function DescribeI2c(out Description: TAbiGrantI2cDescription): LongInt; override;
+    function ClaimAddresses(Count, Shift: LongWord; out Addresses: TI2cAddressList): LongInt; override;
     function Transfer(const WriteData: TBytes; ReadLength: LongWord; out ReadData: TBytes): LongInt; override;
     function Smbus(Protocol: LongWord; IsRead: Boolean; Command: Byte; var Data: TBytes): LongInt; override;
     function DescribeGpio(out Description: TAbiGrantGpioDescription): LongInt; override;
@@ -273,6 +274,30 @@ begin
     ControlDataIn or ControlDataOut));
 end;
 
+function TGrantI2cBus.ClaimAddresses(Count, Shift: LongWord; out Addresses: TI2cAddressList): LongInt;
+var
+  Request: TAbiGrantI2cAddresses;
+  Index: LongWord;
+begin
+  Addresses := nil;
+  Request := Default(TAbiGrantI2cAddresses);
+  Request.Size := SizeOf(Request);
+  Request.Count := Count;
+  Request.Shift := Shift;
+  Result := StatusOf(KernelControlHandleWithData(Grant, ControlGrantI2cClaimAddresses, @Request, SizeOf(Request),
+    ControlDataIn or ControlDataOut));
+  if Result <> ErrorNone then
+    Exit;
+  SetLength(Addresses, Request.Count);
+  for Index := 1 to Request.Count do
+    Addresses[Index - 1] := Request.Addresses[Index - 1];
+end;
+
+function AddressCode(Index: LongWord): QWord;
+begin
+  Result := QWord(Index shl DriverI2cAddressIndexShift) and DriverI2cAddressIndexMask;
+end;
+
 function TGrantI2cBus.Transfer(const WriteData: TBytes; ReadLength: LongWord; out ReadData: TBytes): LongInt;
 var
   Data: TBytes;
@@ -284,7 +309,7 @@ begin
   Total := LongWord(Length(WriteData)) + ReadLength;
   if Total = 0 then
     Exit(ErrorInvalidArgument);
-  Result := Carry(DriverI2cTransfer, 0, Length(WriteData), Data, Total, Moved);
+  Result := Carry(DriverI2cTransfer, AddressCode(FAddressIndex), Length(WriteData), Data, Total, Moved);
   if (Result = ErrorNone) and (ReadLength > 0) then
   begin
     if Moved <> ReadLength then
@@ -299,7 +324,7 @@ var
   Moved: LongWord;
   Buffer: TBytes;
 begin
-  Code := (Protocol and $FF) or (QWord(Command) shl 16);
+  Code := (Protocol and $FF) or (QWord(Command) shl 16) or AddressCode(FAddressIndex);
   if IsRead then
     Code := Code or DriverSmbusRead;
   Buffer := Copy(Data);

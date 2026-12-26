@@ -91,6 +91,11 @@ type
     { How often its driver went, and came back. }
     Detachments: LongWord;
     Returns: LongWord;
+    { The module of the driver that registered it (0: built in, or the
+      firmware's), and its name kept once that module went (the
+      adapter's routines, context and name were the module's). }
+    DriverModule: LongInt;
+    GoneDriverName: array[0..23] of Char;
   end;
 
 var

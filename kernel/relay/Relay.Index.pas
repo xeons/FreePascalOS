@@ -102,6 +102,9 @@ type
     DescriptionRegistered: Boolean;
     { driver.mode= named it (that mode wins). }
     ModeForced: Boolean;
+    { drivers mode set it while running (SetDriverModeFromText): newer
+      than the boot's driver.mode=, so that no longer applies. }
+    ModeSetWhileRunning: Boolean;
     BoundCount: LongWord;
   end;
 
@@ -275,6 +278,11 @@ procedure ApplyForcedMode(Driver: PIndexedDriver);
 var
   Mode: LongInt;
 begin
+  if Driver^.ModeSetWhileRunning then
+  begin
+    Driver^.ModeForced := False;
+    Exit;
+  end;
   Mode := ForcedMode(@Driver^.Name[0]);
   Driver^.ModeForced := Mode >= 0;
   if Mode = 1 then
@@ -506,6 +514,8 @@ begin
       Driver^.Flags := Driver^.Flags or DriverIndexUserMode
     else
       Driver^.Flags := Driver^.Flags and not DriverIndexUserMode;
+    Driver^.ModeSetWhileRunning := True;
+    Driver^.ModeForced := False;
     Result := True;
   end;
   ReleaseMutex(IndexLock);

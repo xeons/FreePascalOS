@@ -48,6 +48,11 @@ The boot (driver.test=i2c,gpio,hid-virtual) checks:
 The second boot (driver.mode=hid-sensor-hub:kernel) has the kernel's
 build drive the virtual hub: the light sensor and the accelerometer.
 
+The third boot has another SSDT (tools/I2cUserModeTest/
+i2c-address-devices.asl) for chips of several addresses (protocol
+1.7): a 24c04 at 56 claims 57 too and reads 512 bytes, the second bank
+at 57; a 24c04 at 53 is refused 54, which a 24c02 has (ErrorBusy).
+
     test-i2c-user-mode-drivers.py <esp-directory> <system-disk-image>
 """
 
@@ -73,12 +78,13 @@ for candidate in ('/usr/share/OVMF/x64/OVMF_VARS.4m.fd', '/usr/share/OVMF/OVMF_V
         firmware_variables = candidate
 
 PREFIX = '[i2c-user-mode-drivers] '
+ERROR_BUSY = 16  # Abi.SystemCalls.inc's ErrorBusy
 
 
-def compile_table():
+def compile_table(name='i2c-test-devices'):
     """The SSDT, compiled with iasl into the build directory."""
-    source = os.path.join(ROOT, 'tools', 'I2cUserModeTest', 'i2c-test-devices.asl')
-    output = os.path.join(build_directory, 'i2c-test-devices')
+    source = os.path.join(ROOT, 'tools', 'I2cUserModeTest', name + '.asl')
+    output = os.path.join(build_directory, name)
     if shutil.which('iasl') is None:
         print(PREFIX + 'FAIL: iasl (acpica) is needed to compile ' + source)
         sys.exit(1)
@@ -390,6 +396,7 @@ def run_user_mode(table):
     machine.run('drivers inject hid-sensor-hub clear', 'CLEAR2')
     machine.collect(3)
     text, ok = machine.run('drivers', 'DRIVERS2')
+    restarts_before = restarts_of(text, 'hid-sensor-hub')
     machine.check('drivers shows the HID collection\'s counters', re.search(r'HID collection \(node \d+\)', text))
     machine.check('hid-sensor-hub restarted and runs (' + relay_line(text, 'hid-sensor-hub').strip() + ')',
                   restarts_of(text, 'hid-sensor-hub') >= 2 and 'running' in relay_line(text, 'hid-sensor-hub'))
@@ -398,6 +405,32 @@ def run_user_mode(table):
     second, ok2 = machine.run('powerstat', 'POWER3')
     readings = re.findall(r'Ambient light: ([^\r\n]*)', first + second)
     machine.check('the light sensor kept its place and its readings move (' + ' / '.join(readings) + ')',
+                  len(readings) >= 2 and readings[0] != readings[-1])
+    # Suspend to idle: the user-mode hub is told before programs freeze
+    # (its sensors powered off, as the kernel build's PowerEvent and
+    # Linux's hid_sensor_suspend) and after they thaw (on again).
+    start = len(machine.received)
+    text, ok = machine.run('suspend --idle --wake-after-ms 1500', 'SUSPEND1', 60)
+    machine.check('suspend to idle and back with the hub in user mode',
+                  machine.wait_for('woke from suspend to idle after', 30, start))
+    machine.check('the relay suspended its host before the freeze',
+                  re.search(r'\[relay\] system suspend: (\d+) of \1 driver hosts suspended their devices',
+                            machine.text(start)) is not None)
+    machine.collect(3)
+    log = driver_log(machine, 'hid-sensor-hub: ', 'LOG5')
+    machine.check('hid-sensor-hub powered its sensors off for the suspend',
+                  'hid-sensor-hub: system suspend: 2 sensors powered off (D4, no events)' in log)
+    machine.check('and on again after the resume',
+                  'hid-sensor-hub: resume: 2 sensors powered on again (full power, all events)' in log)
+    text, ok = machine.run('drivers', 'DRIVERS3')
+    machine.check('hid-sensor-hub was not restarted by the suspend (' + relay_line(text, 'hid-sensor-hub').strip() + ')',
+                  restarts_of(text, 'hid-sensor-hub') == restarts_before and
+                  'running' in relay_line(text, 'hid-sensor-hub'))
+    first, ok1 = machine.run('powerstat', 'POWER4')
+    machine.collect(1)
+    second, ok2 = machine.run('powerstat', 'POWER5')
+    readings = re.findall(r'Ambient light: ([^\r\n]*)', first + second)
+    machine.check('the light sensor reads again after the resume (' + ' / '.join(readings) + ')',
                   len(readings) >= 2 and readings[0] != readings[-1])
     machine.check('no checking mode check failed', 'CHECK FAILED' not in machine.text())
     machine.stop()
@@ -429,9 +462,45 @@ def run_kernel_mode(table):
     return machine.report('kernel mode')
 
 
+def run_addresses(table):
+    """at24 on chips of several addresses (protocol 1.7)."""
+    machine = Machine('addresses', '', [], table)
+    shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
+    machine.check('the shell runs', shell)
+    if not shell:
+        machine.stop()
+        return machine.report('several addresses')
+    machine.check('at24 runs', machine.wait_for('at24 runs in process', 60))
+    machine.collect(3)
+    boot = machine.text()
+    machine.check('the 24c04 at 56 claims its second address, 57',
+                  re.search(r"\[relay\] [^\r\n]*: the chip's 2 addresses claimed, 0x56 to 0x57", boot))
+    machine.check('the 24c04 at 53 is refused 54, the 24c02\'s',
+                  re.search(r"\[relay\] [^\r\n]*: address 0x54 of the chip is another device's on its bus: refused", boot))
+    log = driver_log(machine, 'at24:', 'ALOG')
+    machine.check('at24 drives the 24c04 over both addresses',
+                  re.search(r'at24: 512 byte 24c04 EEPROM, read-only \(smbus-i2c-block, first byte [0-9A-F]{2}, '
+                            r'addresses 56h to 57h\)', log))
+    machine.check('and the 24c02 at 54', re.search(r'at24: 256 byte 24c02 EEPROM', log))
+    machine.check('the 24c04 at 53 does not start: its second address is taken',
+                  re.search(r'at24: 24c04 takes 2 addresses; claiming them failed \(error %d\)' % ERROR_BUSY, log))
+    text, ok = machine.run('i2cdrivertest nvmems', 'NVMEMS')
+    machine.check('a 512-byte /dev/nvmemN, read in its second bank',
+                  ok and re.search(r'size 512, at 256: 4 bytes( [0-9A-F]{2}){4}', text))
+    machine.check('and the 256-byte one', re.search(r'size 256\s*$', text, re.M))
+    machine.check('two that read (the refused chip\'s class device has no driver: ErrorNoDevice)',
+                  len(re.findall(r'/dev/nvmem\d+ size \d+', text)) == 2 and
+                  re.search(r'/dev/nvmem\d+ size -19', text))
+    machine.check('the refused chip\'s start goes up the recovery ladder and is marked failed, as a probe failing '
+                  'with EBUSY stays unbound', machine.wait_for('(driver at24) failed too often and is marked failed', 40))
+    machine.stop()
+    return machine.report('several addresses')
+
+
 table = compile_table()
 passed = run_user_mode(table)
 passed = run_kernel_mode(table) and passed
+passed = run_addresses(compile_table('i2c-address-devices')) and passed
 if not passed:
     print('I2C USER-MODE DRIVER TEST FAILED')
     sys.exit(1)

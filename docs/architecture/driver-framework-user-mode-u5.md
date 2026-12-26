@@ -13,7 +13,7 @@ design.
 |---|---|---|
 | U0 to U4 | built | [U0](driver-framework-user-mode-u0.md), [U1](driver-framework-user-mode-u1.md), [U2](driver-framework-user-mode-u2.md), [U3](driver-framework-user-mode-u3.md), [U4](driver-framework-user-mode-u4.md) |
 | **U5** | built: PCI function grants, virtio-rng (dual mode) and virtio-input in user mode (with its lock lights, protocol 1.6), rtl8139test's DMA path, the Realtek PCI card reader (`rtsx-pci`) with the MMC/SD core in libdriver; host tests (the reader's against Linux 7.3.7's own code) and the QEMU tests (intel-iommu and amd-iommu; the reader's block class through rtsxtest) | `kernel/relay` (`Relay.PciDevices`, `Relay.PciPolicy`, `Relay.RandomClass`, `Relay.InputClass`, `Relay.BlockClass`), `kernel/io/Io.DmaRemapping.pas` (grant domains), `kernel/drivers/virtio/Drivers.VirtioRng.pas` (dual mode), `kernel/drivers/mmc` (built into libdriver too), `userland/lib/driver` (`Driver.PciBus`, `Driver.GrantPciBus`, `Driver.PciModel`, `Driver.VirtioPci`, `Driver.MmcPlatform`, `Driver.MmcCard`), `userland/lib/drivers/{virtio-rng,virtio-input,rtl8139test,rtsx-pci,rtsxtest}`, `tools/RtsxPciReplayTest` |
-| U6 | not started | |
+| U6 | built: [U6 as built](driver-framework-user-mode-u6.md) | |
 
 ## What exists
 

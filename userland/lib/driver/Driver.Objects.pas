@@ -119,6 +119,12 @@ type
     function InterruptAt(Index: LongInt): TDeviceInterrupt; virtual;
     procedure ServeBus; virtual;
     procedure SurpriseRemoved; virtual;
+    { System suspend (DriverMessageSuspend, before programs are frozen)
+      and resume (DriverMessageResume, after they are thawed): the
+      device quieted and brought back. By default nothing: the device
+      stays as it is (the kernel's bus suspends below it). }
+    function Suspend: LongInt; virtual;
+    procedure Resume; virtual;
     { A handle the host waits on besides its own (-1: none; by default
       the service channel), and the driver's turn at it. }
     function ServiceWaitHandle: Int64; virtual;
@@ -161,6 +167,15 @@ begin
 end;
 
 procedure TDriver.SurpriseRemoved;
+begin
+end;
+
+function TDriver.Suspend: LongInt;
+begin
+  Result := ErrorNone;
+end;
+
+procedure TDriver.Resume;
 begin
 end;
 

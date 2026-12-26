@@ -80,6 +80,7 @@ uses
   Processes.Handles,
   Processes.Channels,
   Relay.Control,
+  Relay.SystemPower,
   Relay.Grants,
   Relay.Rings,
   Relay.Requests,
@@ -331,9 +332,11 @@ end;
 procedure TakeAnswer(Relay: PRelay; const Header: TAbiDriverMessageHeader; Length: LongWord);
 begin
   AddTraceEntry(Relay^.Trace, RelayTraceControlAnswered, Header.Kind, Header.Answers, 0, Header.Status, Length);
-  { Answers to OpenClient and CloseClient are not waited for. }
-  if Header.Kind in [DriverMessageOpenClient, DriverMessageCloseClient] then
+  { Answers to OpenClient, CloseClient and Resume are not waited for. }
+  if Header.Kind in [DriverMessageOpenClient, DriverMessageCloseClient, DriverMessageResume] then
   begin
+    if Header.Kind = DriverMessageResume then
+      TakeSystemPowerAnswer(Relay, Header);
     if Header.Answers > Relay^.NextSequence then
       ProtocolViolation(Relay, 12, Header.Answers);
     Exit;
@@ -351,6 +354,12 @@ begin
   Relay^.AwaitedSequence := 0;
   Relay^.AwaitedKind := 0;
   Relay^.LastActivity := UptimeMilliseconds;
+  { A system suspend's answer: its error is the driver's to keep. }
+  if Header.Kind = DriverMessageSuspend then
+  begin
+    TakeSystemPowerAnswer(Relay, Header);
+    Exit;
+  end;
   if (Header.Status <> ErrorNone) and (Header.Kind <> DriverMessagePing) then
   begin
     Fail(Relay, FailureStartRefused);
@@ -521,8 +530,10 @@ var
   Header: TAbiDriverMessageHeader;
   Handles: TControlHandles;
 begin
-  if (Relay^.Phase <> PhaseRunning) or (Relay^.AwaitedSequence <> 0) or
-     (Now - Relay^.LastActivity < PingInterval) then
+  { A host its devices suspended for is frozen with the programs: no
+    ping until it is told to resume. }
+  if (Relay^.Phase <> PhaseRunning) or (Relay^.AwaitedSequence <> 0) or Relay^.HostSuspended or
+     Relay^.SuspendSent or (Now - Relay^.LastActivity < PingInterval) then
     Exit;
   FillMemory(@Header, SizeOf(Header), 0);
   NoHandles(Handles);

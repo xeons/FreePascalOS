@@ -909,17 +909,18 @@ $(FORMATTING_LIBRARY): $(SYSTEM_LIBRARY) $(PARTITIONS_LIBRARY) $(wildcard userla
 # libinstallation: an installation of the running system onto a disk
 # from a plan (partitioning, formatting, the copy, the boot files and
 # entry, fstab, settings, the user); setup and the installer.
-$(INSTALLATION_LIBRARY): $(FORMATTING_LIBRARY) $(CONFIGURATION_LIBRARY) $(CORE_LIBRARY) \
+$(INSTALLATION_LIBRARY): $(FORMATTING_LIBRARY) $(CONFIGURATION_LIBRARY) $(CORE_LIBRARY) $(DEVICES_LIBRARY) \
 		$(wildcard userland/lib/installation/*.pas)
 	@rm -rf $(INSTALLATION_LIBRARY_OBJECTS)
 	@mkdir -p $(INSTALLATION_LIBRARY_OBJECTS)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
 		-Fu$(CORE_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
-		-Fu$(PARTITIONS_LIBRARY_OBJECTS) -Fu$(FORMATTING_LIBRARY_OBJECTS) -Fuuserland/lib/installation \
+		-Fu$(PARTITIONS_LIBRARY_OBJECTS) -Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
+		-Fu$(DEVICES_LIBRARY_OBJECTS) -Fuuserland/lib/installation \
 		-FU$(INSTALLATION_LIBRARY_OBJECTS) userland/lib/installation/Installation.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libinstallation.so -o $@ \
 		$(INSTALLATION_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lformatting -lpartitions -lconfiguration \
-		-lcompression -lcoreutils -lcryptography -lsystem
+		-lcompression -ldevices -ljson -lcoreutils -lcryptography -lsystem
 
 # libxml: XML 1.0 and Namespaces in XML (a pull reader, SAX and a DOM
 # over one parser; push parsing, encodings, DTDs and validation, limits
@@ -1154,18 +1155,19 @@ $(FORMATTING_PROGRAMS): $(FORMATTING_LIBRARY)
 # setup installs the system on a disk through libinstallation.
 INSTALLATION_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,setup)
 $(INSTALLATION_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -linstallation -lformatting -lpartitions -lconfiguration \
-	-lcompression
+	-lcompression -ldevices -ljson
 $(INSTALLATION_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
-	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS)
+	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS) \
+	-Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
 $(INSTALLATION_PROGRAMS): $(INSTALLATION_LIBRARY)
 # The graphical installer: libinstallation under libcontrols.
 INSTALLER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,installer)
 $(INSTALLER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -linstallation -lformatting -lpartitions -lcontrols -lwindowing \
-	-lconfiguration -lfont -limage -lcompression -ldrawing
+	-lconfiguration -lfont -limage -lcompression -ldrawing -ldevices -ljson
 $(INSTALLER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
 	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
 	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
-	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS)
+	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
 $(INSTALLER_PROGRAMS): $(INSTALLATION_LIBRARY) $(CONTROLS_LIBRARY)
 # pkg installs packages (tar.zst, read by libarchive) and fetches
 # repositories through libhttp; its units are in userland/commands/pkg.

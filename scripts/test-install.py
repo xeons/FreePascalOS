@@ -179,6 +179,18 @@ def check_file_systems(label, image, esp_partition, system_partition):
     all_checks.append((label + ': the ESP has the boot set (\\FreePascalOS\\boot: the boot-set file and its '
                        'modules)', '::/FreePascalOS/boot/boot-set' in listing and
                        all('::/FreePascalOS/boot/%s.fmod' % name in listing for name in boot_modules)))
+    generic = run(['mtype', '-i', esp_path, '::/FreePascalOS/boot/boot-set.generic']).stdout
+    generic_modules = re.findall(r'^module (\S+)', generic, re.M)
+    all_checks.append((label + ': the boot set is this machine\'s (machine line; ' + ' '.join(boot_modules) + ')',
+                       re.search(r'^machine$', boot_set, re.M) and 'ahci' in boot_modules and
+                       'virtio-blk' in boot_modules and 'nvme' not in boot_modules and
+                       'sdhci' not in boot_modules and 'usb-storage' not in boot_modules))
+    all_checks.append((label + ': the generic boot set kept as boot-set.generic, every module of it on the ESP',
+                       len(generic_modules) > len(boot_modules) and
+                       all('::/FreePascalOS/boot/%s.fmod' % name in listing for name in generic_modules)))
+    menu = run(['mtype', '-i', esp_path, '::/FreePascalOS/menu.txt']).stdout
+    all_checks.append((label + ': menu.txt starts this machine\'s set at once, the generic one its second choice',
+                       re.search(r'^timeout = 0$', menu, re.M) and re.search(r'\| bootset=generic$', menu, re.M)))
     options = run(['mtype', '-i', esp_path, '::/FreePascalOS/options.txt']).stdout
     all_checks.append((label + ': options.txt names the system partition',
                        ('rootpartition=' + system_partition['uuid']).upper() in options.upper()))
@@ -269,6 +281,9 @@ def check_installed(machine, label, entry):
     current = re.search(r'^BootCurrent: ([0-9A-F]{4})', listing, re.MULTILINE)
     check(label + ': BootCurrent is the entry setup made (Boot%s)' % entry, current and current.group(1) == entry,
           listing)
+    boot = machine.received.decode('utf-8', 'replace')
+    check(label + ': the installed system boots this machine\'s boot set, the rest left out',
+          "Boot set: this machine's" in boot and "this machine's boot set" in boot and 'missing or refused' not in boot)
     return volumes
 
 

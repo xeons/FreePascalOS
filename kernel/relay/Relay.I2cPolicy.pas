@@ -54,6 +54,9 @@ type
   TI2cGrantPolicy = record
     Functionality: LongWord;
     MaximumTransfer: LongWord;
+    { The addresses the grant reaches (1: its own; more once it claimed
+      the chip's others, ControlGrantI2cClaimAddresses). }
+    AddressCount: LongWord;
     { The manifest's methods (four characters each, MethodCount of them)
       and _DSM UUIDs with their functions. }
     MethodCount: LongWord;
@@ -74,6 +77,8 @@ function CheckI2cEntry(constref Policy: TI2cGrantPolicy; Operation: LongWord; Co
 function SmbusProtocolOf(Code: QWord): LongWord;
 function SmbusIsRead(Code: QWord): Boolean;
 function SmbusCommandOf(Code: QWord): Byte;
+{ The address index of a ring entry's Code (DriverI2cAddressIndexMask). }
+function I2cAddressIndexOf(Code: QWord): LongWord;
 { A method name the grant may evaluate (not _DSM: CheckDeviceFunction). }
 function CheckAcpiMethod(constref Policy: TI2cGrantPolicy; constref Name: TAcpiMethodName): LongInt;
 function CheckDeviceFunction(constref Policy: TI2cGrantPolicy; constref Uuid: array of Byte;
@@ -119,6 +124,11 @@ begin
     Policy.Functions[Policy.FunctionCount] := Functions[Index];
     Inc(Policy.FunctionCount);
   end;
+end;
+
+function I2cAddressIndexOf(Code: QWord): LongWord;
+begin
+  Result := LongWord((Code and DriverI2cAddressIndexMask) shr DriverI2cAddressIndexShift);
 end;
 
 function SmbusProtocolOf(Code: QWord): LongWord;
@@ -180,10 +190,14 @@ var
 begin
   if BufferLength > Policy.MaximumTransfer then
     Exit(ErrorInvalidArgument);
+  { An address of the grant's, by index (0: its own; protocol 1.7). }
+  if (I2cAddressIndexOf(Code) > 0) and (I2cAddressIndexOf(Code) >= Policy.AddressCount) then
+    Exit(ErrorAccessDenied);
+  Code := Code and not QWord(DriverI2cAddressIndexMask);
   case Operation of
     DriverI2cTransfer:
       begin
-        { No address, no flags: the grant's own address, plain transfers. }
+        { No flags beyond the address index: plain transfers. }
         if Code <> 0 then
           Exit(ErrorAccessDenied);
         if (Value < 0) or (Value > BufferLength) or (BufferLength = 0) then
