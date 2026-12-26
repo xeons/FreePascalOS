@@ -562,13 +562,16 @@ begin
   FreeKernelMemory(Ctx);
 end;
 
-{ usbnet_open's reset: rtl8152_open. }
+{ usbnet_open's reset: rtl8152_open, which runs a pending PHY work
+  first. }
 function Reset(Net: PUsbNet): Boolean;
 var
   Ctx: PR8152Context;
 begin
   Ctx := ContextOf(Net);
   AcquireMutex(Ctx^.Control);
+  if AtomicExchange(Ctx^.PhyWorkPending, 0) <> 0 then
+    RtlHwPhyWork(@Ctx^.Chip);
   Rtl8152Open(@Ctx^.Chip);
   ReleaseMutex(Ctx^.Control);
   Result := True;
