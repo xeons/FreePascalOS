@@ -341,6 +341,7 @@ var
   Programmed: TProgrammedTable;
 begin
   Result := False;
+  ZeroMemory(@Programmed, SizeOf(Programmed));
   Capability := FindPciCapability(Device, PciCapabilityExtendedMessageInterrupts);
   if Capability = 0 then
     Exit;
@@ -414,6 +415,9 @@ begin
     for Index := Found to ProgrammedTableCount - 2 do
       ProgrammedTables[Index] := ProgrammedTables[Index + 1];
     Dec(ProgrammedTableCount);
+    { The slot left behind would keep the driver's handler and context
+      in the kernel's data, and its module could never be unloaded. }
+    ZeroMemory(@ProgrammedTables[ProgrammedTableCount], SizeOf(TProgrammedTable));
   end;
   { MSI: off. }
   Capability := FindPciCapability(Device, PciCapabilityMessageInterrupts);
@@ -529,6 +533,7 @@ begin
   for Index := Found to ProgrammedTableCount - 2 do
     ProgrammedTables[Index] := ProgrammedTables[Index + 1];
   Dec(ProgrammedTableCount);
+  ZeroMemory(@ProgrammedTables[ProgrammedTableCount], SizeOf(TProgrammedTable));
   { Masked as a whole and off. }
   PciWrite16(Device, Programmed.Capability + MessageControlOffset,
     (PciRead16(Device, Programmed.Capability + MessageControlOffset) or ExtendedControlFunctionMask) and

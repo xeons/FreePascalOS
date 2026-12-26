@@ -772,14 +772,16 @@ begin
   FlushTxFifo(Controller, AllTxFifos);
   FlushRxFifo(Controller);
   Write32(Controller, Dwc2OtgControl, Read32(Controller, Dwc2OtgControl) and not OtgControlHostSetHnpEnable);
-  for Index := 0 to Controller^.Params.HostChannels - 1 do
+  if Controller^.Params.HostChannels > 0 then
+    for Index := 0 to Controller^.Params.HostChannels - 1 do
   begin
     Value := Read32(Controller, ChannelRegister(Dwc2ChannelCharacteristicsBase, Index));
     if (Value and CharacteristicsEnable) <> 0 then
       Write32(Controller, ChannelRegister(Dwc2ChannelCharacteristicsBase, Index),
         (Value and not (CharacteristicsEnable or CharacteristicsEndpointIn)) or CharacteristicsDisable);
   end;
-  for Index := 0 to Controller^.Params.HostChannels - 1 do
+  if Controller^.Params.HostChannels > 0 then
+    for Index := 0 to Controller^.Params.HostChannels - 1 do
   begin
     Value := Read32(Controller, ChannelRegister(Dwc2ChannelCharacteristicsBase, Index));
     if (Value and CharacteristicsEnable) <> 0 then
@@ -1047,7 +1049,8 @@ begin
   if Channel^.InSplitOrder then
   begin
     Kept := 0;
-    for Index := 0 to Controller^.SplitOrderCount - 1 do
+    if Controller^.SplitOrderCount > 0 then
+      for Index := 0 to Controller^.SplitOrderCount - 1 do
       if Controller^.SplitOrder[Index] <> Channel^.Number then
       begin
         Controller^.SplitOrder[Kept] := Controller^.SplitOrder[Index];
@@ -1311,7 +1314,8 @@ begin
   if Transfer = nil then
     Exit;
   Channel := nil;
-  for Index := 0 to Controller^.Params.HostChannels - 1 do
+  if Controller^.Params.HostChannels > 0 then
+    for Index := 0 to Controller^.Params.HostChannels - 1 do
     if Controller^.Channels[Index].IsFree then
     begin
       Channel := @Controller^.Channels[Index];
@@ -2200,16 +2204,19 @@ begin
   Count := Controller^.SplitOrderCount;
   if Count > 0 then
   begin
-    for Index := 0 to Count - 1 do
+    if Count > 0 then
+      for Index := 0 to Count - 1 do
       Order[Index] := Controller^.SplitOrder[Index];
-    for Index := 0 to Count - 1 do
+    if Count > 0 then
+      for Index := 0 to Count - 1 do
       if (Pending and (LongWord(1) shl Order[Index])) <> 0 then
       begin
         ChannelInterrupt(Controller, Order[Index]);
         Pending := Pending and not (LongWord(1) shl Order[Index]);
       end;
   end;
-  for Index := 0 to Controller^.Params.HostChannels - 1 do
+  if Controller^.Params.HostChannels > 0 then
+    for Index := 0 to Controller^.Params.HostChannels - 1 do
     if (Pending and (LongWord(1) shl Index)) <> 0 then
       ChannelInterrupt(Controller, Index);
 end;
@@ -2256,7 +2263,8 @@ var
   Index, Characteristics: LongWord;
   Channel: PDwc2Channel;
 begin
-  for Index := 0 to Controller^.Params.HostChannels - 1 do
+  if Controller^.Params.HostChannels > 0 then
+    for Index := 0 to Controller^.Params.HostChannels - 1 do
   begin
     Channel := @Controller^.Channels[Index];
     if Channel^.IsFree then
@@ -2753,12 +2761,14 @@ begin
   repeat
     PreviousLevel := AcquireSpinLock(Controller^.Lock);
     Busy := False;
-    for Index := 0 to Controller^.Params.HostChannels - 1 do
+    if Controller^.Params.HostChannels > 0 then
+      for Index := 0 to Controller^.Params.HostChannels - 1 do
       if not Controller^.Channels[Index].IsFree and (Controller^.Channels[Index].Endpoint = Endpoint) then
         Busy := True;
     if not Busy or (ClockTickCount > Deadline) or not ControllerIsLive(Controller) then
     begin
-      for Index := 0 to Controller^.Params.HostChannels - 1 do
+      if Controller^.Params.HostChannels > 0 then
+        for Index := 0 to Controller^.Params.HostChannels - 1 do
         if Controller^.Channels[Index].Endpoint = Endpoint then
           Controller^.Channels[Index].Endpoint := nil;
       DoUnreserve(Controller, Endpoint);
@@ -3959,7 +3969,8 @@ begin
     Controller^.Channels[Index].Number := Index;
     Controller^.Channels[Index].IsFree := Index < Controller^.Params.HostChannels;
   end;
-  for Index := 0 to Controller^.Params.HostChannels - 1 do
+  if Controller^.Params.HostChannels > 0 then
+    for Index := 0 to Controller^.Params.HostChannels - 1 do
     ChannelCleanup(Controller, @Controller^.Channels[Index]);
   FillMemory(@Controller^.HighSpeedMap, SizeOf(Controller^.HighSpeedMap), 0);
   FillMemory(@Controller^.RootTranslator, SizeOf(Controller^.RootTranslator), 0);

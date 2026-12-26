@@ -57,7 +57,7 @@ shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 shutil.copytree(esp_directory, os.path.join(work, 'esp'))
 with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
-    options.write('test-exit mode=text autologin=root driver.test=runtimepower power.runtime.auto=usb,xhci\n')
+    options.write('test-exit mode=text autologin=root driver.test=runtimepower driver.disable=virtio-balloon power.runtime.auto=usb,xhci\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 
 if shutil.which('iasl') is None:
