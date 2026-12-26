@@ -10,6 +10,12 @@ var
   Address: array[0..5] of Byte;
   Seeds: array[0..15] of LongWord;
   Timeout: LongWord;
+  Start: TAth11kVdevStartArgument;
+  Assoc: TPeerAssocParams;
+  Key: TAth11kInstallKeyArgument;
+  Frame: array[0..255] of Byte;
+  Wmm: TWmiWmmParamsAllArg;
+  Keepalive: TWmiStaKeepaliveArg;
   Index: Integer;
 begin
   Index := 0;
@@ -472,6 +478,980 @@ begin
   Say('r' + IntToStr(Ath11kWmiSetCurrentCountry(Wmi, 0, 0, 'D', 'E')) + ' ');
   CompareCommand(SetName + ': country', 'e1:01a0030008005f020000000044450000 r0 ');
   end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 5180;
+  Start.Channel.BandCenterFreq1 := 5210;
+  Start.Channel.Mode := 17;
+  Start.Channel.AllowHt := True;
+  Start.Channel.AllowVht := True;
+  Start.Channel.AllowHe := True;
+  Start.Channel.MaxPower := 23;
+  Start.Channel.MaxRegPower := 24;
+  Start.Channel.MaxAntennaGain := 3;
+  Start.VdevId := 0;
+  Start.BeaconInterval := 100;
+  Start.DtimPeriod := 3;
+  Start.PreferredReceiveStreams := 2;
+  Start.PreferredTransmitStreams := 2;
+  Start.PmfEnabled := True;
+  Start.HeOperations := 262128;
+  Start.RegulatoryDomain := 0;
+  Start.Ssid[0] := $68;
+  Start.Ssid[1] := $6F;
+  Start.Ssid[2] := $6D;
+  Start.Ssid[3] := $65;
+  Start.Ssid[4] := $2D;
+  Start.Ssid[5] := $6E;
+  Start.Ssid[6] := $65;
+  Start.Ssid[7] := $74;
+  Start.Ssid[8] := $77;
+  Start.Ssid[9] := $6F;
+  Start.Ssid[10] := $72;
+  Start.Ssid[11] := $6B;
+  Start.SsidLength := 12;
+  Start.HardwareCryptoDisabled := False;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, False)) + ' ');
+  CompareCommand(SetName + ': vdev start he80', 'e1:0350000068005800000000000000000064000000030000000a0000000c000000686f6d652d6e6574776f726b000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000200000002000000f0ff03000000000000000' +
+      '000000000000000000000000000180050003c1400005a1400000000000011180200001718000317000000001200 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 5500;
+  Start.Channel.BandCenterFreq1 := 5570;
+  Start.Channel.Mode := 20;
+  Start.Channel.AllowHe := True;
+  Start.Channel.ChanRadar := True;
+  Start.Channel.Passive := True;
+  Start.Channel.MaxPower := 20;
+  Start.Channel.MaxRegPower := 23;
+  Start.VdevId := 1;
+  Start.BeaconInterval := 200;
+  Start.DtimPeriod := 1;
+  Start.HiddenSsid := True;
+  Start.BeaconTransmitRate := 67;
+  Start.CacDuration := 60000;
+  Start.RegulatoryDomain := 3;
+  Start.NoaDescriptors := 1;
+  Start.MbssidFlags := 4;
+  Start.MbssidTransmitVdev := 2;
+  Start.Ssid[0] := $78;
+  Start.Ssid[1] := $78;
+  Start.Ssid[2] := $78;
+  Start.Ssid[3] := $78;
+  Start.Ssid[4] := $78;
+  Start.Ssid[5] := $78;
+  Start.Ssid[6] := $78;
+  Start.Ssid[7] := $78;
+  Start.Ssid[8] := $78;
+  Start.Ssid[9] := $78;
+  Start.Ssid[10] := $78;
+  Start.Ssid[11] := $78;
+  Start.Ssid[12] := $78;
+  Start.Ssid[13] := $78;
+  Start.Ssid[14] := $78;
+  Start.Ssid[15] := $78;
+  Start.Ssid[16] := $78;
+  Start.Ssid[17] := $78;
+  Start.Ssid[18] := $78;
+  Start.Ssid[19] := $78;
+  Start.Ssid[20] := $78;
+  Start.Ssid[21] := $78;
+  Start.Ssid[22] := $78;
+  Start.Ssid[23] := $78;
+  Start.Ssid[24] := $78;
+  Start.Ssid[25] := $78;
+  Start.Ssid[26] := $78;
+  Start.Ssid[27] := $78;
+  Start.Ssid[28] := $78;
+  Start.Ssid[29] := $78;
+  Start.Ssid[30] := $78;
+  Start.Ssid[31] := $78;
+  Start.SsidLength := 32;
+  Start.HardwareCryptoDisabled := True;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, False)) + ' ');
+  CompareCommand(SetName + ': vdev start he160 crypto off', 'e1:03500000680058000100000000000000c8000000010000001900000020000000787878787878787878787878787878787' +
+      '87878787878787878787878787878784300000000000000010000000000000000000000000000000000000060ea000003000' +
+      '000000000000400000002000000180050007c1500009a150000c215000094040200001417000014000000001200 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 5180;
+  Start.Channel.BandCenterFreq1 := 5210;
+  Start.Channel.BandCenterFreq2 := 5530;
+  Start.Channel.Mode := 14;
+  Start.Channel.Ht40plus := True;
+  Start.Channel.Freq2Radar := True;
+  Start.Channel.AllowIbss := True;
+  Start.Channel.MaxPower := 17;
+  Start.VdevId := 0;
+  Start.BeaconInterval := 100;
+  Start.DtimPeriod := 3;
+  Start.PreferredReceiveStreams := 2;
+  Start.PreferredTransmitStreams := 2;
+  Start.PmfEnabled := True;
+  Start.HeOperations := 262128;
+  Start.RegulatoryDomain := 0;
+  Start.SsidLength := 0;
+  Start.HardwareCryptoDisabled := False;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, False)) + ' ');
+  CompareCommand(SetName + ': vdev start vht80+80', 'e1:0350000068005800000000000000000064000000030000000a00000000000000000000000000000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000200000002000000f0ff03000000000000000' +
+      '000000000000000000000000000180050003c1400005a1400009a1500004e010100001100000011000000001200 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 2437;
+  Start.Channel.BandCenterFreq1 := 2437;
+  Start.Channel.Mode := 3;
+  Start.Channel.AllowHt := True;
+  Start.Channel.MaxPower := 30;
+  Start.Channel.MaxRegPower := 30;
+  Start.VdevId := 1;
+  Start.BeaconInterval := 200;
+  Start.DtimPeriod := 1;
+  Start.HiddenSsid := True;
+  Start.BeaconTransmitRate := 67;
+  Start.CacDuration := 60000;
+  Start.RegulatoryDomain := 3;
+  Start.NoaDescriptors := 1;
+  Start.MbssidFlags := 4;
+  Start.MbssidTransmitVdev := 2;
+  Start.Ssid[0] := $69;
+  Start.Ssid[1] := $67;
+  Start.Ssid[2] := $6E;
+  Start.Ssid[3] := $6F;
+  Start.Ssid[4] := $72;
+  Start.Ssid[5] := $65;
+  Start.Ssid[6] := $64;
+  Start.SsidLength := 7;
+  Start.HardwareCryptoDisabled := False;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, True)) + ' ');
+  CompareCommand(SetName + ': vdev restart', 'e1:04500000680058000100000000000000c8000000010000000800000000000000000000000000000000000000000000000' +
+      '00000000000000000000000000000004300000000000000010000000000000000000000000000000000000060ea000003000' +
+      '0000000000004000000020000001800500085090000850900000000000003080000001e1e00001e000000001200 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiVdevUp(Wmi, 0, 0, 7, Address, nil, 0, 0)) + ' ');
+  CompareCommand(SetName + ': vdev up', 'e1:0550000020005c000000000007000000020000aabbcc000000000000000000000000000000000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Frame[0] := $02; Frame[1] := 0; Frame[2] := 0; Frame[3] := $AA; Frame[4] := $BB; Frame[5] := $C0;
+  Say('r' + IntToStr(Ath11kWmiVdevUp(Wmi, 0, 1, 0, Address, @Frame[0], 2, 4)) + ' ');
+  CompareCommand(SetName + ': vdev up mbssid', 'e1:0550000020005c000100000000000000020000aabbcc0000020000aabbc000000200000004000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Say('r' + IntToStr(Ath11kWmiVdevDown(Wmi, 0, 1)) + ' ');
+  CompareCommand(SetName + ': vdev down', 'e1:0750000004005e0001000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Say('r' + IntToStr(Ath11kWmiVdevStop(Wmi, 0, 2)) + ' ');
+  CompareCommand(SetName + ': vdev stop', 'e1:0650000004005d0002000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerCreate(Wmi, 0, Address, WmiPeerTypeDefault, 1)) + ' ');
+  CompareCommand(SetName + ': peer create', 'e1:016000001000610001000000020000aabbcc000000000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerDelete(Wmi, 0, Address, 1)) + ' ');
+  CompareCommand(SetName + ': peer delete', 'e1:026000000c00620001000000020000aabbcc0000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerSetParam(Wmi, 0, Address, 0, WmiPeerAuthorize, 1)) + ' ');
+  CompareCommand(SetName + ': peer set param', 'e1:046000001400640000000000020000aabbcc00000300000001000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerFlushTids(Wmi, 0, Address, $FF, 3)) + ' ');
+  CompareCommand(SetName + ': peer flush', 'e1:036000001000630003000000020000aabbcc0000ff000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerReorderQueueSetup(Wmi, 0, 0, Address, QWord($123456780), 6, 1, 64)) + ' ');
+  CompareCommand(SetName + ': reorder queue', 'e1:136000002400250200000000020000aabbcc0000060000008067452301000000060000000100000040000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Assoc, SizeOf(Assoc), 0);
+  Assoc.VdevId := 0;
+  Assoc.PeerNewAssoc := 1;
+  Assoc.PeerAssocid := 49153;
+  Assoc.PeerCaps := 5137;
+  Assoc.PeerListenIntval := 1;
+  Assoc.PeerHtCaps := 6639;
+  Assoc.PeerMaxMpdu := 65535;
+  Assoc.PeerMpduDensity := 4;
+  Assoc.PeerRateCaps := 2;
+  Assoc.PeerNss := 2;
+  Assoc.PeerVhtCaps := 864778674;
+  Assoc.PeerPhymode := 17;
+  Assoc.RxMaxRate := 866;
+  Assoc.RxMcsSet := 65530;
+  Assoc.TxMaxRate := 780;
+  Assoc.TxMcsSet := 65534;
+  Assoc.VhtCapable := 1;
+  Assoc.MinDataRate := 6;
+  Assoc.PeerBwRxnssOverride := 2147483649;
+  Assoc.IsPmfEnabled := True;
+  Assoc.IsWmeSet := True;
+  Assoc.QosFlag := True;
+  Assoc.ApsdFlag := True;
+  Assoc.HtFlag := True;
+  Assoc.Bw40 := True;
+  Assoc.Bw80 := True;
+  Assoc.StbcFlag := True;
+  Assoc.LdpcFlag := True;
+  Assoc.SpatialMuxFlag := True;
+  Assoc.VhtFlag := True;
+  Assoc.HeFlag := True;
+  Assoc.TwtRequester := True;
+  Assoc.NeedPtk4Way := True;
+  Assoc.NeedGtk2Way := True;
+  Assoc.AuthFlag := True;
+  Assoc.IsAssoc := True;
+  Assoc.PeerHeCapMacinfo[0] := 305419896;
+  Assoc.PeerHeCapMacinfo[1] := 154;
+  Assoc.PeerHeCapMacinfoInternal := 85;
+  Assoc.PeerHeCaps6ghz := 58;
+  Assoc.PeerHeOps := 17648;
+  Assoc.PeerLegacyRates.NumRates := 8;
+  Assoc.PeerLegacyRates.Rates[0] := 140;
+  Assoc.PeerLegacyRates.Rates[1] := 18;
+  Assoc.PeerLegacyRates.Rates[2] := 152;
+  Assoc.PeerLegacyRates.Rates[3] := 36;
+  Assoc.PeerLegacyRates.Rates[4] := 176;
+  Assoc.PeerLegacyRates.Rates[5] := 72;
+  Assoc.PeerLegacyRates.Rates[6] := 96;
+  Assoc.PeerLegacyRates.Rates[7] := 108;
+  Assoc.PeerHtRates.NumRates := 16;
+  Assoc.PeerHtRates.Rates[0] := 0;
+  Assoc.PeerHtRates.Rates[1] := 1;
+  Assoc.PeerHtRates.Rates[2] := 2;
+  Assoc.PeerHtRates.Rates[3] := 3;
+  Assoc.PeerHtRates.Rates[4] := 4;
+  Assoc.PeerHtRates.Rates[5] := 5;
+  Assoc.PeerHtRates.Rates[6] := 6;
+  Assoc.PeerHtRates.Rates[7] := 7;
+  Assoc.PeerHtRates.Rates[8] := 8;
+  Assoc.PeerHtRates.Rates[9] := 9;
+  Assoc.PeerHtRates.Rates[10] := 10;
+  Assoc.PeerHtRates.Rates[11] := 11;
+  Assoc.PeerHtRates.Rates[12] := 12;
+  Assoc.PeerHtRates.Rates[13] := 13;
+  Assoc.PeerHtRates.Rates[14] := 14;
+  Assoc.PeerHtRates.Rates[15] := 15;
+  Assoc.PeerHeMcsCount := 2;
+  Assoc.PeerHeRxMcsSet[0] := $FFFA; Assoc.PeerHeTxMcsSet[0] := $FFFA;
+  Assoc.PeerHeRxMcsSet[1] := $FFAA; Assoc.PeerHeTxMcsSet[1] := $FF00;
+  for Index := 0 to 5 do
+    Assoc.PeerMac[Index] := $10 + Index;
+  for Index := 0 to 2 do
+    Assoc.PeerHeCapPhyinfo[Index] := LongWord($01020304 * (Index + 1));
+  Assoc.PeerPpet.NumssM1 := 1; Assoc.PeerPpet.RuBitMask := 7;
+  for Index := 0 to 7 do
+    Assoc.PeerPpet.Ppet16Ppet8Ru3Ru0[Index] := $11 * Index;
+  Say('r' + IntToStr(Ath11kWmiPeerAssoc(Wmi, 0, Assoc, False)) + ' ');
+  CompareCommand(SetName + ': peer assoc he', 'e1:05600000a00065001011121314150000000000000100000001c0000016bc610e1114000001000000ef190000ffff00000' +
+      '40000000200000002000000b2798b33110000000000000000000000080000001000000001000080010000000700000000000' +
+      '0001100000022000000330000004400000055000000660000007700000078563412f044000004030201080604020c0906030' +
+      '20000009a00000055000000060000003a000000080011008c129824b048606c10001100000102030405060708090a0b0c0d0' +
+      'e0f140066000c030000feff000062030000faff0000000000001800120008008502faff0000faff000008008502aaff00000' +
+      '0ff0000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Assoc, SizeOf(Assoc), 0);
+  Assoc.VdevId := 0;
+  Assoc.PeerNewAssoc := 1;
+  Assoc.PeerAssocid := 49153;
+  Assoc.PeerCaps := 5137;
+  Assoc.PeerListenIntval := 1;
+  Assoc.PeerHtCaps := 6639;
+  Assoc.PeerMaxMpdu := 65535;
+  Assoc.PeerMpduDensity := 4;
+  Assoc.PeerRateCaps := 2;
+  Assoc.PeerNss := 2;
+  Assoc.PeerVhtCaps := 864778674;
+  Assoc.PeerPhymode := 17;
+  Assoc.RxMaxRate := 866;
+  Assoc.RxMcsSet := 65530;
+  Assoc.TxMaxRate := 780;
+  Assoc.TxMcsSet := 65534;
+  Assoc.VhtCapable := 1;
+  Assoc.MinDataRate := 6;
+  Assoc.PeerBwRxnssOverride := 2147483649;
+  Assoc.IsPmfEnabled := True;
+  Assoc.IsWmeSet := True;
+  Assoc.QosFlag := True;
+  Assoc.ApsdFlag := True;
+  Assoc.HtFlag := True;
+  Assoc.Bw40 := True;
+  Assoc.Bw80 := True;
+  Assoc.StbcFlag := True;
+  Assoc.LdpcFlag := True;
+  Assoc.SpatialMuxFlag := True;
+  Assoc.VhtFlag := True;
+  Assoc.HeFlag := True;
+  Assoc.TwtRequester := True;
+  Assoc.NeedPtk4Way := True;
+  Assoc.NeedGtk2Way := True;
+  Assoc.AuthFlag := True;
+  Assoc.IsAssoc := True;
+  Assoc.PeerHeCapMacinfo[0] := 305419896;
+  Assoc.PeerHeCapMacinfo[1] := 154;
+  Assoc.PeerHeCapMacinfoInternal := 85;
+  Assoc.PeerHeCaps6ghz := 58;
+  Assoc.PeerHeOps := 17648;
+  Assoc.PeerLegacyRates.NumRates := 5;
+  Assoc.PeerLegacyRates.Rates[0] := 140;
+  Assoc.PeerLegacyRates.Rates[1] := 18;
+  Assoc.PeerLegacyRates.Rates[2] := 152;
+  Assoc.PeerLegacyRates.Rates[3] := 36;
+  Assoc.PeerLegacyRates.Rates[4] := 176;
+  Assoc.PeerHtRates.NumRates := 7;
+  Assoc.PeerHtRates.Rates[0] := 0;
+  Assoc.PeerHtRates.Rates[1] := 1;
+  Assoc.PeerHtRates.Rates[2] := 2;
+  Assoc.PeerHtRates.Rates[3] := 3;
+  Assoc.PeerHtRates.Rates[4] := 4;
+  Assoc.PeerHtRates.Rates[5] := 5;
+  Assoc.PeerHtRates.Rates[6] := 6;
+  Assoc.PeerHeMcsCount := 1;
+  Assoc.PeerHeRxMcsSet[0] := $1; Assoc.PeerHeTxMcsSet[0] := $2;
+  for Index := 0 to 5 do
+    Assoc.PeerMac[Index] := $10 + Index;
+  for Index := 0 to 2 do
+    Assoc.PeerHeCapPhyinfo[Index] := LongWord($01020304 * (Index + 1));
+  Assoc.PeerPpet.NumssM1 := 1; Assoc.PeerPpet.RuBitMask := 7;
+  for Index := 0 to 7 do
+    Assoc.PeerPpet.Ppet16Ppet8Ru3Ru0[Index] := $11 * Index;
+  Say('r' + IntToStr(Ath11kWmiPeerAssoc(Wmi, 0, Assoc, True)) + ' ');
+  CompareCommand(SetName + ': peer assoc he crypto off', 'e1:05600000a00065001011121314150000000000000100000001c0000017bc610e1114000001000000ef190000ffff00000' +
+      '40000000200000002000000b2798b33110000000000000000000000050000000700000001000080010000000700000000000' +
+      '0001100000022000000330000004400000055000000660000007700000078563412f044000004030201080604020c0906030' +
+      '10000009a00000055000000060000003a000000080011008c129824b0000000080011000001020304050600140066000c030' +
+      '000feff000062030000faff0000000000000c001200080085020100000002000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Assoc, SizeOf(Assoc), 0);
+  Assoc.VdevId := 2;
+  Assoc.PeerNewAssoc := 1;
+  Assoc.PeerAssocid := 3;
+  Assoc.PeerCaps := 33;
+  Assoc.PeerListenIntval := 10;
+  Assoc.PeerNss := 1;
+  Assoc.PeerPhymode := 3;
+  Assoc.IsWmeSet := False;
+  Assoc.HtFlag := True;
+  Assoc.QosFlag := True;
+  Assoc.AuthFlag := True;
+  Assoc.StaticMimopsFlag := True;
+  Assoc.DynamicMimopsFlag := True;
+  Assoc.Bw160 := True;
+  Assoc.TwtResponder := True;
+  Assoc.NeedPtk4Way := True;
+  Assoc.SafeModeEnabled := True;
+  Assoc.NeedGtk2Way := True;
+  Assoc.IsAssoc := True;
+  Assoc.PeerLegacyRates.NumRates := 3;
+  Assoc.PeerLegacyRates.Rates[0] := 140;
+  Assoc.PeerLegacyRates.Rates[1] := 18;
+  Assoc.PeerLegacyRates.Rates[2] := 152;
+  Assoc.PeerHtRates.NumRates := 0;
+  Assoc.PeerHeMcsCount := 0;
+  for Index := 0 to 5 do
+    Assoc.PeerMac[Index] := $10 + Index;
+  for Index := 0 to 2 do
+    Assoc.PeerHeCapPhyinfo[Index] := LongWord($01020304 * (Index + 1));
+  Assoc.PeerPpet.NumssM1 := 1; Assoc.PeerPpet.RuBitMask := 7;
+  for Index := 0 to 7 do
+    Assoc.PeerPpet.Ppet16Ppet8Ru3Ru0[Index] := $11 * Index;
+  Say('r' + IntToStr(Ath11kWmiPeerAssoc(Wmi, 0, Assoc, False)) + ' ');
+  CompareCommand(SetName + ': peer assoc open', 'e1:05600000a0006500101112131415000002000000010000000300000000000000210000000a00000000000000000000000' +
+      '0000000000000000100000000000000030000000000000000000000030000000000000000000000010000000700000000000' +
+      '00011000000220000003300000044000000550000006600000077000000000000000000000004030201080604020c0906030' +
+      '000000000000000000000000000000000000000040011008c129800000011001400660000000000000000000000000000000' +
+      '0000000000000001200 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 0;
+  Key.KeyIndex := 0;
+  Key.KeyFlags := 1;
+  Key.KeyCipher := 4;
+  Key.Key[0] := $40;
+  Key.Key[1] := $41;
+  Key.Key[2] := $42;
+  Key.Key[3] := $43;
+  Key.Key[4] := $44;
+  Key.Key[5] := $45;
+  Key.Key[6] := $46;
+  Key.Key[7] := $47;
+  Key.Key[8] := $48;
+  Key.Key[9] := $49;
+  Key.Key[10] := $4A;
+  Key.Key[11] := $4B;
+  Key.Key[12] := $4C;
+  Key.Key[13] := $4D;
+  Key.Key[14] := $4E;
+  Key.Key[15] := $4F;
+  Key.Key[16] := $00;
+  Key.Key[17] := $00;
+  Key.Key[18] := $00;
+  Key.Key[19] := $00;
+  Key.Key[20] := $00;
+  Key.Key[21] := $00;
+  Key.Key[22] := $00;
+  Key.Key[23] := $00;
+  Key.Key[24] := $00;
+  Key.Key[25] := $00;
+  Key.Key[26] := $00;
+  Key.Key[27] := $00;
+  Key.Key[28] := $00;
+  Key.Key[29] := $00;
+  Key.Key[30] := $00;
+  Key.Key[31] := $00;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 16;
+  Key.ReceiveSequenceCounter := QWord($0);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key ccmp', 'e1:0950000064006000000000000011223344550000000000000100000004000000000000000000000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000' +
+      '000000000000000000010001100404142434445464748494a4b4c4d4e4f r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 0;
+  Key.KeyIndex := 2;
+  Key.KeyFlags := 2;
+  Key.KeyCipher := 10;
+  Key.Key[0] := $80;
+  Key.Key[1] := $81;
+  Key.Key[2] := $82;
+  Key.Key[3] := $83;
+  Key.Key[4] := $84;
+  Key.Key[5] := $85;
+  Key.Key[6] := $86;
+  Key.Key[7] := $87;
+  Key.Key[8] := $88;
+  Key.Key[9] := $89;
+  Key.Key[10] := $8A;
+  Key.Key[11] := $8B;
+  Key.Key[12] := $8C;
+  Key.Key[13] := $8D;
+  Key.Key[14] := $8E;
+  Key.Key[15] := $8F;
+  Key.Key[16] := $90;
+  Key.Key[17] := $91;
+  Key.Key[18] := $92;
+  Key.Key[19] := $93;
+  Key.Key[20] := $94;
+  Key.Key[21] := $95;
+  Key.Key[22] := $96;
+  Key.Key[23] := $97;
+  Key.Key[24] := $98;
+  Key.Key[25] := $99;
+  Key.Key[26] := $9A;
+  Key.Key[27] := $9B;
+  Key.Key[28] := $9C;
+  Key.Key[29] := $9D;
+  Key.Key[30] := $9E;
+  Key.Key[31] := $9F;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 32;
+  Key.ReceiveSequenceCounter := QWord($112233445566);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key gcmp-256 group', 'e1:095000006400600000000000001122334455000002000000020000000a000000665544332211000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000' +
+      '000000000000000000020001100808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 1;
+  Key.KeyIndex := 1;
+  Key.KeyFlags := 2;
+  Key.KeyCipher := 3;
+  Key.TransmitMicLength := 8;
+  Key.ReceiveMicLength := 8;
+  Key.Key[0] := $01;
+  Key.Key[1] := $02;
+  Key.Key[2] := $03;
+  Key.Key[3] := $04;
+  Key.Key[4] := $05;
+  Key.Key[5] := $06;
+  Key.Key[6] := $07;
+  Key.Key[7] := $08;
+  Key.Key[8] := $09;
+  Key.Key[9] := $0A;
+  Key.Key[10] := $0B;
+  Key.Key[11] := $0C;
+  Key.Key[12] := $0D;
+  Key.Key[13] := $0E;
+  Key.Key[14] := $0F;
+  Key.Key[15] := $10;
+  Key.Key[16] := $11;
+  Key.Key[17] := $12;
+  Key.Key[18] := $13;
+  Key.Key[19] := $14;
+  Key.Key[20] := $15;
+  Key.Key[21] := $16;
+  Key.Key[22] := $17;
+  Key.Key[23] := $18;
+  Key.Key[24] := $19;
+  Key.Key[25] := $1A;
+  Key.Key[26] := $1B;
+  Key.Key[27] := $1C;
+  Key.Key[28] := $1D;
+  Key.Key[29] := $1E;
+  Key.Key[30] := $1F;
+  Key.Key[31] := $20;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 32;
+  Key.ReceiveSequenceCounter := QWord($7);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key tkip', 'e1:0950000064006000010000000011223344550000010000000200000003000000070000000000000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000000000000000000200000000800000008000' +
+      '0000000000000000000200011000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 0;
+  Key.KeyIndex := 3;
+  Key.KeyFlags := 0;
+  Key.KeyCipher := 1;
+  Key.Key[0] := $09;
+  Key.Key[1] := $0A;
+  Key.Key[2] := $0B;
+  Key.Key[3] := $0C;
+  Key.Key[4] := $0D;
+  Key.Key[5] := $0E;
+  Key.Key[6] := $0F;
+  Key.Key[7] := $10;
+  Key.Key[8] := $11;
+  Key.Key[9] := $12;
+  Key.Key[10] := $13;
+  Key.Key[11] := $14;
+  Key.Key[12] := $15;
+  Key.Key[13] := $00;
+  Key.Key[14] := $00;
+  Key.Key[15] := $00;
+  Key.Key[16] := $00;
+  Key.Key[17] := $00;
+  Key.Key[18] := $00;
+  Key.Key[19] := $00;
+  Key.Key[20] := $00;
+  Key.Key[21] := $00;
+  Key.Key[22] := $00;
+  Key.Key[23] := $00;
+  Key.Key[24] := $00;
+  Key.Key[25] := $00;
+  Key.Key[26] := $00;
+  Key.Key[27] := $00;
+  Key.Key[28] := $00;
+  Key.Key[29] := $00;
+  Key.Key[30] := $00;
+  Key.Key[31] := $00;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 13;
+  Key.ReceiveSequenceCounter := QWord($0);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key odd', 'e1:0950000064006000000000000011223344550000030000000000000001000000000000000000000000000000000000000' +
+      '00000000000000000000000000000000000000000000000000000000000000000000000000000000d0000000000000000000' +
+      '000000000000000000010001100090a0b0c0d0e0f101112131415000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Frame[0] := $B0;
+  Frame[1] := $00;
+  Frame[2] := $3A;
+  Frame[3] := $01;
+  Frame[4] := $02;
+  Frame[5] := $00;
+  Frame[6] := $00;
+  Frame[7] := $AA;
+  Frame[8] := $BB;
+  Frame[9] := $CC;
+  Frame[10] := $02;
+  Frame[11] := $00;
+  Frame[12] := $00;
+  Frame[13] := $AA;
+  Frame[14] := $BB;
+  Frame[15] := $CC;
+  Frame[16] := $02;
+  Frame[17] := $00;
+  Frame[18] := $00;
+  Frame[19] := $AA;
+  Frame[20] := $BB;
+  Frame[21] := $CC;
+  Frame[22] := $10;
+  Frame[23] := $00;
+  Frame[24] := $00;
+  Frame[25] := $00;
+  Frame[26] := $01;
+  Frame[27] := $00;
+  Frame[28] := $00;
+  Frame[29] := $00;
+  Say('r' + IntToStr(Ath11kWmiManagementSend(Wmi, 0, 0, 5, @Frame[0], 30, QWord($7FE01234), 0, False)) + ' ');
+  CompareCommand(SetName + ': mgmt auth', 'e1:087000002000a6010000000005000000000000003412e07f000000001e0000001e000000000000001e001100b0003a010' +
+      '20000aabbcc020000aabbcc020000aabbcc10000000010000000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Frame[0] := $00;
+  Frame[1] := $00;
+  Frame[2] := $00;
+  Frame[3] := $00;
+  Frame[4] := $00;
+  Frame[5] := $01;
+  Frame[6] := $02;
+  Frame[7] := $03;
+  Frame[8] := $04;
+  Frame[9] := $05;
+  Frame[10] := $06;
+  Frame[11] := $07;
+  Frame[12] := $08;
+  Frame[13] := $09;
+  Frame[14] := $0A;
+  Frame[15] := $0B;
+  Frame[16] := $0C;
+  Frame[17] := $0D;
+  Frame[18] := $0E;
+  Frame[19] := $0F;
+  Frame[20] := $10;
+  Frame[21] := $11;
+  Frame[22] := $12;
+  Frame[23] := $13;
+  Frame[24] := $14;
+  Frame[25] := $15;
+  Frame[26] := $16;
+  Frame[27] := $17;
+  Frame[28] := $18;
+  Frame[29] := $19;
+  Frame[30] := $1A;
+  Frame[31] := $1B;
+  Frame[32] := $1C;
+  Frame[33] := $1D;
+  Frame[34] := $1E;
+  Frame[35] := $1F;
+  Frame[36] := $20;
+  Frame[37] := $21;
+  Frame[38] := $22;
+  Frame[39] := $23;
+  Frame[40] := $24;
+  Frame[41] := $25;
+  Frame[42] := $26;
+  Frame[43] := $27;
+  Frame[44] := $28;
+  Frame[45] := $29;
+  Frame[46] := $2A;
+  Frame[47] := $2B;
+  Frame[48] := $2C;
+  Frame[49] := $2D;
+  Frame[50] := $2E;
+  Frame[51] := $2F;
+  Frame[52] := $30;
+  Frame[53] := $31;
+  Frame[54] := $32;
+  Frame[55] := $33;
+  Frame[56] := $34;
+  Frame[57] := $35;
+  Frame[58] := $36;
+  Frame[59] := $37;
+  Frame[60] := $38;
+  Frame[61] := $39;
+  Frame[62] := $3A;
+  Frame[63] := $3B;
+  Frame[64] := $3C;
+  Frame[65] := $3D;
+  Frame[66] := $3E;
+  Frame[67] := $3F;
+  Frame[68] := $40;
+  Frame[69] := $41;
+  Frame[70] := $42;
+  Frame[71] := $43;
+  Frame[72] := $44;
+  Frame[73] := $45;
+  Frame[74] := $46;
+  Frame[75] := $47;
+  Frame[76] := $48;
+  Frame[77] := $49;
+  Frame[78] := $4A;
+  Frame[79] := $4B;
+  Frame[80] := $4C;
+  Frame[81] := $4D;
+  Frame[82] := $4E;
+  Frame[83] := $4F;
+  Frame[84] := $50;
+  Frame[85] := $51;
+  Frame[86] := $52;
+  Frame[87] := $53;
+  Frame[88] := $54;
+  Frame[89] := $55;
+  Frame[90] := $56;
+  Frame[91] := $57;
+  Frame[92] := $58;
+  Frame[93] := $59;
+  Frame[94] := $5A;
+  Frame[95] := $5B;
+  Frame[96] := $5C;
+  Frame[97] := $5D;
+  Frame[98] := $5E;
+  Frame[99] := $5F;
+  Frame[100] := $60;
+  Frame[101] := $61;
+  Frame[102] := $62;
+  Frame[103] := $63;
+  Frame[104] := $64;
+  Frame[105] := $65;
+  Frame[106] := $66;
+  Frame[107] := $67;
+  Frame[108] := $68;
+  Frame[109] := $69;
+  Frame[110] := $6A;
+  Frame[111] := $6B;
+  Frame[112] := $6C;
+  Frame[113] := $6D;
+  Frame[114] := $6E;
+  Frame[115] := $6F;
+  Frame[116] := $70;
+  Frame[117] := $71;
+  Frame[118] := $72;
+  Frame[119] := $73;
+  Frame[120] := $74;
+  Frame[121] := $75;
+  Frame[122] := $76;
+  Frame[123] := $77;
+  Frame[124] := $78;
+  Frame[125] := $79;
+  Frame[126] := $7A;
+  Frame[127] := $7B;
+  Frame[128] := $7C;
+  Frame[129] := $7D;
+  Frame[130] := $7E;
+  Frame[131] := $7F;
+  Frame[132] := $80;
+  Frame[133] := $81;
+  Frame[134] := $82;
+  Frame[135] := $83;
+  Frame[136] := $84;
+  Frame[137] := $85;
+  Frame[138] := $86;
+  Frame[139] := $87;
+  Frame[140] := $88;
+  Frame[141] := $89;
+  Frame[142] := $8A;
+  Frame[143] := $8B;
+  Frame[144] := $8C;
+  Frame[145] := $8D;
+  Frame[146] := $8E;
+  Frame[147] := $8F;
+  Frame[148] := $90;
+  Frame[149] := $91;
+  Frame[150] := $92;
+  Frame[151] := $93;
+  Frame[152] := $94;
+  Frame[153] := $95;
+  Say('r' + IntToStr(Ath11kWmiManagementSend(Wmi, 0, 0, 65539, @Frame[0], 154, QWord($87654321), 0, True)) + ' ');
+  CompareCommand(SetName + ': mgmt assoc long', 'e1:087000002000a60100000000030001000000000021436587000000009a000000400000000100000040001100000000000' +
+      '00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313' +
+      '2333435363738393a3b080084020000000000002000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Frame[0] := $D0;
+  Frame[1] := $00;
+  Frame[2] := $00;
+  Frame[3] := $00;
+  Frame[4] := $00;
+  Frame[5] := $01;
+  Frame[6] := $02;
+  Frame[7] := $03;
+  Frame[8] := $04;
+  Frame[9] := $05;
+  Frame[10] := $06;
+  Frame[11] := $07;
+  Frame[12] := $08;
+  Frame[13] := $09;
+  Frame[14] := $0A;
+  Frame[15] := $0B;
+  Frame[16] := $0C;
+  Frame[17] := $0D;
+  Frame[18] := $0E;
+  Frame[19] := $0F;
+  Frame[20] := $10;
+  Frame[21] := $11;
+  Frame[22] := $12;
+  Frame[23] := $13;
+  Frame[24] := $14;
+  Frame[25] := $15;
+  Frame[26] := $16;
+  Frame[27] := $17;
+  Frame[28] := $18;
+  Frame[29] := $19;
+  Frame[30] := $1A;
+  Frame[31] := $1B;
+  Frame[32] := $1C;
+  Frame[33] := $1D;
+  Frame[34] := $1E;
+  Frame[35] := $1F;
+  Frame[36] := $20;
+  Frame[37] := $21;
+  Frame[38] := $22;
+  Frame[39] := $23;
+  Frame[40] := $24;
+  Frame[41] := $25;
+  Frame[42] := $26;
+  Frame[43] := $27;
+  Frame[44] := $28;
+  Frame[45] := $29;
+  Frame[46] := $2A;
+  Frame[47] := $2B;
+  Frame[48] := $2C;
+  Frame[49] := $2D;
+  Frame[50] := $2E;
+  Frame[51] := $2F;
+  Frame[52] := $30;
+  Frame[53] := $31;
+  Frame[54] := $32;
+  Frame[55] := $33;
+  Frame[56] := $34;
+  Frame[57] := $35;
+  Frame[58] := $36;
+  Frame[59] := $37;
+  Frame[60] := $38;
+  Frame[61] := $39;
+  Frame[62] := $3A;
+  Frame[63] := $3B;
+  Say('r' + IntToStr(Ath11kWmiManagementSend(Wmi, 0, 1, 7, @Frame[0], 64, QWord($1000), 2437, False)) + ' ');
+  CompareCommand(SetName + ': mgmt off channel', 'e1:087000002000a601010000000700000085090000001000000000000040000000400000000000000040001100d00000000' +
+      '00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313' +
+      '2333435363738393a3b r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  Say('r' + IntToStr(Ath11kWmiSetPowerSaveMode(Wmi, 0, 0, WmiStaPsModeEnabled)) + ' ');
+  CompareCommand(SetName + ': ps mode', 'e1:0190000008006c000000000001000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Wmm, SizeOf(Wmm), 0);
+  Wmm.AcBe.Acm := 0; Wmm.AcBe.Aifs := 3; Wmm.AcBe.Cwmin := 15; Wmm.AcBe.Cwmax := 1023; Wmm.AcBe.Txop := 0; Wmm.AcBe.NoAck := 0;
+  Wmm.AcBk.Acm := 0; Wmm.AcBk.Aifs := 7; Wmm.AcBk.Cwmin := 15; Wmm.AcBk.Cwmax := 1023; Wmm.AcBk.Txop := 0; Wmm.AcBk.NoAck := 0;
+  Wmm.AcVi.Acm := 0; Wmm.AcVi.Aifs := 2; Wmm.AcVi.Cwmin := 7; Wmm.AcVi.Cwmax := 15; Wmm.AcVi.Txop := 94; Wmm.AcVi.NoAck := 0;
+  Wmm.AcVo.Acm := 1; Wmm.AcVo.Aifs := 2; Wmm.AcVo.Cwmin := 3; Wmm.AcVo.Cwmax := 7; Wmm.AcVo.Txop := 47; Wmm.AcVo.NoAck := 1;
+  Say('r' + IntToStr(Ath11kWmiWmmUpdate(Wmi, 0, 0, Wmm, 0)) + ' ');
+  CompareCommand(SetName + ': wmm', 'e1:0d5000007800c700000000001800c7000f000000ff030000030000000000000000000000000000001800c7000f000000f' +
+      'f030000070000000000000000000000000000001800c700070000000f000000020000005e00000000000000000000001800c' +
+      '7000300000007000000020000002f000000010000000100000000000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Wmm, SizeOf(Wmm), 0);
+  Wmm.AcBe.Acm := 0; Wmm.AcBe.Aifs := 8; Wmm.AcBe.Cwmin := 9; Wmm.AcBe.Cwmax := 10; Wmm.AcBe.Txop := 255; Wmm.AcBe.NoAck := 0;
+  Wmm.AcBk.Acm := 0; Wmm.AcBk.Aifs := 15; Wmm.AcBk.Cwmin := 9; Wmm.AcBk.Cwmax := 10; Wmm.AcBk.Txop := 255; Wmm.AcBk.NoAck := 0;
+  Wmm.AcVi.Acm := 0; Wmm.AcVi.Aifs := 5; Wmm.AcVi.Cwmin := 5; Wmm.AcVi.Cwmax := 7; Wmm.AcVi.Txop := 255; Wmm.AcVi.NoAck := 0;
+  Wmm.AcVo.Acm := 0; Wmm.AcVo.Aifs := 5; Wmm.AcVo.Cwmin := 5; Wmm.AcVo.Cwmax := 5; Wmm.AcVo.Txop := 255; Wmm.AcVo.NoAck := 0;
+  Say('r' + IntToStr(Ath11kWmiWmmUpdate(Wmi, 0, 1, Wmm, 1)) + ' ');
+  CompareCommand(SetName + ': wmm mu edca', 'e1:0d5000007800c700010000001800c700090000000a00000008000000ff00000000000000000000001800c700090000000' +
+      'a0000000f000000ff00000000000000000000001800c700050000000700000005000000ff00000000000000000000001800c' +
+      '700050000000500000005000000ff000000000000000000000001000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Keepalive, SizeOf(Keepalive), 0);
+  Keepalive.VdevId := 0; Keepalive.Enabled := 1; Keepalive.Method := 1; Keepalive.Interval := 30;
+  Keepalive.SrcIp4Addr := $0A000002; Keepalive.DestIp4Addr := $0A000001;
+  Keepalive.DestMacAddr[0] := $AA; Keepalive.DestMacAddr[1] := $BB; Keepalive.DestMacAddr[2] := $CC; Keepalive.DestMacAddr[3] := $DD; Keepalive.DestMacAddr[4] := $EE; Keepalive.DestMacAddr[5] := $FF;
+  Say('r' + IntToStr(Ath11kWmiStationKeepalive(Wmi, 0, Keepalive)) + ' ');
+  CompareCommand(SetName + ': keepalive null', 'e1:05c0010010007f000000000001000000010000001e0000001000800000000000000000000000000000000000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Keepalive, SizeOf(Keepalive), 0);
+  Keepalive.VdevId := 1; Keepalive.Enabled := 1; Keepalive.Method := 2; Keepalive.Interval := 60;
+  Keepalive.SrcIp4Addr := $0A000002; Keepalive.DestIp4Addr := $0A000001;
+  Keepalive.DestMacAddr[0] := $AA; Keepalive.DestMacAddr[1] := $BB; Keepalive.DestMacAddr[2] := $CC; Keepalive.DestMacAddr[3] := $DD; Keepalive.DestMacAddr[4] := $EE; Keepalive.DestMacAddr[5] := $FF;
+  Say('r' + IntToStr(Ath11kWmiStationKeepalive(Wmi, 0, Keepalive)) + ' ');
+  CompareCommand(SetName + ': keepalive arp', 'e1:05c0010010007f000100000001000000020000003c000000100080000200000a0100000aaabbccddeeff0000 r0 ');
+  end;
+  if ServiceSet = 0 then
+  begin
+  WmiTrace := '';
+  FillChar(Keepalive, SizeOf(Keepalive), 0);
+  Keepalive.VdevId := 2; Keepalive.Enabled := 0; Keepalive.Method := 4; Keepalive.Interval := 0;
+  Keepalive.SrcIp4Addr := $0A000002; Keepalive.DestIp4Addr := $0A000001;
+  Keepalive.DestMacAddr[0] := $AA; Keepalive.DestMacAddr[1] := $BB; Keepalive.DestMacAddr[2] := $CC; Keepalive.DestMacAddr[3] := $DD; Keepalive.DestMacAddr[4] := $EE; Keepalive.DestMacAddr[5] := $FF;
+  Say('r' + IntToStr(Ath11kWmiStationKeepalive(Wmi, 0, Keepalive)) + ' ');
+  CompareCommand(SetName + ': keepalive gratuitous', 'e1:05c0010010007f0002000000000000000400000000000000100080000200000a0100000aaabbccddeeff0000 r0 ');
+  end;
   if ServiceSet = 1 then
   begin
   end;
@@ -926,5 +1906,979 @@ begin
   WmiTrace := '';
   Say('r' + IntToStr(Ath11kWmiSetCurrentCountry(Wmi, 0, 0, 'D', 'E')) + ' ');
   CompareCommand(SetName + ': country', 'e1:01a0030008005f020000000044450000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 5180;
+  Start.Channel.BandCenterFreq1 := 5210;
+  Start.Channel.Mode := 17;
+  Start.Channel.AllowHt := True;
+  Start.Channel.AllowVht := True;
+  Start.Channel.AllowHe := True;
+  Start.Channel.MaxPower := 23;
+  Start.Channel.MaxRegPower := 24;
+  Start.Channel.MaxAntennaGain := 3;
+  Start.VdevId := 0;
+  Start.BeaconInterval := 100;
+  Start.DtimPeriod := 3;
+  Start.PreferredReceiveStreams := 2;
+  Start.PreferredTransmitStreams := 2;
+  Start.PmfEnabled := True;
+  Start.HeOperations := 262128;
+  Start.RegulatoryDomain := 0;
+  Start.Ssid[0] := $68;
+  Start.Ssid[1] := $6F;
+  Start.Ssid[2] := $6D;
+  Start.Ssid[3] := $65;
+  Start.Ssid[4] := $2D;
+  Start.Ssid[5] := $6E;
+  Start.Ssid[6] := $65;
+  Start.Ssid[7] := $74;
+  Start.Ssid[8] := $77;
+  Start.Ssid[9] := $6F;
+  Start.Ssid[10] := $72;
+  Start.Ssid[11] := $6B;
+  Start.SsidLength := 12;
+  Start.HardwareCryptoDisabled := False;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, False)) + ' ');
+  CompareCommand(SetName + ': vdev start he80', 'e1:0350000068005800000000000000000064000000030000000a0000000c000000686f6d652d6e6574776f726b000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000200000002000000f0ff03000000000000000' +
+      '000000000000000000000000000180050003c1400005a1400000000000011180200001718000317000000001200 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 5500;
+  Start.Channel.BandCenterFreq1 := 5570;
+  Start.Channel.Mode := 20;
+  Start.Channel.AllowHe := True;
+  Start.Channel.ChanRadar := True;
+  Start.Channel.Passive := True;
+  Start.Channel.MaxPower := 20;
+  Start.Channel.MaxRegPower := 23;
+  Start.VdevId := 1;
+  Start.BeaconInterval := 200;
+  Start.DtimPeriod := 1;
+  Start.HiddenSsid := True;
+  Start.BeaconTransmitRate := 67;
+  Start.CacDuration := 60000;
+  Start.RegulatoryDomain := 3;
+  Start.NoaDescriptors := 1;
+  Start.MbssidFlags := 4;
+  Start.MbssidTransmitVdev := 2;
+  Start.Ssid[0] := $78;
+  Start.Ssid[1] := $78;
+  Start.Ssid[2] := $78;
+  Start.Ssid[3] := $78;
+  Start.Ssid[4] := $78;
+  Start.Ssid[5] := $78;
+  Start.Ssid[6] := $78;
+  Start.Ssid[7] := $78;
+  Start.Ssid[8] := $78;
+  Start.Ssid[9] := $78;
+  Start.Ssid[10] := $78;
+  Start.Ssid[11] := $78;
+  Start.Ssid[12] := $78;
+  Start.Ssid[13] := $78;
+  Start.Ssid[14] := $78;
+  Start.Ssid[15] := $78;
+  Start.Ssid[16] := $78;
+  Start.Ssid[17] := $78;
+  Start.Ssid[18] := $78;
+  Start.Ssid[19] := $78;
+  Start.Ssid[20] := $78;
+  Start.Ssid[21] := $78;
+  Start.Ssid[22] := $78;
+  Start.Ssid[23] := $78;
+  Start.Ssid[24] := $78;
+  Start.Ssid[25] := $78;
+  Start.Ssid[26] := $78;
+  Start.Ssid[27] := $78;
+  Start.Ssid[28] := $78;
+  Start.Ssid[29] := $78;
+  Start.Ssid[30] := $78;
+  Start.Ssid[31] := $78;
+  Start.SsidLength := 32;
+  Start.HardwareCryptoDisabled := True;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, False)) + ' ');
+  CompareCommand(SetName + ': vdev start he160 crypto off', 'e1:03500000680058000100000000000000c8000000010000001900000020000000787878787878787878787878787878787' +
+      '87878787878787878787878787878784300000000000000010000000000000000000000000000000000000060ea000003000' +
+      '000000000000400000002000000180050007c1500009a150000c215000094040200001417000014000000001200 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 5180;
+  Start.Channel.BandCenterFreq1 := 5210;
+  Start.Channel.BandCenterFreq2 := 5530;
+  Start.Channel.Mode := 14;
+  Start.Channel.Ht40plus := True;
+  Start.Channel.Freq2Radar := True;
+  Start.Channel.AllowIbss := True;
+  Start.Channel.MaxPower := 17;
+  Start.VdevId := 0;
+  Start.BeaconInterval := 100;
+  Start.DtimPeriod := 3;
+  Start.PreferredReceiveStreams := 2;
+  Start.PreferredTransmitStreams := 2;
+  Start.PmfEnabled := True;
+  Start.HeOperations := 262128;
+  Start.RegulatoryDomain := 0;
+  Start.SsidLength := 0;
+  Start.HardwareCryptoDisabled := False;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, False)) + ' ');
+  CompareCommand(SetName + ': vdev start vht80+80', 'e1:0350000068005800000000000000000064000000030000000a00000000000000000000000000000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000200000002000000f0ff03000000000000000' +
+      '000000000000000000000000000180050003c1400005a1400009a1500004e010100001100000011000000001200 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Start, SizeOf(Start), 0);
+  Start.Channel.Freq := 2437;
+  Start.Channel.BandCenterFreq1 := 2437;
+  Start.Channel.Mode := 3;
+  Start.Channel.AllowHt := True;
+  Start.Channel.MaxPower := 30;
+  Start.Channel.MaxRegPower := 30;
+  Start.VdevId := 1;
+  Start.BeaconInterval := 200;
+  Start.DtimPeriod := 1;
+  Start.HiddenSsid := True;
+  Start.BeaconTransmitRate := 67;
+  Start.CacDuration := 60000;
+  Start.RegulatoryDomain := 3;
+  Start.NoaDescriptors := 1;
+  Start.MbssidFlags := 4;
+  Start.MbssidTransmitVdev := 2;
+  Start.Ssid[0] := $69;
+  Start.Ssid[1] := $67;
+  Start.Ssid[2] := $6E;
+  Start.Ssid[3] := $6F;
+  Start.Ssid[4] := $72;
+  Start.Ssid[5] := $65;
+  Start.Ssid[6] := $64;
+  Start.SsidLength := 7;
+  Start.HardwareCryptoDisabled := False;
+  Say('r' + IntToStr(Ath11kWmiVdevStart(Wmi, 0, Start, True)) + ' ');
+  CompareCommand(SetName + ': vdev restart', 'e1:04500000680058000100000000000000c8000000010000000800000000000000000000000000000000000000000000000' +
+      '00000000000000000000000000000004300000000000000010000000000000000000000000000000000000060ea000003000' +
+      '0000000000004000000020000001800500085090000850900000000000003080000001e1e00001e000000001200 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiVdevUp(Wmi, 0, 0, 7, Address, nil, 0, 0)) + ' ');
+  CompareCommand(SetName + ': vdev up', 'e1:0550000020005c000000000007000000020000aabbcc000000000000000000000000000000000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Frame[0] := $02; Frame[1] := 0; Frame[2] := 0; Frame[3] := $AA; Frame[4] := $BB; Frame[5] := $C0;
+  Say('r' + IntToStr(Ath11kWmiVdevUp(Wmi, 0, 1, 0, Address, @Frame[0], 2, 4)) + ' ');
+  CompareCommand(SetName + ': vdev up mbssid', 'e1:0550000020005c000100000000000000020000aabbcc0000020000aabbc000000200000004000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Say('r' + IntToStr(Ath11kWmiVdevDown(Wmi, 0, 1)) + ' ');
+  CompareCommand(SetName + ': vdev down', 'e1:0750000004005e0001000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Say('r' + IntToStr(Ath11kWmiVdevStop(Wmi, 0, 2)) + ' ');
+  CompareCommand(SetName + ': vdev stop', 'e1:0650000004005d0002000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerCreate(Wmi, 0, Address, WmiPeerTypeDefault, 1)) + ' ');
+  CompareCommand(SetName + ': peer create', 'e1:016000001000610001000000020000aabbcc000000000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerDelete(Wmi, 0, Address, 1)) + ' ');
+  CompareCommand(SetName + ': peer delete', 'e1:026000000c00620001000000020000aabbcc0000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerSetParam(Wmi, 0, Address, 0, WmiPeerAuthorize, 1)) + ' ');
+  CompareCommand(SetName + ': peer set param', 'e1:046000001400640000000000020000aabbcc00000300000001000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerFlushTids(Wmi, 0, Address, $FF, 3)) + ' ');
+  CompareCommand(SetName + ': peer flush', 'e1:036000001000630003000000020000aabbcc0000ff000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Address[0] := $02; Address[1] := $00; Address[2] := $00; Address[3] := $AA; Address[4] := $BB; Address[5] := $CC;
+  Say('r' + IntToStr(Ath11kWmiPeerReorderQueueSetup(Wmi, 0, 0, Address, QWord($123456780), 6, 1, 64)) + ' ');
+  CompareCommand(SetName + ': reorder queue', 'e1:136000002400250200000000020000aabbcc0000060000008067452301000000060000000100000040000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Assoc, SizeOf(Assoc), 0);
+  Assoc.VdevId := 0;
+  Assoc.PeerNewAssoc := 1;
+  Assoc.PeerAssocid := 49153;
+  Assoc.PeerCaps := 5137;
+  Assoc.PeerListenIntval := 1;
+  Assoc.PeerHtCaps := 6639;
+  Assoc.PeerMaxMpdu := 65535;
+  Assoc.PeerMpduDensity := 4;
+  Assoc.PeerRateCaps := 2;
+  Assoc.PeerNss := 2;
+  Assoc.PeerVhtCaps := 864778674;
+  Assoc.PeerPhymode := 17;
+  Assoc.RxMaxRate := 866;
+  Assoc.RxMcsSet := 65530;
+  Assoc.TxMaxRate := 780;
+  Assoc.TxMcsSet := 65534;
+  Assoc.VhtCapable := 1;
+  Assoc.MinDataRate := 6;
+  Assoc.PeerBwRxnssOverride := 2147483649;
+  Assoc.IsPmfEnabled := True;
+  Assoc.IsWmeSet := True;
+  Assoc.QosFlag := True;
+  Assoc.ApsdFlag := True;
+  Assoc.HtFlag := True;
+  Assoc.Bw40 := True;
+  Assoc.Bw80 := True;
+  Assoc.StbcFlag := True;
+  Assoc.LdpcFlag := True;
+  Assoc.SpatialMuxFlag := True;
+  Assoc.VhtFlag := True;
+  Assoc.HeFlag := True;
+  Assoc.TwtRequester := True;
+  Assoc.NeedPtk4Way := True;
+  Assoc.NeedGtk2Way := True;
+  Assoc.AuthFlag := True;
+  Assoc.IsAssoc := True;
+  Assoc.PeerHeCapMacinfo[0] := 305419896;
+  Assoc.PeerHeCapMacinfo[1] := 154;
+  Assoc.PeerHeCapMacinfoInternal := 85;
+  Assoc.PeerHeCaps6ghz := 58;
+  Assoc.PeerHeOps := 17648;
+  Assoc.PeerLegacyRates.NumRates := 8;
+  Assoc.PeerLegacyRates.Rates[0] := 140;
+  Assoc.PeerLegacyRates.Rates[1] := 18;
+  Assoc.PeerLegacyRates.Rates[2] := 152;
+  Assoc.PeerLegacyRates.Rates[3] := 36;
+  Assoc.PeerLegacyRates.Rates[4] := 176;
+  Assoc.PeerLegacyRates.Rates[5] := 72;
+  Assoc.PeerLegacyRates.Rates[6] := 96;
+  Assoc.PeerLegacyRates.Rates[7] := 108;
+  Assoc.PeerHtRates.NumRates := 16;
+  Assoc.PeerHtRates.Rates[0] := 0;
+  Assoc.PeerHtRates.Rates[1] := 1;
+  Assoc.PeerHtRates.Rates[2] := 2;
+  Assoc.PeerHtRates.Rates[3] := 3;
+  Assoc.PeerHtRates.Rates[4] := 4;
+  Assoc.PeerHtRates.Rates[5] := 5;
+  Assoc.PeerHtRates.Rates[6] := 6;
+  Assoc.PeerHtRates.Rates[7] := 7;
+  Assoc.PeerHtRates.Rates[8] := 8;
+  Assoc.PeerHtRates.Rates[9] := 9;
+  Assoc.PeerHtRates.Rates[10] := 10;
+  Assoc.PeerHtRates.Rates[11] := 11;
+  Assoc.PeerHtRates.Rates[12] := 12;
+  Assoc.PeerHtRates.Rates[13] := 13;
+  Assoc.PeerHtRates.Rates[14] := 14;
+  Assoc.PeerHtRates.Rates[15] := 15;
+  Assoc.PeerHeMcsCount := 2;
+  Assoc.PeerHeRxMcsSet[0] := $FFFA; Assoc.PeerHeTxMcsSet[0] := $FFFA;
+  Assoc.PeerHeRxMcsSet[1] := $FFAA; Assoc.PeerHeTxMcsSet[1] := $FF00;
+  for Index := 0 to 5 do
+    Assoc.PeerMac[Index] := $10 + Index;
+  for Index := 0 to 2 do
+    Assoc.PeerHeCapPhyinfo[Index] := LongWord($01020304 * (Index + 1));
+  Assoc.PeerPpet.NumssM1 := 1; Assoc.PeerPpet.RuBitMask := 7;
+  for Index := 0 to 7 do
+    Assoc.PeerPpet.Ppet16Ppet8Ru3Ru0[Index] := $11 * Index;
+  Say('r' + IntToStr(Ath11kWmiPeerAssoc(Wmi, 0, Assoc, False)) + ' ');
+  CompareCommand(SetName + ': peer assoc he', 'e1:05600000a00065001011121314150000000000000100000001c0000016bc610e1114000001000000ef190000ffff00000' +
+      '40000000200000002000000b2798b33110000000000000000000000080000001000000001000080010000000700000000000' +
+      '0001100000022000000330000004400000055000000660000007700000078563412f044000004030201080604020c0906030' +
+      '20000009a00000055000000060000003a000000080011008c129824b048606c10001100000102030405060708090a0b0c0d0' +
+      'e0f140066000c030000feff000062030000faff0000000000001800120008008502faff0000faff000008008502aaff00000' +
+      '0ff0000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Assoc, SizeOf(Assoc), 0);
+  Assoc.VdevId := 0;
+  Assoc.PeerNewAssoc := 1;
+  Assoc.PeerAssocid := 49153;
+  Assoc.PeerCaps := 5137;
+  Assoc.PeerListenIntval := 1;
+  Assoc.PeerHtCaps := 6639;
+  Assoc.PeerMaxMpdu := 65535;
+  Assoc.PeerMpduDensity := 4;
+  Assoc.PeerRateCaps := 2;
+  Assoc.PeerNss := 2;
+  Assoc.PeerVhtCaps := 864778674;
+  Assoc.PeerPhymode := 17;
+  Assoc.RxMaxRate := 866;
+  Assoc.RxMcsSet := 65530;
+  Assoc.TxMaxRate := 780;
+  Assoc.TxMcsSet := 65534;
+  Assoc.VhtCapable := 1;
+  Assoc.MinDataRate := 6;
+  Assoc.PeerBwRxnssOverride := 2147483649;
+  Assoc.IsPmfEnabled := True;
+  Assoc.IsWmeSet := True;
+  Assoc.QosFlag := True;
+  Assoc.ApsdFlag := True;
+  Assoc.HtFlag := True;
+  Assoc.Bw40 := True;
+  Assoc.Bw80 := True;
+  Assoc.StbcFlag := True;
+  Assoc.LdpcFlag := True;
+  Assoc.SpatialMuxFlag := True;
+  Assoc.VhtFlag := True;
+  Assoc.HeFlag := True;
+  Assoc.TwtRequester := True;
+  Assoc.NeedPtk4Way := True;
+  Assoc.NeedGtk2Way := True;
+  Assoc.AuthFlag := True;
+  Assoc.IsAssoc := True;
+  Assoc.PeerHeCapMacinfo[0] := 305419896;
+  Assoc.PeerHeCapMacinfo[1] := 154;
+  Assoc.PeerHeCapMacinfoInternal := 85;
+  Assoc.PeerHeCaps6ghz := 58;
+  Assoc.PeerHeOps := 17648;
+  Assoc.PeerLegacyRates.NumRates := 5;
+  Assoc.PeerLegacyRates.Rates[0] := 140;
+  Assoc.PeerLegacyRates.Rates[1] := 18;
+  Assoc.PeerLegacyRates.Rates[2] := 152;
+  Assoc.PeerLegacyRates.Rates[3] := 36;
+  Assoc.PeerLegacyRates.Rates[4] := 176;
+  Assoc.PeerHtRates.NumRates := 7;
+  Assoc.PeerHtRates.Rates[0] := 0;
+  Assoc.PeerHtRates.Rates[1] := 1;
+  Assoc.PeerHtRates.Rates[2] := 2;
+  Assoc.PeerHtRates.Rates[3] := 3;
+  Assoc.PeerHtRates.Rates[4] := 4;
+  Assoc.PeerHtRates.Rates[5] := 5;
+  Assoc.PeerHtRates.Rates[6] := 6;
+  Assoc.PeerHeMcsCount := 1;
+  Assoc.PeerHeRxMcsSet[0] := $1; Assoc.PeerHeTxMcsSet[0] := $2;
+  for Index := 0 to 5 do
+    Assoc.PeerMac[Index] := $10 + Index;
+  for Index := 0 to 2 do
+    Assoc.PeerHeCapPhyinfo[Index] := LongWord($01020304 * (Index + 1));
+  Assoc.PeerPpet.NumssM1 := 1; Assoc.PeerPpet.RuBitMask := 7;
+  for Index := 0 to 7 do
+    Assoc.PeerPpet.Ppet16Ppet8Ru3Ru0[Index] := $11 * Index;
+  Say('r' + IntToStr(Ath11kWmiPeerAssoc(Wmi, 0, Assoc, True)) + ' ');
+  CompareCommand(SetName + ': peer assoc he crypto off', 'e1:05600000a00065001011121314150000000000000100000001c0000017bc610e1114000001000000ef190000ffff00000' +
+      '40000000200000002000000b2798b33110000000000000000000000050000000700000001000080010000000700000000000' +
+      '0001100000022000000330000004400000055000000660000007700000078563412f044000004030201080604020c0906030' +
+      '10000009a00000055000000060000003a000000080011008c129824b0000000080011000001020304050600140066000c030' +
+      '000feff000062030000faff0000000000000c001200080085020100000002000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Assoc, SizeOf(Assoc), 0);
+  Assoc.VdevId := 2;
+  Assoc.PeerNewAssoc := 1;
+  Assoc.PeerAssocid := 3;
+  Assoc.PeerCaps := 33;
+  Assoc.PeerListenIntval := 10;
+  Assoc.PeerNss := 1;
+  Assoc.PeerPhymode := 3;
+  Assoc.IsWmeSet := False;
+  Assoc.HtFlag := True;
+  Assoc.QosFlag := True;
+  Assoc.AuthFlag := True;
+  Assoc.StaticMimopsFlag := True;
+  Assoc.DynamicMimopsFlag := True;
+  Assoc.Bw160 := True;
+  Assoc.TwtResponder := True;
+  Assoc.NeedPtk4Way := True;
+  Assoc.SafeModeEnabled := True;
+  Assoc.NeedGtk2Way := True;
+  Assoc.IsAssoc := True;
+  Assoc.PeerLegacyRates.NumRates := 3;
+  Assoc.PeerLegacyRates.Rates[0] := 140;
+  Assoc.PeerLegacyRates.Rates[1] := 18;
+  Assoc.PeerLegacyRates.Rates[2] := 152;
+  Assoc.PeerHtRates.NumRates := 0;
+  Assoc.PeerHeMcsCount := 0;
+  for Index := 0 to 5 do
+    Assoc.PeerMac[Index] := $10 + Index;
+  for Index := 0 to 2 do
+    Assoc.PeerHeCapPhyinfo[Index] := LongWord($01020304 * (Index + 1));
+  Assoc.PeerPpet.NumssM1 := 1; Assoc.PeerPpet.RuBitMask := 7;
+  for Index := 0 to 7 do
+    Assoc.PeerPpet.Ppet16Ppet8Ru3Ru0[Index] := $11 * Index;
+  Say('r' + IntToStr(Ath11kWmiPeerAssoc(Wmi, 0, Assoc, False)) + ' ');
+  CompareCommand(SetName + ': peer assoc open', 'e1:05600000a0006500101112131415000002000000010000000300000000000000210000000a00000000000000000000000' +
+      '0000000000000000100000000000000030000000000000000000000030000000000000000000000010000000700000000000' +
+      '00011000000220000003300000044000000550000006600000077000000000000000000000004030201080604020c0906030' +
+      '000000000000000000000000000000000000000040011008c129800000011001400660000000000000000000000000000000' +
+      '0000000000000001200 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 0;
+  Key.KeyIndex := 0;
+  Key.KeyFlags := 1;
+  Key.KeyCipher := 4;
+  Key.Key[0] := $40;
+  Key.Key[1] := $41;
+  Key.Key[2] := $42;
+  Key.Key[3] := $43;
+  Key.Key[4] := $44;
+  Key.Key[5] := $45;
+  Key.Key[6] := $46;
+  Key.Key[7] := $47;
+  Key.Key[8] := $48;
+  Key.Key[9] := $49;
+  Key.Key[10] := $4A;
+  Key.Key[11] := $4B;
+  Key.Key[12] := $4C;
+  Key.Key[13] := $4D;
+  Key.Key[14] := $4E;
+  Key.Key[15] := $4F;
+  Key.Key[16] := $00;
+  Key.Key[17] := $00;
+  Key.Key[18] := $00;
+  Key.Key[19] := $00;
+  Key.Key[20] := $00;
+  Key.Key[21] := $00;
+  Key.Key[22] := $00;
+  Key.Key[23] := $00;
+  Key.Key[24] := $00;
+  Key.Key[25] := $00;
+  Key.Key[26] := $00;
+  Key.Key[27] := $00;
+  Key.Key[28] := $00;
+  Key.Key[29] := $00;
+  Key.Key[30] := $00;
+  Key.Key[31] := $00;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 16;
+  Key.ReceiveSequenceCounter := QWord($0);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key ccmp', 'e1:0950000064006000000000000011223344550000000000000100000004000000000000000000000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000' +
+      '000000000000000000010001100404142434445464748494a4b4c4d4e4f r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 0;
+  Key.KeyIndex := 2;
+  Key.KeyFlags := 2;
+  Key.KeyCipher := 10;
+  Key.Key[0] := $80;
+  Key.Key[1] := $81;
+  Key.Key[2] := $82;
+  Key.Key[3] := $83;
+  Key.Key[4] := $84;
+  Key.Key[5] := $85;
+  Key.Key[6] := $86;
+  Key.Key[7] := $87;
+  Key.Key[8] := $88;
+  Key.Key[9] := $89;
+  Key.Key[10] := $8A;
+  Key.Key[11] := $8B;
+  Key.Key[12] := $8C;
+  Key.Key[13] := $8D;
+  Key.Key[14] := $8E;
+  Key.Key[15] := $8F;
+  Key.Key[16] := $90;
+  Key.Key[17] := $91;
+  Key.Key[18] := $92;
+  Key.Key[19] := $93;
+  Key.Key[20] := $94;
+  Key.Key[21] := $95;
+  Key.Key[22] := $96;
+  Key.Key[23] := $97;
+  Key.Key[24] := $98;
+  Key.Key[25] := $99;
+  Key.Key[26] := $9A;
+  Key.Key[27] := $9B;
+  Key.Key[28] := $9C;
+  Key.Key[29] := $9D;
+  Key.Key[30] := $9E;
+  Key.Key[31] := $9F;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 32;
+  Key.ReceiveSequenceCounter := QWord($112233445566);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key gcmp-256 group', 'e1:095000006400600000000000001122334455000002000000020000000a000000665544332211000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000' +
+      '000000000000000000020001100808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 1;
+  Key.KeyIndex := 1;
+  Key.KeyFlags := 2;
+  Key.KeyCipher := 3;
+  Key.TransmitMicLength := 8;
+  Key.ReceiveMicLength := 8;
+  Key.Key[0] := $01;
+  Key.Key[1] := $02;
+  Key.Key[2] := $03;
+  Key.Key[3] := $04;
+  Key.Key[4] := $05;
+  Key.Key[5] := $06;
+  Key.Key[6] := $07;
+  Key.Key[7] := $08;
+  Key.Key[8] := $09;
+  Key.Key[9] := $0A;
+  Key.Key[10] := $0B;
+  Key.Key[11] := $0C;
+  Key.Key[12] := $0D;
+  Key.Key[13] := $0E;
+  Key.Key[14] := $0F;
+  Key.Key[15] := $10;
+  Key.Key[16] := $11;
+  Key.Key[17] := $12;
+  Key.Key[18] := $13;
+  Key.Key[19] := $14;
+  Key.Key[20] := $15;
+  Key.Key[21] := $16;
+  Key.Key[22] := $17;
+  Key.Key[23] := $18;
+  Key.Key[24] := $19;
+  Key.Key[25] := $1A;
+  Key.Key[26] := $1B;
+  Key.Key[27] := $1C;
+  Key.Key[28] := $1D;
+  Key.Key[29] := $1E;
+  Key.Key[30] := $1F;
+  Key.Key[31] := $20;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 32;
+  Key.ReceiveSequenceCounter := QWord($7);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key tkip', 'e1:0950000064006000010000000011223344550000010000000200000003000000070000000000000000000000000000000' +
+      '0000000000000000000000000000000000000000000000000000000000000000000000000000000200000000800000008000' +
+      '0000000000000000000200011000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Key, SizeOf(Key), 0);
+  Key.VdevId := 0;
+  Key.KeyIndex := 3;
+  Key.KeyFlags := 0;
+  Key.KeyCipher := 1;
+  Key.Key[0] := $09;
+  Key.Key[1] := $0A;
+  Key.Key[2] := $0B;
+  Key.Key[3] := $0C;
+  Key.Key[4] := $0D;
+  Key.Key[5] := $0E;
+  Key.Key[6] := $0F;
+  Key.Key[7] := $10;
+  Key.Key[8] := $11;
+  Key.Key[9] := $12;
+  Key.Key[10] := $13;
+  Key.Key[11] := $14;
+  Key.Key[12] := $15;
+  Key.Key[13] := $00;
+  Key.Key[14] := $00;
+  Key.Key[15] := $00;
+  Key.Key[16] := $00;
+  Key.Key[17] := $00;
+  Key.Key[18] := $00;
+  Key.Key[19] := $00;
+  Key.Key[20] := $00;
+  Key.Key[21] := $00;
+  Key.Key[22] := $00;
+  Key.Key[23] := $00;
+  Key.Key[24] := $00;
+  Key.Key[25] := $00;
+  Key.Key[26] := $00;
+  Key.Key[27] := $00;
+  Key.Key[28] := $00;
+  Key.Key[29] := $00;
+  Key.Key[30] := $00;
+  Key.Key[31] := $00;
+  Key.Key[32] := $00;
+  Key.Key[33] := $00;
+  Key.Key[34] := $00;
+  Key.Key[35] := $00;
+  Key.Address[0] := $00; Key.Address[1] := $11; Key.Address[2] := $22; Key.Address[3] := $33; Key.Address[4] := $44; Key.Address[5] := $55;
+  Key.KeyLength := 13;
+  Key.ReceiveSequenceCounter := QWord($0);
+  Say('r' + IntToStr(Ath11kWmiVdevInstallKey(Wmi, 0, Key)) + ' ');
+  CompareCommand(SetName + ': install key odd', 'e1:0950000064006000000000000011223344550000030000000000000001000000000000000000000000000000000000000' +
+      '00000000000000000000000000000000000000000000000000000000000000000000000000000000d0000000000000000000' +
+      '000000000000000000010001100090a0b0c0d0e0f101112131415000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Frame[0] := $B0;
+  Frame[1] := $00;
+  Frame[2] := $3A;
+  Frame[3] := $01;
+  Frame[4] := $02;
+  Frame[5] := $00;
+  Frame[6] := $00;
+  Frame[7] := $AA;
+  Frame[8] := $BB;
+  Frame[9] := $CC;
+  Frame[10] := $02;
+  Frame[11] := $00;
+  Frame[12] := $00;
+  Frame[13] := $AA;
+  Frame[14] := $BB;
+  Frame[15] := $CC;
+  Frame[16] := $02;
+  Frame[17] := $00;
+  Frame[18] := $00;
+  Frame[19] := $AA;
+  Frame[20] := $BB;
+  Frame[21] := $CC;
+  Frame[22] := $10;
+  Frame[23] := $00;
+  Frame[24] := $00;
+  Frame[25] := $00;
+  Frame[26] := $01;
+  Frame[27] := $00;
+  Frame[28] := $00;
+  Frame[29] := $00;
+  Say('r' + IntToStr(Ath11kWmiManagementSend(Wmi, 0, 0, 5, @Frame[0], 30, QWord($7FE01234), 0, False)) + ' ');
+  CompareCommand(SetName + ': mgmt auth', 'e1:087000002000a6010000000005000000000000003412e07f000000001e0000001e000000000000001e001100b0003a010' +
+      '20000aabbcc020000aabbcc020000aabbcc10000000010000000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Frame[0] := $00;
+  Frame[1] := $00;
+  Frame[2] := $00;
+  Frame[3] := $00;
+  Frame[4] := $00;
+  Frame[5] := $01;
+  Frame[6] := $02;
+  Frame[7] := $03;
+  Frame[8] := $04;
+  Frame[9] := $05;
+  Frame[10] := $06;
+  Frame[11] := $07;
+  Frame[12] := $08;
+  Frame[13] := $09;
+  Frame[14] := $0A;
+  Frame[15] := $0B;
+  Frame[16] := $0C;
+  Frame[17] := $0D;
+  Frame[18] := $0E;
+  Frame[19] := $0F;
+  Frame[20] := $10;
+  Frame[21] := $11;
+  Frame[22] := $12;
+  Frame[23] := $13;
+  Frame[24] := $14;
+  Frame[25] := $15;
+  Frame[26] := $16;
+  Frame[27] := $17;
+  Frame[28] := $18;
+  Frame[29] := $19;
+  Frame[30] := $1A;
+  Frame[31] := $1B;
+  Frame[32] := $1C;
+  Frame[33] := $1D;
+  Frame[34] := $1E;
+  Frame[35] := $1F;
+  Frame[36] := $20;
+  Frame[37] := $21;
+  Frame[38] := $22;
+  Frame[39] := $23;
+  Frame[40] := $24;
+  Frame[41] := $25;
+  Frame[42] := $26;
+  Frame[43] := $27;
+  Frame[44] := $28;
+  Frame[45] := $29;
+  Frame[46] := $2A;
+  Frame[47] := $2B;
+  Frame[48] := $2C;
+  Frame[49] := $2D;
+  Frame[50] := $2E;
+  Frame[51] := $2F;
+  Frame[52] := $30;
+  Frame[53] := $31;
+  Frame[54] := $32;
+  Frame[55] := $33;
+  Frame[56] := $34;
+  Frame[57] := $35;
+  Frame[58] := $36;
+  Frame[59] := $37;
+  Frame[60] := $38;
+  Frame[61] := $39;
+  Frame[62] := $3A;
+  Frame[63] := $3B;
+  Frame[64] := $3C;
+  Frame[65] := $3D;
+  Frame[66] := $3E;
+  Frame[67] := $3F;
+  Frame[68] := $40;
+  Frame[69] := $41;
+  Frame[70] := $42;
+  Frame[71] := $43;
+  Frame[72] := $44;
+  Frame[73] := $45;
+  Frame[74] := $46;
+  Frame[75] := $47;
+  Frame[76] := $48;
+  Frame[77] := $49;
+  Frame[78] := $4A;
+  Frame[79] := $4B;
+  Frame[80] := $4C;
+  Frame[81] := $4D;
+  Frame[82] := $4E;
+  Frame[83] := $4F;
+  Frame[84] := $50;
+  Frame[85] := $51;
+  Frame[86] := $52;
+  Frame[87] := $53;
+  Frame[88] := $54;
+  Frame[89] := $55;
+  Frame[90] := $56;
+  Frame[91] := $57;
+  Frame[92] := $58;
+  Frame[93] := $59;
+  Frame[94] := $5A;
+  Frame[95] := $5B;
+  Frame[96] := $5C;
+  Frame[97] := $5D;
+  Frame[98] := $5E;
+  Frame[99] := $5F;
+  Frame[100] := $60;
+  Frame[101] := $61;
+  Frame[102] := $62;
+  Frame[103] := $63;
+  Frame[104] := $64;
+  Frame[105] := $65;
+  Frame[106] := $66;
+  Frame[107] := $67;
+  Frame[108] := $68;
+  Frame[109] := $69;
+  Frame[110] := $6A;
+  Frame[111] := $6B;
+  Frame[112] := $6C;
+  Frame[113] := $6D;
+  Frame[114] := $6E;
+  Frame[115] := $6F;
+  Frame[116] := $70;
+  Frame[117] := $71;
+  Frame[118] := $72;
+  Frame[119] := $73;
+  Frame[120] := $74;
+  Frame[121] := $75;
+  Frame[122] := $76;
+  Frame[123] := $77;
+  Frame[124] := $78;
+  Frame[125] := $79;
+  Frame[126] := $7A;
+  Frame[127] := $7B;
+  Frame[128] := $7C;
+  Frame[129] := $7D;
+  Frame[130] := $7E;
+  Frame[131] := $7F;
+  Frame[132] := $80;
+  Frame[133] := $81;
+  Frame[134] := $82;
+  Frame[135] := $83;
+  Frame[136] := $84;
+  Frame[137] := $85;
+  Frame[138] := $86;
+  Frame[139] := $87;
+  Frame[140] := $88;
+  Frame[141] := $89;
+  Frame[142] := $8A;
+  Frame[143] := $8B;
+  Frame[144] := $8C;
+  Frame[145] := $8D;
+  Frame[146] := $8E;
+  Frame[147] := $8F;
+  Frame[148] := $90;
+  Frame[149] := $91;
+  Frame[150] := $92;
+  Frame[151] := $93;
+  Frame[152] := $94;
+  Frame[153] := $95;
+  Say('r' + IntToStr(Ath11kWmiManagementSend(Wmi, 0, 0, 65539, @Frame[0], 154, QWord($87654321), 0, True)) + ' ');
+  CompareCommand(SetName + ': mgmt assoc long', 'e1:087000002000a60100000000030001000000000021436587000000009a000000400000000100000040001100000000000' +
+      '00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313' +
+      '2333435363738393a3b080084020000000000002000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Frame[0] := $D0;
+  Frame[1] := $00;
+  Frame[2] := $00;
+  Frame[3] := $00;
+  Frame[4] := $00;
+  Frame[5] := $01;
+  Frame[6] := $02;
+  Frame[7] := $03;
+  Frame[8] := $04;
+  Frame[9] := $05;
+  Frame[10] := $06;
+  Frame[11] := $07;
+  Frame[12] := $08;
+  Frame[13] := $09;
+  Frame[14] := $0A;
+  Frame[15] := $0B;
+  Frame[16] := $0C;
+  Frame[17] := $0D;
+  Frame[18] := $0E;
+  Frame[19] := $0F;
+  Frame[20] := $10;
+  Frame[21] := $11;
+  Frame[22] := $12;
+  Frame[23] := $13;
+  Frame[24] := $14;
+  Frame[25] := $15;
+  Frame[26] := $16;
+  Frame[27] := $17;
+  Frame[28] := $18;
+  Frame[29] := $19;
+  Frame[30] := $1A;
+  Frame[31] := $1B;
+  Frame[32] := $1C;
+  Frame[33] := $1D;
+  Frame[34] := $1E;
+  Frame[35] := $1F;
+  Frame[36] := $20;
+  Frame[37] := $21;
+  Frame[38] := $22;
+  Frame[39] := $23;
+  Frame[40] := $24;
+  Frame[41] := $25;
+  Frame[42] := $26;
+  Frame[43] := $27;
+  Frame[44] := $28;
+  Frame[45] := $29;
+  Frame[46] := $2A;
+  Frame[47] := $2B;
+  Frame[48] := $2C;
+  Frame[49] := $2D;
+  Frame[50] := $2E;
+  Frame[51] := $2F;
+  Frame[52] := $30;
+  Frame[53] := $31;
+  Frame[54] := $32;
+  Frame[55] := $33;
+  Frame[56] := $34;
+  Frame[57] := $35;
+  Frame[58] := $36;
+  Frame[59] := $37;
+  Frame[60] := $38;
+  Frame[61] := $39;
+  Frame[62] := $3A;
+  Frame[63] := $3B;
+  Say('r' + IntToStr(Ath11kWmiManagementSend(Wmi, 0, 1, 7, @Frame[0], 64, QWord($1000), 2437, False)) + ' ');
+  CompareCommand(SetName + ': mgmt off channel', 'e1:087000002000a601010000000700000085090000001000000000000040000000400000000000000040001100d00000000' +
+      '00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313' +
+      '2333435363738393a3b r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  Say('r' + IntToStr(Ath11kWmiSetPowerSaveMode(Wmi, 0, 0, WmiStaPsModeEnabled)) + ' ');
+  CompareCommand(SetName + ': ps mode', 'e1:0190000008006c000000000001000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Wmm, SizeOf(Wmm), 0);
+  Wmm.AcBe.Acm := 0; Wmm.AcBe.Aifs := 3; Wmm.AcBe.Cwmin := 15; Wmm.AcBe.Cwmax := 1023; Wmm.AcBe.Txop := 0; Wmm.AcBe.NoAck := 0;
+  Wmm.AcBk.Acm := 0; Wmm.AcBk.Aifs := 7; Wmm.AcBk.Cwmin := 15; Wmm.AcBk.Cwmax := 1023; Wmm.AcBk.Txop := 0; Wmm.AcBk.NoAck := 0;
+  Wmm.AcVi.Acm := 0; Wmm.AcVi.Aifs := 2; Wmm.AcVi.Cwmin := 7; Wmm.AcVi.Cwmax := 15; Wmm.AcVi.Txop := 94; Wmm.AcVi.NoAck := 0;
+  Wmm.AcVo.Acm := 1; Wmm.AcVo.Aifs := 2; Wmm.AcVo.Cwmin := 3; Wmm.AcVo.Cwmax := 7; Wmm.AcVo.Txop := 47; Wmm.AcVo.NoAck := 1;
+  Say('r' + IntToStr(Ath11kWmiWmmUpdate(Wmi, 0, 0, Wmm, 0)) + ' ');
+  CompareCommand(SetName + ': wmm', 'e1:0d5000007800c700000000001800c7000f000000ff030000030000000000000000000000000000001800c7000f000000f' +
+      'f030000070000000000000000000000000000001800c700070000000f000000020000005e00000000000000000000001800c' +
+      '7000300000007000000020000002f000000010000000100000000000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Wmm, SizeOf(Wmm), 0);
+  Wmm.AcBe.Acm := 0; Wmm.AcBe.Aifs := 8; Wmm.AcBe.Cwmin := 9; Wmm.AcBe.Cwmax := 10; Wmm.AcBe.Txop := 255; Wmm.AcBe.NoAck := 0;
+  Wmm.AcBk.Acm := 0; Wmm.AcBk.Aifs := 15; Wmm.AcBk.Cwmin := 9; Wmm.AcBk.Cwmax := 10; Wmm.AcBk.Txop := 255; Wmm.AcBk.NoAck := 0;
+  Wmm.AcVi.Acm := 0; Wmm.AcVi.Aifs := 5; Wmm.AcVi.Cwmin := 5; Wmm.AcVi.Cwmax := 7; Wmm.AcVi.Txop := 255; Wmm.AcVi.NoAck := 0;
+  Wmm.AcVo.Acm := 0; Wmm.AcVo.Aifs := 5; Wmm.AcVo.Cwmin := 5; Wmm.AcVo.Cwmax := 5; Wmm.AcVo.Txop := 255; Wmm.AcVo.NoAck := 0;
+  Say('r' + IntToStr(Ath11kWmiWmmUpdate(Wmi, 0, 1, Wmm, 1)) + ' ');
+  CompareCommand(SetName + ': wmm mu edca', 'e1:0d5000007800c700010000001800c700090000000a00000008000000ff00000000000000000000001800c700090000000' +
+      'a0000000f000000ff00000000000000000000001800c700050000000700000005000000ff00000000000000000000001800c' +
+      '700050000000500000005000000ff000000000000000000000001000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Keepalive, SizeOf(Keepalive), 0);
+  Keepalive.VdevId := 0; Keepalive.Enabled := 1; Keepalive.Method := 1; Keepalive.Interval := 30;
+  Keepalive.SrcIp4Addr := $0A000002; Keepalive.DestIp4Addr := $0A000001;
+  Keepalive.DestMacAddr[0] := $AA; Keepalive.DestMacAddr[1] := $BB; Keepalive.DestMacAddr[2] := $CC; Keepalive.DestMacAddr[3] := $DD; Keepalive.DestMacAddr[4] := $EE; Keepalive.DestMacAddr[5] := $FF;
+  Say('r' + IntToStr(Ath11kWmiStationKeepalive(Wmi, 0, Keepalive)) + ' ');
+  CompareCommand(SetName + ': keepalive null', 'e1:05c0010010007f000000000001000000010000001e0000001000800000000000000000000000000000000000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Keepalive, SizeOf(Keepalive), 0);
+  Keepalive.VdevId := 1; Keepalive.Enabled := 1; Keepalive.Method := 2; Keepalive.Interval := 60;
+  Keepalive.SrcIp4Addr := $0A000002; Keepalive.DestIp4Addr := $0A000001;
+  Keepalive.DestMacAddr[0] := $AA; Keepalive.DestMacAddr[1] := $BB; Keepalive.DestMacAddr[2] := $CC; Keepalive.DestMacAddr[3] := $DD; Keepalive.DestMacAddr[4] := $EE; Keepalive.DestMacAddr[5] := $FF;
+  Say('r' + IntToStr(Ath11kWmiStationKeepalive(Wmi, 0, Keepalive)) + ' ');
+  CompareCommand(SetName + ': keepalive arp', 'e1:05c0010010007f000100000001000000020000003c000000100080000200000a0100000aaabbccddeeff0000 r0 ');
+  end;
+  if ServiceSet = 1 then
+  begin
+  WmiTrace := '';
+  FillChar(Keepalive, SizeOf(Keepalive), 0);
+  Keepalive.VdevId := 2; Keepalive.Enabled := 0; Keepalive.Method := 4; Keepalive.Interval := 0;
+  Keepalive.SrcIp4Addr := $0A000002; Keepalive.DestIp4Addr := $0A000001;
+  Keepalive.DestMacAddr[0] := $AA; Keepalive.DestMacAddr[1] := $BB; Keepalive.DestMacAddr[2] := $CC; Keepalive.DestMacAddr[3] := $DD; Keepalive.DestMacAddr[4] := $EE; Keepalive.DestMacAddr[5] := $FF;
+  Say('r' + IntToStr(Ath11kWmiStationKeepalive(Wmi, 0, Keepalive)) + ' ');
+  CompareCommand(SetName + ': keepalive gratuitous', 'e1:05c0010010007f0002000000000000000400000000000000100080000200000a0100000aaabbccddeeff0000 r0 ');
   end;
 end;

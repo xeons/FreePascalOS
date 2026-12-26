@@ -89,7 +89,7 @@ static struct sk_buff *ath11k_htc_alloc_skb(struct ath11k_base *ab, int size)
 static void *skb_push(struct sk_buff *s, u32 n) { s->data -= n; s->len += n; return s->data; }
 #define skb_pull(s, n) ((s)->data += (n), (s)->len -= (n))
 #define dev_kfree_skb(s) free(s)
-struct ath11k_skb_cb { u8 x[48]; };
+struct ath11k_skb_cb { dma_addr_t paddr; u8 x[40]; };
 #define ATH11K_SKB_CB(s) ((struct ath11k_skb_cb *)(s)->cb)
 #define kzalloc(n, f) calloc(1, n)
 struct ath11k_dbring_cap { u32 pdev_id; u32 id; u32 min_elem; u32 min_buf_sz; u32 min_buf_align; };
@@ -102,7 +102,7 @@ struct ath11k_base {
 	struct ath11k_wmi_base wmi_ab;
 	struct ath11k_targ_cap target_caps;
 	struct { u32 num_vdevs, num_peers; bool single_pdev_only, credit_flow; u32 num_rxdma_per_pdev, max_radios;
-		 const struct ath11k_hw_ops_stub *hw_ops; } hw_params;
+		 const struct ath11k_hw_ops_stub *hw_ops; bool support_off_channel_tx; } hw_params;
 	int num_radios;
 	struct ath11k_pdev pdevs[MAX_RADIOS];
 	struct { u8 supported_bands; u8 pdev_id; } target_pdev_ids[MAX_RADIOS];

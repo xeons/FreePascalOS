@@ -39,7 +39,8 @@ uses
   QualcommWireless.WmiDefinitions,
   QualcommWireless.Htc,
   QualcommWireless.Wmi,
-  QualcommWireless.WmiCommands;
+  QualcommWireless.WmiCommands,
+  QualcommWireless.WmiPeerCommands;
 
 var
   WmiTrace: string;
