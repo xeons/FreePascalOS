@@ -111,6 +111,7 @@ type
   PTrb = ^TTrb;
 
   { A ring the driver produces TRBs on. }
+  PProducerRing = ^TProducerRing;
   TProducerRing = record
     Trbs: PTrb;
     { Where the controller finds the ring (Io.Dma), and its page as
