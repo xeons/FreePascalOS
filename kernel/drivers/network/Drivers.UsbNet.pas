@@ -82,6 +82,8 @@ const
   UsbNetEventSetRxMode = $10;
   UsbNetEventCarrierOn = $20;
   UsbNetEventStatusSplit = $40;
+  { The multicast addresses kept for a minidriver's hash filter. }
+  UsbNetMaximumMulticast = 64;
 
 type
   PUsbNet = ^TUsbNet;
@@ -112,6 +114,8 @@ type
       Capacity: LongWord; out Taken: Integer): LongWord;
     { The receive filter changed (the device's thread). }
     SetRxMode: procedure(Net: PUsbNet);
+    { usbnet_stop's info->stop: before the unbind, the device there. }
+    Stop: procedure(Net: PUsbNet);
   end;
 
   { cdc_ether's struct cdc_state. }
@@ -163,6 +167,8 @@ type
     Promiscuous: Boolean;
     AllMulticast: Boolean;
     MulticastCount: LongWord;
+    { The first UsbNetMaximumMulticast addresses (under Lock). }
+    MulticastAddresses: array[0..UsbNetMaximumMulticast - 1] of TEthernetAddress;
     RxSpeed: LongWord;
     TxSpeed: LongWord;
     RequestId: LongWord;
@@ -750,10 +756,20 @@ end;
 procedure SetMulticastFilter(Context: Pointer; Addresses: PEthernetAddress; Count: LongWord; AllMulticast: Boolean);
 var
   Net: PUsbNet;
+  Index: LongWord;
+  PreviousLevel: TPriorityLevel;
 begin
   Net := PUsbNet(Context);
+  PreviousLevel := AcquireSpinLock(Net^.Lock);
   Net^.MulticastCount := Count;
   Net^.AllMulticast := AllMulticast;
+  Index := 0;
+  while (Index < Count) and (Index < UsbNetMaximumMulticast) do
+  begin
+    Net^.MulticastAddresses[Index] := Addresses[Index];
+    Inc(Index);
+  end;
+  ReleaseSpinLock(Net^.Lock, PreviousLevel);
   UsbNetDeferEvent(Net, UsbNetEventSetRxMode);
 end;
 
@@ -1106,6 +1122,8 @@ begin
   Net^.Stopping := True;
   SignalEvent(Net^.Wake);
   WaitForEventWithOptions(Net^.Ended, ThreadEndMilliseconds, False);
+  if (Net^.Info^.Stop <> nil) and Net^.Opened and not Usb^.IsGone then
+    Net^.Info^.Stop(Net);
   if (Net^.Info^.Unbind <> nil) and not Usb^.IsGone then
     Net^.Info^.Unbind(Net);
   if Net^.Registered then

@@ -1049,6 +1049,24 @@ rule usb usb:v8087p095Aic02isc0Dip00
 rule usb usb:v17E9ic02isc0Dip00
 rule usb usb:ic02isc0Dip00
 
+module ax88179-178a
+description ASIX AX88179 and AX88178A USB Gigabit Ethernet adapters and docks
+roots Drivers.UsbAx88179
+entry usb-drivers Drivers.UsbAx88179 RegisterAx88179Driver
+rule usb usb:v0B95p1790icFFiscFFip00
+rule usb usb:v0B95p178AicFFiscFFip00
+rule usb usb:v04B4p3610icFFiscFFip00
+rule usb usb:v2001p4A00icFFiscFFip00
+rule usb usb:v0DF6p0072icFFiscFFip00
+rule usb usb:v04E8pA100icFFiscFFip00
+rule usb usb:v17EFp304BicFFiscFFip00
+rule usb usb:v050Dp0128icFFiscFFip00
+rule usb usb:v0930p0A13icFFiscFFip00
+rule usb usb:v0711p0179icFFiscFFip00
+rule usb usb:v07C9p000EicFFiscFFip00
+rule usb usb:v07C9p000FicFFiscFFip00
+rule usb usb:v07C9p0010icFFiscFFip00
+
 module hid-steelseries
 description SteelSeries devices: MSI laptops' RGB keyboard and light bar, Arctis headsets' battery
 roots Drivers.UsbSteelSeries

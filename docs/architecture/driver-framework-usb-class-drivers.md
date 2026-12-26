@@ -234,8 +234,75 @@ have it; QEMU has no NCM device.
 - The configuration choice skips the bus power rule (the ports' power
   budgets are not kept).
 
+**ax88179_178a** (`Drivers.UsbAx88179`, module `ax88179-178a`, its
+sequences and framing in `Drivers.Ax88179Rules`, pure): the 13 entries
+of `products[]` (vendor FFh/FFh/0 interfaces) with their descriptions,
+all of them `FLAG_ETHER | FLAG_FRAMING_AX` with the same routines.
+`ax88179_bind`: `usbnet_get_endpoints`, then `ax88179_reset`: the PHY
+powered (`AX_PHYPWR_RSTCTL` 0, then IPRL, 500 ms), the clocks (ACS and
+BCS, 200 ms), `ax88179_auto_detach` (EEPROM 43h's bit 8), the address
+from `AX_NODE_ID` (usbnet's random one when the chip's is not usable)
+written back, `AX88179_BULKIN_SIZE[0]`, the pause water levels 34h and
+52h, the checksum offloads on (67h each way, as Linux), the receive
+control (DROPCRCERR, IPE, START, AP, AMALL, AB), the monitor mode, the
+gigabit full duplex medium, WoL looked for, `ax88179_led_setting`
+(UA1's GPIOs, the LED value from the EEPROM's word 42h, else the
+eFuse's bytes 51 and 52 with their checksums, else the old mode in
+EEPROM 3Ch; the PHY's LED activity and link registers on its extended
+page 2Ch, `AX_LEDCTRL`'s full duplex bits), EEE off
+(`ax88179_disable_eee`, the advertisement cleared through the MMD
+registers) and autonegotiation restarted (`mii_nway_restart`).
+`ax88179_status`: the interrupt's link bit (16) asks for a link reset;
+`ax88179_link_reset`: the receive control rewritten until the TX FIFO
+bit (request 81h, 8Ch) clears (HZ / 10), then the medium for
+`GMII_PHY_PHYSR`'s speed and duplex with the bulk IN size for the USB
+speed (`PHYSICAL_LINK_STATUS`), `ax88179_chk_eee`'s reads, the carrier
+on. `ax88179_net_reset` at open, `ax88179_stop` (receiving off) before
+the unbind (`usbnet_stop`'s `info->stop`, new in usbnet), the unbind
+(receive control stopped, clocks and PHY off). `ax88179_rx_fixup`: the
+header at the end of the transfer, the per-packet metadata (the dummy
+entries skipped, CRC and drop errors and runts counted, the 2-byte
+alignment dropped), 1 only when the last packet ends at the metadata;
+`ax88179_tx_fixup`: the 8-byte header with the padding flag
+(80008000h) for a frame ending on a packet boundary, usbnet's pad byte
+after. `ax88179_set_multicast`: promiscuous, all multicast (more than
+64 addresses too), else the 64-bit `ether_crc` hash (usbnet now keeps
+the first 64 multicast addresses for its minidrivers).
+
+**Tests** (`make usb-descriptor-test`, `Ax88179Tests`): the sequences
+replayed against a model of the chip, each request recorded and
+compared with Linux's in order: `ax88179_reset` for a chip without
+EEPROM or eFuse LED settings (52 requests and the two sleeps),
+`ax88179_link_reset` at SuperSpeed gigabit full duplex, high speed
+gigabit half duplex and 100 Mb/s (their bulk IN sizes and media), no
+PHY link, a TX FIFO that never empties, `ax88179_unbind` and
+`ax88179_stop`; the receive framing (packets and dummies, a gap before
+the metadata, CRC errors and runts, metadata out of bounds), the
+transmit header and its padding flag, the status link bit, the
+multicast hash (`ether_crc` of 01:00:5E:00:00:01 is bit 31, checked
+against zlib's CRC-32), the old LED modes. QEMU has no AX88179 model.
+
+**Compared after with Linux (ax88179_178a):**
+
+- The repeating bulk IN read is 26 KiB (1024 * (18h + 2), the largest
+  `rx_urb_size` `ax88179_link_reset` sets), not resized at each link
+  change: the device ends each transfer at its own aggregation size,
+  which is never larger.
+- No TSO or scatter-gather (the network class gives whole frames), so
+  `tx_hdr2`'s MSS is 0; the checksum offloads are enabled as Linux
+  does, the stack's own checksums are correct either way, and the
+  receive checksum flags are not passed on (the stack verifies).
+- No suspend or resume (`ax88179_suspend`'s WoL and bulk-in-zero
+  settings, `ax88179_resume`'s reset): USB network interfaces are not
+  suspended here; no ethtool (EEPROM access, WoL, EEE, link settings)
+  and no MTU change (the network class's 1500).
+- `ax88179_set_multicast` runs in usbnet's thread with synchronous
+  requests (Linux's are asynchronous from atomic context).
+- The device tree MAC (`eth_platform_get_mac_address`) is not looked
+  for (no USB device tree nodes on x86).
+
 **Left:** r8152 (RTL8152/8153/8156, its firmware from the rtl_nic
-files `scripts/ethernet-firmware.list` would name) and ax88179_178a.
+files `scripts/ethernet-firmware.list` would name).
 Until then an RTL8153 or RTL8156 in its CDC configuration is driven by
 cdc_ether or cdc_ncm when the device offers one (Linux's cdc_ether
 declines 0BDA:8153's ECM function for r8152).
