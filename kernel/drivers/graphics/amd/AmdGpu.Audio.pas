@@ -114,6 +114,11 @@ type
     Context: Pointer;
     Read: TAmdAudioRead;
     Write: TAmdAudioWrite;
+    { The chip's DCCG_AUDIO_DTO_SEL mask ($70, or $30 on DCN 3.0 and 4.1). }
+    DtoSelectMask: LongWord;
+    { The AFMT has afmt31_poweron and afmt31_powerdown (DCN 3.1.4); the
+      others' afmt3_se_audio_setup takes the forced power-off away. }
+    AfmtPowerRoutines: Boolean;
   end;
 
   TAmdAudioSignal = (AmdAudioDisplayPort, AmdAudioHdmi);
@@ -211,7 +216,6 @@ const
   StreamFormatsAc3 = $05;
 
   DtoZeroSourceMask = $7;
-  DtoSelectMask = $70;
   DtoSelectShift = 4;
   DtoTwoUse512FbrDto = $100000;
 
@@ -523,13 +527,13 @@ procedure SetUpDto(constref Registers: TAmdAudioRegisters; constref Output: TAmd
 begin
   if Output.Signal = AmdAudioHdmi then
   begin
-    Update(Registers, AmdDtoSource, 0, DtoZeroSourceMask or DtoSelectMask, LongWord(Output.TimingGenerator));
+    Update(Registers, AmdDtoSource, 0, DtoZeroSourceMask or Registers.DtoSelectMask, LongWord(Output.TimingGenerator));
     Update(Registers, AmdDto0Module, 0, $FFFFFFFF, Output.PixelClock100Hz);
     Update(Registers, AmdDto0Phase, 0, $FFFFFFFF, AmdAudioDtoPhase);
   end
   else
   begin
-    Update(Registers, AmdDtoSource, 0, DtoSelectMask, 1 shl DtoSelectShift);
+    Update(Registers, AmdDtoSource, 0, Registers.DtoSelectMask, 1 shl DtoSelectShift);
     Update(Registers, AmdDto1Module, 0, $FFFFFFFF, Output.DpReferenceClockKhz * 10);
     Update(Registers, AmdDto1Phase, 0, $FFFFFFFF, AmdAudioDtoPhase);
     Update(Registers, AmdDtoSource, 0, DtoTwoUse512FbrDto, DtoTwoUse512FbrDto);
@@ -559,9 +563,11 @@ begin
 end;
 
 { afmt31_poweron / afmt31_powerdown (DCN 3.1.4 sets the AFMT's memory
-  low power option). }
+  low power option); nothing where the AFMT has no such routines. }
 procedure PowerAfmt(constref Registers: TAmdAudioRegisters; Encoder: LongInt; PowerOn: Boolean);
 begin
+  if not Registers.AfmtPowerRoutines then
+    Exit;
   if PowerOn then
     Update(Registers, AmdAfmtMemoryPower, Encoder, AfmtMemoryPowerDisable or AfmtMemoryPowerForceMask,
       AfmtMemoryPowerDisable)
@@ -587,12 +593,14 @@ var
 begin
   AudioInfoOf(Eld, Info);
   Encoder := Output.Encoder;
-  { setup_audio_output: afmt3_se_audio_setup (the AFMT has its power
-    routines, so its memory's forced power-off is left to them). }
+  { setup_audio_output: afmt3_se_audio_setup (an AFMT with its power
+    routines leaves its memory's forced power-off to them). }
   Registers.Write(Registers.Context, AmdAfmtAudioSourceControl, Encoder,
     LongWord(Output.Endpoint) and AfmtAudioSourceSelectMask);
   Update(Registers, AmdAfmtAudioPacketControl2, Encoder, AfmtChannelEnableMask,
     AmdAudioChannels(Info.SpeakerFlags) shl AfmtChannelEnableShift);
+  if not Registers.AfmtPowerRoutines then
+    Update(Registers, AmdAfmtMemoryPower, Encoder, AfmtMemoryPowerForceMask, 0);
   ConfigureEndpoint(Registers, Output, Info);
   SetUpDto(Registers, Output);
   EnableEndpoint(Registers, Output.Endpoint);

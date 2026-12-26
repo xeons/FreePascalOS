@@ -19,7 +19,8 @@
 {
   The display's side of HDMI/DP audio on modelled registers: the writes
   Drivers.IntelAudio (Tiger Lake, Alder Lake) and AmdGpu.Audio (DCN
-  3.1.4) make, compared with the sequences Linux's i915
+  3.1.4, and DCN 3.0, 3.2 and 4.1's AFMT without power routines) make,
+  compared with the sequences Linux's i915
   (intel_audio.c: hsw_audio_codec_enable and _disable,
   intel_audio_component_get_power) and DC (dce_audio.c, the DCN 3.x
   stream encoder and AFMT, link_hwss_dio.c) make for the same state.
@@ -205,11 +206,23 @@ begin
   end;
 end;
 
+{ DCN 3.1.4's: the three-bit DTO select, the AFMT's power routines. }
 function AmdAudioRegisters: TAmdAudioRegisters;
 begin
   Result.Context := nil;
   Result.Read := @AmdRead;
   Result.Write := @AmdWrite;
+  Result.DtoSelectMask := $70;
+  Result.AfmtPowerRoutines := True;
+end;
+
+{ DCN 3.0's and 4.1's (dcn30_afmt_funcs, a two-bit DTO select); DCN
+  3.2's differs only in the select's third bit. }
+function AmdDcn30AudioRegisters: TAmdAudioRegisters;
+begin
+  Result := AmdAudioRegisters;
+  Result.DtoSelectMask := $30;
+  Result.AfmtPowerRoutines := False;
 end;
 
 procedure ResetAmd;
@@ -308,6 +321,31 @@ begin
   Log := '';
   AmdAudioDisable(AmdAudioRegisters, AmdDisplayPort);
   Check(Log = Disable, 'AMD: DisplayPort disable (' + Log + ')');
+
+  { DCN 3.0, 3.2 and 4.1 (afmt3): afmt3_se_audio_setup takes the
+    memory's forced power-off away, the mute control and DP setup have
+    no power routine to call; the DTO select keeps bit 6 where the field
+    is two bits (DCN 3.0 and 4.1), clears it where it is three (3.2). }
+  ResetAmd;
+  AmdEndpoints[1, $25] := $00040000;
+  AmdRegisters[AmdDtoSource, 0] := $00000043;
+  AmdRegisters[AmdDpSecControl, 1] := $00100000;
+  AmdRegisters[AmdAfmtMemoryPower, 1] := $00000011;
+  AmdAudioEnable(AmdDcn30AudioRegisters, AmdDisplayPort, Eld);
+  Check(Log = 'SRC1=00000001 PC21=00000300 MEMPWR1=00000001 ' + Configure +
+    ' DTOSRC0=00000053 DTO1MOD0=005B8D80 DTO1PH0=0003A980 DTOSRC0=00100053 AZ1.54=80000001 AZ1.54=80000000 ' +
+    'AFMTCNTL1=00000001 DPAUDN1=00008000 DPTS1=00000001 PC1=04000000 PC21=00000300 INFO01=00000080 ' +
+    '609581=00000000 DPSEC1=00100010 DPSEC1=00101110 DPSEC1=00101111 PC1=04000001',
+    'AMD DCN 3.0: DisplayPort enable (' + Log + ')');
+  Log := '';
+  AmdAudioDisable(AmdDcn30AudioRegisters, AmdDisplayPort);
+  Check(Log = 'PC1=04000000 DPSEC1=00100000 DPSEC1=00100001 AFMTCNTL1=00000000 ' +
+    'AZ1.54=80000001 AZ1.54=00000001 AZ1.54=00000000', 'AMD DCN 3.0: DisplayPort disable (' + Log + ')');
+  ResetAmd;
+  AmdEndpoints[1, $25] := $00040000;
+  AmdRegisters[AmdDtoSource, 0] := $00000043;
+  AmdAudioEnable(AmdAudioRegisters, AmdDisplayPort, Eld);
+  Check(Pos(' DTOSRC0=00000013 ', Log) > 0, 'AMD DCN 3.1.4/3.2: the three-bit DTO select clears bit 6 (' + Log + ')');
 
   Check(AmdAudioChannels($01) = $03, 'AMD: front left and right');
   Check(AmdAudioChannels($0F) = $3F, 'AMD: 5.1 (FL/FR, LFE, FC, RL/RR)');

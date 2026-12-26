@@ -24,8 +24,8 @@
   DMCUB holds it: PSR and the panel's power sequencing are its), the
   request's bytes written into its buffer, the reply's read back;
   deferred replies are sent again, timeouts and bad replies a few
-  times. Only DCN 3.1.4's registers are known so far (Phoenix); the
-  pad is left in the AUX mode the firmware set (the GOP trained the
+  times. Each DCN's engines are AmdGpu.DisplayIoRegisters' (DCN 3.0,
+  3.1.4, 3.2 and 4.0.1); the pad is left in the AUX mode the firmware set (the GOP trained the
   panel's link through it). Passive level; a transaction takes at most
   a few milliseconds.
 
@@ -80,8 +80,7 @@ uses
   AmdGpu.Discovery,
   AmdGpu.RegisterTypes,
   AmdGpu.Registers,
-  AmdGpu.DpMessages,
-  AmdGpu.Reg.Dcn314;
+  AmdGpu.DpMessages;
 
 const
   { AUX_REG_RW_CNTL_STATUS: who has the engine's registers. }
@@ -102,8 +101,8 @@ type
 
 function AmdAuxEngineCount(Gpu: PAmdGpu): LongInt;
 begin
-  if Gpu^.HasDcn and (Gpu^.DcnVersion = AmdIpVersion(3, 1, 4)) then
-    Result := Length(RegDpAuxAuxControl)
+  if Gpu^.HasDcn and Gpu^.Dcn.HasIo then
+    Result := Gpu^.Dcn.Io.AuxCount
   else
     Result := 0;
 end;
@@ -147,35 +146,35 @@ function AcquireEngine(Gpu: PAmdGpu; Engine: LongInt): Boolean;
 var
   Value: LongWord;
 begin
-  Value := ReadAux(Gpu, RegDpAuxAuxArbControl[Engine]);
-  if GetRegisterField(Value, FieldDpAuxAuxArbControlAuxRegRwCntlStatus) = DmcuCanAccess then
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].ArbControl);
+  if GetRegisterField(Value, Gpu^.Dcn.Io.ArbAccessStatus) = DmcuCanAccess then
     Exit(False);
-  Value := ReadAux(Gpu, RegDpAuxAuxControl[Engine]);
-  if GetRegisterField(Value, FieldDpAuxAuxControlAuxEn) = 0 then
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].Control);
+  if GetRegisterField(Value, Gpu^.Dcn.Io.AuxEnable) = 0 then
   begin
-    Value := SetRegisterField(Value, FieldDpAuxAuxControlAuxEn, 1);
-    Value := SetRegisterField(Value, FieldDpAuxAuxControlAuxReset, 1);
-    WriteAux(Gpu, RegDpAuxAuxControl[Engine], Value);
-    WaitAux(Gpu, RegDpAuxAuxControl[Engine], FieldDpAuxAuxControlAuxResetDone.Mask,
-      FieldDpAuxAuxControlAuxResetDone.Mask, ResetTimeoutMicroseconds);
-    Value := SetRegisterField(Value, FieldDpAuxAuxControlAuxReset, 0);
-    WriteAux(Gpu, RegDpAuxAuxControl[Engine], Value);
-    WaitAux(Gpu, RegDpAuxAuxControl[Engine], FieldDpAuxAuxControlAuxResetDone.Mask, 0, ResetTimeoutMicroseconds);
+    Value := SetRegisterField(Value, Gpu^.Dcn.Io.AuxEnable, 1);
+    Value := SetRegisterField(Value, Gpu^.Dcn.Io.AuxReset, 1);
+    WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].Control, Value);
+    WaitAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].Control, Gpu^.Dcn.Io.AuxResetDone.Mask,
+      Gpu^.Dcn.Io.AuxResetDone.Mask, ResetTimeoutMicroseconds);
+    Value := SetRegisterField(Value, Gpu^.Dcn.Io.AuxReset, 0);
+    WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].Control, Value);
+    WaitAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].Control, Gpu^.Dcn.Io.AuxResetDone.Mask, 0, ResetTimeoutMicroseconds);
   end;
-  Value := ReadAux(Gpu, RegDpAuxAuxArbControl[Engine]);
-  WriteAux(Gpu, RegDpAuxAuxArbControl[Engine], SetRegisterField(Value, FieldDpAuxAuxArbControlAuxSwUseAuxRegReq, 1));
-  Value := ReadAux(Gpu, RegDpAuxAuxArbControl[Engine]);
-  Result := GetRegisterField(Value, FieldDpAuxAuxArbControlAuxRegRwCntlStatus) = SoftwareCanAccess;
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].ArbControl);
+  WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].ArbControl, SetRegisterField(Value, Gpu^.Dcn.Io.ArbSoftwareRequest, 1));
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].ArbControl);
+  Result := GetRegisterField(Value, Gpu^.Dcn.Io.ArbAccessStatus) = SoftwareCanAccess;
 end;
 
 procedure ReleaseEngine(Gpu: PAmdGpu; Engine: LongInt);
 var
   Value: LongWord;
 begin
-  Value := ReadAux(Gpu, RegDpAuxAuxArbControl[Engine]);
-  Value := SetRegisterField(Value, FieldDpAuxAuxArbControlAuxSwDoneUsingAuxReg, 1);
-  Value := SetRegisterField(Value, FieldDpAuxAuxArbControlAuxSwUseAuxRegReq, 0);
-  WriteAux(Gpu, RegDpAuxAuxArbControl[Engine], Value);
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].ArbControl);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.ArbSoftwareDone, 1);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.ArbSoftwareRequest, 0);
+  WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].ArbControl, Value);
 end;
 
 { submit_channel_request: the bytes into the engine's buffer, then go. }
@@ -184,30 +183,30 @@ var
   Value: LongWord;
   Index: Integer;
 begin
-  Value := ReadAux(Gpu, RegDpAuxAuxInterruptControl[Engine]);
-  WriteAux(Gpu, RegDpAuxAuxInterruptControl[Engine],
-    SetRegisterField(Value, FieldDpAuxAuxInterruptControlAuxSwDoneAck, 1));
-  WaitAux(Gpu, RegDpAuxAuxSwStatus[Engine], FieldDpAuxAuxSwStatusAuxSwDone.Mask, 0, DoneTimeoutMicroseconds);
-  Value := ReadAux(Gpu, RegDpAuxAuxSwControl[Engine]);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwControlAuxSwStartDelay, 0);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwControlAuxSwWrBytes, Message.Count);
-  WriteAux(Gpu, RegDpAuxAuxSwControl[Engine], Value);
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].InterruptControl);
+  WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].InterruptControl,
+    SetRegisterField(Value, Gpu^.Dcn.Io.InterruptDoneAck, 1));
+  WaitAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwStatus, Gpu^.Dcn.Io.StatusDone.Mask, 0, DoneTimeoutMicroseconds);
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwControl);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwStartDelay, 0);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwWriteBytes, Message.Count);
+  WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwControl, Value);
   { The first byte at index 0 (the index written, not incremented), the
     rest one after another. }
-  Value := ReadAux(Gpu, RegDpAuxAuxSwData[Engine]);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwIndex, 0);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwDataRw, 0);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwAutoincrementDisable, 1);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwData, Message.Bytes[0]);
-  WriteAux(Gpu, RegDpAuxAuxSwData[Engine], Value);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwAutoincrementDisable, 0);
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwData);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataIndex, 0);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataRead, 0);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataNoIncrement, 1);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataByte, Message.Bytes[0]);
+  WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwData, Value);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataNoIncrement, 0);
   for Index := 1 to Message.Count - 1 do
   begin
-    Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwData, Message.Bytes[Index]);
-    WriteAux(Gpu, RegDpAuxAuxSwData[Engine], Value);
+    Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataByte, Message.Bytes[Index]);
+    WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwData, Value);
   end;
-  Value := ReadAux(Gpu, RegDpAuxAuxSwControl[Engine]);
-  WriteAux(Gpu, RegDpAuxAuxSwControl[Engine], SetRegisterField(Value, FieldDpAuxAuxSwControlAuxSwGo, 1));
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwControl);
+  WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwControl, SetRegisterField(Value, Gpu^.Dcn.Io.SwGo, 1));
 end;
 
 { get_channel_status and read_channel_reply: Reply gets the reply's
@@ -222,29 +221,29 @@ var
   Index: Integer;
 begin
   Received := 0;
-  if not WaitAux(Gpu, RegDpAuxAuxSwStatus[Engine], FieldDpAuxAuxSwStatusAuxSwDone.Mask,
-     FieldDpAuxAuxSwStatusAuxSwDone.Mask, DoneTimeoutMicroseconds) then
+  if not WaitAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwStatus, Gpu^.Dcn.Io.StatusDone.Mask,
+     Gpu^.Dcn.Io.StatusDone.Mask, DoneTimeoutMicroseconds) then
     Exit(TransferTimeout);
-  Status := ReadAux(Gpu, RegDpAuxAuxSwStatus[Engine]);
-  if (Status and FieldDpAuxAuxSwStatusAuxSwHpdDiscon.Mask) <> 0 then
+  Status := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwStatus);
+  if (Status and Gpu^.Dcn.Io.StatusHotPlugGone.Mask) <> 0 then
     Exit(TransferHpdLow);
-  if (Status and (FieldDpAuxAuxSwStatusAuxSwRxTimeoutState.Mask or FieldDpAuxAuxSwStatusAuxSwRxTimeout.Mask)) <> 0 then
+  if (Status and (Gpu^.Dcn.Io.StatusTimeoutState.Mask or Gpu^.Dcn.Io.StatusTimeout.Mask)) <> 0 then
     Exit(TransferTimeout);
   { AUX_SW_RX_INVALID_STOP, _RECV_NO_DET, _RECV_INVALID_H and _L. }
   if (Status and InvalidMask) <> 0 then
     Exit(TransferInvalidReply);
-  Received := GetRegisterField(Status, FieldDpAuxAuxSwStatusAuxSwReplyByteCount);
+  Received := GetRegisterField(Status, Gpu^.Dcn.Io.StatusReplyBytes);
   if Received = 0 then
     Exit(TransferInvalidReply);
   if Received > Capacity then
     Received := Capacity;
-  Value := ReadAux(Gpu, RegDpAuxAuxSwData[Engine]);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwIndex, 0);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwAutoincrementDisable, 1);
-  Value := SetRegisterField(Value, FieldDpAuxAuxSwDataAuxSwDataRw, 1);
-  WriteAux(Gpu, RegDpAuxAuxSwData[Engine], Value);
+  Value := ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwData);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataIndex, 0);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataNoIncrement, 1);
+  Value := SetRegisterField(Value, Gpu^.Dcn.Io.SwDataRead, 1);
+  WriteAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwData, Value);
   for Index := 0 to Received - 1 do
-    Reply[Index] := Byte(GetRegisterField(ReadAux(Gpu, RegDpAuxAuxSwData[Engine]), FieldDpAuxAuxSwDataAuxSwData));
+    Reply[Index] := Byte(GetRegisterField(ReadAux(Gpu, Gpu^.Dcn.Io.Aux[Engine].SwData), Gpu^.Dcn.Io.SwDataByte));
   Result := TransferDone;
 end;
 

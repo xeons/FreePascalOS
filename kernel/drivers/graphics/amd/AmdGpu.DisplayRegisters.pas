@@ -60,7 +60,8 @@ interface
 
 uses
   AmdGpu.RegisterTypes,
-  AmdGpu.ChipFamilies;
+  AmdGpu.ChipFamilies,
+  AmdGpu.DisplayIoRegisters;
 
 const
   MaximumAmdDcnPipes = 6;
@@ -98,6 +99,10 @@ type
     ViewportHeight: TAmdRegisterField;
     Pitch: TAmdRegisterField;
     FlipType: TAmdRegisterField;
+    { The AUX engines, audio and DIGs (AmdGpu.DisplayIoRegisters), when
+      the DCN's are known. }
+    Io: TAmdDisplayIoRegisters;
+    HasIo: Boolean;
   end;
 
 { The registers of the generation's DCN (DcnVersion as AmdIpVersionOf
@@ -306,6 +311,8 @@ begin
   else
     Result := False;
   end;
+  if Result then
+    Registers.HasIo := ChooseAmdDisplayIoRegisters(DcnVersion, Registers.Io);
 end;
 
 end.

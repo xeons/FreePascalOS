@@ -197,8 +197,18 @@ the stream.
   display engine's HPD ISR and SDEISR for Type-C; Tiger Lake's Linux
   reads the FIA's live state instead), when the firmware armed it.
 - **AMD** (`AmdGpu.Audio`, `AmdGpu.AudioPorts`; DC's `dce_audio.c`,
-  the DCN 3.x stream encoder and AFMT): DCN 3.1.4 only (the other DCNs'
-  register lists lack the audio registers). A port per taken-over pipe
+  the DCN 3.x stream encoder and AFMT): every DCN the driver knows,
+  3.0.0, 3.0.2, 3.0.3, 3.1.4, 3.2.0, 3.2.1 and 4.0.1, each with its
+  registers from `AmdGpu.DisplayIoRegisters` (the resource pools' AUX,
+  DIG and audio counts; DCN 4.1's back end mode and clock in
+  DIG_BE_CLK_CNTL, which `dcn401_is_dig_enabled` also wants on; the
+  two-bit DTO select of DCN 3.0 and 4.1; only DCN 3.1.4's AFMT has the
+  memory power routines, the others' setup clears the forced power-off)
+  and its DisplayPort reference clock (DCN 3.0 730 MHz and 3.1.4
+  600 MHz as their clock managers start; DCN 3.2, 3.2.1 and 4.0.1 the
+  boot snapshot, DFS slice 2's divider over the DENTIST VCO, 716.666
+  and 720 MHz when unreadable; the VBIOS's spread spectrum adjustment
+  is not made). A port per taken-over pipe
   whose DIG runs DisplayPort SST (not the eDP panel; HDMI's ACR and
   DDC are not written); its azalia endpoint and codec port are the
   DIG's number. Power up is the endpoints' hardware init; enable writes
