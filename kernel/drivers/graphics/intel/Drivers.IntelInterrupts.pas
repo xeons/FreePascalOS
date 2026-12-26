@@ -120,6 +120,7 @@ uses
   Drivers.IntelRegisters,
   Drivers.IntelDisplayRegisters,
   Drivers.IntelMmio,
+  Drivers.IntelTypecDisplay,
   Drivers.IntelGen8Interrupts;
 
 const
@@ -260,6 +261,7 @@ begin
     Exit;
   IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, 0);
   TakePipeIdentities(Gpu, Control);
+  TakeIntelTypecInterrupts(Gpu, Control);
   IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, DisplayInterruptEnable);
 end;
 
@@ -358,6 +360,8 @@ begin
   { The hotplug thread takes the pins (intel_hpd_irq_handler's work). }
   if Gpu^.Gen9.PendingHotplugPins <> 0 then
     SignalEvent(Gpu^.Gen9.HotplugWakeup);
+  if Gpu^.PendingTypecPins <> 0 then
+    SignalEvent(Gpu^.TypecWakeup);
 end;
 
 procedure WritePipeMask(Gpu: PIntelGpu; Pipe: LongInt);

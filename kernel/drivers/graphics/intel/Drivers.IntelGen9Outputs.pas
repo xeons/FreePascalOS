@@ -59,6 +59,7 @@ interface
 
 uses
   Abi.Graphics,
+  Drivers.Edid,
   Drivers.IntelGpuState;
 
 { The outputs from the VBT (logged). }
@@ -74,6 +75,8 @@ function Gen9ModeProblem(Gpu: PIntelGpu; Index: LongInt; const Mode: TDrmModeMod
 function Gen9OutputModes(Gpu: PIntelGpu; Index: LongInt; out Modes: array of TDrmModeModeinfo): LongInt;
 { The connector's state from output Index (the device's Lock held). }
 procedure PublishGen9Output(Gpu: PIntelGpu; Index: LongInt);
+{ An EDID detailed timing as a KMS mode. }
+function ModeOfTiming(const Timing: TEdidDetailedTiming; Preferred: Boolean): TDrmModeModeinfo;
 
 implementation
 
@@ -83,7 +86,6 @@ uses
   Debug.Output,
   Graphics.Types,
   Graphics.KmsObjects,
-  Drivers.Edid,
   Drivers.EdidCta,
   Drivers.DisplayModes,
   Drivers.IntelHdmiPlan,

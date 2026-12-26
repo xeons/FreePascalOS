@@ -58,6 +58,7 @@ procedure HandleIntelPipeEvents(Gpu: PIntelGpu; Pipe: LongInt; Events: LongWord)
 implementation
 
 uses
+  Drivers.IntelTypecDisplay,
   Abi.SystemCalls,
   Abi.Graphics,
   Runtime.Memory,
@@ -393,6 +394,19 @@ begin
     if Reason <> nil then
     begin
       LogRefusal(Pipe, Reason);
+      Exit(ErrorInvalidArgument);
+    end;
+  end;
+  if not Gpu^.Gen9.Enabled then
+  begin
+    Reason := IntelTypecCommitRefusal(Gpu, Commit);
+    if Reason <> nil then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('intel');
+      DebugWrite('commit refused: ');
+      DebugWriteLine(Reason);
+      DebugEndMessage;
       Exit(ErrorInvalidArgument);
     end;
   end;

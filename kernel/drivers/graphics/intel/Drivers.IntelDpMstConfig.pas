@@ -74,6 +74,9 @@ function IntelDpMstComputeConfig(var State: TDpMstAtomicState; Branch: LongInt; 
 
 implementation
 
+uses
+  Runtime.Memory;
+
 function IntelDpLinkSymbolClock(LinkRate: LongInt): LongInt;
 var
   SymbolSize: LongInt;
@@ -145,7 +148,7 @@ var
   Alignment: LongInt;
   Slots: LongInt;
 begin
-  FillChar(Config, SizeOf(Config), 0);
+  ZeroMemory(@Config, SizeOf(Config));
   Result := DpMstErrorInvalid;
   if (Lanes <= 0) or (State.PbnDivider = 0) then
     Exit;

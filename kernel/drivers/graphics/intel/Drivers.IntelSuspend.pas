@@ -63,6 +63,7 @@ procedure ResumeIntelGpu(Device: PGraphicsDevice);
 implementation
 
 uses
+  Drivers.IntelTypecDisplay,
   Runtime.Memory,
   Memory.KernelHeap,
   Kernel.Scheduler,
@@ -263,7 +264,9 @@ var
 begin
   Gpu := IntelGpuOf(Device);
   if Gpu^.Facts.IsGen9LowPower then
-    PrepareGen9DisplaySuspend(Gpu);
+    PrepareGen9DisplaySuspend(Gpu)
+  else
+    SuspendIntelTypec(Gpu);
   if Gpu^.GtStarted then
     for Index := 0 to MaximumIntelEngines - 1 do
       if Gpu^.Engines[Index].Started and not WaitForIntelEngineIdle(@Gpu^.Engines[Index], IdleWaitMilliseconds) then
@@ -423,6 +426,7 @@ begin
   RestoreGgtt(Gpu);
   ResumeDisplay(Gpu);
   ReenableIntelInterrupts(Gpu);
+  ResumeIntelTypec(Gpu);
   ResumeGt(Gpu);
 end;
 

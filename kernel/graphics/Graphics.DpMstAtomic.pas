@@ -94,11 +94,14 @@ function DpMstPortDownstreamOf(Manager: PDpMstManager; PortBranch, Branch: LongI
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure DpMstBeginAtomicState(Manager: PDpMstManager; out State: TDpMstAtomicState);
 var
   Index: LongInt;
 begin
-  FillChar(State, SizeOf(State), 0);
+  ZeroMemory(@State, SizeOf(State));
   State.PbnDivider := Manager^.PbnDivider;
   State.TotalSlots := Manager^.TotalSlots;
   State.StartSlot := Manager^.StartSlot;
@@ -159,7 +162,7 @@ begin
       end;
     if Payload = nil then
       Exit(DpMstErrorNoMemory);
-    FillChar(Payload^, SizeOf(Payload^), 0);
+    ZeroMemory(Payload, SizeOf(Payload^));
     Payload^.InUse := True;
     Payload^.Branch := Branch;
     Payload^.PortNumber := PortNumber;

@@ -87,11 +87,14 @@ procedure DpMstDropConnectors(var Table: TDpMstConnectorTable; out Removed: arra
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure InitializeDpMstConnectors(out Table: TDpMstConnectorTable; BaseConnectorId: LongWord);
 var
   Index: LongInt;
 begin
-  FillChar(Table, SizeOf(Table), 0);
+  ZeroMemory(@Table, SizeOf(Table));
   Table.BaseConnectorId := BaseConnectorId;
   for Index := 0 to DpMstMaximumConnectors - 1 do
     Table.Entries[Index].Slot := -1;
@@ -135,7 +138,7 @@ var
   Index: LongInt;
   Shift: LongWord;
 begin
-  FillChar(Path[0], System.Length(Path), 0);
+  ZeroMemory(@Path[0], System.Length(Path));
   Length := 0;
   AppendText(Path, Length, 'mst:');
   Append(Path, Length, BaseConnectorId);
@@ -239,7 +242,7 @@ begin
             end;
           if Found < 0 then
             Continue;
-          FillChar(Table.Entries[Found], SizeOf(TDpMstConnector), 0);
+          ZeroMemory(@Table.Entries[Found], SizeOf(TDpMstConnector));
           Table.Entries[Found].InUse := True;
           Table.Entries[Found].Slot := -1;
           Table.Entries[Found].Lct := Branch^.Lct;
