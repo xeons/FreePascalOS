@@ -76,6 +76,9 @@
 #   make amd-zen-fixes-test  AMD Zen fixes chosen (generations, microcode tables) and the RDRAND check (host)
 #   make acpi-table-test      ACPI table lengths and checksums checked before use (host)
 #   make virtio-used-ring-test  Virtio used ring ids, lengths and queue sizes checked (host)
+#   make virtio-devices-test  virtio-mmio's command line form and the virtio devices' messages (host)
+#   make virtio-mmio-qemu-test  virtio-mmio on QEMU's microvm: ACPI (legacy and modern) and the command line
+#   make virtio-console-qemu-test  virtio-console: multiport ports and the console on PCI, the console on virtio-mmio
 #   make graphics-logic-test  The graphics framework's range allocator, memory manager,
 #                   timelines, scheduler, handle tables and KMS checks (host)
 #   make amdgpu-logic-test  The AMD driver's IP discovery, ATOM tables, VFCT, firmware
@@ -1497,6 +1500,21 @@ capsule-loader-qemu-test: esp $(SYSTEM_DISK)
 virtio-balloon-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-virtio-balloon.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# virtio-mmio on QEMU's microvm (OVMF's MICROVM.4m.fd): the boot and
+# system disks, the entropy source and the network card behind its
+# transports, found by ACPI (LNRO0005; legacy version 1 and modern
+# version 2) and by virtio_mmio.device= with ACPI off.
+.PHONY: virtio-mmio-qemu-test
+virtio-mmio-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-virtio-mmio.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# virtio-console: QEMU's virtio-serial-pci with a named port and a
+# console, data both ways over Unix sockets, and virtio-serial-device on
+# microvm without multiport.
+.PHONY: virtio-console-qemu-test
+virtio-console-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-virtio-console.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The device classes in QEMU (docs/architecture/device-classes.md): the
 # ACPI batteries and thermal zones, a USB stick and an AHCI CD drive
 # through the SCSI layer, an SD card through the card host class and
@@ -2189,6 +2207,18 @@ $(VIRTIO_USED_RING_TEST): tools/VirtioUsedRingTest/VirtioUsedRingTest.pas kernel
 
 virtio-used-ring-test: $(VIRTIO_USED_RING_TEST)
 	$(VIRTIO_USED_RING_TEST)
+
+# The virtio devices' plain parts on the host: virtio-mmio's command line
+# form (docs/architecture/driver-framework-status.md, "virtio devices").
+VIRTIO_DEVICES_TEST := build/tools/VirtioDevicesTest
+
+$(VIRTIO_DEVICES_TEST): tools/VirtioDevicesTest/VirtioDevicesTest.pas kernel/drivers/virtio/Drivers.VirtioMmioCommandLine.pas
+	@mkdir -p build/tools/virtio-devices-units
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/virtio -FEbuild/tools -FUbuild/tools/virtio-devices-units $<
+
+.PHONY: virtio-devices-test
+virtio-devices-test: $(VIRTIO_DEVICES_TEST)
+	$(VIRTIO_DEVICES_TEST)
 
 # The Raspberry Pi 5's HDMI audio without the hardware: N/CTS against the
 # HDMI table, the MAI's sample clock, IEC 60958 subframes, the audio

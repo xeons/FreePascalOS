@@ -17,7 +17,9 @@
 }
 
 {
-  Virtio devices on PCI (virtio 1.0, "modern" devices).
+  Virtio devices on PCI (virtio 1.0, "modern" devices), and the same
+  devices behind the virtio-mmio transport (Linux's
+  drivers/virtio/virtio_mmio.c, below).
 
   A virtio device describes its register areas through PCI vendor
   capabilities: the common configuration (features, status, queues),
@@ -53,6 +55,24 @@
   Interrupts come by MSI-X: queue interrupts go through table entry 0,
   and configuration changes too if the driver asks for them (a network
   card's link).
+
+  virtio-mmio (virtio 1.x section 4.2): one register block, found by
+  the device tree ("virtio,mmio"), ACPI (LNRO0005) or the kernel
+  option virtio_mmio.device= (Drivers.VirtioMmioBus, which makes a
+  function sub-node "virtio-mmio.<kind>" for each device behind a
+  transport, its interface a TVirtioMmioTransport). The same driver
+  routines run on it: OpenVirtioNodeDevice opens either transport.
+  Version 2 is the modern layout (each queue part's address in two
+  32-bit halves, QueueReady); version 1, the legacy one, takes the
+  guest's page size and one page frame number per queue, the parts in
+  one block laid out as the legacy vring (descriptors, the available
+  ring right after them, the used ring at the next page), and no
+  VIRTIO_F_VERSION_1 (nor FEATURES_OK); version 3 waits for a reset to
+  finish. Notifications are the queue's index written to QueueNotify
+  (32 bits). One interrupt line, maybe shared: its handler reads
+  InterruptStatus, acknowledges what it read and calls the driver's
+  handler for queues (bit 0) and configuration changes (bit 1), as
+  vm_interrupt does.
 }
 unit Drivers.VirtioPci;
 
@@ -72,7 +92,18 @@ const
   VirtioModernDeviceIdBase = $1040;
   VirtioDeviceTypeNetwork = 1;
   VirtioDeviceTypeBlock = 2;
+  VirtioDeviceTypeConsole = 3;
+  VirtioDeviceTypeEntropy = 4;
+  VirtioDeviceTypeBalloon = 5;
+  VirtioDeviceType9p = 9;
   VirtioDeviceTypeGpu = 16;
+  VirtioDeviceTypeInput = 18;
+  VirtioDeviceTypeIommu = 23;
+  VirtioDeviceTypeSound = 25;
+  VirtioDeviceTypeFs = 26;
+
+  VirtioTransportPci = 0;
+  VirtioTransportMmio = 1;
 
   VirtioFeatureVersion1 = 32;
   { The device reaches memory the platform's way (translated, behind an
@@ -103,6 +134,12 @@ type
     { flags, idx, then (id: LongWord, length: LongWord) pairs }
     Used: PByte;
     NotifyAddress: PWord;
+    { virtio-mmio: notified by a 32-bit write of the index to
+      NotifyAddress (QueueNotify). }
+    NotifiesBy32Bits: Boolean;
+    { virtio-mmio version 1: the three parts in DescriptorsMemory, laid
+      out as the legacy vring. }
+    LegacyLayout: Boolean;
     LastSeenUsed: Word;
     DescriptorsMemory: TDmaBuffer;
     AvailableMemory: TDmaBuffer;
@@ -111,9 +148,34 @@ type
 
   PPVirtqueue = ^PVirtqueue;
 
+  { What Drivers.VirtioMmioBus hands a virtio-mmio function sub-node:
+    the register block, its interrupt (the platform device's first)
+    and what the probe read. }
+  PVirtioMmioTransport = ^TVirtioMmioTransport;
+  TVirtioMmioTransport = record
+    { A PPlatformDevice (Io.PlatformDevices): memory 0, interrupt 0,
+      the DMA attributes. }
+    Platform: Pointer;
+    Base: QWord;
+    Length: QWord;
+    Version: LongWord;
+    DeviceId: LongWord;
+    VendorId: LongWord;
+  end;
+
   PVirtioDevice = ^TVirtioDevice;
   TVirtioDevice = record
+    { VirtioTransport*. }
+    Transport: LongWord;
     Pci: PPciDevice;
+    { virtio-mmio: the transport, its mapped registers and version. }
+    MmioTransport: PVirtioMmioTransport;
+    Mmio: PByte;
+    MmioVersion: LongWord;
+    { virtio-mmio: the driver's handler, which the line's handler calls
+      after acknowledging. }
+    InterruptHandler: TInterruptHandler;
+    InterruptContext: Pointer;
     { What the device reaches by DMA and how (GetPciDmaAttributes). }
     Dma: TDmaAttributes;
     Common: PByte;
@@ -137,6 +199,13 @@ type
 { Finds the register areas of a virtio PCI device and resets it.
   False if it is not a modern virtio device. }
 function OpenVirtioDevice(Pci: PPciDevice; out Device: TVirtioDevice): Boolean;
+{ The same for the device behind a virtio-mmio transport. }
+function OpenVirtioMmioDevice(Transport: PVirtioMmioTransport; out Device: TVirtioDevice): Boolean;
+{ Either: a PCI function's node, or a virtio-mmio function sub-node. }
+function OpenVirtioNodeDevice(Node: Pointer; out Device: TVirtioDevice): Boolean;
+{ A legacy device (virtio-mmio version 1): no VIRTIO_F_VERSION_1, so
+  the drivers' legacy layouts (virtio-net's 10-byte header). }
+function VirtioDeviceIsLegacy(constref Device: TVirtioDevice): Boolean;
 { Agrees on features: Wanted (bit numbers below 64) and'ed with what the
   device offers, plus VIRTIO_F_VERSION_1. Returns the accepted set, or
   False if the device refuses. }
@@ -198,6 +267,11 @@ uses
   Io.PlatformDevices,
   Io.NodeDma,
   Io.DmaRemapping,
+  Io.DeviceNodes,
+  Io.PciBus,
+  Io.SubFunctions,
+  Abi.SystemCalls,
+  Kernel.Arch.TrapFrame,
   Drivers.VirtioUsedRing;
 
 const
@@ -247,6 +321,47 @@ const
   { Each part of a queue (descriptors, available ring, used ring) gets
     this much; MaximumQueueSize entries of each fit. }
   QueuePartBytes = 4096;
+
+  { virtio-mmio's registers (uapi/linux/virtio_mmio.h). }
+  MmioMagicValue = $000;
+  MmioVersion = $004;
+  MmioDeviceId = $008;
+  MmioVendorId = $00C;
+  MmioDeviceFeatures = $010;
+  MmioDeviceFeaturesSelect = $014;
+  MmioDriverFeatures = $020;
+  MmioDriverFeaturesSelect = $024;
+  MmioGuestPageSize = $028;
+  MmioQueueSelect = $030;
+  MmioQueueNumberMaximum = $034;
+  MmioQueueNumber = $038;
+  MmioQueueAlign = $03C;
+  MmioQueuePfn = $040;
+  MmioQueueReady = $044;
+  MmioQueueNotify = $050;
+  MmioInterruptStatus = $060;
+  MmioInterruptAcknowledge = $064;
+  MmioStatus = $070;
+  MmioQueueDescriptorsLow = $080;
+  MmioQueueDescriptorsHigh = $084;
+  MmioQueueAvailableLow = $090;
+  MmioQueueAvailableHigh = $094;
+  MmioQueueUsedLow = $0A0;
+  MmioQueueUsedHigh = $0A4;
+  MmioConfiguration = $100;
+  MmioInterruptVring = 1 shl 0;
+  MmioInterruptConfig = 1 shl 1;
+  { 'v' | 'i' << 8 | 'r' << 16 | 't' << 24 }
+  MmioMagic = $74726976;
+  { VIRTIO_MMIO_VRING_ALIGN, and the guest page size a version 1
+    device is told. }
+  MmioPageSize = 4096;
+  { A version 3 reset is polled every millisecond (vm_reset's fsleep),
+    within ResetTimeoutNanoseconds. }
+  MmioResetPollNanoseconds = 1000000;
+  { The legacy vring of MaximumQueueSize entries: descriptors and the
+    available ring in the first page, the used ring in the second. }
+  LegacyRingBytes = 2 * MmioPageSize;
 
 { --- Register access ------------------------------------------------------ }
 
@@ -327,11 +442,56 @@ end;
 
 { Resets the device (a bounded wait for it to say so), then acknowledges
   it. False if the reset did not finish. }
+function ReadStatus(var Device: TVirtioDevice): Byte;
+begin
+  if Device.Transport = VirtioTransportMmio then
+    Result := Byte(Read32(Device.Mmio, MmioStatus) and $FF)
+  else
+    Result := Read8(Device.Common, CommonDeviceStatus);
+end;
+
+procedure WriteStatus(var Device: TVirtioDevice; Status: Byte);
+begin
+  if Device.Transport = VirtioTransportMmio then
+    Write32(Device.Mmio, MmioStatus, Status)
+  else
+    Write8(Device.Common, CommonDeviceStatus, Status);
+end;
+
+{ vm_reset: status 0; only version 3 says when the reset is done. }
+function ResetMmioDevice(var Device: TVirtioDevice): Boolean;
+var
+  Deadline: QWord;
+  Waited: QWord;
+begin
+  Write32(Device.Mmio, MmioStatus, 0);
+  Result := True;
+  if Device.MmioVersion < 3 then
+    Exit;
+  Deadline := ClockNanoseconds + ResetTimeoutNanoseconds;
+  while (Read32(Device.Mmio, MmioStatus) and $FF) <> 0 do
+  begin
+    if ClockNanoseconds > Deadline then
+      Exit(False);
+    Waited := ClockNanoseconds + MmioResetPollNanoseconds;
+    while ClockNanoseconds < Waited do
+      CpuRelax;
+  end;
+end;
+
 function ResetAndAcknowledge(var Device: TVirtioDevice): Boolean;
 var
   Deadline: QWord;
 begin
   Result := False;
+  if Device.Transport = VirtioTransportMmio then
+  begin
+    if not ResetMmioDevice(Device) then
+      Exit;
+    WriteStatus(Device, StatusAcknowledge);
+    WriteStatus(Device, StatusAcknowledge or StatusDriver);
+    Exit(True);
+  end;
   Write8(Device.Common, CommonDeviceStatus, 0);
   Deadline := ClockNanoseconds + ResetTimeoutNanoseconds;
   while Read8(Device.Common, CommonDeviceStatus) <> 0 do
@@ -400,10 +560,88 @@ begin
   end;
 end;
 
+function OpenVirtioMmioDevice(Transport: PVirtioMmioTransport; out Device: TVirtioDevice): Boolean;
+var
+  Platform: PPlatformDevice;
+begin
+  FillMemory(@Device, SizeOf(Device), 0);
+  Result := False;
+  if (Transport = nil) or (Transport^.Length < MmioConfiguration) then
+    Exit;
+  Device.Transport := VirtioTransportMmio;
+  Device.MmioTransport := Transport;
+  Device.Mmio := PByte(MapDeviceMemory(Transport^.Base, Transport^.Length));
+  if Device.Mmio = nil then
+    Exit;
+  Device.Mappings[0].Base := Device.Mmio;
+  Device.Mappings[0].Bytes := Transport^.Length;
+  Device.MappingCount := 1;
+  Device.MmioVersion := Read32(Device.Mmio, MmioVersion);
+  if (Read32(Device.Mmio, MmioMagicValue) <> MmioMagic) or (Device.MmioVersion < 1) or
+     (Device.MmioVersion > 3) then
+    Exit;
+  Device.DeviceConfiguration := Device.Mmio + MmioConfiguration;
+  Platform := PPlatformDevice(Transport^.Platform);
+  if Platform <> nil then
+    Device.Dma := Platform^.Dma
+  else
+    SetDefaultDmaAttributes(Device.Dma);
+  { virtio_mmio_probe: a legacy device is told the page size. }
+  if Device.MmioVersion = 1 then
+    Write32(Device.Mmio, MmioGuestPageSize, MmioPageSize);
+  Result := ResetAndAcknowledge(Device);
+end;
+
+function OpenVirtioNodeDevice(Node: Pointer; out Device: TVirtioDevice): Boolean;
+var
+  Pci: PPciDevice;
+begin
+  Pci := PciOfNode(PDeviceNode(Node));
+  if Pci <> nil then
+    Exit(OpenVirtioDevice(Pci, Device));
+  if (Node <> nil) and (PDeviceNode(Node)^.Bus = DeviceBusSubFunction) then
+    Exit(OpenVirtioMmioDevice(PVirtioMmioTransport(SubFunctionInterface(PDeviceNode(Node))), Device));
+  FillMemory(@Device, SizeOf(Device), 0);
+  Result := False;
+end;
+
+function VirtioDeviceIsLegacy(constref Device: TVirtioDevice): Boolean;
+begin
+  Result := (Device.Transport = VirtioTransportMmio) and (Device.MmioVersion = 1);
+end;
+
+function NegotiateMmioFeatures(var Device: TVirtioDevice; Wanted: QWord; out Accepted: QWord): Boolean;
+var
+  Offered: QWord;
+begin
+  { vm_get_features: the high half first. }
+  Write32(Device.Mmio, MmioDeviceFeaturesSelect, 1);
+  Offered := QWord(Read32(Device.Mmio, MmioDeviceFeatures)) shl 32;
+  Write32(Device.Mmio, MmioDeviceFeaturesSelect, 0);
+  Offered := Offered or Read32(Device.Mmio, MmioDeviceFeatures);
+  Accepted := Offered and (Wanted or (QWord(1) shl VirtioFeatureVersion1) or
+    (QWord(1) shl VirtioFeatureAccessPlatform));
+  Device.AcceptedFeatures := Accepted;
+  { vm_finalize_features: no mixed devices. }
+  if (Device.MmioVersion >= 2) and ((Accepted and (QWord(1) shl VirtioFeatureVersion1)) = 0) then
+    Exit(False);
+  Write32(Device.Mmio, MmioDriverFeaturesSelect, 1);
+  Write32(Device.Mmio, MmioDriverFeatures, LongWord(Accepted shr 32));
+  Write32(Device.Mmio, MmioDriverFeaturesSelect, 0);
+  Write32(Device.Mmio, MmioDriverFeatures, LongWord(Accepted));
+  { virtio_features_ok: a legacy device has no FEATURES_OK. }
+  if (Accepted and (QWord(1) shl VirtioFeatureVersion1)) = 0 then
+    Exit(True);
+  WriteStatus(Device, ReadStatus(Device) or StatusFeaturesAccepted);
+  Result := (ReadStatus(Device) and StatusFeaturesAccepted) <> 0;
+end;
+
 function NegotiateVirtioFeatures(var Device: TVirtioDevice; Wanted: QWord; out Accepted: QWord): Boolean;
 var
   Offered: QWord;
 begin
+  if Device.Transport = VirtioTransportMmio then
+    Exit(NegotiateMmioFeatures(Device, Wanted, Accepted));
   Write32(Device.Common, CommonDeviceFeatureSelect, 0);
   Offered := Read32(Device.Common, CommonDeviceFeature);
   Write32(Device.Common, CommonDeviceFeatureSelect, 1);
@@ -426,6 +664,14 @@ end;
 { --- Queues --------------------------------------------------------------- }
 
 { One page of zeroed shared DMA memory for a part of a queue. }
+function Min32(A, B: LongWord): LongWord;
+begin
+  if A < B then
+    Result := A
+  else
+    Result := B;
+end;
+
 function AllocateQueuePage(var Device: TVirtioDevice; out Memory: TDmaBuffer): Pointer;
 begin
   if not AllocateDmaBuffer(Device.Dma, QueuePartBytes, DmaShared, Memory) then
@@ -433,9 +679,50 @@ begin
   Result := Memory.Address;
 end;
 
+{ vm_setup_vq's activation: the size, then the legacy page frame
+  number or the three parts' addresses and QueueReady. }
+procedure ProgramMmioVirtqueue(var Device: TVirtioDevice; var Queue: TVirtqueue);
+begin
+  Write32(Device.Mmio, MmioQueueSelect, Queue.Index);
+  Write32(Device.Mmio, MmioQueueNumber, Queue.Size);
+  if Device.MmioVersion = 1 then
+  begin
+    Write32(Device.Mmio, MmioQueueAlign, MmioPageSize);
+    Write32(Device.Mmio, MmioQueuePfn, LongWord(Queue.DescriptorsMemory.DeviceAddress div MmioPageSize));
+  end
+  else
+  begin
+    Write32(Device.Mmio, MmioQueueDescriptorsLow, LongWord(Queue.DescriptorsMemory.DeviceAddress));
+    Write32(Device.Mmio, MmioQueueDescriptorsHigh, LongWord(Queue.DescriptorsMemory.DeviceAddress shr 32));
+    Write32(Device.Mmio, MmioQueueAvailableLow, LongWord(Queue.AvailableMemory.DeviceAddress));
+    Write32(Device.Mmio, MmioQueueAvailableHigh, LongWord(Queue.AvailableMemory.DeviceAddress shr 32));
+    Write32(Device.Mmio, MmioQueueUsedLow, LongWord(Queue.UsedMemory.DeviceAddress));
+    Write32(Device.Mmio, MmioQueueUsedHigh, LongWord(Queue.UsedMemory.DeviceAddress shr 32));
+    Write32(Device.Mmio, MmioQueueReady, 1);
+  end;
+  Queue.NotifyAddress := PWord(Device.Mmio + MmioQueueNotify);
+  Queue.NotifiesBy32Bits := True;
+end;
+
+{ vm_del_vq: the queue deselected (its page frame number or QueueReady
+  0). }
+procedure DisableMmioVirtqueue(var Device: TVirtioDevice; Index: Word);
+begin
+  Write32(Device.Mmio, MmioQueueSelect, Index);
+  if Device.MmioVersion = 1 then
+    Write32(Device.Mmio, MmioQueuePfn, 0)
+  else
+    Write32(Device.Mmio, MmioQueueReady, 0);
+end;
+
 { Gives the device Queue's pages and enables it. }
 procedure ProgramVirtqueue(var Device: TVirtioDevice; var Queue: TVirtqueue);
 begin
+  if Device.Transport = VirtioTransportMmio then
+  begin
+    ProgramMmioVirtqueue(Device, Queue);
+    Exit;
+  end;
   Write16(Device.Common, CommonQueueSelect, Queue.Index);
   Write16(Device.Common, CommonQueueSize, Queue.Size);
   Write16(Device.Common, CommonQueueVector, NoVector);
@@ -445,6 +732,31 @@ begin
   Queue.NotifyAddress := PWord(Device.NotifyBase +
     QWord(Read16(Device.Common, CommonQueueNotifyOffset)) * Device.NotifyMultiplier);
   Write16(Device.Common, CommonQueueEnable, 1);
+end;
+
+{ The legacy vring (vring_init with VIRTIO_MMIO_VRING_ALIGN): the
+  descriptors, the available ring right after them, the used ring at
+  the next page; one block, whose first page's frame number the device
+  is given. }
+function AllocateLegacyRing(var Device: TVirtioDevice; var Queue: TVirtqueue): Boolean;
+var
+  Base: PByte;
+begin
+  Result := AllocateDmaBuffer(Device.Dma, LegacyRingBytes, DmaShared, Queue.DescriptorsMemory);
+  if not Result then
+    Exit;
+  { A 32-bit page frame number (vm_setup_vq's "platform bug"). }
+  if (Queue.DescriptorsMemory.DeviceAddress div MmioPageSize) > High(LongWord) then
+  begin
+    FreeDmaBuffer(Queue.DescriptorsMemory);
+    Exit(False);
+  end;
+  Base := Queue.DescriptorsMemory.Address;
+  FillMemory(Base, LegacyRingBytes, 0);
+  Queue.Descriptors := PVirtqueueDescriptor(Base);
+  Queue.Available := PWord(Base + QWord(Queue.Size) * SizeOf(TVirtqueueDescriptor));
+  Queue.Used := Base + MmioPageSize;
+  Queue.LegacyLayout := True;
 end;
 
 procedure FreeQueueMemory(var Queue: TVirtqueue);
@@ -463,12 +775,45 @@ var
 begin
   FillMemory(@Queue, SizeOf(Queue), 0);
   Result := False;
-  Write16(Device.Common, CommonQueueSelect, Index);
-  Size := UsableQueueSize(Read16(Device.Common, CommonQueueSize), MaximumQueueSize);
-  if Size = 0 then
-    Exit;
-  Queue.Index := Index;
-  Queue.Size := Size;
+  if Device.Transport = VirtioTransportMmio then
+  begin
+    Write32(Device.Mmio, MmioQueueSelect, Index);
+    { The queue must not be set up already. }
+    if Device.MmioVersion = 1 then
+      Size := Ord(Read32(Device.Mmio, MmioQueuePfn) = 0)
+    else
+      Size := Ord(Read32(Device.Mmio, MmioQueueReady) = 0);
+    if Size = 0 then
+      Exit;
+    Size := Word(UsableQueueSize(Word(Min32(Read32(Device.Mmio, MmioQueueNumberMaximum), $FFFF)),
+      MaximumQueueSize));
+    if Size = 0 then
+    begin
+      DisableMmioVirtqueue(Device, Index);
+      Exit;
+    end;
+    Queue.Index := Index;
+    Queue.Size := Size;
+    if Device.MmioVersion = 1 then
+    begin
+      if not AllocateLegacyRing(Device, Queue) then
+      begin
+        DisableMmioVirtqueue(Device, Index);
+        Exit;
+      end;
+      ProgramVirtqueue(Device, Queue);
+      Exit(True);
+    end;
+  end
+  else
+  begin
+    Write16(Device.Common, CommonQueueSelect, Index);
+    Size := UsableQueueSize(Read16(Device.Common, CommonQueueSize), MaximumQueueSize);
+    if Size = 0 then
+      Exit;
+    Queue.Index := Index;
+    Queue.Size := Size;
+  end;
   Queue.Descriptors := PVirtqueueDescriptor(AllocateQueuePage(Device, Queue.DescriptorsMemory));
   Queue.Available := PWord(AllocateQueuePage(Device, Queue.AvailableMemory));
   Queue.Used := PByte(AllocateQueuePage(Device, Queue.UsedMemory));
@@ -481,9 +826,54 @@ begin
   Result := True;
 end;
 
+{ vm_interrupt: read and acknowledge, then the driver's handler for
+  used buffers or a configuration change (both through the one
+  handler, as on PCI's shared MSI-X entry). A shared line that is not
+  this device's leaves the status 0. }
+procedure HandleMmioInterrupt(Frame: PTrapFrame; Context: Pointer);
+var
+  Device: PVirtioDevice;
+  Status: LongWord;
+begin
+  Device := PVirtioDevice(Context);
+  Status := Read32(Device^.Mmio, MmioInterruptStatus);
+  Write32(Device^.Mmio, MmioInterruptAcknowledge, Status);
+  if (Status and (MmioInterruptVring or MmioInterruptConfig)) = 0 then
+    Exit;
+  if Assigned(Device^.InterruptHandler) then
+    Device^.InterruptHandler(Frame, Device^.InterruptContext);
+end;
+
+{ vm_find_vqs: the platform device's first interrupt, shared. }
+procedure ConnectMmioInterrupt(var Device: TVirtioDevice; WithConfigurationChanges: Boolean;
+  Handler: TInterruptHandler; Context: Pointer);
+var
+  Platform: PPlatformDevice;
+begin
+  Device.UsesInterrupts := False;
+  Device.ConfigurationChangesSignalled := False;
+  Platform := PPlatformDevice(Device.MmioTransport^.Platform);
+  if (Platform = nil) or (Handler = nil) then
+    Exit;
+  Device.InterruptHandler := Handler;
+  Device.InterruptContext := Context;
+  if not ConnectPlatformInterrupt(Platform, 0, @HandleMmioInterrupt, @Device) then
+  begin
+    Device.InterruptHandler := nil;
+    Exit;
+  end;
+  Device.UsesInterrupts := True;
+  Device.ConfigurationChangesSignalled := WithConfigurationChanges;
+end;
+
 procedure ConnectVirtioInterrupt(var Device: TVirtioDevice; var Queue: TVirtqueue;
   Handler: TInterruptHandler; Context: Pointer);
 begin
+  if Device.Transport = VirtioTransportMmio then
+  begin
+    ConnectMmioInterrupt(Device, False, Handler, Context);
+    Exit;
+  end;
   Device.UsesInterrupts := False;
   if not ConnectPciExtendedMessageInterrupt(Device.Pci, Handler, Context) then
     Exit;
@@ -499,6 +889,11 @@ procedure ConnectVirtioQueuesInterrupt(var Device: TVirtioDevice; Queues: PPVirt
 var
   Index: Integer;
 begin
+  if Device.Transport = VirtioTransportMmio then
+  begin
+    ConnectMmioInterrupt(Device, WithConfigurationChanges, Handler, Context);
+    Exit;
+  end;
   Device.UsesInterrupts := False;
   if not ConnectPciExtendedMessageInterrupt(Device.Pci, Handler, Context) then
     Exit;
@@ -521,8 +916,7 @@ end;
 
 procedure StartVirtioDevice(var Device: TVirtioDevice);
 begin
-  Write8(Device.Common, CommonDeviceStatus,
-    Read8(Device.Common, CommonDeviceStatus) or StatusDriverReady);
+  WriteStatus(Device, ReadStatus(Device) or StatusDriverReady);
 end;
 
 function RestartVirtioDevice(var Device: TVirtioDevice; var Queue: TVirtqueue): Boolean;
@@ -543,25 +937,36 @@ begin
     NegotiateVirtioFeatures(Device, Device.AcceptedFeatures, Accepted);
   if not Result then
     Exit;
+  { virtio_mmio_restore: a legacy device is told the page size again. }
+  if VirtioDeviceIsLegacy(Device) then
+    Write32(Device.Mmio, MmioGuestPageSize, MmioPageSize);
   for Index := 0 to Count - 1 do
   begin
     Queue := Queues[Index];
     { Empty rings, counted from the start again. }
-    FillMemory(Queue^.Descriptors, QueuePartBytes, 0);
-    FillMemory(Queue^.Available, QueuePartBytes, 0);
-    FillMemory(Queue^.Used, QueuePartBytes, 0);
+    if Queue^.LegacyLayout then
+      FillMemory(Queue^.Descriptors, LegacyRingBytes, 0)
+    else
+    begin
+      FillMemory(Queue^.Descriptors, QueuePartBytes, 0);
+      FillMemory(Queue^.Available, QueuePartBytes, 0);
+      FillMemory(Queue^.Used, QueuePartBytes, 0);
+    end;
     Queue^.LastSeenUsed := 0;
     ProgramVirtqueue(Device, Queue^);
-    if Device.UsesInterrupts then
+    if Device.UsesInterrupts and (Device.Transport = VirtioTransportPci) then
     begin
       Write16(Device.Common, CommonQueueSelect, Queue^.Index);
       Write16(Device.Common, CommonQueueVector, 0);
     end;
   end;
-  if Device.UsesInterrupts and Device.ConfigurationChangesSignalled then
-    Write16(Device.Common, CommonConfigurationVector, 0)
-  else
-    Write16(Device.Common, CommonConfigurationVector, NoVector);
+  if Device.Transport = VirtioTransportPci then
+  begin
+    if Device.UsesInterrupts and Device.ConfigurationChangesSignalled then
+      Write16(Device.Common, CommonConfigurationVector, 0)
+    else
+      Write16(Device.Common, CommonConfigurationVector, NoVector);
+  end;
   StartVirtioDevice(Device);
 end;
 
@@ -569,6 +974,20 @@ procedure StopVirtioDevice(var Device: TVirtioDevice; Handler: TInterruptHandler
 var
   Deadline: QWord;
 begin
+  if Device.Transport = VirtioTransportMmio then
+  begin
+    { The reset deselects every queue (vm_del_vqs' QueueReady or page
+      frame number 0 for each comes to the same; on a legacy device a
+      page frame number 0 is itself a reset). }
+    if Device.Mmio <> nil then
+      ResetMmioDevice(Device);
+    if Device.UsesInterrupts then
+      DisconnectPlatformInterrupt(PPlatformDevice(Device.MmioTransport^.Platform), 0, @HandleMmioInterrupt,
+        @Device);
+    Device.UsesInterrupts := False;
+    Device.InterruptHandler := nil;
+    Exit;
+  end;
   if Device.Common <> nil then
   begin
     { A reset: the device lets go of its queues and stops interrupting. }
@@ -594,6 +1013,7 @@ begin
   for Index := 0 to Device.MappingCount - 1 do
     UnmapDeviceMemory(Device.Mappings[Index].Base, Device.Mappings[Index].Bytes);
   Device.MappingCount := 0;
+  Device.Mmio := nil;
   Device.Common := nil;
   Device.NotifyBase := nil;
   Device.InterruptStatus := nil;
@@ -602,9 +1022,8 @@ end;
 
 procedure FailVirtioDevice(var Device: TVirtioDevice);
 begin
-  if Device.Common <> nil then
-    Write8(Device.Common, CommonDeviceStatus,
-      Read8(Device.Common, CommonDeviceStatus) or StatusFailed);
+  if (Device.Common <> nil) or (Device.Mmio <> nil) then
+    WriteStatus(Device, ReadStatus(Device) or StatusFailed);
 end;
 
 procedure OfferVirtqueueChain(var Queue: TVirtqueue; Head: Word);
@@ -621,7 +1040,10 @@ end;
 procedure NotifyVirtqueue(var Queue: TVirtqueue);
 begin
   FullMemoryBarrier;
-  Queue.NotifyAddress^ := Queue.Index;
+  if Queue.NotifiesBy32Bits then
+    PLongWord(Queue.NotifyAddress)^ := Queue.Index
+  else
+    Queue.NotifyAddress^ := Queue.Index;
 end;
 
 procedure SubmitVirtqueueChain(var Queue: TVirtqueue);

@@ -86,13 +86,13 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.PciBus,
+  Io.SubFunctionMatching,
   Io.PowerManagement,
   Drivers.VirtioPci,
   Debug.Output;
 
 const
   BalloonDriverName = 'virtio-balloon';
-  VirtioDeviceTypeBalloon = 5;
   TransitionalBalloonDeviceId = $1002;
 
   FeatureMustTellHost = 0;
@@ -159,6 +159,8 @@ type
 
 var
   Matches: array[0..2] of TDeviceMatch;
+  MmioMatches: array[0..1] of TDeviceMatch;
+  MmioDescription: TDriverDescription;
   Description: TDriverDescription;
 
 procedure Report(Text: PChar);
@@ -504,7 +506,7 @@ begin
   Balloon := AllocateZeroedKernelMemory(SizeOf(TBalloon));
   if Balloon = nil then
     Exit;
-  if not OpenVirtioDevice(PciOfNode(Node), Balloon^.Virtio) then
+  if not OpenVirtioNodeDevice(Node, Balloon^.Virtio) then
   begin
     FreeKernelMemory(Balloon);
     Exit;
@@ -613,6 +615,13 @@ begin
   RegisterPciDriver(Description, BalloonDriverName, @Matches[0], DeviceServiceIoSystem, @StartBalloon);
   Description.StopDevice := @StopBalloon;
   Description.RemoveDevice := @RemoveBalloon;
+  { The same device behind virtio-mmio (Drivers.VirtioMmioBus). }
+  MmioMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'virtio-mmio.balloon', 0, nil);
+  MmioMatches[1] := EndOfMatches;
+  RegisterBusDriver(MmioDescription, DeviceBusSubFunction, 'virtio-balloon-mmio', @MmioMatches[0],
+    DeviceServiceIoSystem, @StartBalloon);
+  MmioDescription.StopDevice := @StopBalloon;
+  MmioDescription.RemoveDevice := @RemoveBalloon;
 end;
 
 end.

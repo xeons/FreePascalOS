@@ -319,7 +319,7 @@ Power.PlatformProfiles: RegisterPlatformProfileHandler UnregisterPlatformProfile
 Power.PlatformProviders: RegisterPlatformController UnregisterPlatformController RegisterLowPowerIdleDevice RegisterUsb4Controls
 
 [subject options, the log and device files]
-Kernel.Options: KernelOptionIsSet GetKernelOptionValue GetKernelOptionNumber
+Kernel.Options: KernelOptionIsSet GetKernelOptionValue GetKernelOptionValueAt GetKernelOptionNumber
 Kernel.Panic:
 Kernel.Random: FillRandom RandomQWord
 Debug.Output: DebugBeginMessage DebugEndMessage DebugWrite DebugWriteCharacter DebugWriteDecimal DebugWriteSignedDecimal DebugWriteHex DebugWriteSize DebugWriteLine DebugWriteTag
@@ -484,8 +484,8 @@ Drivers.NetworkBuffers
 Drivers.NetworkCards
 
 [library virtio-pci]
-# The virtio transport over PCI, and the used ring's checks every
-# virtio driver's queues make.
+# The virtio transports (PCI, and virtio-mmio's register block), and the
+# used ring's checks every virtio driver's queues make.
 Drivers.VirtioPci
 Drivers.VirtioUsedRing
 

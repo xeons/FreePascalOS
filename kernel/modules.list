@@ -56,6 +56,7 @@ roots Drivers.VirtioBlock
 entry register Drivers.VirtioBlock RegisterVirtioBlockDriver
 rule pci pci:v1AF4d1042
 rule pci pci:v1AF4d1001
+rule sub sub:virtio-mmio.block
 class boot
 
 module nvme
@@ -295,6 +296,7 @@ roots Drivers.VirtioNet
 entry register Drivers.VirtioNet RegisterVirtioNetDriver
 rule pci pci:v1AF4d1041
 rule pci pci:v1AF4d1000
+rule sub sub:virtio-mmio.net
 
 module iwlwifi
 description Intel Wi-Fi (iwlwifi)
@@ -1202,6 +1204,7 @@ roots Drivers.VirtioBalloon
 entry register Drivers.VirtioBalloon RegisterVirtioBalloonDriver
 rule pci pci:v1AF4d1045
 rule pci pci:v1AF4d1002
+rule sub sub:virtio-mmio.balloon
 
 module virtio-rng
 description Virtio entropy sources (virtio-rng)
@@ -1209,6 +1212,15 @@ roots Drivers.VirtioRng
 entry register Drivers.VirtioRng RegisterVirtioRngDriver
 rule pci pci:v1AF4d1044
 rule pci pci:v1AF4d1005
+rule sub sub:virtio-mmio.rng
+
+module virtio-console
+description Virtio consoles and serial ports (virtio-console: multiport, vportNpM, hvcN)
+roots Drivers.VirtioConsole
+entry register Drivers.VirtioConsole RegisterVirtioConsoleDriver
+rule pci pci:v1AF4d1043
+rule pci pci:v1AF4d1003
+rule sub sub:virtio-mmio.console
 
 module iproc-rng200
 description Broadcom iProc RNG200 (the Raspberry Pi 4's and 5's random number generator)

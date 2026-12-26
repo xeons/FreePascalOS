@@ -79,7 +79,7 @@ From the survey's per-machine gaps and class entries:
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` |
-| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon built ("virtio-balloon" in "As built"); the rest left |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio and console built ("virtio-balloon", "virtio-mmio" and "virtio-console" in "As built"); sound, fs/9p and iommu left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
@@ -95,7 +95,7 @@ in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"); the rest of its rows are left, each a driver of its own:
 Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
 keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI, the virtio
-devices listed but the balloon, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+devices listed but the balloon, virtio-mmio and the console, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
 and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
@@ -519,6 +519,79 @@ blocks and poisons no pages). Test: `make virtio-balloon-qemu-test`
 (QEMU's monitor: `balloon 600` on a 1 GiB guest reaches actual 600,
 `balloon 1024` gives everything back, the statistics reach the host:
 10 checks).
+
+**virtio-mmio.** Linux 7.3.7's `drivers/virtio/virtio_mmio.c` and
+`uapi/linux/virtio_mmio.h`, read before and compared after. The
+transport lives in `Drivers.VirtioPci` beside PCI's (one `TVirtioDevice`
+for both, `OpenVirtioNodeDevice` choosing by the node): versions 1
+(legacy: `GUEST_PAGE_SIZE` 4096, the ring in one 8 KiB block with the
+used ring on the next page, `QUEUE_ALIGN` and `QUEUE_PFN`, which must
+fit 32 bits; no `FEATURES_OK`), 2 (split addresses, `QUEUE_READY`;
+`VIRTIO_F_VERSION_1` required, "New virtio-mmio devices (version >= 2)
+must provide VIRTIO_F_VERSION_1 feature!") and 3 (the reset waited for
+in 1 ms steps); features written high half first; a queue already in
+use or with `QUEUE_NUM_MAX` 0 refused; 32-bit `QUEUE_NOTIFY`; the
+interrupt status read and acknowledged in the handler, the driver's
+routine called for used buffers and configuration changes. The
+transports (`Drivers.VirtioMmioBus`, built in) are found three ways, as
+Linux: ACPI `LNRO0005`, device tree `virtio,mmio`, and the command line
+`virtio_mmio.device=<size>@<base>:<irq>[:<id>]` (lib/cmdline.c's
+memparse and the "@%lli:%u%n:%d%n" form, `Drivers.VirtioMmioCommandLine`;
+up to 16, each a platform device `virtio-mmio.N` with its memory and
+interrupt, logged "Registering device virtio-mmio.N at 0x...-0x..., IRQ
+N."). Each transport checks the magic ("Wrong magic value 0x...!") and
+version ("Version N not supported!"), declines quietly when its device
+id is 0 (an empty slot), sets the node's `virtio-mmio.version`,
+`device-id` and `vendor-id` and makes a sub-node `virtio-mmio.<kind>`
+(net, block, console, rng, balloon, 9p, gpu, input, iommu, sound, fs,
+typeN) that virtio-net, virtio-blk, virtio-rng, virtio-balloon and
+virtio-console bind (`sub:virtio-mmio.*` rules; virtio-net's 10-byte
+legacy header for a version 1 transport). `Kernel.Options` gained
+`GetKernelOptionValueAt` for repeated options. Not taken: wakeup sources,
+shared memory regions, `VIRTIO_F_NOTIFICATION_DATA`; virtio-gpu stays
+PCI only. Found on the way: on microvm (a PIT without port 61h) the
+interval timer's probe took a stuck counter for a working one and
+measured the TSC at 0.8 MHz; `Hal.IntervalTimer` now also needs port
+61h's output low while it counts. microvm's hardware-reduced ACPI had
+no power off: `Io.AcpiHardware.WriteExtendedSleepControl` writes the
+FADT's sleep control register (SLP_TYP in bits 2-4, SLP_EN, the wake
+status cleared first: `acpi_hw_extended_sleep`). The boot log's device
+list now includes sub-function nodes. Tests: `make virtio-devices-test`
+(the command line parser against memparse's cases: 36 checks) and
+`make virtio-mmio-qemu-test` (QEMU's microvm with OVMF's MICROVM.4m.fd:
+ACPI with version 1, ACPI with version 2 (`force-legacy=false`), and
+`acpi=off` with eight command line transports, four empty: two disks,
+the network card with DHCP, the entropy source, interrupts, the
+version, a restart of the entropy source's node: 40 checks).
+
+**virtio-console.** Linux 7.3.7's `drivers/char/virtio_console.c` and
+`uapi/linux/virtio_console.h`, read before and compared after:
+`Drivers.VirtioConsole` (module `virtio-console`, `pci:v1AF4d1043`, the
+transitional `d1003` and `sub:virtio-mmio.console`) asks for SIZE and
+MULTIPORT, as Linux's feature table. Without multiport it is one console
+port on queues 0 and 1, its size from the configuration when SIZE was
+agreed. With it, max_nr_ports from the configuration (0 or above 0x8000
+refused, "Invalidate max_nr_ports"), queues as `init_vqs` (port 0 on 0
+and 1, control on 2 and 3, port N on 2N+2 and 2N+3), the control queue
+filled with page buffers and DEVICE_READY 1 said; PORT_ADD (out of
+bounds refused, a present id answered with PORT_READY 1 again),
+PORT_REMOVE, CONSOLE_PORT, RESIZE, PORT_OPEN and PORT_NAME (once, kept as
+the node's `portN.name`) handled as `handle_control_message`, packets
+for absent ports dropped, control messages out one at a time. Ports are
+`/dev/vport<D>p<N>`, a console port also `/dev/hvc<K>`; one open at a
+time (EBUSY), PORT_OPEN 1 and 0 at open and close, unread data dropped
+at close and while nobody has the port open, a console's vport refusing
+opens; reads wait (alertably) and end with 0 when the host side closed;
+writes of up to 32 KiB queued while the host is connected. Deviations:
+at most 32 ports (QEMU's default is 31), four 32 KiB output buffers per
+port instead of one allocation per write, the interrupt waking a thread
+(deferred call) that does Linux's control work and in_intr; no kernel
+log or login on hvcN yet. Test: `make virtio-console-qemu-test` (q35
+with virtio-serial-pci, a named virtserialport and a virtconsole on
+Unix sockets: the name, data both ways, a read ending when the host
+closes, the console's output, a restart; microvm with
+virtio-serial-device without multiport: the console's output: 18
+checks).
 
 What phase 6 found:
 

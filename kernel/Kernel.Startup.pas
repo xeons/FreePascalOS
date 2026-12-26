@@ -562,6 +562,7 @@ begin
   WriteDeviceList(DeviceBusUsb);
   WriteDeviceList(DeviceBusAcpi);
   WriteDeviceList(DeviceBusI2c);
+  WriteDeviceList(DeviceBusSubFunction);
   StartAcpiEvents;
   { The lid, the AC adapter, ACPI's backlight and a Framework laptop's
     embedded controller (Power.Platform). }
