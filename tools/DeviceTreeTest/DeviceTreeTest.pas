@@ -56,7 +56,8 @@ uses
   Firmware.DeviceTreeInterrupts,
   Firmware.DeviceTreeMachine,
   Firmware.DeviceTreePci,
-  Firmware.DeviceTreeRp1;
+  Firmware.DeviceTreeRp1,
+  Firmware.DeviceTreeGraph;
 
 var
   Failures: Integer = 0;
@@ -342,6 +343,46 @@ begin
     'a GIC interrupt is not RP1''s');
 end;
 
+{ of_graph_*: Firmware.DeviceTreeGraph. }
+procedure TestGraph;
+var
+  Csi, Camera, Bridge: LongInt;
+  First, Second, Third: LongInt;
+  Port, Id: LongWord;
+begin
+  Csi := FindNodeByPath(Tree^, '/csi@0');
+  Camera := FindNodeByPath(Tree^, '/camera');
+  Bridge := FindNodeByPath(Tree^, '/bridge');
+  Check((Csi <> NoNode) and (Camera <> NoNode) and (Bridge <> NoNode), 'the graph''s devices');
+  First := NextDeviceTreeEndpoint(Tree^, Csi, NoNode);
+  Check(First = FindNodeByPath(Tree^, '/csi@0/ports/port@0/endpoint@0'), 'the first endpoint, below ports');
+  ParseDeviceTreeEndpoint(Tree^, First, Port, Id);
+  Check((Port = 0) and (Id = 0), 'its port and number');
+  Second := NextDeviceTreeEndpoint(Tree^, Csi, First);
+  Check(Second = FindNodeByPath(Tree^, '/csi@0/ports/port@0/endpoint@1'), 'the second endpoint of the port');
+  ParseDeviceTreeEndpoint(Tree^, Second, Port, Id);
+  Check((Port = 0) and (Id = 1), 'endpoint 1 of port 0');
+  Third := NextDeviceTreeEndpoint(Tree^, Csi, Second);
+  Check(Third = FindNodeByPath(Tree^, '/csi@0/ports/port@1/endpoint'), 'the next port''s, past "portal"');
+  ParseDeviceTreeEndpoint(Tree^, Third, Port, Id);
+  Check((Port = 1) and (Id = 0), 'endpoint 0 (no reg) of port 1');
+  Check(NextDeviceTreeEndpoint(Tree^, Csi, Third) = NoNode, 'no more endpoints');
+  Check(DeviceTreeRemoteEndpoint(Tree^, First) = FindNodeByPath(Tree^, '/camera/port/endpoint'),
+    'remote-endpoint names the camera''s');
+  Check(DeviceTreePortParent(Tree^, DeviceTreeRemoteEndpoint(Tree^, First)) = Camera, 'a bare port''s device');
+  Check(DeviceTreePortParent(Tree^, First) = Csi, 'the device above ports');
+  Check(DeviceTreePortParent(Tree^, DeviceTreeRemoteEndpoint(Tree^, Second)) = Bridge, 'the device above in-ports');
+  Check(DeviceTreeRemoteEndpoint(Tree^, Third) = NoNode, 'an endpoint with no remote');
+  Check(NextDeviceTreeEndpoint(Tree^, Bridge, NoNode) = NoNode, 'in-ports are not walked as ports');
+  Check(NextDeviceTreeEndpoint(Tree^, Camera, NoNode) = FindNodeByPath(Tree^, '/camera/port/endpoint'),
+    'the camera''s endpoint');
+  Check(DeviceTreePortById(Tree^, Csi, 1) = FindNodeByPath(Tree^, '/csi@0/ports/port@1'), 'port 1 by its number');
+  Check(DeviceTreePortById(Tree^, Csi, 5) = NoNode, 'no port 5');
+  Check(DeviceTreeNodeNameIs(Tree^, FindNodeByPath(Tree^, '/csi@0/ports/port@0'), 'port') and
+    not DeviceTreeNodeNameIs(Tree^, FindNodeByPath(Tree^, '/csi@0/ports/portal'), 'port'),
+    'names compared up to the "@"');
+end;
+
 begin
   if ParamCount < 1 then
   begin
@@ -361,6 +402,7 @@ begin
     TestPci;
     TestHostileNexus;
     TestRp1;
+    TestGraph;
   end;
   if Failures > 0 then
   begin

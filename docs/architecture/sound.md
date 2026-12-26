@@ -197,17 +197,38 @@ the stream.
   display engine's HPD ISR and SDEISR for Type-C; Tiger Lake's Linux
   reads the FIA's live state instead), when the firmware armed it.
 - **AMD** (`AmdGpu.Audio`, `AmdGpu.AudioPorts`; DC's `dce_audio.c`,
-  the DCN 3.x stream encoder and AFMT): DCN 3.1.4 only (the other DCNs'
-  register lists lack the audio registers). A port per taken-over pipe
-  whose DIG runs DisplayPort SST (not the eDP panel; HDMI's ACR and
-  DDC are not written); its azalia endpoint and codec port are the
-  DIG's number. Power up is the endpoints' hardware init; enable writes
-  the endpoint's sink information from the ELD (speakers, formats and
-  rates, HBR, ids, name), DTO1 from the DP reference clock, the
-  endpoint's enable, then the DIG's audio clock, Naud, timestamps,
-  60958 status, secondary packets and samples; disable undoes them in
-  DC's order. Hotplug is the DIG's HPD pin, or the sink answering on
-  AUX when it has none.
+  the DCN 3.x stream encoder and AFMT): every DCN the driver knows,
+  3.0.0, 3.0.2, 3.0.3, 3.1.4, 3.2.0, 3.2.1 and 4.0.1, each with its
+  registers from `AmdGpu.DisplayIoRegisters` (the resource pools' AUX,
+  DIG and audio counts; DCN 4.1's back end mode and clock in
+  DIG_BE_CLK_CNTL, which `dcn401_is_dig_enabled` also wants on; the
+  two-bit DTO select of DCN 3.0 and 4.1; only DCN 3.1.4's AFMT has the
+  memory power routines, the others' setup clears the forced power-off)
+  and its DisplayPort reference clock (DCN 3.0 730 MHz and 3.1.4
+  600 MHz as their clock managers start; DCN 3.2, 3.2.1 and 4.0.1 the
+  boot snapshot, DFS slice 2's divider over the DENTIST VCO, 716.666
+  and 720 MHz when unreadable; the VBIOS's spread spectrum adjustment
+  is not made). A port per taken-over pipe
+  whose DIG runs DisplayPort SST or HDMI (not the eDP panel); its
+  azalia endpoint and codec port are the DIG's number. DisplayPort's
+  EDID comes over the sink's AUX engine; HDMI's over the DDC line the
+  video BIOS gives the connector whose encoder is the DIG back end's
+  transmitter (`AmdGpu.DisplayObjects`: the display object table, its
+  I2C record, the GPIO pin table) through DC's hardware I2C engine
+  (`AmdGpu.DdcEngine`, `dce_i2c_hw.c` with `hw_ddc.c`'s pad setup).
+  Power up is the endpoints' hardware init; enable writes, for HDMI,
+  the audio InfoFrame's line and AVMUTE, the AFMT's audio clock and
+  60958 channel status, the audio delay and the ACR (N and CTS for
+  32, 44.1 and 48 kHz from `get_audio_clock_info`'s tables by the
+  pixel clock and HDMI_CONTROL's deep colour; a 4:2:0 mode's halving is
+  not made); then the endpoint's sink information from the ELD
+  (speakers, formats and rates, HBR, ids, name), DTO0 from the timing
+  generator (HDMI) or DTO1 from the DP reference clock, the endpoint's
+  enable, then for DisplayPort the DIG's audio clock, Naud, timestamps,
+  60958 status and secondary packets, and the samples; disable undoes
+  them in DC's order. Hotplug is the DIG's HPD pin, or when it has none
+  the sink answering on AUX (DisplayPort) or the EDID's first block on
+  DDC (HDMI).
 
 `make hda-codec-test` checks the codec logic on modelled codecs (the
 automute, input choice, headset coefficients and HDMI stream verbs

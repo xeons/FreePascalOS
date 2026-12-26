@@ -30,10 +30,12 @@
   runtime power), acpi.wake-gpe (_PRW), then the _DSD device properties
   under their own names (integers, strings, the first string of a list
   of them), as Linux's unified device properties name them
-  ("wakeup-source", "compatible"), while there is room.
+  ("wakeup-source", "compatible"), while there is room; the graph's
+  endpoints from its data nodes (Io.FirmwareGraph). Nothing else here
+  evaluates AML: the walk did.
 
   Resources: memory ranges, I/O ports, interrupts, GPIO lines and I2C
-  places, with their flags. Nothing here evaluates AML: the walk did.
+  places, with their flags.
 }
 unit Io.AcpiNodeDescription;
 
@@ -58,6 +60,7 @@ uses
   Runtime.Text,
   Io.TextBuffers,
   Firmware.AmlValues,
+  Io.FirmwareGraph,
   Firmware.AcpiConnections,
   Firmware.AcpiResourceList,
   Firmware.AcpiDeviceWalk,
@@ -257,6 +260,9 @@ begin
   Node^.Flags := Node^.Flags or DeviceNodeFlagCompanion;
   DescribeProperties(Node, Device);
   DescribeResources(Node, Device);
+  { A graph hangs from the _DSD's data nodes. }
+  if Device^.Properties.Kind = AmlPackage then
+    DescribeFirmwareGraph(Node);
 end;
 
 end.

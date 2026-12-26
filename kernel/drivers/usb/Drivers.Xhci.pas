@@ -146,6 +146,9 @@ uses
 
 const
   UsbMaximumTransfer = 64 * 1024;
+  { A queued transfer's largest buffer: TRBs of at most 64 KiB, none
+    crossing a 64 KiB line. }
+  UsbMaximumQueuedTransfer = 1024 * 1024;
   MaximumEndpointContexts = 32;
   UsbDmaPages = UsbMaximumTransfer div 4096;
 
@@ -160,6 +163,11 @@ const
   { Resume and removal handlers per device (one per class driver of an
     interface, at most). }
   MaximumDeviceHandlers = 8;
+  { Bulk endpoints with streams a device (uas: status, data in, data
+    out), and transfers queued at once without waiting for each
+    (UsbQueueBulkTransfer). }
+  MaximumStreamEndpoints = 4;
+  MaximumQueuedTransfers = 16;
 
 type
   PUsbDevice = ^TUsbDevice;
@@ -210,6 +218,43 @@ type
   TUsbRemovalEntry = record
     Handler: TUsbRemovalHandler;
     Context: Pointer;
+  end;
+
+  { A bulk endpoint's streams (xhci_stream_info): the stream context
+    array and a ring for each stream from 1 (Streams includes stream 0,
+    which has none). Private to the xHCI driver. }
+  PXhciStreamSet = ^TXhciStreamSet;
+  TXhciStreamSet = record
+    { Its endpoint context (0: the entry is free). }
+    ContextIndex: LongWord;
+    Streams: LongWord;
+    Contexts: LongWord;
+    ArrayDma: TDmaBuffer;
+    Rings: PProducerRing;
+  end;
+
+  { A bulk transfer queued without waiting for it (an URB of Linux's
+    usb_submit_urb): the caller fills Address, StreamId (0 on an
+    endpoint without streams), BusAddress and Length (its DMA buffer,
+    in one piece, at most UsbMaximumQueuedTransfer bytes), and waits on
+    it with UsbWaitQueuedTransfer; the rest is the controller's. }
+  PUsbQueuedTransfer = ^TUsbQueuedTransfer;
+  TUsbQueuedTransfer = record
+    Address: Byte;
+    StreamId: LongWord;
+    BusAddress: QWord;
+    Length: LongWord;
+    { Signalled when its event came, it was given up or the device went. }
+    Done: TEvent;
+    { Queued and not yet finished (changed under the event lock). }
+    InFlight: Boolean;
+    { Its completion code (CompletionSuccess 1, a short packet 13, a
+      stall 6...) and the bytes it moved. }
+    Code: LongWord;
+    Transferred: LongWord;
+    { Private: its context and TRBs. }
+    ContextIndex: LongWord;
+    Pending: TPendingTransfer;
   end;
 
   { How a bulk transfer ended. }
@@ -348,6 +393,11 @@ type
     DoRemoteWakeup: Boolean;
     PipesPaused: Boolean;
     ResetResumed: Boolean;
+    { Bulk endpoints with streams (UsbAllocateStreams) and the queued
+      transfers in flight (UsbQueueBulkTransfer; changed under the event
+      lock). }
+    StreamSets: array[0..MaximumStreamEndpoints - 1] of TXhciStreamSet;
+    Queued: array[0..MaximumQueuedTransfers - 1] of PUsbQueuedTransfer;
   end;
 
 { The driver of xHCI controllers on PCI (class 0c:03:30), those a hot
@@ -581,6 +631,50 @@ function UsbOpenInterruptOut(Device: PUsbDevice; Address: Byte; MaximumPacket: W
 function UsbInterruptOutTransfer(Device: PUsbDevice; Address: Byte; Buffer: Pointer;
   Length: LongWord): TUsbTransferStatus;
 
+{ --- Streams and queued transfers (Linux's usb_alloc_streams,
+  usb_submit_urb) --- }
+
+{ The device is on a SuperSpeed link of a controller that can do streams
+  (hcd->can_do_streams; xhci-pci.c's XHCI_BROKEN_STREAMS controllers
+  cannot). }
+function UsbDeviceCanDoStreams(Device: PUsbDevice): Boolean;
+{ Gives the open bulk endpoints Addresses (Count of them, each with the
+  streams its SuperSpeed companion allows in EndpointStreams) Wanted
+  stream IDs each, fewer if an endpoint or the controller allows fewer,
+  as xhci_alloc_streams: a stream context array and a ring a stream,
+  installed with one Configure Endpoint. Returns the stream IDs a
+  driver may use (1 to the result), or a negative number if streams
+  could not be set up (none of the endpoints changed then). Passive
+  level; no transfer may be queued on the endpoints. }
+function UsbAllocateStreams(Device: PUsbDevice; const Addresses: array of Byte;
+  const EndpointStreams: array of LongWord; Count: Integer; Wanted: LongWord): LongInt;
+{ Takes the endpoints' streams away again (xhci_free_streams): their
+  ordinary rings back with one Configure Endpoint, the stream memory
+  freed. Nothing happens for an endpoint without streams. }
+procedure UsbFreeStreams(Device: PUsbDevice; const Addresses: array of Byte; Count: Integer);
+{ Queues Transfer (filled as its record says) and rings the endpoint's
+  doorbell for its stream. False if the endpoint is not an open bulk
+  one, the stream is not set up, the buffer is too large or the device
+  went; Transfer is not in flight then. Passive or dispatch level. }
+function UsbQueueBulkTransfer(Device: PUsbDevice; Transfer: PUsbQueuedTransfer): Boolean;
+{ Waits up to TimeoutMilliseconds (0: for ever) for Transfer. True if
+  it finished (its Code and Transferred say how); a transfer that
+  halted its endpoint has had the endpoint reset and its ring moved past
+  it, as xhci_handle_halted_endpoint does. False if it is still in
+  flight: the caller gives it up with UsbCancelQueuedTransfer. Passive
+  level. }
+function UsbWaitQueuedTransfer(Device: PUsbDevice; Transfer: PUsbQueuedTransfer;
+  TimeoutMilliseconds: LongWord): Boolean;
+{ Takes Transfer off its endpoint if it is still in flight (usb_kill_urb:
+  Stop Endpoint, Set TR Dequeue Pointer past it for its stream, the
+  doorbells of the endpoint's other transfers rung again); it ends with
+  Code CompletionStopped (26) unless it finished meanwhile. Passive
+  level. }
+procedure UsbCancelQueuedTransfer(Device: PUsbDevice; Transfer: PUsbQueuedTransfer);
+{ How a finished queued transfer ended: done (a short packet too: its
+  Transferred says how much), stalled, or failed. }
+function UsbQueuedTransferStatus(const Transfer: TUsbQueuedTransfer): TUsbTransferStatus;
+
 implementation
 
 uses
@@ -618,6 +712,7 @@ uses
   Io.DeviceTreeMatching,
   Io.DeviceTreeDrivers,
   Drivers.XhciRings,
+  Drivers.XhciStreams,
   Drivers.XhciProtocols,
   Drivers.XhciPortStatus,
   Drivers.XhciRootPorts,
@@ -772,6 +867,10 @@ type
     IsDeathHandled: Boolean;
     { It takes large ESIT payloads (HCCPARAMS2 LEC). }
     LargeEsit: Boolean;
+    { HCCPARAMS1 (its MaxPSASize: the stream arrays it takes) and
+      xhci-pci.c's XHCI_BROKEN_STREAMS quirk (Drivers.XhciStreams). }
+    CapabilityParameters1: LongWord;
+    StreamsBroken: Boolean;
     { An interrupt pipe of one of its devices needs the port watcher to
       recover it (set under the event lock). }
     PipesNeedRecovery: Boolean;
@@ -1074,6 +1173,34 @@ begin
   end;
 end;
 
+{ The event finishes one of the device's queued transfers: it ends (the
+  bytes moved as the event says, never more than its length) and its
+  waiter is woken. Caller holds the event lock. }
+function CompleteQueuedTransfer(Device: PUsbDevice; const Event: TTrb): Boolean;
+var
+  Index: Integer;
+  Transfer: PUsbQueuedTransfer;
+  Moved: LongWord;
+begin
+  for Index := 0 to MaximumQueuedTransfers - 1 do
+  begin
+    Transfer := Device^.Queued[Index];
+    if (Transfer = nil) or not IsPendingTrb(Transfer^.Pending, Event.Parameter) then
+      Continue;
+    Device^.Queued[Index] := nil;
+    Transfer^.Code := CompletionCode(Event);
+    Moved := CompletedBytes(Transfer^.Pending, Event.Parameter, Event.Status and $FFFFFF);
+    if Moved > Transfer^.Length then
+      Moved := Transfer^.Length;
+    Transfer^.Transferred := Moved;
+    ClearPendingTransfer(Transfer^.Pending);
+    Transfer^.InFlight := False;
+    SignalEvent(Transfer^.Done);
+    Exit(True);
+  end;
+  Result := False;
+end;
+
 procedure HandleEvent(Controller: PXhciController; const Event: TTrb);
 var
   Slot: LongWord;
@@ -1112,6 +1239,8 @@ begin
               RingDoorbell(Device, Device^.IsochronousContexts[Stream]);
             Exit;
           end;
+        if CompleteQueuedTransfer(Device, Event) then
+          Exit;
         { Only an event for a TRB of the transfer waited for counts (a
           second event of a transfer, after a short packet, or one of a
           transfer given up, names TRBs no longer pending). }
@@ -1259,7 +1388,7 @@ end;
 
 { Runs a command TRB; True if it completed successfully. Slot returns the
   slot the completion names (for Enable Slot). }
-function RunCommand(Controller: PXhciController; Parameter: QWord; Control: LongWord;
+function RunCommandWithStatus(Controller: PXhciController; Parameter: QWord; Status, Control: LongWord;
   out Slot: LongWord): Boolean;
 var
   PreviousLevel: TPriorityLevel;
@@ -1274,7 +1403,7 @@ begin
   end;
   ResetEvent(Controller^.CommandDone);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
-  Controller^.PendingCommandTrb := EnqueueTrb(Controller^.CommandRing, Parameter, 0, Control);
+  Controller^.PendingCommandTrb := EnqueueTrb(Controller^.CommandRing, Parameter, Status, Control);
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   FullMemoryBarrier;
   Controller^.Doorbells[0] := 0;
@@ -1292,6 +1421,12 @@ begin
   if Completed then
     Slot := Controller^.CommandSlot;
   ReleaseMutex(Controller^.CommandLock);
+end;
+
+function RunCommand(Controller: PXhciController; Parameter: QWord; Control: LongWord;
+  out Slot: LongWord): Boolean;
+begin
+  Result := RunCommandWithStatus(Controller, Parameter, 0, Control, Slot);
 end;
 
 { --- Contexts ---------------------------------------------------------------- }
@@ -1339,6 +1474,27 @@ begin
   NotePendingTrb(Device^.Pending, Trb, Length);
 end;
 
+{ Every queued transfer of the device in flight ends with Code (the
+  device went, or its slot did). Caller holds the event lock. }
+procedure FailQueuedTransfers(Device: PUsbDevice; Code: LongWord);
+var
+  Index: Integer;
+  Transfer: PUsbQueuedTransfer;
+begin
+  for Index := 0 to MaximumQueuedTransfers - 1 do
+  begin
+    Transfer := Device^.Queued[Index];
+    if Transfer = nil then
+      Continue;
+    Device^.Queued[Index] := nil;
+    Transfer^.InFlight := False;
+    Transfer^.Code := Code;
+    Transfer^.Transferred := 0;
+    ClearPendingTransfer(Transfer^.Pending);
+    SignalEvent(Transfer^.Done);
+  end;
+end;
+
 { Gives the device's slot back to the controller (Disable Slot), which
   stops everything it had queued for it; the device is marked gone, so
   its transfers fail. True if the slot is no longer the controller's
@@ -1367,6 +1523,7 @@ begin
     ClearPendingTransfer(Device^.Pending);
     SignalEvent(Device^.TransferDone);
   end;
+  FailQueuedTransfers(Device, CompletionDeviceGone);
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   Result := True;
   if not OwnsSlot then
@@ -1881,6 +2038,42 @@ begin
   ReleaseAfterTransfer(Held);
 end;
 
+{ The streams of endpoint context ContextIndex, or nil. }
+function StreamSetOf(Device: PUsbDevice; ContextIndex: LongWord): PXhciStreamSet;
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumStreamEndpoints - 1 do
+    if Device^.StreamSets[Index].ContextIndex = ContextIndex then
+      Exit(@Device^.StreamSets[Index]);
+  Result := nil;
+end;
+
+{ The input context's endpoint context ContextIndex as recorded in
+  Device: its ring as it stands, or with streams its stream context
+  array (MaxPStreams, LSA, the array's address; xhci_setup_streams_ep_
+  input_ctx), each stream's entry at its ring's next TRB. }
+procedure FillEndpointInput(Device: PUsbDevice; ContextIndex: LongWord);
+var
+  Context: PLongWord;
+  StreamSet: PXhciStreamSet;
+  Stream: LongInt;
+  Entries: PQWord;
+begin
+  Context := InputEndpointContext(Device, ContextIndex);
+  FillXhciEndpointContext(Context, Device^.Endpoints[ContextIndex], RingResumePointer(Device^.Rings[ContextIndex]));
+  StreamSet := StreamSetOf(Device, ContextIndex);
+  if StreamSet = nil then
+    Exit;
+  Entries := PQWord(StreamSet^.ArrayDma.Address);
+  for Stream := 1 to LongInt(StreamSet^.Streams) - 1 do
+    Entries[Stream * 2] := XhciStreamContextEntry(RingResumePointer(StreamSet^.Rings[Stream]) and not QWord(1),
+      StreamSet^.Rings[Stream].Cycle);
+  Context[0] := XhciStreamEndpointInfo(Context[0], StreamSet^.Contexts);
+  Context[2] := LongWord(StreamSet^.ArrayDma.DeviceAddress and $FFFFFFF0);
+  Context[3] := LongWord(StreamSet^.ArrayDma.DeviceAddress shr 32);
+end;
+
 { Gives the controller endpoint context ContextIndex as recorded in
   Device (its ring as it stands): a Configure Endpoint command with the
   slot (for its context entries) and that endpoint. DropFirst: the
@@ -1899,8 +2092,7 @@ begin
   CopyMemory(InputSlotContext(Device), Device^.OutputContext, 32);
   InputSlotContext(Device)[0] := (InputSlotContext(Device)[0] and not (LongWord($1F) shl 27)) or
     (Device^.HighestContext shl 27);
-  FillXhciEndpointContext(InputEndpointContext(Device, ContextIndex), Device^.Endpoints[ContextIndex],
-    RingResumePointer(Device^.Rings[ContextIndex]));
+  FillEndpointInput(Device, ContextIndex);
   Result := RunCommand(PXhciController(Device^.Controller), Device^.InputContextBusAddress,
     (TrbTypeConfigureEndpoint shl TrbTypeShift) or (Device^.SlotId shl 24), Slot);
 end;
@@ -1999,6 +2191,474 @@ begin
      (Device^.Endpoints[ContextIndex].EndpointType <> XhciEndpointInterruptOut) then
     Exit(UsbTransferFailed);
   Result := UsbBulkTransfer(Device, Address, Buffer, Length, Transferred);
+end;
+
+{ --- Streams and queued transfers ------------------------------------------- }
+
+function UsbDeviceCanDoStreams(Device: PUsbDevice): Boolean;
+var
+  Controller: PXhciController;
+begin
+  Controller := PXhciController(Device^.Controller);
+  Result := (Device^.Speed >= UsbSpeedSuper) and
+    XhciCanDoStreams(Controller^.CapabilityParameters1, Controller^.StreamsBroken);
+end;
+
+{ Gives a stream set's memory back (xhci_free_stream_info), once the
+  controller no longer uses it. }
+procedure FreeStreamSet(Controller: PXhciController; var StreamSet: TXhciStreamSet);
+var
+  Stream: LongInt;
+begin
+  if StreamSet.Rings <> nil then
+  begin
+    for Stream := 1 to LongInt(StreamSet.Streams) - 1 do
+      FreeProducerRing(Controller^.Dma, StreamSet.Rings[Stream]);
+    FreeKernelMemory(StreamSet.Rings);
+  end;
+  FreeDmaBuffer(StreamSet.ArrayDma);
+  ZeroMemory(@StreamSet, SizeOf(StreamSet));
+end;
+
+{ Every stream set of the device, or those of Contexts (a mask of
+  endpoint contexts), freed: the controller dropped them (the endpoints,
+  the slot, or its contexts were made anew). }
+procedure FreeStreamSets(Controller: PXhciController; Device: PUsbDevice; Contexts: LongWord);
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumStreamEndpoints - 1 do
+    if (Device^.StreamSets[Index].ContextIndex <> 0) and
+       ((Contexts and (LongWord(1) shl Device^.StreamSets[Index].ContextIndex)) <> 0) then
+      FreeStreamSet(Controller, Device^.StreamSets[Index]);
+end;
+
+{ Allocates a stream set for ContextIndex (xhci_alloc_stream_info): a
+  stream context array of Contexts entries (zero past the streams, so a
+  device asking for a stream not set up gets an error rather than a
+  ring that never fills) and a ring a stream from 1. }
+function AllocateStreamSet(Controller: PXhciController; ContextIndex: LongWord;
+  constref Allocation: TStreamAllocation; out StreamSet: TXhciStreamSet): Boolean;
+var
+  Stream: LongInt;
+begin
+  ZeroMemory(@StreamSet, SizeOf(StreamSet));
+  StreamSet.Streams := Allocation.Streams;
+  StreamSet.Contexts := Allocation.Contexts;
+  Result := AllocateDmaBuffer(Controller^.Dma, QWord(Allocation.Contexts) * 16, DmaShared, StreamSet.ArrayDma);
+  if not Result then
+    Exit;
+  FillMemory(StreamSet.ArrayDma.Address, Allocation.Contexts * 16, 0);
+  StreamSet.Rings := PProducerRing(AllocateZeroedKernelMemory(SizeOf(TProducerRing) * Allocation.Streams));
+  Result := StreamSet.Rings <> nil;
+  if Result then
+    for Stream := 1 to LongInt(Allocation.Streams) - 1 do
+      if not AllocateProducerRing(Controller^.Dma, StreamSet.Rings[Stream]) then
+      begin
+        Result := False;
+        Break;
+      end;
+  if not Result then
+  begin
+    FreeStreamSet(Controller, StreamSet);
+    Exit;
+  end;
+  StreamSet.ContextIndex := ContextIndex;
+end;
+
+{ One Configure Endpoint that drops and adds every context of Contexts
+  as recorded (xhci_setup_input_ctx_for_config_ep with the same drop and
+  add flags), each with or without its streams. Caller holds the
+  transfer lock. }
+function ReprogramEndpoints(Device: PUsbDevice; Contexts: LongWord): Boolean;
+var
+  ContextIndex: LongWord;
+  Slot: LongWord;
+begin
+  FillMemory(Device^.InputContext, 4096, 0);
+  InputControlContext(Device)[0] := Contexts;
+  InputControlContext(Device)[1] := 1 or Contexts;
+  CopyMemory(InputSlotContext(Device), Device^.OutputContext, 32);
+  InputSlotContext(Device)[0] := (InputSlotContext(Device)[0] and not (LongWord($1F) shl 27)) or
+    (Device^.HighestContext shl 27);
+  for ContextIndex := 2 to MaximumEndpointContexts - 1 do
+    if (Contexts and (LongWord(1) shl ContextIndex)) <> 0 then
+      FillEndpointInput(Device, ContextIndex);
+  Result := RunCommand(PXhciController(Device^.Controller), Device^.InputContextBusAddress,
+    (TrbTypeConfigureEndpoint shl TrbTypeShift) or (Device^.SlotId shl 24), Slot);
+end;
+
+{ A queued transfer of the device on endpoint context ContextIndex in
+  flight. Caller holds the event lock. }
+function HasQueuedTransfer(Device: PUsbDevice; ContextIndex: LongWord): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumQueuedTransfers - 1 do
+    if (Device^.Queued[Index] <> nil) and (Device^.Queued[Index]^.ContextIndex = ContextIndex) then
+      Exit(True);
+  Result := False;
+end;
+
+function UsbAllocateStreams(Device: PUsbDevice; const Addresses: array of Byte;
+  const EndpointStreams: array of LongWord; Count: Integer; Wanted: LongWord): LongInt;
+var
+  Controller: PXhciController;
+  PreviousOwner: TLedgerOwner;
+  PreviousLevel: TPriorityLevel;
+  Allocation: TStreamAllocation;
+  Usable: LongWord;
+  Contexts: LongWord;
+  ContextIndex: LongWord;
+  Indices: array[0..MaximumStreamEndpoints - 1] of LongWord;
+  Sets: array[0..MaximumStreamEndpoints - 1] of TXhciStreamSet;
+  Free: array[0..MaximumStreamEndpoints - 1] of Integer;
+  Index: Integer;
+  Slot: Integer;
+  Busy: Boolean;
+begin
+  Result := -1;
+  Controller := PXhciController(Device^.Controller);
+  if (Count <= 0) or (Count > MaximumStreamEndpoints) or not UsbDeviceCanDoStreams(Device) or
+     not XhciCalculateStreams(Controller^.CapabilityParameters1, Controller^.StreamsBroken, Wanted,
+       EndpointStreams, Count, Allocation, Usable) then
+    Exit;
+  PreviousOwner := EnterControllerOwner(Device);
+  AcquireMutex(Device^.TransferLock);
+  Contexts := 0;
+  Busy := Device^.IsGone;
+  for Index := 0 to Count - 1 do
+  begin
+    { xhci_check_streams_endpoint: an open bulk endpoint, without
+      streams yet, nothing queued, named once. }
+    if not IsOpenBulkEndpoint(Device, Addresses[Index], ContextIndex) or
+       (Device^.Endpoints[ContextIndex].EndpointType = XhciEndpointInterruptOut) or
+       (StreamSetOf(Device, ContextIndex) <> nil) or ((Contexts and (LongWord(1) shl ContextIndex)) <> 0) then
+      Busy := True
+    else
+    begin
+      Indices[Index] := ContextIndex;
+      Contexts := Contexts or (LongWord(1) shl ContextIndex);
+    end;
+  end;
+  if not Busy then
+  begin
+    PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+    for Index := 0 to Count - 1 do
+      if HasQueuedTransfer(Device, Indices[Index]) then
+        Busy := True;
+    ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  end;
+  { Room for the sets. }
+  Slot := 0;
+  for Index := 0 to MaximumStreamEndpoints - 1 do
+    if (Device^.StreamSets[Index].ContextIndex = 0) and (Slot < Count) then
+    begin
+      Free[Slot] := Index;
+      Inc(Slot);
+    end;
+  if Busy or (Slot < Count) then
+  begin
+    ReleaseMutex(Device^.TransferLock);
+    LeaveLedgerOwner(PreviousOwner);
+    Exit;
+  end;
+  for Index := 0 to Count - 1 do
+    if not AllocateStreamSet(Controller, Indices[Index], Allocation, Sets[Index]) then
+    begin
+      for Slot := 0 to Index - 1 do
+        FreeStreamSet(Controller, Sets[Slot]);
+      ReleaseMutex(Device^.TransferLock);
+      LeaveLedgerOwner(PreviousOwner);
+      Exit;
+    end;
+  for Index := 0 to Count - 1 do
+    Device^.StreamSets[Free[Index]] := Sets[Index];
+  if ReprogramEndpoints(Device, Contexts) then
+    Result := LongInt(Usable)
+  else
+  begin
+    { Refused: the endpoints keep their ordinary rings. }
+    ReportDeviceFailure(Device, 'the controller refused its endpoints'' streams');
+    for Index := 0 to Count - 1 do
+      FreeStreamSet(Controller, Device^.StreamSets[Free[Index]]);
+  end;
+  ReleaseMutex(Device^.TransferLock);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
+procedure UsbFreeStreams(Device: PUsbDevice; const Addresses: array of Byte; Count: Integer);
+var
+  Controller: PXhciController;
+  Contexts: LongWord;
+  ContextIndex: LongWord;
+  Index: Integer;
+  Detached: array[0..MaximumStreamEndpoints - 1] of TXhciStreamSet;
+  DetachedCount: Integer;
+  StreamSet: PXhciStreamSet;
+begin
+  Controller := PXhciController(Device^.Controller);
+  AcquireMutex(Device^.TransferLock);
+  Contexts := 0;
+  DetachedCount := 0;
+  for Index := 0 to Count - 1 do
+  begin
+    if not EndpointContextIndex(Addresses[Index], ContextIndex) then
+      Continue;
+    StreamSet := StreamSetOf(Device, ContextIndex);
+    if StreamSet = nil then
+      Continue;
+    Detached[DetachedCount] := StreamSet^;
+    Inc(DetachedCount);
+    ZeroMemory(StreamSet, SizeOf(StreamSet^));
+    Contexts := Contexts or (LongWord(1) shl ContextIndex);
+  end;
+  if (Contexts <> 0) and not Device^.IsGone and (Device^.InputContext <> nil) and
+     not ReprogramEndpoints(Device, Contexts) then
+  begin
+    { The controller keeps its streams: so do the endpoints. }
+    ReportDeviceFailure(Device, 'the controller would not take its endpoints'' streams away');
+    for Index := 0 to DetachedCount - 1 do
+      for ContextIndex := 0 to MaximumStreamEndpoints - 1 do
+        if Device^.StreamSets[ContextIndex].ContextIndex = 0 then
+        begin
+          Device^.StreamSets[ContextIndex] := Detached[Index];
+          Break;
+        end;
+    DetachedCount := 0;
+  end;
+  for Index := 0 to DetachedCount - 1 do
+    FreeStreamSet(Controller, Detached[Index]);
+  ReleaseMutex(Device^.TransferLock);
+end;
+
+{ The ring a queued transfer goes on: the endpoint's own, or its
+  stream's (nil if that is not set up: stream 0 on an endpoint with
+  streams, or a stream past them). }
+function QueuedTransferRing(Device: PUsbDevice; ContextIndex, StreamId: LongWord): PProducerRing;
+var
+  StreamSet: PXhciStreamSet;
+begin
+  StreamSet := StreamSetOf(Device, ContextIndex);
+  if StreamSet = nil then
+  begin
+    if StreamId <> 0 then
+      Exit(nil);
+    Exit(@Device^.Rings[ContextIndex]);
+  end;
+  if (StreamId = 0) or (StreamId >= StreamSet^.Streams) then
+    Exit(nil);
+  Result := @StreamSet^.Rings[StreamId];
+end;
+
+{ The TRBs a buffer of Length bytes at BusAddress takes: pieces of at
+  most 64 KiB that cross no 64 KiB line. }
+function QueuedTrbCount(BusAddress: QWord; Length: LongWord): Integer;
+var
+  Done: LongWord;
+  Piece: LongWord;
+begin
+  Result := 0;
+  Done := 0;
+  while Done < Length do
+  begin
+    Piece := LongWord($10000 - ((BusAddress + Done) and $FFFF));
+    if Piece > Length - Done then
+      Piece := Length - Done;
+    Done := Done + Piece;
+    Inc(Result);
+  end;
+end;
+
+function UsbQueueBulkTransfer(Device: PUsbDevice; Transfer: PUsbQueuedTransfer): Boolean;
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  ContextIndex: LongWord;
+  Ring: PProducerRing;
+  Index: Integer;
+  Free: Integer;
+  Done: LongWord;
+  Piece: LongWord;
+  Control: LongWord;
+  IsLast: Boolean;
+  Trb: QWord;
+begin
+  Result := False;
+  Controller := PXhciController(Device^.Controller);
+  Transfer^.InFlight := False;
+  Transfer^.Code := 0;
+  Transfer^.Transferred := 0;
+  ClearPendingTransfer(Transfer^.Pending);
+  InitializeEvent(Transfer^.Done, EventKindNotification, False);
+  if NodeCallerIsFenced or (Transfer^.Length = 0) or (Transfer^.Length > UsbMaximumQueuedTransfer) or
+     not IsOpenBulkEndpoint(Device, Transfer^.Address, ContextIndex) or
+     (QueuedTrbCount(Transfer^.BusAddress, Transfer^.Length) > MaximumPendingTrbs) then
+    Exit;
+  Transfer^.ContextIndex := ContextIndex;
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Ring := QueuedTransferRing(Device, ContextIndex, Transfer^.StreamId);
+  Free := -1;
+  for Index := 0 to MaximumQueuedTransfers - 1 do
+    if Device^.Queued[Index] = nil then
+    begin
+      Free := Index;
+      Break;
+    end;
+  if Device^.IsGone or (Ring = nil) or (Ring^.Trbs = nil) or (Free < 0) or (Device^.Endpoints[ContextIndex].EndpointType = 0) then
+  begin
+    ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+    Exit;
+  end;
+  Done := 0;
+  while Done < Transfer^.Length do
+  begin
+    Piece := LongWord($10000 - ((Transfer^.BusAddress + Done) and $FFFF));
+    if Piece > Transfer^.Length - Done then
+      Piece := Transfer^.Length - Done;
+    IsLast := Done + Piece = Transfer^.Length;
+    Control := (TrbTypeNormal shl TrbTypeShift) or TrbInterruptOnShortPacket;
+    if IsLast then
+      Control := Control or TrbInterruptOnCompletion
+    else
+      Control := Control or TrbChain;
+    Trb := EnqueueTrb(Ring^, Transfer^.BusAddress + Done,
+      Piece or XhciTdSizeField(Controller^.InterfaceVersion, Transfer^.Length, Done, Piece,
+        Device^.Endpoints[ContextIndex].MaximumPacket, IsLast), Control);
+    NotePendingTrb(Transfer^.Pending, Trb, Piece);
+    Done := Done + Piece;
+  end;
+  Transfer^.InFlight := True;
+  Device^.Queued[Free] := Transfer;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  FullMemoryBarrier;
+  Controller^.Doorbells[Device^.SlotId] := XhciDoorbellValue(ContextIndex, Transfer^.StreamId);
+  Result := True;
+end;
+
+{ Rings the doorbell of every stream (or the endpoint itself) with a
+  queued transfer in flight on ContextIndex: after a stop or a reset the
+  endpoint runs again only for a doorbell (ring_doorbell_for_active_rings). }
+procedure RingActiveStreams(Device: PUsbDevice; ContextIndex: LongWord);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+  Streams: array[0..MaximumQueuedTransfers - 1] of LongWord;
+  Count: Integer;
+begin
+  Controller := PXhciController(Device^.Controller);
+  Count := 0;
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  for Index := 0 to MaximumQueuedTransfers - 1 do
+    if (Device^.Queued[Index] <> nil) and (Device^.Queued[Index]^.ContextIndex = ContextIndex) then
+    begin
+      Streams[Count] := Device^.Queued[Index]^.StreamId;
+      Inc(Count);
+    end;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  for Index := 0 to Count - 1 do
+  begin
+    FullMemoryBarrier;
+    Controller^.Doorbells[Device^.SlotId] := XhciDoorbellValue(ContextIndex, Streams[Index]);
+  end;
+end;
+
+{ Set TR Dequeue Pointer for the transfer's ring (its stream's), past
+  everything queued on it. }
+function MoveQueuedRingPast(Device: PUsbDevice; Transfer: PUsbQueuedTransfer): Boolean;
+var
+  Ring: PProducerRing;
+  Ignored: LongWord;
+begin
+  Ring := QueuedTransferRing(Device, Transfer^.ContextIndex, Transfer^.StreamId);
+  if (Ring = nil) or (Ring^.Trbs = nil) then
+    Exit(False);
+  Result := RunCommandWithStatus(PXhciController(Device^.Controller),
+    XhciSetDequeueParameter(RingResumePointer(Ring^), Transfer^.StreamId), XhciSetDequeueStatus(Transfer^.StreamId),
+    (TrbTypeSetDequeuePointer shl TrbTypeShift) or (Transfer^.ContextIndex shl 16) or (Device^.SlotId shl 24),
+    Ignored);
+end;
+
+function UsbWaitQueuedTransfer(Device: PUsbDevice; Transfer: PUsbQueuedTransfer;
+  TimeoutMilliseconds: LongWord): Boolean;
+var
+  Controller: PXhciController;
+  Ignored: LongWord;
+  Wait: QWord;
+begin
+  Controller := PXhciController(Device^.Controller);
+  Wait := TimeoutMilliseconds;
+  if Wait = 0 then
+    Wait := High(LongWord);
+  Result := WaitForCompletion(Controller, Transfer^.Done, Wait) or not Transfer^.InFlight;
+  if not Result then
+    Exit;
+  if Device^.IsGone or not IsHaltingCompletion(Transfer^.Code) then
+    Exit;
+  { xhci_handle_halted_endpoint: Reset Endpoint, the halted ring moved
+    past the transfer, the endpoint's other streams started again. }
+  AcquireMutex(Device^.TransferLock);
+  RunCommand(Controller, 0, (TrbTypeResetEndpoint shl TrbTypeShift) or (Transfer^.ContextIndex shl 16) or
+    (Device^.SlotId shl 24), Ignored);
+  MoveQueuedRingPast(Device, Transfer);
+  ReleaseMutex(Device^.TransferLock);
+  RingActiveStreams(Device, Transfer^.ContextIndex);
+end;
+
+function UsbQueuedTransferStatus(const Transfer: TUsbQueuedTransfer): TUsbTransferStatus;
+begin
+  case Transfer.Code of
+    CompletionSuccess, CompletionShortPacket: Result := UsbTransferDone;
+    CompletionStall: Result := UsbTransferStalled;
+    CompletionStopped, CompletionStoppedLengthInvalid: Result := UsbTransferTimedOut;
+  else
+    Result := UsbTransferFailed;
+  end;
+end;
+
+procedure UsbCancelQueuedTransfer(Device: PUsbDevice; Transfer: PUsbQueuedTransfer);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+  Ignored: LongWord;
+  Target: LongWord;
+  Other: PUsbQueuedTransfer;
+begin
+  Controller := PXhciController(Device^.Controller);
+  if not Transfer^.InFlight then
+    Exit;
+  AcquireMutex(Device^.TransferLock);
+  Target := (Transfer^.ContextIndex shl 16) or (Device^.SlotId shl 24);
+  if not Device^.IsGone and
+     not RunCommand(Controller, 0, (TrbTypeStopEndpoint shl TrbTypeShift) or Target, Ignored) then
+    { Halted meanwhile (a stop is refused then). }
+    RunCommand(Controller, 0, (TrbTypeResetEndpoint shl TrbTypeShift) or Target, Ignored);
+  { It, and whatever else is queued on the same ring, no longer counts. }
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  for Index := 0 to MaximumQueuedTransfers - 1 do
+  begin
+    Other := Device^.Queued[Index];
+    if (Other = nil) or (Other^.ContextIndex <> Transfer^.ContextIndex) or
+       (Other^.StreamId <> Transfer^.StreamId) then
+      Continue;
+    Device^.Queued[Index] := nil;
+    Other^.InFlight := False;
+    Other^.Code := CompletionStopped;
+    Other^.Transferred := 0;
+    ClearPendingTransfer(Other^.Pending);
+    SignalEvent(Other^.Done);
+  end;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  if not Device^.IsGone and not MoveQueuedRingPast(Device, Transfer) then
+  begin
+    ReportDeviceFailure(Device, 'a transfer could not be taken off its endpoint: the device is given up');
+    DisableDeviceSlot(Controller, Device);
+  end;
+  ReleaseMutex(Device^.TransferLock);
+  if not Device^.IsGone then
+    RingActiveStreams(Device, Transfer^.ContextIndex);
 end;
 
 { True if one of the device's interrupt pipes reads endpoint context
@@ -2513,6 +3173,7 @@ begin
     Dropped := DropEndpointsLocked(Device, Contexts);
   if Dropped then
   begin
+    FreeStreamSets(Controller, Device, Contexts);
     for ContextIndex := 2 to MaximumEndpointContexts - 1 do
       if (Contexts and (LongWord(1) shl ContextIndex)) <> 0 then
         FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);
@@ -2770,6 +3431,7 @@ var
   ContextIndex: LongWord;
 begin
   FreeHeldBuffers(Device);
+  FreeStreamSets(Controller, Device, High(LongWord));
   for Index := 0 to UsbDmaPages - 1 do
     FreeDmaBuffer(Device^.DmaPageBuffers[Index]);
   for Index := 0 to Device^.InterruptPipeCount - 1 do
@@ -3396,6 +4058,9 @@ begin
     Failure(Device, 'it did not take its address and configuration');
     Exit(False);
   end;
+  { The new slot's endpoints have no streams: their class driver sets
+    them up again (uas_post_reset, uas_reset_resume). }
+  FreeStreamSets(Controller, Device, High(LongWord));
   for ContextIndex := 2 to MaximumEndpointContexts - 1 do
     if Device^.Endpoints[ContextIndex].EndpointType <> 0 then
     begin
@@ -3681,6 +4346,7 @@ begin
     ZeroMemory(@Device^.InterruptPipes[Index], SizeOf(Device^.InterruptPipes[Index]));
   end;
   FreeHeldBuffers(Device);
+  FreeStreamSets(Controller, Device, High(LongWord));
   for ContextIndex := 1 to MaximumEndpointContexts - 1 do
   begin
     FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);
@@ -3859,6 +4525,7 @@ begin
     ClearPendingTransfer(Device^.Pending);
     SignalEvent(Device^.TransferDone);
   end;
+  FailQueuedTransfers(Device, CompletionDeviceGone);
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   if OldSlot <> 0 then
   begin
@@ -4447,6 +5114,9 @@ begin
     SuperSpeed isochronous endpoint's Mult stays 0). }
   Controller^.LargeEsit := (Controller^.InterfaceVersion > $100) and
     ((Read32(Controller^.Capabilities, CapabilityParameters2) and CapabilityLargeEsit) <> 0);
+  Controller^.CapabilityParameters1 := Read32(Controller^.Capabilities, CapabilityParameters1);
+  Controller^.StreamsBroken := (Controller^.Pci <> nil) and
+    XhciStreamsBroken(Controller^.Pci^.VendorId, Controller^.Pci^.DeviceId);
   { A controller without 64-bit addressing reaches only the low 4 GiB. }
   if (Read32(Controller^.Capabilities, CapabilityParameters1) and CapabilityAddresses64) = 0 then
     LimitDmaBusAddresses(Controller^.Dma, QWord(1) shl 32);

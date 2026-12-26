@@ -53,10 +53,15 @@
   the 16-byte commands. A write protect switch (MODE SENSE's header)
   makes the disk read-only.
 
+  USB Attached SCSI (the driver "uas", Drivers.UasTransport) shares all
+  of this: an interface uas takes (uas_use_uas_driver) is declined here,
+  and a UAS disk is the same record with its UAS link, its quirks'
+  settings (uas_sdev_configure: the most blocks a command, no READ
+  CAPACITY(16), the capacity fixed or guessed, no MODE SENSE, block 0
+  read before MODE SENSE) and transport "uas" in the SCSI class.
+
   Not done (TODO.md): logical units past 0 (GET MAX LUN is not asked),
-  the USB Attached SCSI protocol (UAS sticks are used through their
-  Bulk-Only setting 0, as UAS ones all have), and subclasses other than
-  SCSI (06h).
+  and subclasses other than SCSI (06h).
 
   A disk plugged in after startup is announced (Io.DiskArrival), which
   mounts its volumes. When it is unplugged, its requests fail from then
@@ -104,10 +109,15 @@ uses
   Io.UsbMatching,
   Drivers.UsbStorageStatus,
   Drivers.UsbStorageTransport,
+  Drivers.UasProtocol,
+  Drivers.UasTransport,
   Io.ScsiDevices,
+  Io.RestartRoutines,
   Debug.Output;
 
 const
+  { Room for unusual_uas.h's entries in uas' match table. }
+  UasUnusualDeviceSlots = 32;
   SubclassScsi = $06;
   ProtocolBulkOnly = $50;
 
@@ -238,7 +248,11 @@ begin
     Exit;
   Disk^.BlockCount := GetBigEndian32(@Capacity[0]);
   Disk^.BlockSize := GetBigEndian32(@Capacity[4]);
-  if Disk^.BlockCount = $FFFFFFFF then
+  if (Disk^.BlockCount = $FFFFFFFF) and Disk^.NoReadCapacity16 then
+    { sd: a card reader that says FFFFFFFFh means no medium (it cannot
+      be asked READ CAPACITY(16)). }
+    Disk^.BlockCount := 0
+  else if Disk^.BlockCount = $FFFFFFFF then
   begin
     { More than READ CAPACITY(10) can say: READ CAPACITY(16) says it,
       and READ(16)/WRITE(16) reach it. A device that refuses it is used
@@ -251,6 +265,11 @@ begin
   end
   else
     Inc(Disk^.BlockCount);
+  { sd_read_capacity: the total reported rather than the last block
+    (US_FL_FIX_CAPACITY), or guessed so of an odd count
+    (US_FL_CAPACITY_HEURISTICS). }
+  if (Disk^.BlockCount > 0) and (Disk^.FixCapacity or (Disk^.GuessCapacity and ((Disk^.BlockCount and 1) <> 0))) then
+    Dec(Disk^.BlockCount);
   Result := UsbBlockSizeIsUsable(Disk^.BlockSize) and (Disk^.BlockCount > 0);
 end;
 
@@ -262,7 +281,25 @@ function ReadWriteProtect(Disk: PUsbDisk): Boolean;
 var
   Command: TScsiCommand;
   Header: array[0..191] of Byte;
+  BlockZero: PByte;
 begin
+  if Disk^.ReadBeforeModeSense then
+  begin
+    { sd_read_block_zero (read_before_ms): some UAS devices answer mode
+      pages with made-up values until the medium was read. }
+    BlockZero := PByte(AllocateKernelMemory(Disk^.BlockSize));
+    if BlockZero <> nil then
+    begin
+      ClearCommand(Command);
+      Command[0] := ScsiRead10;
+      Command[8] := 1;
+      RunScsiCommand(Disk, Command, 10, BlockZero, Disk^.BlockSize, True);
+      FreeKernelMemory(BlockZero);
+    end;
+  end;
+  { skip_ms_page_3f: assumed write enabled. }
+  if Disk^.SkipWriteProtect then
+    Exit(False);
   ClearCommand(Command);
   Command[0] := ScsiModeSense6;
   Command[2] := ModePageAll;
@@ -311,7 +348,11 @@ begin
     Exit;
   { The SCSI class's logical unit: a host per device, as usb-storage
     makes one (target 0, lun 0), under the interface's node. }
-  if Disk^.Scsi = nil then
+  if (Disk^.Scsi = nil) and (Disk^.Uas <> nil) then
+    Disk^.Scsi := RegisterScsiDevice(InterfaceNodeOf(Disk),
+      AllocateScsiHostFor(InterfaceNodeOf(Disk), Disk^.InterfaceNumber), 0, 0, 0, @Inquiry[0],
+      SizeOf(Inquiry), 'uas')
+  else if Disk^.Scsi = nil then
     Disk^.Scsi := RegisterScsiDevice(InterfaceNodeOf(Disk),
       AllocateScsiHostFor(InterfaceNodeOf(Disk), Disk^.InterfaceNumber), 0, 0, 0, @Inquiry[0],
       SizeOf(Inquiry), 'usb-storage');
@@ -394,6 +435,8 @@ begin
       Piece := Request.Length - Done;
       if Piece > UsbMaximumTransfer then
         Piece := UsbMaximumTransfer;
+      if (Disk^.MaximumBlocksPerCommand > 0) and (Piece > QWord(Disk^.MaximumBlocksPerCommand) * Disk^.BlockSize) then
+        Piece := QWord(Disk^.MaximumBlocksPerCommand) * Disk^.BlockSize;
       if not TransferPiece(Disk, Request.Operation = IoFunctionWrite,
         (Request.Offset + Done) div Disk^.BlockSize, PByte(Request.Buffer) + Done, LongWord(Piece)) then
       begin
@@ -439,6 +482,8 @@ begin
   WaitUntilReady(PUsbDisk(Context));
 end;
 
+procedure ShutDownUasDisk(Context: Pointer); forward;
+
 { The disk was unplugged. Taking its lock waits for the request running
   (which fails, its transfers do); every later one fails at once. }
 procedure RemoveStorage(Usb: PUsbDevice; Context: Pointer);
@@ -447,6 +492,8 @@ var
   Scsi: Pointer;
 begin
   Disk := PUsbDisk(Context);
+  if Disk^.Uas <> nil then
+    UnregisterRestartRoutine(@ShutDownUasDisk, Disk);
   { Commands run under the lock: after it none uses the SCSI device,
     which goes with the hardware (as usb-storage's disconnect removes
     its SCSI host), not with the record a volume may still hold. }
@@ -493,6 +540,32 @@ begin
   DebugEndMessage;
 end;
 
+{ USB Attached SCSI: its setting, queue depth and streams. }
+procedure ReportUasLink(Disk: PUsbDisk);
+var
+  Link: PUasLink;
+begin
+  Link := PUasLink(Disk^.Uas);
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  WriteUsbDeviceLocation(Disk^.Usb);
+  DebugWrite(': mass storage: USB Attached SCSI (setting ');
+  DebugWriteDecimal(Link^.Setting.AlternateSetting);
+  DebugWrite(', queue depth ');
+  DebugWriteDecimal(QWord(Link^.QueueDepth));
+  if Link^.UseStreams then
+    DebugWrite(', streams')
+  else
+    DebugWrite(', no streams');
+  if Link^.Flags <> 0 then
+  begin
+    DebugWrite(', quirks ');
+    DebugWriteHex(Link^.Flags, 8);
+  end;
+  DebugWriteLine(')');
+  DebugEndMessage;
+end;
+
 { Opens the bulk endpoints, waits until the device is ready and reads
   its capacity, each step logged if slow or failed. }
 function BringUpDisk(Disk: PUsbDisk; const BulkIn, BulkOut: TUsbEndpointInfo): Boolean;
@@ -500,9 +573,19 @@ var
   Started: QWord;
 begin
   Started := BeginStep;
-  Result := UsbOpenBulkEndpoints(Disk^.Usb, Disk^.BulkIn, Disk^.BulkOut, BulkIn.MaximumPacket,
-    BulkOut.MaximumPacket);
-  EndStep(Disk^.Usb, 'opening its bulk endpoints', Started, Result);
+  if Disk^.Uas <> nil then
+  begin
+    Result := StartUasLink(PUasLink(Disk^.Uas));
+    EndStep(Disk^.Usb, 'choosing its UAS setting and opening its pipes', Started, Result);
+    if Result then
+      ReportUasLink(Disk);
+  end
+  else
+  begin
+    Result := UsbOpenBulkEndpoints(Disk^.Usb, Disk^.BulkIn, Disk^.BulkOut, BulkIn.MaximumPacket,
+      BulkOut.MaximumPacket);
+    EndStep(Disk^.Usb, 'opening its bulk endpoints', Started, Result);
+  end;
   if not Result then
     Exit;
   Started := BeginStep;
@@ -529,38 +612,99 @@ begin
     Result := Result xor (QWord(Disk^.BlockSize) shl 20);
 end;
 
-function ProbeUsbStorage(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
+procedure ReportStorage(Usb: PUsbDevice; What, Detail: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  WriteUsbDeviceLocation(Usb);
+  DebugWrite(': mass storage: ');
+  DebugWrite(What);
+  if Detail <> nil then
+  begin
+    DebugWrite(' (');
+    DebugWrite(Detail);
+    DebugWrite(')');
+  end;
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+{ The record of a disk, its link too for UAS. }
+function AllocateDisk(Usb: PUsbDevice; Number: Byte; IsUas: Boolean): PUsbDisk;
+begin
+  Result := PUsbDisk(AllocateZeroedKernelMemory(SizeOf(TUsbDisk)));
+  if Result = nil then
+    Exit;
+  Result^.Usb := Usb;
+  Result^.InterfaceNumber := Number;
+  InitializeMutex(Result^.Lock);
+  if not IsUas then
+    Exit;
+  Result^.Uas := AllocateZeroedKernelMemory(SizeOf(TUasLink));
+  if Result^.Uas = nil then
+  begin
+    FreeKernelMemory(Result);
+    Exit(nil);
+  end;
+  PUasLink(Result^.Uas)^.Usb := Usb;
+end;
+
+procedure FreeDisk(Disk: PUsbDisk);
+begin
+  if Disk^.Uas <> nil then
+  begin
+    FreeUasLink(PUasLink(Disk^.Uas));
+    FreeKernelMemory(Disk^.Uas);
+  end;
+  FreeKernelMemory(Disk);
+end;
+
+{ uas_shutdown, before the machine restarts. }
+procedure ShutDownUasDisk(Context: Pointer);
 var
   Disk: PUsbDisk;
-  BulkIn: TUsbEndpointInfo;
-  BulkOut: TUsbEndpointInfo;
+begin
+  Disk := PUsbDisk(Context);
+  AcquireMutex(Disk^.Lock);
+  if not Disk^.IsGone then
+  begin
+    Disk^.IsGone := True;
+    ShutDownUasLink(PUasLink(Disk^.Uas));
+  end;
+  ReleaseMutex(Disk^.Lock);
+end;
+
+{ After waking from suspend to RAM a UAS disk was reset: its setting
+  and streams again (uas_reset_resume), then as any disk. }
+procedure ResumeUasStorage(Usb: PUsbDevice; Context: Pointer);
+var
+  Disk: PUsbDisk;
+begin
+  Disk := PUsbDisk(Context);
+  if not ConfigureUasLinkAgain(PUasLink(Disk^.Uas)) then
+    ReportStorage(Usb, 'its UAS setting and streams could not be set up again after the resume', nil);
+  WaitUntilReady(Disk);
+end;
+
+function BringUpAndRegister(Disk: PUsbDisk; const BulkIn, BulkOut: TUsbEndpointInfo): Boolean;
+var
+  Usb: PUsbDevice;
   BlockDevice: PBlockDevice;
   Name: array[0..BlockDeviceNameLength - 1] of Char;
   Started: QWord;
   ProbeStarted: QWord;
 begin
-  Result := False;
-  if not FindStorageEndpoints(UsbInterface, BulkIn, BulkOut) then
-    Exit;
-  Disk := PUsbDisk(AllocateZeroedKernelMemory(SizeOf(TUsbDisk)));
-  if Disk = nil then
-    Exit;
+  Usb := Disk^.Usb;
   ProbeStarted := BeginStep;
-  Disk^.Usb := Usb;
-  Disk^.InterfaceNumber := UsbInterface^.Number;
-  Disk^.BulkIn := BulkIn.Address;
-  Disk^.BulkOut := BulkOut.Address;
   Result := True;
-  InitializeMutex(Disk^.Lock);
   if not BringUpDisk(Disk, BulkIn, BulkOut) then
   begin
-    DebugBeginMessage;
-    DebugWriteTag('usb');
-    WriteUsbDeviceLocation(Usb);
-    DebugWriteLine(': mass storage device not ready, left alone');
-    DebugEndMessage;
+    ReportStorage(Usb, 'device not ready, left alone', nil);
+    { A UAS interface whose setting could not even be chosen is no one's. }
+    if (Disk^.Uas <> nil) and (PUasLink(Disk^.Uas)^.QueueDepth = 0) then
+      Result := False;
     { Nothing else knows the record (no device, no handlers yet). }
-    FreeKernelMemory(Disk);
+    FreeDisk(Disk);
     Exit;
   end;
   CreateUsbStorageDriver;
@@ -587,7 +731,13 @@ begin
   Disk^.BlockDevice := BlockDevice;
   RegisterBlockDevice(BlockDevice);
   WriteBlockDeviceDescription(BlockDevice);
-  UsbAddResumeHandler(Usb, @ResumeStorage, Disk);
+  if Disk^.Uas <> nil then
+  begin
+    UsbAddResumeHandler(Usb, @ResumeUasStorage, Disk);
+    RegisterRestartRoutine(@ShutDownUasDisk, Disk);
+  end
+  else
+    UsbAddResumeHandler(Usb, @ResumeStorage, Disk);
   UsbAddRemovalHandler(Usb, @RemoveStorage, Disk);
   UsbSetInterfaceContext(Usb, Disk);
   EndStep(Usb, 'bringing it up', ProbeStarted, True);
@@ -597,6 +747,71 @@ begin
     AnnounceDiskArrival(BlockDevice);
     EndStep(Usb, 'reading its partitions and mounting its volumes', Started, True);
   end;
+end;
+
+{ usb-storage's probe: Bulk-Only, unless uas drives the interface (as
+  usb_stor_probe1 declines it when uas_use_uas_driver says so). }
+function ProbeUsbStorage(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
+var
+  Disk: PUsbDisk;
+  BulkIn: TUsbEndpointInfo;
+  BulkOut: TUsbEndpointInfo;
+  Setting: TUasSetting;
+  Flags: QWord;
+  Reason: PChar;
+begin
+  Result := False;
+  if not FindStorageEndpoints(UsbInterface, BulkIn, BulkOut) then
+    Exit;
+  if UasShouldDrive(Usb, UsbInterface^.Number, Setting, Flags, Reason) then
+    Exit;
+  Disk := AllocateDisk(Usb, UsbInterface^.Number, False);
+  if Disk = nil then
+    Exit;
+  Disk^.BulkIn := BulkIn.Address;
+  Disk^.BulkOut := BulkOut.Address;
+  Result := BringUpAndRegister(Disk, BulkIn, BulkOut);
+end;
+
+{ uas_probe: the interface's UAS setting if uas_use_uas_driver takes it,
+  the disk set up with uas_sdev_configure's settings. }
+function ProbeUas(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
+var
+  Disk: PUsbDisk;
+  Link: PUasLink;
+  Setting: TUasSetting;
+  Flags: QWord;
+  Reason: PChar;
+  Settings: TUasDiskSettings;
+  Unused: TUsbEndpointInfo;
+begin
+  Result := False;
+  if not UasShouldDrive(Usb, UsbInterface^.Number, Setting, Flags, Reason) then
+  begin
+    { uas-detect.h warns of these (a device without a UAS setting is
+      usb-storage's in silence). }
+    if Reason <> UasNoSettingReason then
+      ReportStorage(Usb, 'left to usb-storage', Reason);
+    Exit;
+  end;
+  Disk := AllocateDisk(Usb, UsbInterface^.Number, True);
+  if Disk = nil then
+    Exit;
+  Link := PUasLink(Disk^.Uas);
+  Link^.Setting := Setting;
+  Link^.Flags := Flags;
+  { uas_sdev_configure's settings that this disk's commands meet; it
+    sends no FUA, WRITE SAME, REPORT LUNS, REPORT SUPPORTED OPERATION
+    CODES or caching mode page, so the rest have nothing to change. }
+  UasDiskSettingsOf(Flags, 0, Settings);
+  Disk^.MaximumBlocksPerCommand := Settings.MaximumSectors;
+  Disk^.NoReadCapacity16 := Settings.NoReadCapacity16;
+  Disk^.FixCapacity := Settings.FixCapacity;
+  Disk^.GuessCapacity := Settings.GuessCapacity;
+  Disk^.SkipWriteProtect := Settings.SkipModePage3F;
+  Disk^.ReadBeforeModeSense := Settings.ReadBeforeModeSense;
+  FillMemory(@Unused, SizeOf(Unused), 0);
+  Result := BringUpAndRegister(Disk, Unused, Unused);
 end;
 
 { The driver stops: its requests ended (the block class waited for
@@ -610,6 +825,10 @@ begin
   Disk := PUsbDisk(Context);
   AcquireMutex(Disk^.Lock);
   Disk^.IsGone := True;
+  if (Disk^.Uas <> nil) and not Usb^.IsGone then
+    { uas_disconnect's uas_free_streams, then usb_unbind_interface's
+      setting 0. }
+    StopUasLink(PUasLink(Disk^.Uas));
   ReleaseMutex(Disk^.Lock);
   Result := True;
 end;
@@ -621,6 +840,8 @@ var
   Disk: PUsbDisk;
 begin
   Disk := PUsbDisk(Context);
+  if Disk^.Uas <> nil then
+    UnregisterRestartRoutine(@ShutDownUasDisk, Disk);
   UnregisterScsiDevice(PScsiDevice(Disk^.Scsi));
   Disk^.Scsi := nil;
   if Disk^.Device <> nil then
@@ -628,12 +849,42 @@ begin
     Disk^.Device^.Extension := nil;
     DereferenceObject(Disk^.Device);
   end;
-  FreeKernelMemory(Disk);
+  FreeDisk(Disk);
 end;
 
 var
   StorageMatches: array[0..1] of TDeviceMatch;
   StorageDriver: TDriverDescription;
+  { unusual_uas.h's devices, then SCSI over Bulk-Only and over UAS
+    (uas_usb_ids). }
+  UasMatches: array[0..UasUnusualDeviceSlots + 2] of TDeviceMatch;
+  UasDriver: TDriverDescription;
+
+{ uas_driver: no supports_autosuspend (its streams and queued transfers
+  do not hold the device as usb-storage's do). }
+procedure RegisterUasDriver;
+var
+  Index: Integer;
+  Count: Integer;
+  Vendor: Word;
+  Product: Word;
+  FirstRelease: Word;
+  LastRelease: Word;
+begin
+  Count := UasUnusualDeviceCount;
+  if Count > UasUnusualDeviceSlots then
+    Count := UasUnusualDeviceSlots;
+  for Index := 0 to Count - 1 do
+  begin
+    GetUasUnusualDevice(Index, Vendor, Product, FirstRelease, LastRelease);
+    UasMatches[Index] := UsbDeviceVersionMatch(Vendor, Product, FirstRelease, LastRelease, nil);
+  end;
+  UasMatches[Count] := UsbInterfaceClassMatch(UsbClassMassStorage, SubclassScsi, ProtocolBulkOnly, nil);
+  UasMatches[Count + 1] := UsbInterfaceClassMatch(UsbClassMassStorage, SubclassScsi, UsbProtocolUasCode, nil);
+  UasMatches[Count + 2] := EndOfMatches;
+  RegisterUsbInterfaceDriver(UasDriver, 'uas', @UasMatches[0], @ProbeUas);
+  SetUsbInterfaceDriverStop(UasDriver, @StopStorage, @FreeStorage);
+end;
 
 { Linux's usb-storage entry for SCSI over bulk-only transport
   (USUAL_DEV(USB_SC_SCSI, USB_PR_BULK)); the other subclasses and
@@ -648,6 +899,7 @@ begin
     device (Drivers.Xhci), so it suspends between them once allowed. }
   StorageDriver.Flags := StorageDriver.Flags or DriverFlagUsbSupportsAutosuspend;
   SetUsbInterfaceDriverStop(StorageDriver, @StopStorage, @FreeStorage);
+  RegisterUasDriver;
 end;
 
 end.

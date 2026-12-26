@@ -149,7 +149,13 @@ for a gravity vector; IIO's text, `1, 0, 0; 0, 1, 0; 0, 0, 1`),
 this kernel's `mount_matrix_source` (`hwdb`, `mount-matrix`, `ROTM` or
 `default`) and, when the machine's hwdb entry says `ACCEL_LOCATION=base`,
 `label` `accel-base` (none: the display's, as Linux's readers take it).
-See laptop-platform.md, "Motion sensors". A user-mode driver may publish
+I2C accelerometers (`Drivers.I2cAccelerometers`: bmc150's, kxcjk-1013's
+and mxc4005's ACPI IDs) register with Linux's IIO names (the bmc150
+chip's, `mxc4005`, else `i2c-<HID>:00`), `accel_x` to `accel_z` and
+their chip's scale, the sampling frequency, `ROTM` (`ROMS`/`ROMK` for a
+BOSC0200 pair) or `mount-matrix`, and Linux's labels; acer-wmi's BST0001
+is `Acer BMA150 accelerometer`. See laptop-platform.md, "Motion
+sensors". A user-mode driver may publish
 up to four sensors through one relay (`Relay.SensorClass`): each
 reading carries the name it was published with (a second of a type as
 `accel_3d-2`, registered as `accel_3d`). Two sensors of one name on one
@@ -225,8 +231,9 @@ logical unit as `H:C:T:L` with Linux's attributes (`type`, `vendor`,
 `iorequest_cnt`, `iodone_cnt`, `ioerr_cnt`) and the last sense. On it:
 usb-storage's Bulk-Only transport (REQUEST SENSE after a failed
 command, the disposition instead of its own retry rule) and AHCI's
-ATAPI drives (a failed packet recovers the port, then REQUEST SENSE).
-No UAS driver exists yet.
+ATAPI drives (a failed packet recovers the port, then REQUEST SENSE),
+and uas (the SENSE IU's sense data, the same disposition; transport
+`uas`: driver-framework-status.md, "As built: the remaining items").
 
 ## Card hosts and memory cards
 

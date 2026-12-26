@@ -18,10 +18,10 @@ the main note and its other parts (hot swap and recovery are in
 | 1, device tree | done: the nodes `of_platform_populate` would make (and those RP1's and the firmware's drivers populate), matched as `of_match_device` does, with fw_devlink's links; every device tree driver a description with compatible rules (the watchdog, brcm-pcie, the mailbox and firmware, the UARTs, DMA, RP1's fan, PWM and clocks, HDMI audio, the GEM, dwc3, sdhci-brcmstb, and the parts the kernel runs itself: GIC, timer, PSCI, PL031, simple buses, fixed clocks, the ECAM host, reset and MSI controllers); PCI root buses below their host bridge's node; hardware data kind 18 names a node's driver. | [device-nodes.md](device-nodes.md), "The device tree" |
 | 2, the resource ledger | done but reclaiming: owners on threads, deferred calls, timers, interrupts and heap blocks; entries for DMA, device memory, firmware and class registrations with back traces; the check after removal and its leak reports; checking mode (`driver.check=`, foreign and unknown releases, use after removal); the firmware service's additions; node-owned DMA attributes; the ledger in `/dev/devices`, `devices` and Device Manager; every leak USB unplug showed fixed | [resource-ledger.md](resource-ledger.md) |
 | 3, stop and start | done: the contract (`StopDevice`, `RemoveDevice`, `StopRefusal`, deadlines and the watchdog hook), device queues (sequential, parallel, manual; hold, drain, fail), class holds for disks, network adapters, audio, input devices and serial ports (filters moved to a disk's new device, a parked disk given back only to its medium), device actions (unbind, bind, rebind, restart, cycle) with their impact and the system volume only when forced, fencing (bus mastering, the IOMMU's blocking domain), the ledger check and reclaim after each removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, `devices unbind/bind/rebind/restart/cycle/check`. Converted: virtio-net, virtio-blk, e1000/e1000e, rtl8139, NVMe, AHCI, HD Audio, AC'97, the i8042 keyboard and mouse ports, battery, ac, button, thermal, processor, acpi-lps0, amd-pmc, serial8250/pl011 (ACPI and device tree), SDHCI (PCI, ACPI, sdhci-brcmstb), AMD and Intel GPIO (lines disconnected, per pin in the ledger, the consumer's link marked in use), DesignWare and LPSS I2C (their devices' nodes removed and made again), i2c-hid with the touchpad (parked, gestures reset), usb4-nhi (tunnels and routers taken down in order; the PCIe ports `_DSD usb4-host-interface` names stop first), RP1 GEM, GENET, simple-pm-bus, fixed-clock, pci-bridge and isa-bridge, PCI hot plug removal (drivers stopped first, the attention button), the Pi 5's watchdog (handed over), DMA (channels released), HDMI audio, RP1 (vectors given back, peripherals' nodes made again), PCIe host (functions removed), fan, PWM, clocks, resets and MIP nodes, and the USB group: xHCI (PCI, ACPI, dwc3) with detached nodes taken back on start, per-interface unbind, hub, usb-storage, hid, USB audio, video, bluetooth, gamepad, gamepad-vendor, qmk-backlight and relay-bound user-mode drivers (no USB network or CDC driver exists). Refused with their reasons: ec, rtc-cmos, hpet, pci-link, the console's UART, usb4-nhi with a tunnel up and no port named, and the boot-set suppliers (the mailbox, the HAL's platform nodes, pci-host-generic, the firmware's interface and clocks). cros-ec-lpc stops since 3a. Device Manager: disable, enable, restart and rebind with their impact (M3). Wireless: the 802.11 layer's adapter unregister (`Wireless.AdapterRemoval`; the adapter kept, its wlanN taken back by the next start), rtw88, rtw89, ath10k, iwlwifi, mt76 and the simulated radio's node (FPOS0003); also r8168/r8125, i6300esb, the IOMMU self test, gpio-sim; TPM CRB/TIS, MEI, rtsx_usb with the Memory Stick slot and the ACPI platform drivers (WMI, asus-wmi, acer-wmi, intel-vbtn, soc-button-array, acpi-fan, int3400/int3403, proc_thermal) had stops. The displays: a display hold (displays and graphics minors the kernel's, a gate on every call, programs' framebuffer mappings redirected to a stand-in page, the console in its shadow while display 0 has no driver, `UnplugGraphicsDevice` as `drm_dev_unplug` with `drm_atomic_helper_shutdown`, the display server reconnecting), with bochs, virtio-gpu, amdgpu and intel-gpu (display 9 to 13; its pipes left lit on the firmware's framebuffer) stopping and starting; HDMI/DP audio providers and backlights can be withdrawn. Not run on hardware yet: the amdgpu and intel-gpu stops | [stop-and-start.md](stop-and-start.md) |
-| 3a, composites and sub-nodes | done: function sub-nodes (`Io.SubFunctions`: made by a parent's driver, `sub:` and `hdaudio:` rules, detached across its restart and given back, removed with it) and composite nodes (`Io.DeviceComposites`: parts by role found by tests, part links in the start and stop order, waiting for parts with the reason, stopped when a required part goes), `/dev/devices` ABI 5 with `DevicePartAssembly` and the part and property events, `devices` and Device Manager showing parts, sub-nodes and what a composite waits for. Converted: HD Audio (codecs as `codecN` sub-nodes with `hda-codec-generic`, `hda-codec-realtek` with Linux's Framework and MSI fix-ups, `hda-codec-hdmi`; jacks as node properties and events), HDMI/DP audio as the `display-audio` composite of the HDMI codec and the GPU's display node, AMD ACP 6.3 (`snd-pci-ps` and `acp-pdm-dma`), the Framework EC (`cros-ec-lpc` stops now; its cells `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger` by its feature flags). The display side of HDMI audio followed (Intel's AUD sequence, AMD DCN 3.1.4's azalia endpoints and DIG audio, monitors' ELDs and hotplug through `Graphics.DisplayAudio`), and the Realtek codecs' automute, auto-mic and ALC225-family headset mode. Not yet: HDMI audio on AMD's other DCNs and AMD HDMI outputs, NVIDIA (no display driver), descriptions from firmware (`_DSD` graphs, device tree ports, sound machine tables), the MSI EC (no driver) | [device-nodes.md](device-nodes.md), "Composites and sub-nodes" |
-| 3b, the new classes | done: one class device registry (`Io.ClassDevices`: by class, node and name; holds across a restart with claim back and replay, the ledger entry, rundown, events 26 to 28, `/dev/devices` ABI 6 list, describe and set) and on it, in Linux's names and units: power supplies (ACPI battery and ac, `cros-usbpd-charger`, cros-charge-control's end threshold), thermal zones and cooling devices, hardware monitors (`k10temp`, `coretemp`, `cros_ec`, NVMe), lights with triggers and multicolor lights (keyboard backlights, USB keyboards' lock lights, cros-ec's LEDs with chromeos-auto), sensors (HID ambient light), radio switches (Wi-Fi, Bluetooth; airplane mode, `rfkill`), Type-C (UCSI over ACPI; cros-ec with GOOG0014, as Linux), the SCSI command layer (usb-storage BOT, AHCI ATAPI), card hosts and cards (an mmc core behind host operations; SDHCI PCI, platform, brcmstb), entropy sources (the processor's, `virtio-rng`, `iproc-rng200`, with the pool's entropy count). The tray, Settings, `powerstat`, Device Manager and `devices` read the classes. Class devices sit under their device's node (lock lights, radio switches, SCSI devices), SCSI hosts keep their numbers across a restart. Not yet: UAS, a TPM RNG, accelerometers | [device-classes.md](device-classes.md) |
+| 3a, composites and sub-nodes | done: function sub-nodes (`Io.SubFunctions`: made by a parent's driver, `sub:` and `hdaudio:` rules, detached across its restart and given back, removed with it) and composite nodes (`Io.DeviceComposites`: parts by role found by tests, part links in the start and stop order, waiting for parts with the reason, stopped when a required part goes), `/dev/devices` ABI 5 with `DevicePartAssembly` and the part and property events, `devices` and Device Manager showing parts, sub-nodes and what a composite waits for. Converted: HD Audio (codecs as `codecN` sub-nodes with `hda-codec-generic`, `hda-codec-realtek` with Linux's Framework and MSI fix-ups, `hda-codec-hdmi`; jacks as node properties and events), HDMI/DP audio as the `display-audio` composite of the HDMI codec and the GPU's display node, AMD ACP 6.3 (`snd-pci-ps` and `acp-pdm-dma`), the Framework EC (`cros-ec-lpc` stops now; its cells `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger` by its feature flags). The display side of HDMI audio followed (Intel's AUD sequence, AMD's azalia endpoints and DIG audio on every DCN the driver knows, DisplayPort and HDMI with the EDID over DDC, monitors' ELDs and hotplug through `Graphics.DisplayAudio`), and the Realtek codecs' automute, auto-mic and ALC225-family headset mode; the MSI EC and MSI WMI. Descriptions from firmware: `_DSD` data node graphs, device tree ports and endpoints (`Io.FirmwareGraph`), the AMD and Intel sound machine tables as `sound-machine` composites. Not yet: NVIDIA (deferred: its display driver is a project of its own after the merge) | [device-nodes.md](device-nodes.md), "Composites and sub-nodes" |
+| 3b, the new classes | done: one class device registry (`Io.ClassDevices`: by class, node and name; holds across a restart with claim back and replay, the ledger entry, rundown, events 26 to 28, `/dev/devices` ABI 6 list, describe and set) and on it, in Linux's names and units: power supplies (ACPI battery and ac, `cros-usbpd-charger`, cros-charge-control's end threshold), thermal zones and cooling devices, hardware monitors (`k10temp`, `coretemp`, `cros_ec`, NVMe), lights with triggers and multicolor lights (keyboard backlights, USB keyboards' lock lights, cros-ec's LEDs with chromeos-auto), sensors (HID ambient light), radio switches (Wi-Fi, Bluetooth; airplane mode, `rfkill`), Type-C (UCSI over ACPI; cros-ec with GOOG0014, as Linux), the SCSI command layer (usb-storage BOT, AHCI ATAPI), card hosts and cards (an mmc core behind host operations; SDHCI PCI, platform, brcmstb), entropy sources (the processor's, `virtio-rng`, `iproc-rng200`, with the pool's entropy count). The tray, Settings, `powerstat`, Device Manager and `devices` read the classes. Class devices sit under their device's node (lock lights, radio switches, SCSI devices), SCSI hosts keep their numbers across a restart. With the class survey's remaining items: UAS with xHCI streams, the TPM RNG (built before), accelerometers (bmc150, kxcjk-1013, mxc4005, acer-wmi's BST0001), the MSI EC's charge thresholds | [device-classes.md](device-classes.md) |
 | 4, the KPI line | done: the grouping (`kernel/programming-interface.list`: 223 KPI units in 26 subjects, the core's units with only the routines drivers may call, 9 library units' sets), `make kpi-check` over the sources and the kernel build's objects both ways (in `make test`; 684 driver units of 24 groups use only the KPI, 1036 core units no driver unit but the built-in table; 0 violations on amd64 and arm64, no exemption list), the frameworks out of `kernel/drivers/` (graphics and displays, the kernel's devices, keyboard translation, the IOMMU's domains), the HID parser to `hid/`; moved across: the watchdogs' reset wait to `Kernel.Clock`, AHCI's page table lookup to `Io.Dma` (`TranslateDmaVirtualAddress`); the core's calls into drivers inverted: start stages (`Io.DriverStartup`) registered by the built-in table, operations tables for the platform's controller, low-power idle device and USB4 controls (`Power.PlatformProviders`), the hardware report (`Io.HardwareReports`), Bluetooth's HID profile (`Bluetooth.ProfileDrivers`), the relay's USB bus (`Relay.Buses`); drivers out of the core (the Pi's clocks, Bluetooth HID, the relay's USB side), the serial class's rings and opens into it | [driver-framework.md](driver-framework.md), "The line as drawn (phase 4)" |
-| 4a, runtime power | done (amdgpu BOCO left off: the driver cannot bring the GPU back from power off): the core (Linux's runtime PM rules in `Io.RuntimePowerEngine`, one worker thread, holds for drivers and around their start and stop, leaked holds counted, a failed resume's restart, `power.runtime` in Device Manager), PCI D-states and PME (`Io.PciPower`), ACPI device power and counted power resources (`Io.AcpiDevicePower`), ports to D3 by `pci_bridge_d3_possible` (hotplug ports kept up), system sleep's direct complete, the standby constraint check (LPS0 function 1), NVMe APST as Linux sets it, USB selective suspend with remote wakeup and xHCI runtime power, LPSS, DesignWare and i801 I2C (1000 ms, held per transfer, set up again on resume; i801's ACPI claim), class holds (network up, KMS display lit, input open, audio playing), resume latency requests and the processor latency limit in the idle state choice; `make runtime-power-host-test` (85) and `make runtime-power-test` (77) | [driver-framework-runtime-power.md](driver-framework-runtime-power.md) |
+| 4a, runtime power | done (amdgpu BOCO built as far as the driver holds GPU state: see "As built"; nothing left): the core (Linux's runtime PM rules in `Io.RuntimePowerEngine`, one worker thread, holds for drivers and around their start and stop, leaked holds counted, a failed resume's restart, `power.runtime` in Device Manager), PCI D-states and PME (`Io.PciPower`), ACPI device power and counted power resources (`Io.AcpiDevicePower`), ports to D3 by `pci_bridge_d3_possible` (hotplug ports kept up), system sleep's direct complete, the standby constraint check (LPS0 function 1), NVMe APST as Linux sets it, USB selective suspend with remote wakeup and xHCI runtime power, LPSS, DesignWare and i801 I2C (1000 ms, held per transfer, set up again on resume; i801's ACPI claim), class holds (network up, KMS display lit, input open, audio playing), resume latency requests and the processor latency limit in the idle state choice; `make runtime-power-host-test` (85) and `make runtime-power-test` (77) | [driver-framework-runtime-power.md](driver-framework-runtime-power.md) |
 | 5, the module loader | done, with libraries in the kernel: ELF relocatable `.fmod` modules from `kernel/modules.list` (roots, entries by stage, load class, rules collected from the drivers' tables), built against the kernel's units, linked with `ld -r`, stripped, signed with Ed25519 and listed in `/lib/modules/VERSION/modules.index`; the export table (the KPI's 29,954 symbols by name hash) and interface version linked into the kernel; the module area within 2 GB of the kernel, W^X after relocation; linking at load in `load_module`'s order with amd64 and arm64 relocations; `driver.require-signature`; demand loading at the boot pass and on each node offered; `/dev/modules`, `drivers modules` and `drivers load`; `BUILTIN=` (all on arm64). 50 modules on amd64: Ethernet, Wi-Fi, Bluetooth, sound, displays and GPUs (Intel's with the late takeover of the firmware's pipes), cameras, card readers, TPM, MEI, the laptop platform's WMI and ACPI drivers, thermal, SMBus, game pads, QMK, AMD's microphones, I2C, GPIO, touchpads and the sensor hub, the Framework EC, AMD's PMC, USB4, virtio-rng; ranking independent of registration order; module routines named in back traces. Built in by the design's core list: the ACPI core drivers with the EC's region handler, the serial ports with the debug port, the watchdogs. Library modules and the boot set came with phase 6. Unloaded and swapped since phase 7; module loading on arm64 hardware is untested | [module-loader.md](module-loader.md) |
 | 6, the boot set | done: the boot-set file and the boot modules in `\FreePascalOS\boot` on the ESP, written by the build from `kernel/modules.list`'s class `boot` and carried by every image and the installed system; the UEFI loader reading them (or a network boot's server) into memory of their own and listing each, read or not, in the boot information (version 9; 10 with the set's kind and file); the kernel linking them through the module loader (signatures verified) before the buses make nodes, their entries at the start stages their built-in calls had; library modules (`usb-core`: xHCI, the bus and the hub driver; `i8042`) with dependencies, resolution against them and `BUILTIN=`'s closure; the classes `boot` and `system`. Boot modules: `ahci`, `virtio-blk`, `nvme`, `usb-core`, `sdhci`, `usb-storage`, `usb-hid`, `i8042` (816 KiB). A missing, damaged or refused boot module is named by the loader and the kernel, falls back to `/lib/modules` when the system volume is reachable, and is named again under the storage summary when it is not; `BUILTIN=` builds any of them in. `make boot-set-qemu-test` (60 checks: the system volume on AHCI, virtio-blk, NVMe, USB and SD; missing, the library missing, bad signature, no module, no file, `driver.builtin-only`; this machine's set, the menu's generic choice, `bootset=` naming no file). Reviewed after against UEFI, Linux and the user's laptops ([boot-set.md](boot-set.md), "Review (after)": the Pi 4 SD card's boot set, a skipped stage's module entries, the loader's ranges checked, the messages). This machine's boot set: the installer chooses it from the device list (the generic set less the storage and input modules that drive nothing here, with their dependencies; `machine` in the file), keeps the build's as `boot-set.generic` and writes a boot menu whose second entry boots it (`bootset=generic`); the driver service adds a module once it drives a device (the set grows, never shrinks), `drivers boot-set [machine\|generic]`; the loader and kernel say which set, and a machine set's left-out modules are not missing (`install-test`, `devices-test`). arm64 hardware stays as it is: everything built in (decided, [boot-set.md](boot-set.md), "Decisions") | [boot-set.md](boot-set.md) |
 | 7, swap and unload | done: module copies (a slot each until freed; live, replacing, going, kept, hung; a copy number and the file's SHA-512 prefix; `try_module_get`/`module_put` references; library users), `delete_module`'s decision (not loaded, a library in use, not live, entries without a driver, the system volume's driver, a driver that cannot stop, references, during sleep it waits for the resume), unload (devices let go and waiting with MODULE-UNLOADED, the frameworks told, unit finalization in reverse, the grace period on every processor, every thread's stack and the kernel's memory scanned, the heap arena given back with its leaks reported, then the code and tables; else kept, reported and looked at again by the reaper), swap (`drivers reload`: a new copy beside the old, each device moved with its requests held, rolled back if one does not start; `drivers rollback` to the copy replaced), kept handles for disks (requests retried after a cut stop, at most 5) and sound (outputs held), recovery's fresh copy and a call that never returned, `drivers unload/reload/rollback/cycle/copies`, `/dev/modules` verbs, ControlDevicesModuleAction and ControlDevicesListModules (DevicesAbiVersion 8), Device Manager's Reload and Unload Driver Module; `make module-unload-host-test` and `make module-unload-qemu-test`. The frameworks hand a module's state back: WMI block drivers are forgotten at their module's unload (slots reused), the platform controller table is taken under a rundown and framework-platform unregisters it, and a display driver's display records are forgotten, so `wmi-bmof`, bochs and framework-platform unload and are freed (module-unload-qemu-test) | [driver-framework-recovery.md](driver-framework-recovery.md), "As built (phase 7)" |
@@ -36,6 +36,383 @@ the main note and its other parts (hot swap and recovery are in
 | U5, PCI grants | done: protocol 1.5 and 1.6 (an input device's lock lights); PCI function grants (configuration space through the write policy table, BARs mapped whole pages or by call, ports by call and scripts, MSI-X/MSI and INTx with the disable bit, DMA buffers in a translated IOMMU domain of the function's own with interrupt remapping, refused without unless `driver.dma-without-iommu=unconfined`, bus mastering and decoding by call, the function reset at bind and after a host, fencing, IOMMU faults ending the instance); the random, input and block classes through the relay; libdriver's PCI bus and virtio PCI transport; `virtio-rng` dual mode (the kernel's the default), `virtio-input` user mode only, `rtl8139test` as the DMA test driver; the Realtek PCI card reader (`rtsx-pci`: the PCR, every chip, the SD host, cards as disks of the block class, with the kernel's MMC/SD core built into libdriver) replayed against Linux 7.3.7's own code, `rtsxtest` for the block class in QEMU; `virtio-input`'s lock lights through its status queue | [U5 as built](driver-framework-user-mode-u5.md) |
 | U6, the "later" rows | done: measured in QEMU under KVM in both modes (`make user-mode-u6-measurements`: USB audio periods through usbisotest in user mode, 10 to 88 µs median and under 0.5 ms at the 99.9th percentile against 5 ms periods, no period missed, idle or under full load; bulk through libusb against the kernel's usb-storage); decided: USB audio, USB network dongles, Bluetooth profiles and HD Audio stay in the kernel, with why; libusb's bulk IN across the relay's read-ahead fixed (revision 2) | [driver-framework-user-mode-u6.md](driver-framework-user-mode-u6.md) |
 | the others | not started | |
+
+## Class survey: remaining items as of phase 8
+
+Every driver or class item the class survey
+([buses to networking](driver-framework-classes.md),
+[graphics to guests](driver-framework-classes-devices.md), "Driver gaps
+by target machine") and the rows above still named as not built when
+phase 8 was merged, with the Linux 7.3.7 files each is built from. The
+user-mode leftovers (U3's raw `/dev/usb` and libusb, U4's, U6), dumps
+as files, the WMI and bochs/framework-platform unload leftovers and
+the per-machine boot set are a separate piece of work and not listed.
+
+**NVIDIA's display driver (the MSI's RTX 3060) is deferred to a project
+of its own after driver-framework merges, by the user's decision**; it
+is the one survey item this list does not build.
+
+From the rows above (3a, 3b, 4a):
+
+| Item | Linux 7.3.7 | State |
+|---|---|---|
+| UAS, with xHCI streams | `drivers/usb/storage/uas.c`, `uas-detect.h`, `unusual_uas.h`; `drivers/usb/host/xhci-mem.c` (`xhci_alloc_stream_info`), `xhci.c` (`xhci_alloc_streams`), `xhci-ring.c` (stream rings) | built: see "As built" below |
+| TPM random number generator | `drivers/char/tpm/tpm-chip.c` (`tpm_add_hwrng`, `tpm_hwrng_read`), `tpm2-cmd.c` (`tpm2_get_random`) | built before phase 8 (`Drivers.TpmChips`: `tpm-rng-N` in the entropy sources, `make tpm-test`); row 3b's note was stale |
+| Accelerometers beyond the HID sensor hub's | `drivers/platform/x86/acer-wmi.c` (BST0001), `drivers/iio/accel/bmc150-accel-core.c`, `bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c` | built: see "As built" below |
+| The MSI EC, MSI WMI | `drivers/platform/x86/msi-ec.c`, `msi-ec.h`, `msi-wmi.c` | built: see "As built" below |
+| HDMI/DP audio on AMD's other DCNs and HDMI outputs | `drivers/gpu/drm/amd/display/dc/dce/dce_audio.c`, `dce_audio.h`, `dce_aux.c`, `dce_i2c_hw.c`, `dio/dcn10`/`dcn30` stream encoders, `dcn30_afmt.c`, `dcn31_afmt.c`, `gpio/hw_ddc.c`, `bios/bios_parser2.c`, the DCNs' `dcn*_resource.c` lists and clock managers | built: see "As built" below |
+| Descriptions from firmware | `drivers/acpi/property.c` (`_DSD` data nodes, `acpi_graph_*`), `drivers/base/property.c` (`fwnode_graph_*`), `drivers/of/property.c` (`of_graph_*`), `sound/soc/amd/acp/amd-acpi-mach.c`, `sound/soc/intel/common/soc-acpi-intel-adl-match.c`, `-glk-match.c`, `-bxt-match.c` | built: see "As built" below |
+| amdgpu BOCO | `drivers/gpu/drm/amd/amdgpu/atom.c`, `atom.h`, `amdgpu_device.c` (`amdgpu_device_supports_boco`, `amdgpu_device_need_post`, `amdgpu_device_suspend`/`_resume`, `amdgpu_device_ip_resume`), `amdgpu_drv.c` (`amdgpu_pmops_runtime_*`), `amdgpu_atpx_handler.c`, `amdgpu_psp.c`, `psp_v13_0.c` | built as far as the driver goes: see "As built" below |
+
+From the survey's per-machine gaps and class entries:
+
+| Item | Machine | Linux 7.3.7 |
+|---|---|---|
+| SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` |
+| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) |
+| PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` |
+| Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` |
+| AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` |
+| AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` |
+| SteelSeries per-key keyboard light | MSI | no Linux driver (OpenRGB's protocol notes) |
+| brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
+| VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
+| DWC2 | Pi 5 | `drivers/usb/dwc2/` |
+| EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` |
+| Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
+| Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
+| USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
+| USB audio class 2 | common | `sound/usb/` |
+| DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
+| RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` |
+| Firmware update | all | `drivers/firmware/efi/capsule-loader.c` |
+
+What of the second table was built, and what is left, is in "As built"
+below.
+
+### As built: the remaining items
+
+**UAS, with xHCI streams.** Linux 7.3.7's `uas.c`, `uas-detect.h`,
+`unusual_uas.h`, `usb_usual.h` and `usb.c`'s `usb_stor_adjust_quirks`,
+and xHCI's `xhci_alloc_streams`, `xhci_alloc_stream_info`,
+`xhci_calculate_streams_entries` and the stream doorbells and Set TR
+Dequeue fields, read before and compared after:
+
+- xHCI (`Drivers.Xhci`, `Drivers.XhciStreams`): bulk streams on open
+  endpoints (`UsbAllocateStreams`/`UsbFreeStreams`: stream 0 added,
+  each endpoint's companion cutting the count, the context array a
+  power of two capped at MaxPSASize, one Configure Endpoint for all the
+  endpoints with their drop and add flags, unused entries zero), the
+  stream context array refreshed with each ring's resume pointer when
+  an endpoint is programmed again, `can_do_streams` (MaxPSASize of 4
+  entries at least, none on xhci-pci.c's XHCI_BROKEN_STREAMS
+  controllers: Fresco Logic 1000/1009, Etron 7023/7052, VIA 3432,
+  ASMedia 1042), and asynchronous queued bulk transfers
+  (`UsbQueueBulkTransfer`, `UsbWaitQueuedTransfer`,
+  `UsbCancelQueuedTransfer`: up to 16 a device, each on its stream's
+  ring with DB_VALUE's stream, completed from the event ring; a halted
+  stream reset and moved past, a cancelled one stopped and moved past,
+  the endpoint's other streams rung again). Stream sets are freed with
+  the endpoints (interface disabled, device reset, device gone).
+- The `uas` driver (`Drivers.UasProtocol`, `Drivers.UasTransport`, in
+  the usb-storage module): uas_usb_ids (the 24 `unusual_uas.h` entries
+  with their release ranges, then 08/06/50 and 08/06/62), the UAS
+  setting and its pipes by Pipe Usage descriptors over every alternate
+  setting, `uas_use_uas_driver` (the ASMedia bMaxPower, speed, ASMT135
+  string and 32-stream rules, Seagate's NO_ATA_1X, the HIKSEMI MD202,
+  `usb-storage.quirks=` with every letter of `usb_stor_adjust_quirks`,
+  no streams on SuperSpeed), and usb-storage declining an interface uas
+  takes. Commands as `uas_submit_urbs` sends them (status, data on the
+  command's stream, then the COMMAND IU with the simple task attribute
+  and `int_to_scsilun`'s LUN); without streams the data waits for
+  READ READY or WRITE READY; the SENSE IU brings status and sense data
+  (`uas_sense`'s length rules), a RESPONSE IU's code is
+  `uas_evaluate_response_iu`'s host byte, a bad status takes the data
+  off; NO_ATA_1X answers ATA(12)/(16) with `usb_stor_sense_invalidCDB`
+  unsent. Recovery is uas's host reset alone (the device reset, its
+  setting and streams set up again: `uas_post_reset`); Linux sends no
+  task management function (its abort handler always fails), so none is
+  sent. `uas_sdev_configure`'s settings that this disk's commands meet:
+  MAX_SECTORS_64/240, NO_READ_CAPACITY_16 (and FFFFFFFFh as no medium),
+  FIX_CAPACITY and CAPACITY_HEURISTICS, NO_WP_DETECT and ALWAYS_SYNC
+  (no MODE SENSE), `read_before_ms` (block 0 read before MODE SENSE);
+  the disk sends no FUA, WRITE SAME, REPORT LUNS, REPORT SUPPORTED
+  OPERATION CODES or caching page, so those flags change nothing. The
+  SCSI class's transport name is `uas`. A resume from suspend to RAM
+  sets the setting and streams up again (`uas_reset_resume`); a
+  driver stop frees the streams and goes back to setting 0; before a
+  restart every UAS disk is put back in setting 0 and reset
+  (`uas_shutdown`, through the new `Io.RestartRoutines`). uas has no
+  `supports_autosuspend`, as in Linux.
+- Differences: the block class sends one request at a time, so a UAS
+  disk has one command in flight (tag 1, stream 1) though its queue
+  depth (`can_queue`, 16 on QEMU's usb-uas, 32 at high speed less 2) is
+  worked out and logged as Linux's; data goes through a 64 KiB bounce
+  buffer of the controller's (no scatter-gather lists); a data
+  transfer that fails (DID_ERROR, which Linux's midlayer sends again as
+  it is) goes to the host reset at once, as a timeout does.
+- Tests: `make usb-descriptor-test` (112 checks of streams and UAS
+  against Linux's values: MaxPSASize, the allocations, MaxPStreams/LSA,
+  stream context entries, DB_VALUE, Set TR Dequeue's fields, a
+  Bulk-Only plus UAS bridge's descriptors, every `uas_use_uas_driver`
+  rule, the table, the quirk letters, the IU layouts, sense lengths,
+  response codes, the disk settings); `make uas-qemu-test` (QEMU's
+  usb-uas on a SuperSpeed port with streams and on a USB 2 controller
+  without, the file system read and write tests on both and the images
+  checked on the host, a Bulk-Only stick left to usb-storage, a
+  rebind, an unplug, the restart's reset).
+
+**Accelerometers.** Linux 7.3.7's `bmc150-accel-core.c`,
+`bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c`,
+`industrialio-acpi.c` and acer-wmi's accelerometer, read before and
+compared after:
+
+- `i2c-accelerometers` (`Drivers.I2cAccelerometers`,
+  `Drivers.AccelerometerChips`): the 24 ACPI IDs of the three match
+  tables on I2C nodes; each chip's `chip_init` as Linux writes it
+  (bmc150: soft reset, chip ID against its five chips, normal mode, 125
+  Hz, +-4 g, slope, latched interrupts; kxcjk-1013 with its five
+  chipset register sets: standby, 12-bit, +-4 g, data rate kept,
+  interrupt polarity, operation, KIOX010A's laptop-mode `_DSM`; mxc4005:
+  reset, both masks), the axes as `read_raw` gives them, the scale
+  tables, sampling rates, IIO names, Linux's mount matrix sources and
+  labels; BOSC0200 and DUAL250E pairs with the base's chip from the
+  second I2cSerialBus (`ROMK`, `accel-base`) and DUAL250E's angle
+  `_DSM` (270 then 90 degrees, at the start and a second after resume;
+  new `CheckDeviceFunctions` and `EvaluateDeviceFunctionWithBuffer` in
+  `Firmware.AcpiDeviceFunctions`, `acpi_check_dsm` and a buffer
+  argument); suspend and resume as the system sleep callbacks. The
+  display server's auto-rotation takes any sensor with `accel_x` (as
+  iio-sensor-proxy does), not only `accel_3d`.
+- acer-wmi's BST0001 (`Drivers.AcerWmi`): `_INI`, `RDVL` on event 5.
+- Differences: no IIO buffers, triggers or motion events (the axes are
+  read every 100 ms; Linux reads them when asked, and iio-sensor-proxy
+  polls without a trigger); bmc150's temperature channel is not
+  registered (the sensor class has no offsets); runtime autosuspend
+  (2 s in Linux) is not used, the chips stay on between reads;
+  BST0001's scale is assumed (Linux reports input events without one).
+- Tests: `make laptop-platform-test` (93 checks against register
+  models: the ID tables, every `chip_init`'s writes in order, an
+  unknown bmc150 chip ID refused, axis decoding at 8, 10, 12, 14 bits
+  in either byte order, scales, rates, names, suspend and resume).
+  QEMU has none of these chips; on a machine with one the log line
+  `[accel] <path> (<HID>): <name>, chip id 0x.., scale ..., mount
+  matrix from ...` and the auto-rotation's "the display's
+  accelerometer" line are the check.
+
+**The MSI EC and MSI WMI.** Linux 7.3.7's `msi-ec.c`, `msi-ec.h` and
+`msi-wmi.c`, read before and compared after:
+
+- `msi-ec` (`Drivers.MsiEc`, `Drivers.MsiEcConfigurations`, a module
+  of its own loaded in every boot pass, as Linux's by DMI): on an
+  SMBIOS system vendor containing "MICRO-STAR INT" or "Micro-Star
+  International" the EC's firmware version (A0h, 12 bytes) is looked up
+  in all 15 of msi-ec.c's configurations (CONF0 to CONF14, the 31
+  allowed versions, every field: charge control, webcam, Fn/Win swap,
+  cooler boost, shift and fan modes, super battery, the processor's
+  and graphics' temperatures and fans, mute LEDs, keyboard backlight,
+  FF01h where Linux has MSI_EC_ADDR_UNKNOWN or _UNSUPP). Linux 7.3.7
+  uses only the charge control from them, so that is what is driven:
+  `charge_control_start_threshold` and `charge_control_end_threshold`
+  on every battery (a power supply extension, the battery hook's
+  equivalent), shown and stored as `charge_control_threshold_show` and
+  `_store` do (out of range shows the top, the u8 sum must land in
+  range). A version not in the table is refused with Linux's two
+  messages. The GE76 12UE's EC version is not among Linux's 31 (none
+  of 17K4), so there it says "Firmware version is not supported", as
+  Linux does.
+- `msi-wmi` (`Drivers.MsiWmi`, `Drivers.MsiWmiKeys`): the MSI or MSI
+  Wind event GUID's events as keys by `msi_wmi_keymap` (all 19
+  entries), integers and buffers as `msi_wmi_notify` takes them, the
+  50 ms filter on the MSI GUID; its BIOS block's backlight is Linux's
+  only when ACPI video's backlight type is vendor, which it never is
+  here (as in acer-wmi), so the brightness keys are left to ACPI video
+  as Linux leaves them then.
+- Tests: `make laptop-platform-test` (the table against msi-ec.c: all
+  31 versions to their configurations, every configuration's charge
+  control, shift and fan mode addresses, cooler boost, keyboard
+  backlight state fields, CONF0 whole, the lookup's three answers, the
+  thresholds' arithmetic at its edges); `make acpi-power-test`
+  (msi-wmi's keymap, event codes, press filter, backlight levels).
+  Neither EC nor WMI device exists in QEMU; on the GE76 the log line
+  `[msi-ec] Firmware version is not supported: '...'` (or, on a
+  listed model, `[msi-ec] firmware ...: configuration N`) is the check.
+
+**HDMI and DisplayPort audio on AMD's DCNs.** Linux 7.3.7's
+`dce_audio.c`, `dce_aux.c`, `dce_i2c_hw.c`, `dcn10_stream_encoder.c`
+(`get_audio_clock_info` and its three tables), `dcn30_dio_stream_encoder.c`,
+`dcn30_afmt.c`, `dcn31_afmt.c`, `hw_ddc.c`, `hw_gpio.c`,
+`gpio_service.c`, `hw_translate_dcn30.c`, `bios_parser2.c`,
+`link_factory.c` (`translate_encoder_to_transmitter`),
+`dce110_hwseq.c` (`build_audio_output`), `link_hwss_dio.c`, the
+dcn30/302/303/314/32/321/401 resource pools and the dcn30/32/401 clock
+managers, read before and compared after:
+
+- Every DCN the driver knows (3.0.0, 3.0.2, 3.0.3, 3.1.4, 3.2.0, 3.2.1,
+  4.0.1) has its AUX engines, azalia endpoints, audio DTOs, DIGs,
+  AFMTs, HPD pins, HDMI encoder registers and DDC lines from the
+  generated register units (`AmdGpu.DisplayIoRegisters`), with the
+  pools' counts (`num_ddc`, `num_audio`), I2C speeds (100 kHz; DCN 4.1
+  95; HDCP 5 on DCN 3.0.2 and 3.0.3), DCN 3.1.4's I2C and AFMT memory
+  power, DCN 4.1's DIG_BE_CLK_CNTL and DDC clock enable, the two-bit
+  DTO select of DCN 3.0 and 4.1, and the DisplayPort reference clock
+  each clock manager starts from (the boot snapshot on DCN 3.2 and 4.0.1).
+- HDMI ports (`AmdGpu.AudioPorts`): the DIG back end's transmitter is
+  matched to the video BIOS's display path (object table v1.4 or v1.5,
+  `AmdGpu.DisplayObjects`), its I2C record's pin found in the GPIO pin
+  table and its data register matched to a line's `DC_GPIO_DDCn_A`
+  (offset_to_id); the EDID comes over DC's hardware I2C engine
+  (`AmdGpu.DdcEngine`: the pad opened for hardware with its GPIO state
+  kept and the I2C mode set, the arbiter, the 144-byte buffer,
+  transactions, the timeouts, the release with the stuck-arbiter
+  workaround, the pad put back) at 100 kHz, five tries, the segment
+  pointer past block 1. Enable adds the HDMI stream encoder's part:
+  the audio InfoFrame on line 2 and AVMUTE off (Linux writes these
+  with the mode; the mode here is the firmware's, so they are written
+  when audio starts), the AFMT's audio clock, `afmt3_setup_hdmi_audio`'s
+  60958 channel status, the audio delay, the ACR sent automatically
+  with N and CTS for 32, 44.1 and 48 kHz from `get_audio_clock_info`
+  (by HDMI_CONTROL's deep colour depth), DTO0 from the timing
+  generator; disable is `enc1_se_hdmi_audio_disable`.
+- Differences kept: a YCbCr 4:2:0 mode's halved ACR clock is not made
+  (the encoding is not known from the firmware's mode); the DP
+  reference clock's spread spectrum adjustment needs the VBIOS's table
+  and is not made; Linux leaves the DDC open when the engine's setup
+  fails, here the pad is put back.
+- Tests: `make display-audio-test` (41: the HDMI enable and disable
+  sequences on DCN 3.1.4 and 3.0, 480p's rate limit, the ACR tables'
+  entries and the "other" rule); `make amdgpu-logic-test` (1110: every
+  DCN's I2C, GPIO pad, HDMI and AFMT fields against the engine's,
+  registers against Linux's headers, an EDID read through a model of
+  the engine with the arbiter held by the DMCU and the line's hardware,
+  DCN 3.1.4's light sleep and DCN 4.1's clock enable, synthetic VBIOS
+  object tables v1.4 and v1.5 with HPD and I2C records and the pin
+  table). QEMU has no AMD display; on a laptop or desktop the log line
+  `display audio: N port(s), HDMI pipe P on DIG D DDCn (ELD, F formats)`
+  and sound from an HDMI monitor are the check.
+
+**Descriptions from firmware.** Linux 7.3.7's `drivers/acpi/property.c`
+(`acpi_nondev_subnode_extract`, `acpi_add_nondev_subnodes`,
+`is_acpi_graph_node`, `acpi_graph_get_next_endpoint`,
+`acpi_fwnode_graph_parse_endpoint`, `acpi_graph_get_remote_endpoint`,
+`acpi_get_ref_args`, `acpi_parse_string_ref`), `drivers/base/property.c`
+(`fwnode_graph_*`), `drivers/of/property.c` (`of_graph_get_next_port`,
+`of_graph_get_next_endpoint`, `of_graph_parse_endpoint`,
+`of_graph_get_port_parent`, `of_graph_get_port_by_id`),
+`sound/soc/soc-acpi.c` (`snd_soc_acpi_find_machine`,
+`snd_soc_acpi_codec_list`), `amd-acpi-mach.c`, `acp-pci.c`,
+`acp-legacy-common.c` (`acp_machine_select`), the Intel bxt, glk and adl
+match tables and `sof/intel/pci-apl.c`, `pci-tgl.c`, read before and
+compared after:
+
+- `Firmware.AcpiDataNodes`: a device's `_DSD` data nodes (UUID
+  dbb8e3e6-...), links to named packages (relative to the device holding
+  the object, no upward search) or embedded ones (no scope: a path below
+  them is skipped), a node kept only with properties or kept children;
+  ports and endpoints as `is_acpi_graph_node` takes them, numbers from
+  `reg` or `port`/`endpoint`, `remote-endpoint` as a path string to the
+  remote endpoint or a device reference with its port's and endpoint's
+  numbers (exactly two, else no remote); the remote device's data nodes
+  read when a reference reaches it.
+- `Firmware.DeviceTreeGraph`: `of_graph_*`, names compared up to the
+  `@`; fw_devlink's `remote-endpoint` supplier now goes above
+  `in-ports` and `out-ports` too (`Firmware.DeviceTreeSuppliers` used
+  only `ports`).
+- `Io.FirmwareGraph` (KPI: `GetFirmwareGraphEndpoint`,
+  `FirmwareGraphRemoteDevice`, as `fwnode_graph_get_remote_node`): a
+  node's endpoints from either firmware with the remote's device node;
+  ACPI and device tree nodes show them as `graph.endpointN` properties.
+- `Drivers.SoundMachines` and `Drivers.SoundMachineNodes` (library
+  `sound-machines`): the tables with each entry's id, comp_ids,
+  drv_name, fw_filename, sof_tplg_filename and quirk codecs, chosen by
+  the ACP's revision (01h, 6Fh, 63h, 70h to 72h) and Intel's PCI ids
+  (5A98h, 3198h, Alder Lake's six); the first match as
+  `snd_soc_acpi_find_machine` with `apl_quirk`'s DMI check. The match
+  is a `composite:sound-machine` node (the controller, the codec, each
+  quirk codec as an amplifier; `machine.driver`, `.table`, `.firmware`,
+  `.topology`), registered by the HD Audio controller after it starts
+  and by the ACP driver for the revisions other than 6.3 (acp-pci.c's
+  machines; ACP 6.3's own machine is pci-ps.c's, the `pdm-dma`
+  sub-node). Log: `[sound] machine DRIVER (ID, TABLE)`.
+- Differences kept: `acpi_graph_ignore_port` (Dell machines with
+  Intel's VSC only) is not made; `acpi_dev_present` also counts devices
+  that are functional but not present, here only present ones; which of
+  Linux's ACP drivers takes the function (`snd_amd_acp_find_config`) is
+  not decided here; the I2S/TDM machine and codec drivers themselves
+  (ASoC) are not built, so a sound machine composite describes the
+  board and waits for a driver; the SoundWire tables (`alt_machines`)
+  are not I2S machines and are not read.
+- Tests: `make firmware-description-test` (66: data nodes by path and
+  embedded, a dropped node, a skipped path, ports by name and reg or by
+  property, both kinds of `remote-endpoint`, a reference with one
+  argument, a device with no `_DSD`; each table's selection and size and
+  matches with and without their quirk codecs, comp_ids, the Apollo
+  Lake RVP1A quirk); `make device-tree-test` (21 new: endpoints below
+  `ports` past a `portal`, numbers with and without `reg`, port parents
+  above `ports` and `in-ports`, port by id). QEMU has no `_DSD` graph
+  and no I2S codec: on a laptop with one, `devices show` on its codec
+  or camera lists `graph.endpointN`, and a laptop whose DSP drives I2S
+  codecs shows its sound machine composite.
+
+**amdgpu BOCO.** Linux 7.3.7's `atom.c` and `atom.h` (MIT, its notice
+in the unit), `amdgpu_device.c` (`amdgpu_device_asic_init`,
+`amdgpu_device_need_post`, `amdgpu_device_supports_boco`,
+`amdgpu_device_detect_runtime_pm_mode`), `amdgpu_atomfirmware.c`
+(`amdgpu_atomfirmware_asic_init`, `amdgpu_atomfirmware_allocate_fb_
+scratch`), `amdgpu_atombios.c` (`amdgpu_atom_asic_init`, the `cail_*`
+callbacks), `amdgpu_psp.c` and `psp_v13_0.c`
+(`psp_v13_0_wait_for_bootloader`), `amdgpu_drv.c`
+(`amdgpu_pmops_runtime_idle`, `_suspend`, `_resume`,
+`amdgpu_runtime_idle_check_display`), `amdgpu_kms.c`'s 5000 ms
+autosuspend, read before and compared after:
+`AmdGpu.AtomInterpreter` runs AtomBIOS command tables as `atom.c` does
+(all 126 opcodes: the eight argument kinds with their alignments, the
+destination's saved bits, `IIO` programs, the workspace, parameter
+space and frame shift, the data block, frame buffer and register block
+bases, `SWITCH`, the 1 s `JUMP` loop limit, `CALL_TABLE` depth, the
+debug and post-card opcodes as messages), every read bounds-checked
+against the image (a bad table aborts, as `atom.c`'s `abort` does).
+`AmdGpu.AsicInit` posts a card: on GC 11 and later the PSP's
+bootloader awaited (`C2PMSG_35` bit 31, 10 tries) and ASIC_Init 2.1
+run with `asic_init_ps_allocation_v2_1` (the boot clocks from
+`firmware_info` in 24 bits, `fb_reset`'s memory flag 0, 18 dwords);
+before GC 11 the older 16-dword form (neither clock 0); the scratch the
+tables use sized as `allocate_fb_scratch` sizes it (v2.1's driver part,
+not for the SR-IOV reservation; else 20 KiB); PLL and MC accesses go
+nowhere, as `cail_pll_*` and `cail_mc_*`. Stage 4 posts a discrete card
+the firmware left unposted (`BIOS_SCRATCH_7` bit 9) before it starts the
+PSP, and goes on only if the post took. `AmdGpu.RuntimePowerMode`
+chooses the mode as `amdgpu_device_detect_runtime_pm_mode` does with
+`amdgpu.runpm` (-1 and -2: ATPX's PX, else BOCO when the root port has
+`_PR3`, else BACO; 1 and 2: BACO; 0: none; integrated GPUs none).
+BOCO is used when the driver can bring the GPU back as Linux would:
+the bring-up stopped at stage 0 or 1 (the default: no PSP ring, TMR or
+SMU firmware in the GPU) and the GPU shows nothing (not the console's,
+no lit pipe, no KMS device, the idle check's `num_crtc` and connector
+test as far as the driver knows them); then 5000 ms autosuspend,
+allowed, the PCI bus's D3 and, once every function below the root port
+is down, the root port's `_PR3`; resume brings the function to D0 and,
+with its registers mapped, posts the card again when
+`amdgpu_device_need_post` says so. Not used, and logged: BOCO past
+stage 1 (bringing the PSP, the SMU and the IP blocks back,
+`amdgpu_device_ip_resume`, needs the stages 3, 5, 6 and 8 that are not
+written), PX (ATPX's power control) and BACO (the SMU's BACO messages).
+Differences found and kept: the GPU's HD Audio function (`hda_intel`'s
+runtime power in Linux, with `quirk_gpu_hda`'s device link) has no
+runtime power here, so while it is bound the root port stays up and
+BOCO stops at the GPU function's D3hot; registers past the BAR, which
+Linux reaches through the PCIe index pair, are dropped by the
+interpreter's accesses as by the rest of the driver. Tests: `make
+amdgpu-logic-test` (1155 checks, 45 new: the opcodes over a synthetic
+image, argument kinds, `IIO`, shifts, calls, the loop limit, bounds
+aborts, both ASIC init parameter forms, the scratch sizes). QEMU has
+no AMD GPU: on the Framework 16, boot with `amdgpu.stage=4` and the
+log says `ASIC init through the video BIOS: ...` with the result when
+the firmware left the RX 7700S unposted; at the default stage the log
+says `runtime pm: using BOCO (the root port's _PR3), powered off after
+5000 ms idle`, and `devices show` on the GPU then shows
+`power.runtime` suspended.
 
 What phase 6 found:
 

@@ -30,6 +30,7 @@
 #   make file-system-image-test  The ext, FAT, exFAT and NTFS drivers on the host against
 #                   disk images damaged on purpose and at random
 #   make device-tree-test  Read a device tree laid out like the Raspberry Pi 5's (host)
+#   make firmware-description-test  ACPI _DSD graphs and the sound machine tables (host)
 #   make gem-descriptor-test  The Pi 5 Ethernet's (Cadence GEM) DMA descriptors (host)
 #   make serial-port-test  The serial ports' rings, settings, UART divisors and line
 #                   control, and settings as text (host)
@@ -505,7 +506,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: module-loader-host-test interrupt-handler-check tpm-test mei-test intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
+.PHONY: module-loader-host-test interrupt-handler-check tpm-test mei-test intel-idle-test amd-zen-fixes-test touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test firmware-description-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test i2c-user-mode-driver-test user-mode-driver-test print-test usb-u3-driver-test hwreport-qemu-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -988,7 +989,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: module-loader-host-test touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
+test: module-loader-host-test touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test firmware-description-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1112,6 +1113,14 @@ usb-hub-qemu-test: esp $(TEST_DISK) $(SYSTEM_DISK)
 # A system stick behind a hub that loses its first two statuses (Bulk-Only
 # reset recovery, then a reset of the device in place) and whose primary
 # GPT entries are damaged (the backup used); also run by make test.
+# USB Attached SCSI in QEMU: usb-uas disks on a SuperSpeed port (bulk
+# streams) and on a high speed one (READ READY and WRITE READY), the file
+# system tests on both, a rebind, a hot plug and the restart's
+# uas_shutdown (scripts/test-uas.py).
+.PHONY: uas-qemu-test
+uas-qemu-test: esp $(TEST_DISK)
+	scripts/test-uas.py $(ESP_DIRECTORY) $(BUILD_DIRECTORY)/test-disk-usb.img
+
 .PHONY: usb-storage-recovery-test
 usb-storage-recovery-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-storage-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -1704,9 +1713,10 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/io/Io.SensorMountMatrix.pas kernel/io/Io.SwitchStates.pas shared/SensorOrientation.pas \
 		userland/system/displayserver/Server.Rotation.pas userland/lib/drawing/Drawing.Rectangles.pas \
 		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
-		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas
+		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas \
+		kernel/drivers/platform/Drivers.MsiEcConfigurations.pas kernel/drivers/i2c/Drivers.AccelerometerChips.pas
 	@mkdir -p build/tools/laptop-platform-units
-	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power -Fukernel/io \
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/drivers/i2c -Fukernel/power -Fukernel/io \
 		-Fushared -Futools/LaptopPlatformTest -Fuuserland/system/displayserver -Fuuserland/lib/drawing -FEbuild/tools \
 		-FUbuild/tools/laptop-platform-units tools/LaptopPlatformTest/LaptopPlatformTest.pas
 
@@ -1948,7 +1958,7 @@ $(ACPI_POWER_TEST): tools/AcpiPowerTest/AcpiPowerTest.pas tools/AcpiPowerTest/Ac
 		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas tools/AcpiPowerTest/AcpiPlatformDriverTests.pas \
 		kernel/firmware/Firmware.AcpiLpat.pas kernel/io/Io.SparseKeymaps.pas \
 		kernel/drivers/platform/Drivers.AsusWmiKeys.pas kernel/drivers/platform/Drivers.AcerWmiKeys.pas \
-		shared/BacklightLevels.pas $(AML_TEST_SOURCES)
+		kernel/drivers/platform/Drivers.MsiWmiKeys.pas shared/BacklightLevels.pas $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/acpi-power-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units \
 		-Fukernel/io -Fukernel/drivers/platform $<
@@ -1975,6 +1985,20 @@ sntp-test: $(SNTP_TEST)
 	python3 -I tools/SntpTest/sntp-server.py $(SNTP_PORT_FILE) & server=$$!; \
 	for attempt in $$(seq 50); do [ -s $(SNTP_PORT_FILE) ] && break; sleep 0.1; done; \
 	$(SNTP_TEST) $(SNTP_PORT_FILE); status=$$?; kill $$server 2> /dev/null; exit $$status
+
+# Descriptions from firmware on the host: ACPI's _DSD data nodes and
+# graph (Firmware.AcpiDataNodes) over a namespace of the test's own, and
+# the sound machine tables (Drivers.SoundMachines).
+FIRMWARE_DESCRIPTION_TEST := build/tools/FirmwareDescriptionTest
+
+$(FIRMWARE_DESCRIPTION_TEST): tools/FirmwareDescriptionTest/FirmwareDescriptionTest.pas \
+		kernel/firmware/Firmware.AcpiDataNodes.pas kernel/drivers/sound/Drivers.SoundMachines.pas $(AML_TEST_SOURCES)
+	@mkdir -p build/tools/firmware-description-units
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Fukernel/drivers/sound -FEbuild/tools \
+		-FUbuild/tools/firmware-description-units $<
+
+firmware-description-test: $(FIRMWARE_DESCRIPTION_TEST)
+	$(FIRMWARE_DESCRIPTION_TEST)
 
 # The device tree reading (shared/DeviceTree.*, kernel/firmware) on the
 # host, over a tree in the Raspberry Pi 5's layout that
@@ -2084,15 +2108,16 @@ intel-gpu-test: $(INTEL_GPU_TEST)
 # argument), VRAM's place, the display registers, page tables, the
 # interrupt and command rings, register fields.
 AMDGPU_LOGIC_TEST := build/tools/AmdGpuLogicTest
-AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas) $(wildcard kernel/drivers/graphics/amd/AmdGpu.Discovery.pas \
+AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas tools/AmdGpuLogicTest/*.inc) $(wildcard kernel/drivers/graphics/amd/AmdGpu.Discovery.pas \
 	kernel/drivers/graphics/amd/AmdGpu.AtomTables.pas kernel/drivers/graphics/amd/AmdGpu.FirmwareFiles.pas \
 	kernel/drivers/graphics/amd/AmdGpu.PageTables.pas kernel/drivers/graphics/amd/AmdGpu.InterruptRing.pas \
 	kernel/drivers/graphics/amd/AmdGpu.RingBuffer.pas kernel/drivers/graphics/amd/AmdGpu.RegisterTypes.pas \
 	kernel/drivers/graphics/amd/AmdGpu.ChipFamilies.pas kernel/drivers/graphics/amd/AmdGpu.FirmwareNames.pas \
 	kernel/drivers/graphics/amd/AmdGpu.VramLocation.pas kernel/drivers/graphics/amd/AmdGpu.DisplayRegisters.pas \
 	kernel/drivers/graphics/amd/AmdGpu.BusPath.pas kernel/drivers/graphics/amd/AmdGpu.DpMessages.pas \
-	kernel/drivers/graphics/amd/AmdGpu.DmcubCommands.pas \
-	kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
+	kernel/drivers/graphics/amd/AmdGpu.DmcubCommands.pas kernel/drivers/graphics/amd/AmdGpu.DisplayIoRegisters.pas \
+	kernel/drivers/graphics/amd/AmdGpu.DdcEngine.pas kernel/drivers/graphics/amd/AmdGpu.DisplayObjects.pas \
+	kernel/drivers/graphics/amd/AmdGpu.AtomInterpreter.pas kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
 
 $(AMDGPU_LOGIC_TEST): $(AMDGPU_LOGIC_SOURCES)
 	@mkdir -p build/tools/amdgpu-logic-units
@@ -2197,7 +2222,9 @@ audio-equalizer-test: $(AUDIO_EQUALIZER_TEST)
 # hubs: route strings, translators, hub descriptors and port status
 # (Drivers.UsbTopology, Drivers.UsbHubDescriptors), the controller's
 # supported protocols (Drivers.XhciProtocols), USB mass storage's status
-# checks and recovery ladder (Drivers.UsbStorageStatus).
+# checks and recovery ladder (Drivers.UsbStorageStatus), xHCI bulk
+# streams' arithmetic (Drivers.XhciStreams) and USB Attached SCSI's
+# setting, quirks and information units (Drivers.UasProtocol).
 USB_DESCRIPTOR_TEST := build/tools/UsbDescriptorTest
 # The host's runtime units (Runtime.Atomic: barriers) for host tests of
 # kernel code that uses them.
@@ -2209,6 +2236,7 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.UsbHubDescriptors.pas kernel/drivers/usb/Drivers.XhciProtocols.pas \
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
 		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
+		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
 		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \

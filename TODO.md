@@ -618,7 +618,8 @@ how the existing pieces fit together.
         low or full speed device behind its TT halted (Linux's
         xhci_clear_hub_tt_buffer); power-cycling a root port halfway through
         the setup attempts on controllers with port power switches; Reset
-        Device after a port reset of a set-up device; bulk streams (for UAS)
+        Device after a port reset of a set-up device (bulk streams for UAS:
+        done)
   - [ ] USB4 host routers (AMD 1022:1668/1669, Intel Thunderbolt 4): a
         connection manager (router discovery over the host interface's rings,
         lane bonding, USB 3 / PCIe / DisplayPort tunnels through USB4 hubs and
@@ -634,8 +635,8 @@ how the existing pieces fit together.
   - [ ] EHCI (USB 2.0) host controllers, with their companion controllers
   - [ ] UHCI and OHCI (USB 1.x) host controllers
   - [ ] Interrupt, bulk, control and isochronous transfers on every controller
-  - [ ] USB Attached SCSI (UAS) for USB 3 disks (UAS sticks are used through
-        their Bulk-Only setting 0 meanwhile)
+  - [x] USB Attached SCSI (UAS) for USB 3 disks, with xHCI bulk streams
+        (driver uas; one command in flight, as the block class sends them)
   - [ ] USB storage: logical units past 0 (GET MAX LUN; card readers with
         several slots), subclasses other than SCSI (02h, 05h SFF-8070i), an
         unusual-devices quirk table (Linux's unusual_devs.h behaviour)

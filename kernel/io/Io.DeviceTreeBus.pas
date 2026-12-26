@@ -93,6 +93,7 @@ uses
   Io.DeviceTreeMatching,
   Io.DeviceTreeLinks,
   Io.DeviceManager,
+  Io.FirmwareGraph,
   Debug.Output;
 
 const
@@ -225,6 +226,7 @@ begin
     SetNodeIntegerProperty(Node, 'dma-coherent', 1);
   if NodeHasProperty(Tree^, Device^.DeviceTreeNode, 'linux,pci-domain') then
     SetNodeIntegerProperty(Node, 'pci.segment', Device^.Segment);
+  DescribeFirmwareGraph(Node);
 end;
 
 function MakeNode(Device: PPlatformDevice; Parent: PDeviceNode): PDeviceNode;

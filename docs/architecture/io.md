@@ -221,7 +221,7 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    after resets. The capacity must give a power of two block size from
    512 to 4096 bytes; a last block of FFFFFFFFh has READ CAPACITY(16)
    asked, and blocks past 2^32 are read and written with the 16-byte commands. Only logical
-   unit 0 is used, and UAS sticks through their Bulk-Only setting 0. The tests attach a USB stick holding a copy of the
+   unit 0 is used. A UAS disk is driven by the uas driver (its UAS setting, streams on SuperSpeed: `make uas-qemu-test`) and usb-storage leaves it alone. The tests attach a USB stick holding a copy of the
    exFAT test partition, and the input test plugs a second one in and
    out while the system runs. `make usb-storage-recovery-test`
    (`scripts/test-usb-storage-recovery.py`) starts from a system stick

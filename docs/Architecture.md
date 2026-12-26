@@ -1891,7 +1891,7 @@ DRAFT: hot swap (the resource ledger, rundown protection, the grace period, swap
 
 ### [Driver framework: runtime power (phase 4a, as built)](architecture/driver-framework-runtime-power.md)
 
-Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker thread), PCI D-states and PME, ACPI device power and power resources, PCI ports, system sleep's direct complete, the standby constraint check, NVMe APST, USB selective suspend and xHCI, LPSS, DesignWare and i801 I2C, amdgpu (BOCO left off), class holds, resume latency requests and the processor latency limit; policy defaults against Linux, the differences kept on purpose, the tests
+Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker thread), PCI D-states and PME, ACPI device power and power resources, PCI ports, system sleep's direct complete, the standby constraint check, NVMe APST, USB selective suspend and xHCI, LPSS, DesignWare and i801 I2C, amdgpu (BOCO up to stage 1), class holds, resume latency requests and the processor latency limit; policy defaults against Linux, the differences kept on purpose, the tests
 
 - [The core](architecture/driver-framework-runtime-power.md#the-core)
   - The state machine ([in The core](architecture/driver-framework-runtime-power.md#the-core))
@@ -1920,6 +1920,14 @@ Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker 
 DRAFT: which parts of the driver framework are built (phase by phase, with their findings), and the migration plan that moves today's drivers onto it
 
 - [Status](architecture/driver-framework-status.md#status)
+- [Class survey: remaining items as of phase 8](architecture/driver-framework-status.md#class-survey-remaining-items-as-of-phase-8)
+  - [As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items)
+    - UAS, with xHCI streams ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Accelerometers ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - The MSI EC and MSI WMI ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - HDMI and DisplayPort audio on AMD's DCNs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Descriptions from firmware ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - amdgpu BOCO ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
 - [Migration plan](architecture/driver-framework-status.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))

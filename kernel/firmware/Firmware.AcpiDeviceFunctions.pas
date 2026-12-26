@@ -60,6 +60,16 @@ function EvaluateDeviceFunction(Node: PAmlNode; constref Uuid: TAcpiUuid; Revisi
   if the device has no _DSM or its evaluation failed. }
 function EvaluateDeviceFunctionStatus(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,
   FunctionIndex: LongWord): Boolean;
+{ Node's _DSM(Uuid, Revision, FunctionIndex, Data as a buffer) for what
+  it does: Linux's acpi_evaluate_dsm with a "naked" buffer as argument
+  4 (bmc150's DUAL250E). False if there is no _DSM or it failed. }
+function EvaluateDeviceFunctionWithBuffer(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,
+  FunctionIndex: LongWord; Data: PByte; Length: LongWord): Boolean;
+{ acpi_check_dsm: function 0's mask (an integer, or a buffer's first
+  eight bytes) has bit 0 and every bit of Functions; False without a
+  _DSM, for Functions 0, or another answer. }
+function CheckDeviceFunctions(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision: LongWord;
+  Functions: QWord): Boolean;
 { Whether _DSM says it has FunctionIndex (function 0's bits); a _DSM
   that does not answer function 0 is taken at its word (True). }
 function DeviceFunctionIsSupported(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,
@@ -141,6 +151,44 @@ begin
     ReleaseValue(Value);
   for Index := 0 to 3 do
     ReleaseValue(Arguments[Index]);
+end;
+
+function EvaluateDeviceFunctionWithBuffer(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,
+  FunctionIndex: LongWord; Data: PByte; Length: LongWord): Boolean;
+var
+  Method: PAmlNode;
+  Arguments: array[0..3] of TAmlValue;
+  Value: TAmlValue;
+  Index: LongInt;
+begin
+  Result := False;
+  if Node = nil then
+    Exit;
+  Method := FindChild(Node, SegmentOf('_DSM'));
+  if Method = nil then
+    Exit;
+  Arguments[0] := MakeBufferFrom(@Uuid[0], SizeOf(Uuid));
+  Arguments[1] := MakeInteger(Revision);
+  Arguments[2] := MakeInteger(FunctionIndex);
+  Arguments[3] := MakeBufferFrom(Data, Length);
+  Result := EvaluateNode(Method, @Arguments[0], 4, Value);
+  if Result then
+    ReleaseValue(Value);
+  for Index := 0 to 3 do
+    ReleaseValue(Arguments[Index]);
+end;
+
+function CheckDeviceFunctions(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision: LongWord;
+  Functions: QWord): Boolean;
+var
+  Mask: QWord;
+begin
+  Result := False;
+  if Functions = 0 then
+    Exit;
+  if not EvaluateDeviceFunction(Node, Uuid, Revision, 0, Mask) then
+    Exit;
+  Result := ((Mask and 1) <> 0) and ((Mask and Functions) = Functions);
 end;
 
 function DeviceFunctionIsSupported(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,

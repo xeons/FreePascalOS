@@ -80,9 +80,11 @@ Io.PciLineInterrupts
 
 [subject the device manager]
 Io.DeviceNodes
+Io.RestartRoutines
 Io.DeviceManager
 Io.DeviceMatching
 Io.DeviceComposites
+Io.FirmwareGraph: GetFirmwareGraphEndpoint FirmwareGraphRemoteDevice
 Io.DeviceEvents: PostDeviceEvent
 Io.SubFunctions
 Io.SubFunctionMatching
@@ -392,6 +394,13 @@ Drivers.DesignWareI2cWaiting
 # driver share.
 Drivers.HidFieldTable
 Drivers.HidSensors
+
+[library sound-machines]
+# The sound machine tables (Linux's snd_soc_acpi_*_machines) and their
+# composites, which the HD Audio controller (Intel's DSPs) and the AMD
+# ACP drivers both describe their boards with.
+Drivers.SoundMachines
+Drivers.SoundMachineNodes
 
 [library ethernet-phy]
 # The Ethernet PHY's management (Linux's phylib), which the GENET and

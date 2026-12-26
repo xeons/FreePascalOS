@@ -72,9 +72,9 @@ In stage 1 now:
   up to 256 KiB, `ReadAmdAtrmBios`), and the ROM BAR only on the GPU
   that shows the console (or with `amdgpu.rombar=on`);
 - HUBP registers are read only for pipes whose timing generator is on;
-- the PSP (stage 4) is not started on a GPU the firmware did not post
-  (`AsicInitDone`): its bootloader expects ASIC init's state and the
-  driver has no ATOM interpreter;
+- a GPU the firmware did not post (`AsicInitDone`) is posted at stage 4
+  through the AtomBIOS interpreter (`AmdGpu.AsicInit`) before the PSP is
+  started, and the PSP is left alone if that fails;
 - the hardware report (`AmdGpu.Report`) uses the recorded BARs too and
   reads no register of a GPU whose path is not open or that is not in
   D0.

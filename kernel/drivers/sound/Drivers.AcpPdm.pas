@@ -68,6 +68,7 @@ procedure RegisterAcpMicrophoneDriver;
 implementation
 
 uses
+  Drivers.SoundMachineNodes,
   Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
@@ -572,6 +573,9 @@ var
   Identity: TSubFunctionIdentity;
 begin
   Pci := PciOfNode(Node);
+  { acp-pci.c's machine: described, its legacy driver is not built. }
+  if Pci^.Revision <> AcpRevision63 then
+    RegisterSoundMachine(Node, Pci);
   if Pci^.Revision <> AcpRevision63 then
   begin
     ReportValue('an ACP of another revision, not used:', Pci^.Revision);

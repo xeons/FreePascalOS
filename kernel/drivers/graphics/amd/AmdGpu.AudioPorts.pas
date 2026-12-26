@@ -18,25 +18,32 @@
 
 {
   The AMD display's audio ports for the display codec (its provider in
-  Graphics.DisplayAudio), on DCN 3.1.4 (Phoenix, the Framework 16's
-  integrated GPU): the register lists of the other DCNs do not have the
-  audio registers yet, and those GPUs get no provider (said in the log).
+  Graphics.DisplayAudio), on every DCN the driver knows: 3.0.0, 3.0.2 and
+  3.0.3 (Navi 2x), 3.1.4 (Phoenix, the Framework 16's integrated GPU),
+  3.2.0 and 3.2.1 (Navi 3x, the Framework 16's RX 7700S) and 4.0.1
+  (Navi 4x), each with its registers, counts and DisplayPort reference
+  clock from AmdGpu.DisplayIoRegisters; another DCN gets no provider
+  (said in the log).
 
   A port is a pipe the KMS device took over whose DIG runs DisplayPort
-  SST to a monitor (not the eDP panel): the DIG back end that is on and
-  whose front end takes the pipe's timing generator. Its azalia
+  SST or HDMI to a monitor (not the eDP panel): the DIG back end that is
+  on and whose front end takes the pipe's timing generator. Its azalia
   endpoint is the DIG's number, as DC's find_first_free_audio gives it
   when the endpoints match the stream encoders, and so is the codec's
-  port (the ATI/AMD codec's pin 3 + 2n). HDMI from the DIG is not taken:
-  its stream encoder's ACR setup is not written and the HDMI DDC engine
-  is not driven yet.
+  port (the ATI/AMD codec's pin 3 + 2n).
 
-  The ELD comes from the monitor's EDID over the DIG's AUX engine (the
-  base block and the CTA extension). The poll looks at the HPD pin the
-  DIG uses (DC_HPD_SENSE), or the sink answering on AUX when the DIG
-  has no HPD pin (a USB-C port's hot plug comes over its PD controller);
-  a monitor that goes takes the audio off, one that comes back has its
-  EDID read again. AmdGpu.Audio is the register sequence.
+  The ELD comes from the monitor's EDID (the base block and the CTA
+  extension): for DisplayPort over the sink's AUX engine; for HDMI over
+  the DDC line of the connector whose encoder is the DIG back end's
+  transmitter, as the video BIOS's display object table and GPIO pin
+  table give it (AmdGpu.DisplayObjects), through DC's hardware I2C
+  engine (AmdGpu.DdcEngine). HDMI's colour depth for the ACR is the one
+  HDMI_CONTROL has. The poll looks at the HPD pin the DIG uses
+  (DC_HPD_SENSE), or, when the DIG has no HPD pin (a USB-C port's hot
+  plug comes over its PD controller), the sink answering on AUX or the
+  EDID's first block on DDC; a monitor that goes takes the audio off,
+  one that comes back has its EDID read again. AmdGpu.Audio is the
+  register sequence.
 
   Linux's DC carries this notice (MIT):
 
@@ -94,6 +101,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Kernel.Clock,
   Kernel.Mutex,
   Memory.KernelHeap,
   Debug.Output,
@@ -105,17 +113,15 @@ uses
   AmdGpu.Log,
   AmdGpu.DisplayAux,
   AmdGpu.Audio,
-  AmdGpu.Reg.Dcn314;
+  AmdGpu.AtomTables,
+  AmdGpu.DdcEngine,
+  AmdGpu.DisplayObjects,
+  AmdGpu.DisplayIoRegisters;
 
 const
-  DigCount = 5;
-  EndpointCount = 8;
   DigModeDisplayPort = 0;
   DigModeHdmi = 3;
   EdidBlockBytes = 128;
-  { dcn314_clk_mgr's DPREFCLK (the spread spectrum adjustment, which
-    needs the video BIOS's table, is not made). }
-  DpReferenceClockKhz = 600000;
 
 type
   TAmdAudioPort = record
@@ -123,6 +129,9 @@ type
     Dig: LongInt;
     HotPlug: LongInt;
     AuxEngine: LongInt;
+    Signal: TAmdAudioSignal;
+    { HDMI's DDC line (0 for DDC1), -1 if none. }
+    DdcLine: LongInt;
     Present: Boolean;
     Eld: TEld;
     Enabled: Boolean;
@@ -134,46 +143,67 @@ type
     Lock: TMutex;
     Count: LongInt;
     Ports: array[0..MaximumAmdAudioPorts - 1] of TAmdAudioPort;
+    { The clock manager's DPREFCLK (AmdDpReferenceClockKhz). }
+    DpReferenceClockKhz: LongWord;
+    { The video BIOS's display paths and crystal (for HDMI's DDC). }
+    Paths: TAmdDisplayPaths;
+    HasPaths: Boolean;
     Initialized: Boolean;
   end;
 
 { --- Registers for AmdGpu.Audio ------------------------------------------------ }
 
-function RegisterOf(Register: TAmdAudioRegister; Instance: LongInt): TAmdRegister;
+function RegisterOf(Gpu: PAmdGpu; Register: TAmdAudioRegister; Instance: LongInt): TAmdRegister;
+var
+  Io: ^TAmdDisplayIoRegisters;
 begin
+  Io := @Gpu^.Dcn.Io;
   case Register of
-    AmdAzEndpointIndex: Result := RegAzf0endpointAzaliaF0CodecEndpointIndex[Instance];
-    AmdAzEndpointData: Result := RegAzf0endpointAzaliaF0CodecEndpointData[Instance];
-    AmdAzSupportedSizeRates: Result := RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
-    AmdAzPowerStates: Result := RegAzaliaF0CodecFunctionParameterPowerStates;
-    AmdAzStreamFormats: Result := RegAzaliaF0CodecFunctionParameterStreamFormats;
-    AmdDtoSource: Result := RegDccgAudioDtoSource;
-    AmdDto0Phase: Result := RegDccgAudioDto0Phase;
-    AmdDto0Module: Result := RegDccgAudioDto0Module;
-    AmdDto1Phase: Result := RegDccgAudioDto1Phase;
-    AmdDto1Module: Result := RegDccgAudioDto1Module;
-    AmdAfmtControl: Result := RegDigAfmtCntl[Instance];
-    AmdDpSecControl: Result := RegDpDpSecCntl[Instance];
-    AmdDpSecAudioN: Result := RegDpDpSecAudN[Instance];
-    AmdDpSecTimestamp: Result := RegDpDpSecTimestamp[Instance];
-    AmdAfmtAudioPacketControl: Result := RegAfmtAfmtAudioPacketControl[Instance];
-    AmdAfmtAudioPacketControl2: Result := RegAfmtAfmtAudioPacketControl2[Instance];
-    AmdAfmtInfoframeControl0: Result := RegAfmtAfmtInfoframeControl0[Instance];
-    AmdAfmt60958Control0: Result := RegAfmtAfmt609580[Instance];
-    AmdAfmtAudioSourceControl: Result := RegAfmtAfmtAudioSrcControl[Instance];
+    AmdAzEndpointIndex: Result := Io^.Endpoints[Instance].Index;
+    AmdAzEndpointData: Result := Io^.Endpoints[Instance].Data;
+    AmdAzSupportedSizeRates: Result := Io^.SupportedSizeRates;
+    AmdAzPowerStates: Result := Io^.PowerStates;
+    AmdAzStreamFormats: Result := Io^.StreamFormats;
+    AmdDtoSource: Result := Io^.DtoSource;
+    AmdDto0Phase: Result := Io^.Dto0Phase;
+    AmdDto0Module: Result := Io^.Dto0Module;
+    AmdDto1Phase: Result := Io^.Dto1Phase;
+    AmdDto1Module: Result := Io^.Dto1Module;
+    AmdAfmtControl: Result := Io^.Digs[Instance].AfmtControl;
+    AmdDpSecControl: Result := Io^.Digs[Instance].DpSecControl;
+    AmdDpSecAudioN: Result := Io^.Digs[Instance].DpSecAudioN;
+    AmdDpSecTimestamp: Result := Io^.Digs[Instance].DpSecTimestamp;
+    AmdAfmtAudioPacketControl: Result := Io^.Digs[Instance].AfmtAudioPacketControl;
+    AmdAfmtAudioPacketControl2: Result := Io^.Digs[Instance].AfmtAudioPacketControl2;
+    AmdAfmtInfoframeControl0: Result := Io^.Digs[Instance].AfmtInfoframeControl0;
+    AmdAfmt60958Control0: Result := Io^.Digs[Instance].Afmt60958Control0;
+    AmdAfmtAudioSourceControl: Result := Io^.Digs[Instance].AfmtAudioSourceControl;
+    AmdHdmiAudioPacketControl: Result := Io^.Digs[Instance].HdmiAudioPacketControl;
+    AmdHdmiAcrPacketControl: Result := Io^.Digs[Instance].HdmiAcrPacketControl;
+    AmdHdmiAcr32Cts: Result := Io^.Digs[Instance].HdmiAcr32Cts;
+    AmdHdmiAcr32N: Result := Io^.Digs[Instance].HdmiAcr32N;
+    AmdHdmiAcr44Cts: Result := Io^.Digs[Instance].HdmiAcr44Cts;
+    AmdHdmiAcr44N: Result := Io^.Digs[Instance].HdmiAcr44N;
+    AmdHdmiAcr48Cts: Result := Io^.Digs[Instance].HdmiAcr48Cts;
+    AmdHdmiAcr48N: Result := Io^.Digs[Instance].HdmiAcr48N;
+    AmdHdmiInfoframeControl0: Result := Io^.Digs[Instance].HdmiInfoframeControl0;
+    AmdHdmiInfoframeControl1: Result := Io^.Digs[Instance].HdmiInfoframeControl1;
+    AmdHdmiGeneralControl: Result := Io^.Digs[Instance].HdmiGeneralControl;
+    AmdAfmt60958Control1: Result := Io^.Digs[Instance].Afmt60958Control1;
+    AmdAfmt60958Control2: Result := Io^.Digs[Instance].Afmt60958Control2;
   else
-    Result := RegAfmtAfmtMemPwr[Instance];
+    Result := Io^.Digs[Instance].AfmtMemoryPower;
   end;
 end;
 
 function ReadRegister(Context: Pointer; Register: TAmdAudioRegister; Instance: LongInt): LongWord;
 begin
-  Result := ReadIpRegister(PAmdGpu(Context), AmdIpDcn, RegisterOf(Register, Instance));
+  Result := ReadIpRegister(PAmdGpu(Context), AmdIpDcn, RegisterOf(PAmdGpu(Context), Register, Instance));
 end;
 
 procedure WriteRegister(Context: Pointer; Register: TAmdAudioRegister; Instance: LongInt; Value: LongWord);
 begin
-  WriteIpRegister(PAmdGpu(Context), AmdIpDcn, RegisterOf(Register, Instance), Value);
+  WriteIpRegister(PAmdGpu(Context), AmdIpDcn, RegisterOf(PAmdGpu(Context), Register, Instance), Value);
 end;
 
 function RegistersOf(Gpu: PAmdGpu): TAmdAudioRegisters;
@@ -181,29 +211,73 @@ begin
   Result.Context := Gpu;
   Result.Read := @ReadRegister;
   Result.Write := @WriteRegister;
+  Result.DtoSelectMask := Gpu^.Dcn.Io.DtoSelectMask;
+  Result.AfmtPowerRoutines := Gpu^.Dcn.Io.AfmtPowerRoutines;
 end;
 
-function OutputOf(constref Port: TAmdAudioPort): TAmdAudioOutput;
+function Field(Gpu: PAmdGpu; const Register: TAmdRegister; const RegisterField: TAmdRegisterField): LongWord;
+begin
+  Result := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Register), RegisterField);
+end;
+
+{ The colour depth enc1_stream_encoder_hdmi_set_stream_attribute gave
+  the DIG (HDMI_DEEP_COLOR_DEPTH 1, 2, 3: 30, 36, 48 bits a pixel). }
+function HdmiBitsPerColour(Gpu: PAmdGpu; Dig: LongInt): LongWord;
+var
+  Io: ^TAmdDisplayIoRegisters;
+begin
+  Io := @Gpu^.Dcn.Io;
+  Result := 8;
+  if Field(Gpu, Io^.Digs[Dig].HdmiControl, Io^.HdmiDeepColorEnable) = 0 then
+    Exit;
+  case Field(Gpu, Io^.Digs[Dig].HdmiControl, Io^.HdmiDeepColorDepth) of
+    1: Result := 10;
+    2: Result := 12;
+    3: Result := 16;
+  end;
+end;
+
+function OutputOf(State: PAmdAudioState; constref Port: TAmdAudioPort): TAmdAudioOutput;
 begin
   ZeroMemory(@Result, SizeOf(Result));
   Result.Endpoint := Port.Dig;
   Result.Encoder := Port.Dig;
   Result.TimingGenerator := Port.Pipe.Pipe;
-  Result.Signal := AmdAudioDisplayPort;
+  Result.Signal := Port.Signal;
   Result.PixelClock100Hz := Port.Pipe.Mode.Clock * 10;
   Result.HorizontalTotal := Port.Pipe.Mode.HTotal;
   Result.HorizontalActive := Port.Pipe.Mode.HDisplay;
   Result.VerticalActive := Port.Pipe.Mode.VDisplay;
   Result.Refresh := Port.Pipe.Mode.VRefresh;
   Result.BitsPerColour := 8;
-  Result.DpReferenceClockKhz := DpReferenceClockKhz;
+  if Port.Signal = AmdAudioHdmi then
+    Result.BitsPerColour := HdmiBitsPerColour(State^.Gpu, Port.Dig);
+  Result.DpReferenceClockKhz := State^.DpReferenceClockKhz;
 end;
 
 { --- Finding the ports ------------------------------------------------------------ }
 
-function Field(Gpu: PAmdGpu; const Register: TAmdRegister; const RegisterField: TAmdRegisterField): LongWord;
+{ The clock manager's DPREFCLK at construction: its constant, or on
+  DCN 3.2 and 4.0.1 the boot snapshot (the spread spectrum adjustment,
+  dce_adjust_dp_ref_freq_for_ss, needs the video BIOS's table and is
+  not made). }
+function ReadDpReferenceClock(Gpu: PAmdGpu): LongWord;
+var
+  Io: ^TAmdDisplayIoRegisters;
+  PllRequest: LongWord;
+  DfsControl: LongWord;
 begin
-  Result := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Register), RegisterField);
+  Io := @Gpu^.Dcn.Io;
+  PllRequest := 0;
+  DfsControl := 0;
+  if Io^.DpReferenceClock = AmdDpReferenceFromDfs then
+  begin
+    PllRequest := ReadRegisterDword(Gpu, Io^.ClockPllRequest);
+    DfsControl := ReadRegisterDword(Gpu, Io^.ClockDpReferenceDivider);
+    if (PllRequest = AmdUnreachableValue) or (DfsControl = AmdUnreachableValue) then
+      Exit(Io^.DpReferenceClockKhz);
+  end;
+  Result := AmdDpReferenceClockKhz(Io^, PllRequest, DfsControl);
 end;
 
 { The DIG back end that is on and drives the front end taking Pipe's
@@ -211,52 +285,130 @@ end;
   back end, Mode its DIG_MODE. }
 function DigOfPipe(Gpu: PAmdGpu; Pipe: LongInt; out BackEnd: LongInt; out Mode: LongWord): LongInt;
 var
+  Io: ^TAmdDisplayIoRegisters;
   Candidate: LongInt;
   FrontEnd: LongInt;
   FrontEnds: LongWord;
 begin
   Mode := 0;
   BackEnd := -1;
-  for Candidate := 0 to DigCount - 1 do
+  Io := @Gpu^.Dcn.Io;
+  for Candidate := 0 to Io^.DigCount - 1 do
   begin
-    if Field(Gpu, RegDigDigBeEnCntl[Candidate], FieldDigDigBeEnCntlDigEnable) = 0 then
+    { dcn10_is_dig_enabled; DCN 4.1's also wants the back end's clock. }
+    if (Field(Gpu, Io^.Digs[Candidate].BackEndEnableControl, Io^.BackEndEnable) = 0) or
+       ((Io^.BackEndClockEnable.Mask <> 0) and
+        (Field(Gpu, Io^.Digs[Candidate].BackEndModeControl, Io^.BackEndClockEnable) = 0)) then
       Continue;
-    FrontEnds := Field(Gpu, RegDigDigBeCntl[Candidate], FieldDigDigBeCntlDigFeSourceSelect);
-    for FrontEnd := 0 to DigCount - 1 do
+    FrontEnds := Field(Gpu, Io^.Digs[Candidate].BackEndControl, Io^.BackEndFrontEnds);
+    for FrontEnd := 0 to Io^.DigCount - 1 do
       if ((FrontEnds and (LongWord(1) shl FrontEnd)) <> 0) and
-         (LongInt(Field(Gpu, RegDigDigFeCntl[FrontEnd], FieldDigDigFeCntlDigSourceSelect)) = Pipe) then
+         (LongInt(Field(Gpu, Io^.Digs[FrontEnd].FrontEndControl, Io^.FrontEndSource)) = Pipe) then
       begin
         BackEnd := Candidate;
-        Mode := Field(Gpu, RegDigDigBeCntl[Candidate], FieldDigDigBeCntlDigMode);
+        Mode := Field(Gpu, Io^.Digs[Candidate].BackEndModeControl, Io^.BackEndMode);
         Exit(FrontEnd);
       end;
   end;
   Result := -1;
 end;
 
-function ReadPortEld(Gpu: PAmdGpu; constref Port: TAmdAudioPort; out Eld: TEld): Boolean;
+{ --- HDMI's DDC ---------------------------------------------------------------------- }
+
+function DdcRead(Context: Pointer; const Register: TAmdRegister): LongWord;
+begin
+  Result := ReadIpRegister(PAmdGpu(Context), AmdIpDcn, Register);
+end;
+
+procedure DdcWrite(Context: Pointer; const Register: TAmdRegister; Value: LongWord);
+begin
+  WriteIpRegister(PAmdGpu(Context), AmdIpDcn, Register, Value);
+end;
+
+procedure DdcDelay(Context: Pointer; Microseconds: LongWord);
+var
+  Deadline: QWord;
+begin
+  Deadline := ClockNanoseconds + QWord(Microseconds) * 1000;
+  while ClockNanoseconds < Deadline do
+    ;
+end;
+
+function ReadEdidBlock(State: PAmdAudioState; constref Port: TAmdAudioPort; Block: LongWord; Data: PByte): Boolean;
+var
+  Access: TAmdDdcAccess;
+begin
+  if Port.Signal = AmdAudioDisplayPort then
+    Exit((Port.AuxEngine >= 0) and ReadAmdEdidOverAux(State^.Gpu, Port.AuxEngine, Block, Data));
+  if Port.DdcLine < 0 then
+    Exit(False);
+  Access.Context := State^.Gpu;
+  Access.Read := @DdcRead;
+  Access.Write := @DdcWrite;
+  Access.Delay := @DdcDelay;
+  Result := AmdDdcReadEdidBlock(Access, State^.Gpu^.Dcn.Io, Port.DdcLine, State^.Paths.CrystalKhz shr 1, Block, Data);
+end;
+
+{ The DDC line of the connector whose encoder is Transmitter: its I2C
+  pin's data register among the lines' DC_GPIO_DDCn_A (offset_to_id). }
+function DdcLineOf(State: PAmdAudioState; Transmitter: LongInt): LongInt;
+var
+  Path: LongInt;
+  Line: LongInt;
+  Offset: LongWord;
+begin
+  Result := -1;
+  if not State^.HasPaths then
+    Exit;
+  Path := FindAmdPathOfTransmitter(State^.Paths, Transmitter);
+  if (Path < 0) or not State^.Paths.Paths[Path].HasDdc then
+    Exit;
+  for Line := 0 to State^.Gpu^.Dcn.Io.DdcCount - 1 do
+    if AmdRegisterOffset(State^.Gpu, AmdIpDcn, 0, State^.Gpu^.Dcn.Io.DdcLines[Line].PadA, Offset) and
+       (Offset = State^.Paths.Paths[Path].DdcRegister) then
+      Exit(Line);
+end;
+
+procedure ReadDisplayPaths(State: PAmdAudioState);
+var
+  Gpu: PAmdGpu;
+begin
+  Gpu := State^.Gpu;
+  if not Gpu^.HasAtom or (Gpu^.Bios = nil) then
+    Exit;
+  State^.HasPaths := ParseAmdDisplayPaths(Gpu^.Bios, Gpu^.BiosBytes,
+    Gpu^.Atom.Tables[AtomDataDisplayObjectInfo].Offset, Gpu^.Atom.Tables[AtomDataGpioPinLut].Offset,
+    Gpu^.Atom.Tables[AtomDataDceInfo].Offset, State^.Paths);
+end;
+
+function ReadPortEld(State: PAmdAudioState; constref Port: TAmdAudioPort; out Eld: TEld): Boolean;
 var
   Edid: array[0..2 * EdidBlockBytes - 1] of Byte;
 begin
   ZeroMemory(@Eld, SizeOf(Eld));
-  if (Port.AuxEngine < 0) or not ReadAmdEdidOverAux(Gpu, Port.AuxEngine, 0, @Edid[0]) or
+  if not ReadEdidBlock(State, Port, 0, @Edid[0]) or
      (Edid[0] <> 0) or (Edid[1] <> $FF) or (Edid[126] = 0) or
-     not ReadAmdEdidOverAux(Gpu, Port.AuxEngine, 1, @Edid[EdidBlockBytes]) then
+     not ReadEdidBlock(State, Port, 1, @Edid[EdidBlockBytes]) then
     Exit(False);
-  Result := BuildEld(@Edid[0], Length(Edid), True, Eld);
+  Result := BuildEld(@Edid[0], Length(Edid), Port.Signal = AmdAudioDisplayPort, Eld);
 end;
 
-function MonitorThere(Gpu: PAmdGpu; constref Port: TAmdAudioPort): Boolean;
+function MonitorThere(State: PAmdAudioState; constref Port: TAmdAudioPort): Boolean;
 var
+  Gpu: PAmdGpu;
   Revision: Byte;
   BackEnd: LongInt;
   Mode: LongWord;
+  Block: array[0..EdidBlockBytes - 1] of Byte;
 begin
+  Gpu := State^.Gpu;
   if (Field(Gpu, Gpu^.Dcn.Pipes[Port.Pipe.Pipe].OtgControl, Gpu^.Dcn.OtgMasterEnable) = 0) or
      (DigOfPipe(Gpu, Port.Pipe.Pipe, BackEnd, Mode) <> Port.Dig) then
     Exit(False);
-  if (Port.HotPlug >= 0) and (Port.HotPlug < DigCount) then
-    Exit(Field(Gpu, RegHpdDcHpdIntStatus[Port.HotPlug], FieldHpdDcHpdIntStatusDcHpdSense) <> 0);
+  if (Port.HotPlug >= 0) and (Port.HotPlug < Gpu^.Dcn.Io.DigCount) then
+    Exit(Field(Gpu, Gpu^.Dcn.Io.Digs[Port.HotPlug].HotPlugStatus, Gpu^.Dcn.Io.HotPlugSense) <> 0);
+  if Port.Signal = AmdAudioHdmi then
+    Exit(ReadEdidBlock(State, Port, 0, @Block[0]));
   Result := (Port.AuxEngine >= 0) and ReadAmdDpcd(Gpu, Port.AuxEngine, 0, @Revision, 1);
 end;
 
@@ -278,7 +430,7 @@ begin
   AcquireMutex(State^.Lock);
   Port.CodecPort := State^.Ports[Index].Dig;
   Port.Connector := State^.Ports[Index].Pipe.Connector;
-  Port.IsDisplayPort := True;
+  Port.IsDisplayPort := State^.Ports[Index].Signal = AmdAudioDisplayPort;
   Port.Present := State^.Ports[Index].Present;
   Port.Eld := State^.Ports[Index].Eld;
   ReleaseMutex(State^.Lock);
@@ -310,10 +462,11 @@ begin
   Port := @State^.Ports[Index];
   Result := State^.Initialized and Port^.Present;
   { The rate needs nothing more: DisplayPort's Maud/Naud are the
-    hardware's (auto-calculated timestamps). }
+    hardware's (auto-calculated timestamps), HDMI's ACR has each base
+    rate's N and CTS and the hardware picks the multiple. }
   if Result and not Port^.Enabled then
   begin
-    AmdAudioEnable(RegistersOf(State^.Gpu), OutputOf(Port^), Port^.Eld);
+    AmdAudioEnable(RegistersOf(State^.Gpu), OutputOf(State, Port^), Port^.Eld);
     Port^.Enabled := True;
   end;
   ReleaseMutex(State^.Lock);
@@ -323,7 +476,7 @@ procedure DisablePortLocked(State: PAmdAudioState; Index: LongInt);
 begin
   if not State^.Ports[Index].Enabled then
     Exit;
-  AmdAudioDisable(RegistersOf(State^.Gpu), OutputOf(State^.Ports[Index]));
+  AmdAudioDisable(RegistersOf(State^.Gpu), OutputOf(State, State^.Ports[Index]));
   State^.Ports[Index].Enabled := False;
 end;
 
@@ -351,13 +504,13 @@ begin
   AcquireMutex(State^.Lock);
   for Index := 0 to State^.Count - 1 do
   begin
-    There := MonitorThere(State^.Gpu, State^.Ports[Index]);
+    There := MonitorThere(State, State^.Ports[Index]);
     if There = State^.Ports[Index].Present then
       Continue;
     Result := True;
     if There then
     begin
-      ReadPortEld(State^.Gpu, State^.Ports[Index], Eld);
+      ReadPortEld(State, State^.Ports[Index], Eld);
       State^.Ports[Index].Eld := Eld;
     end
     else
@@ -385,32 +538,46 @@ begin
      ((Pipe.Sink >= 0) and Gpu^.Sinks[Pipe.Sink].IsEdp) then
     Exit;
   Dig := DigOfPipe(Gpu, Pipe.Pipe, BackEnd, Mode);
-  if (Dig < 0) or (Dig >= EndpointCount) then
+  if (Dig < 0) or (Dig >= Gpu^.Dcn.Io.AudioCount) then
     Exit;
-  if Mode <> DigModeDisplayPort then
+  if (Mode <> DigModeDisplayPort) and (Mode <> DigModeHdmi) then
   begin
     AmdLogBegin(Gpu);
     DebugWrite('display audio: pipe ');
     DebugWriteDecimal(Pipe.Pipe);
-    if Mode = DigModeHdmi then
-      DebugWriteLine(' runs HDMI, whose audio (the ACR setup, the DDC engine) is not written yet')
-    else
-      DebugWriteLine(' runs neither DisplayPort SST nor HDMI: no audio');
+    DebugWriteLine(' runs neither DisplayPort SST nor HDMI: no audio');
     AmdLogEnd;
     Exit;
   end;
   Port := @State^.Ports[State^.Count];
+  ZeroMemory(Port, SizeOf(Port^));
   Port^.Pipe := Pipe;
   Port^.Dig := Dig;
   Port^.HotPlug := -1;
   Port^.AuxEngine := -1;
-  if Pipe.Sink >= 0 then
+  Port^.DdcLine := -1;
+  Port^.Signal := AmdAudioDisplayPort;
+  if Mode = DigModeHdmi then
+  begin
+    Port^.Signal := AmdAudioHdmi;
+    { DC's transmitter n is DIG back end n (link_enc_regs[transmitter]). }
+    Port^.DdcLine := DdcLineOf(State, BackEnd);
+    if Port^.DdcLine < 0 then
+    begin
+      AmdLogBegin(Gpu);
+      DebugWrite('display audio: pipe ');
+      DebugWriteDecimal(Pipe.Pipe);
+      DebugWriteLine(' runs HDMI, but the video BIOS gives its connector no DDC line the driver knows: no EDID');
+      AmdLogEnd;
+    end;
+  end
+  else if Pipe.Sink >= 0 then
     Port^.AuxEngine := Gpu^.Sinks[Pipe.Sink].AuxEngine;
-  { The back end's HPD pin; 5 and over: none (dcn31_dio_link_encoder
-    selects 5 for a USB4 port's). }
-  Port^.HotPlug := LongInt(Field(Gpu, RegDigDigBeCntl[BackEnd], FieldDigDigBeCntlDigHpdSelect));
+  { The back end's HPD pin; the DIG count and over: none
+    (dcn31_dio_link_encoder selects 5 for a USB4 port's). }
+  Port^.HotPlug := LongInt(Field(Gpu, Gpu^.Dcn.Io.Digs[BackEnd].BackEndControl, Gpu^.Dcn.Io.BackEndHotPlug));
   Port^.Present := True;
-  ReadPortEld(Gpu, Port^, Port^.Eld);
+  ReadPortEld(State, Port^, Port^.Eld);
   Inc(State^.Count);
 end;
 
@@ -420,16 +587,18 @@ var
   Index: LongInt;
   Routines: TDisplayAudioRoutines;
 begin
-  if not Gpu^.HasDcn or (AmdIpVersionBase(Gpu^.DcnVersion) <> AmdIpVersion(3, 1, 4)) then
+  if not Gpu^.HasDcn or not Gpu^.Dcn.HasIo then
   begin
-    AmdLog(Gpu, 'display audio: only DCN 3.1.4''s audio registers are listed; no HDMI/DP audio');
+    AmdLog(Gpu, 'display audio: this DCN''s audio registers are not listed; no HDMI/DP audio');
     Exit;
   end;
   State := PAmdAudioState(AllocateZeroedKernelMemory(SizeOf(TAmdAudioState)));
   if State = nil then
     Exit;
   State^.Gpu := Gpu;
+  State^.DpReferenceClockKhz := ReadDpReferenceClock(Gpu);
   InitializeMutex(State^.Lock);
+  ReadDisplayPaths(State);
   for Index := 0 to High(Pipes) do
     AddPort(State, Pipes[Index]);
   Routines.PortCount := @PortCount;
@@ -443,13 +612,21 @@ begin
   AmdLogBegin(Gpu);
   DebugWrite('display audio: ');
   DebugWriteDecimal(State^.Count);
-  DebugWrite(' DisplayPort port(s)');
+  DebugWrite(' port(s)');
   for Index := 0 to State^.Count - 1 do
   begin
-    DebugWrite(', pipe ');
+    if State^.Ports[Index].Signal = AmdAudioHdmi then
+      DebugWrite(', HDMI pipe ')
+    else
+      DebugWrite(', DisplayPort pipe ');
     DebugWriteDecimal(State^.Ports[Index].Pipe.Pipe);
     DebugWrite(' on DIG ');
     DebugWriteDecimal(State^.Ports[Index].Dig);
+    if State^.Ports[Index].DdcLine >= 0 then
+    begin
+      DebugWrite(' DDC');
+      DebugWriteDecimal(State^.Ports[Index].DdcLine + 1);
+    end;
     if State^.Ports[Index].Eld.Length > 0 then
     begin
       DebugWrite(' (ELD, ');
