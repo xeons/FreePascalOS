@@ -373,6 +373,33 @@ def write_init(module, path, defined, arch, kpi):
         stream.write('\n'.join(lines) + '\n')
 
 
+def loader_limit(name):
+    """A manifest limit from the kernel's module loader, so the build
+    refuses what the loader would refuse at boot."""
+    import re
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        'kernel', 'modules', 'Modules.Loader.pas')
+    with open(path, encoding='utf-8') as stream:
+        found = re.search(r'^\s*' + name + r'\s*=\s*(\d+)\s*;', stream.read(), re.M)
+    if not found:
+        fail(f'{name} not found in {path}')
+    return int(found.group(1))
+
+
+def check_manifest(module, text):
+    rules = len(module['rules'])
+    if rules > loader_limit('MaximumManifestRules'):
+        fail(f'module {module["name"]}: {rules} rules, more than the loader\'s MaximumManifestRules '
+             f'({loader_limit("MaximumManifestRules")}); it would be refused at boot')
+    size = len(text.encode('utf-8'))
+    if size > loader_limit('MaximumManifestBytes'):
+        fail(f'module {module["name"]}: a manifest of {size} bytes, more than the loader\'s '
+             f'MaximumManifestBytes ({loader_limit("MaximumManifestBytes")}); it would be refused at boot')
+    for key, limit in (('depends', 8), ('firmware', 8)):
+        if len(module.get(key, [])) > limit:
+            fail(f'module {module["name"]}: more than {limit} {key} lines; it would be refused at boot')
+
+
 def manifest_text(module, interface, version):
     lines = [f'module {module["name"]}', f'file {module["name"]}.fmod', f'class {module["class"]}']
     if module['description']:
@@ -491,7 +518,9 @@ def build_module(arguments, module, exports, interface, seed, key_id, kpi, insta
     test = module['test']
     manifest = os.path.join(work, name + '.manifest')
     with open(manifest, 'w', encoding='utf-8') as stream:
-        stream.write(manifest_text(module, interface, arguments.version))
+        text = manifest_text(module, interface, arguments.version)
+        check_manifest(module, text)
+        stream.write(text)
     output = os.path.join(work, name + '.fmod')
     command = [arguments.objcopy, '--strip-debug', '--strip-unneeded', '-R', '.comment', '-R', '.note.GNU-stack',
                '-R', '.eh_frame', '--add-section', '.fpos.manifest=' + manifest,

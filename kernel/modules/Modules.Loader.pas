@@ -259,8 +259,11 @@ const
   NoSymbolUnit = $FFFFFFFF;
   SignatureSize = 80;
   SignatureAlgorithmEd25519 = 1;
+  { scripts/build-modules.py reads these two and refuses to build a
+    module whose manifest would exceed them (intel-lpss-i2c's 167 rules
+    were once refused here at boot, so its touchpads had no controller). }
   MaximumManifestBytes = 16384;
-  MaximumManifestRules = 128;
+  MaximumManifestRules = 1024;
 
   InitKindUnitInitialization = 1;
   InitKindUnitFinalization = 2;
