@@ -149,6 +149,16 @@ function ReadGpioIoLine(constref Line: TGpioLine): Boolean;
 { False if the controller cannot drive its lines. }
 function WriteGpioIoLine(constref Line: TGpioLine; High: Boolean): Boolean;
 function SetGpioIoDirection(constref Line: TGpioLine; Output, High: Boolean): Boolean;
+{ A device tree GPIO (gpiod_get on a device tree node, of_find_gpio):
+  the Index-th entry of Node's property Name ("shutdown-gpios", "gpio",
+  "reset-gpios"), its controller (the node its phandle names, which a
+  controller driver registered) and pin; ActiveLow from its flags
+  (GPIO_ACTIVE_LOW, bit 0). False if there is no such entry or its
+  controller has no driver (yet). }
+function FindDeviceTreeGpioLine(TreeNode: LongInt; Name: PChar; Index: Integer; out Line: TGpioLine): Boolean;
+{ gpiod_set_value: the line at its active level (Active) or not, made an
+  output. }
+function SetDeviceTreeGpioLine(constref Line: TGpioLine; Active: Boolean): Boolean;
 
 implementation
 
@@ -162,7 +172,9 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.ResourceLedger,
-  Io.PlatformConnections;
+  Io.PlatformConnections,
+  DeviceTree.Blob,
+  Firmware.DeviceTree;
 
 type
   TConnectedLine = record
@@ -270,6 +282,56 @@ begin
   for Index := 0 to ControllerCount - 1 do
     if Controllers[Index]^.Device = Target then
       Exit(Controllers[Index]);
+end;
+
+function FindDeviceTreeGpioLine(TreeNode: LongInt; Name: PChar; Index: Integer; out Line: TGpioLine): Boolean;
+var
+  Tree: PDeviceTree;
+  Prop: TDeviceTreeProperty;
+  Cell: LongWord;
+  Entry: Integer;
+  ControllerNode: LongInt;
+  Cells: LongWord;
+  Slot: Integer;
+begin
+  Result := False;
+  Line.Controller := nil;
+  Line.Pin := 0;
+  Line.ActiveLow := False;
+  Line.LevelTriggered := False;
+  Tree := SystemDeviceTree;
+  if (Tree = nil) or (TreeNode = NoDeviceTreeNode) or not FindProperty(Tree^, TreeNode, Name, Prop) then
+    Exit;
+  Cell := 0;
+  Entry := 0;
+  while Cell < PropertyCellCount(Prop) do
+  begin
+    ControllerNode := FindNodeByPhandle(Tree^, PropertyCell(Prop, Cell));
+    if (ControllerNode = NoNode) or not ReadCellProperty(Tree^, ControllerNode, '#gpio-cells', Cells) then
+      Exit;
+    if Cell + Cells >= PropertyCellCount(Prop) then
+      Exit;
+    if Entry = Index then
+    begin
+      Line.Pin := PropertyCell(Prop, Cell + 1);
+      if Cells >= 2 then
+        Line.ActiveLow := (PropertyCell(Prop, Cell + 2) and 1) <> 0;
+      for Slot := 0 to ControllerCount - 1 do
+        if (Controllers[Slot]^.Device <> nil) and (Controllers[Slot]^.Device^.DeviceTreeNode = ControllerNode) then
+        begin
+          Line.Controller := Controllers[Slot];
+          Exit(Line.Pin < Line.Controller^.PinCount);
+        end;
+      Exit;
+    end;
+    Cell := Cell + 1 + Cells;
+    Inc(Entry);
+  end;
+end;
+
+function SetDeviceTreeGpioLine(constref Line: TGpioLine; Active: Boolean): Boolean;
+begin
+  Result := SetGpioIoDirection(Line, True, Active <> Line.ActiveLow);
 end;
 
 function GpioInterruptResource(Device: PPlatformDevice; GpioIndex: Integer): PAcpiGpioConnection;

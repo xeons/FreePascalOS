@@ -164,6 +164,9 @@ const
   { Capabilities. }
   CapabilityBaseClockShift = 8;
   CapabilityAdma2 = LongWord(1) shl 19;
+  { SDHCI_MAX_BLOCK_MASK, _SHIFT: 512 << n bytes (3 reserved). }
+  CapabilityMaximumBlockShift = 16;
+  CapabilityMaximumBlockMask = $3;
   CapabilityHighSpeed = LongWord(1) shl 21;
   CapabilityVoltage33 = LongWord(1) shl 24;
   CapabilityVoltage30 = LongWord(1) shl 25;

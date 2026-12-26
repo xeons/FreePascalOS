@@ -62,13 +62,14 @@ type
     ControlFound: LongWord;
   end;
 
-{ The controller has an SDIO device below it in the tree (the Wi-Fi). }
+{ The controller has an SDIO device below it in the tree (the Wi-Fi):
+  an SDIO slot (Drivers.Sdhci's, the card brought up with mmc_attach_sdio). }
 function Bcm2712SlotHoldsSdioDevice(Device: PPlatformDevice): Boolean;
 
 { Points the configuration block at SD timing and forces presence; the
   base clock the tree gives (0 if none). False if the block is not
   there (the slot is used anyway). }
-function PrepareBcm2712Slot(Device: PPlatformDevice; out TreeClockHertz: LongWord;
+function PrepareBcm2712Slot(Device: PPlatformDevice; SdPins: Boolean; out TreeClockHertz: LongWord;
   out Config: TBcm2712SlotConfig): Boolean;
 { The cfg registers as found, the block unmapped (nothing if it was
   never mapped). }
@@ -101,7 +102,7 @@ begin
   DebugBeginMessage;
   DebugWriteTag('sdhci');
   DebugWrite(@Device^.Path[0]);
-  DebugWriteLine(': an SDIO device (Wi-Fi) below it, not an SD slot: left alone');
+  DebugWriteLine(': an SDIO device (Wi-Fi) below it: an SDIO slot');
   DebugEndMessage;
 end;
 
@@ -123,7 +124,7 @@ begin
     Result := Hertz;
 end;
 
-function PrepareBcm2712Slot(Device: PPlatformDevice; out TreeClockHertz: LongWord;
+function PrepareBcm2712Slot(Device: PPlatformDevice; SdPins: Boolean; out TreeClockHertz: LongWord;
   out Config: TBcm2712SlotConfig): Boolean;
 var
   Block: PByte;
@@ -150,7 +151,11 @@ begin
     Exit;
   end;
   Pins := PLongWord(Block + ConfigPinSelect)^;
-  PLongWord(Block + ConfigPinSelect)^ := (Pins and not LongWord(PinSelectMask)) or PinSelectSd;
+  { sdhci_brcmstb_cfginit_2712 leaves the pin select alone; the SD
+    card's slot is pointed at SD here (the firmware may leave it at
+    eMMC), the SDIO slot is not. }
+  if SdPins then
+    PLongWord(Block + ConfigPinSelect)^ := (Pins and not LongWord(PinSelectMask)) or PinSelectSd;
   Control := PLongWord(Block + ConfigControl)^;
   PLongWord(Block + ConfigControl)^ := (Control and not ControlCardDetectTestLevel) or ControlCardDetectTestEnable;
   FullMemoryBarrier;
@@ -163,7 +168,9 @@ begin
   DebugWrite(@Device^.Path[0]);
   DebugWrite(': BCM2712 cfg: pin select 0x');
   DebugWriteHex(Pins, 1);
-  DebugWrite(' -> SD, ctrl 0x');
+  if SdPins then
+    DebugWrite(' -> SD');
+  DebugWrite(', ctrl 0x');
   DebugWriteHex(Control, 8);
   DebugWrite(' -> card forced present; tree clock ');
   DebugWriteDecimal(TreeClockHertz div 1000000);

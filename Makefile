@@ -2696,6 +2696,48 @@ $(RTSX_PCI_REPLAY_TEST): $(RTSX_PCI_REPLAY_TEST_SOURCES)
 rtsx-pci-replay-test: $(RTSX_PCI_REPLAY_TEST)
 	$(RTSX_PCI_REPLAY_TEST)
 
+# The MMC core's SDIO (kernel/drivers/mmc/Drivers.Mmc.Sdio, the rescan's
+# SDIO first) against a modelled card (tools/SdioTest/SdioCardModel):
+# CMD5, the CCCR and CIS, high speed and the 4-bit bus, CMD52/CMD53 with
+# sdio_io_rw_ext_helper's block and byte split, sdio_align_size, the
+# interrupt claim and pending read.
+SDIO_TEST := build/tools/SdioTest
+SDIO_TEST_UNITS := build/tools/sdio-test-units
+SDIO_TEST_SOURCES := $(wildcard tools/SdioTest/*.pas) tools/CryptoTest/TestChecks.pas shared/Runtime.Memory.pas \
+	userland/lib/driver/Driver.MmcPlatform.pas $(wildcard kernel/drivers/mmc/Drivers.Mmc.*.pas) kernel/io/Io.MmcCardRegisters.pas
+
+$(SDIO_TEST): $(SDIO_TEST_SOURCES)
+	@mkdir -p $(SDIO_TEST_UNITS)
+	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -dDRIVER_LIBRARY -Futools/CryptoTest -Futools/SdioTest \
+		-Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fuuserland/lib/driver -Fukernel/drivers/mmc -Fukernel/io \
+		-FU$(SDIO_TEST_UNITS) -o$@ tools/SdioTest/SdioTest.pas
+
+.PHONY: sdio-test
+sdio-test: $(SDIO_TEST)
+	$(SDIO_TEST)
+
+# brcmfmac's host test (tools/BroadcomWirelessTest): the port's constants
+# against Linux 7.3.7's (WirelessTest.BroadcomLinux.inc, written by
+# tools/WirelessTest/make-brcmfmac-layouts.py), the firmware names and
+# NVRAM, and a modelled CYW43455 behind the SDIO test's card: probe,
+# download, start, BCDC commands and escan events.
+BRCMFMAC_TEST := build/tools/BroadcomWirelessTest
+BRCMFMAC_TEST_UNITS := build/tools/brcmfmac-test-units
+BRCMFMAC_TEST_SOURCES := $(wildcard tools/BroadcomWirelessTest/*.pas) tools/SdioTest/SdioCardModel.pas \
+	tools/WirelessTest/WirelessTest.BroadcomLinux.inc $(wildcard kernel/drivers/network/wireless/BroadcomWireless.*.pas) \
+	$(SDIO_TEST_SOURCES)
+
+$(BRCMFMAC_TEST): $(BRCMFMAC_TEST_SOURCES)
+	@mkdir -p $(BRCMFMAC_TEST_UNITS)
+	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -dDRIVER_LIBRARY -Futools/CryptoTest -Futools/SdioTest \
+		-Fitools/WirelessTest -Fukernel/drivers/network/wireless -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+		-Fuuserland/lib/driver -Fukernel/drivers/mmc -Fukernel/io -FU$(BRCMFMAC_TEST_UNITS) -o$@ \
+		tools/BroadcomWirelessTest/BroadcomWirelessTest.pas
+
+.PHONY: brcmfmac-test
+brcmfmac-test: $(BRCMFMAC_TEST)
+	$(BRCMFMAC_TEST)
+
 # The golden logs: Linux 7.3.7's drivers/misc/cardreader built on the
 # build machine over the harness's kernel stubs (LINUX_SOURCE= the
 # unpacked linux-7.3.7 tree) and run through the same scenario, and

@@ -48,6 +48,8 @@ procedure AcquireMutex(var Mutex: TMutex);
 procedure ReleaseMutex(var Mutex: TMutex);
 function UptimeMilliseconds: QWord;
 procedure SleepMilliseconds(Milliseconds: QWord);
+{ A busy wait (the kernel's StallMicroseconds). }
+procedure StallMicroseconds(Microseconds: QWord);
 procedure SetLightTriggerState(Name: PChar; IsOn: Boolean);
 
 implementation
@@ -78,6 +80,15 @@ end;
 procedure SleepMilliseconds(Milliseconds: QWord);
 begin
   Sleep(Milliseconds);
+end;
+
+procedure StallMicroseconds(Microseconds: QWord);
+var
+  Deadline: QWord;
+begin
+  Deadline := GetTickCount64 + (Microseconds + 999) div 1000;
+  while GetTickCount64 < Deadline do
+    ;
 end;
 
 procedure SetLightTriggerState(Name: PChar; IsOn: Boolean);

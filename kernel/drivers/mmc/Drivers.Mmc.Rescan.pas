@@ -21,8 +21,11 @@
   mmc_rescan and mmc_rescan_try_freq): the bus powered up at an
   identification clock (f_init), the card's reset line pulsed where the
   host has one (mmc_hw_reset_for_init), then an SD memory card tried
-  (Drivers.Mmc.SdCard), then an MMC or eMMC (Drivers.Mmc.MmcCard); SDIO
-  cards, which Linux tries first, are not supported. If neither answers
+  (Drivers.Mmc.SdCard), then an MMC or eMMC (Drivers.Mmc.MmcCard). A
+  host that takes SDIO cards (MmcAttachAnyCard with a card record)
+  has an SDIO card tried first, as Linux does: sdio_reset (CMD52 to
+  the CCCR's ABORT), CMD0, CMD8 (mmc_send_if_cond, its answer not
+  needed), then mmc_attach_sdio (Drivers.Mmc.Sdio). If none answers
   the bus is powered off and the next clock is tried: 400, 300, 200 and
   100 kHz (core.c's freqs), those above the host's f_max skipped (the
   last one then at f_max), none below its f_min, and the round ends
@@ -42,7 +45,8 @@ interface
 
 uses
   Drivers.Mmc.Host,
-  Drivers.Mmc.SdCard;
+  Drivers.Mmc.SdCard,
+  Drivers.Mmc.Sdio;
 
 type
   { Why each kind of card did not come up (nil: not tried). }
@@ -50,33 +54,58 @@ type
     Power: PChar;
     Sd: PChar;
     Mmc: PChar;
+    Sdio: PChar;
   end;
 
 { mmc_rescan's round on a host claimed and holding no card. True if a
   card came up (powered, its bus set); else the host is powered off and
   Failure says why, of the last clock tried. }
 function MmcAttachCard(Host: PMmcHost; out Card: TMmcCard; out Failure: TMmcAttachFailure): Boolean;
+{ The same with SDIO tried first when Sdio is not nil; IsSdio: the card
+  that came up is the SDIO card in Sdio^. }
+function MmcAttachAnyCard(Host: PMmcHost; out Card: TMmcCard; Sdio: PSdioCard; out IsSdio: Boolean;
+  out Failure: TMmcAttachFailure): Boolean;
 
 implementation
 
 uses
+  Drivers.Mmc.Commands,
   Drivers.Mmc.MmcCard;
 
 const
   InitialFrequencies: array[0..3] of LongWord = (400000, 300000, 200000, 100000);
 
 { mmc_rescan_try_freq. }
-function TryFrequency(Host: PMmcHost; Hertz: LongWord; out Card: TMmcCard; var Failure: TMmcAttachFailure): Boolean;
+function TryFrequency(Host: PMmcHost; Hertz: LongWord; out Card: TMmcCard; Sdio: PSdioCard; var IsSdio: Boolean;
+  var Failure: TMmcAttachFailure): Boolean;
+var
+  Command: TMmcCommand;
+  Argument: LongWord;
 begin
   Result := False;
   Failure.Power := nil;
   Failure.Sd := nil;
   Failure.Mmc := nil;
+  Failure.Sdio := nil;
   if not MmcPowerUp(Host, Hertz) then
     Failure.Power := 'the bus did not power up or its clock did not settle'
   else
   begin
     MmcHardwareResetForInit(Host);
+    if Sdio <> nil then
+    begin
+      SdioReset(Host);
+      MmcWaitForCommand(Host, MmcGoIdleState, 0, MmcResponseNone, Command);
+      Argument := $AA;
+      if (Host^.OcrAvailable and LongWord($FF8000)) <> 0 then
+        Argument := Argument or $100;
+      MmcWaitForCommand(Host, SdSendInterfaceCondition, Argument, MmcResponseR7, Command);
+      if MmcAttachSdio(Host, Sdio, Failure.Sdio) = SdioOk then
+      begin
+        IsSdio := True;
+        Exit(True);
+      end;
+    end;
     if MmcAttachSd(Host, Card, Failure.Sd) then
       Exit(True);
     if ((Host^.Capabilities and MmcCapNoMmc) = 0) and MmcAttachMmc(Host, Card, Failure.Mmc) then
@@ -87,13 +116,23 @@ end;
 
 function MmcAttachCard(Host: PMmcHost; out Card: TMmcCard; out Failure: TMmcAttachFailure): Boolean;
 var
+  IsSdio: Boolean;
+begin
+  Result := MmcAttachAnyCard(Host, Card, nil, IsSdio, Failure);
+end;
+
+function MmcAttachAnyCard(Host: PMmcHost; out Card: TMmcCard; Sdio: PSdioCard; out IsSdio: Boolean;
+  out Failure: TMmcAttachFailure): Boolean;
+var
   Index: Integer;
   Hertz: LongWord;
 begin
   Result := False;
+  IsSdio := False;
   Failure.Power := nil;
   Failure.Sd := nil;
   Failure.Mmc := nil;
+  Failure.Sdio := nil;
   for Index := 0 to High(InitialFrequencies) do
   begin
     Hertz := InitialFrequencies[Index];
@@ -105,7 +144,7 @@ begin
     end;
     if Hertz < Host^.MinimumHertz then
       Hertz := Host^.MinimumHertz;
-    if TryFrequency(Host, Hertz, Card, Failure) then
+    if TryFrequency(Host, Hertz, Card, Sdio, IsSdio, Failure) then
       Exit(True);
     if InitialFrequencies[Index] <= Host^.MinimumHertz then
       Break;

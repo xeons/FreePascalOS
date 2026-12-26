@@ -94,6 +94,8 @@ uses
   Drivers.BrcmPcie,
   Drivers.Bcm2712Dma,
   Drivers.Rp1Fan,
+  Drivers.BrcmstbGpio,
+  Drivers.FixedRegulator,
   Drivers.Rp1Pwm,
 {$ifdef BUILTIN_HDMI_AUDIO}
   Drivers.HdmiAudio,
@@ -232,6 +234,9 @@ uses
 {$endif}
 {$ifdef BUILTIN_ATH11K}
   Drivers.QualcommWireless,
+{$endif}
+{$ifdef BUILTIN_BRCMFMAC}
+  Drivers.BroadcomWireless,
 {$endif}
   Drivers.SimulatedRadioNode,
 {$ifdef BUILTIN_INTEL_LPSS_I2C}
@@ -495,6 +500,10 @@ begin
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;
   RegisterDeviceTreePlatformDrivers;
+  { The BCM2712's GPIO banks and the fixed regulators on their lines
+    (the Pi 5's WL_ON), before the SDIO slot that waits for them. }
+  RegisterBrcmstbGpioDriver;
+  RegisterFixedRegulatorDriver;
   RegisterVideoCoreMailboxDriver;
   RegisterDeviceTreeSerialDrivers;
   RegisterBrcmPcieDriver;
@@ -655,6 +664,10 @@ begin
 {$endif}
 {$ifdef BUILTIN_ATH11K}
   RegisterQualcommWirelessDriver;
+{$endif}
+  { An SDIO driver: before the SD hosts find their cards. }
+{$ifdef BUILTIN_BRCMFMAC}
+  RegisterBroadcomWirelessDriver;
 {$endif}
   { The tests' simulated radio node (FPOS0003), after the real cards. }
   RegisterSimulatedRadioNodeDriver;

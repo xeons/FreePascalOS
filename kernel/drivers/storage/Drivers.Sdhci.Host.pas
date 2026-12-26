@@ -164,6 +164,19 @@ type
     Response: array[0..3] of LongWord;
     { The last command's failing status bits (for the log). }
     LastError: LongWord;
+    { SDIO's card interrupt (sdhci_enable_sdio_irq): wanted by the card's
+      claim, armed while it is in the enable registers (the handler takes
+      it out when it fires, sdio_signal_irq's deferred call tells
+      SdioSignal(SdioContext), ack_sdio_irq arms it again). }
+    SdioWanted: Boolean;
+    SdioArmed: PtrUInt;
+    SdioSignalCall: TDeferredCall;
+    SdioSignal: procedure(Context: Pointer);
+    SdioContext: Pointer;
+    { The card's supply (vmmc, sdhci_set_power's mmc_regulator_set_ocr):
+      on before the bus power, off after it; nil for none. }
+    SupplyRoutine: procedure(Context: Pointer; Enable: Boolean);
+    SupplyContext: Pointer;
   end;
 
 { Reads version and capabilities, resets the slot, chooses how data
@@ -191,6 +204,12 @@ function SdhciWaitForStatus(Host: PSdhciHost; Mask: LongWord; TimeoutMillisecond
 { The interrupt handler (connect it with Host as the context, then set
   Host^.UsesInterrupts). }
 procedure HandleSdhciInterrupt(Frame: PTrapFrame; Context: Pointer);
+{ The interrupts to enable now: InterruptsUsed, and the card's while
+  SDIO wants and armed it. }
+function SdhciInterruptMask(Host: PSdhciHost): LongWord;
+{ sdhci_enable_sdio_irq (passive level; Enable False also when the card
+  lets its claim go): the card interrupt in both enable registers. }
+procedure SdhciEnableSdioInterrupt(Host: PSdhciHost; Enable: Boolean);
 
 implementation
 
@@ -334,13 +353,58 @@ begin
   SignalEvent(Host^.StatusArrived);
 end;
 
+procedure SignalSdio(Context: Pointer);
+var
+  Host: PSdhciHost;
+begin
+  Host := PSdhciHost(Context);
+  if Assigned(Host^.SdioSignal) then
+    Host^.SdioSignal(Host^.SdioContext);
+end;
+
+function SdhciInterruptMask(Host: PSdhciHost): LongWord;
+begin
+  Result := InterruptsUsed;
+  if Host^.SdioWanted and (Host^.SdioArmed <> 0) then
+    Result := Result or InterruptCard;
+end;
+
+procedure WriteInterruptMask(Host: PSdhciHost; Mask: LongWord);
+begin
+  Write32(Host, SdhciInterruptStatusEnable, Mask);
+  if Host^.UsesInterrupts then
+    Write32(Host, SdhciInterruptSignalEnable, Mask)
+  else
+    Write32(Host, SdhciInterruptSignalEnable, 0);
+end;
+
+procedure SdhciEnableSdioInterrupt(Host: PSdhciHost; Enable: Boolean);
+begin
+  Host^.SdioWanted := Enable;
+  if Enable then
+    AtomicExchange(Host^.SdioArmed, 1)
+  else
+    AtomicExchange(Host^.SdioArmed, 0);
+  WriteInterruptMask(Host, SdhciInterruptMask(Host));
+end;
+
 procedure HandleSdhciInterrupt(Frame: PTrapFrame; Context: Pointer);
 var
   Host: PSdhciHost;
+  Raw: LongWord;
   Status: LongWord;
 begin
   Host := PSdhciHost(Context);
-  Status := Read32(Host, SdhciInterruptStatus) and InterruptsUsed;
+  Raw := Read32(Host, SdhciInterruptStatus);
+  Status := Raw and InterruptsUsed;
+  { SDIO's card interrupt is the card's level: held off until the
+    worker ran the function's handler (sdhci_irq's SDHCI_INT_CARD_INT). }
+  if ((Raw and InterruptCard) <> 0) and (Host^.SdioArmed <> 0) then
+  begin
+    AtomicExchange(Host^.SdioArmed, 0);
+    WriteInterruptMask(Host, InterruptsUsed);
+    QueueDeferredCall(Host^.SdioSignalCall);
+  end;
   { (A shared line: nothing set means another device raised it.) }
   if Status = 0 then
     Exit;
@@ -410,6 +474,9 @@ begin
   InitializeEvent(Host^.StatusArrived, EventKindSynchronization, False);
   InitializeEvent(Host^.CardChanged, EventKindSynchronization, False);
   InitializeDeferredCall(Host^.WakeWaiter, @WakeStatusWaiter, Host);
+  InitializeDeferredCall(Host^.SdioSignalCall, @SignalSdio, Host);
+  Host^.SdioWanted := False;
+  Host^.SdioArmed := 0;
   Host^.Version := Byte(Read16(Host, SdhciHostVersion));
   Host^.Capabilities := Read32(Host, SdhciCapabilities);
   Host^.Capabilities1 := 0;
