@@ -73,12 +73,16 @@
   box, the details, the Copy and Report buttons, the timeline, the view
   buttons, screen pixels) and "exit".
 
+  --say-page also prints the page shown, a line each ("page-line TEXT",
+  then "page-end"); --answer TEXT is what a question the action asks
+  (a module's name, fault injection rules) is answered with.
+
   The units are in userland/apps/devicemanager: DeviceManager.MainWindow,
-  DeviceManager.Actions,
+  DeviceManager.Actions, DeviceManager.DriverActions,
   DeviceManager.DeviceTreePane, DeviceManager.DetailPane,
-  DeviceManager.DevicePages, DeviceManager.TimelinePane and
-  DeviceManager.Output; the devices come
-  from libdevices (userland/lib/devices).
+  DeviceManager.TimelinePane and DeviceManager.Output; the devices and
+  the pages' texts (Devices.DevicePages) come from libdevices
+  (userland/lib/devices).
 }
 program DeviceManager;
 
@@ -93,8 +97,10 @@ uses
   Devices.Views,
   Devices.Contents,
   Devices.Timeline,
-  DeviceManager.DevicePages,
+  Devices.DevicePages,
   DeviceManager.Actions,
+  DeviceManager.DriverActions,
+  DeviceManager.Output,
   DeviceManager.MainWindow;
 
 var
@@ -166,6 +172,13 @@ begin
     end
     else if Argument = '--earlier-boots' then
       EarlierBoots := True
+    else if Argument = '--say-page' then
+      SayPageLines := True
+    else if (Argument = '--answer') and (Index < ParamCount) then
+    begin
+      Inc(Index);
+      GivenAnswer := ParamStr(Index);
+    end
     else if Argument = '--attention' then
       Attention := True
     else

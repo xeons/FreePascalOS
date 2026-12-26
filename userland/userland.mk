@@ -1479,7 +1479,8 @@ $(MODULE_DIRECTORY)/modules.stamp: $(KERNEL_ELF) ;
 $(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh \
 		$(MODULE_DIRECTORY)/modules.stamp $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
-		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS)
+		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS) \
+		$(wildcard kernel/parity/*.toml)
 	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
 		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" FIRST_BOOT="$(FIRST_BOOT)" PORTS_IMAGE_ROOT="$(SYSTEM_DISK_PORTS_ROOT)" \
 		KERNEL_MODULE_DIRECTORY="$(MODULE_DIRECTORY)/lib/modules" \

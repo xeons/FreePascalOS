@@ -272,7 +272,14 @@ and `drivers copies` (every copy, its state, number, hash, drivers,
 devices, references and note); `/dev/modules` takes `unload`, `reload`,
 `reload-image`, `rollback` and `cycle NAME COUNT` from root and lists
 each copy's number, hash, state and references, and the last change's
-result. The ABI (shared/Abi.Devices.inc, DevicesAbiVersion 8):
+result. Phase 8 adds `disable NAME` and `enable NAME` (an
+administrator's, kept by the driver service), `check NAME on|off`
+(checking mode at run time), `inject NAME RULES|clear` (fault injection
+at run time) and `reindex` (the index read again after a driver
+package is installed; the old one is never freed, what was loaded from
+it may point into it), and lists `checking LIST` and `inject NAME:
+RULES` lines (driver-framework-device-manager.md, "M2 to M6 as
+built"). The ABI (shared/Abi.Devices.inc, DevicesAbiVersion 8):
 ControlDevicesModuleAction (814, `TAbiModuleAction`: the action, flags,
 count, name in; outcome, devices moved, leaked blocks and bytes, old and
 new copy numbers, pages before and after, the reason out) and

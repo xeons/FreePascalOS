@@ -95,6 +95,10 @@ function DisableReasonText(Reason: TDriverDisableReason): PChar;
   matches (those left disabled by it among them), then binds. False if
   the list of names is full. Passive level. }
 function SetDriverDisabledByAdministrator(Name: PChar; Disabled: Boolean): Boolean;
+{ Checking mode changed for Name (Io.ResourceLedger.SetDriverChecking):
+  its registered driver's flag follows (its devices are checked from
+  their next start). Passive level. }
+procedure RefreshDriverChecking(Name: PChar);
 
 type
   { What the frameworks above nodes (Io.SubFunctions,
@@ -1926,6 +1930,17 @@ begin
         Node^.Candidates[Index].Outcome := DeviceCandidateDeclined;
   if ChosenIndex(Node) >= 0 then
     SetDeviceNodeState(Node, DeviceStateFound, DeviceStatusNone, nil, 0);
+end;
+
+procedure RefreshDriverChecking(Name: PChar);
+var
+  Index: LongInt;
+begin
+  AcquireMutex(BindLock);
+  for Index := 0 to DriverCount - 1 do
+    if (Drivers[Index] <> @VacantDriver) and (TextIsEqual(Name, 'all') or TextIsEqual(Drivers[Index]^.Name, Name)) then
+      Drivers[Index]^.Checked := DriverIsChecked(Drivers[Index]^.Name);
+  ReleaseMutex(BindLock);
 end;
 
 function SetDriverDisabledByAdministrator(Name: PChar; Disabled: Boolean): Boolean;

@@ -75,6 +75,14 @@ function HangWanted(Node: Pointer; Routine: TInjectionRoutine): Boolean;
 function FaultAfterWanted(Node: Pointer): Boolean;
 { Never returns: hang-in='s hang (sleeps). }
 procedure HangOnPurpose;
+{ Driver Name's rules replaced at run time (drivers inject NAME RULES,
+  /dev/modules "inject NAME RULES"; RULES as driver.inject= takes them
+  after NAME:, "clear" or empty takes them away): ErrorInvalidArgument
+  with Problem saying why, ErrorNoSpace when every set is taken.
+  Counting starts again for the set. Passive level. }
+function SetDriverInjection(Name, Rules: PChar; Problem: PChar; ProblemCapacity: PtrUInt): LongInt;
+{ "inject NAME: RULES" a line for each set with rules (/dev/modules). }
+procedure WriteInjectionList(Text: PChar; Capacity: PtrUInt);
 
 implementation
 
@@ -86,16 +94,26 @@ uses
   Kernel.RecoveryPoints,
   Memory.KernelHeap,
   Io.DeviceNodes,
+  Abi.SystemCalls,
+  Io.TextBuffers,
+  Kernel.Mutex,
+  Runtime.Text,
   Debug.Output;
 
 const
   OptionTextLength = 512;
+  InjectionTextLength = 200;
 
 var
   Sets: TInjectionSets;
   Active: Boolean;
   Fired: array[0..MaximumInjectionSets - 1, 0..MaximumInjectionRules - 1] of PtrUInt;
   Counted: array[0..MaximumInjectionSets - 1, 0..MaximumInjectionRules - 1] of Int64;
+  { Each set's rules as given ('' for driver.inject='s), and what a
+    change reads them into. }
+  Texts: array[0..MaximumInjectionSets - 1, 0..InjectionTextLength - 1] of Char;
+  Scratch: TInjectionSets;
+  ChangeLock: TMutex;
 
 function DriverNameOfOwner(Owner: LongWord): PChar;
 var
@@ -145,6 +163,7 @@ var
 begin
   Active := False;
   Sets.Count := 0;
+  InitializeMutex(ChangeLock);
   if not GetKernelOptionValue('driver.inject', @Text[0], SizeOf(Text)) then
     Exit;
   if not ReadInjectionRules(@Text[0], Sets) then
@@ -297,6 +316,106 @@ begin
   repeat
     SleepMilliseconds(60000);
   until False;
+end;
+
+function SetDriverInjection(Name, Rules: PChar; Problem: PChar; ProblemCapacity: PtrUInt): LongInt;
+var
+  Line: array[0..InjectionNameLength + InjectionTextLength + 1] of Char;
+  Existing: PInjectionSet;
+  Slot, Rule, RuleCount: LongInt;
+begin
+  if Problem <> nil then
+    Problem[0] := #0;
+  if (Name = nil) or (Name^ = #0) or (TextLength(Name) >= InjectionNameLength) then
+    Exit(ErrorInvalidArgument);
+  Result := ErrorNone;
+  AcquireMutex(ChangeLock);
+  Existing := FindInjectionSet(Sets, Name);
+  if (Rules = nil) or (Rules^ = #0) or TextIsEqual(Rules, 'clear') then
+  begin
+    if Existing <> nil then
+    begin
+      Existing^.RuleCount := 0;
+      Texts[SetIndex(Existing), 0] := #0;
+    end;
+    ReleaseMutex(ChangeLock);
+    Exit;
+  end;
+  if TextLength(Rules) >= InjectionTextLength then
+  begin
+    ReleaseMutex(ChangeLock);
+    Exit(ErrorInvalidArgument);
+  end;
+  CopyText(@Line[0], Name, SizeOf(Line));
+  AppendText(@Line[0], SizeOf(Line), ':');
+  AppendText(@Line[0], SizeOf(Line), Rules);
+  if not ReadInjectionRules(@Line[0], Scratch) or (Scratch.Count <> 1) then
+  begin
+    if Problem <> nil then
+      CopyText(Problem, @Scratch.Problem[0], ProblemCapacity);
+    ReleaseMutex(ChangeLock);
+    Exit(ErrorInvalidArgument);
+  end;
+  if Existing <> nil then
+    Slot := SetIndex(Existing)
+  else if Sets.Count < MaximumInjectionSets then
+    Slot := Sets.Count
+  else
+  begin
+    ReleaseMutex(ChangeLock);
+    Exit(ErrorNoSpace);
+  end;
+  { The points see no rules while the set changes, then all of them. }
+  RuleCount := Scratch.Sets[0].RuleCount;
+  Sets.Sets[Slot].RuleCount := 0;
+  FullMemoryBarrier;
+  for Rule := 0 to MaximumInjectionRules - 1 do
+  begin
+    Fired[Slot, Rule] := 0;
+    Counted[Slot, Rule] := 0;
+  end;
+  Scratch.Sets[0].RuleCount := 0;
+  Sets.Sets[Slot] := Scratch.Sets[0];
+  FullMemoryBarrier;
+  Sets.Sets[Slot].RuleCount := RuleCount;
+  if Slot = Sets.Count then
+  begin
+    FullMemoryBarrier;
+    Inc(Sets.Count);
+  end;
+  CopyText(@Texts[Slot, 0], Rules, InjectionTextLength);
+  if not Active then
+  begin
+    SetInjectedFaultQuery(@InjectedFaultWanted);
+    SetKernelHeapInjection(@AllocationShouldFail);
+    Active := True;
+  end;
+  ReleaseMutex(ChangeLock);
+  DebugBeginMessage;
+  DebugWriteTag('inject');
+  DebugWrite('armed for ');
+  DebugWrite(Name);
+  DebugWrite(' at run time: ');
+  DebugWriteLine(Rules);
+  DebugEndMessage;
+end;
+
+procedure WriteInjectionList(Text: PChar; Capacity: PtrUInt);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Sets.Count - 1 do
+    if Sets.Sets[Index].RuleCount > 0 then
+    begin
+      AppendText(Text, Capacity, 'inject ');
+      AppendText(Text, Capacity, @Sets.Sets[Index].Driver[0]);
+      AppendText(Text, Capacity, ': ');
+      if Texts[Index, 0] <> #0 then
+        AppendText(Text, Capacity, @Texts[Index, 0])
+      else
+        AppendText(Text, Capacity, '(driver.inject= at boot)');
+      AppendText(Text, Capacity, #10);
+    end;
 end;
 
 end.

@@ -105,6 +105,13 @@ function ResourceLedgerIsRunning: Boolean;
 { Whether driver.check= names Name (or says all). }
 function DriverIsChecked(Name: PChar): Boolean;
 function CheckingModeIsOn: Boolean;
+{ Checking mode for driver Name turned on or off at run time (drivers
+  check NAME on|off, /dev/modules "check NAME on|off"): its devices are
+  checked from their next start. With "all" in the list, off is only for
+  all. False if the list is full. Passive level. }
+function SetDriverChecking(Name: PChar; On: Boolean): Boolean;
+{ The drivers checked ("all" or names with commas; empty: none). }
+function CheckedDriverList: PChar;
 
 { The current owner took Kind Key (Size bytes; Text a name, may be
   nil). }
@@ -151,6 +158,7 @@ uses
   Memory.KernelHeap,
   Processes.Thread,
   Io.DeviceNodes,
+  Io.TextBuffers,
   Io.LedgerReports,
   Debug.StackTrace;
 
@@ -224,6 +232,58 @@ end;
 function CheckingModeIsOn: Boolean;
 begin
   Result := Checking;
+end;
+
+function CheckedDriverList: PChar;
+begin
+  Result := @CheckList[0];
+end;
+
+function SetDriverChecking(Name: PChar; On: Boolean): Boolean;
+var
+  Updated: array[0..CheckListCapacity - 1] of Char;
+  Entry: array[0..63] of Char;
+  Start, Index, Length: LongInt;
+begin
+  Result := False;
+  if (Name = nil) or (Name^ = #0) then
+    Exit;
+  Updated[0] := #0;
+  Start := 0;
+  Index := 0;
+  while Index < CheckListCapacity do
+  begin
+    if (CheckList[Index] = ',') or (CheckList[Index] = #0) then
+    begin
+      Length := Index - Start;
+      if (Length > 0) and (Length < SizeOf(Entry)) then
+      begin
+        CopyMemory(@Entry[0], @CheckList[Start], Length);
+        Entry[Length] := #0;
+        if not TextIsEqual(@Entry[0], Name) then
+        begin
+          if Updated[0] <> #0 then
+            AppendText(@Updated[0], SizeOf(Updated), ',');
+          AppendText(@Updated[0], SizeOf(Updated), @Entry[0]);
+        end;
+      end;
+      Start := Index + 1;
+      if CheckList[Index] = #0 then
+        Break;
+    end;
+    Inc(Index);
+  end;
+  if On then
+  begin
+    if TextLength(@Updated[0]) + TextLength(Name) + 2 > CheckListCapacity then
+      Exit;
+    if Updated[0] <> #0 then
+      AppendText(@Updated[0], SizeOf(Updated), ',');
+    AppendText(@Updated[0], SizeOf(Updated), Name);
+  end;
+  CopyMemory(@CheckList[0], @Updated[0], SizeOf(CheckList));
+  Checking := CheckList[0] <> #0;
+  Result := True;
 end;
 
 { --- The heap's checked blocks -------------------------------------------------- }

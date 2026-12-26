@@ -764,13 +764,8 @@ supplier). Only the PCI bus has nodes so far.
   hot plugged while the window is open (heard, read again, one more
   device; `devices events` prints it).
 
-**Left of M2:** remembered devices of earlier boots and the timeline of
-earlier boots (the driver service, which also starts here for policy,
-is not written yet: only this boot's nodes are remembered); the other
-views of the design (By driver, By dependency, Problems as a view of
-its own, By power) and the timeline's filters by kind and severity;
-the remaining buses' nodes (USB in progress, then ACPI, I2C, the
-device tree), which need no change here.
+**M2's remainder** (earlier boots, the other views, the timeline's
+filters) came with phase 8: "M2 to M6 as built" below.
 
 **M3 so far** (`DeviceManager.Actions`): the Action menu's Disable
 Device, Enable Device, Restart Device and Rebind Driver on the device
@@ -784,8 +779,7 @@ volume's disk) is refused outright here, since the system needs it
 anyone else through the system settings service
 (`SystemRequestDeviceAction`, never forced; their password asked
 once). `--act KEY` does the same for the device given at start (the
-tests). Left: reset, rescan, eject, undo, the ledger in the Resources
-tab.
+tests). Reset, rescan, eject and undo came with phase 8 (below).
 
 ### M2 to M6 as built (phase 8)
 
@@ -824,30 +818,113 @@ Phase 8 (driver-framework.md, "As built (phase 8)") added:
   DEVICE-DISABLED/LAST-KNOWN-GOOD; `devices info` says how the boot
   chose its drivers.
 
-Left (each with its reason):
+- **Earlier boots (M2)**: the driver service keeps each boot's devices
+  and events in `/var/lib/drivers/boots` (Devices.BootHistory: a folder
+  a boot, the last 10, written at start and whenever the device
+  manager's generation or timeline moved, in two halves so a stop while
+  writing keeps the last whole one). Devices of earlier boots that are
+  not here now are remembered devices (not connected, when last seen,
+  their driver then), their events the earlier boots' timeline. The
+  timeline filters by kind and severity (Devices.Timeline): the
+  window's timeline bar with Earlier boots, `devices timeline --kind
+  --severity --since --boot`; `devices boots`, `devices forget` and
+  Action > Forget Device.
+- **Reset, rescan and eject (M3)** in the window and on the command
+  line: Reset Device (the function's own reset or, for a PCI function,
+  the bus), Safely Remove (DeviceActionEject: refused for a built-in
+  device and while a volume on its disks is mounted; Sys.SafeRemoval
+  unmounts first, the class holds' Flush runs, the driver is stopped
+  with a shutdown, DEVICE-STOPPED/EJECTED, and a hot plug slot with
+  power control is powered off, as pciehp_disable_slot), Scan for
+  Hardware Changes (the buses, then the devices without a driver offered
+  to the index's modules again).
+- **Undo and kept actions (M3)**: disable, enable, a driver override,
+  idle power-down, wake, USB4 approval and a driver's disabling are kept
+  in `/var/lib/drivers/settings.txt` and journalled with their inverse
+  in `/var/lib/drivers/actions.txt` (the last 200: who, when, which
+  boot); the driver service gives them to the device manager at each
+  start. Undo is an action of its own with its own entry (`devices undo
+  [N]`, `devices actions`, Edit > Undo with Ctrl+Z and the last ten);
+  this boot's actions are in the timeline with their Undo. A change
+  that could cost control of the machine is provisional: undone by
+  itself unless kept within 15 s (Enter on the command line,
+  Controls.KeepChangesDialog in the window).
+- **The driver pane (M4, M5)**: Resources has the resource ledger's
+  holdings; Driver has the module copy (number, state, boot set or
+  demand, library), its signature (signed with the build's module key,
+  or unsigned and why it was taken), image hash, size, load time,
+  whether a previous copy is kept, why it cannot be unloaded now, and
+  the developer tools' state (checking mode, fault injection rules, the
+  trace ring); Health lists the driver's health reporters (state,
+  errors, recoveries, grace period, last diagnose text) with Action >
+  Health Reporter to diagnose, dump, recover or clear; History
+  (Status and history) has the states with their times, failures,
+  recoveries with their steps and the count toward the limit, this
+  boot's and earlier boots'; Firmware the files its driver loaded and
+  the timeline's firmware events; Dependencies the suppliers,
+  consumers, a composite's parts and a sub-node's parent; Parity the
+  driver's parity file (below). `devices show NODE --tab KEY` (or
+  `--all`) prints any page, `--json` gives them by key.
+- **Modules from the window (M5)**: Action > Load Driver Module (a
+  module of the index not loaded), Restart Driver Module (a fresh copy
+  of the same bytes), Swap Driver Module (the installed file), Roll Back
+  Driver Module (the copy the last swap replaced), Unload, Disable
+  Driver and Enable Driver (kept), Install Driver Package (pkg, then
+  the index read again and a rescan). One version of a module is
+  installed at a time (the kernel version's modules folder), so "swap
+  to another version" is `drivers swap NAME FILE`: FILE is installed in
+  its place and swapped in, the file before put back if the new copy
+  does not start.
+- **Developer tools (M5)**, under Action > Developer Tools and all an
+  administrator's: checking mode for a driver at run time (Io.ResourceLedger's
+  list, `/dev/modules` "check NAME on|off": its devices are checked from
+  their next start), fault injection rules at run time
+  (Io.FaultInjection.SetDriverInjection, `/dev/modules` "inject NAME
+  RULES|clear", as driver.inject= takes them; logged when armed) and a
+  kernel driver's device's trace ring (Io.DeviceTrace: 8 rings of 256
+  entries, lock free, filled from the request, transfer and event
+  points at any level: requests with operation, offset, length and
+  status, transfers, events; no payloads, the buffers being the
+  callers'). A user-mode driver's ring and injection are its relay's
+  (`drivers trace` and `inject` there).
+- **By host (M5)**: the kernel's drivers, each user-mode host process
+  with the devices it drives, and user-mode drivers waiting for a host.
+- **M6**: the states restarting (a recovery runs: "recovering: attempt N
+  of M") and warning (recovered inside its recovery window, or the last
+  suspend missed its standby constraint); each recovery step in the
+  timeline says which step it is and how long since the recovery began.
+- **Permissions**: anyone may eject, allow idle power-down and restart a
+  failed device of the sound, camera, input, Bluetooth and network
+  classes without a password (open question 2's proposal; the session's
+  user cannot be told from another local user yet, so it is any local
+  caller); everything else asks for an administrator through the
+  system settings service (SystemRequestDeviceAction, with
+  SystemDeviceRescan, SystemDeviceUndo and SystemDeviceDriverTools).
+- **The command line** is the design's: `devices` as listed, and
+  `drivers list [--installed]`, `show`, `resources`, `load`, `unload`,
+  `restart`, `swap NAME [FILE]`, `rollback`, `disable`, `enable`,
+  `health`, `check`, `inject`, `trace NODE on|off|clear|show|capture
+  FILE`, `mode`, `install`; `devices drivers X` and `drivers X` run each
+  other's subcommands (the relays' own, `index`, `latency`, `modules`,
+  `copies`, `cycle`, stay with /bin/drivers). `--json` on the listings,
+  the pages and `devices power`.
 
-- Remembered devices and the timeline of **earlier boots** (M2): they
-  need the driver service to write this boot's devices and events where
-  the next boot reads them (`/var/lib/drivers`), which it does not yet;
-  the timeline's filters by kind and severity wait on the same.
-- M3's **reset, rescan and eject** in the window (the command line has
-  `devices reset --kind` and `devices rescan`; eject needs the class
-  holds' "safely remove"), **undo** (needs persistent actions: disable
-  and overrides are for one boot only so far) and the **ledger** in the
-  Resources tab (`devices show` prints it).
-- The **Health tab** (M4) in the window: `devices drivers health`
-  shows and acts on the reporters; the window does not yet.
-- M5 in the window beyond Reload and Unload Driver Module: Load, Swap
-  and Roll back (`drivers load`, `reload`, `rollback` do them), By host,
-  signatures in the driver pane, the checking, injection and tracing
-  switches (`driver.check=`/`driver.inject=` are boot options;
-  `drivers inject` and `drivers trace` act on user-mode relays) and the
-  Parity tab (no package has a parity file yet).
-- M6's restart and crash history in full and the recovery steps in the
-  timeline: the recovery properties (`recovery.*`) show in `devices
-  show`; the window's Status and history tab is not written.
+**Parity files.** kernel/parity/DRIVER.toml (installed as
+`/lib/drivers/DRIVER/parity.toml`; Devices.Parity reads them):
+`driver`, `module`, `reference`, `license`, `audit`, `checked`, then a
+`[[feature]]` table each with `name`, `state` (implemented, partial,
+missing, not-applicable), `note` and `when` ("bus=usb", a property's
+values: the feature counts only for the devices it fits). Written for
+the drivers with Linux parity notes: iwlwifi, rtw88, ath10k,
+bluetooth (bluetooth-usb), intel-gpu and nvme.
 
-Waits for later stages: the items above.
+**Where things are kept:** `/var/lib/drivers/boots` (the last 10 boot
+records), `/var/lib/drivers/settings.txt` (the kept settings),
+`/var/lib/drivers/actions.txt` (the journal, the last 200),
+`driver.disable=` in the boot options (a driver disabled by an
+administrator, for the boot loader's menu too).
+
+Nothing of M2 to M6 is left.
 
 ## Tests
 

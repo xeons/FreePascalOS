@@ -252,6 +252,7 @@ begin
     DeviceEventPartArrived: Result := 'part-arrived';
     DeviceEventPartLost: Result := 'part-lost';
     DeviceEventPropertyChanged: Result := 'property';
+    DeviceEventDriverStopped: Result := 'stopped';
   else
     Result := Format('kind-%d', [Kind]);
   end;

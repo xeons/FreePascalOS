@@ -58,6 +58,9 @@ uses
   Devices.Timeline,
   Devices.BootHistory,
   Devices.DeviceSettings,
+  Devices.Parity,
+  Devices.DriverTexts,
+  Devices.DevicePages,
   Devices.Json,
   Devices.TextOutput,
   DevicesTest.Records,
@@ -668,6 +671,153 @@ begin
     'journal: the last 200 kept, numbers going on');
 end;
 
+{ The driver tools' texts: the parity files of kernel/parity, /dev/modules'
+  lines, By host, the M6 states and the recovery steps. }
+procedure CheckDriverTools(const Scratch: string);
+const
+  ModulesText = 'loaded nvme at ffff800000000000 size 65536 signed 1 drivers'#10 +
+    'available rtw88 network 4 rules'#10 + 'disabled ath10k network 2 rules'#10 + 'checking nvme,e1000e'#10 +
+    'inject e1000e: request-fail=3,times=2'#10;
+var
+  Search: TSearchRec;
+  Parity: TDriverParity;
+  Files, Lines: TStringList;
+  Index, Implemented: Integer;
+  AllRead: Boolean;
+  Modules: TIndexModules;
+  Tree: TDeviceTree;
+  Kernel, Hosted, Waiting, Recovering, Recovered: TDeviceNode;
+  Root, Group: TDeviceViewItem;
+  Event: TDeviceEvent;
+  Folder: string;
+  Page: TDevicePage;
+begin
+  Files := TStringList.Create;
+  Lines := TStringList.Create;
+  try
+    AllRead := True;
+    if FindFirst('kernel/parity/*.toml', faAnyFile, Search) = 0 then
+    begin
+      repeat
+        Files.Add(Search.Name);
+        Parity := ReadParityFile('kernel/parity/' + Search.Name);
+        if not Parity.Found or (Parity.Problem <> '') or (Parity.Driver = '') or (Parity.Reference = '') or
+           (Length(Parity.Features) = 0) then
+        begin
+          AllRead := False;
+          WriteLn('parity file ', Search.Name, ': ', Parity.Problem);
+        end;
+      until FindNext(Search) <> 0;
+      FindClose(Search);
+    end;
+    Check((Files.Count >= 6) and AllRead, Format('parity: the %d files of kernel/parity read whole', [Files.Count]));
+    Folder := IncludeTrailingPathDelimiter(Scratch) + 'parity';
+    RemoveTree(Folder);
+    ForceDirectories(Folder + '/nvme');
+    Lines.Text := 'driver = "nvme"'#10 + 'reference = "Linux 7.3.7 drivers/nvme/host"'#10 + 'license = "GPL-2.0"'#10 +
+      '[[feature]]'#10 + 'name = "Reset"'#10 + 'state = "implemented"'#10 + '[[feature]]'#10 +
+      'name = "Zoned namespaces"'#10 + 'state = "missing"'#10 + 'when = "bus=usb"'#10 + '[[feature]]'#10 +
+      'name = "APST"'#10 + 'state = "partial"'#10 + 'note = "no quirks"'#10;
+    Lines.SaveToFile(Folder + '/nvme/parity.toml');
+    Parity := FindDriverParity(Folder, 'nvme');
+    Check(Parity.Found and (Parity.Reference = 'Linux 7.3.7 drivers/nvme/host') and (Length(Parity.Features) = 3) and
+      (Parity.Features[1].State = ParityMissing) and (Parity.Features[2].Note = 'no quirks'),
+      'parity: a driver''s file found and read');
+    Check(not FindDriverParity(Folder, 'e1000e').Found, 'parity: none for a driver without a file');
+    Tree := TDeviceTree.Create;
+    try
+      Kernel := Tree.Add(TDeviceNode.Create('pci/0000:01:00.0', BusPci));
+      Kernel.Name := 'NVMe controller';
+      Kernel.Driver := 'nvme';
+      Kernel.DriverMode := 'kernel';
+      Kernel.Status := StatusStarted;
+      Implemented := CountParityState(Parity, Kernel, ParityImplemented);
+      Check((Implemented = 1) and (CountParityState(Parity, Kernel, ParityMissing) = 0),
+        'parity: a feature for another bus does not count for a PCI device');
+      Lines.Clear;
+      WriteParityLines(Kernel, Folder, Lines);
+      Check((Pos('Linux 7.3.7 drivers/nvme/host', Lines.Text) > 0) and (Pos('APST', Lines.Text) > 0) and
+        (Pos('Zoned', Lines.Text) = 0), 'parity: the Parity tab''s lines, the features that apply');
+      Hosted := Tree.Add(TDeviceNode.Create('usb/1-2', BusUsb));
+      Hosted.Name := 'Touchpad';
+      Hosted.Driver := 'hid-multitouch';
+      Hosted.DriverMode := 'user';
+      Hosted.HostProcessId := 412;
+      Hosted.Status := StatusStarted;
+      Waiting := Tree.Add(TDeviceNode.Create('usb/1-3', BusUsb));
+      Waiting.Name := 'Camera';
+      Waiting.Driver := 'uvc';
+      Waiting.DriverMode := 'user';
+      Waiting.Status := StatusStarting;
+      Root := BuildView(Tree, ViewByHost, NoFilter);
+      try
+        Group := FindItem(Root, 'host/kernel');
+        Check((Group <> nil) and (Group.Count = 1) and (Group[0].Key = 'pci/0000:01:00.0'), 'By host: in the kernel');
+        Group := FindItem(Root, 'host/412');
+        Check((Group <> nil) and (Group.Count = 1) and (Group[0].Key = 'usb/1-2'), 'By host: its host process');
+        Group := FindItem(Root, 'host/waiting');
+        Check((Group <> nil) and (Group.Count = 1), 'By host: a user-mode driver waiting for its host');
+      finally
+        Root.Free;
+      end;
+      Recovering := Tree.Add(TDeviceNode.Create('pci/0000:02:00.0', BusPci));
+      Recovering.Driver := 'iwlwifi';
+      Recovering.Status := StatusStarted;
+      Recovering.AddProperty('recovery.state', 'recovering: attempt 1 of 3, restart in 100 ms');
+      ApplyRecoveryStatus(Recovering);
+      Check((Recovering.Status = StatusRestarting) and (Pos('attempt 1 of 3', Recovering.StatusText) > 0),
+        'M6: restarting while its recovery runs');
+      Recovered := Tree.Add(TDeviceNode.Create('pci/0000:03:00.0', BusPci));
+      Recovered.Driver := 'rtw88';
+      Recovered.Status := StatusStarted;
+      Recovered.AddProperty('recovery.state', 'recovered');
+      Recovered.AddProperty('recovery.in-window', '2');
+      Recovered.AddProperty('recovery.last-failure', 'firmware-crash');
+      ApplyRecoveryStatus(Recovered);
+      Check((Recovered.Status = StatusWarning) and (Pos('2 times', Recovered.StatusText) > 0) and
+        (Pos('firmware-crash', Recovered.StatusText) > 0), 'M6: warning while recovered inside its window');
+      ApplyRecoveryStatus(Kernel);
+      Check(Kernel.Status = StatusStarted, 'M6: a device never recovered stays started');
+      Event := Tree.AddEvent;
+      Event.Kind := 'recovery';
+      Event.Text := 'recovery begins';
+      Event.Time := 1000;
+      Event.KernelNodeId := 7;
+      Event := Tree.AddEvent;
+      Event.Kind := 'stopped';
+      Event.Time := 1100;
+      Event.KernelNodeId := 7;
+      Event := Tree.AddEvent;
+      Event.Kind := 'recovery';
+      Event.Text := 'recovered';
+      Event.Time := 1500;
+      Event.KernelNodeId := 7;
+      AnnotateRecoveries(Tree, 0);
+      Check(Tree.Event(2).Text = 'recovered (step 1, 0.500 s after the recovery began)',
+        'M6: a recovery step says which it is and how long since the recovery began: ' + Tree.Event(2).Text);
+      Check(Tree.Event(0).Text = 'recovery begins', 'M6: the beginning is left as it is');
+      Lines.Text := DevicePageText(Recovered, PageHistory, Tree, nil, nil);
+      Check(Pos('firmware-crash', Lines.Text) > 0, 'History page: the last failure');
+      Check(DevicePageOfKey('parity', Page) and (Page = PageParity) and DevicePageOfKey('history', Page) and
+        (Page = PageHistory) and not DevicePageOfKey('nothing', Page), 'pages: found by their keys');
+    finally
+      Tree.Free;
+    end;
+    Modules := IndexModulesOf(ModulesText);
+    Check((Length(Modules) = 2) and (Modules[0].Name = 'rtw88') and (Modules[0].State = 'available') and
+      (Modules[1].State = 'disabled'), 'modules text: the index''s modules not loaded');
+    Check(CheckedDriversOf(ModulesText) = 'nvme,e1000e', 'modules text: the checked drivers');
+    Check(DriverIsCheckedIn(ModulesText, 'e1000e') and not DriverIsCheckedIn(ModulesText, 'rtw88'),
+      'modules text: a driver checked or not');
+    Check(DriverIsCheckedIn('checking all'#10, 'rtw88'), 'modules text: all checks every driver');
+    Check((InjectionRulesOf(ModulesText, 'e1000e') = 'request-fail=3,times=2') and
+      (InjectionRulesOf(ModulesText, 'nvme') = ''), 'modules text: a driver''s injection rules');
+  finally
+    Lines.Free;
+    Files.Free;
+  end;
+end;
+
 procedure CheckDeviceManager(const Scratch: string);
 var
   Folder: string;
@@ -692,6 +842,7 @@ begin
   WriteDeviceManagerRecording(Folder);
   CheckBootHistory(Scratch, Folder);
   CheckDeviceSettings(Scratch);
+  CheckDriverTools(Scratch);
   CheckShiftingRead(Folder);
 end;
 

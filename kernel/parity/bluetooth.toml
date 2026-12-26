@@ -1,0 +1,53 @@
+# The Parity tab's file of the USB Bluetooth driver (Intel controllers
+# first). Kept in step with docs/architecture/bluetooth.md, "Linux
+# parity audit (Intel over USB, HCI init)".
+driver = "bluetooth"
+module = "bluetooth-usb"
+reference = "Linux 6.18 drivers/bluetooth/btusb.c, btintel.c; net/bluetooth hci_sync.c, hci_event.c"
+license = "GPL-2.0, translated"
+audit = "docs/architecture/bluetooth.md"
+checked = "2026-12"
+
+[[feature]]
+name = "btusb's match table and Intel quirk flags"
+state = "implemented"
+
+[[feature]]
+name = "Intel firmware download: TLV versions, IML, boot parameters, DDC"
+state = "implemented"
+note = "btintel's rules for the AX210 and AX201"
+
+[[feature]]
+name = "Recovery: reset to bootloader, transport reset on a command time-out"
+state = "implemented"
+
+[[feature]]
+name = "SAR (BRDS), PPAG and the DSM reset method"
+state = "implemented"
+
+[[feature]]
+name = "HCI init in hci_sync's order, commands only where supported"
+state = "implemented"
+
+[[feature]]
+name = "Voice links (SCO, eSCO) and isochronous alternate settings"
+state = "implemented"
+
+[[feature]]
+name = "Extended scanning and advertising"
+state = "partial"
+note = "the legacy LE scan commands are used"
+
+[[feature]]
+name = "Two bulk IN and interrupt transfers queued"
+state = "partial"
+note = "one of each stays queued"
+
+[[feature]]
+name = "Intel ROM parts (variants 07h, 08h)"
+state = "missing"
+
+[[feature]]
+name = "Diagnostics (FC43)"
+state = "not-applicable"
+note = "Linux turns it on only on a user's request"

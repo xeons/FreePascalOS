@@ -139,6 +139,16 @@ if [[ -d "$user_build_directory/lib/drivers" ]]; then
         fi
     done
 fi
+# The parity files (kernel/parity/<driver>.toml: what of the Linux
+# driver it follows is done, partly done or missing), as
+# /lib/drivers/<driver>/parity.toml for the Device Manager's Parity tab
+# and drivers show.
+for parity_file in "$source_directory"/kernel/parity/*.toml; do
+    [[ -f "$parity_file" ]] || continue
+    driver_name=$(basename "$parity_file" .toml)
+    mkdir -p "$staging_directory/lib/drivers/$driver_name"
+    cp "$parity_file" "$staging_directory/lib/drivers/$driver_name/parity.toml"
+done
 # The C runtime and the C test programs (/usr/lib, /usr/bin), when the
 # C toolchain is built (make c-runtime).
 if [[ -d "$user_build_directory/usr" ]]; then

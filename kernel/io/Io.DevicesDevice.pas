@@ -50,7 +50,9 @@ uses
   Io.DeviceRecovery,
   Io.HealthReporters,
   Io.ClassDevices,
-  Io.DevicePowerQueries;
+  Io.DevicePowerQueries,
+  PendingManagerAbi,
+  Io.DeviceTrace;
 
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }
@@ -146,6 +148,8 @@ begin
         Result := ErrorInvalidArgument
       else if PAbiDeviceAction(Request.Buffer)^.Action = DeviceActionPowerPolicy then
         Result := RunPowerPolicyAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
+      else if PAbiDeviceAction(Request.Buffer)^.Action = DeviceActionTrace then
+        Result := RunTraceAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
       else if PAbiDeviceAction(Request.Buffer)^.Action = DeviceActionReset then
         Result := RunDeviceResetAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
       else

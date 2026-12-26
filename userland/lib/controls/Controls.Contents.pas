@@ -138,6 +138,7 @@ uses
   Controls.SystemDrag,
   Controls.CommonDialogs,
   Controls.KeepChangesDialog,
+  Controls.TextQuestion,
   Controls.FileNames,
   Controls.FolderListing,
   Controls.FileTimes,

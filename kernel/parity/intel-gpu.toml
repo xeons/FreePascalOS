@@ -1,0 +1,50 @@
+# The Parity tab's file of the Intel GPU driver. Kept in step with
+# docs/architecture/intel-graphics.md and intel-graphics-gen9.md.
+driver = "intel-gpu"
+module = "intel-gpu"
+reference = "Linux 7.3.7 drivers/gpu/drm/i915"
+license = "MIT, translated"
+audit = "docs/architecture/intel-graphics-gen9.md"
+checked = "2026-12"
+
+[[feature]]
+name = "Display takeover, readout and sanitize"
+state = "implemented"
+note = "intel_sanitize_crtc, hsw_get_transcoder_state"
+
+[[feature]]
+name = "Watermarks, DDB and prefill (Gen9)"
+state = "implemented"
+note = "skl_compute_plane_wm, skl_crtc_allocate_ddb, skl_prefill.c"
+
+[[feature]]
+name = "DMC firmware loader"
+state = "implemented"
+
+[[feature]]
+name = "Execlists, context status, golden render state"
+state = "implemented"
+note = "gen8_csb_parse, gen9_renderstate.c compared by script"
+
+[[feature]]
+name = "Display audio and HDMI infoframes"
+state = "implemented"
+
+[[feature]]
+name = "CDCLK changes that need a pipe re-set"
+state = "partial"
+note = "not lowered while that needs a re-set; Linux re-sets every pipe"
+
+[[feature]]
+name = "DisplayPort MST, PSR, DSC and FEC"
+state = "missing"
+
+[[feature]]
+name = "Deep colour, YCbCr 4:2:0 and HDR output"
+state = "missing"
+note = "8 bits per colour, RGB only"
+
+[[feature]]
+name = "DDB reallocation and IPC without intel.modeset=on"
+state = "partial"
+note = "the firmware's split is kept unless mode setting is on"

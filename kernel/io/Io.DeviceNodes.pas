@@ -425,6 +425,9 @@ type
     { What the framework counts for it (Io.DeviceCounters; Device
       Manager's Performance tab). }
     Counters: TDeviceNodeCounters;
+    { Its trace ring (Io.DeviceTrace), 1 to DeviceTraceRings; 0: not
+      traced. }
+    TraceSlot: LongInt;
   end;
 
 procedure InitializeDeviceNodes;

@@ -64,7 +64,7 @@ uses
 
 type
   TDeviceView = (ViewByType, ViewByConnection, ViewByResource, ViewByDriver, ViewByDependency, ViewByPower,
-    ViewProblems);
+    ViewProblems, ViewByHost);
 
   TDeviceFilter = record
     { Words that must all appear (any case). }
@@ -129,6 +129,7 @@ begin
     ViewByDependency: Result := 'By dependency';
     ViewByPower: Result := 'By power';
     ViewProblems: Result := 'Problems';
+    ViewByHost: Result := 'By host';
   else
     Result := 'By resource';
   end;
@@ -143,6 +144,7 @@ begin
     ViewByDependency: Result := 'dependency';
     ViewByPower: Result := 'power';
     ViewProblems: Result := 'problems';
+    ViewByHost: Result := 'host';
   else
     Result := 'resource';
   end;
@@ -593,6 +595,34 @@ begin
   Root.FChildren.Sort(@CompareRecent);
 end;
 
+{ Where each driver runs: the kernel, or each user-mode host process
+  with the devices its drivers drive there (a host can serve several),
+  then those waiting for a host. }
+procedure BuildByHost(Tree: TDeviceTree; Root: TDeviceViewItem; constref Filter: TDeviceFilter);
+var
+  Index: Integer;
+  Node: TDeviceNode;
+  Group: TDeviceViewItem;
+begin
+  for Index := 0 to Tree.Count - 1 do
+  begin
+    Node := Tree[Index];
+    if not IsListedDevice(Tree, Node) or not NodeMatches(Node, Filter) or (Node.Driver = '') or
+       Node.DriverImplied then
+      Continue;
+    if Node.DriverMode <> 'user' then
+      Group := GroupItemOf(Root, 'host/kernel', 'In the kernel')
+    else if Node.HostProcessId = 0 then
+      Group := GroupItemOf(Root, 'host/waiting', 'User mode, waiting for a host')
+    else
+      Group := GroupItemOf(Root, Format('host/%d', [Node.HostProcessId]),
+        Format('Host process %d (user mode)', [Node.HostProcessId]));
+    NodeItem(Group, Node).Detail := Node.Driver;
+  end;
+  SortChildren(Root);
+  CountGroups(Root);
+end;
+
 function BuildView(Tree: TDeviceTree; View: TDeviceView; constref Filter: TDeviceFilter): TDeviceViewItem;
 begin
   Result := TDeviceViewItem.Create;
@@ -604,6 +634,7 @@ begin
     ViewByDependency: BuildByDependency(Tree, Result, Filter);
     ViewByPower: BuildByPower(Tree, Result, Filter);
     ViewProblems: BuildProblems(Tree, Result, Filter);
+    ViewByHost: BuildByHost(Tree, Result, Filter);
   end;
 end;
 

@@ -111,18 +111,42 @@ function CurrentUserName: string;
 { True if the caller is in a remote session (SSH_CONNECTION is set). }
 function InRemoteSession: Boolean;
 
+{ /dev/modules' text ('' when it cannot be read). }
+function ReadModulesFile: string;
+{ A driver tool's line (the Device Manager's and the drivers command's,
+  and the system settings service's SystemDeviceDriverTools): "load
+  NAME", "reload-image NAME", "rollback NAME", "check NAME on|off",
+  "inject NAME RULES|clear" (written to /dev/modules), "trace
+  on|off|clear" and "health VERB REPORTER" (on node NodeId). Text: what
+  came of it. }
+function CarryOutDriverLine(Reader: TDeviceManagerReader; NodeId: QWord; const Line: string;
+  out Text: string): LongInt;
+{ A driver package installed from Path (a file or a repository
+  package's name) through pkg, the module index read again and the
+  devices without a driver offered again (drivers install, Action >
+  Install Driver Package). Text says what came of it. Root only. }
+function InstallDriverPackage(Reader: TDeviceManagerReader; const Path: string; out Text: string): LongInt;
+
 implementation
 
 uses
   SysUtils,
+  Devices.DriverTexts,
   Sys.Kernel,
   Sys.Errors,
   Sys.Platform,
   Sys.HardwareData,
   Sys.BootStart,
   Sys.Time,
+  Sys.Processes,
+  Devices.BootHistory,
   Util.Accounts,
   Util.BootOptions;
+
+{ PENDING ABI: the Device Manager's M3 to M6 additions until
+  Abi.Devices.inc has them (the commit marked ABI-DEPENDENT removes
+  this). }
+{$include PendingManagerAbi.inc}
 
 const
   ModulesPath = '/dev/modules';
@@ -204,6 +228,25 @@ begin
   Identity.Header.Part := DevicePartIdentity;
   if Reader.Control(ControlDevicesDescribeNode, Identity, SizeOf(Identity)) = ErrorNone then
     Result := FieldText(Identity.Summary.Driver);
+end;
+
+function ReadModulesFile: string;
+const
+  Capacity = 65536;
+var
+  Handle: Int64;
+  Count: Int64;
+  Buffer: array of Char;
+begin
+  Result := '';
+  Handle := KernelOpen(ModulesPath, OpenRead);
+  if Handle < 0 then
+    Exit;
+  SetLength(Buffer, Capacity);
+  Count := KernelRead(Handle, @Buffer[0], Capacity - 1);
+  KernelClose(Handle);
+  if Count > 0 then
+    SetString(Result, PChar(@Buffer[0]), Count);
 end;
 
 function WriteModules(const Line: string): LongInt;
@@ -434,6 +477,110 @@ begin
   end
   else
     Text := 'not an action that is kept: ' + Verb;
+end;
+
+function InstallDriverPackage(Reader: TDeviceManagerReader; const Path: string; out Text: string): LongInt;
+const
+  PkgProgram = '/bin/pkg';
+var
+  Arguments: array[0..3] of PChar;
+  Status: LongInt;
+  Arrived: Int64;
+begin
+  Text := '';
+  Arguments[0] := PkgProgram;
+  Arguments[1] := 'install';
+  Arguments[2] := PChar(Path);
+  Arguments[3] := nil;
+  Status := RunProgram(PkgProgram, @Arguments[0]);
+  if Status <> 0 then
+  begin
+    Text := Format('pkg install %s did not go through (%d)', [Path, Status]);
+    Exit(ErrorIo);
+  end;
+  Result := WriteModules('reindex');
+  if Result <> ErrorNone then
+  begin
+    Text := 'installed; the module index was not read again: ' + StrPas(ErrorMessage(Result));
+    Exit;
+  end;
+  Arrived := 0;
+  if (Reader <> nil) and (Reader.Rescan(0, Arrived) = ErrorNone) then
+    Text := 'installed; the module index read again and the devices without a driver offered to it'
+  else
+    Text := 'installed; the module index read again (the rescan was not done: devices rescan)';
+end;
+
+function CarryOutDriverLine(Reader: TDeviceManagerReader; NodeId: QWord; const Line: string;
+  out Text: string): LongInt;
+var
+  Words: TStringArray;
+  Action: TAbiDeviceAction;
+  Done: Boolean;
+begin
+  Text := '';
+  Words := Trim(Line).Split([' '], TStringSplitOptions.ExcludeEmpty);
+  { The module index read again (a driver package was installed). }
+  if (Length(Words) = 1) and (Words[0] = 'reindex') then
+  begin
+    Result := WriteModules('reindex');
+    if Result <> ErrorNone then
+      Text := StrPas(ErrorMessage(Result));
+    Exit;
+  end;
+  if Length(Words) < 2 then
+    Exit(ErrorInvalidArgument);
+  if Words[0] = 'install' then
+    Exit(InstallDriverPackage(Reader, Trim(Copy(Trim(Line), 9, MaxInt)), Text));
+  if Words[0] = 'forget' then
+  begin
+    if not ForgetRememberedDevice(DefaultBootHistoryFolder, Words[1]) then
+    begin
+      Text := 'cannot write ' + DefaultBootHistoryFolder;
+      Exit(ErrorIo);
+    end;
+    Text := 'left out of the earlier boots from now on';
+    Exit(ErrorNone);
+  end;
+  if Words[0] = 'trace' then
+  begin
+    if (Reader = nil) or (NodeId = 0) then
+      Exit(ErrorNotFound);
+    FillChar(Action, SizeOf(Action), 0);
+    Action.NodeId := NodeId;
+    Action.Action := DeviceActionTrace;
+    if Words[1] = 'on' then
+      Action.Count := 1
+    else if Words[1] = 'clear' then
+      Action.Count := 2
+    else if Words[1] = 'off' then
+      Action.Count := 0
+    else
+      Exit(ErrorInvalidArgument);
+    Result := Reader.Control(ControlDevicesAction, Action, SizeOf(Action));
+    if (Result = ErrorNone) and (Action.Done = 0) then
+      Result := ErrorIo;
+    Text := FieldText(Action.Reason);
+    Exit;
+  end;
+  if Words[0] = 'health' then
+  begin
+    if Length(Words) < 3 then
+      Exit(ErrorInvalidArgument);
+    Result := RunHealthVerb(Reader, NodeId, Words[1], Words[2], Done, Text);
+    if (Result = ErrorNone) and not Done then
+      Result := ErrorIo;
+    Exit;
+  end;
+  if (Words[0] <> 'load') and (Words[0] <> 'reload-image') and (Words[0] <> 'reload') and
+     (Words[0] <> 'rollback') and (Words[0] <> 'check') and (Words[0] <> 'inject') and (Words[0] <> 'unload') then
+    Exit(ErrorInvalidArgument);
+  if ((Words[0] = 'check') and ((Length(Words) <> 3) or ((Words[2] <> 'on') and (Words[2] <> 'off')))) or
+     ((Words[0] = 'inject') and (Length(Words) < 3)) then
+    Exit(ErrorInvalidArgument);
+  Result := WriteModules(Trim(Line));
+  if Result <> ErrorNone then
+    Text := StrPas(ErrorMessage(Result));
 end;
 
 function DoPersistentAction(Reader: TDeviceManagerReader; Tree: TDeviceTree; const Folder, Verb, Target, Value,

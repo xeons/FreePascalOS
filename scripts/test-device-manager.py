@@ -51,7 +51,14 @@ in, as scripts/take-screenshots.py does) and checks
     affects (Enter goes on, root's password as the administrator's), the
     system volume's controller refused as protected; the hot plugged
     NVMe drive reset (Reset Device), then safely removed (Eject: its
-    slot powered off), and Scan for Hardware Changes.
+    slot powered off), and Scan for Hardware Changes;
+  - the pages and tools of the driver pane (stages M4 to M6, --say-page
+    and --answer): Resources with the resource ledger, Driver with the
+    module copy and its signature, Parity (kernel/parity's nvme file),
+    Health and History, the By host view; checking mode, fault
+    injection and the trace ring of the hot plugged NVMe drive turned
+    on and off, its module restarted on a fresh copy and rolled back,
+    and a module of the index loaded.
 
     scripts/test-device-manager.py
 
@@ -531,6 +538,118 @@ def test_undo(session, mouse_id):
           status_line.group(0) if status_line else shown[-300:])
 
 
+def page_lines(session, device_id, key, output, view=None):
+    """The lines of device_id's page KEY as the window shows it
+    (--say-page)."""
+    session.output("devicemanager --say-page %s--page %s '%s' > %s 2>&1 &" %
+                   ('--view %s ' % view if view else '', key, device_id, output))
+    ended = session.wait_for_line(output, r'page-end %s' % key, 60)
+    # Each line as the window says it ("devicemanager: page-line TEXT").
+    lines = [re.sub(r'^(devicemanager: )?page-line ', '', line) for line in session.program_lines(output)
+             if re.match(r'^(devicemanager: )?page-line ', line)]
+    time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    return ended is not None, lines, '\n'.join(lines[-12:])
+
+
+def tool_action(session, key, device_id, answer, output):
+    """devicemanager --act KEY --answer ANSWER on device_id, root's
+    password given to the system settings service; the line that ends
+    it."""
+    session.output("devicemanager --act %s --answer '%s' '%s' > %s 2>&1 &" % (key, answer, device_id, output))
+    if session.wait_for_line(output, r'password-asked', 20):
+        session.machine.type_keys('root\n')
+    ended = session.wait_for_line(output, r'action %s %s.* (done.*|not done.*|refused.*|cancelled)$' %
+                                  (re.escape(key), re.escape(device_id)), 120)
+    time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    return ended.group(0) if ended else session.output('cat ' + output)[-300:]
+
+
+def test_driver_tools(session, nvme_id):
+    """The driver pane's pages (Resources with the ledger, Driver with
+    the module and its signature, Health, History, Parity), the By host
+    view, and the driver tools of the Action menu: checking mode, fault
+    injection, the trace ring, a fresh module copy and its roll back,
+    and loading a module."""
+    shown, lines, text = page_lines(session, nvme_id, 'resources', '/tmp/dm-page-resources.out')
+    check('Resources page: the resource ledger\'s holdings', shown and
+          any('Held by its driver (the resource ledger)' in line for line in lines), text[-400:])
+    shown, lines, text = page_lines(session, nvme_id, 'driver', '/tmp/dm-page-driver.out')
+    check('Driver page: its module and signature', shown and any(line.startswith('Module:     nvme, copy') for line in lines)
+          and any(line.startswith('Signature:  signed') for line in lines), text[-600:])
+    check('Driver page: the developer tools\' switches', any('Checking mode: off' in line for line in lines) and
+          any('Fault injection: none' in line for line in lines) and any('Trace ring: off' in line for line in lines),
+          text[-600:])
+    shown, lines, text = page_lines(session, nvme_id, 'parity', '/tmp/dm-page-parity.out')
+    check('Parity page: the NVMe driver follows Linux\'s', shown and
+          any(line.startswith('Follows:    Linux 7.3.7 drivers/nvme/host') for line in lines), text[-400:])
+    shown, lines, text = page_lines(session, nvme_id, 'health', '/tmp/dm-page-health.out')
+    check('Health page: shown', shown and len(lines) > 0, text[-300:])
+    shown, lines, text = page_lines(session, nvme_id, 'history', '/tmp/dm-page-history.out')
+    check('History page: its states and recoveries', shown and 'States:' in lines and
+          any(line.startswith('Recoveries:') or line.startswith('Recovery:') for line in lines), text[-400:])
+    shown, lines, text = page_lines(session, nvme_id, 'overview', '/tmp/dm-view-host.out', view='host')
+    text = session.output('cat /tmp/dm-view-host.out')
+    check('By host view: chosen', 'view host' in text, text[-300:])
+    ended = tool_action(session, 'check-driver', nvme_id, 'yes', '/tmp/dm-check.out')
+    check('checking mode: turned on for nvme', re.search(r'check-driver \S+ on done', ended) is not None, ended)
+    modules = session.output('cat /dev/modules')
+    check('checking mode: /dev/modules lists nvme', re.search(r'^checking .*nvme', modules, re.M) is not None,
+          modules[-300:])
+    ended = tool_action(session, 'check-driver', nvme_id, 'yes', '/tmp/dm-check2.out')
+    check('checking mode: and off again', re.search(r'check-driver \S+ off done', ended) is not None, ended)
+    ended = tool_action(session, 'inject', nvme_id, 'fault-after=1000000', '/tmp/dm-inject.out')
+    modules = session.output('cat /dev/modules')
+    check('fault injection: armed for nvme', 'done' in ended and
+          re.search(r'^inject nvme: fault-after=1000000', modules, re.M) is not None, ended + modules[-200:])
+    ended = tool_action(session, 'inject', nvme_id, 'clear', '/tmp/dm-inject2.out')
+    modules = session.output('cat /dev/modules')
+    check('fault injection: cleared', 'done' in ended and 'inject nvme:' not in modules, ended)
+    ended = tool_action(session, 'trace', nvme_id, 'yes', '/tmp/dm-trace.out')
+    check('trace ring: on', re.search(r'trace \S+ on done', ended) is not None, ended)
+    # Each disk read a little (the hot plugged drive's among them), then
+    # the ring.
+    shown = run_as_root(session, "for d in \\$(ls /dev | grep -E '^disk[0-9]+\\$'); do dd if=/dev/\\$d of=/dev/null "
+                        "bs=4096 count=16; done; devices drivers trace '%s' show" % nvme_id, '/tmp/dm-trace-show.out', 60)
+    check('trace ring: the requests of a read', re.search(r'trace ring of', shown) is not None and
+          re.search(r'(->|<-) ', shown) is not None, shown[-400:])
+    ended = tool_action(session, 'trace', nvme_id, 'yes', '/tmp/dm-trace2.out')
+    check('trace ring: off', re.search(r'trace \S+ off done', ended) is not None, ended)
+    ended = tool_action(session, 'restart-module', nvme_id, 'yes', '/tmp/dm-restart-module.out')
+    check('restart module: a fresh copy of nvme', re.search(r'restart-module \S+ nvme done', ended) is not None, ended)
+    ended = tool_action(session, 'rollback-module', nvme_id, 'yes', '/tmp/dm-rollback-module.out')
+    check('roll back module: the copy before', re.search(r'rollback-module \S+ nvme done', ended) is not None, ended)
+    shown = session.output("devices show '%s'" % nvme_id)
+    check('the drive has nvme after the copies changed', re.search(r'Status:\s+\[ok\] Started', shown) is not None,
+          shown[-300:])
+    ended = tool_action(session, 'load-module', nvme_id, 'e1000', '/tmp/dm-load-module.out')
+    modules = session.output('cat /dev/modules')
+    check('load module: e1000 from the index', 'done' in ended and
+          re.search(r'^loaded e1000 ', modules, re.M) is not None, ended + modules[-200:])
+
+
+def test_kept_driver(session, rtl_id):
+    """Enable Driver on the RTL8139 its driver.disable= left without a
+    driver, then Disable Driver: kept through the system settings
+    service, journalled; the Firmware and Dependencies pages."""
+    if not rtl_id:
+        return
+    ended = tool_action(session, 'enable-driver', rtl_id, 'yes', '/tmp/dm-enable-driver.out')
+    check('Enable Driver: rtl8139 enabled and kept', 'done' in ended, ended)
+    actions = run_as_root(session, 'devices actions', '/tmp/dm-actions2.out', 30)
+    check('Enable Driver: journalled', re.search(r'driver-enable rtl8139', actions) is not None, actions[-300:])
+    ended = tool_action(session, 'disable-driver', rtl_id, 'yes', '/tmp/dm-disable-driver.out')
+    check('Disable Driver: rtl8139 disabled again', 'done' in ended, ended)
+    shown, lines, text = page_lines(session, rtl_id, 'firmware', '/tmp/dm-page-firmware.out')
+    check('Firmware page: shown', shown and any(line.startswith('Loaded:') for line in lines), text[-300:])
+    shown, lines, text = page_lines(session, rtl_id, 'dependencies', '/tmp/dm-page-dependencies.out')
+    check('Dependencies page: suppliers and consumers', shown and 'Needs (suppliers):' in lines and
+          'Needed by (consumers):' in lines, text[-300:])
+
+
 def test_reset_eject_rescan(session):
     """Reset Device, Safely Remove and Scan for Hardware Changes on the
     NVMe drive hot plugged in test_live (behind the hot plug port)."""
@@ -540,6 +659,7 @@ def test_reset_eject_rescan(session):
     if not found:
         return
     nvme_id = found.group(1)
+    test_driver_tools(session, nvme_id)
     status = device_action(session, nvme_id, 'reset', '/tmp/dm-reset.out')
     check('reset: the drive is started again', status == 'started', repr(status))
     device_action(session, nvme_id, 'eject', '/tmp/dm-eject.out')
@@ -612,6 +732,7 @@ def main():
         test_control_panel(session)
         test_live(session, rtl_id)
         test_actions(session, tree)
+        test_kept_driver(session, rtl_id)
         test_timeline(session)
     finally:
         machine.stop()

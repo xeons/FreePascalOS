@@ -84,7 +84,10 @@ uses
 
 type
   TDeviceManagerAction = (ActionDisable, ActionEnable, ActionRestart, ActionRebind, ActionReset, ActionEject,
-    ActionReloadModule, ActionUnloadModule, ActionAllowIdle, ActionKeepUp, ActionRescan);
+    ActionReloadModule, ActionUnloadModule, ActionAllowIdle, ActionKeepUp, ActionRescan, ActionLoadModule,
+    ActionRestartModule, ActionRollbackModule, ActionHealth, ActionCheckDriver, ActionInjectFaults,
+    ActionTraceDevice, ActionDisableDriver, ActionEnableDriver, ActionForget, ActionAllowDevice, ActionBlockDevice,
+    ActionInstallDriver);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 { The action's key from the command line ("restart"), True if known. }
@@ -112,6 +115,7 @@ uses
   Devices.DeviceSettings,
   Devices.PersistentActions,
   SystemPanels.Administrator,
+  DeviceManager.DriverActions,
   DeviceManager.Output;
 
 { PENDING ABI: the Device Manager's M3 to M6 additions until
@@ -121,15 +125,22 @@ uses
 
 const
   Keys: array[TDeviceManagerAction] of string = ('disable', 'enable', 'restart', 'rebind', 'reset', 'eject',
-    'reload-module', 'unload-module', 'power-auto', 'power-on', 'rescan');
+    'reload-module', 'unload-module', 'power-auto', 'power-on', 'rescan', 'load-module', 'restart-module',
+    'rollback-module', 'health', 'check-driver', 'inject', 'trace', 'disable-driver', 'enable-driver', 'forget',
+    'allow', 'block', 'install-driver');
   Titles: array[TDeviceManagerAction] of string = ('Disable Device', 'Enable Device', 'Restart Device',
-    'Rebind Driver', 'Reset Device', 'Safely Remove', 'Reload Driver Module', 'Unload Driver Module',
-    'Allow Idle Power-Down', 'Keep Powered Up', 'Scan for Hardware Changes');
+    'Rebind Driver', 'Reset Device', 'Safely Remove', 'Swap Driver Module', 'Unload Driver Module',
+    'Allow Idle Power-Down', 'Keep Powered Up', 'Scan for Hardware Changes', 'Load Driver Module',
+    'Restart Driver Module', 'Roll Back Driver Module', 'Health Reporter', 'Checking Mode', 'Fault Injection',
+    'Trace Ring', 'Disable Driver', 'Enable Driver', 'Forget Device', 'Allow Device', 'Block Device',
+    'Install Driver Package');
   GoCaptions: array[TDeviceManagerAction] of string = ('&Disable', '&Enable', '&Restart', 'Re&bind', '&Reset',
-    '&Eject', 'Re&load', '&Unload', '&Allow', '&Keep Up', '&Scan');
+    '&Eject', '&Swap', '&Unload', '&Allow', '&Keep Up', '&Scan', '&Load', '&Restart', '&Roll Back', '&Go', '&Go',
+    '&Go', '&Go', '&Disable', '&Enable', '&Forget', '&Allow', '&Block', '&Install');
   KernelActions: array[TDeviceManagerAction] of LongWord = (DeviceActionUnbind, DeviceActionBind,
     DeviceActionRestart, DeviceActionRebind, DeviceActionReset, DeviceActionEject, ModuleActionReload,
-    ModuleActionUnload, DeviceActionPowerPolicy, DeviceActionPowerPolicy, 0);
+    ModuleActionUnload, DeviceActionPowerPolicy, DeviceActionPowerPolicy, 0, ModuleActionLoad, ModuleActionReload,
+    ModuleActionRollback, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
 function ActionKey(Kind: TDeviceManagerAction): string;
 begin
@@ -152,13 +163,26 @@ end;
 
 function ActionFits(Node: TDeviceNode; Kind: TDeviceManagerAction): Boolean;
 begin
-  if Kind = ActionRescan then
+  { Loading a module of the index, installing a package and rescanning
+    are for the machine, not the device chosen. }
+  if Kind in [ActionRescan, ActionInstallDriver, ActionLoadModule] then
     Exit(True);
+  if Kind = ActionForget then
+    Exit((Node <> nil) and Node.Remembered);
+  if Kind in [ActionAllowDevice, ActionBlockDevice] then
+    Exit((Node <> nil) and (Node.KernelId <> 0) and (Node.Bus in [BusUsb4, BusPci]) and
+      (Node.PropertyValue('Unique ID') <> ''));
+  if Kind = ActionEnableDriver then
+    Exit((Node <> nil) and (Node.KernelId <> 0) and (Node.StatusCode = 'DEVICE-DISABLED/DRIVER-DISABLED'));
   Result := (Node <> nil) and (Node.KernelId <> 0);
   if not Result then
     Exit;
   if Kind = ActionEnable then
     Result := Node.Driver = ''
+  else if Kind in [ActionRestartModule, ActionRollbackModule, ActionCheckDriver, ActionInjectFaults] then
+    Result := (Node.Driver <> '') and not Node.DriverImplied and (Node.DriverMode <> 'user')
+  else if Kind in [ActionHealth, ActionTraceDevice] then
+    Result := (Node.Driver <> '') and not Node.DriverImplied
   else if Kind = ActionAllowIdle then
     Result := Node.Power.Known and ((Node.Power.Flags and DevicePowerListed) <> 0) and
       ((Node.Power.Flags and DevicePowerAllowed) = 0)
@@ -174,38 +198,43 @@ begin
     Result := Node.Driver <> '';
 end;
 
-{ The power policy: no impact to show (nothing stops); root at once,
-  anyone else through the system settings service, which asks for an
-  administrator. Says "action KEY ID done" or "... not done: TEXT". }
-function RunPowerPolicy(Owner: TWindow; Source: TDeviceSource; Node: TDeviceNode;
+{ The power policy: no impact to show (nothing stops); kept for the
+  next boots and journalled (Edit > Undo); root at once, anyone else
+  through the system settings service (allowing idle power-down needs
+  no password there). Says "action KEY ID done" or "... not done:
+  TEXT". }
+function RunPowerPolicy(Owner: TWindow; Source: TDeviceSource; Tree: TDeviceTree; Node: TDeviceNode;
   Kind: TDeviceManagerAction): Boolean;
 var
-  Action: TAbiDeviceAction;
   Request: TSystemSettingsRequest;
   Error: LongInt;
-  Prefix: string;
+  Prefix, Value, Previous: string;
+  Outcome: TPersistentOutcome;
 begin
   Prefix := Format('action %s %s', [Keys[Kind], Node.Id]);
   if RunningAsRoot then
   begin
-    FillChar(Action, SizeOf(Action), 0);
-    Action.NodeId := Node.KernelId;
-    Action.Action := DeviceActionPowerPolicy;
-    if Kind = ActionAllowIdle then
-      Action.Count := DevicePowerPolicyAllowIdle
-    else
-      Action.Count := DevicePowerPolicyForbidIdle;
     if (Source = nil) or (Source.DeviceManager = nil) then
-      Error := ErrorNotFound
+    begin
+      Say(Prefix + ' not done: ' + RefusalText(ErrorNotFound));
+      Exit(False);
+    end;
+    if Kind = ActionAllowIdle then
+    begin
+      Value := 'on';
+      Previous := 'off';
+    end
     else
-      Error := Source.DeviceManager.Control(ControlDevicesAction, Action, SizeOf(Action));
-    Result := (Error = ErrorNone) and (Action.Done <> 0);
+    begin
+      Value := 'off';
+      Previous := 'on';
+    end;
+    Result := DoPersistentAction(Source.DeviceManager, Tree, DefaultDriverStateFolder, 'idle-power', Node.Id, Value,
+      Previous, CurrentUserName, 0, False, Outcome);
     if Result then
-      Say(Prefix + ' done')
-    else if Error <> ErrorNone then
-      Say(Prefix + ' not done: ' + RefusalText(Error))
+      Say(Format('%s done (#%d)', [Prefix, Outcome.Entry.Number]))
     else
-      Say(Prefix + ' not done: ' + StrPas(PChar(@Action.Reason[0])));
+      Say(Prefix + ' not done: ' + Outcome.Text);
     Exit;
   end;
   Request := NewSystemSettingsRequest(SystemRequestDeviceAction);
@@ -694,7 +723,20 @@ begin
   if Kind in [ActionReloadModule, ActionUnloadModule] then
     Exit(RunModuleChange(Owner, Source, Node, Kind));
   if Kind in [ActionAllowIdle, ActionKeepUp] then
-    Exit(RunPowerPolicy(Owner, Source, Node, Kind));
+    Exit(RunPowerPolicy(Owner, Source, Tree, Node, Kind));
+  case Kind of
+    ActionLoadModule: Exit(RunLoadModule(Owner, Source, Node, Keys[Kind]));
+    ActionRestartModule: Exit(RunModuleCopyChange(Owner, Source, Node, False, Keys[Kind]));
+    ActionRollbackModule: Exit(RunModuleCopyChange(Owner, Source, Node, True, Keys[Kind]));
+    ActionHealth: Exit(RunHealthReporterAction(Owner, Source, Node, Keys[Kind]));
+    ActionCheckDriver: Exit(RunCheckingSwitch(Owner, Source, Node, Keys[Kind]));
+    ActionInjectFaults: Exit(RunFaultInjection(Owner, Source, Node, Keys[Kind]));
+    ActionTraceDevice: Exit(RunTraceSwitch(Owner, Source, Node, Keys[Kind]));
+    ActionDisableDriver, ActionEnableDriver, ActionAllowDevice, ActionBlockDevice:
+      Exit(RunKeptDriverAction(Owner, Source, Tree, Node, Keys[Kind], Titles[Kind]));
+    ActionForget: Exit(RunForget(Owner, Source, Node, Keys[Kind]));
+    ActionInstallDriver: Exit(RunInstallDriver(Owner, Source, Node, Keys[Kind]));
+  end;
   Prefix := Format('action %s %s', [Keys[Kind], Node.Id]);
   FillChar(Action, SizeOf(Action), 0);
   Action.NodeId := Node.KernelId;

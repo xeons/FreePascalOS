@@ -1,0 +1,63 @@
+# The Parity tab's file of the iwlwifi driver (Device Manager design,
+# "Where the Parity tab's data comes from"). Kept in step with
+# docs/architecture/wireless-intel-audit.md.
+driver = "iwlwifi"
+module = "iwlwifi"
+reference = "Linux 7.3.7 drivers/net/wireless/intel/iwlwifi and net/mac80211"
+license = "dual GPL-2.0/BSD, translated"
+audit = "docs/architecture/wireless-intel-audit.md"
+checked = "2026-12"
+
+[[feature]]
+name = "Receive ring, fragmented buffers, one packet a buffer (AX210)"
+state = "implemented"
+note = "rx.c iwl_pcie_rx_handle, next_rb_is_fragment; fixed in the audit"
+
+[[feature]]
+name = "Transmit queues: room, command sequence, reclaim by SSN"
+state = "implemented"
+note = "tx-gen2.c iwl_txq_space, tx.c iwl_pcie_reclaim; fixed in the audit"
+
+[[feature]]
+name = "MPDU checks: CRC, crypto status, duplicates, padding"
+state = "implemented"
+note = "rxmq.c iwl_mvm_rx_mpdu_mq, iwl_mvm_is_dup (management frames too)"
+
+[[feature]]
+name = "Reorder buffer and block ack sessions"
+state = "implemented"
+note = "rxmq.c iwl_mvm_reorder, frame and BAR releases; a fixed pool per session instead of unbounded queues"
+
+[[feature]]
+name = "Host rates for management frames and EAPOL, antenna rotation"
+state = "implemented"
+note = "tx.c iwl_mvm_use_host_rate, iwl_mvm_get_tx_ant"
+
+[[feature]]
+name = "Block ack session idle timeout"
+state = "missing"
+note = "iwl_mvm_agg_rx_received; a session an AP drops without DELBA stays open"
+
+[[feature]]
+name = "Following a channel switch announcement"
+state = "missing"
+note = "the connection is lost and joined again instead"
+
+[[feature]]
+name = "Reassembly of fragmented management frames"
+state = "missing"
+note = "APs do not fragment management frames in practice"
+
+[[feature]]
+name = "Bluetooth coexistence antenna choice for host rates"
+state = "partial"
+note = "the firmware's BT_COEX configuration is sent; the host rate does not avoid the shared antenna"
+
+[[feature]]
+name = "TKIP and WEP networks"
+state = "not-applicable"
+note = "never joined"
+
+[[feature]]
+name = "Monitor mode, AP mode, TDLS, FTM, U-APSD, RSS queues"
+state = "not-applicable"

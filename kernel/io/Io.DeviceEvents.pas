@@ -101,7 +101,8 @@ uses
   Kernel.Mutex,
   Kernel.Clock,
   Memory.KernelHeap,
-  Io.DeviceNodes;
+  Io.DeviceNodes,
+  Io.DeviceTrace;
 
 var
   Lock: TMutex;
@@ -174,6 +175,8 @@ var
   Depth: LongInt;
   Reader: PDeviceEventReader;
 begin
+  if (Node <> nil) and (PDeviceNode(Node)^.TraceSlot <> 0) then
+    TraceNodeEvent(Node, Kind);
   ZeroMemory(@Queued, SizeOf(Queued));
   Queued.Event.Time := UptimeMilliseconds;
   Queued.Event.Kind := Kind;
