@@ -831,6 +831,7 @@ begin
     Card^.JackCount := MaximumJacks;
   if QueryInfo(Card, RequestJackInfo, 0, Card^.JackCount, JackInfoBytes, Info) <> ErrorNone then
     Exit(False);
+  if Card^.JackCount > 0 then
   for Index := 0 to Card^.JackCount - 1 do
   begin
     Entry := Info.Address + Index * JackInfoBytes;
@@ -871,6 +872,7 @@ begin
     Card^.StreamCount := MaximumStreams;
   if QueryInfo(Card, RequestPcmInfo, 0, Card^.StreamCount, PcmInfoBytes, Info) <> ErrorNone then
     Exit(False);
+  if Card^.StreamCount > 0 then
   for Index := 0 to Card^.StreamCount - 1 do
   begin
     Entry := Info.Address + Index * PcmInfoBytes;
@@ -941,6 +943,7 @@ begin
     Card^.ChannelMapCount := MaximumStreams;
   if QueryInfo(Card, RequestChannelMapInfo, 0, Card^.ChannelMapCount, ChannelMapInfoBytes, Info) <> ErrorNone then
     Exit(False);
+  if Card^.ChannelMapCount > 0 then
   for Index := 0 to Card^.ChannelMapCount - 1 do
   begin
     Entry := Info.Address + Index * ChannelMapInfoBytes;
@@ -1009,6 +1012,7 @@ begin
     Card^.ControlCount := MaximumControls;
   if QueryInfo(Card, RequestControlInfo, 0, Card^.ControlCount, ControlInfoBytes, Info) <> ErrorNone then
     Exit(False);
+  if Card^.ControlCount > 0 then
   for Index := 0 to Card^.ControlCount - 1 do
   begin
     Entry := Info.Address + Index * ControlInfoBytes;
