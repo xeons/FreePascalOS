@@ -71,6 +71,17 @@ const
   PpduEndOffset = 124;
   HeaderStatusOffset = 236;
   PayloadOffset = 300;
+  { Inside the parts: rx_frag_info_common.ring2_more_count (the chained
+    buffers htt_rx.c counts), rx_msdu_end_common.info0,
+    rx_msdu_start_common.info1, rx_ppdu_start.rssi_comb. }
+  FragmentRing2MoreCountOffset = 2;
+  MsduEndInfo0Offset = 16;
+  MsduStartInfo1Offset = 8;
+  PpduStartCombinedRssiOffset = 16;
+  MsduStartLengthMask = $3FFF;
+  MsduStartDecapFormatMask = $300;
+  MsduStartDecapFormatShift = 8;
+  MpduStartEncryptTypeShift = 28;
 
   AttentionFirstMpdu = $00000001;
   AttentionLastMpdu = $00000002;
@@ -196,32 +207,35 @@ function DescriptorMsduEnd(Descriptor: PByte): LongWord;
 begin
   { rx_msdu_end_common.info0 after 16 bytes of checksums, key id and
     WAPI PN. }
-  Result := ReadLe32(Descriptor + MsduEndOffset + 16);
+  Result := ReadLe32(Descriptor + MsduEndOffset + MsduEndInfo0Offset);
 end;
 
 function DescriptorMsduLength(Descriptor: PByte): LongWord;
 begin
-  Result := ReadLe32(Descriptor + MsduStartOffset) and $3FFF;
+  Result := ReadLe32(Descriptor + MsduStartOffset) and MsduStartLengthMask;
 end;
 
 function DescriptorDecapFormat(Descriptor: PByte): LongWord;
 begin
-  Result := (ReadLe32(Descriptor + MsduStartOffset + 8) and $300) shr 8;
+  Result := (ReadLe32(Descriptor + MsduStartOffset + MsduStartInfo1Offset) and MsduStartDecapFormatMask) shr
+    MsduStartDecapFormatShift;
 end;
 
 function DescriptorEncryptType(Descriptor: PByte): LongWord;
 begin
-  Result := ReadLe32(Descriptor + MpduStartOffset) shr 28;
+  Result := ReadLe32(Descriptor + MpduStartOffset) shr MpduStartEncryptTypeShift;
 end;
 
 function DescriptorChainedBuffers(Descriptor: PByte): LongWord;
 begin
-  Result := Descriptor[FragmentInfoOffset];
+  { htt_rx.c: rx_desc_frag_info_common->ring2_more_count (the port read
+    ring0_more_count). }
+  Result := Descriptor[FragmentInfoOffset + FragmentRing2MoreCountOffset];
 end;
 
 function DescriptorSignal(Descriptor: PByte): LongInt;
 begin
-  Result := DefaultNoiseFloor + LongInt(Descriptor[PpduStartOffset + 16]);
+  Result := DefaultNoiseFloor + LongInt(Descriptor[PpduStartOffset + PpduStartCombinedRssiOffset]);
 end;
 
 function FrameControl(Header: PByte): Word; inline;

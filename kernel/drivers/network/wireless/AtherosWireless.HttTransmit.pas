@@ -97,6 +97,7 @@ uses
   AtherosWireless.CopyEngine,
   AtherosWireless.Pipes,
   AtherosWireless.Htc,
+  AtherosWireless.HtcFrames,
   AtherosWireless.HttMessages,
   AtherosWireless.HttEvents;
 
