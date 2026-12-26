@@ -86,6 +86,7 @@ uses
   Relay.Service,
   Relay.Classes,
   Relay.Trace,
+  PendingDriversAbi,
   Debug.Output;
 
 procedure Fail(Relay: PRelay; Failure: TRelayFailure);
@@ -130,7 +131,7 @@ var
 begin
   FillMemory(@Hello, SizeOf(Hello), 0);
   Hello.ProtocolMajor := DriverProtocolMajor;
-  Hello.ProtocolMinor := DriverProtocolMinor;
+  Hello.ProtocolMinor := DriverProtocolMinorWithInputLights;
   Hello.OldestMajor := DriverProtocolOldestMajor;
   Hello.CheckFlags := Relay^.CheckFlags;
   CopyText(@Hello.KernelBuild[0], SystemVersionText, SizeOf(Hello.KernelBuild));

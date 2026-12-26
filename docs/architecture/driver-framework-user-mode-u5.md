@@ -1,8 +1,8 @@
 # Driver framework: user-mode drivers, U5 as built
 
-<!-- summary: user-mode drivers stage U5 as built: protocol 1.5, PCI function grants (configuration space through a write policy table, BARs mapped whole pages, ports by call, MSI-X/MSI and INTx interrupts, DMA buffers in a translated IOMMU domain of the function's own, bus mastering, the function's reset, fencing on a crash, IOMMU faults ending the instance), driver.dma-without-iommu, libdriver's PCI bus and virtio PCI transport, virtio-rng dual mode and virtio-input in user mode, the random, input and block classes through the relay, rtl8139test as the DMA test driver, tests, what was not built (rtsx-pci), corrections to the design -->
+<!-- summary: user-mode drivers stage U5 as built: protocol 1.5 and 1.6, PCI function grants (configuration space through a write policy table, BARs mapped whole pages, ports by call, MSI-X/MSI and INTx interrupts, DMA buffers in a translated IOMMU domain of the function's own, bus mastering, the function's reset, fencing on a crash, IOMMU faults ending the instance), driver.dma-without-iommu, libdriver's PCI bus, virtio PCI transport and MMC/SD core, virtio-rng dual mode and virtio-input in user mode (its lock lights through the status queue), the Realtek PCI card reader (rtsx-pci: the PCR, every chip, the SD host, cards as disks) replayed against Linux's own code, the random, input and block classes through the relay, rtl8139test and rtsxtest as test drivers, tests, decisions, corrections to the design -->
 
-Status: **built but the card reader** (stage U5 of the
+Status: **built** (stage U5 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
 "Migration" section), on top of [U4](driver-framework-user-mode-u4.md)
 and [DMA remapping](iommu.md) (phase 7a). This note says what exists,
@@ -12,11 +12,17 @@ design.
 | Stage | State | Where |
 |---|---|---|
 | U0 to U4 | built | [U0](driver-framework-user-mode-u0.md), [U1](driver-framework-user-mode-u1.md), [U2](driver-framework-user-mode-u2.md), [U3](driver-framework-user-mode-u3.md), [U4](driver-framework-user-mode-u4.md) |
-| **U5** | built: PCI function grants, virtio-rng (dual mode) and virtio-input in user mode, rtl8139test's DMA path; host tests and the QEMU test (intel-iommu and amd-iommu); the Realtek PCI card reader (`rtsx_pci`) not built | `kernel/relay` (`Relay.PciDevices`, `Relay.PciPolicy`, `Relay.RandomClass`, `Relay.InputClass`, `Relay.BlockClass`), `kernel/io/Io.DmaRemapping.pas` (grant domains), `kernel/drivers/virtio/Drivers.VirtioRng.pas` (dual mode), `userland/lib/driver` (`Driver.PciBus`, `Driver.GrantPciBus`, `Driver.PciModel`, `Driver.VirtioPci`), `userland/lib/drivers/{virtio-rng,virtio-input,rtl8139test}` |
+| **U5** | built: PCI function grants, virtio-rng (dual mode) and virtio-input in user mode (with its lock lights, protocol 1.6), rtl8139test's DMA path, the Realtek PCI card reader (`rtsx-pci`) with the MMC/SD core in libdriver; host tests (the reader's against Linux 7.3.7's own code) and the QEMU tests (intel-iommu and amd-iommu; the reader's block class through rtsxtest) | `kernel/relay` (`Relay.PciDevices`, `Relay.PciPolicy`, `Relay.RandomClass`, `Relay.InputClass`, `Relay.BlockClass`), `kernel/io/Io.DmaRemapping.pas` (grant domains), `kernel/drivers/virtio/Drivers.VirtioRng.pas` (dual mode), `kernel/drivers/mmc` (built into libdriver too), `userland/lib/driver` (`Driver.PciBus`, `Driver.GrantPciBus`, `Driver.PciModel`, `Driver.VirtioPci`, `Driver.MmcPlatform`, `Driver.MmcCard`), `userland/lib/drivers/{virtio-rng,virtio-input,rtl8139test,rtsx-pci,rtsxtest}`, `tools/RtsxPciReplayTest` |
 | U6 | not started | |
 
 ## What exists
 
+- **Protocol 1.6** (pending: `shared/PendingDriversAbi.inc` until the
+  ABI-dependent commit moves it into `shared/Abi.Drivers.inc` with
+  `DriverProtocolMinor` 6): an input device's lock lights, the
+  capability `DriverInputLights` and the control
+  `DriverControlInputLights` (1244, `Value` the Num, Caps and Scroll
+  Lock bits as Linux's LED codes 0 to 2).
 - **Protocol 1.5** (`shared/Abi.Drivers.inc`, `DriverProtocolMinor`
   5; built behind an interim `shared/PendingDriversAbi.inc` and moved
   in by the last commit): the bus kind
@@ -88,13 +94,24 @@ design.
   table, key repeat with the system's delay and rate, the console's
   input, waking from idle) and a pointing device (motion, positions
   scaled to 0..65535, buttons, both wheels). Keys and buttons held are
-  let go at a restart and at the end.
+  let go at a restart and at the end. A device published with lock
+  lights (`DriverInputLights`, 1.6) is sent its keyboard's Num, Caps
+  and Scroll Lock (`DriverControlInputLights`) when a lock key changes
+  them, once it is published (as Linux's `kbd_start`) and after a
+  restart, one request at a time from the worker, the newest state
+  replacing one not yet sent.
 - **The block class** (`Relay.BlockClass`): a whole disk of the block
   layer from the driver's published medium (block size and count,
   read only, removable, the model, the medium's identity, so a parked
   disk is given back only to the same card); transfers in pieces of a
   pool slot, eight at a time; the medium gone marks the disk removed.
-  Built for the card reader; no driver publishes one yet.
+  The card reader publishes one per card. Once the system runs, a disk
+  published or gone goes through `Io.DiskArrival` as a USB disk does
+  (partitions, `/dev`, volumes mounted or taken away) on a thread of the
+  class's own (`RelayBlock`): those steps wait for the driver's
+  completions, which the relay's worker drains, so the worker cannot
+  run them (before this, a published disk was on the list of block
+  devices but never in `/dev`).
 - **libdriver**: `TPciFunctionBus` (the calls above, BAR access mapped
   or by call, capabilities) over `TGrantPciBus` and the modelled
   `TPciModelBus` (the kernel's configuration policy, DMA faults outside
@@ -115,7 +132,62 @@ design.
   `virtio_input.c`): the configuration read as `virtinput_probe`
   (name, the EV_KEY, EV_REL, EV_ABS bitmaps, ABS_X and ABS_Y), 64
   event buffers kept in the event queue, EV_SYN frames as reports; user
-  mode only (there is no kernel build).
+  mode only (there is no kernel build). The status queue takes the lock
+  lights to the device as `virtinput_status`: a device whose EV_LED
+  bitmap has Num, Caps or Scroll Lock is published with lights, and a
+  lights request becomes one status event (EV_LED, the code, 0 or 1)
+  per light the device has that changed since the last sent (the input
+  core passes only changes; no EV_SYN, which is not passed to a
+  device), in one of 16 eight-byte buffers given back as the device
+  reads them; with none free the change is lost, as
+  `virtinput_send_status`'s failure loses it.
+- **The Realtek PCI card reader** (`userland/lib/drivers/rtsx-pci`,
+  user mode only; Linux 7.3.7's `drivers/misc/cardreader` and
+  `drivers/mmc/host/rtsx_pci_sdmmc.c`, values from the source):
+  - `RtsxPci.Registers` (`rtsx_pci.h`, `rtsx_pcr.h`), `RtsxPci.Pcr`
+    (`rtsx_pcr.c`: the host command buffer, ping-pong buffer, ADMA
+    tables and transfers, the PHY, the clock switch with SSC, card
+    power and over-current protection, ASPM and LTR, L1 substates,
+    runtime idle and suspend, the interrupt with card detect after
+    200 ms, `init_hw` and `init_chip`), and one unit per chip file:
+    RTS5209, RTS5229, RTL8411 (8411, 8411B, 8402), RTS5227 (5227,
+    522A), RTS5249 (5249, 524A, 525A), RTS5260, RTS5261, RTS5228,
+    RTS5264; `RtsxPci.Chips` is `rtsx_pci_ids` and `init_chip`'s
+    switch.
+  - `RtsxPci.Sdmmc` (`rtsx_pci_sdmmc.c`): a host of the MMC/SD core:
+    commands and responses (R2 reversed into the core's words, CRC7
+    and start bit checked), ping-pong data, ADMA data through a 512 KiB
+    32-bit bounce buffer with CMD12 after multi-block commands, the ios
+    (power, bus width, timing, the SSC clock with its depth, VPCLK and
+    double clock, initial mode at 1 MHz and below), the 1.8 V switch,
+    card busy, tuning (the RX phase map and `sd_search_final_phase`),
+    write protect and card detect, SD Express entry on the RTS5261 and
+    RTS5264; `realtek_init_host`'s and `init_extra_caps`'s
+    capabilities, the Lenovo 522A quirk (`MMC_CAP2_NO_WRITE_PROTECT`).
+  - **The MMC/SD core in user mode**: the kernel's `Drivers.Mmc.*`
+    (Linux's `drivers/mmc/core`) built into libdriver with
+    `DRIVER_LIBRARY` over `Driver.MmcPlatform` (the claim, the clock,
+    sleeps), with two capabilities added for the reader
+    (`MmcCapNoMmc`, `MmcCapNoWriteProtect`), and `Driver.MmcCard`
+    around it as `block.c` and `bus.c` are: the card brought up and
+    published as a disk of the block class (read only when the switch
+    or the card's command classes say so), its going told
+    (`DriverBlockMediumGone`) and looked for again, whole-block reads
+    and writes, flushes.
+  - `RtsxPci.Driver`: the PCR probed (MSI on, as `msi_en`), the chip set
+    up, the SD slot's host started, the first rescan; card changes
+    from the interrupt's card detect and the host's timer; runtime idle
+    200 ms after the last use; stop as `rtsx_pci_remove`, or
+    `rtsx_pci_suspend` for a power stop. The manifest has the 14 ids
+    and the class match, DMA, the ASPM right and the configuration
+    writes of the source (0x70F, 0x718-0x71B, 0x80E, 0x818-0x81F); no
+    LTR right (Linux writes no DEVCTL2).
+- **rtsxtest** (`userland/lib/drivers/rtsxtest`, test driver,
+  `driver.test=pci`): the rtsx-pci driver whole on a modelled RTS525A
+  (`RtsxReaderModel`, the host tests' model, now in libdriver's reach
+  with `Driver.PciModel`) with a modelled 16 MiB SD card, bound to
+  QEMU's `pci-testdev` (which it does not touch), as there is no QEMU
+  card reader: the block class end to end.
 - **rtl8139test** (`userland/lib/drivers/rtl8139test`, test driver,
   `driver.test=pci`) and **pcidrivertest**: the RTL8139 with the
   kernel driver's values (8139too's), its ports by call, a 32 KiB ring
@@ -129,16 +201,41 @@ design.
 
 ## Tests
 
-- `make pci-driver-replay-test` (host, 72 checks): the configuration
+- `make pci-driver-replay-test` (host, 81 checks): the configuration
   write policy (every refusal kind, ASPM and LTR masked writes with and
   without the rights, vendor capabilities, ranges, bad accesses), the
   manifests' PCI keys, virtio-rng on a modelled virtio device (status
   order, features, MSI-X vectors, one buffer at a time, a read
   cancelled in flight), virtio-input on a modelled tablet (its
   published capabilities and ranges, frames at SYN_REPORT, buffers
-  given back), rtl8139test on a modelled RTL8139 (loopback through DMA,
+  given back), virtio-input's lock lights on a modelled keyboard (the
+  status queue enabled, published with lights, only changed lights
+  sent in code order, buffers given back, changes past 16 unread
+  buffers lost), rtl8139test on a modelled RTL8139 (loopback through DMA,
   INTx taken during a long loop and acknowledged, hang-irq, bad DMA
   counted as a fault).
+- `make rtsx-pci-replay-test` (host, 152 checks): Linux 7.3.7's own
+  `rtsx_pcr.c` and chip files built on the build machine over kernel
+  stubs (`tools/RtsxPciReplayTest/linux`, golden logs made by `make
+  rtsx-pci-replay-golden LINUX_SOURCE=`) and `RtsxPci.Pcr` run the same
+  scenario on the same reader model (init_chip, power, five clocks,
+  the voltage switch, the ping-pong buffer, the PHY, the pull tables,
+  the LEDs, a card out and in, over-current, runtime idle and run,
+  suspend and resume, runtime suspend) for every id with the registers
+  zero and patterned: 28 logs alike line by line (16,800 accesses);
+  `rtsx_pci_sdmmc.c` and `RtsxPci.Sdmmc` the same for every id
+  (identification, R2, ping-pong and ADMA data with CMD12, the voltage
+  switch, tuning at SDR104, SDR50 and DDR50, write protect, card detect
+  and busy, power off, the card gone): 14 logs alike (104,000
+  accesses); the driver whole on a modelled card (brought up to SDR104
+  with the 1.8 V switch and tuning and published, blocks read and
+  written, a flush, refusals; tuning that finds no phase; the
+  write-protect switch; a card put in and taken out after start; a card
+  taken out mid-transfer).
+- `make rtsx-pci-qemu-test` (QEMU): rtsxtest's card published through
+  the block class as a disk of the block layer, its blocks read by dd
+  (the model's pattern by SHA-256), written elsewhere and read back,
+  the relay counting the requests.
 - `make user-mode-pci-qemu-test` (QEMU; `PCI_TESTS=` picks machines):
   see the script's header. 87 checks: 40 behind `intel-iommu`
   (`intremap=on,caching-mode=on`) and 40 behind `amd-iommu`
@@ -162,15 +259,32 @@ design.
   result-name-check, unsigned-loop-check, interrupt-handler-check,
   incremental-inline-check; the kernel with no warnings.
 
-## What was not built
+## Decisions and what is not driven
 
-- **The Realtek PCI card reader** (`rtsx_pci`, the design's "first
-  real one"). It needs the PCR core (`rtsx_pcr.c` with its per-chip
-  files: about 6,000 lines of Linux), the SD host
-  (`rtsx_pci_sdmmc.c`) and an MMC core in user mode (the kernel's
-  `Drivers.Mmc.*` is kernel code); the block class it would publish
-  through is built and its piece logic host-tested only through the
-  relay's types. Left for its own step.
+- **Nothing of U5 is left unbuilt.** The card reader drives the SD slot;
+  what follows is what it, like Linux's build here, does not.
+- **The memory stick cell** (`rtsx_pci_ms.c`, the PCR's second slot) is
+  not driven: the PCR sets up its pull tables and card power as Linux's
+  does, but no memory stick host is published.
+- **No SD Express in the core.** The RTS5261's and RTS5264's
+  `init_sd_express` is translated and reached through the host, but the
+  core has no SD Express (PCIe) path, so such a card comes up as SD.
+  The RTS5264's factory SD Express test writes link control 2 (target
+  link speed), which the policy always refuses: that write fails and is
+  logged.
+- **No MMC DDR52, HS200 or SDIO** in the core: the reader sets
+  `MMC_CAP2_NO_MMC` on chips without MMC, and SDIO cards are not
+  attached (Linux's host refuses SDIO too: `MMC_CAP2_NO_SDIO`).
+- **Delays under a millisecond are slept for one.** User mode has no
+  microsecond sleep; Linux's `udelay` busy-waits. Functionally the same;
+  a card's bring-up takes longer.
+- **Linux quirks kept and found.** The replay found three of the
+  Pascal vendor-setting decodes wrong (`rts5209_vendor_setting1_valid`,
+  `rts5209_reg_check_ms_pmos`, `rtsx_check_mmc_support`), fixed to the
+  macros' values. Linux's own `rtsx_pci_init_ms_card_pull` calls through
+  the chip's memory stick tables without checking them: the RTS5261,
+  RTS5228 and RTS5264 have none, so Linux would dereference NULL; the
+  harness skips that step for them and the Pascal PCR checks.
 
 ## Design corrections from U5
 

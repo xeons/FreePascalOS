@@ -6,7 +6,7 @@ version = "1.0.0"
 license = "GPL-3.0-or-later"
 reference = "Linux 7.3 drivers/virtio/virtio_input.c, drivers/virtio/virtio_pci_modern_dev.c"
 mode = ["user"]
-protocol = "1.5"
+protocol = "1.6"
 host = "per-device"
 memory-limit = "8M"
 
