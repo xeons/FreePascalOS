@@ -145,6 +145,10 @@ type
     { ar->scan_channel's frequency (0: none). }
     ScanChannel: LongWord;
     ParseTable: array[0..WmiTagMax - 1] of Pointer;
+    { A regulatory event's rules as they are read, and a scan's command
+      as it is built (no heap here). }
+    IncomingRegulatory: TAth11kRegulatoryInfo;
+    ScanCommand: TAth11kScanRequest;
   end;
   PAth11kMac = ^TAth11kMac;
 
@@ -237,7 +241,7 @@ begin
   Mac.BandPresent[Band] := True;
   for Index := 0 to High(Frequencies) do
   begin
-    FillChar(Mac.Channels[Mac.ChannelCount], SizeOf(TAth11kMacChannel), 0);
+    ZeroMemory(@Mac.Channels[Mac.ChannelCount], SizeOf(TAth11kMacChannel));
     Mac.Channels[Mac.ChannelCount].Frequency := Frequencies[Index];
     Mac.Channels[Mac.ChannelCount].Band := Band;
     Mac.Channels[Mac.ChannelCount].MaximumPower := Power;
@@ -268,7 +272,7 @@ var
   Pdev: ^TAth11kPdevCapabilities;
   Capability, Range: PAth11kHalRegCapabilitiesExt;
 begin
-  FillChar(Mac, SizeOf(Mac), 0);
+  ZeroMemory(@Mac, SizeOf(Mac));
   Mac.Platform := Platform;
   Mac.Wmi := Wmi;
   Mac.Radio := Radio;
@@ -416,7 +420,7 @@ var
   Index, Band, Position, Rate, First: Integer;
   Flags: Byte;
 begin
-  FillChar(Capabilities, SizeOf(Capabilities), 0);
+  ZeroMemory(@Capabilities, SizeOf(Capabilities));
   Capabilities.MaximumScanSsids := WlanScanParamsMaxSsid;
   if Capabilities.MaximumScanSsids > MaximumScanSsids then
     Capabilities.MaximumScanSsids := MaximumScanSsids;
@@ -556,7 +560,7 @@ begin
     Channel := @Mac.Channels[Index];
     if Channel^.Disabled then
       Continue;
-    FillChar(Parameters[Count], SizeOf(TAth11kChannelParameter), 0);
+    ZeroMemory(@Parameters[Count], SizeOf(TAth11kChannelParameter));
     Parameters[Count].AllowHt := True;
     Parameters[Count].AllowVht := True;
     Parameters[Count].AllowHe := True;
@@ -729,7 +733,7 @@ end;
 
 function Ath11kMacStartScan(var Mac: TAth11kMac; const Request: TWirelessScanRequest): Boolean;
 var
-  Scan: ^TAth11kScanRequest;
+  Scan: PAth11kScanRequest;
   Index, Status: Integer;
   Timeout, StartedTimeout: LongWord;
 begin
@@ -744,8 +748,8 @@ begin
     Say(Mac, 'scan refused: a scan is running (-EBUSY), state ', Mac.ScanState);
     Exit;
   end;
-  New(Scan);
-  FillChar(Scan^, SizeOf(Scan^), 0);
+  Scan := @Mac.ScanCommand;
+  ZeroMemory(Scan, SizeOf(TAth11kScanRequest));
   Scan^.VdevId := LongWord(Mac.VdevId);
   Scan^.PdevId := Mac.PdevId;
   Scan^.SinglePdevOnly := Mac.SinglePdevOnly;
@@ -776,7 +780,6 @@ begin
   Mac.ScanStarted := False;
   Mac.ScanCompleted := False;
   Status := Ath11kWmiStartScan(Mac.Wmi^, Mac.Radio, Scan^, Timeout);
-  Dispose(Scan);
   if Status = 0 then
   begin
     { ath11k_start_scan. }
@@ -974,7 +977,7 @@ begin
   end;
   if (Header.Status and (WmiRxStatusErrDecrypt or WmiRxStatusErrKeyCacheMiss or WmiRxStatusErrCrc)) <> 0 then
     Exit;
-  FillChar(Info, SizeOf(Info), 0);
+  ZeroMemory(@Info, SizeOf(Info));
   if (Header.Status and WmiRxStatusErrMic) <> 0 then
     Info.Flags := Info.Flags or ReceiveDecryptFailed;
   if (Header.ChanFreq >= Ath11kMin6gFreq) and (Header.ChanFreq <= Ath11kMax6gFreq) then
@@ -1027,10 +1030,10 @@ end;
 
 procedure RegulatoryEvent(var Mac: TAth11kMac; Data: PByte; Length: LongWord; Extended: Boolean);
 var
-  Info: ^TAth11kRegulatoryInfo;
+  Info: PAth11kRegulatoryInfo;
   Status: Integer;
 begin
-  New(Info);
+  Info := @Mac.IncomingRegulatory;
   Status := Ath11kPullRegulatoryChannelList(Data, Length, @Mac.ParseTable[0], Extended, Info^);
   if Status <> 0 then
     Say(Mac, 'failed to extract regulatory info from received event: ', Status)
@@ -1046,7 +1049,6 @@ begin
     if Mac.Started then
       Ath11kMacUpdateChannelList(Mac);
   end;
-  Dispose(Info);
 end;
 
 function Ath11kMacHandleEvent(var Mac: TAth11kMac; Id: LongWord; Data: PByte; Length: LongWord): Boolean;

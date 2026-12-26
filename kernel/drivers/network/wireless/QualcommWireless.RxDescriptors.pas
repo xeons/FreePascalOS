@@ -74,6 +74,9 @@ function Ath11kRxDescriptorOperations(Operation: LongInt): PAth11kRxDescriptorOp
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure Ipq8074TxMeshEnable(TclCommand: PByte);
 begin
   PLongWord(TclCommand + 16)^ := PLongWord(TclCommand + 16)^ or ((LongWord(1) shl 20) and $100000);
@@ -196,9 +199,9 @@ end;
 
 procedure Ipq8074RxDescCopyAttnEnd(First, Last: PByte);
 begin
-  Move((Last + 4)^, (First + 4)^, 68);
-  Move((Last + 76)^, (First + 76)^, 12);
-  Move((Last + 232)^, (First + 232)^, 8);
+  MoveMemory(First + 4, Last + 4, 68);
+  MoveMemory(First + 76, Last + 76, 12);
+  MoveMemory(First + 232, Last + 232, 8);
 end;
 
 function Ipq8074RxDescGetMpduStartTag(Descriptor: PByte): LongWord;
@@ -338,9 +341,9 @@ end;
 
 procedure Qcn9074RxDescCopyAttnEnd(First, Last: PByte);
 begin
-  Move((Last + 4)^, (First + 4)^, 68);
-  Move((Last + 76)^, (First + 76)^, 12);
-  Move((Last + 232)^, (First + 232)^, 8);
+  MoveMemory(First + 4, Last + 4, 68);
+  MoveMemory(First + 76, Last + 76, 12);
+  MoveMemory(First + 232, Last + 232, 8);
 end;
 
 function Qcn9074RxDescGetMpduStartTag(Descriptor: PByte): LongWord;
@@ -475,9 +478,9 @@ end;
 
 procedure Wcn6855RxDescCopyAttnEnd(First, Last: PByte);
 begin
-  Move((Last + 4)^, (First + 4)^, 76);
-  Move((Last + 84)^, (First + 84)^, 12);
-  Move((Last + 240)^, (First + 240)^, 8);
+  MoveMemory(First + 4, Last + 4, 76);
+  MoveMemory(First + 84, Last + 84, 12);
+  MoveMemory(First + 240, Last + 240, 8);
 end;
 
 function Wcn6855RxDescGetMpduStartTag(Descriptor: PByte): LongWord;

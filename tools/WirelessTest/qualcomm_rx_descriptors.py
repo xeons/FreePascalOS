@@ -259,6 +259,9 @@ struct sk_buff;
     unit.append('')
     unit.append('implementation')
     unit.append('')
+    unit.append('uses')
+    unit.append('  Runtime.Memory;')
+    unit.append('')
     for index, (name, result, family, member, kind, parts) in enumerate(found):
         _, args, pascal = signatures[member]
         header = ('function %s(%s): %s;' % (pascal_name(name), args, pascal) if pascal else
@@ -294,7 +297,7 @@ struct sk_buff;
                         '((LongWord(Length) shl %d) and $%X);' % (offset, offset, mask, shift(mask), mask))
         elif kind == 'copy':
             for offset, size in copies[index]:
-                unit.append('  Move((Last + %d)^, (First + %d)^, %d);' % (offset, offset, size))
+                unit.append('  MoveMemory(First + %d, Last + %d, %d);' % (offset, offset, size))
         unit.append('end;')
         unit.append('')
     unit.append('const')

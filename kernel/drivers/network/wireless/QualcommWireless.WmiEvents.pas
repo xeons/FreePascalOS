@@ -149,7 +149,7 @@ function Ath11kPullScanEvent(Data: PByte; Length: LongWord; Table: PPointer; out
 var
   Fixed: PWmiScanEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagScanEvent, Pointer(Fixed));
   if Result = 0 then
     Event := Fixed^;
@@ -188,9 +188,9 @@ var
   Event: PWmiMgmtRxHdr;
   Index: Integer;
 begin
-  FillChar(Header, SizeOf(Header), 0);
+  ZeroMemory(@Header, SizeOf(Header));
   FrameOffset := 0;
-  FillChar(Parse, SizeOf(Parse), 0);
+  ZeroMemory(@Parse, SizeOf(Parse));
   Result := Ath11kWmiTlvWalk(Data, Length, @ManagementVisit, @Parse);
   if Result <> 0 then
     Exit;
@@ -223,7 +223,7 @@ function Ath11kPullManagementTransmitCompletion(Data: PByte; Length: LongWord; T
 var
   Fixed: PWmiMgmtTxComplEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagMgmtTxComplEvent, Pointer(Fixed));
   if Result <> 0 then
     Exit;
@@ -238,7 +238,7 @@ function Ath11kPullVdevStartResponse(Data: PByte; Length: LongWord; Table: PPoin
 var
   Fixed: PWmiVdevStartRespEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagVdevStartResponseEvent, Pointer(Fixed));
   if Result = 0 then
     Event := Fixed^;
@@ -269,7 +269,7 @@ function Ath11kPullPeerDeleteResponse(Data: PByte; Length: LongWord; Table: PPoi
 var
   Fixed: PWmiPeerDeleteRespEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagPeerDeleteRespEvent, Pointer(Fixed));
   if Result <> 0 then
     Exit;
@@ -282,7 +282,7 @@ function Ath11kPullInstallKeyComplete(Data: PByte; Length: LongWord; Table: PPoi
 var
   Fixed: PWmiVdevInstallKeyComplEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagVdevInstallKeyCompleteEvent, Pointer(Fixed));
   if Result <> 0 then
     Exit;
@@ -298,7 +298,7 @@ function Ath11kPullPeerAssocConfirm(Data: PByte; Length: LongWord; Table: PPoint
 var
   Fixed: PWmiPeerAssocConfEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagPeerAssocConfEvent, Pointer(Fixed));
   if Result <> 0 then
     Exit;
@@ -310,7 +310,7 @@ function Ath11kPullRoamEvent(Data: PByte; Length: LongWord; Table: PPointer; out
 var
   Fixed: PWmiRoamEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagRoamEvent, Pointer(Fixed));
   if Result = 0 then
     Event := Fixed^;
@@ -321,7 +321,7 @@ function Ath11kPullPeerKickout(Data: PByte; Length: LongWord; Table: PPointer;
 var
   Fixed: PWmiPeerStaKickoutEvent;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := Fetch(Data, Length, Table, WmiTagPeerStaKickoutEvent, Pointer(Fixed));
   if Result = 0 then
     MoveMemory(@Event.PeerMacaddr.Addr[0], @Fixed^.PeerMacaddr.Addr[0], 6);
@@ -348,7 +348,7 @@ begin
   Index := 0;
   while Index < Count do
   begin
-    FillChar(Target[Index], SizeOf(TCurRegRule), 0);
+    ZeroMemory(@Target[Index], SizeOf(TCurRegRule));
     Target[Index].StartFreq := FieldGet(RegRuleStartFreq, Source[Index].FreqInfo);
     Target[Index].EndFreq := FieldGet(RegRuleEndFreq, Source[Index].FreqInfo);
     Target[Index].MaxBw := FieldGet(RegRuleMaxBw, Source[Index].BwPwrInfo);
@@ -367,7 +367,7 @@ begin
   Index := 0;
   while Index < Count do
   begin
-    FillChar(Target[Index], SizeOf(TCurRegRule), 0);
+    ZeroMemory(@Target[Index], SizeOf(TCurRegRule));
     Target[Index].StartFreq := FieldGet(RegRuleStartFreq, Source[Index].FreqInfo);
     Target[Index].EndFreq := FieldGet(RegRuleEndFreq, Source[Index].FreqInfo);
     Target[Index].MaxBw := FieldGet(RegRuleMaxBw, Source[Index].BwPwrInfo);
@@ -528,7 +528,7 @@ end;
 function Ath11kPullRegulatoryChannelList(Data: PByte; Length: LongWord; Table: PPointer; Extended: Boolean;
   out Info: TAth11kRegulatoryInfo): Integer;
 begin
-  FillChar(Info, SizeOf(Info), 0);
+  ZeroMemory(@Info, SizeOf(Info));
   if Extended then
     Result := PullExtended(Data, Length, Table, Info)
   else

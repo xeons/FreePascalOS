@@ -90,7 +90,14 @@ uses
   QualcommWireless.Htt,
   QualcommWireless.Wmi,
   QualcommWireless.DataPath,
-  QualcommWireless.WmiCommands;
+  QualcommWireless.WmiCommands,
+  QualcommWireless.WmiEvents,
+  QualcommWireless.Mac,
+  Kernel.Mutex,
+  Wireless.Definitions,
+  Wireless.Adapters,
+  Wireless.Devices,
+  Wireless.AdapterRemoval;
 
 const
   StageProbe = 1;
@@ -112,6 +119,14 @@ const
     from DMA chunks of ReceiveChunkBuffers. }
   ReceiveChunkBuffers = 32;
   MaximumReceiveChunks = 256;
+  { How long a routine of the wireless layer waits for the thread. }
+  RequestMilliseconds = 30000;
+  { The thread's wait between its timers' checks. }
+  StationPollMilliseconds = 100;
+  { TQualcommDevice.RequestKind. }
+  RequestNone = 0;
+  RequestScan = 1;
+  RequestCancelScan = 2;
 
 type
   TFirmwareFetch = record
@@ -169,6 +184,23 @@ type
     Wmi: TAth11kWmi;
     DataPath: TAth11kDataPath;
     ReceiveChunks: array[0..MaximumReceiveChunks - 1] of TReceiveChunk;
+    { The radio (mac.c) once WMI is up; a regulatory event that came
+      before it, kept (ab->reg_info_store). }
+    Mac: TAth11kMac;
+    MacReady: Boolean;
+    EarlyRegulatoryValid: Boolean;
+    EarlyRegulatory: TAth11kRegulatoryInfo;
+    EventTable: array[0..WmiTagMax - 1] of Pointer;
+    Wireless: PWirelessDevice;
+    { The wireless layer's routines hand their work to the thread: one at
+      a time (RequestMutex), RequestPending until the thread is done. }
+    RunLoop: Boolean;
+    RequestMutex: TMutex;
+    RequestDone: TEvent;
+    RequestPending: Boolean;
+    RequestKind: Integer;
+    RequestResult: Boolean;
+    RequestScanParameters: TWirelessScanRequest;
   end;
   PQualcommDevice = ^TQualcommDevice;
 
@@ -810,6 +842,8 @@ begin
   SayEnd;
 end;
 
+procedure WmiEvent(Context: Pointer; Id: LongWord; Data: PByte; Length: LongWord); forward;
+
 { ath11k_core_qmi_firmware_ready up to HTC's ready message:
   ath11k_core_start_firmware, ath11k_ce_init_pipes, ath11k_htc_init,
   ath11k_hif_start, ath11k_htc_wait_target. }
@@ -848,6 +882,7 @@ begin
     RXDMAs: one WMI endpoint). }
   ZeroMemory(@WmiPlatform, SizeOf(WmiPlatform));
   WmiPlatform.Context := Device;
+  WmiPlatform.Event := @WmiEvent;
   Ath11kWmiAttach(Device^.Wmi, WmiPlatform, @Device^.Htc, Device^.Parameters^.CreditFlow,
     Device^.Parameters^.SinglePdevOnly, Device^.Parameters^.RxdmaPerPdev, Device^.Parameters^.MaximumRadios);
   ZeroMemory(@HtcPlatform, SizeOf(HtcPlatform));
@@ -884,6 +919,277 @@ begin
   DebugWrite(' bytes');
   SayEnd;
   Result := StartWmi(Device);
+end;
+
+{ --- The station ------------------------------------------------------------------- }
+
+{ The events wmi.c hands on: the radio's, or a regulatory channel list
+  kept for it until it exists. }
+procedure WmiEvent(Context: Pointer; Id: LongWord; Data: PByte; Length: LongWord);
+var
+  Device: PQualcommDevice;
+  Status: Integer;
+begin
+  Device := PQualcommDevice(Context);
+  if Device^.MacReady then
+  begin
+    Ath11kMacHandleEvent(Device^.Mac, Id, Data, Length);
+    Exit;
+  end;
+  if (Id = WmiRegChanListCcEventid) or (Id = WmiRegChanListCcExtEventid) then
+  begin
+    Status := Ath11kPullRegulatoryChannelList(Data, Length, @Device^.EventTable[0],
+      Id = WmiRegChanListCcExtEventid, Device^.EarlyRegulatory);
+    if Status <> 0 then
+      ReportNumber(Device, 'failed to extract regulatory info from received event: ', Status)
+    else if Device^.EarlyRegulatory.StatusCode <> RegSetCcStatusPass then
+      ReportNumber(Device, 'Failed to set the requested Country regulatory setting: ',
+        Device^.EarlyRegulatory.StatusCode)
+    else
+      Device^.EarlyRegulatoryValid := True;
+  end;
+end;
+
+procedure MacFrame(Context: Pointer; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+var
+  Device: PQualcommDevice;
+begin
+  Device := PQualcommDevice(Context);
+  if Device^.Wireless <> nil then
+    WirelessFrameReceived(Device^.Wireless, Frame, Length, Info);
+end;
+
+procedure MacScanFinished(Context: Pointer; Aborted: Boolean);
+var
+  Device: PQualcommDevice;
+begin
+  Device := PQualcommDevice(Context);
+  if Device^.Wireless <> nil then
+    WirelessScanFinished(Device^.Wireless, Aborted);
+end;
+
+procedure MacReport(Context: Pointer; Text: PChar; Value: Int64);
+begin
+  ReportNumber(PQualcommDevice(Context), Text, Value);
+end;
+
+function MacMilliseconds(Context: Pointer): QWord;
+begin
+  Result := UptimeMilliseconds;
+end;
+
+function MacRandom(Context: Pointer): LongWord;
+begin
+  Result := LongWord(RandomQWord);
+end;
+
+{ Hands Kind to the thread and waits for it. }
+function PostRequest(Device: PQualcommDevice; Kind: Integer; const Scan: TWirelessScanRequest): Boolean;
+begin
+  Result := False;
+  AcquireMutex(Device^.RequestMutex);
+  if not Device^.RunLoop or Device^.Stopping then
+  begin
+    ReleaseMutex(Device^.RequestMutex);
+    Report(Device, 'request refused: the device is not running');
+    Exit;
+  end;
+  if Kind = RequestScan then
+    Device^.RequestScanParameters := Scan;
+  Device^.RequestKind := Kind;
+  Device^.RequestResult := False;
+  ResetEvent(Device^.RequestDone);
+  Device^.RequestPending := True;
+  SignalEvent(Device^.InterruptEvent);
+  if WaitForEventWithOptions(Device^.RequestDone, RequestMilliseconds, False) <> WaitSignaled then
+    Report(Device, 'the thread did not take the request in time')
+  else
+    Result := Device^.RequestResult;
+  ReleaseMutex(Device^.RequestMutex);
+end;
+
+var
+  NoScan: TWirelessScanRequest;
+
+function QualcommStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
+begin
+  Result := PostRequest(PQualcommDevice(Context), RequestScan, Request);
+end;
+
+procedure QualcommStopScan(Context: Pointer);
+begin
+  PostRequest(PQualcommDevice(Context), RequestCancelScan, NoScan);
+end;
+
+function QualcommJoin(Context: Pointer; const Join: TWirelessJoin): Boolean;
+begin
+  Report(PQualcommDevice(Context), 'join refused: connecting (vdev start, peers, the data path) is not written yet');
+  Result := False;
+end;
+
+procedure QualcommLeave(Context: Pointer);
+begin
+end;
+
+function QualcommAssociated(Context: Pointer; const Association: TWirelessAssociation): Boolean;
+begin
+  Report(PQualcommDevice(Context), 'association refused: connecting is not written yet');
+  Result := False;
+end;
+
+procedure QualcommPortAuthorized(Context: Pointer; Authorized: Boolean);
+begin
+end;
+
+function QualcommTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
+begin
+  Report(PQualcommDevice(Context), 'management frame refused: management TX by reference is not wired yet');
+  Result := False;
+end;
+
+function QualcommTransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
+begin
+  { Dispatch level: no logging here; the data path is not written. }
+  Result := False;
+end;
+
+function QualcommSetKey(Context: Pointer; const Key: TWirelessKey): Boolean;
+begin
+  Report(PQualcommDevice(Context), 'key refused: key installation is not wired yet');
+  Result := False;
+end;
+
+procedure QualcommRemoveKeys(Context: Pointer);
+begin
+end;
+
+function QualcommSetRadio(Context: Pointer; Enabled: Boolean): Boolean;
+begin
+  Result := Enabled;
+  if not Enabled then
+    Report(PQualcommDevice(Context), 'radio off refused: ath11k_mac_op_stop is not written yet');
+end;
+
+procedure QualcommSetPowerSave(Context: Pointer; Enabled: Boolean);
+begin
+end;
+
+{ The thread's side of a request. }
+procedure ServeRequest(Device: PQualcommDevice);
+begin
+  if not Device^.RequestPending then
+    Exit;
+  case Device^.RequestKind of
+    RequestScan:
+      Device^.RequestResult := Ath11kMacStartScan(Device^.Mac, Device^.RequestScanParameters);
+    RequestCancelScan:
+      begin
+        Ath11kMacCancelScan(Device^.Mac);
+        Device^.RequestResult := True;
+      end;
+  end;
+  Device^.RequestPending := False;
+  SignalEvent(Device^.RequestDone);
+end;
+
+{ The wait of the radio's commands: the interrupt's work, events back
+  into the radio. }
+procedure MacPump(Context: Pointer; Milliseconds: LongWord);
+begin
+  HtcPump(Context, Milliseconds);
+end;
+
+{ ath11k_mac_register and the first ath11k_mac_op_start and
+  ath11k_mac_op_add_interface mac80211 makes, then the thread's loop:
+  the interrupt's work, the requests, the timers. }
+procedure RunStation(Device: PQualcommDevice);
+var
+  Platform: TAth11kMacPlatform;
+  Routines: TWirelessDriverRoutines;
+  Capabilities: TWirelessCapabilities;
+  Address: TWirelessAddress;
+  Status: Integer;
+begin
+  ZeroMemory(@Platform, SizeOf(Platform));
+  Platform.Context := Device;
+  Platform.FrameReceived := @MacFrame;
+  Platform.ScanFinished := @MacScanFinished;
+  Platform.Report := @MacReport;
+  Platform.Pump := @MacPump;
+  Platform.Milliseconds := @MacMilliseconds;
+  Platform.Random := @MacRandom;
+  Ath11kMacInitialize(Device^.Mac, Platform, @Device^.Wmi, 0, Device^.Parameters^.SinglePdevOnly,
+    Device^.Parameters^.IdlePowerSave, Device^.Parameters^.CurrentCountryCodeSupport);
+  { ath11k_regd_update: the rules of the initialization. }
+  if Device^.EarlyRegulatoryValid then
+    Ath11kMacApplyRegulatory(Device^.Mac, Device^.EarlyRegulatory)
+  else
+    Report(Device, 'no regulatory channel list came from the firmware; every channel of the phy is kept');
+  Device^.MacReady := True;
+  if Device^.Parameters^.CurrentCountryCodeSupport and (Device^.Qmi.SmbiosAlpha2[0] <> #0) then
+  begin
+    Status := Ath11kWmiSetCurrentCountry(Device^.Wmi, 0, Device^.Mac.PdevId, Device^.Qmi.SmbiosAlpha2[0],
+      Device^.Qmi.SmbiosAlpha2[1]);
+    if Status <> 0 then
+      ReportNumber(Device, 'failed set cc code for mac register: ', Status);
+  end;
+  Status := Ath11kMacStart(Device^.Mac);
+  if Status <> 0 then
+  begin
+    ReportNumber(Device, 'the radio did not start: ', Status);
+    Exit;
+  end;
+  Status := Ath11kMacAddStation(Device^.Mac);
+  if Status <> 0 then
+  begin
+    ReportNumber(Device, 'the station interface was not created: ', Status);
+    Exit;
+  end;
+  Ath11kMacCapabilities(Device^.Mac, Capabilities);
+  ZeroMemory(@Routines, SizeOf(Routines));
+  Routines.StartScan := @QualcommStartScan;
+  Routines.StopScan := @QualcommStopScan;
+  Routines.Join := @QualcommJoin;
+  Routines.Leave := @QualcommLeave;
+  Routines.Associated := @QualcommAssociated;
+  Routines.PortAuthorized := @QualcommPortAuthorized;
+  Routines.TransmitManagement := @QualcommTransmitManagement;
+  Routines.TransmitData := @QualcommTransmitData;
+  Routines.SetKey := @QualcommSetKey;
+  Routines.RemoveKeys := @QualcommRemoveKeys;
+  Routines.SetRadio := @QualcommSetRadio;
+  Routines.SetPowerSave := @QualcommSetPowerSave;
+  MoveMemory(@Address, @Device^.Mac.Address[0], 6);
+  Device^.RunLoop := True;
+  Device^.Wireless := RegisterWirelessAdapter(Routines, Device, Address, Device^.Parameters^.Name, Capabilities);
+  if Device^.Wireless = nil then
+  begin
+    Device^.RunLoop := False;
+    Report(Device, 'the wireless adapter could not be registered');
+    Exit;
+  end;
+  SayDevice(Device, 'adapter registered: ');
+  DebugWriteDecimal(Capabilities.Bands[0].ChannelCount);
+  DebugWrite(' + ');
+  DebugWriteDecimal(Capabilities.Bands[1].ChannelCount);
+  DebugWrite(' + ');
+  DebugWriteDecimal(Capabilities.Bands[2].ChannelCount);
+  DebugWrite(' channels; scanning only (connecting is not written yet)');
+  SayEnd;
+  while not Device^.Stopping do
+  begin
+    HtcPump(Device, StationPollMilliseconds);
+    ServeRequest(Device);
+    Ath11kMacPoll(Device^.Mac);
+  end;
+  Device^.RunLoop := False;
+  { A request that came as the loop ended is refused. }
+  if Device^.RequestPending then
+  begin
+    Device^.RequestResult := False;
+    Device^.RequestPending := False;
+    SignalEvent(Device^.RequestDone);
+  end;
 end;
 
 { --- Bring-up ---------------------------------------------------------------------- }
@@ -1131,8 +1437,8 @@ begin
     ReportNumber(Device, 'failed to attach DP pdev: ', Status);
     Exit;
   end;
-  Report(Device, 'the data path (dp.c, dp_rx.c, dp_tx.c) and the adapter (mac.c, reg.c) are not written yet; ' +
-    'no adapter');
+  Report(Device, 'the data path at run time (dp_rx.c, dp_tx.c) is not written yet: scanning only');
+  RunStation(Device);
 end;
 
 procedure BringUp(Context: Pointer);
@@ -1159,6 +1465,8 @@ begin
   Device^.Stage := StageOption;
   InitializeEvent(Device^.ThreadEnded, EventKindNotification, False);
   InitializeEvent(Device^.InterruptEvent, EventKindSynchronization, False);
+  InitializeEvent(Device^.RequestDone, EventKindNotification, False);
+  InitializeMutex(Device^.RequestMutex);
   InitializeDeferredCall(Device^.InterruptCall, @InterruptRoutine, Device);
   Node^.DriverContext := Device;
   if not PciReadBar(Pci, Ath11kPciBar, Bar) or Bar.IsIoPort or (Bar.SizeInBytes = 0) then
@@ -1257,6 +1565,10 @@ begin
     Exit(False);
   end;
   Device^.ThreadRunning := False;
+  if Device^.Wireless <> nil then
+    UnregisterWirelessAdapter(Device^.Wireless);
+  Device^.Wireless := nil;
+  Device^.MacReady := False;
   if Device^.MhiRegistered then
     PowerDown(Device);
   if Device^.MessageInterrupt then
