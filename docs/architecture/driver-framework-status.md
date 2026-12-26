@@ -55,7 +55,7 @@ From the rows above (3a, 3b, 4a):
 
 | Item | Linux 7.3.7 | State |
 |---|---|---|
-| UAS, with xHCI streams | `drivers/usb/storage/uas.c`, `uas-detect.h`, `unusual_uas.h`; `drivers/usb/host/xhci-mem.c` (`xhci_alloc_stream_info`), `xhci.c` (`xhci_alloc_streams`), `xhci-ring.c` (stream rings) | see "As built" below |
+| UAS, with xHCI streams | `drivers/usb/storage/uas.c`, `uas-detect.h`, `unusual_uas.h`; `drivers/usb/host/xhci-mem.c` (`xhci_alloc_stream_info`), `xhci.c` (`xhci_alloc_streams`), `xhci-ring.c` (stream rings) | built: see "As built" below |
 | TPM random number generator | `drivers/char/tpm/tpm-chip.c` (`tpm_add_hwrng`, `tpm_hwrng_read`), `tpm2-cmd.c` (`tpm2_get_random`) | built before phase 8 (`Drivers.TpmChips`: `tpm-rng-N` in the entropy sources, `make tpm-test`); row 3b's note was stale |
 | Accelerometers beyond the HID sensor hub's | `drivers/platform/x86/acer-wmi.c` (BST0001), `drivers/iio/accel/bmc150-accel-core.c`, `bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c` | see "As built" below |
 | The MSI EC, MSI WMI | `drivers/platform/x86/msi-ec.c`, `msi-ec.h`, `msi-wmi.c` | see "As built" below |
@@ -89,6 +89,78 @@ From the survey's per-machine gaps and class entries:
 
 What of the second table was built, and what is left, is in "As built"
 below.
+
+### As built: the remaining items
+
+**UAS, with xHCI streams.** Linux 7.3.7's `uas.c`, `uas-detect.h`,
+`unusual_uas.h`, `usb_usual.h` and `usb.c`'s `usb_stor_adjust_quirks`,
+and xHCI's `xhci_alloc_streams`, `xhci_alloc_stream_info`,
+`xhci_calculate_streams_entries` and the stream doorbells and Set TR
+Dequeue fields, read before and compared after:
+
+- xHCI (`Drivers.Xhci`, `Drivers.XhciStreams`): bulk streams on open
+  endpoints (`UsbAllocateStreams`/`UsbFreeStreams`: stream 0 added,
+  each endpoint's companion cutting the count, the context array a
+  power of two capped at MaxPSASize, one Configure Endpoint for all the
+  endpoints with their drop and add flags, unused entries zero), the
+  stream context array refreshed with each ring's resume pointer when
+  an endpoint is programmed again, `can_do_streams` (MaxPSASize of 4
+  entries at least, none on xhci-pci.c's XHCI_BROKEN_STREAMS
+  controllers: Fresco Logic 1000/1009, Etron 7023/7052, VIA 3432,
+  ASMedia 1042), and asynchronous queued bulk transfers
+  (`UsbQueueBulkTransfer`, `UsbWaitQueuedTransfer`,
+  `UsbCancelQueuedTransfer`: up to 16 a device, each on its stream's
+  ring with DB_VALUE's stream, completed from the event ring; a halted
+  stream reset and moved past, a cancelled one stopped and moved past,
+  the endpoint's other streams rung again). Stream sets are freed with
+  the endpoints (interface disabled, device reset, device gone).
+- The `uas` driver (`Drivers.UasProtocol`, `Drivers.UasTransport`, in
+  the usb-storage module): uas_usb_ids (the 24 `unusual_uas.h` entries
+  with their release ranges, then 08/06/50 and 08/06/62), the UAS
+  setting and its pipes by Pipe Usage descriptors over every alternate
+  setting, `uas_use_uas_driver` (the ASMedia bMaxPower, speed, ASMT135
+  string and 32-stream rules, Seagate's NO_ATA_1X, the HIKSEMI MD202,
+  `usb-storage.quirks=` with every letter of `usb_stor_adjust_quirks`,
+  no streams on SuperSpeed), and usb-storage declining an interface uas
+  takes. Commands as `uas_submit_urbs` sends them (status, data on the
+  command's stream, then the COMMAND IU with the simple task attribute
+  and `int_to_scsilun`'s LUN); without streams the data waits for
+  READ READY or WRITE READY; the SENSE IU brings status and sense data
+  (`uas_sense`'s length rules), a RESPONSE IU's code is
+  `uas_evaluate_response_iu`'s host byte, a bad status takes the data
+  off; NO_ATA_1X answers ATA(12)/(16) with `usb_stor_sense_invalidCDB`
+  unsent. Recovery is uas's host reset alone (the device reset, its
+  setting and streams set up again: `uas_post_reset`); Linux sends no
+  task management function (its abort handler always fails), so none is
+  sent. `uas_sdev_configure`'s settings that this disk's commands meet:
+  MAX_SECTORS_64/240, NO_READ_CAPACITY_16 (and FFFFFFFFh as no medium),
+  FIX_CAPACITY and CAPACITY_HEURISTICS, NO_WP_DETECT and ALWAYS_SYNC
+  (no MODE SENSE), `read_before_ms` (block 0 read before MODE SENSE);
+  the disk sends no FUA, WRITE SAME, REPORT LUNS, REPORT SUPPORTED
+  OPERATION CODES or caching page, so those flags change nothing. The
+  SCSI class's transport name is `uas`. A resume from suspend to RAM
+  sets the setting and streams up again (`uas_reset_resume`); a
+  driver stop frees the streams and goes back to setting 0; before a
+  restart every UAS disk is put back in setting 0 and reset
+  (`uas_shutdown`, through the new `Io.RestartRoutines`). uas has no
+  `supports_autosuspend`, as in Linux.
+- Differences: the block class sends one request at a time, so a UAS
+  disk has one command in flight (tag 1, stream 1) though its queue
+  depth (`can_queue`, 16 on QEMU's usb-uas, 32 at high speed less 2) is
+  worked out and logged as Linux's; data goes through a 64 KiB bounce
+  buffer of the controller's (no scatter-gather lists); a data
+  transfer that fails (DID_ERROR, which Linux's midlayer sends again as
+  it is) goes to the host reset at once, as a timeout does.
+- Tests: `make usb-descriptor-test` (112 checks of streams and UAS
+  against Linux's values: MaxPSASize, the allocations, MaxPStreams/LSA,
+  stream context entries, DB_VALUE, Set TR Dequeue's fields, a
+  Bulk-Only plus UAS bridge's descriptors, every `uas_use_uas_driver`
+  rule, the table, the quirk letters, the IU layouts, sense lengths,
+  response codes, the disk settings); `make uas-qemu-test` (QEMU's
+  usb-uas on a SuperSpeed port with streams and on a USB 2 controller
+  without, the file system read and write tests on both and the images
+  checked on the host, a Bulk-Only stick left to usb-storage, a
+  rebind, an unplug, the restart's reset).
 
 What phase 6 found:
 

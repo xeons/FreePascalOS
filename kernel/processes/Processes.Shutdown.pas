@@ -75,6 +75,7 @@ uses
   Io.Startup,
   Io.BootLogFile,
   Io.AcpiSleep,
+  Io.RestartRoutines,
   Processes.Thread,
   Processes.Termination,
   Processes.EndRequests,
@@ -209,7 +210,10 @@ begin
     PowerActionOff:
       EnterSleepState(5);
     PowerActionReboot:
-      ResetMachine;
+      begin
+        RunRestartRoutines;
+        ResetMachine;
+      end;
   end;
   Report('it is now safe to turn the machine off');
   HaltForever;

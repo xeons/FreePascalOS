@@ -235,7 +235,7 @@ table.
 |---|---|---|---|
 | HID | `drivers/hid/usbhid/hid-core.c`, `drivers/hid/hid-core.c` (translate) | `Drivers.UsbHid`, `Drivers.UsbKeyboard`, `Drivers.UsbPointer`, `Drivers.HidReports`, `Drivers.UsbControlKeys` | becomes a HID **transport** under the HID core; see "Input" |
 | Mass storage: bulk-only | `drivers/usb/storage/usb.c`, `transport.c`, `unusual_devs.h` (translate) | `Drivers.UsbStorage*` | boot set; uses the SCSI command layer |
-| Mass storage: UAS | `drivers/usb/storage/uas.c` (behaviour only) | none (UAS devices are used through their bulk-only setting) | streams on bulk endpoints (xHCI stream contexts), command queueing, task management for aborts; `unusual_uas.h`'s deny list |
+| Mass storage: UAS | `drivers/usb/storage/uas.c` (behaviour only) | `Drivers.UasProtocol`, `Drivers.UasTransport` (driver `uas`), streams in `Drivers.Xhci`/`Drivers.XhciStreams` | built (driver-framework-status.md, "As built: the remaining items"); one command in flight, as the block class sends them; Linux sends no task management either |
 | Audio 1.0, 2.0, 3.0 | `sound/usb/` (`card.c`, `quirks.c`; translate) | `Drivers.UsbAudio` (class 1.0) | class 2.0 (clock entities, feedback endpoints, implicit feedback), the quirk table; see "Sound" |
 | Video (UVC) | `drivers/media/usb/uvc/` (translate) | `Drivers.UsbVideo*`, `Drivers.Uvc*` | moves to user mode (phase U2) |
 | CDC ACM, serial adapters | `drivers/usb/class/cdc-acm.c`, `drivers/usb/serial/ftdi_sio.c` (translate; the other adapters' files to be checked one by one) | none | user mode; publishes serial ports |

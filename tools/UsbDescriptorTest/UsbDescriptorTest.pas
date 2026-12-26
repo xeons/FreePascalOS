@@ -59,7 +59,8 @@ uses
   XhciBookkeepingTests,
   UsbHubTests,
   UsbQmkKeyboardTests,
-  UsbStorageStatusTests;
+  UsbStorageStatusTests,
+  UasTests;
 
 const
   { HID specification, appendix E.6: the boot keyboard (63 bytes). }
@@ -479,6 +480,7 @@ begin
   TestXhciBookkeeping;
   TestUsbHubs;
   TestUsbStorageStatus;
+  TestUas;
   if Failures > 0 then
   begin
     WriteLn('USB DESCRIPTOR TEST FAILED: ', Failures, ' checks');

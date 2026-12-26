@@ -1111,6 +1111,14 @@ usb-hub-qemu-test: esp $(TEST_DISK) $(SYSTEM_DISK)
 # A system stick behind a hub that loses its first two statuses (Bulk-Only
 # reset recovery, then a reset of the device in place) and whose primary
 # GPT entries are damaged (the backup used); also run by make test.
+# USB Attached SCSI in QEMU: usb-uas disks on a SuperSpeed port (bulk
+# streams) and on a high speed one (READ READY and WRITE READY), the file
+# system tests on both, a rebind, a hot plug and the restart's
+# uas_shutdown (scripts/test-uas.py).
+.PHONY: uas-qemu-test
+uas-qemu-test: esp $(TEST_DISK)
+	scripts/test-uas.py $(ESP_DIRECTORY) $(BUILD_DIRECTORY)/test-disk-usb.img
+
 .PHONY: usb-storage-recovery-test
 usb-storage-recovery-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-storage-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -2192,7 +2200,9 @@ audio-equalizer-test: $(AUDIO_EQUALIZER_TEST)
 # hubs: route strings, translators, hub descriptors and port status
 # (Drivers.UsbTopology, Drivers.UsbHubDescriptors), the controller's
 # supported protocols (Drivers.XhciProtocols), USB mass storage's status
-# checks and recovery ladder (Drivers.UsbStorageStatus).
+# checks and recovery ladder (Drivers.UsbStorageStatus), xHCI bulk
+# streams' arithmetic (Drivers.XhciStreams) and USB Attached SCSI's
+# setting, quirks and information units (Drivers.UasProtocol).
 USB_DESCRIPTOR_TEST := build/tools/UsbDescriptorTest
 # The host's runtime units (Runtime.Atomic: barriers) for host tests of
 # kernel code that uses them.
@@ -2204,6 +2214,7 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.UsbHubDescriptors.pas kernel/drivers/usb/Drivers.XhciProtocols.pas \
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
 		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
+		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
 		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \

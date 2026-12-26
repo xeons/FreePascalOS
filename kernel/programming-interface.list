@@ -80,6 +80,7 @@ Io.PciLineInterrupts
 
 [subject the device manager]
 Io.DeviceNodes
+Io.RestartRoutines
 Io.DeviceManager
 Io.DeviceMatching
 Io.DeviceComposites

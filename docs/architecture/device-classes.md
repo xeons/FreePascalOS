@@ -225,8 +225,9 @@ logical unit as `H:C:T:L` with Linux's attributes (`type`, `vendor`,
 `iorequest_cnt`, `iodone_cnt`, `ioerr_cnt`) and the last sense. On it:
 usb-storage's Bulk-Only transport (REQUEST SENSE after a failed
 command, the disposition instead of its own retry rule) and AHCI's
-ATAPI drives (a failed packet recovers the port, then REQUEST SENSE).
-No UAS driver exists yet.
+ATAPI drives (a failed packet recovers the port, then REQUEST SENSE),
+and uas (the SENSE IU's sense data, the same disposition; transport
+`uas`: driver-framework-status.md, "As built: the remaining items").
 
 ## Card hosts and memory cards
 

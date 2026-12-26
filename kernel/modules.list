@@ -105,10 +105,35 @@ rule dt dt:brcm,bcm2712-sdhci
 class boot
 
 module usb-storage
-description USB mass storage (bulk-only transport)
+description USB mass storage (bulk-only transport and USB Attached SCSI)
 roots Drivers.UsbStorage
 entry usb-drivers Drivers.UsbStorage RegisterUsbStorageDriver
 rule usb usb:ic08isc06ip50
+rule usb usb:ic08isc06ip62
+rule usb usb:v054Cp087Dd0000-9999
+rule usb usb:v059Fp105Fd0000-9999
+rule usb usb:v059Fp1061d0000-9999
+rule usb usb:v0781p55E8d0000-9999
+rule usb usb:v090Cp2000d0000-9999
+rule usb usb:v0984p0301d0128
+rule usb usb:v0B05p1932d0000-9999
+rule usb usb:v0BC2p331Ad0000-9999
+rule usb usb:v125FpA94Ad0160
+rule usb usb:v13FDp3940d0000-0309
+rule usb usb:v152Dp0539d0000-9999
+rule usb usb:v152Dp0567d0000-9999
+rule usb usb:v152Dp0578d0000-9999
+rule usb usb:v152Dp0583d0000-9999
+rule usb usb:v154BpF009d0000-9999
+rule usb usb:v154BpF00Bd0000-9999
+rule usb usb:v154BpF00Dd0000-9999
+rule usb usb:v17EFp3899d0000-9999
+rule usb usb:v2109p0711d0000-9999
+rule usb usb:v2537p1068d0000-9999
+rule usb usb:v357Dp7788d0000-9999
+rule usb usb:v4971p1012d0000-9999
+rule usb usb:v4971p8017d0000-9999
+rule usb usb:v4971p8024d0000-9999
 class boot
 
 module usb-hid
