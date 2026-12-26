@@ -153,8 +153,16 @@ was, so the machine always boots to a picture:
   each VBT Type-C output as the firmware left it ("Type-C ports as the
   firmware left them").
   `Drivers.IntelDpMstStreams` holds the MST stream steps of
-  `intel_dp_mst.c` around the payload table and ACT. Neither is called
-  from the modeset yet. See
+  `intel_dp_mst.c` around the payload table and ACT, and
+  `Drivers.IntelDpMstConfig` the MST link configuration.
+  `Drivers.IntelTypecLinks` has the Type-C encoder hooks, the Dekel
+  PHY's DP mode and the TC HPD values. With `intel.modeset=on` on
+  display 12/13, `Drivers.IntelTypecDisplay` runs the ports: TC HPD
+  interrupts, a detection thread, a topology manager per port, MST
+  connectors, the out-of-band hotplug, and suspend and resume. USB-C
+  and MST monitors are detected and listed, but a dark port cannot be
+  lit until the DDI enable below exists; the atomic check refuses it.
+  See
   [usb-typec-displayport.md](usb-typec-displayport.md) and
   [displayport-mst.md](displayport-mst.md).
 - **Scanout buffers** are bound into the GGTT at 256 KiB alignment
@@ -226,8 +234,10 @@ declared in `shared/Abi.GraphicsIntel.inc`):
   linux-firmware's `adlp_dmc.bin` when the download is there, the mode
   read back from transcoder timings, the DisplayPort link training
   state machine against scripted sinks, the Type-C ports
-  (`TypecPortTests`: `intel_tc.c` against a model FIA and TCSS) and the
-  MST stream steps (`MstStreamTests`); 1358 checks.
+  (`TypecPortTests`: `intel_tc.c` against a model FIA and TCSS), the
+  Type-C hooks and HPD (`TypecLinkTests`), the MST stream steps
+  (`MstStreamTests`) and the MST link configuration
+  (`MstConfigTests`); 1490 checks.
 - QEMU cannot emulate this GPU: `scripts/test-virtio-gpu.py` and the
   other display tests show that nothing else changed.
 - On the laptop: the checklist "Intel graphics on real hardware" in
@@ -295,7 +305,8 @@ Written, built, host-tested where pure, not yet run on the hardware:
   register dumps from the laptop): PLL/PHY programming and link training
   at a new rate, the combo PHY calibration, Type-C (Dekel) PHYs and FIA,
   CDCLK changes (pcode), HDMI modes, enabling dark ports, HPD-driven
-  hotplug of new monitors, PSR.
+  hotplug of new monitors on the combo PHY ports (Type-C ports have
+  it), PSR.
 - Suspend to RAM (`Drivers.IntelSuspend`): the GT restarted fully, the
   GGTT rewritten; the display replayed from saved registers with eDP fast
   link training (a best effort until full modesetting).
