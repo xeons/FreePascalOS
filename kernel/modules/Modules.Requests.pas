@@ -57,7 +57,11 @@
 
   Each module is loaded and its devices bound before the next one
   loads, with the last known good record written before each, so a
-  machine that stops in a start names the module that stopped it.
+  machine that stops in a start names the module that stopped it. A
+  device that more than one of the pass's modules match waits until the
+  last of them is loaded (tried), then is bound by the best ranked of
+  their drivers: which driver takes it does not depend on the order the
+  modules load in (the record names the last of them).
 
   /dev/modules: reading it lists the modules (loaded, with their
   address, size and signature, or not), writing "load NAME" loads one
@@ -186,6 +190,13 @@ var
   Wanted: array[0..MaximumIndexModules - 1] of Boolean;
   WantedOrder: array[0..MaximumIndexModules - 1] of LongInt;
   WantedCount: LongInt;
+  { Wanted by this pass and not loaded yet (tried): a node one of these
+    matches is not offered to the drivers there are until it has been
+    (NodeAwaitsWantedModule). }
+  Pending: array[0..MaximumIndexModules - 1] of Boolean;
+  { OfferToNewDrivers left a node for a pending module: a module that
+    then fails to load still offers it. }
+  NodesDeferred: Boolean;
   { A disabled module's stand-in registered while collecting: the nodes
     are offered again to say so. }
   StandInsAdded: Boolean;
@@ -509,8 +520,47 @@ begin
   if Wanted[Position] then
     Exit;
   Wanted[Position] := True;
+  Pending[Position] := True;
   WantedOrder[WantedCount] := Position;
   Inc(WantedCount);
+end;
+
+{ The index's rule Rule matches Node (the index lock held). }
+function RuleMatchesNode(Rule: LongInt; Node: PDeviceNode): Boolean;
+var
+  Table: array[0..1] of TDeviceMatch;
+  Driver: TDriverDescription;
+begin
+  ZeroMemory(@Driver, SizeOf(Driver));
+  Table[0] := Index.Rules[Rule].Match;
+  Table[1] := EndOfMatches;
+  Driver.Name := Index.Modules[Index.Rules[Rule].Module].Name;
+  Driver.Bus := Table[0].Bus;
+  if Index.Rules[Rule].UsbDevice then
+    Driver.Flags := DriverFlagUsbDevice;
+  Driver.Matches := @Table[0];
+  Result := DriverMatchesNode(@Driver, Node);
+end;
+
+{ A module this pass wants and has not loaded yet matches Node: the
+  node waits for it, so that its driver is chosen among all the
+  drivers the pass brings for it (by rank, not by which module loaded
+  first), as before modules were loaded one at a time and as udev
+  loads every module a modalias names before the device is bound by
+  the best of them. Takes the index lock. }
+function NodeAwaitsWantedModule(Node: PDeviceNode): Boolean;
+var
+  Rule: LongInt;
+begin
+  Result := False;
+  AcquireMutex(IndexLock);
+  for Rule := 0 to Index.RuleCount - 1 do
+    if Pending[Index.Rules[Rule].Module] and RuleMatchesNode(Rule, Node) then
+    begin
+      Result := True;
+      Break;
+    end;
+  ReleaseMutex(IndexLock);
 end;
 
 { Wants the modules whose rules match Node (the index lock held). True
@@ -519,8 +569,6 @@ function LoadModulesForNode(Node: PDeviceNode): Boolean;
 var
   Rule: LongInt;
   Position: LongInt;
-  Table: array[0..1] of TDeviceMatch;
-  Driver: TDriverDescription;
 begin
   Result := False;
   for Rule := 0 to Index.RuleCount - 1 do
@@ -529,15 +577,7 @@ begin
     if ((States[Position] <> ModuleStateAvailable) and (States[Position] <> ModuleStateDisabled)) or
        not (Index.Modules[Position].LoadClass in [ModuleLoadDemand, ModuleLoadBoot]) then
       Continue;
-    ZeroMemory(@Driver, SizeOf(Driver));
-    Table[0] := Index.Rules[Rule].Match;
-    Table[1] := EndOfMatches;
-    Driver.Name := Index.Modules[Position].Name;
-    Driver.Bus := Table[0].Bus;
-    if Index.Rules[Rule].UsbDevice then
-      Driver.Flags := DriverFlagUsbDevice;
-    Driver.Matches := @Table[0];
-    if not DriverMatchesNode(@Driver, Node) then
+    if not RuleMatchesNode(Rule, Node) then
       Continue;
     if (States[Position] = ModuleStateAvailable) and SafeModeLeavesOut(Position) then
     begin
@@ -547,7 +587,7 @@ begin
     end;
     if States[Position] = ModuleStateDisabled then
     begin
-      if RegisterDisabledStandIn(Position, Driver.Bus, Index.Rules[Rule].UsbDevice) then
+      if RegisterDisabledStandIn(Position, Index.Rules[Rule].Match.Bus, Index.Rules[Rule].UsbDevice) then
       begin
         Result := True;
         StandInsAdded := True;
@@ -591,16 +631,22 @@ begin
     RecordModuleStarting(Index.Modules[Position].Name);
     AcquireMutex(IndexLock);
     Loaded := LoadIndexModule(Position);
+    Pending[Position] := False;
     ReleaseMutex(IndexLock);
     if Loaded then
-    begin
       Result := True;
+    if Loaded or NodesDeferred then
+    begin
+      NodesDeferred := False;
       OfferToNewDrivers;
     end;
   end;
   AcquireMutex(IndexLock);
   for Item := 0 to WantedCount - 1 do
+  begin
     Wanted[WantedOrder[Item]] := False;
+    Pending[WantedOrder[Item]] := False;
+  end;
   WantedCount := 0;
   ReleaseMutex(IndexLock);
   if StandInsAdded then
@@ -635,6 +681,11 @@ begin
     Better := NewDriverOutrankingGeneric(Node);
     if (Better = nil) or not NodeCanStop(Node) then
       Continue;
+    if NodeAwaitsWantedModule(Node) then
+    begin
+      NodesDeferred := True;
+      Continue;
+    end;
     Action := PAbiDeviceAction(AllocateZeroedKernelMemory(SizeOf(TAbiDeviceAction)));
     if Action = nil then
       Exit;
@@ -681,23 +732,25 @@ begin
   for Position := 0 to Count - 1 do
   begin
     Node := FindDeviceNode(Ids[Position]);
-    if (Node <> nil) and (Node^.State = DeviceStateNoDriver) then
+    if (Node <> nil) and (Node^.State = DeviceStateNoDriver) and NodeAwaitsWantedModule(Node) then
     begin
-      OfferNodeToNewDrivers(Node);
-      if Node^.State = DeviceStateNoDriver then
-        Ids[Position] := NoNode;
+      NodesDeferred := True;
+      Ids[Position] := NoNode;
     end
+    else if (Node <> nil) and (Node^.State = DeviceStateNoDriver) then
+      OfferNodeToNewDrivers(Node)
     else
       Ids[Position] := NoNode;
   end;
   BindDevices;
-  { The nodes the new drivers took: their "[devices]" lines again, as
-    the boot list wrote them before the modules were there. }
+  { The nodes the new drivers took, offered or claimed with another
+    (a USB function's other interfaces): their "[devices]" lines again,
+    as the boot list wrote them before the modules were there. }
   for Position := 0 to Count - 1 do
     if Ids[Position] <> NoNode then
     begin
       Node := FindDeviceNode(Ids[Position]);
-      if Node <> nil then
+      if (Node <> nil) and (Node^.State <> DeviceStateNoDriver) then
         WriteDeviceNodeLine(Node);
     end;
   FreeKernelMemory(Ids);

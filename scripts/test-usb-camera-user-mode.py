@@ -359,10 +359,19 @@ def run_user_mode():
     boot = machine.text()
     port = re.search(r'\[usb\] Port (\S+): device 46F4:0002', boot)
     location = port.group(1) if port else '?'
+    # usb-iso-test is a module (phase 5): the boot pass binds the
+    # interface, so the device manager's line follows the relay's (with
+    # the half built in, BUILTIN=, the USB enumeration's line does). It
+    # takes the device first although usb-audio's module matches it too:
+    # the best ranked driver binds whatever order the modules load in.
     machine.check('at boot the audio device\'s control interface is bound to a relay waiting for usbisotest',
                   port and re.search(r'is driven from user mode by usbisotest once it is installed\s*[\r\n]+'
-                                     r'\[usb\] Port ' + re.escape(location) + r': interface 0 [^\r\n]*'
-                                     r'driver usbisotest', boot))
+                                     r'(\[usb\] Port ' + re.escape(location) + r': interface 0 [^\r\n]*'
+                                     r'driver usbisotest|\[devices\] ' + re.escape(location) +
+                                     r':1\.0 46F4:0002 [^\r\n]*: started, usbisotest)', boot))
+    machine.check('usb-audio, whose module also matches it, never had the interface',
+                  port and not re.search(r'\[devices\] ' + re.escape(location) + r':1\.0 [^\r\n]*: started, audio',
+                                         boot))
     for number in ('0', '1'):
         machine.check('%s:1.%s started, usbisotest (the streaming interface claimed with the function)' %
                       (location, number),

@@ -1104,7 +1104,10 @@ counts (`Sys.DriverBootState`); `/dev/modules` says `safe-mode on`.
 
 **Last known good** (`Modules.LastKnownGood`): the boot pass and the
 module thread now load one module at a time, each with its devices
-bound before the next (the module's starts are the risky part), and
+bound before the next (the module's starts are the risky part; a
+device several of the pass's modules match waits for the last of them,
+so the best ranked driver takes it: module-loader.md, "Demand
+loading"), and
 before each load a 64-byte record "starting NAME" is written in place
 and synced to the disk (the file system's journal commit); "settled"
 once the pass is done. Kept in `/var/lib/drivers/last-start` on the

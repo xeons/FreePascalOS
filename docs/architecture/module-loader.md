@@ -322,6 +322,19 @@ which is what Linux's aperture helpers do for a DRM driver loaded after
   binding will (`DriverMatchesNode`). Like modaliases, the index may
   load a module whose driver then declines; it never misses one whose
   rule matches.
+- **The best driver whatever the load order.** Modules load one at a
+  time, each with its devices bound before the next (phase 8's last
+  known good), so a node that several of the pass's modules match
+  waits until the last of them has been loaded or has failed
+  (`NodeAwaitsWantedModule`), and is then bound by the best ranked of
+  their drivers. Before, QEMU's USB audio device went to the generic
+  `usb-audio`, whose module happened to load first, and its
+  vendor-specific test driver `usb-iso-test` had to take it from a
+  started driver afterwards. udev loads every module a modalias names
+  before Linux binds, and Linux's driver core never takes a bound
+  device back for a later driver; ranking here is NT's (the best
+  ranked driver of all candidates), so the choice is made before the
+  first start.
 - A module is loaded once; one that fails is marked failed and not
   tried again for every device (`drivers load` tries again).
 - Registering a driver once binding has started takes the binding
