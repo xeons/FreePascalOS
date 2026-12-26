@@ -27,7 +27,9 @@
   host: TModelI2cBus is a TI2cDeviceBus whose device is a memory with
   an address pointer (as an EEPROM or a register file: a transfer's
   first written byte, or two with SixteenBitAddress, sets the pointer;
-  reads go on from it, rolling over), behind a controller of the
+  reads go on from it, rolling over; a chip of several addresses has
+  BankSize bytes behind each of the addresses it claimed, as a 24c04's
+  two banks of 256), behind a controller of the
   functionality given (an SMBus-only host refuses plain transfers, as
   the kernel would). Its GPIO lines, ACPI methods (a fixed integer or
   buffer each), _DSM functions and notifications are tables the test
@@ -70,6 +72,10 @@ type
     FNotify: TModelInterrupt;
     procedure Note(const Text: string);
     function Check(Wanted: LongWord): LongInt;
+    { The memory's start of the address transfers go to (BankSize a
+      claimed address). }
+    function BankStart: LongWord;
+    function AtText: string;
     function ReadMemory(Count: LongWord): TBytes;
   public
     I2c: TAbiGrantI2cDescription;
@@ -86,6 +92,12 @@ type
     Notifications: array of LongWord;
     Power: LongWord;
     Transfers: LongInt;
+    { The chip's other addresses: claimed (1: only its own), the bytes
+      behind each (256 by default), the bus's other devices' addresses
+      (a claim of one is ErrorBusy). }
+    AddressCount: LongWord;
+    BankSize: LongWord;
+    BusyAddresses: array of Word;
     constructor Create(Functionality: LongWord; const ClientName: string; Size: LongWord);
     destructor Destroy; override;
     procedure AddMethod(const Name: string; Value: QWord);
@@ -96,6 +108,7 @@ type
     function WriteRegister(Index: LongWord; Offset: QWord; Width: LongWord; Value: QWord): LongInt; override;
     function ConnectInterrupt(Index: LongWord; out Interrupt: TDeviceInterrupt): LongInt; override;
     function DescribeI2c(out Description: TAbiGrantI2cDescription): LongInt; override;
+    function ClaimAddresses(Count, Shift: LongWord; out Addresses: TI2cAddressList): LongInt; override;
     function Transfer(const WriteData: TBytes; ReadLength: LongWord; out ReadData: TBytes): LongInt; override;
     function Smbus(Protocol: LongWord; IsRead: Boolean; Command: Byte; var Data: TBytes): LongInt; override;
     function DescribeGpio(out Description: TAbiGrantGpioDescription): LongInt; override;
@@ -148,6 +161,8 @@ begin
     for Index := 0 to Size - 1 do
       Memory[Index] := Byte(Index * 7 + 3);
   Power := GrantPowerD0;
+  AddressCount := 1;
+  BankSize := 256;
 end;
 
 destructor TModelI2cBus.Destroy;
@@ -166,8 +181,23 @@ begin
   FLog.Add(Text);
 end;
 
+function TModelI2cBus.BankStart: LongWord;
+begin
+  Result := FAddressIndex * BankSize;
+end;
+
+function TModelI2cBus.AtText: string;
+begin
+  Result := '';
+  if FAddressIndex > 0 then
+    Result := Format(' at %d', [FAddressIndex]);
+end;
+
 function TModelI2cBus.Check(Wanted: LongWord): LongInt;
 begin
+  { The relay's policy: an address the grant has not claimed. }
+  if FAddressIndex >= AddressCount then
+    Exit(ErrorAccessDenied);
   if (I2c.Functionality and Wanted) = 0 then
     Exit(ErrorUnsupported);
   Inc(Transfers);
@@ -257,13 +287,44 @@ begin
   Result := ErrorNone;
 end;
 
+function TModelI2cBus.ClaimAddresses(Count, Shift: LongWord; out Addresses: TI2cAddressList): LongInt;
+var
+  Index, Other: LongInt;
+  Address: LongWord;
+begin
+  Addresses := nil;
+  Note(Format('claim %d addresses shift %d', [Count, Shift]));
+  if (Count = 0) or (Count > DriverI2cMaximumAddresses) or (Shift > 3) then
+    Exit(ErrorInvalidArgument);
+  SetLength(Addresses, Count);
+  Addresses[0] := I2c.Address;
+  for Index := 1 to LongInt(Count) - 1 do
+  begin
+    Address := LongWord(I2c.Address) + (LongWord(Index) shl Shift);
+    if (Address = 0) or (Address > $7F) then
+    begin
+      Addresses := nil;
+      Exit(ErrorInvalidArgument);
+    end;
+    for Other := 0 to High(BusyAddresses) do
+      if BusyAddresses[Other] = Address then
+      begin
+        Addresses := nil;
+        Exit(ErrorBusy);
+      end;
+    Addresses[Index] := Word(Address);
+  end;
+  AddressCount := Count;
+  Result := ErrorNone;
+end;
+
 function TModelI2cBus.Transfer(const WriteData: TBytes; ReadLength: LongWord; out ReadData: TBytes): LongInt;
 var
   Index: LongInt;
   First: LongInt;
 begin
   ReadData := nil;
-  Note(Format('i2c write %d read %d', [Length(WriteData), ReadLength]));
+  Note(Format('i2c write %d read %d', [Length(WriteData), ReadLength]) + AtText);
   Result := Check(DriverI2cFunctionI2c);
   if Result <> ErrorNone then
     Exit;
@@ -272,12 +333,12 @@ begin
   begin
     if SixteenBitAddress and (Length(WriteData) >= 2) then
     begin
-      Position := (LongWord(WriteData[0]) shl 8) or WriteData[1];
+      Position := BankStart + ((LongWord(WriteData[0]) shl 8) or WriteData[1]);
       First := 2;
     end
     else
     begin
-      Position := WriteData[0];
+      Position := BankStart + WriteData[0];
       First := 1;
     end;
     for Index := First to High(WriteData) do
@@ -297,7 +358,7 @@ var
   Count: LongWord;
   Block: TBytes;
 begin
-  Note(Format('smbus %d %s command %d', [Protocol, BoolToStr(IsRead, 'read', 'write'), Command]));
+  Note(Format('smbus %d %s command %d', [Protocol, BoolToStr(IsRead, 'read', 'write'), Command]) + AtText);
   case Protocol of
     DriverSmbusByte: Wanted := DriverI2cFunctionSmbusByte;
     DriverSmbusByteData: Wanted := DriverI2cFunctionSmbusByteData;
@@ -314,13 +375,13 @@ begin
   if Result <> ErrorNone then
     Exit;
   if Protocol <> DriverSmbusByte then
-    Position := Command;
+    Position := BankStart + Command;
   case Protocol of
     DriverSmbusByte:
       if IsRead then
         Data := ReadMemory(1)
       else
-        Position := Command;
+        Position := BankStart + Command;
     DriverSmbusByteData:
       if IsRead then
         Data := ReadMemory(1)

@@ -23,6 +23,9 @@
                                     (/dev/nvmem0..9, at24's): its size,
                                     its first 16 bytes, a read across
                                     its end, a write (refused)
+    i2cdrivertest nvmems            every read-only memory: its size and
+                                    a read of 4 bytes past its first 256
+                                    (a chip's second address)
     i2cdrivertest nvmem-loop N      N reads of all of it, each the same
                                     as the first ("nvmem-loop: N reads
                                     alike"), for crash-every
@@ -125,6 +128,38 @@ begin
   else
     WriteLn('write: open error ', -Handle);
   Result := Size > 0;
+end;
+
+function Nvmems: Boolean;
+var
+  Index: LongInt;
+  Handle: Int64;
+  Path: string;
+  Size: Int64;
+  Buffer: array[0..3] of Byte;
+  Moved: Int64;
+begin
+  Result := False;
+  for Index := 0 to 9 do
+  begin
+    Path := '/dev/nvmem' + IntToStr(Index);
+    Handle := KernelOpen(PChar(Path), OpenRead);
+    if Handle < 0 then
+      Continue;
+    Size := KernelControlHandle(Handle, DriverControlNvmemSize, 0);
+    Write('i2cdrivertest: ', Path, ' size ', Size);
+    if Size > 260 then
+    begin
+      Moved := ReadAt(Handle, 256, @Buffer[0], 4);
+      if Moved < 0 then
+        Write(', at 256: error ', -Moved)
+      else
+        Write(', at 256: ', Moved, ' bytes', HexText(Buffer, Moved));
+    end;
+    WriteLn;
+    KernelClose(Handle);
+    Result := True;
+  end;
 end;
 
 function NvmemLoop(Count: LongInt): Boolean;
@@ -237,6 +272,8 @@ begin
   Done := False;
   if ParamStr(1) = 'nvmem' then
     Done := Nvmem
+  else if ParamStr(1) = 'nvmems' then
+    Done := Nvmems
   else if (ParamStr(1) = 'nvmem-loop') and (ParamCount = 2) then
     Done := NvmemLoop(StrToIntDef(ParamStr(2), 1))
   else if (ParamStr(1) = 'gpio') and (ParamCount = 3) then
@@ -246,7 +283,7 @@ begin
   else if ParamStr(1) = 'read' then
     Done := TestDevice(False)
   else
-    WriteLn('usage: i2cdrivertest nvmem | nvmem-loop N | gpio PIN VALUE | counters | read');
+    WriteLn('usage: i2cdrivertest nvmem | nvmems | nvmem-loop N | gpio PIN VALUE | counters | read');
   if Done then
     Halt(0);
   Halt(1);

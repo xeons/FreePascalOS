@@ -1,6 +1,6 @@
 # Driver framework: user-mode drivers, U4 as built
 
-<!-- summary: user-mode drivers stage U4 as built: protocol 1.4, I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design -->
+<!-- summary: user-mode drivers stage U4 as built: protocol 1.4 (1.7: chips of several addresses), I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design -->
 
 Status: **built** (stage U4 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
@@ -14,7 +14,7 @@ design.
 | U0 to U2 | built | [U0](driver-framework-user-mode-u0.md), [U1](driver-framework-user-mode-u1.md), [U2](driver-framework-user-mode-u2.md) |
 | **U4** | built: host tests and the QEMU test pass; at24 reads QEMU's EEPROM through the i801 SMBus host in user mode, also while crashing every 2 s; i2ctest reaches every grant kind on the SSDT's test device; the virtual sensor hub's light sensor runs through hid-sensor-hub in both modes; the Framework 16's sensor hub untested in user mode | `kernel/relay` (`Relay.I2cDevices`, `Relay.I2cPolicy`, `Relay.AcpiGrant`, `Relay.AcpiCalls`, `Relay.PlatformGrants`, `Relay.HidCollections`, `Relay.SensorClass`, `Relay.VirtualHidSensor`), `kernel/io` (`Io.I2cSmbus`, `Io.HidFunctions`, GPIO outputs in `Io.GpioControllers`), `kernel/drivers/i2c` (`Drivers.I801Smbus*`), `kernel/drivers/gpio/Drivers.GpioSimulator.pas`, `kernel/drivers/hid` (`Drivers.HidSensorHub`, i2c-hid's sensor hub sub-node), `userland/lib/driver` (`Driver.I2cBus`, `Driver.GrantI2cBus`, `Driver.I2cReplay`, `Driver.HidBus`, `Driver.GrantHidBus`), `userland/lib/drivers/{at24,i2ctest,hid-sensor-hub}` |
 | U5 | built: [U5 as built](driver-framework-user-mode-u5.md) | |
-| U6 | not started | |
+| U6 | built: [U6 as built](driver-framework-user-mode-u6.md) | |
 
 ## What exists
 
@@ -81,7 +81,8 @@ design.
   chip table, the access ladder (plain I2C, SMBus I2C block, byte data,
   as regmap-i2c chooses), the 25 ms write timeout retried, MAC and
   serial offsets. Chips of more than one address (Linux's dummy
-  clients) are refused in user mode: the grant is one address.
+  clients) claim their other addresses for the grant (protocol 1.7,
+  "The leftovers, as built" below).
 - **i2ctest** (test driver, `driver.test=i2c`) and **i2cdrivertest**:
   every grant kind on the SSDT's FPOS0001 device.
 - **Test devices**: the GPIO simulator (`Drivers.GpioSimulator`,
@@ -124,8 +125,8 @@ design.
   hid-sensor-hub. `drivers` should list a relay for it with a HID
   collection line, `powerstat` an ambient light reading; with
   `driver.mode=hid-sensor-hub:kernel` the old `[light]` lines. See the
-  first correction below: until rematching restarts sub-nodes, it stays
-  in kernel mode after boot unless restarted (`devices restart`).
+  first correction below: rematching now restarts the sub-node after
+  the index, so it ends in user mode without a `devices restart`.
 - **MSI GE76**: its i801 (the Alder Lake PCH's SMBus, 8086:51A3)
   should be driven (`[i2c] Intel SMBus host` in the log, `devices
   tree`). The memory's SPD EEPROMs (DDR5's spd5118 hubs, or DDR4's
@@ -134,31 +135,101 @@ design.
 
 ## Design corrections from U4
 
-- **Rematching restarts only USB nodes.** A dual-mode driver bound at
-  boot before the index (the sensor hub, bound when i2c-hid starts)
-  stays in kernel mode: `Relay.Rematching.BoundInOtherMode` returns
-  False for any node not on the USB bus. It should take sub-function
-  nodes (and any node whose driver can stop); the change is one
-  condition there (left to the camera work, which changes the same
-  routine).
+- **Rematching restarted only USB nodes** (fixed, below). A dual-mode
+  driver bound at boot before the index (the sensor hub, bound when
+  i2c-hid starts) stayed in kernel mode: `BoundInOtherMode` returned
+  False for any node not on the USB bus.
 - **A sensor hub is a sub-node, not part of i2c-hid.** The design had
   HID grants on a HID device; a sensor hub's collections are handed
   down by the transport as a function sub-node (`Io.HidFunctions`), so
   the transport (and the touchpad on the same bus) stays in the
   kernel, and the hub's driver can be either build.
-- **The user-mode hub gets no suspend and resume.** The kernel build
-  turns the sensor off across sleep (`PowerEvent`); a relay-bound one
-  stays on (a few reports a second, dropped while suspended).
+- **The user-mode hub got no suspend and resume** (fixed, below). The
+  kernel build turns the sensor off across sleep (`PowerEvent`); a
+  relay-bound one stayed on (a few reports a second, dropped while
+  suspended).
 - **Sensor sampling is read only.** `DriverControlSensorSampling` is
   not sent to the driver; the sampling is what the driver published.
 - **Read-only memory is a class of its own.** at24 publishes
   `DriverClassNvmem`; writes are refused in the relay, not in the
   driver, and the file is seekable (a new kind of character device).
-- **One address a grant.** A chip of several addresses (24c04 and
-  larger 8-bit-address EEPROMs, Linux's dummy clients) cannot be driven
-  through an I2C device grant; a grant of several addresses was not
-  needed for anything else, so it was left out.
+- **One address a grant** (fixed, below). A chip of several addresses
+  (24c04 and larger 8-bit-address EEPROMs, Linux's dummy clients) could
+  not be driven through an I2C device grant.
 - **QEMU's ICH9 ends an I2C block read a byte early** (at the
   BYTE_DONE written once LAST_BYTE is set, the last byte left in
   BLKDAT). The i801 driver takes that end for the last byte; on the
   hardware it never happens.
+
+## The leftovers, as built
+
+The three things U4 left (the corrections above) were built with the
+driver design's last framework items.
+
+- **Rematching on every bus** (`kernel/drivers/usb/Relay.Rematching.pas`):
+  `BoundInOtherMode` takes any started node bound by a dual-mode
+  driver in the other mode than the index settled on, whatever its bus
+  (USB interfaces, function sub-nodes such as the sensor hub, I2C
+  devices, PCI functions such as virtio-rng); only the root and
+  composites are left alone. Each dual-mode driver's start binds a
+  relay or drives the device itself as its mode says, so the restart
+  is enough. `drivers mode NAME MODE` now outlasts `driver.mode=` for
+  the rest of the boot (`TIndexedDriver.ModeSetWhileRunning` in
+  `Relay.Index`): the forced mode is not applied again when the driver
+  service registers the driver anew (it did, so the PCI test's switch
+  went back at once).
+- **The user-mode hub across suspend** (`kernel/relay/Relay.SystemPower.pas`):
+  the power management's hooks (`Io.PowerManagement`, called by
+  `Processes.SuspendToIdle` and `Processes.Suspend`) ask every running
+  relay to send its host `Suspend` (message 7) before programs freeze
+  and `Resume` (8) after they thaw, as Linux's `hid_sensor_suspend` and
+  resume reach a sensor hub through its parent. A host has a second
+  (`SuspendDeadline`) to answer; one that did not is restarted after
+  the resume. While a host is suspended the relay sends no ping, checks
+  no request deadline (`Relay.Worker.CheckDeadlines`) and fires no
+  injected crash; at the resume the outstanding requests' deadlines
+  move on by the time asleep (`PostponeRequestDeadlines`) and masked
+  interrupts' ages start again, since the frozen host could not have
+  answered them (the first run restarted hid-sensor-hub for "a request
+  passed its deadline" after every sleep). libdriver hands the
+  messages to `TDriver.Suspend` and `Resume`; hid-sensor-hub turns its
+  sensors off and on as its kernel build's `PowerEvent` does. The log
+  says `[relay] system suspend: N of M driver hosts suspended their
+  devices`.
+- **Chips of several addresses** (protocol 1.7, interim in
+  `shared/PendingDriversAbi.inc` until the ABI-dependent commit): an
+  I2C grant claims the chip's other addresses with
+  `ControlGrantI2cClaimAddresses` (`TAbiGrantI2cAddresses`: the count,
+  up to 8, and the shift; address N is the grant's own plus N shl the
+  shift), as at24's `at24_make_dummy_client` makes dummy clients with
+  `i2c_new_dummy_device`. Each must be a 7-bit address (1 to 7Fh,
+  `i2c_check_addr_validity`) that no other I2C device of the bus has
+  and no other grant claimed (`i2c_check_addr_busy`):
+  `ErrorInvalidArgument` or `ErrorBusy`, nothing claimed then. A ring
+  entry names its address by index in its Code's bits 24-26
+  (`DriverI2cAddressIndexMask`); `Relay.I2cPolicy` refuses an index
+  past those claimed. `TAbiGrantI2cDescription.Reserved` carries the
+  count (`AddressCount` once the ABI has it). In libdriver,
+  `TI2cDeviceBus.ClaimAddresses` and `AddressIndex`; the model bus has
+  `BankSize` bytes behind each address and a list of busy addresses.
+  at24 claims `At24AddressCount` addresses with `At24BankShift` (2 for
+  the 24c1025, `AT24_CHIP_DATA_BS`, 0 otherwise) and reads through
+  `at24_translate_offset` (the bank is the offset shr 8, or shr 16 with
+  16-bit addresses), the offset adjustment after it, as Linux. A read
+  across two banks rolls over in the chip by plain I2C, as on Linux; by
+  SMBus each command byte wraps in its bank, as Linux's regmap reads do
+  too (Linux reads whole chunks at the first bank's client).
+
+Tests: `make i2c-driver-replay-test` (126 checks; new: the policy's
+address index, at24 on a 24c04 by SMBus I2C block reads (both banks,
+the second at address 1), a plain I2C read across the banks, a 24c04
+whose second address another device has (`ErrorBusy`), a 24c1025's
+second address four up and an offset past 64 KiB, a 24c00's eight
+addresses, addresses past 7Fh refused); `make i2c-user-mode-driver-test`
+gained the suspend to idle (the hub told, its sensors off and on, no
+restart) and a third boot with `tools/I2cUserModeTest/i2c-address-devices.asl`
+(a 24c04 at 56 over QEMU's SMBus EEPROMs at 56 and 57, read in its
+second bank; a 24c04 at 53 refused 54, which a 24c02 node has);
+`make user-mode-pci-qemu-test` (intel) switches virtio-rng between the
+modes with `drivers mode` and a driver service restart.
+

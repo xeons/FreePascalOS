@@ -54,6 +54,7 @@ interface
 
 uses
   Abi.SystemCalls,
+  PendingDriversAbi,
   DriverRings,
   Kernel.Events,
   Kernel.SpinLock,
@@ -242,6 +243,8 @@ type
   TRelayPlatformAccess = record
     Context: Pointer;
     DescribeI2c: function(Context: Pointer; out Description: TAbiGrantI2cDescription): LongInt;
+    { ControlGrantI2cClaimAddresses (protocol 1.7). }
+    ClaimI2cAddresses: function(Context: Pointer; var Request: TAbiGrantI2cAddresses): LongInt;
     DescribeGpio: function(Context: Pointer; out Description: TAbiGrantGpioDescription): LongInt;
     { ControlGrantGpioRead, ControlGrantGpioWrite, ControlGrantGpioDirection. }
     AccessGpio: function(Context: Pointer; Code: QWord; var Access: TAbiGrantGpioAccess): LongInt;

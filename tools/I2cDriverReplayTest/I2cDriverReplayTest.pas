@@ -379,6 +379,18 @@ begin
   Check(CheckI2cEntry(Policy, DriverI2cTransfer, 0, 1, 65) = ErrorInvalidArgument,
     'policy: past the size limit is refused');
   Check(CheckI2cEntry(Policy, 99, 0, 0, 2) = ErrorInvalidArgument, 'policy: no bus-wide operations');
+  { The chip's other addresses by index (protocol 1.7). }
+  Policy.AddressCount := 1;
+  Check(CheckI2cEntry(Policy, DriverI2cTransfer, QWord(1) shl DriverI2cAddressIndexShift, 1, 2) = ErrorAccessDenied,
+    'policy: an address the grant has not claimed is refused');
+  Policy.AddressCount := 2;
+  Check(CheckI2cEntry(Policy, DriverI2cTransfer, QWord(1) shl DriverI2cAddressIndexShift, 1, 2) = ErrorNone,
+    'policy: a transfer to the chip''s second address once claimed');
+  Check(CheckI2cEntry(Policy, DriverI2cSmbus, Smbus or (QWord(1) shl DriverI2cAddressIndexShift), 0, 2) = ErrorNone,
+    'policy: an SMBus transaction to it');
+  Check(CheckI2cEntry(Policy, DriverI2cSmbus, Smbus or (QWord(2) shl DriverI2cAddressIndexShift), 0, 2) =
+    ErrorAccessDenied, 'policy: one past the claimed is refused');
+  Check(I2cAddressIndexOf(Smbus or (QWord(5) shl DriverI2cAddressIndexShift)) = 5, 'policy: the index of a code');
 
   FillChar(Methods, SizeOf(Methods), 0);
   Move(PChar('TSTMNTFY')^, Methods[0], 8);
@@ -448,6 +460,83 @@ begin
   end;
 end;
 
+function SameAsMemory(Bus: TModelI2cBus; const Buffer: array of Byte; Offset, Count: LongWord): Boolean;
+var
+  Index: LongWord;
+begin
+  Result := True;
+  for Index := 1 to Count do
+    if Buffer[Index - 1] <> Bus.Memory[Offset + Index - 1] then
+      Result := False;
+end;
+
+function LogHas(Bus: TModelI2cBus; const Text: string): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  for Index := 0 to Bus.Log.Count - 1 do
+    if Pos(Text, Bus.Log[Index]) > 0 then
+      Exit(True);
+end;
+
+{ Chips of several addresses: at24_probe's dummy clients and
+  at24_translate_offset. }
+procedure TestAt24Addresses;
+var
+  Bus: TModelI2cBus;
+  Driver: TAt24Driver;
+  Buffer: array of Byte;
+begin
+  SetLength(Buffer, 512);
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData or DriverI2cFunctionSmbusReadI2cBlock or
+    DriverI2cFunctionSmbusWriteI2cBlock, '24c04', 512);
+  Check(StartAt24(Bus, Driver) = ErrorNone, 'at24: a 24c04 (two addresses) starts in user mode');
+  Check(LogHas(Bus, 'claim 2 addresses shift 0') and (Bus.AddressCount = 2), 'at24: it claims its two addresses');
+  Check((Driver.ReadRange(0, 512, @Buffer[0]) = ErrorNone) and SameAsMemory(Bus, Buffer, 0, 512),
+    'at24: all 512 bytes read, the second 256 at the second address');
+  Check(LogHas(Bus, 'command 0 at 1') and not LogHas(Bus, ' at 2'), 'at24: the second bank read at address 1');
+  Driver.Free;
+  Bus.Free;
+  { Plain I2C: the chip's address counter rolls over into the next bank,
+    as Linux reads it (no at24_adjust_read_count without NO_RDROL). }
+  Bus := TModelI2cBus.Create(DriverI2cFunctionI2c or EmulatedSmbusFunctionality, '24c04', 512);
+  Check((StartAt24(Bus, Driver) = ErrorNone) and (Driver.ReadRange(250, 12, @Buffer[0]) = ErrorNone) and
+    SameAsMemory(Bus, Buffer, 250, 12), 'at24: a plain I2C read across the banks');
+  Driver.Free;
+  Bus.Free;
+
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData, '24c04', 512);
+  SetLength(Bus.BusyAddresses, 1);
+  Bus.BusyAddresses[0] := $51;
+  Check(StartAt24(Bus, Driver) = ErrorBusy, 'at24: a 24c04 whose second address another device has fails (EBUSY)');
+  Driver.Free;
+  Bus.Free;
+
+  Bus := TModelI2cBus.Create(DriverI2cFunctionI2c or EmulatedSmbusFunctionality, '24c1025', 131072);
+  Bus.SixteenBitAddress := True;
+  Bus.BankSize := 65536;
+  Check(StartAt24(Bus, Driver) = ErrorNone, 'at24: a 24c1025 starts');
+  Check(LogHas(Bus, 'claim 2 addresses shift 2'), 'at24: its second address is four up (bank_addr_shift 2)');
+  Check((Driver.ReadRange(65536 + 10, 100, @Buffer[0]) = ErrorNone) and SameAsMemory(Bus, Buffer, 65536 + 10, 100),
+    'at24: an offset past 64 KiB read at the second address');
+  Check(LogHas(Bus, 'i2c write 2 read 100 at 1'), 'at24: with a two-byte offset in its bank');
+  Driver.Free;
+  Bus.Free;
+
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData, '24c00', 16);
+  Check((StartAt24(Bus, Driver) = ErrorNone) and LogHas(Bus, 'claim 8 addresses shift 0') and (Bus.AddressCount = 8),
+    'at24: a 24c00 takes eight addresses (AT24_FLAG_TAKE8ADDR)');
+  Driver.Free;
+  Bus.Free;
+
+  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData, '24c08', 1024);
+  Bus.I2c.Address := $7E;
+  Check(StartAt24(Bus, Driver) = ErrorInvalidArgument, 'at24: addresses past 7Fh are refused');
+  Driver.Free;
+  Bus.Free;
+end;
+
 procedure TestAt24;
 var
   Bus: TModelI2cBus;
@@ -466,10 +555,7 @@ begin
   Check(StartAt24(Bus, Driver) = ErrorUnsupported, 'at24: a host that can read none of it is refused');
   Driver.Free;
   Bus.Free;
-  Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData, '24c04', 512);
-  Check(StartAt24(Bus, Driver) = ErrorUnsupported, 'at24: a chip of two addresses is refused in user mode');
-  Driver.Free;
-  Bus.Free;
+  TestAt24Addresses;
   Bus := TModelI2cBus.Create(DriverI2cFunctionSmbusByteData, 'no-such-chip', 256);
   Check(StartAt24(Bus, Driver) = ErrorNoDevice, 'at24: an unknown chip');
   Driver.Free;

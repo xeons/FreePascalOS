@@ -25,7 +25,8 @@
 {
   An I2C device as its driver reaches it (DriverBusI2cDevice, U4): its
   address on its bus (transfers and SMBus transactions, Linux's
-  i2c_transfer and i2c_smbus_xfer, each to the device's own address),
+  i2c_transfer and i2c_smbus_xfer, each to the device's own address or
+  to one of the chip's others it claimed, by AddressIndex),
   its GPIO lines, its ACPI methods and power state, its notifications.
   The host gives a driver a TGrantI2cBus (Driver.GrantI2cBus, the
   kernel's grant); a test gives it a model (Driver.I2cReplay). The
@@ -47,7 +48,11 @@ uses
   Abi.SystemCalls,
   Driver.Bus;
 
+{$include PendingDriversAbi.inc}
+
 type
+  TI2cAddressList = array of Word;
+
   TAcpiUuid = array[0..15] of Byte;
   TLongWordArray = array of LongWord;
 
@@ -59,8 +64,18 @@ type
   end;
 
   TI2cDeviceBus = class(TDeviceBus)
+  protected
+    FAddressIndex: LongWord;
   public
     function DescribeI2c(out Description: TAbiGrantI2cDescription): LongInt; virtual; abstract;
+    { The chip's other addresses (Linux's dummy clients, protocol 1.7):
+      Count in all, address N the grant's own plus (N shl Shift). The
+      addresses claimed, or an Abi error (ErrorBusy: another device has
+      one). }
+    function ClaimAddresses(Count, Shift: LongWord; out Addresses: TI2cAddressList): LongInt; virtual;
+    { The address the transfers and SMBus transactions go to from now
+      on, by index (0: the grant's own; below the count claimed). }
+    property AddressIndex: LongWord read FAddressIndex write FAddressIndex;
     { WriteData first, then ReadLength bytes after a repeated start
       (either may be empty). }
     function Transfer(const WriteData: TBytes; ReadLength: LongWord; out ReadData: TBytes): LongInt;
@@ -97,6 +112,12 @@ function ParseAcpiUuid(const Text: string; out Uuid: TAcpiUuid): Boolean;
 function FunctionalityText(Functionality: LongWord): string;
 
 implementation
+
+function TI2cDeviceBus.ClaimAddresses(Count, Shift: LongWord; out Addresses: TI2cAddressList): LongInt;
+begin
+  Addresses := nil;
+  Result := ErrorUnsupported;
+end;
 
 function TI2cDeviceBus.ReadByteData(Command: Byte): LongInt;
 var

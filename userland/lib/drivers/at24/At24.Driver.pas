@@ -32,7 +32,8 @@
   is not taken).
 
   At the start, as at24_probe: the chip from the client's name or the
-  firmware's compatible, one address only, a one-byte test read at
+  firmware's compatible, the chip's other addresses claimed (a 24c04
+  takes two: at24's dummy clients, banks of 256 bytes), a one-byte test read at
   offset 0 (no answer: the device is not there, ErrorNoDevice). It logs
   "at24: 256 byte 24c02 EEPROM, read-only (smbus-i2c-block)".
 }
@@ -115,8 +116,11 @@ var
   ClientName: string;
   Probe: Byte;
   Writable: string;
+  Addresses: TI2cAddressList;
+  AddressText: string;
 begin
   Classes := Default(TClassDeviceList);
+  Addresses := nil;
   Result := FI2c.DescribeI2c(Description);
   if Result <> ErrorNone then
     Exit;
@@ -129,11 +133,16 @@ begin
   end;
   if At24AddressCount(FChip) > 1 then
   begin
-    { The grant is the device's own address: the chip's other addresses
-      (Linux's dummy clients) are not reachable. }
-    WriteLn(StdErr, 'at24: ', FChip.Name, ' takes ', At24AddressCount(FChip),
-      ' addresses; only single-address chips are driven in user mode');
-    Exit(ErrorUnsupported);
+    { at24_probe's dummy clients (at24_make_dummy_client): the chip's
+      other addresses, claimed for the grant; one another device has
+      fails the probe, as i2c_new_dummy_device's -EBUSY does. }
+    Result := FI2c.ClaimAddresses(At24AddressCount(FChip), At24BankShift(FChip), Addresses);
+    if Result <> ErrorNone then
+    begin
+      WriteLn(StdErr, 'at24: ', FChip.Name, ' takes ', At24AddressCount(FChip),
+        ' addresses; claiming them failed (error ', Result, ')');
+      Exit;
+    end;
   end;
   FAccess := At24AccessOf(Description.Functionality, (FChip.Flags and At24FlagAddress16) <> 0);
   if FAccess = At24AccessNone then
@@ -151,9 +160,12 @@ begin
     Exit(ErrorNoDevice);
   end;
   Writable := 'read-only';
+  AddressText := '';
+  if Length(Addresses) > 1 then
+    AddressText := Format(', addresses %.2xh to %.2xh', [Addresses[0], Addresses[High(Addresses)]]);
   if not Quiet then
     WriteLn(StdErr, 'at24: ', FChip.ByteLength, ' byte ', FChip.Name, ' EEPROM, ', Writable, ' (',
-      At24AccessName(FAccess), ', first byte ', IntToHex(Probe, 2), ')');
+      At24AccessName(FAccess), ', first byte ', IntToHex(Probe, 2), AddressText, ')');
   Classes.Count := 1;
   Classes.Classes[0] := DriverClassNvmem;
   Result := ErrorNone;
@@ -231,13 +243,19 @@ function TAt24Driver.ReadChunk(Offset: LongWord; Count: LongWord; Buffer: PByte)
 var
   GiveUp: QWord;
   Started: QWord;
+  Bank: LongWord;
+  Within: LongWord;
 begin
+  { at24_translate_offset: the address of the bank, the offset in it;
+    then offset_adj. }
+  At24TranslateOffset(FChip, Offset, Bank, Within);
+  FI2c.AddressIndex := Bank;
   { at24_regmap_read: retried until the write timeout (a chip busy with
     a write does not answer), the time taken before each try. }
   GiveUp := Clock() + At24WriteTimeoutMilliseconds;
   repeat
     Started := Clock();
-    Result := RawRead(Offset + FAdjust, Count, Buffer);
+    Result := RawRead(Within + FAdjust, Count, Buffer);
     if Result = ErrorNone then
       Exit;
     if Result in [ErrorUnsupported, ErrorAccessDenied, ErrorInvalidArgument, ErrorNoDevice] then

@@ -69,6 +69,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
+  PendingDriversAbi,
   DriverRings,
   SystemVersion,
   Kernel.Clock,
@@ -131,7 +132,7 @@ var
 begin
   FillMemory(@Hello, SizeOf(Hello), 0);
   Hello.ProtocolMajor := DriverProtocolMajor;
-  Hello.ProtocolMinor := DriverProtocolMinor;
+  Hello.ProtocolMinor := DriverProtocolMinorWithI2cAddresses;
   Hello.OldestMajor := DriverProtocolOldestMajor;
   Hello.CheckFlags := Relay^.CheckFlags;
   CopyText(@Hello.KernelBuild[0], SystemVersionText, SizeOf(Hello.KernelBuild));
