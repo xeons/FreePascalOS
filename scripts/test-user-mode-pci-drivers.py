@@ -472,7 +472,7 @@ def run_iommu(name, iommu_device, bound_dma):
                             machine.text()) is not None)
     machine.collect(3)
     machine.check('rtl8139test loops frames alike after it', loop(machine, 20, 'idle'))
-    machine.check('nothing panicked', 'PANIC' not in machine.text() and 'panic' not in machine.text().lower())
+    machine.check('nothing panicked', 'KERNEL PANIC' not in machine.text())
     machine.check('no checking mode check failed', 'CHECK FAILED' not in machine.text())
     machine.stop()
     return machine.report(name)

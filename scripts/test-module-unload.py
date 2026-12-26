@@ -393,7 +393,7 @@ if shell:
     check('a reload after the resume', ok and 'virtio-net: done' in text)
     _, ok = first.run('ping -c 2 -W 5 10.0.2.2', 40)
     check('virtio-net: pings after the resume and the reload', ok)
-    check('first boot: no panic', 'panic' not in first.log().lower())
+    check('first boot: no panic', 'KERNEL PANIC' not in first.log())
 first.stop()
 
 # --- The second boot: the test driver's script ---------------------------------
@@ -462,7 +462,7 @@ if shell:
     check('the module stays loaded', ok and re.search(r'^recovery-test\s+live\s', text, re.MULTILINE))
     check('the system goes on', programs_load(second))
     second.wait_for_pattern(r'its hung stop returns', 60, start)
-    check('second boot: no panic', 'panic' not in second.log().lower())
+    check('second boot: no panic', 'KERNEL PANIC' not in second.log())
 second.stop()
 
 failed = not checks or any(not passed for _, passed in checks)

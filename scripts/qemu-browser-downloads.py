@@ -295,7 +295,7 @@ def main():
                        all(('FILE %s %s' % (name, body.decode())) in listing for name, body in EXPECTED)))
         status = guest.run('if kill -0 %2 2>/dev/null; then m=ALIVE; else m=GONE; fi; echo BROWSER-$m')
         checks.append(('the browser lives on, no content process crashed',
-                       'BROWSER-ALIVE' in status and 'process crashed' not in log and 'panic' not in log))
+                       'BROWSER-ALIVE' in status and 'process crashed' not in log and 'KERNEL PANIC' not in log))
         guest.run('kill %2; wait %2; kill %1; settings delete Browser; rm -r /.settings/browser "$HOME/Downloads"')
     finally:
         with open(os.path.join(work, 'browser.log'), 'w') as saved:

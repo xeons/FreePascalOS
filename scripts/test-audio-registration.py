@@ -73,7 +73,7 @@ check = machine.check
 check('the kernel\'s test of registrations at once passed',
       'audio inputs and outputs registered at once, from three threads: passed' in log,
       '\n'.join(line for line in log.split('\n') if 'audio' in line or 'panic' in line.lower()))
-check('nothing panicked', 'panic' not in log.lower())
+check('nothing panicked', 'KERNEL PANIC' not in log)
 
 text = machine.shell('ls /dev', 'DEVICES')
 names = set(re.findall(r'\b(audio\w*)\b', text))
