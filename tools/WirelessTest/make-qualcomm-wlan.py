@@ -1020,3 +1020,5 @@ if __name__ == '__main__':
     qualcomm_dp_trace.dp_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
     import qualcomm_wmi_command_trace
     qualcomm_wmi_command_trace.command_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
+    import qualcomm_wmi_event_trace
+    qualcomm_wmi_event_trace.event_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
