@@ -214,6 +214,9 @@ type
   public
     { The PCI function's ids (pcr->pci->vendor, ->device). }
     VendorId: Word;
+    { pci->subsystem_vendor, pci->subsystem_device. }
+    SubsystemVendorId: Word;
+    SubsystemDeviceId: Word;
     DeviceId: Word;
     Option: TRtsxCrOption;
     HwParam: TRtsxHwParam;
@@ -567,6 +570,8 @@ begin
     Exit(-Result);
   VendorId := Description.VendorId;
   DeviceId := Description.DeviceId;
+  SubsystemVendorId := Description.SubsystemVendorId;
+  SubsystemDeviceId := Description.SubsystemId;
   { rtsx_pci_probe: BAR 1 for the 525A and the 5264, else BAR 0. }
   FBar := 0;
   if (DeviceId = RtsxPid525A) or (DeviceId = RtsxPid5264) then
