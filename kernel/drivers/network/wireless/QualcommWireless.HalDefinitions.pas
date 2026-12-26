@@ -4300,6 +4300,16 @@ type
   end;
   PAth11kHwRegs = ^TAth11kHwRegs;
 
+  { struct ath11k_smbios_bdf (core.h), 9 bytes. }
+  TAth11kSmbiosBdf = packed record
+    Hdr: array[0..3] of Byte;
+    FeaturesDisabled: Byte;
+    CountryCodeFlag: Byte;
+    CcCode: Word;
+    BdfEnabled: Byte;
+  end;
+  PAth11kSmbiosBdf = ^TAth11kSmbiosBdf;
+
 
   { struct ce_pipe_config (hw.c's target tables). }
   TAth11kTargetPipe = record

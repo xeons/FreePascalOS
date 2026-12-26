@@ -32,6 +32,7 @@ unit WirelessTest.QualcommQmiFlow;
 
 interface
 
+
 procedure TestQualcommQmiFlow(const FirmwareFolder: string);
 
 implementation
@@ -555,6 +556,66 @@ begin
   Model.Files.Free;
 end;
 
+{ ath11k_core_check_smbios on a table of SMBIOS structures (laid out as
+  core.h's struct ath11k_smbios_bdf, TAth11kSmbiosBdf). }
+procedure TestSmbiosVariant;
+var
+  Table: array[0..255] of Byte;
+  At: Integer;
+  Variant: array[0..Ath11kQmiBdfExtStrLength - 1] of Char;
+  Alpha2: array[0..1] of Char;
+
+  procedure Add(StructureType, Length, Flag: Byte; Code: Word; Enabled: Byte; const Text: string);
+  var
+    Bdf: PAth11kSmbiosBdf;
+    Index: Integer;
+  begin
+    Bdf := PAth11kSmbiosBdf(@Table[At]);
+    FillChar(Bdf^, SizeOf(Bdf^), 0);
+    Bdf^.Hdr[0] := StructureType;
+    Bdf^.Hdr[1] := Length;
+    Bdf^.CountryCodeFlag := Flag;
+    Bdf^.CcCode := Code;
+    Bdf^.BdfEnabled := Enabled;
+    Inc(At, Length);
+    for Index := 1 to System.Length(Text) do
+    begin
+      Table[At] := Byte(Text[Index]);
+      Inc(At);
+    end;
+    Table[At] := 0;
+    Table[At + 1] := 0;
+    Inc(At, 2);
+  end;
+
+begin
+  FillChar(Table, SizeOf(Table), 0);
+  At := 0;
+  Add(1, 8, 0, 0, 0, 'Vendor');
+  Add($F8, SizeOf(TAth11kSmbiosBdf), Ath11kSmbiosCcIso, $5553, 0, 'BDF_Skipped');
+  Add($F8, 10, Ath11kSmbiosCcWw, 0, 1, 'BDF_WrongLength');
+  Add($F8, SizeOf(TAth11kSmbiosBdf), 0, 0, 1, 'BDF_ACER01');
+  Add($F8, SizeOf(TAth11kSmbiosBdf), Ath11kSmbiosCcWw, 0, 1, 'BDF_Second');
+  Add(127, 4, 0, 0, 0, '');
+  Alpha2[0] := #0;
+  Alpha2[1] := #0;
+  Ath11kFindSmbiosVariant(@Table[0], At, @Variant[0], SizeOf(Variant), Alpha2);
+  Check(StrPas(@Variant[0]) = 'ACER01', 'ath11k smbios: the first BDF_ structure of length 9 gives the variant (' +
+    StrPas(@Variant[0]) + ')');
+  Check((Alpha2[0] = 'U') and (Alpha2[1] = 'S'), 'ath11k smbios: the country of the structures before it, not after');
+  At := 0;
+  Add($F8, SizeOf(TAth11kSmbiosBdf), 0, 0, 1, 'BDF_' + StringOfChar('x', 40));
+  Add(127, 4, 0, 0, 0, '');
+  Ath11kFindSmbiosVariant(@Table[0], At, @Variant[0], SizeOf(Variant), Alpha2);
+  Check(StrPas(@Variant[0]) = StringOfChar('x', 31), 'ath11k smbios: a longer name cut as strscpy leaves it');
+  At := 0;
+  Add($F8, SizeOf(TAth11kSmbiosBdf), 0, 0, 1, 'BDF_bad'#7);
+  Add(127, 4, 0, 0, 0, '');
+  Ath11kFindSmbiosVariant(@Table[0], At, @Variant[0], SizeOf(Variant), Alpha2);
+  Check(Variant[0] = #0, 'ath11k smbios: a name with a control character is refused');
+end;
+
+
 procedure TestQualcommQmiFlow(const FirmwareFolder: string);
 begin
   Reports := TStringList.Create;
@@ -563,6 +624,7 @@ begin
     BoardFile := ReadFileBytes(GetEnvironmentVariable('HOME') +
       '/Downloads/sources/ath11k-firmware/WCN6855/hw2.0/board-2.bin');
   TestBoardNames;
+  TestSmbiosVariant;
   TestBoardFile;
   TestConversation;
   Reports.Free;

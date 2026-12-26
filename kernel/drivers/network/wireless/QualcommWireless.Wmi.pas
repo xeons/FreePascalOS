@@ -784,7 +784,8 @@ end;
 { ath11k_wmi_tlv_dma_ring_caps. }
 function DmaRingCaps(Wmi: PAth11kWmi; Length: Word; Data: PByte): Integer;
 var
-  Count, Index: LongWord;
+  Count: LongWord;
+  Index: Integer;
   Caps: PWmiDmaRingCapabilities;
 begin
   Count := 0;
@@ -794,7 +795,7 @@ begin
     Exit;
   if Count > High(Wmi^.DirectBuffers) + 1 then
     Exit(Ath11kWmiErrorNoMemory);
-  for Index := 0 to Count - 1 do
+  for Index := 0 to Integer(Count) - 1 do
   begin
     if Caps[Index].ModuleId >= WmiDirectBufMax then
     begin

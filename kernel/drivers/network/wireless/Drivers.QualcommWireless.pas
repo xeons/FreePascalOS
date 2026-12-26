@@ -66,6 +66,8 @@ uses
   Io.Dma,
   Io.NodeDma,
   Io.Firmware,
+  Firmware.ReportTables,
+  Abi.SystemCalls,
   Io.PciMessageInterrupts,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -93,6 +95,8 @@ const
   StageMissionMode = 2;
   StageFull = 9;
   MaximumDmaBuffers = 400;
+  { af_qrtr.c's msecs_to_jiffies(100) for the say_hello work. }
+  QrtrHelloRetryMilliseconds = 100;
   ThreadStackBytes = 256 * 1024;
   ThreadEndMilliseconds = 25000;
   FirmwareReadyMilliseconds = 30000;
@@ -426,6 +430,56 @@ begin
     DebugWriteHex(QWord(Value), 1);
   end;
   SayEnd;
+end;
+
+{ ath11k_core_check_smbios: the board variant and country of the
+  platform's SMBIOS table; the device's name for the calibration file. }
+procedure CheckSmbios(Device: PQualcommDevice);
+const
+  Digits: PChar = '0123456789abcdef';
+var
+  Header: TAbiSmbiosTables;
+  Table: PByte;
+  Name: PChar;
+
+  procedure Hex(Value: LongWord; Count: Integer; var At: Integer);
+  var
+    Index: Integer;
+  begin
+    for Index := Count - 1 downto 0 do
+    begin
+      Name[At] := Digits[(Value shr (4 * Index)) and $F];
+      Inc(At);
+    end;
+  end;
+
+var
+  At: Integer;
+begin
+  { dev_name: "%04x:%02x:%02x.%d", for cal-pci-<name>.bin. }
+  Name := @Device^.Qmi.DeviceName[0];
+  At := 0;
+  Hex(Device^.Pci^.Segment, 4, At);
+  Name[At] := ':';
+  Inc(At);
+  Hex(Device^.Pci^.Bus, 2, At);
+  Name[At] := ':';
+  Inc(At);
+  Hex(Device^.Pci^.Device, 2, At);
+  Name[At] := '.';
+  Name[At + 1] := Char(Ord('0') + (Device^.Pci^.FunctionNumber and 7));
+  Name[At + 2] := #0;
+  Table := ReportedSmbiosTable(Header);
+  if Table = nil then
+    Ath11kQmiCheckSmbios(Device^.Qmi, nil, 0)
+  else
+    Ath11kQmiCheckSmbios(Device^.Qmi, Table, Header.TableLength);
+  if Device^.Qmi.SmbiosBoardDataExtension[0] <> #0 then
+  begin
+    SayDevice(Device, 'smbios bdf variant: ');
+    DebugWrite(@Device^.Qmi.SmbiosBoardDataExtension[0]);
+    SayEnd;
+  end;
 end;
 
 { --- HAL, copy engines and HTC's platform ------------------------------------------ }
@@ -862,6 +916,8 @@ var
 begin
   Status := InitializeQmi(Device);
   if Status = 0 then
+    CheckSmbios(Device);
+  if Status = 0 then
   begin
     Status := PrepareRings(Device);
     if Status <> 0 then
@@ -889,13 +945,20 @@ begin
   end;
   Device^.TransferPrepared := True;
   Device^.Access.DeviceInitDone := True;
+  Deadline := UptimeMilliseconds + FirmwareReadyMilliseconds;
+  { qrtr_node_enqueue: a HELLO the full channel refused (-EAGAIN) is
+    sent again 100 ms later (the say_hello work), until it goes. }
   Status := QrtrSayHello(Device^.Qmi.Router);
+  while (Status = MhiErrorTryAgain) and not Device^.Stopping and (UptimeMilliseconds < Deadline) do
+  begin
+    QmiPump(Device, QrtrHelloRetryMilliseconds);
+    Status := QrtrSayHello(Device^.Qmi.Router);
+  end;
   if Status <> 0 then
   begin
     ReportNumber(Device, 'failed to say hello to the firmware: ', Status);
     Exit;
   end;
-  Deadline := UptimeMilliseconds + FirmwareReadyMilliseconds;
   while not Device^.Stopping and not Device^.Qmi.FirmwareReady and not Device^.Qmi.Failed and
     (UptimeMilliseconds < Deadline) do
   begin

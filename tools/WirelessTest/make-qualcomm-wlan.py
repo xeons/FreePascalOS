@@ -108,6 +108,7 @@ struct ath11k_base; struct sk_buff; struct ath11k; struct ath11k_ce_pipe;
 #define GFP_ATOMIC 0
 #define ENOMEM 12
 #define kmemdup(s, n, f) memcpy(malloc(n), s, n)
+struct dmi_header { u8 type; u8 length; u16 handle; } __attribute__((packed));
 #define __struct_group(TAG, NAME, ATTRS, MEMBERS...) union { struct { MEMBERS } ATTRS; struct TAG { MEMBERS } ATTRS NAME; } ATTRS
 '''
 
@@ -117,6 +118,7 @@ HAL_HEADERS = ['hal_desc.h', 'hal.h', 'hal_rx.h', 'hal_tx.h', 'rx_desc.h', 'ce.h
 WMI_HEADERS = ['wmi.h']
 # Headers only for numbers (enums and #defines; their structures are the host's).
 NUMBER_HEADERS = ['core.h', 'reg.h', 'mac.h', 'peer.h', 'debug.h']
+NUMBER_HEADER_STRUCTS = [('core.h', ['ath11k_smbios_bdf'])]
 
 KEYWORDS = {'type': 'Kind', 'end': 'Final', 'file': 'FileValue', 'string': 'Text', 'set': 'SetValue',
             'label': 'LabelValue', 'object': 'ObjectValue', 'array': 'ArrayValue', 'in': 'InValue',
@@ -497,6 +499,11 @@ def main():
         headers += [(item, 'hal') for item in parse_file(os.path.join(linux, BASE, name), name)]
     for name in NUMBER_HEADERS:
         headers += [(item, 'hal') for item in parse_file(os.path.join(linux, BASE, name), name, True)]
+    # The device-facing structures of those headers (SMBIOS's board data
+    # extension).
+    for name, structs in NUMBER_HEADER_STRUCTS:
+        headers += [(item, 'hal') for item in parse_file(os.path.join(linux, BASE, name), name)
+                    if item.kind == 'struct' and item.name in structs]
     for name in WMI_HEADERS:
         headers += [(item, 'wmi') for item in parse_file(os.path.join(linux, BASE, name), name)]
     # The numbers .c files define for themselves.

@@ -1036,6 +1036,12 @@ begin
   Check(PtrUInt(@PAth11kHwRegs(nil)^.PciePcsOscDtctConfigBase) = 200, 'ath11k: ath11k_hw_regs.pcie_pcs_osc_dtct_config_base');
   Check(PtrUInt(@PAth11kHwRegs(nil)^.HalShadowBaseAddr) = 204, 'ath11k: ath11k_hw_regs.hal_shadow_base_addr');
   Check(PtrUInt(@PAth11kHwRegs(nil)^.HalReo1MiscCtl) = 208, 'ath11k: ath11k_hw_regs.hal_reo1_misc_ctl');
+  Check(SizeOf(TAth11kSmbiosBdf) = 9, 'ath11k: sizeof(struct ath11k_smbios_bdf)');
+  Check(PtrUInt(@PAth11kSmbiosBdf(nil)^.Hdr) = 0, 'ath11k: ath11k_smbios_bdf.hdr');
+  Check(PtrUInt(@PAth11kSmbiosBdf(nil)^.FeaturesDisabled) = 4, 'ath11k: ath11k_smbios_bdf.features_disabled');
+  Check(PtrUInt(@PAth11kSmbiosBdf(nil)^.CountryCodeFlag) = 5, 'ath11k: ath11k_smbios_bdf.country_code_flag');
+  Check(PtrUInt(@PAth11kSmbiosBdf(nil)^.CcCode) = 6, 'ath11k: ath11k_smbios_bdf.cc_code');
+  Check(PtrUInt(@PAth11kSmbiosBdf(nil)^.BdfEnabled) = 8, 'ath11k: ath11k_smbios_bdf.bdf_enabled');
   Check(SizeOf(TWmiCmdHdr) = 4, 'ath11k: sizeof(struct wmi_cmd_hdr)');
   Check(PtrUInt(@PWmiCmdHdr(nil)^.CmdId) = 0, 'ath11k: wmi_cmd_hdr.cmd_id');
   Check(SizeOf(TWmiTlv) = 4, 'ath11k: sizeof(struct wmi_tlv)');
