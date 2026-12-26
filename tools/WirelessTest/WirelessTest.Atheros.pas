@@ -49,7 +49,8 @@ uses
   AtherosWireless.ReceiveDescriptors,
   WirelessTest.AtherosRules,
   WirelessTest.AtherosLayouts,
-  WirelessTest.AtherosHtc;
+  WirelessTest.AtherosHtc,
+  WirelessTest.AtherosAudit;
 
 function LoadFile(const Path: string; out Data: TBytes): Boolean;
 var
@@ -420,6 +421,7 @@ begin
   TestAtherosRules;
   TestAtherosLayouts;
   TestAtherosHtc;
+  TestAtherosAudit;
 end;
 
 end.

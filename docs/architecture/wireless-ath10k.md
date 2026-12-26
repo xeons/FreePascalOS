@@ -262,6 +262,50 @@ the commands, the trailer and the next command through it. Endpoint ids
 go to 8 (`ATH10K_HTC_EP_COUNT` is 9) and SETUP_COMPLETE_EX is 12 bytes
 with its id; the port had 8 endpoints and sent 14 bytes.
 
+### Checked against Linux, field by field
+
+`tools/WirelessTest/make-ath10k-layouts.py` compiles Linux 7.3.7's
+ath10k headers (htc.h, hw.h, targaddrs.h, rx_desc.h, wmi.h, wmi-tlv.h,
+htt.h, bmi.h, ce.h, pci.h, with stand-in kernel headers in
+`tools/WirelessTest/ath10k-stubs/`) into a host C program and writes
+what it prints to `WirelessTest.AtherosLinux.inc`: every enum and macro
+(`AthValue_`), every structure's size and field offset (`AthSize_`,
+`AthAt_`, nested fields too), hw.c's register tables (`AthReg_`), pci.c's
+copy engine tables and core.c's `ath10k_hw_params_list`
+(`AthTable_`), and the macros private to pci.c, wmi.c and wmi-tlv.c (the
+WMI-TLV ABI words, the barrier echo id). Run it again with the path of
+the ath10k sources after a Linux update: `python3 -I
+tools/WirelessTest/make-ath10k-layouts.py <linux>/drivers/net/wireless/ath/ath10k`.
+No expected value is written by hand.
+
+`WirelessTest.AtherosAudit` (part of `make wireless-test`, about 1500
+checks) holds the port to it: the QCA6174/QCA9377 registers and values,
+the chip table against hw_params (QCA6164 2.1, QCA6174 2.1/3.0/3.2,
+QCA9377 1.0/1.1), the copy engine attributes, target pipes and service
+map, the HTC constants and message layouts, BMI, the firmware and board
+file elements and feature bits, the HTT messages and receive descriptor,
+every WMI-TLV command, event, tag, service bit and parameter id the port
+uses, every command builder (each field at Linux's offset holding a
+distinct value, the TLV tag and length, the command's total length:
+init and its resource config with gen_init's values, start scan, the
+channel list and `wmi_channel`, vdev start, peer assoc, install key,
+the WMM, U-APSD and keep-alive commands, management transmit) and the
+event parsers (service ready and available, ready, scan, management
+receive, vdev start response, kickout, roam, echo, management transmit
+completions).
+
+What the audit changed: the HTC record header (2 bytes, Linux's is 4:
+the credit fix above), the endpoint count, SETUP_COMPLETE_EX's length,
+and the receive descriptor's chained-buffer count, which read
+`ring0_more_count` where `htt_rx.c` reads `ring2_more_count` (the
+buffers after the first of an MSDU longer than one 2 KiB buffer
+would have been read as descriptors of their own). Known
+differences it leaves: `ath10k_wmi_put_wmi_channel`'s VHT160 and 80+80
+centre frequencies (no QCA6174/QCA9377 does 160 MHz) and
+`wmi_tlv_svc_map_ext`'s reading of the services mapped with `len` from
+the extended bitmap (the port reads only the four mapped with
+`WMI_TLV_MAX_SERVICE` there, which are the ones it uses).
+
 ### Log lines (tag `ath10k`)
 
 - `failed to parse service ready (N, L bytes): ...` (Linux prints only
