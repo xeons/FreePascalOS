@@ -74,10 +74,11 @@ class boot
 module usb-core
 description USB: the USB core, xHCI and EHCI host controllers, the hub driver and the USB bus
 library usb-core usb-relay
-roots Drivers.UsbReport Drivers.Xhci Drivers.Ehci
+roots Drivers.UsbReport Drivers.Xhci Drivers.Ehci Drivers.Dwc2
 entry register Drivers.Xhci RegisterXhciDriver
 entry register Drivers.Ehci RegisterEhciDriver
 entry register Drivers.Xhci RegisterDwc3Driver
+entry register Drivers.Dwc2 RegisterDwc2Driver
 entry register Drivers.UsbReport RegisterUsbReports
 entry register Relay.UsbDevices RegisterRelayUsbBackend
 entry usb-drivers Drivers.UsbBus RegisterUsbDeviceDriver
@@ -89,6 +90,9 @@ rule pci pci:c0C0330
 rule acpi acpi:PNP0D10
 rule acpi acpi:PNP0D15
 rule dt dt:snps,dwc3
+rule dt dt:brcm,bcm2835-usb
+rule dt dt:snps,dwc2
+rule acpi acpi:BCM2848
 rule usb usb: device
 rule usb usb:dc09
 rule usb usb:ic09
