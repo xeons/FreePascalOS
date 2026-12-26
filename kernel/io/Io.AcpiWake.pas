@@ -45,6 +45,13 @@
     rest of ACPI's enables (Io.AcpiEvents).
   Without ACPI's fixed hardware (AArch64, PSCI SYSTEM_SUSPEND) only the
   alarm is armed, on the PL031 where there is one.
+
+  The alarm goes to the ACPI time and alarm device instead
+  (Io.TimeAlarmDevices: no CMOS clock, or wake_alarm=tad): its _STV is
+  set while the others are armed, its wake device armed whatever its
+  own setting, RTC_EN left off; what woke the machine is its GPE or its
+  _GWS. The FADT's century, day and month alarm registers and its "no
+  CMOS clock" flag go to the HAL (Hal.RealTimeClock) at the start.
 }
 unit Io.AcpiWake;
 
@@ -87,6 +94,9 @@ uses
   Runtime.Time,
   Hal.RealTimeClock,
   Kernel.Clock,
+  Kernel.WallClock,
+  Firmware.Acpi,
+  Io.TimeAlarmDevices,
   Firmware.AcpiWakeDevices,
   Io.AcpiHardware,
   Io.Pci,
@@ -112,6 +122,16 @@ var
   AlarmTime: TUnixTime = 0;
   AlarmArmed: Boolean = False;
   AlarmWoke: Boolean = False;
+  { The device the armed alarm is on, nil for the HAL's clock. }
+  AlarmDevice: PTimeAlarmDevice = nil;
+
+const
+  FadtDayAlarm = 106;
+  FadtMonthAlarm = 107;
+  FadtCentury = 108;
+  FadtBootArchitecture = 109;
+  BootArchitectureNoCmosClock = $20;
+  DefaultCenturyRegister = $32;
   PowerButtonWoke: Boolean = False;
 
 function KindOf(constref Device: TAcpiWakeDevice): LongWord;
@@ -131,10 +151,27 @@ begin
   Result := Kind in [AcpiWakePowerButton, AcpiWakeSleepButton, AcpiWakeLid, AcpiWakeUsb];
 end;
 
+{ The FADT's clock registers for the HAL (Linux's cmos_wake_setup and
+  x86's acpi_parse_fadt for ACPI_FADT_NO_CMOS_RTC). }
+procedure ConfigureClockFromFadt;
+var
+  Fadt: PByte;
+begin
+  Fadt := PByte(FindAcpiTable('FACP', 0));
+  if (Fadt = nil) or (PAcpiTableHeader(Fadt)^.Length < FadtBootArchitecture + 2) then
+    Exit;
+  ConfigureRealTimeClock(Fadt[FadtCentury], Fadt[FadtDayAlarm], Fadt[FadtMonthAlarm],
+    (PWord(Fadt + FadtBootArchitecture)^ and BootArchitectureNoCmosClock) <> 0);
+  { Read at the start with 32h: again, with the FADT's. }
+  if (Fadt[FadtCentury] <> 0) and (Fadt[FadtCentury] <> DefaultCenturyRegister) then
+    ReadWallClockFromHardware;
+end;
+
 procedure InitializeAcpiWake;
 var
   Index: Integer;
 begin
+  ConfigureClockFromFadt;
   DeviceTotal := ListAcpiWakeDevices(Devices);
   for Index := 0 to DeviceTotal - 1 do
   begin
@@ -253,7 +290,17 @@ var
   Index: Integer;
 begin
   AlarmArmed := False;
-  if AlarmEnabled and (AlarmTime <> 0) then
+  AlarmDevice := nil;
+  if UsesAcpi then
+    AlarmDevice := WakeAlarmDevice;
+  if AlarmEnabled and (AlarmTime <> 0) and (AlarmDevice <> nil) then
+  begin
+    AlarmArmed := (AlarmTime > CurrentWallClockTime) and (AlarmTime - CurrentWallClockTime < High(LongWord)) and
+      AlarmDevice^.Routines.SetAlarm(AlarmDevice^.Context, LongWord(AlarmTime - CurrentWallClockTime));
+    if not AlarmArmed then
+      DebugWriteLine('[acpi] the time and alarm device refused the wake alarm: not set');
+  end
+  else if AlarmEnabled and (AlarmTime <> 0) then
   begin
     AlarmArmed := SetRealTimeClockAlarm(ReadRealTimeClock + (AlarmTime - CurrentWallClockTime));
     if not AlarmArmed then
@@ -263,7 +310,8 @@ begin
     Exit;
   for Index := 0 to DeviceTotal - 1 do
   begin
-    DeviceArmed[Index] := DeviceEnabled[Index] and (Devices[Index].DeepestSleepState >= TargetState) and
+    DeviceArmed[Index] := (DeviceEnabled[Index] or (AlarmArmed and (AlarmDevice <> nil) and
+      (Devices[Index].Node = AlarmDevice^.AmlNode))) and (Devices[Index].DeepestSleepState >= TargetState) and
       not Devices[Index].GpeOfBlockDevice and (Devices[Index].GpeNumber < AcpiHardware.GpeCount);
     if not DeviceArmed[Index] then
       Continue;
@@ -290,7 +338,7 @@ begin
   Enables := 0;
   if AcpiHardware.FixedPowerButton then
     Enables := Enables or Pm1PowerButton;
-  if AlarmArmed then
+  if AlarmArmed and (AlarmDevice = nil) then
     Enables := Enables or Pm1RealTimeClock;
   WritePm1Enable(Enables);
 end;
@@ -308,11 +356,15 @@ begin
   begin
     Status := ReadPm1Status;
     PowerButtonWoke := (Status and Pm1PowerButton) <> 0;
-    AlarmWoke := AlarmArmed and ((Status and Pm1RealTimeClock) <> 0);
+    AlarmWoke := AlarmArmed and (AlarmDevice = nil) and ((Status and Pm1RealTimeClock) <> 0);
     for Index := 0 to DeviceTotal - 1 do
+    begin
       DeviceWoke[Index] := DeviceArmed[Index] and GpeIsSet(Devices[Index].GpeNumber);
+      if DeviceWoke[Index] and AlarmArmed and (AlarmDevice <> nil) and (Devices[Index].Node = AlarmDevice^.AmlNode) then
+        AlarmWoke := True;
+    end;
   end;
-  if AlarmArmed and RealTimeClockAlarmFired then
+  if AlarmArmed and (AlarmDevice = nil) and RealTimeClockAlarmFired then
     AlarmWoke := True;
 end;
 
@@ -352,7 +404,15 @@ procedure DisarmWakeSources(TargetState: Byte; UsesAcpi: Boolean);
 var
   Index: Integer;
 begin
-  if AlarmArmed then
+  if AlarmArmed and (AlarmDevice <> nil) then
+  begin
+    { _GWS, then the timer off (the interpreter's lock is held). }
+    if AlarmDevice^.Routines.AlarmFired(AlarmDevice^.Context) then
+      AlarmWoke := True;
+    AlarmDevice^.Routines.SetAlarm(AlarmDevice^.Context, 0);
+    AlarmTime := 0;
+  end
+  else if AlarmArmed then
   begin
     SetRealTimeClockAlarm(0);
     { Once: the alarm that woke the machine is done. }
@@ -403,7 +463,9 @@ end;
 
 function IdleWakeAlarmIsArmed: Boolean;
 begin
-  Result := AlarmArmed;
+  { The clock's fixed event: not for the time and alarm device's alarm,
+    which wakes by its GPE. }
+  Result := AlarmArmed and (AlarmDevice = nil);
 end;
 
 procedure DisarmIdleWakeSources(UsesAcpi: Boolean; Reasons, WokeGpe: LongWord);
@@ -412,7 +474,7 @@ var
 begin
   PowerButtonWoke := (Reasons and IdleWakePowerButton) <> 0;
   AlarmWoke := (Reasons and IdleWakeAlarm) <> 0;
-  if AlarmArmed and RealTimeClockAlarmFired then
+  if AlarmArmed and (AlarmDevice = nil) and RealTimeClockAlarmFired then
     AlarmWoke := True;
   for Index := 0 to DeviceTotal - 1 do
     DeviceWoke[Index] := DeviceArmed[Index] and ((Reasons and IdleWakeDevice) <> 0) and

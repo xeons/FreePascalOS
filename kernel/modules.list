@@ -720,6 +720,12 @@ class system
 roots Drivers.WdatWatchdog
 entry io-system-started Drivers.WdatWatchdog StartWdatWatchdog
 
+module acpi-tad
+description The ACPI time and alarm device (acpi_tad)
+roots Drivers.AcpiTimeAlarm
+entry register Drivers.AcpiTimeAlarm RegisterAcpiTimeAlarmDriver
+rule acpi acpi:ACPI000E
+
 module intel-pmc-bxt
 description Intel Broxton, Apollo Lake and Gemini Lake PMC: its TCO watchdog cell (intel_pmc_bxt)
 arch amd64

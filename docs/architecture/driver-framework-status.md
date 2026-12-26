@@ -84,17 +84,16 @@ From the survey's per-machine gaps and class entries:
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
 | USB audio class 2 | common | `sound/usb/` |
 | DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
-| RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` |
+| RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
 | Firmware update | all | `drivers/firmware/efi/capsule-loader.c` |
 
-Of the second table, the two watchdogs are built ("Watchdogs" in "As
-built" below); the rest of its rows are left, each a driver of its own
+Of the second table, the two watchdogs and the clocks' alarms are built
+("Watchdogs" and "Clocks and alarms" in "As built" below); the rest of its rows are left, each a driver of its own
 for after the merge: the PIIX4 SMBus host, Intel's PMC counters, AMD's
 PMF and sensor fusion hub, the SteelSeries keyboard light, the Pi 5's
 brcmfmac, VC4/V3D and DWC2, EHCI, the virtio devices listed, igc,
 ath11k and ath12k, USB Ethernet, USB audio class 2, DisplayPort
-alternate mode and MST, RTC alarms and the ACPI time and alarm device,
-and capsule firmware update.
+alternate mode and MST, and capsule firmware update.
 
 ### As built: the remaining items
 
@@ -453,6 +452,22 @@ Lake) `[intel-pmc-bxt] TCO watchdog at ports 0x...` and `Found a Apollo
 Lake SoC TCO device (Version=5, ...)` (or the WDAT line); on the Framework 16 `[watchdog] Using
 0xFEB00000 for watchdog MMIO address (SB800 TCO timer)`; boot with
 `watchdog=30` to arm either and see `armed for 30 s`.
+
+**Clocks and alarms.** Linux 7.3.7's `rtc-cmos.c` (`cmos_wake_setup`'s
+FADT registers, `cmos_validate_alarm`, `cmos_set_alarm_callback`),
+`arch/x86/kernel/acpi/boot.c`'s `ACPI_FADT_NO_CMOS_RTC` and
+`acpi_tad.c`, read before and compared after (the capability bits, the
+`_GRT`/`_SRT` buffer and its checks, `_STV` on both timers with the AC
+one turned off again when the DC one fails, `_GWS`/`_CWS`, the remove
+path): the CMOS alarm reaches a month or a year where the FADT names
+day and month alarm registers, the FADT's century register is used,
+and `acpi-tad` is the clock with the wake alarm where there is no CMOS
+clock (or with `wake_alarm=tad`), the wall clock set from it and
+written back to it (clock-power-processors.md, "The time and alarm
+device"). Kept different: the sysfs attributes and the separate RTC
+class device are not built (one wake alarm, the kernel's); the HPET
+alarm emulation is not needed (the kernel's alarm is the clock's own).
+Test: `make time-alarm-qemu-test` (16 checks).
 
 What phase 6 found:
 

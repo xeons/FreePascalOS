@@ -25,6 +25,7 @@
 Runtime.Memory
 Runtime.Text
 Runtime.Atomic
+Runtime.Time
 Io.TextBuffers
 
 [subject definitions]
@@ -304,6 +305,7 @@ Io.TypecStates
 Io.UcsiProtocol
 Io.EntropySources
 Io.Watchdog
+Io.TimeAlarmDevices
 Power.ThermalZones
 Power.Cooling
 # A laptop's embedded controller, low-power idle device and USB4

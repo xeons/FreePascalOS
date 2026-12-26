@@ -64,6 +64,7 @@
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make audio-registration-qemu-test  Sound inputs and outputs registered from three threads at once (QEMU)
 #   make tco-watchdog-qemu-test        Intel TCO watchdog through lpc-ich and itco-wdt, armed and petted (QEMU)
+#   make time-alarm-qemu-test  The ACPI time and alarm device as the clock and wake alarm (QEMU)
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
 #   make usb4-test            USB4: control packets, routes, DROM, paths, tunnels on a simulated domain (host)
@@ -1475,6 +1476,10 @@ audio-registration-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: tco-watchdog-qemu-test
 tco-watchdog-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-tco-watchdog.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+.PHONY: time-alarm-qemu-test
+time-alarm-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-time-alarm.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The device classes in QEMU (docs/architecture/device-classes.md): the
 # ACPI batteries and thermal zones, a USB stick and an AHCI CD drive
