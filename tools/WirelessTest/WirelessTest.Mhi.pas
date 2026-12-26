@@ -41,6 +41,8 @@ uses
   SysUtils,
   Classes,
   TestChecks,
+  QualcommWireless.HardwareTables,
+  QualcommWireless.Hardware,
   Mhi.Definitions,
   Mhi.Host;
 
@@ -480,31 +482,11 @@ begin
     not MhiPmFatalError(MhiPmSystemErrorDetect), 'mhi: MHI_PM_FATAL_ERROR');
 end;
 
-{ ath11k_mhi_config_qca6390 (ath11k/mhi.c). }
+{ ath11k_mhi_config_qca6390, from the driver (checked against Linux's in
+  WirelessTest.QualcommHardware). }
 procedure Qca6390Configuration(out Configuration: TMhiControllerConfiguration);
 begin
-  FillChar(Configuration, SizeOf(Configuration), 0);
-  Configuration.MaximumChannels := 128;
-  Configuration.TimeoutMs := 2000;
-  Configuration.BufferLength := 8192;
-  Configuration.ChannelCount := 2;
-  with Configuration.Channels[0] do
-  begin
-    Number := 20; Elements := 64; EventRing := 1; Direction := 1; ExecutionMask := 4; Doorbell := 2;
-  end;
-  with Configuration.Channels[1] do
-  begin
-    Number := 21; Elements := 64; EventRing := 1; Direction := 2; ExecutionMask := 4; Doorbell := 2;
-  end;
-  Configuration.EventCount := 2;
-  with Configuration.Events[0] do
-  begin
-    Elements := 32; ModerationMs := 0; Vector := 1; Mode := 2; DataType := MhiEventRingControl;
-  end;
-  with Configuration.Events[1] do
-  begin
-    Elements := 256; ModerationMs := 1; Vector := 2; Mode := 2; DataType := MhiEventRingData;
-  end;
+  Ath11kMhiConfiguration(Ath11kHardwareQca6390Hw20, Configuration);
 end;
 
 procedure ResetModel;

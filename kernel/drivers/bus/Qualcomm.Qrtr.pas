@@ -347,11 +347,10 @@ begin
     QrtrTypeHello:
       Router.HelloReceived := True;
     QrtrTypeNewServer:
-      { ctrl_cmd_new_server: a port 0 is the sender's own. }
-      if Packet^.Port <> 0 then
-        ServerNew(Router, Packet^.Service, Packet^.Instance, Packet^.Node, Packet^.Port)
-      else
-        ServerNew(Router, Packet^.Service, Packet^.Instance, Packet^.Node, SourceNode);
+      { ctrl_cmd_new_server and server_add: no service or no port is
+        refused. }
+      if (Packet^.Service <> 0) and (Packet^.Port <> 0) then
+        ServerNew(Router, Packet^.Service, Packet^.Instance, Packet^.Node, Packet^.Port);
     QrtrTypeDelServer:
       for Index := 0 to QrtrMaximumServers - 1 do
         if Router.Servers[Index].Used and (Router.Servers[Index].Node = Packet^.Node) and

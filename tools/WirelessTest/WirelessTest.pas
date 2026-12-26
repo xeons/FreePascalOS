@@ -79,6 +79,7 @@ uses
   WirelessTest.Mhi,
   WirelessTest.QualcommQmi,
   WirelessTest.QualcommQrtr,
+  WirelessTest.QualcommHardware,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -425,5 +426,6 @@ begin
   TestMhi;
   TestQualcommQmi;
   TestQualcommQrtr;
+  TestQualcommHardware;
   FinishChecks('WIRELESS TEST');
 end.

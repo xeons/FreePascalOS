@@ -62,6 +62,7 @@ typedef u64 dma_addr_t;
 #define cpu_to_le32(x) (x)
 #define cpu_to_le64(x) (x)
 #define le32_to_cpu(x) (x)
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define SZ_512K 0x80000
 #define SZ_1K 0x400
 #define SZ_4K 0x1000
@@ -111,7 +112,17 @@ EXTRACTS = [
       'QRTR_FLAGS_CONFIRM_RX', 'QRTR_TX_FLOW_HIGH', 'QRTR_TX_FLOW_LOW'],
      ['qrtr_hdr_v1', 'qrtr_hdr_v2'], []),
     ('net/qrtr/qrtr.h', ['QRTR_EP_NID_AUTO'], [], []),
+    ('include/linux/mhi.h', [], ['mhi_channel_config', 'mhi_event_config', 'mhi_controller_config'], []),
 ]
+
+# Whole definitions (tables) copied as they are: file, names.
+TABLES = [
+    ('drivers/net/wireless/ath/ath11k/mhi.c',
+     ['ath11k_mhi_channels_qca6390', 'ath11k_mhi_events_qca6390', 'ath11k_mhi_config_qca6390',
+      'ath11k_mhi_channels_qcn9074', 'ath11k_mhi_events_qcn9074', 'ath11k_mhi_config_qcn9074']),
+]
+
+MHI_CONFIGS = ['qca6390', 'qcn9074']
 
 # Sizes and offsets: struct name, fields.
 LAYOUTS = '''
@@ -195,6 +206,28 @@ def main():
                 values.append((member, member))
         for struct in structs:
             program.append(struct_block(text, struct))
+    for name, tables in TABLES:
+        with open(os.path.join(linux, name)) as source:
+            text = source.read()
+        for table in tables:
+            match = re.search(r'^(?:static )?(?:const )?struct \w+ %s(?:\[\])? = \{.*?^\};' % table, text,
+                              re.M | re.S)
+            if not match:
+                sys.exit('no table ' + table)
+            program.append(match.group(0))
+    for chip in MHI_CONFIGS:
+        config = 'ath11k_mhi_config_' + chip
+        for field in ['max_channels', 'timeout_ms', 'buf_len', 'num_channels', 'num_events']:
+            values.append(('%s_%s' % (config, field), '%s.%s' % (config, field)))
+        for index in range(2):
+            for field in ['num', 'num_elements', 'event_ring', 'dir', 'type', 'ee_mask', 'pollcfg', 'doorbell',
+                          'lpm_notify', 'offload_channel', 'doorbell_mode_switch', 'wake_capable']:
+                values.append(('ath11k_mhi_channels_%s_%d_%s' % (chip, index, field),
+                               '%s.ch_cfg[%d].%s' % (config, index, field)))
+            for field in ['num_elements', 'irq_moderation_ms', 'irq', 'channel', 'mode', 'data_type',
+                          'hardware_event', 'client_managed', 'offload_channel']:
+                values.append(('ath11k_mhi_events_%s_%d_%s' % (chip, index, field),
+                               '%s.event_cfg[%d].%s' % (config, index, field)))
     for line in filter(str.strip, VALUES.strip().splitlines()):
         name, expression = [part.strip() for part in line.split('=', 1)]
         values.append((name, expression))
