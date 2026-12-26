@@ -1405,13 +1405,16 @@ end;
 procedure QueuePipeReadLocked(Controller: PEhciController; Endpoint: PEhciEndpoint);
 var
   Piece: TEhciPiece;
+  Page: Integer;
 begin
   if Endpoint^.Busy or not Endpoint^.Linked or PEhciDevice(Endpoint^.Device)^.PipesPaused or
      PEhciDevice(Endpoint^.Device)^.IsGone then
     Exit;
   Piece.Pid := PidIn;
-  Piece.Pages[0] := Endpoint^.PipeDma.DeviceAddress;
-  Piece.PageCount := 1;
+  { The buffer is contiguous: its pages one after the other. }
+  Piece.PageCount := (Endpoint^.PipeLength + 4095) div 4096;
+  for Page := 0 to Piece.PageCount - 1 do
+    Piece.Pages[Page] := Endpoint^.PipeDma.DeviceAddress + QWord(Page) * 4096;
   Piece.Offset := 0;
   Piece.Length := Endpoint^.PipeLength;
   QueueTransferLocked(Controller, Endpoint, 0, Piece);
@@ -1538,13 +1541,13 @@ var
   PreviousLevel: TPriorityLevel;
 begin
   Controller := PEhciController(Device^.Controller);
-  Result := AllocateDmaBuffer(Controller^.Host.Dma, 4096, DmaShared, Endpoint^.PipeDma);
+  Result := AllocateDmaBuffer(Controller^.Host.Dma, (Length + 4095) and not 4095, DmaShared, Endpoint^.PipeDma);
   if not Result then
   begin
     CloseEndpoint(Device, EndpointIndex(Endpoint^.Address));
     Exit;
   end;
-  ZeroMemory(Endpoint^.PipeDma.Address, 4096);
+  ZeroMemory(Endpoint^.PipeDma.Address, (Length + 4095) and not 4095);
   PreviousLevel := AcquireSpinLock(Controller^.Lock);
   Endpoint^.PipeLength := Length;
   Endpoint^.Handler := Handler;
@@ -1590,7 +1593,7 @@ var
   Endpoint: PEhciEndpoint;
 begin
   Result := False;
-  if ((Address and $80) = 0) or (Handler = nil) or (Length = 0) or (Length > 4096) or
+  if ((Address and $80) = 0) or (Handler = nil) or (Length = 0) or (Length > UsbMaximumTransfer) or
      (PipeCount(Device) >= MaximumInterruptPipes) then
     Exit;
   Endpoint := OpenEndpoint(Device, Address, EhciBulk, MaximumPacket, 0);
@@ -2151,7 +2154,7 @@ begin
     if UsbGetDescriptor(Device, UsbDescriptorDevice, @Device^.DeviceDescriptor[0], 18) then
     begin
       Failed := 'configuration not read or not set';
-      if UsbSetFirstConfiguration(Device) then
+      if UsbChooseConfiguration(Device) then
         Failed := nil;
     end;
   end;
@@ -2636,7 +2639,7 @@ begin
     Controller^.DummyQueueHead.QueueHead[4] := EhciListEnd;
     Controller^.DummyQueueHead.QueueHead[5] := EhciListEnd;
   end;
-  for Frame := 0 to Controller^.FrameListSize - 1 do
+  for Frame := 0 to Controller^.FrameListSize - 1 do { unsigned-loop: the frame list has 256, 512 or 1024 entries }
     Controller^.FrameList[Frame] := EmptyFrameEntry(Controller);
   Result := True;
 end;

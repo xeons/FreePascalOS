@@ -31,6 +31,8 @@ interface
 
 var
   Failures: Integer = 0;
+  { Every check made. }
+  CheckCount: Integer = 0;
 
 procedure Check(Condition: Boolean; const What: string);
 procedure CheckNumber(Actual, Expected: Int64; const What: string);
@@ -54,6 +56,7 @@ var
 
 procedure Check(Condition: Boolean; const What: string);
 begin
+  Inc(CheckCount);
   if not Condition then
   begin
     WriteLn('USB DESCRIPTOR TEST: failed: ', What);

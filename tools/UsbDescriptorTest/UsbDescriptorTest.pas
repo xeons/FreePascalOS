@@ -61,7 +61,10 @@ uses
   UsbQmkKeyboardTests,
   UsbStorageStatusTests,
   UasTests,
-  EhciRuleTests;
+  EhciRuleTests,
+  SteelSeriesTests,
+  UsbNetTests,
+  Ax88179Tests;
 
 const
   { HID specification, appendix E.6: the boot keyboard (63 bytes). }
@@ -483,10 +486,13 @@ begin
   TestUsbStorageStatus;
   TestUas;
   TestEhciRules;
+  TestSteelSeries;
+  TestUsbNet;
+  TestAx88179;
   if Failures > 0 then
   begin
-    WriteLn('USB DESCRIPTOR TEST FAILED: ', Failures, ' checks');
+    WriteLn('USB DESCRIPTOR TEST FAILED: ', Failures, ' of ', CheckCount, ' checks');
     Halt(1);
   end;
-  WriteLn('USB DESCRIPTOR TEST PASSED');
+  WriteLn('USB DESCRIPTOR TEST PASSED: ', CheckCount, ' checks');
 end.

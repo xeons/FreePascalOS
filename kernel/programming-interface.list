@@ -483,6 +483,11 @@ Drivers.Memstick.Protocol
 Drivers.NetworkBuffers
 Drivers.NetworkCards
 
+[library usbnet]
+# What the USB network minidrivers share: usbnet and the framings.
+Drivers.UsbNet
+Drivers.UsbNetFraming
+
 [library virtio-pci]
 # The virtio transports (PCI, and virtio-mmio's register block), and the
 # used ring's checks every virtio driver's queues make.

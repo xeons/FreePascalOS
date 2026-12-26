@@ -74,7 +74,7 @@ From the survey's per-machine gaps and class entries:
 | Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` and every generation's file | built: [survey-drivers.md](survey-drivers.md), "Intel PMC core" (left: the PMT telemetry views) |
 | AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` | built: [survey-drivers.md](survey-drivers.md), "AMD PMF" (left: Smart PC, which needs the PSP's TEE) |
 | AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` | built: [survey-drivers.md](survey-drivers.md), "AMD sensor fusion hub" (left: the tablet mode switch device, the PMF Smart PC export) |
-| SteelSeries per-key keyboard light | MSI | no Linux driver (OpenRGB's protocol notes) |
+| SteelSeries per-key keyboard light | MSI | `drivers/hid/hid-steelseries.c`, `hid-steelseries-arctis.c` (Linux 7.3.7 has one now) | built: the MSI RGB keyboard and light bar (Linux's DMI table only), the Arctis headsets' battery, the SRW-S1 wheel ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "SteelSeries") |
 | brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
@@ -82,7 +82,7 @@ From the survey's per-machine gaps and class entries:
 | virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio, console and sound built ("virtio-balloon", "virtio-mmio", "virtio-console" and "virtio-sound" in "As built"); fs/9p and iommu left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
-| USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
+| USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` | usbnet, cdc_ether, rndis_host, cdc_ncm and ax88179_178a built ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB Ethernet"); r8152 left |
 | USB audio class 2 | common | `sound/usb/` |
 | DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
 | RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
@@ -1009,7 +1009,7 @@ Linux 7.3.7: `drivers/usb/core/hcd.c` (`usb_hcd`, `hc_driver`),
   fails. The core keeps the controllers' list (`UsbHostControllerCount`,
   `VisitUsbDevices`, `WriteUsbPortSummary`, `StartUsbPortWatchers`) and
   what every controller driver needs of hub.c (placing a device in the
-  tree, its descriptors and first configuration, its setup line, telling
+  tree, its descriptors and chosen configuration (usb_choose_configuration), its setup line, telling
   its class drivers it went).
 - **xHCI is one host controller driver behind it**
   (`Drivers.Xhci`, interface: its registration only); the
