@@ -57,3 +57,24 @@ else
 fi
 echo "linux-firmware $(git -C "$directory" log -1 --format='%h (%cs)') in $directory:"
 (cd "$directory" && find amdgpu i915 intel rtw88 rtw89 mediatek ath10k ath11k rtl_nic -type f 2> /dev/null | wc -l | xargs echo "  files:")
+
+# The Raspberry Pis' Bluetooth patches (scripts/bluetooth-firmware-rpi.list)
+# from Raspberry Pi's bluez-firmware repository, beside the linux-firmware
+# download: the same kind of shallow, sparse clone.
+rpi_repository=https://github.com/RPi-Distro/bluez-firmware
+rpi_directory="$(dirname "$directory")/bluez-firmware-rpi"
+rpi_patterns=()
+while read -r path name licence; do
+    [[ -z "$path" || "$path" == \#* ]] && continue
+    rpi_patterns+=("/$path" "/$licence")
+done < "$(dirname "$0")/bluetooth-firmware-rpi.list"
+if [[ ! -d "$rpi_directory/.git" ]]; then
+    git clone --depth 1 --filter=blob:none --no-checkout "$rpi_repository" "$rpi_directory"
+    git -C "$rpi_directory" sparse-checkout set --no-cone "${rpi_patterns[@]}"
+    git -C "$rpi_directory" checkout -f
+else
+    git -C "$rpi_directory" sparse-checkout set --no-cone "${rpi_patterns[@]}"
+    git -C "$rpi_directory" fetch --depth 1 origin
+    git -C "$rpi_directory" reset --hard FETCH_HEAD
+fi
+echo "bluez-firmware (Raspberry Pi) $(git -C "$rpi_directory" log -1 --format='%h (%cs)') in $rpi_directory"

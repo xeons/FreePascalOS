@@ -436,7 +436,9 @@ begin
   else
     DebugWriteLine(', interrupt polled');
   DebugEndMessage;
-  Taken := AddSdioCard(Sdio, Slot^.Platform^.DeviceTreeNode);
+  { SDIO slots are the platform's (the BCM2712's): the functions' nodes
+    go below its device node. }
+  Taken := AddSdioCard(Sdio, Slot^.Platform^.DeviceTreeNode, PDeviceNode(Slot^.Platform^.DeviceNode));
   if Taken = 0 then
   begin
     DebugBeginMessage;

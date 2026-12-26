@@ -25,6 +25,16 @@
   function's number (sdio_set_of_node), and taken away again before
   the card goes (sdio_remove_func, the driver's remove).
 
+  With the host's device node (a real machine) each function is a
+  function sub-node of it ("mmc.sdio", Io.SubFunctions) carrying its
+  class, vendor and device, as Linux's SDIO bus makes a device with
+  the modalias "sdio:cCCvVVVVdDDDD": the module loader loads the driver
+  whose rules name it (brcmfmac's sdio:v02D0dA9BF...), and the device
+  manager binds the node to the driver's sub-function driver
+  (SdioFunctionNodeMatches, BindSdioFunctionNode), which probes it.
+  Without a node (the host tests) the functions are offered to the
+  registered drivers directly.
+
   Drivers are called at passive level with the host not claimed; they
   claim it (ClaimMmcHost) around their I/O, as sdio_claim_host has it.
 }
@@ -35,6 +45,8 @@ unit Drivers.Mmc.SdioBus;
 interface
 
 uses
+  Io.DeviceMatching,
+  Io.DeviceNodes,
   Drivers.Mmc.Sdio;
 
 const
@@ -68,17 +80,28 @@ procedure RegisterSdioDriver(Driver: PSdioDriver);
 procedure UnregisterSdioDriver(Driver: PSdioDriver);
 { The card's functions offered to the drivers (the host released);
   HostTreeNode the host's node (-1: none). How many were taken. }
-function AddSdioCard(Card: PSdioCard; HostTreeNode: LongInt): Integer;
+function AddSdioCard(Card: PSdioCard; HostTreeNode: LongInt; HostNode: PDeviceNode): Integer;
 { Each bound function's remove, last function first. }
 procedure RemoveSdioCard(Card: PSdioCard);
+{ For a function driver's sub-function driver: the device manager's
+  matches of Ids (Matches has room for Capacity entries, the end
+  included), and the bind and unbind of the node it starts and
+  removes. }
+procedure SdioFunctionNodeMatches(Ids: PSdioDeviceId; Matches: PDeviceMatch; Capacity: Integer);
+function BindSdioFunctionNode(Node: PDeviceNode; Driver: PSdioDriver): Boolean;
+procedure UnbindSdioFunctionNode(Node: PDeviceNode);
 { The id a function matches in Ids, or nil (sdio_match_one). }
 function MatchSdioFunction(Func: PSdioFunction; Ids: PSdioDeviceId): PSdioDeviceId;
 
 implementation
 
 uses
+  Runtime.Memory,
   DeviceTree.Blob,
   Firmware.DeviceTree,
+  Io.SubFunctionMatching,
+  Io.SubFunctions,
+  Io.DeviceManager,
   Debug.Output;
 
 const
@@ -96,7 +119,8 @@ var
   Id: PSdioDeviceId;
 begin
   Result := False;
-  if Func^.Driver <> nil then
+  { A function with a node is the device manager's to bind. }
+  if (Func^.Driver <> nil) or (Func^.Node <> nil) then
     Exit;
   Id := MatchSdioFunction(Func, Driver^.Ids);
   if (Id <> nil) and Driver^.Probe(Func, Id) then
@@ -181,11 +205,13 @@ begin
   end;
 end;
 
-function AddSdioCard(Card: PSdioCard; HostTreeNode: LongInt): Integer;
+function AddSdioCard(Card: PSdioCard; HostTreeNode: LongInt; HostNode: PDeviceNode): Integer;
 var
   Index: Integer;
   DriverIndex: Integer;
   Func: PSdioFunction;
+  Identity: TSubFunctionIdentity;
+  Instance: array[0..7] of Char;
 begin
   Result := 0;
   for Index := 1 to Card^.FunctionCount do
@@ -193,6 +219,7 @@ begin
     Func := @Card^.Functions[Index];
     Func^.TreeNode := FunctionTreeNode(HostTreeNode, Index);
     Func^.Driver := nil;
+    Func^.Node := nil;
     DebugBeginMessage;
     DebugWriteTag('mmc');
     DebugWrite('SDIO function ');
@@ -207,6 +234,25 @@ begin
     DebugWriteDecimal(Func^.MaximumBlockSize);
     DebugWriteLine(' at most');
     DebugEndMessage;
+    if HostNode <> nil then
+    begin
+      ZeroMemory(@Identity, SizeOf(Identity));
+      MoveMemory(@Identity.Name[0], PChar(SdioFunctionName), Length(SdioFunctionName));
+      Identity.HasCodecIdentity := True;
+      Identity.VendorId := Func^.Vendor;
+      Identity.DeviceId := Func^.Device;
+      Identity.FunctionType := Func^.InterfaceClass;
+      Instance := 'func0';
+      Instance[4] := Char(Ord('0') + Index);
+      Func^.Node := CreateSubFunctionNode(HostNode, @Instance[0], Identity, 'SDIO function', Func);
+      if Func^.Node <> nil then
+      begin
+        { Bound once a driver for it is there (now, or when its module
+          has loaded). }
+        Inc(Result);
+        Continue;
+      end;
+    end;
     for DriverIndex := 0 to DriverCount - 1 do
       if ProbeFunction(Func, Drivers[DriverIndex]) then
       begin
@@ -220,6 +266,56 @@ begin
       Cards[Index] := Card;
       Break;
     end;
+end;
+
+procedure SdioFunctionNodeMatches(Ids: PSdioDeviceId; Matches: PDeviceMatch; Capacity: Integer);
+var
+  Count: Integer;
+  Vendor, Device: LongWord;
+begin
+  Count := 0;
+  while (Ids <> nil) and (Ids^.Vendor <> 0) and (Count < Capacity - 1) do
+  begin
+    Vendor := Ids^.Vendor;
+    if Vendor = SdioAnyId then
+      Vendor := MatchAny;
+    Device := Ids^.Device;
+    if Device = SdioAnyId then
+      Device := MatchAny;
+    Matches[Count] := SdioFunctionMatch(Vendor, Device, nil);
+    Inc(Count);
+    Inc(Ids);
+  end;
+  Matches[Count] := EndOfMatches;
+end;
+
+function BindSdioFunctionNode(Node: PDeviceNode; Driver: PSdioDriver): Boolean;
+var
+  Func: PSdioFunction;
+  Id: PSdioDeviceId;
+begin
+  Result := False;
+  Func := PSdioFunction(SubFunctionInterface(Node));
+  if (Func = nil) or (Func^.Driver <> nil) then
+    Exit;
+  Id := MatchSdioFunction(Func, Driver^.Ids);
+  if (Id <> nil) and Driver^.Probe(Func, Id) then
+  begin
+    Func^.Driver := Driver;
+    Result := True;
+  end;
+end;
+
+procedure UnbindSdioFunctionNode(Node: PDeviceNode);
+var
+  Func: PSdioFunction;
+begin
+  Func := PSdioFunction(SubFunctionInterface(Node));
+  if (Func = nil) or (Func^.Driver = nil) then
+    Exit;
+  if Assigned(PSdioDriver(Func^.Driver)^.Remove) then
+    PSdioDriver(Func^.Driver)^.Remove(Func);
+  Func^.Driver := nil;
 end;
 
 procedure RemoveSdioCard(Card: PSdioCard);
@@ -238,6 +334,14 @@ begin
       if Assigned(PSdioDriver(Func^.Driver)^.Remove) then
         PSdioDriver(Func^.Driver)^.Remove(Func);
       Func^.Driver := nil;
+    end;
+    { The card is gone, and its function's node with it (the interface
+      first: the card's memory goes after this). }
+    if Func^.Node <> nil then
+    begin
+      PDeviceNode(Func^.Node)^.BusDevice := nil;
+      RemoveDeviceNode(PDeviceNode(Func^.Node));
+      Func^.Node := nil;
     end;
   end;
 end;

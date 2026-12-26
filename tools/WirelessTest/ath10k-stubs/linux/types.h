@@ -41,6 +41,7 @@ typedef int atomic_t;
 #define __iomem
 #define __rcu
 #define __counted_by(x)
+#define __counted_by_le(x)
 #define __nonstring
 #define __always_inline inline
 #define BIT(n) (1UL << (n))

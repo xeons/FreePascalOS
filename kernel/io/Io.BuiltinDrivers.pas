@@ -238,6 +238,9 @@ uses
 {$ifdef BUILTIN_BRCMFMAC}
   Drivers.BroadcomWireless,
 {$endif}
+{$ifdef BUILTIN_HCI_BCM}
+  Drivers.BroadcomBluetooth,
+{$endif}
   Drivers.SimulatedRadioNode,
 {$ifdef BUILTIN_INTEL_LPSS_I2C}
   Drivers.IntelLpssI2c,
@@ -668,6 +671,9 @@ begin
   { An SDIO driver: before the SD hosts find their cards. }
 {$ifdef BUILTIN_BRCMFMAC}
   RegisterBroadcomWirelessDriver;
+{$endif}
+{$ifdef BUILTIN_HCI_BCM}
+  RegisterBroadcomBluetoothDriver;
 {$endif}
   { The tests' simulated radio node (FPOS0003), after the real cards. }
   RegisterSimulatedRadioNodeDriver;

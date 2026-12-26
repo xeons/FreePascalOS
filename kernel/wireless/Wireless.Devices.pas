@@ -70,6 +70,12 @@ const
   { The driver restarted the firmware after its failure. }
   PendingFirmwareRecovered = $40;
   PendingRegulatoryHint = $20;
+  { A FullMAC driver's reports (Report*, under ReportLock). }
+  PendingConnectDone = $80;
+  PendingExternalAuthentication = $100;
+  PendingDisconnected = $200;
+  PendingRoamed = $400;
+  FullMacResponseCapacity = 512;
 
 type
   { A station of our access point (Wireless.AccessPoint). }
@@ -253,6 +259,17 @@ type
 
     { The firmware's country (WirelessRegulatoryHint), for the thread. }
     FirmwareCountry: array[0..1] of Char;
+
+    { A FullMAC driver's last connect result, roam or disconnection
+      (WirelessConnectDone, WirelessRoamed, WirelessDisconnected), for
+      the thread. }
+    ReportLock: TSpinLock;
+    ReportStatus: Word;
+    ReportReason: Word;
+    ReportLocallyGenerated: Boolean;
+    ReportBssid: TWirelessAddress;
+    ReportResponseLength: Integer;
+    ReportResponse: array[0..FullMacResponseCapacity - 1] of Byte;
   end;
 
 var
@@ -275,6 +292,16 @@ procedure WirelessFrameReceived(Device: PWirelessDevice; Frame: PByte; Length: I
 procedure WirelessScanFinished(Device: PWirelessDevice; Aborted: Boolean);
 procedure WirelessRadioChanged(Device: PWirelessDevice; HardwareBlocked: Boolean);
 procedure WirelessConnectionLost(Device: PWirelessDevice);
+{ A FullMAC driver's reports (cfg80211_connect_done, cfg80211_roamed,
+  cfg80211_external_auth_request, cfg80211_disconnected): Status is the
+  802.11 status (0: associated), Bssid the access point, Elements the
+  association response's elements. Passive or dispatch level; the
+  thread acts on them. }
+procedure WirelessConnectDone(Device: PWirelessDevice; Status: Word; const Bssid: TWirelessAddress; Elements: PByte;
+  Length: Integer);
+procedure WirelessRoamed(Device: PWirelessDevice; const Bssid: TWirelessAddress; Elements: PByte; Length: Integer);
+procedure WirelessExternalAuthenticationRequested(Device: PWirelessDevice; const Bssid: TWirelessAddress);
+procedure WirelessDisconnected(Device: PWirelessDevice; Reason: Word; LocallyGenerated: Boolean);
 procedure WirelessFirmwareFailed(Device: PWirelessDevice);
 { The driver brought its firmware back after WirelessFirmwareFailed: the
   adapter can scan and connect again. Any level. }
@@ -400,6 +427,54 @@ begin
     Exit;
   AtomicOr(Device^.Pending, PendingConnectionLost);
   WakeWirelessLayer;
+end;
+
+procedure Report(Device: PWirelessDevice; Pending: PtrUInt; Status, Reason: Word; LocallyGenerated: Boolean;
+  const Bssid: TWirelessAddress; Elements: PByte; Length: Integer);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Device = nil) or Device^.Detached then
+    Exit;
+  if (Elements = nil) or (Length < 0) then
+    Length := 0;
+  if Length > FullMacResponseCapacity then
+    Length := FullMacResponseCapacity;
+  PreviousLevel := AcquireSpinLock(Device^.ReportLock);
+  Device^.ReportStatus := Status;
+  Device^.ReportReason := Reason;
+  Device^.ReportLocallyGenerated := LocallyGenerated;
+  Device^.ReportBssid := Bssid;
+  Device^.ReportResponseLength := Length;
+  if Length > 0 then
+    CopyMemory(@Device^.ReportResponse[0], Elements, Length);
+  ReleaseSpinLock(Device^.ReportLock, PreviousLevel);
+  AtomicOr(Device^.Pending, Pending);
+  WakeWirelessLayer;
+end;
+
+procedure WirelessConnectDone(Device: PWirelessDevice; Status: Word; const Bssid: TWirelessAddress; Elements: PByte;
+  Length: Integer);
+begin
+  Report(Device, PendingConnectDone, Status, 0, False, Bssid, Elements, Length);
+end;
+
+procedure WirelessRoamed(Device: PWirelessDevice; const Bssid: TWirelessAddress; Elements: PByte; Length: Integer);
+begin
+  Report(Device, PendingRoamed, 0, 0, False, Bssid, Elements, Length);
+end;
+
+procedure WirelessExternalAuthenticationRequested(Device: PWirelessDevice; const Bssid: TWirelessAddress);
+begin
+  Report(Device, PendingExternalAuthentication, 0, 0, False, Bssid, nil, 0);
+end;
+
+procedure WirelessDisconnected(Device: PWirelessDevice; Reason: Word; LocallyGenerated: Boolean);
+var
+  NoAddress: TWirelessAddress;
+begin
+  FillMemory(@NoAddress[0], 6, 0);
+  Report(Device, PendingDisconnected, 0, Reason, LocallyGenerated, NoAddress, nil, 0);
 end;
 
 procedure WirelessFirmwareFailed(Device: PWirelessDevice);

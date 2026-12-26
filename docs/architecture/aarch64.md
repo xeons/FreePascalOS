@@ -991,6 +991,11 @@ are written from Linux's and **untested on the board**.
    fixed regulator on brcmstb-gpio; its lines (the SDIO card, its
    functions, then `[brcmfmac]`) and what each failure line means are
    in [wireless-brcmfmac.md](wireless-brcmfmac.md), "What a Pi 5 logs".
+   Bluetooth (the same chip, on the `brcm,bcm7271-uart` UART) logs
+   `[hci_bcm] the Bluetooth UART, operating speed (Bd) 3000000`, `chip
+   BCM4345C0`, `loaded brcm/BCM4345C0.hcd` and its local name; the
+   failure lines are in [bluetooth.md](bluetooth.md), "Broadcom over
+   the UART".
 6. **The watchdog**: `[watchdog] BCM2712 PM watchdog at 107D200000
    (brcm,bcm2712-pm), up to 15 s; reset status ...`, armed by default
    as on the Pi 4 (`watchdog=0` leaves it off); `reboot` resets through

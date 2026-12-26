@@ -51,7 +51,30 @@ INCLUDED = ['include/chipcommon.h', 'brcmfmac/fwil_types.h']
 # Files whose structures, enumerations and macros are copied out.
 COPIED = ['include/brcm_hw_ids.h', 'include/brcmu_wifi.h', 'brcmfmac/fwil.h', 'brcmfmac/fweh.h',
           'brcmfmac/sdio.h', 'brcmfmac/sdio.c', 'brcmfmac/bcdc.c', 'brcmfmac/chip.c', 'brcmfmac/bcmsdh.c',
-          'brcmfmac/fweh.c', 'brcmfmac/core.h', 'brcmfmac/feature.h', 'brcmfmac/common.c']
+          'brcmfmac/fweh.c', 'brcmfmac/core.h', 'brcmfmac/feature.h', 'brcmfmac/common.c', 'include/defs.h',
+          'include/brcmu_d11.h']
+# Files only some numeric macros and structures are taken from (the rest
+# needs the kernel): (file, macros, structures).
+SELECTED = [
+    ('brcmfmac/cfg80211.h', ['WL_ASSOC_INFO_MAX', 'WL_EXTRA_BUF_MAX', 'WL_ROAM_TRIGGER_LEVEL', 'WL_ROAM_DELTA',
+                             'BRCMF_MAX_DEFAULT_KEYS', 'BRCMF_DEFAULT_BCN_TIMEOUT_ROAM_ON',
+                             'BRCMF_DEFAULT_BCN_TIMEOUT_ROAM_OFF', 'DOT11_MGMT_HDR_LEN', 'WL_ESCAN_ACTION_START'],
+     ['brcmf_cfg80211_assoc_ielen_le']),
+    ('brcmfmac/cfg80211.c', ['BRCMF_SCAN_JOIN_ACTIVE_DWELL_TIME_MS', 'BRCMF_SCAN_JOIN_PASSIVE_DWELL_TIME_MS',
+                             'BRCMF_SCAN_JOIN_PROBE_INTERVAL_MS'], []),
+    ('brcmfmac/feature.c', ['BRCMF_FW_UNSUPPORTED', 'MAX_CAPS_BUFFER_SIZE'], []),
+    ('brcmfmac/cyw/core.c', ['BRCMF_CYW_E_EXT_AUTH_REQ', 'BRCMF_CYW_E_EXT_AUTH_FRAME_RX', 'BRCMF_CYW_E_MGMT_FRAME_TXS',
+                             'BRCMF_CYW_E_MGMT_FRAME_TXS_OC', 'BRCMF_CYW_E_LAST', 'MGMT_AUTH_FRAME_DWELL_TIME'], []),
+    ('brcmfmac/cyw/fwil_types.h', ['EVENTMSGS_VER', 'BRCMF_EXTAUTH_START', 'BRCMF_EXTAUTH_ABORT', 'BRCMF_EXTAUTH_FAIL',
+                                   'BRCMF_EXTAUTH_SUCCESS'],
+     ['brcmf_auth_req_status_le', 'brcmf_mf_params_le', 'brcmf_eventmsgs_ext']),
+]
+# Enumerators made by macros the text search does not see.
+ENUMERATED = ['BRCMF_FEAT_' + name for name in (
+    'MBSS MCHAN PNO WOWL P2P RSDB TDLS SCAN_RANDOM_MAC WOWL_ND WOWL_GTK WOWL_ARP_ND MFP GSCAN FWSUP MONITOR '
+    'MONITOR_FLAG MONITOR_FMT_RADIOTAP MONITOR_FMT_HW_RX_HDR DOT11H SAE FWAUTH DUMP_OBSS SCAN_V2 PMKID_V2 '
+    'PMKID_V3 SAE_EXT LAST').split()] + ['BRCMF_FEAT_QUIRK_AUTO_AUTH', 'BRCMF_FEAT_QUIRK_NEED_MPC',
+                                         'CYW_EVENTMSGS_SET_MASK']
 # Structures of the copied files the port does not use and that need
 # the kernel's types.
 SKIPPED_STRUCTS = {'brcmf_sdio', 'brcmf_sdio_dev', 'brcmf_sdreg', 'brcmf_sdio_count', 'brcmf_console',
@@ -64,7 +87,7 @@ SKIPPED_STRUCTS = {'brcmf_sdio', 'brcmf_sdio_dev', 'brcmf_sdreg', 'brcmf_sdio_co
                    'brcmf_fws_credit_stats', 'brcmf_trap_info', 'sdpcm_shared', 'rte_log_le', 'rte_console',
                    'brcmf_fws_tlv_info', 'brcmf_fws_mac_desc', 'brcmf_cfg80211_vif'}
 # The ieee80211.h values fwil_types.h needs.
-IEEE80211_MACROS = ['WLAN_PMKID_LEN', 'WLAN_PMK_LEN', 'WLAN_PMK_LEN_SUITE_B_192', 'WLAN_MAX_KEY_LEN']
+IEEE80211_MACROS = ['IEEE80211_MAX_SSID_LEN', 'WLAN_PMKID_LEN', 'WLAN_PMK_LEN', 'WLAN_PMK_LEN_SUITE_B_192', 'WLAN_MAX_KEY_LEN']
 # Fields inside nested structures: (struct, dotted paths).
 NESTED = '''
 brcmf_join_params: ssid_le.SSID_len ssid_le.SSID params_le.bssid params_le.chanspec_num params_le.chanspec_list
@@ -139,7 +162,7 @@ def members(body):
         tail = field.split('}')[-1]
         if ':' in tail:
             continue
-        tail = re.sub(r'__attribute__\s*\(\(.*?\)\)|__packed|__aligned\s*\(\w+\)|__counted_by\s*\(\w+\)', '', tail)
+        tail = re.sub(r'__attribute__\s*\(\(.*?\)\)|__packed|__aligned\s*\(\w+\)|__counted_by(?:_le)?\s*\(\w+\)', '', tail)
         for part in tail.split(','):
             found = re.search(r'\**\s*([A-Za-z_]\w*)\s*(\[[^\]]*\])*\s*$', part.strip())
             if found and found.group(1) not in ('struct', 'union', 'enum'):
@@ -282,6 +305,23 @@ def main():
                 kept.append(item)
         extra += kept
         take(names, macros, structs)
+    for name, macros, structs in SELECTED:
+        with open(os.path.join(brcm, name)) as handle:
+            text = strip_comments(handle.read().replace('\\\n', ' '))
+        for macro in macros:
+            match = re.search(r'^#define\s+' + macro + r'\s+([^\n]+)$', text, re.M)
+            extra.append('#ifndef %s\n#define %s %s\n#endif' % (macro, macro, match.group(1).strip()))
+        take([], macros, {})
+        for struct in structs:
+            match = re.search(r'^struct\s+' + struct + r'\s*\{', text, re.M)
+            body = block(text, match.start())
+            extra.append(body)
+            take([], [], {struct: members(body)})
+        if name.endswith('cyw/fwil_types.h'):
+            match = re.search(r'^enum\s+brcmf_event_msgs_ext_command\s*\{', text, re.M)
+            extra.append(block(text, match.start()))
+    for name in ENUMERATED:
+        add('BrcmValue', name, name)
     with open(os.path.join(linux, 'include/linux/mmc/sdio_ids.h')) as handle:
         names, macros, _, declared = items(handle.read(), True)
     extra += [item for item in declared if 'BROADCOM' in item or 'CYPRESS' in item]

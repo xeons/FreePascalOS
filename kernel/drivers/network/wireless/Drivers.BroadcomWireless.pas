@@ -25,20 +25,33 @@
   brcmf_c_preinit_dcmds and core.c's brcmf_bus_started up to the
   interface (the MAC address, revision info, the CLM blob in 1400-byte
   chunks, the firmware and CLM versions, mpc, the join preference,
-  the event mask, the scan times, txbf), and cfg80211.c's escan (the
-  scan the stack asks for; each result handed up as a probe response
-  made of the BSS info, as cfg80211_inform_bss_data does).
+  the event mask, the scan times, txbf), feature.c, and the station of
+  cfg80211.c (BroadcomWireless.Station): escan with the stack's channels
+  and SSIDs (each result handed up as a probe response made of the BSS
+  info, as cfg80211_inform_bss_data does), the connect, the keys, power
+  save, the firmware's connect events, and the CYW firmware's external
+  SAE.
+
+  The 802.11 layer drives it as a FullMAC adapter (its Connect,
+  Disconnect and ExternalAuthenticationDone extensions, the
+  WirelessConnectDone, WirelessRoamed, WirelessDisconnected and
+  WirelessExternalAuthenticationRequested reports), as cfg80211 drives
+  brcmfmac. The data path: the layer's 802.11 data frames become the
+  802.3 frames the firmware takes (with their BCDC header and the QoS
+  priority) and the firmware's 802.3 frames become 802.11 data frames
+  from the access point; the firmware decrypted them.
 
   One thread per chip: the probe, the firmware download and bring-up,
   then the bus's DPC, woken by the in-band SDIO interrupt (or polled
-  every 10 ms as the watchdog does), and the control requests.
+  every 10 ms as the watchdog does), the control requests, and the
+  event worker (fweh.c's): events are queued by the DPC and handled
+  after it, so their handlers can send commands.
 
-  Not yet ported (the Wi-Fi joins nothing yet): the connect of
-  cfg80211.c (wpaie, wpa_auth, auth, wsec, join; the firmware's
-  SET_SSID, LINK and PSK_SUP events), the keys (wsec_key), power save
-  (BRCMF_C_SET_PM), the data path's 802.3 frames to and from the
-  wireless layer's 802.11 ones, and the FullMAC connect in the
-  wireless layer that these need.
+  fwsignal.c: Linux's default fcmode is BRCMF_FWS_FCMODE_NONE and SDIO
+  does not ask for the queue (always_use_fws_queue is USB's), so
+  brcmf_fws_attach only sets avoid_queueing: frames go straight to the
+  bus and the received frames' signals (if any) are skipped by their
+  BCDC data offset.
 }
 unit Drivers.BroadcomWireless;
 
@@ -67,13 +80,18 @@ uses
   Drivers.Mmc.Host,
   Drivers.Mmc.Sdio,
   Drivers.Mmc.SdioBus,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Runtime.Atomic,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
   BroadcomWireless.Chip,
   BroadcomWireless.Firmware,
   BroadcomWireless.SdioBus,
-  BroadcomWireless.Protocol;
+  BroadcomWireless.Protocol,
+  BroadcomWireless.Station;
 
 const
   WatchdogMilliseconds = 10;
@@ -86,21 +104,13 @@ const
   DownloadTypeClm = 2;
   DefaultScanChannelTime = 40;
   DefaultScanUnassociatedTime = 40;
-  JoinPreferenceRssiDelta = 4;
-  JoinPreferenceRssi = 1;
-  JoinPreferenceRssiBoost = 8;
-  BandFiveGigahertz = 1;
-  { cyw/fwil_types.h. }
-  EventMessagesExtendedVersion = 1;
-  EventMessagesExtendedSetMask = 3;
-  EscanRequestVersion = 1;
-  EscanActionStart = 1;
-  EscanSyncId = $1234;
-  BssTypeAny = 2;
-  ScanTypeActive = 0;
-  ChanspecChannelMask = $00FF;
-  ChanspecBandMask = $C000;
-  ChanspecBand5Gigahertz = $C000;
+  { The event worker's queue (fweh's event_q). }
+  EventQueueCapacity = 32;
+  MaximumEventBytes = 4096;
+  MaximumWirelessDataBytes = 2048 + 64;
+  HeldFrameCapacity = 4;
+  { core.c's MAX_WAIT_FOR_8021X_TX. }
+  EapolWaitMilliseconds = 950;
 
   { bcmsdh.c's brcmf_sdmmc_ids. }
   DeviceIds: array[0..24] of TSdioDeviceId = (
@@ -131,6 +141,18 @@ const
     (InterfaceClass: 0; Vendor: 0; Device: 0; DriverData: 0));
 
 type
+  TQueuedEvent = record
+    Length: Integer;
+    Bytes: array[0..MaximumEventBytes - 1] of Byte;
+  end;
+  TEventQueue = array[0..EventQueueCapacity - 1] of TQueuedEvent;
+  PEventQueue = ^TEventQueue;
+
+  THeldFrame = record
+    Length: Integer;
+    Bytes: array[0..MaximumWirelessDataBytes - 1] of Byte;
+  end;
+
   PBroadcomDevice = ^TBroadcomDevice;
   TBroadcomDevice = record
     Bus: TBroadcomSdioBus;
@@ -161,6 +183,27 @@ type
     { Whoever holds it runs the bus's DPC: the bus thread, or a command's
       wait when the bus thread is elsewhere. }
     DpcLock: TMutex;
+    { cfg80211.c's station. }
+    Station: TBroadcomStation;
+    { The events for the worker: the DPC adds, the chip's thread takes. }
+    Events: PEventQueue;
+    EventHead: LongWord;
+    EventTail: LongWord;
+    EventsDropped: LongWord;
+    { The connection's channel, SSID, keys and held EAPOL. }
+    Frequency: LongWord;
+    SsidLength: Integer;
+    Ssid: array[0..31] of Byte;
+    PairwiseKeyInstalled: Boolean;
+    GroupKeyInstalled: Boolean;
+    Holding: Boolean;
+    DeliverHeld: Boolean;
+    HeldCount: Integer;
+    Held: array[0..HeldFrameCapacity - 1] of THeldFrame;
+    { The bus queue's tail after the last EAPOL frame (pend_8021x_cnt). }
+    EapolPending: Boolean;
+    LastEapolSlot: LongWord;
+    ManagementCookie: LongWord;
   end;
 
 var
@@ -271,13 +314,16 @@ begin
   Bytes[3] := Value shr 24;
 end;
 
+{ --- Events and the data path ---------------------------------------------------------------------- }
+
 { cfg80211's brcmf_inform_single_bss: a probe response made of the BSS
   info for the wireless layer's BSS table. }
 procedure InformBss(Device: PBroadcomDevice; Info: PByte; Length: LongWord);
 var
   Frame: array[0..2047] of Byte;
   Chanspec: Word;
-  Channel, Frequency, IeOffset, IeLength: LongWord;
+  Channel, IeOffset, IeLength: LongWord;
+  FiveGigahertz: Boolean;
   Receive: TWirelessReceiveInfo;
   Used: Integer;
 begin
@@ -288,16 +334,10 @@ begin
   if (IeOffset + IeLength > Length) or (IeLength + 36 > SizeOf(Frame)) then
     Exit;
   Chanspec := GetLe16(Info + $48);
-  Channel := Info[$58];
-  if Channel = 0 then
-    Channel := Chanspec and ChanspecChannelMask;
-  if (Chanspec and ChanspecBandMask) = ChanspecBand5Gigahertz then
-    Frequency := 5000 + Channel * 5
-  else if Channel = 14 then
-    Frequency := 2484
-  else
-    Frequency := 2407 + Channel * 5;
-  ZeroMemory(@Frame[0], 36);
+  DecodeChanspec(Device^.Station.IoType, Chanspec, Channel, FiveGigahertz);
+  if Info[$58] <> 0 then
+    Channel := Info[$58];
+  ZeroMemory(@Frame, 36);
   Frame[0] := $50;
   MoveMemory(@Frame[4], @Device^.Address[0], 6);
   MoveMemory(@Frame[10], @Info[8], 6);
@@ -309,62 +349,249 @@ begin
   MoveMemory(@Frame[36], @Info[IeOffset], IeLength);
   Used := 36 + Integer(IeLength);
   ZeroMemory(@Receive, SizeOf(Receive));
-  Receive.Frequency := Frequency;
+  Receive.Frequency := ChannelFrequency(Channel, FiveGigahertz);
   Receive.SignalDbm := SmallInt(GetLe16(Info + $4E));
   WirelessFrameReceived(Device^.Wireless, @Frame[0], Used, Receive);
 end;
 
-procedure HandleEvent(Device: PBroadcomDevice; const Event: TBroadcomEvent);
+procedure HandleEscan(Device: PBroadcomDevice; const Event: TBroadcomEvent);
 var
   Count, Index: LongWord;
   Info: PByte;
   Left, InfoLength: LongWord;
 begin
-  case Event.Code of
-    EventEscanResult:
-      begin
-        if Event.Status = EventStatusPartial then
-        begin
-          if Event.DataLength < $0C then
-            Exit;
-          Count := GetLe16(Event.Data + $0A);
-          Info := Event.Data + $0C;
-          Left := Event.DataLength - $0C;
-          Index := 0;
-          while (Index < Count) and (Left >= $80) do
-          begin
-            InfoLength := GetLe32(Info + 4);
-            if (InfoLength < $80) or (InfoLength > Left) then
-              Break;
-            InformBss(Device, Info, InfoLength);
-            Inc(Info, InfoLength);
-            Dec(Left, InfoLength);
-            Inc(Index);
-          end;
-        end
-        else if Device^.Scanning then
-        begin
-          Device^.Scanning := False;
-          if Device^.Wireless <> nil then
-            WirelessScanFinished(Device^.Wireless, Event.Status <> EventStatusSuccess);
-        end;
-      end;
+  if Event.Status = EventStatusPartial then
+  begin
+    if Event.DataLength < $0C then
+      Exit;
+    Count := GetLe16(Event.Data + $0A);
+    Info := Event.Data + $0C;
+    Left := Event.DataLength - $0C;
+    Index := 0;
+    while (Index < Count) and (Left >= $80) do
+    begin
+      InfoLength := GetLe32(Info + 4);
+      if (InfoLength < $80) or (InfoLength > Left) then
+        Break;
+      InformBss(Device, Info, InfoLength);
+      Inc(Info, InfoLength);
+      Dec(Left, InfoLength);
+      Inc(Index);
+    end;
+  end
+  else if Device^.Scanning then
+  begin
+    Device^.Scanning := False;
+    if Device^.Wireless <> nil then
+      WirelessScanFinished(Device^.Wireless, Event.Status <> EventStatusSuccess);
   end;
+end;
+
+{ The event worker (fweh.c's brcmf_fweh_event_worker): on the chip's
+  thread, outside the DPC, so handlers may send commands. }
+procedure HandleEvent(Device: PBroadcomDevice; const Event: TBroadcomEvent);
+begin
+  if Event.Code = EventEscanResult then
+    HandleEscan(Device, Event)
+  else
+    StationHandleEvent(@Device^.Station, Event);
+end;
+
+{ brcmf_fweh_process_event: the event copied for the worker (the DPC
+  holds the bus; a handler's commands would wait for it). }
+procedure QueueEvent(Device: PBroadcomDevice; Frame: PByte; Length: Integer);
+var
+  Slot: ^TQueuedEvent;
+begin
+  if (Length <= 0) or (Length > MaximumEventBytes) then
+    Exit;
+  if Device^.EventTail - Device^.EventHead >= EventQueueCapacity then
+  begin
+    Inc(Device^.EventsDropped);
+    Exit;
+  end;
+  Slot := @Device^.Events^[Device^.EventTail mod EventQueueCapacity];
+  Slot^.Length := Length;
+  MoveMemory(@Slot^.Bytes[0], Frame, Length);
+  FullMemoryBarrier;
+  Inc(Device^.EventTail);
+end;
+
+procedure DeliverHeldFrames(Device: PBroadcomDevice); forward;
+
+procedure DrainEvents(Device: PBroadcomDevice);
+var
+  Slot: ^TQueuedEvent;
+  Event: TBroadcomEvent;
+begin
+  while Device^.EventHead <> Device^.EventTail do
+  begin
+    Slot := @Device^.Events^[Device^.EventHead mod EventQueueCapacity];
+    if ParseEvent(@Slot^.Bytes[0], Slot^.Length, Event) then
+      HandleEvent(Device, Event);
+    FullMemoryBarrier;
+    Inc(Device^.EventHead);
+    if Device^.DeliverHeld then
+    begin
+      AcquireMutex(Device^.DpcLock);
+      DeliverHeldFrames(Device);
+      ReleaseMutex(Device^.DpcLock);
+    end;
+  end;
+end;
+
+function IsGroupAddress(Address: PByte): Boolean; inline;
+begin
+  Result := (Address[0] and 1) <> 0;
+end;
+
+{ brcmf_netif_rx: the 802.3 frame handed up as the 802.11 data frame
+  the layer takes. }
+procedure DeliverData(Device: PBroadcomDevice; Ethernet: PByte; Length: Integer);
+var
+  Frame: array[0..MaximumWirelessDataBytes - 1] of Byte;
+  Used: Integer;
+  Protected: Boolean;
+  Receive: TWirelessReceiveInfo;
+begin
+  if (Device^.Wireless = nil) or (Length < 14) then
+    Exit;
+  if IsGroupAddress(Ethernet) then
+    Protected := Device^.GroupKeyInstalled
+  else
+    Protected := Device^.PairwiseKeyInstalled;
+  Used := EthernetToWireless(Ethernet, Length, @Device^.Station.Bssid[0], Protected, @Frame[0], SizeOf(Frame));
+  if Used <= 0 then
+    Exit;
+  ZeroMemory(@Receive, SizeOf(Receive));
+  Receive.Frequency := Device^.Frequency;
+  { The firmware decrypted and checked it. }
+  if Protected then
+    Receive.Flags := ReceiveDecrypted or ReceiveReplayChecked;
+  WirelessFrameReceived(Device^.Wireless, @Frame[0], Used, Receive);
+end;
+
+procedure DeliverHeldFrames(Device: PBroadcomDevice);
+var
+  Index: Integer;
+begin
+  Device^.DeliverHeld := False;
+  Device^.Holding := False;
+  for Index := 0 to Device^.HeldCount - 1 do
+    DeliverData(Device, @Device^.Held[Index].Bytes[0], Device^.Held[Index].Length);
+  Device^.HeldCount := 0;
 end;
 
 procedure ReceiveFromBus(Context: Pointer; Frame: PByte; Length: Integer; IsEvent: Boolean);
 var
   Device: PBroadcomDevice;
   Offset, InterfaceIndex: Integer;
-  Event: TBroadcomEvent;
+  Payload: PByte;
 begin
   Device := PBroadcomDevice(Context);
+  { brcmf_proto_bcdc_hdrpull with brcmf_fws_hdrpull: the BCDC header and
+    the signals after it (no fwsignal: skipped). }
   Offset := PullBcdcHeader(Frame, Length, InterfaceIndex);
   if Offset < 0 then
     Exit;
-  if IsEvent and ParseEvent(Frame + Offset, Length - Offset, Event) then
-    HandleEvent(Device, Event);
-  { Data frames: the station's data path is not ported yet. }
+  Payload := Frame + Offset;
+  Dec(Length, Offset);
+  { brcmf_rx_frame: events (ETH_P_LINK_CTL) go to fweh, whichever channel
+    they came on; not to the stack. }
+  if (Length >= 14) and (Payload[12] = EthernetTypeLinkControl shr 8) and
+    (Payload[13] = EthernetTypeLinkControl and $FF) then
+  begin
+    QueueEvent(Device, Payload, Length);
+    SignalEvent(Device^.Wake);
+    Exit;
+  end;
+  if IsEvent or (InterfaceIndex <> 0) then
+    Exit;
+  { The EAPOL that comes right behind the association, before the
+    firmware's SET_SSID event reached the layer: held until it has
+    (WirelessConnectDone first, as a SoftMAC's association response is
+    before its EAPOL). }
+  if Device^.Holding then
+  begin
+    if Device^.HeldCount < HeldFrameCapacity then
+    begin
+      Device^.Held[Device^.HeldCount].Length := Length;
+      MoveMemory(@Device^.Held[Device^.HeldCount].Bytes[0], Payload, Length);
+      Inc(Device^.HeldCount);
+    end;
+    Exit;
+  end;
+  DeliverData(Device, Payload, Length);
+end;
+
+{ --- The station's reports (cfg80211's) ------------------------------------------------------------ }
+
+procedure StationConnectDone(Context: Pointer; Status: Word; Bssid: PByte; Response: PByte; ResponseLength: Integer);
+var
+  Device: PBroadcomDevice;
+  Address: TWirelessAddress;
+begin
+  Device := PBroadcomDevice(Context);
+  MoveMemory(@Address[0], Bssid, 6);
+  if Status = 0 then
+    SayWith('connected', nil)
+  else
+    SayNumber('the firmware''s join failed, status ', Status);
+  if Device^.Wireless <> nil then
+    WirelessConnectDone(Device^.Wireless, Status, Address, Response, ResponseLength);
+  { The frames held for it follow (dropped if it failed). }
+  if Status <> 0 then
+    Device^.HeldCount := 0;
+  Device^.DeliverHeld := True;
+end;
+
+procedure StationRoamed(Context: Pointer; Bssid: PByte; Response: PByte; ResponseLength: Integer);
+var
+  Device: PBroadcomDevice;
+  Address: TWirelessAddress;
+begin
+  Device := PBroadcomDevice(Context);
+  MoveMemory(@Address[0], Bssid, 6);
+  Device^.PairwiseKeyInstalled := False;
+  Device^.GroupKeyInstalled := False;
+  if Device^.Wireless <> nil then
+    WirelessRoamed(Device^.Wireless, Address, Response, ResponseLength);
+end;
+
+procedure StationDisconnected(Context: Pointer; Reason: Word; LocallyGenerated: Boolean);
+var
+  Device: PBroadcomDevice;
+begin
+  Device := PBroadcomDevice(Context);
+  SayNumber('the link went down, reason ', Reason);
+  Device^.PairwiseKeyInstalled := False;
+  Device^.GroupKeyInstalled := False;
+  if Device^.Wireless <> nil then
+    WirelessDisconnected(Device^.Wireless, Reason, LocallyGenerated);
+end;
+
+procedure StationExternalAuthentication(Context: Pointer; Bssid: PByte);
+var
+  Device: PBroadcomDevice;
+  Address: TWirelessAddress;
+begin
+  Device := PBroadcomDevice(Context);
+  MoveMemory(@Address[0], Bssid, 6);
+  if Device^.Wireless <> nil then
+    WirelessExternalAuthenticationRequested(Device^.Wireless, Address);
+end;
+
+procedure StationManagementFrame(Context: Pointer; Frame: PByte; Length: Integer; Frequency: LongWord);
+var
+  Device: PBroadcomDevice;
+  Receive: TWirelessReceiveInfo;
+begin
+  Device := PBroadcomDevice(Context);
+  if Device^.Wireless = nil then
+    Exit;
+  ZeroMemory(@Receive, SizeOf(Receive));
+  Receive.Frequency := Frequency;
+  WirelessFrameReceived(Device^.Wireless, Frame, Length, Receive);
 end;
 
 { --- Firmware files -------------------------------------------------------------------------------- }
@@ -494,13 +721,22 @@ begin
   end;
 end;
 
+const
+  { The handlers cfg80211.c registers that this port has: LINK,
+    DEAUTH_IND, DEAUTH, DISASSOC_IND, ASSOC_IND, REASSOC_IND, ROAM,
+    MIC_ERROR, SET_SSID, IF, PSK_SUP, ESCAN_RESULT. }
+  HandledEvents: array[0..11] of Byte = (EventLink, EventDeauthenticationIndication, EventDeauthentication,
+    EventDisassociationIndication, EventAssociationIndication, EventReassociationIndication, EventRoam,
+    EventMicError, EventSetSsid, EventInterface, EventPskSupplicant, EventEscanResult);
+  CypressEvents: array[0..3] of Byte = (CypressEventExternalAuthenticationRequest,
+    CypressEventExternalAuthenticationFrame, CypressEventManagementFrameStatus, CypressEventManagementFrameOffChannel);
+
 { brcmf_c_preinit_dcmds. }
 function PreinitializeFirmware(Device: PBroadcomDevice; Clm: PByte; ClmSize: LongWord): Boolean;
 var
   Buffer: array[0..DcmdSmallBytes - 1] of Byte;
   Mask: array[0..CypressEventMaskBytes - 1] of Byte;
   Extended: array[0..4 + CypressEventMaskBytes - 1] of Byte;
-  Preference: array[0..7] of Byte;
   Index, Last: Integer;
   Value: LongInt;
 begin
@@ -576,17 +812,7 @@ begin
   end;
   if SetVariableInteger(@Device^.Protocol, 'mpc', 1) <> 0 then
     Exit;
-  { brcmf_c_set_joinpref_default. }
-  Preference[0] := JoinPreferenceRssiDelta;
-  Preference[1] := 2;
-  Preference[2] := JoinPreferenceRssiBoost;
-  Preference[3] := BandFiveGigahertz;
-  Preference[4] := JoinPreferenceRssi;
-  Preference[5] := 2;
-  Preference[6] := 0;
-  Preference[7] := 0;
-  if SetVariable(@Device^.Protocol, 'join_pref', @Preference[0], 8) <> 0 then
-    Say('Set join_pref error');
+  SetDefaultJoinPreference(@Device^.Station);
   ZeroMemory(@Mask, SizeOf(Mask));
   if GetVariable(@Device^.Protocol, 'event_msgs', @Mask[0], SizeOf(Mask)) <> 0 then
     Exit;
@@ -601,11 +827,16 @@ begin
   if SetCommandInteger(@Device^.Protocol, CommandSetScanUnassociatedTime, DefaultScanUnassociatedTime) <> 0 then
     Exit;
   SetVariableInteger(@Device^.Protocol, 'txbf', 1);
-  { brcmf_fweh_activate_events: the events handled (escan for now) and
-    IF; the CYW firmware's event_msgs_ext first (cyw/core.c). }
+  { brcmf_fweh_activate_events: the events with a handler (cfg80211.c's
+    brcmf_register_event_handlers for the station, the CYW external
+    SAE's) and IF; the CYW firmware's event_msgs_ext first
+    (cyw/core.c). }
   ZeroMemory(@Mask, SizeOf(Mask));
-  Mask[EventEscanResult div 8] := Mask[EventEscanResult div 8] or (1 shl (EventEscanResult mod 8));
-  Mask[EventInterface div 8] := Mask[EventInterface div 8] or (1 shl (EventInterface mod 8));
+  for Index := 0 to High(HandledEvents) do
+    Mask[HandledEvents[Index] div 8] := Mask[HandledEvents[Index] div 8] or (1 shl (HandledEvents[Index] mod 8));
+  if Device^.CypressFirmware then
+    for Index := 0 to High(CypressEvents) do
+      Mask[CypressEvents[Index] div 8] := Mask[CypressEvents[Index] div 8] or (1 shl (CypressEvents[Index] mod 8));
   Value := -1;
   if Device^.CypressFirmware then
   begin
@@ -626,79 +857,214 @@ end;
 
 { --- The wireless layer's routines ----------------------------------------------------------------- }
 
+function FrequencyChannel(Frequency: LongWord; out FiveGigahertz: Boolean): LongWord;
+begin
+  FiveGigahertz := Frequency >= 5000;
+  if Frequency = 2484 then
+    Result := 14
+  else if FiveGigahertz then
+    Result := (Frequency - 5000) div 5
+  else if Frequency > 2407 then
+    Result := (Frequency - 2407) div 5
+  else
+    Result := 0;
+end;
+
 function StartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
 var
   Device: PBroadcomDevice;
-  Parameters: array[0..$54 - 1] of Byte;
-  Length: Integer;
+  Chanspecs: array[0..MaximumScanChannels - 1] of Word;
+  Ssids: array[0..MaximumScanSsids - 1, 0..31] of Byte;
+  SsidLengths: array[0..MaximumScanSsids - 1] of Integer;
+  Count, SsidCount, Index: Integer;
+  Channel: LongWord;
+  FiveGigahertz: Boolean;
 begin
   Device := PBroadcomDevice(Context);
-  { brcmf_escan_prep with no channels (the firmware's own list). }
-  ZeroMemory(@Parameters, SizeOf(Parameters));
-  PutLe32(@Parameters[0], EscanRequestVersion);
-  Parameters[4] := EscanActionStart;
-  Parameters[6] := EscanSyncId and $FF;
-  Parameters[7] := EscanSyncId shr 8;
-  FillMemory(@Parameters[$2C], 6, $FF);
-  Parameters[$32] := BssTypeAny;
-  Parameters[$33] := ScanTypeActive;
-  PutLe32(@Parameters[$34], $FFFFFFFF);
-  PutLe32(@Parameters[$38], $FFFFFFFF);
-  PutLe32(@Parameters[$3C], $FFFFFFFF);
-  PutLe32(@Parameters[$40], $FFFFFFFF);
-  PutLe32(@Parameters[$44], 0);
-  if (Request.SsidCount > 0) and (Request.SsidLengths[0] > 0) then
+  { brcmf_cfg80211_scan's request: the channels and SSIDs the stack
+    gives (cfg80211 passes the wildcard SSID for an active scan). }
+  Count := 0;
+  for Index := 0 to Request.ChannelCount - 1 do
   begin
-    PutLe32(@Parameters[8], Request.SsidLengths[0]);
-    MoveMemory(@Parameters[12], @Request.Ssids[0][0], Request.SsidLengths[0]);
+    Channel := FrequencyChannel(Request.Frequencies[Index], FiveGigahertz);
+    if (Channel <> 0) and (Count < MaximumScanChannels) then
+    begin
+      Chanspecs[Count] := EncodeChanspec(Device^.Station.IoType, Channel, FiveGigahertz);
+      Inc(Count);
+    end;
   end;
-  Length := $48;
+  SsidCount := Request.SsidCount;
+  if SsidCount > MaximumScanSsids then
+    SsidCount := MaximumScanSsids;
+  for Index := 0 to SsidCount - 1 do
+  begin
+    SsidLengths[Index] := Request.SsidLengths[Index];
+    if SsidLengths[Index] > 32 then
+      SsidLengths[Index] := 32;
+    if SsidLengths[Index] > 0 then
+      MoveMemory(@Ssids[Index][0], @Request.Ssids[Index][0], SsidLengths[Index]);
+  end;
+  { The layer's wildcard: a scan with no SSID is still active. }
+  if SsidCount = 0 then
+  begin
+    SsidLengths[0] := 0;
+    SsidCount := 1;
+  end;
   Device^.Scanning := True;
-  Result := SetVariable(@Device^.Protocol, 'escan', @Parameters[0], Length) = 0;
+  Result := StartEscan(@Device^.Station, @Chanspecs[0], Count, @Ssids[0][0], @SsidLengths[0], SsidCount) = 0;
   if not Result then
     Device^.Scanning := False;
 end;
 
 procedure StopScan(Context: Pointer);
+var
+  Device: PBroadcomDevice;
 begin
+  Device := PBroadcomDevice(Context);
+  if not Device^.Scanning then
+    Exit;
+  Device^.Scanning := False;
+  AbortEscan(@Device^.Station);
 end;
 
 function Join(Context: Pointer; const Request: TWirelessJoin): Boolean;
 begin
-  Say('joining is not ported yet (the FullMAC connect)');
-  Result := False;
+  { The firmware joins (Connect). }
+  Result := True;
 end;
 
 procedure Leave(Context: Pointer);
+var
+  Device: PBroadcomDevice;
 begin
+  Device := PBroadcomDevice(Context);
+  Device^.Holding := False;
+  Device^.HeldCount := 0;
+  StationLinkDown(@Device^.Station);
 end;
 
 function Associated(Context: Pointer; const Association: TWirelessAssociation): Boolean;
+var
+  Device: PBroadcomDevice;
 begin
-  Result := False;
+  Device := PBroadcomDevice(Context);
+  Device^.Frequency := Association.Frequency;
+  Result := True;
 end;
 
 procedure PortAuthorized(Context: Pointer; Authorized: Boolean);
 begin
+  { Without the firmware supplicant the firmware has nothing to do. }
 end;
 
+{ brcmf_cyw_mgmt_tx for the service's SAE authentication frames;
+  others are the firmware's own business. }
 function TransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
+var
+  Device: PBroadcomDevice;
+  Deadline: QWord;
 begin
+  Device := PBroadcomDevice(Context);
   Result := False;
+  if (Length < 24) or (Frame[0] <> $B0) or not Device^.CypressFirmware then
+    Exit;
+  Inc(Device^.ManagementCookie);
+  if StationSendAuthenticationFrame(@Device^.Station, Frame, Length, 0, Device^.ManagementCookie) <> 0 then
+  begin
+    Say('the authentication frame was refused (mgmt_frame)');
+    Exit;
+  end;
+  { MGMT_AUTH_FRAME_WAIT_TIME for the firmware's transmit status. }
+  Deadline := UptimeMilliseconds + ManagementAuthenticationWaitMilliseconds;
+  while not Device^.Station.ManagementTransmitDone and (UptimeMilliseconds < Deadline) and not Device^.Stopping do
+  begin
+    SignalEvent(Device^.Wake);
+    SleepMilliseconds(2);
+  end;
+  Result := Device^.Station.ManagementAcknowledged;
+  if not Device^.Station.ManagementTransmitDone then
+    Say('TX Auth frame operation timed out');
+  Device^.Station.ManagementTransmitting := False;
 end;
 
+{ brcmf_netdev_start_xmit: the 802.3 frame, its BCDC header, the bus's
+  queue. Dispatch level: no waiting. }
 function TransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
+var
+  Device: PBroadcomDevice;
+  Packet: array[0..BcdcHeaderBytes + MaximumWirelessDataBytes - 1] of Byte;
+  Used: Integer;
+  Priority: Byte;
 begin
-  Result := False;
+  Device := PBroadcomDevice(Context);
+  Used := WirelessToEthernet(Frame, Length, @Packet[BcdcHeaderBytes], SizeOf(Packet) - BcdcHeaderBytes, Priority);
+  if Used <= 0 then
+    Exit(Used = 0);
+  PushBcdcHeader(@Packet[0], 0, Priority);
+  Result := SdioBusSendData(@Device^.Bus, @Packet[0], BcdcHeaderBytes + Used, Priority);
+  { pend_8021x_cnt: the keys wait for the EAPOL frames queued before
+    them. }
+  if Result and ((Flags and TransmitEapol) <> 0) then
+  begin
+    Device^.LastEapolSlot := Device^.Bus.TransmitTail;
+    Device^.EapolPending := True;
+  end;
+end;
+
+{ brcmf_netdev_wait_pend8021x (MAX_WAIT_FOR_8021X_TX). }
+procedure WaitForPendingEapol(Device: PBroadcomDevice);
+var
+  Deadline: QWord;
+begin
+  if not Device^.EapolPending then
+    Exit;
+  Deadline := UptimeMilliseconds + EapolWaitMilliseconds;
+  while (LongInt(Device^.Bus.TransmitHead - Device^.LastEapolSlot) < 0) and (UptimeMilliseconds < Deadline) and
+    not Device^.Stopping do
+  begin
+    SignalEvent(Device^.Wake);
+    SleepMilliseconds(1);
+  end;
+  if LongInt(Device^.Bus.TransmitHead - Device^.LastEapolSlot) < 0 then
+    Say('Timed out waiting for no pending 802.1x packets');
+  Device^.EapolPending := False;
 end;
 
 function SetKey(Context: Pointer; const Key: TWirelessKey): Boolean;
+var
+  Device: PBroadcomDevice;
+  Pairwise: Boolean;
+  Address: PByte;
+  Error: LongInt;
 begin
-  Result := False;
+  Device := PBroadcomDevice(Context);
+  WaitForPendingEapol(Device);
+  Pairwise := Key.Kind = 1;
+  Address := nil;
+  if Pairwise then
+    Address := @Key.Address[0];
+  Error := StationAddKey(@Device^.Station, Key.KeyIndex, Pairwise, Address, Key.Cipher, @Key.Key[0], Key.KeyLength,
+    @Key.ReceiveSequence[0]);
+  Result := Error = 0;
+  if not Result then
+    SayNumber('wsec_key error ', Error)
+  else if Pairwise then
+    Device^.PairwiseKeyInstalled := True
+  else if Key.Kind = 2 then
+    Device^.GroupKeyInstalled := True;
 end;
 
 procedure RemoveKeys(Context: Pointer);
+var
+  Device: PBroadcomDevice;
+  Index: Integer;
 begin
+  Device := PBroadcomDevice(Context);
+  { __cfg80211_disconnected: del_key for every index. }
+  for Index := 0 to MaximumDefaultKeys - 1 do
+    StationDeleteKey(@Device^.Station, Index);
+  Device^.PairwiseKeyInstalled := False;
+  Device^.GroupKeyInstalled := False;
 end;
 
 function SetRadio(Context: Pointer; Enabled: Boolean): Boolean;
@@ -707,7 +1073,91 @@ begin
 end;
 
 procedure SetPowerSave(Context: Pointer; Enabled: Boolean);
+var
+  Device: PBroadcomDevice;
+  Error: LongInt;
 begin
+  Device := PBroadcomDevice(Context);
+  Error := StationSetPowerSave(@Device^.Station, Enabled);
+  if Error <> 0 then
+    SayNumber('power save: error ', Error);
+end;
+
+{ The FullMAC routines (cfg80211's connect, disconnect, external_auth). }
+function Connect(Context: Pointer; const Parameters: TWirelessConnectParameters): Boolean;
+var
+  Device: PBroadcomDevice;
+  Request: TStationConnectRequest;
+  Error: LongInt;
+begin
+  Device := PBroadcomDevice(Context);
+  ZeroMemory(@Request, SizeOf(Request));
+  Request.SsidLength := Parameters.SsidLength;
+  if Request.SsidLength > 32 then
+    Request.SsidLength := 32;
+  MoveMemory(@Request.Ssid[0], @Parameters.Ssid[0], Request.SsidLength);
+  MoveMemory(@Request.Bssid[0], @Parameters.Bssid[0], 6);
+  Request.HasBssid := True;
+  Request.Channel := FrequencyChannel(Parameters.Frequency, Request.FiveGigahertz);
+  { brcmf_set_auth_type: open, shared key, SAE, the rest automatic (the
+    layer's algorithms are nl80211's). }
+  case Parameters.Algorithm of
+    WirelessAuthenticationOpen: Request.AuthenticationType := AuthenticationTypeOpen;
+    WirelessAuthenticationSharedKey: Request.AuthenticationType := AuthenticationTypeSharedKey;
+    WirelessAuthenticationSae: Request.AuthenticationType := AuthenticationTypeSae;
+  else
+    Request.AuthenticationType := AuthenticationTypeAutomatic;
+  end;
+  { The layer's AKM and cipher numbers are the RSN suite types, as the
+    station's. }
+  Request.Akm := Parameters.KeyManagement;
+  Request.PairwiseCipher := Parameters.PairwiseCipher;
+  Request.GroupCipher := Parameters.GroupCipher;
+  Request.Privacy := Parameters.Privacy;
+  Request.Elements := Parameters.Elements;
+  Request.ElementsLength := Parameters.ElementsLength;
+  Device^.SsidLength := Request.SsidLength;
+  MoveMemory(@Device^.Ssid[0], @Request.Ssid[0], Request.SsidLength);
+  Device^.Frequency := Parameters.Frequency;
+  MoveMemory(@Device^.Station.Bssid[0], @Parameters.Bssid[0], 6);
+  Device^.PairwiseKeyInstalled := False;
+  Device^.GroupKeyInstalled := False;
+  Device^.HeldCount := 0;
+  Device^.Holding := True;
+  Error := StationConnect(@Device^.Station, Request);
+  Result := Error = 0;
+  if not Result then
+  begin
+    Device^.Holding := False;
+    SayNumber('the connect failed: error ', Error);
+  end;
+end;
+
+procedure Disconnect(Context: Pointer; Reason: Word);
+var
+  Device: PBroadcomDevice;
+begin
+  Device := PBroadcomDevice(Context);
+  Device^.Holding := False;
+  Device^.HeldCount := 0;
+  StationDisconnect(@Device^.Station, Reason);
+end;
+
+function ExternalAuthenticationDone(Context: Pointer; Status: Word; const Bssid: TWirelessAddress; Elements: PByte;
+  ElementsLength: Integer): Boolean;
+var
+  Device: PBroadcomDevice;
+  Pmkid: array[0..15] of Byte;
+  Found: Boolean;
+begin
+  Device := PBroadcomDevice(Context);
+  Found := (Elements <> nil) and FindPmkid(Elements, ElementsLength, @Pmkid[0]);
+  if Found then
+    Result := StationExternalAuthenticationDone(@Device^.Station, Status, @Bssid[0], @Device^.Ssid[0],
+      Device^.SsidLength, @Pmkid[0]) = 0
+  else
+    Result := StationExternalAuthenticationDone(@Device^.Station, Status, @Bssid[0], @Device^.Ssid[0],
+      Device^.SsidLength, nil) = 0;
 end;
 
 procedure FillBand(var Band: TWirelessBand; First, Last, Step, Base: Integer; const Rates: array of Byte);
@@ -730,6 +1180,7 @@ end;
 procedure RegisterAdapter(Device: PBroadcomDevice);
 var
   Routines: TWirelessDriverRoutines;
+  Extensions: TWirelessDriverExtensions;
   Capabilities: TWirelessCapabilities;
   Index: Integer;
 begin
@@ -749,7 +1200,22 @@ begin
   ZeroMemory(@Capabilities, SizeOf(Capabilities));
   FillBand(Capabilities.Bands[0], 1, 13, 1, 2407, [2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108]);
   FillBand(Capabilities.Bands[1], 36, 64, 4, 5000, [12, 18, 24, 36, 48, 72, 96, 108]);
-  Capabilities.MaximumScanSsids := 1;
+  Capabilities.MaximumScanSsids := MaximumScanSsids;
+  { The firmware checks replays, does BIP and watches the beacons
+    (BRCMF_E_LINK, DEAUTH); it scans while associated. }
+  Capabilities.Flags := CapabilityReportsBeaconLoss or CapabilityReplayCheckInHardware or
+    CapabilityManagementProtectionInHardware or CapabilityBeaconProtectionInHardware or CapabilityScanWhileAssociated;
+  if HasFeature(Device^.Station, FeatureMfp) then
+    Capabilities.Flags := Capabilities.Flags or CapabilityProtectedManagement;
+  { NL80211_FEATURE_SAE with BRCMF_FEAT_SAE_EXT (the CYW firmware's
+    external SAE). }
+  if Device^.CypressFirmware and HasFeature(Device^.Station, FeatureSaeExternal) then
+    Capabilities.Flags := Capabilities.Flags or CapabilitySae;
+  { brcmf_cipher_suites: WEP-40, WEP-104, TKIP, CCMP, and AES-CMAC with
+    MFP. }
+  Capabilities.Ciphers := (1 shl CipherWep40) or (1 shl CipherWep104) or (1 shl CipherTkip) or (1 shl CipherCcmp);
+  if HasFeature(Device^.Station, FeatureMfp) then
+    Capabilities.Ciphers := Capabilities.Ciphers or (1 shl CipherAesCmac);
   Index := 0;
   while (Index < SizeOf(Capabilities.FirmwareVersion) - 1) and (Device^.FirmwareVersion[Index] <> #0) do
   begin
@@ -758,6 +1224,13 @@ begin
   end;
   Device^.Wireless := RegisterWirelessAdapter(Routines, Device, Device^.Address, 'Broadcom FullMAC (brcmfmac)',
     Capabilities);
+  if Device^.Wireless = nil then
+    Exit;
+  ZeroMemory(@Extensions, SizeOf(Extensions));
+  Extensions.Connect := @Connect;
+  Extensions.Disconnect := @Disconnect;
+  Extensions.ExternalAuthenticationDone := @ExternalAuthenticationDone;
+  SetWirelessDriverExtensions(Device^.Wireless, Extensions);
 end;
 
 { --- The chip's thread ----------------------------------------------------------------------------- }
@@ -770,6 +1243,7 @@ var
   StrippedSize: LongWord;
   Address: PByte;
   Error: LongInt;
+  Capabilities: array[0..95] of Char;
 begin
   Result := False;
   Error := ProbeSdioBus(@Device^.Bus, Device^.Function2);
@@ -848,6 +1322,19 @@ begin
     Say('the firmware''s first commands failed');
     Exit;
   end;
+  { brcmf_feat_attach, brcmf_cfg80211_attach's io type, then
+    brcmf_config_dongle as the interface comes up (cfg->pwr_save true,
+    roaming on: brcmf_roamoff 0). }
+  Device^.Station.Chip := Device^.Bus.Chip.Chip;
+  AttachFeatures(@Device^.Station, @Capabilities[0], SizeOf(Capabilities));
+  SayWith('features: ', @Capabilities[0]);
+  if ReadIoType(@Device^.Station) <> 0 then
+    Say('BRCMF_C_GET_VERSION error');
+  Device^.Station.PowerSave := True;
+  Device^.Station.RoamOff := False;
+  MoveMemory(@Device^.Station.Address[0], @Device^.Address[0], 6);
+  if ConfigureDongle(@Device^.Station) <> 0 then
+    Say('the dongle''s configuration failed (power save, roaming or frame bursting)');
   DebugBeginMessage;
   DebugWriteTag('brcmfmac');
   DebugWrite('address ');
@@ -884,6 +1371,7 @@ begin
       while Device^.Bus.DpcTriggered and not Device^.Stopping do
         RunSdioBusDpc(@Device^.Bus);
       ReleaseMutex(Device^.DpcLock);
+      DrainEvents(Device);
     end;
   Device^.Running := False;
   SignalEvent(Device^.Ended);
@@ -917,6 +1405,20 @@ begin
   Device^.Protocol.ReceiveControl := @ReceiveControl;
   Device^.Protocol.Lock := @LockCommands;
   Device^.Protocol.Unlock := @UnlockCommands;
+  Device^.Events := AllocateZeroedKernelMemory(SizeOf(TEventQueue));
+  if Device^.Events = nil then
+  begin
+    FreeKernelMemory(Device);
+    Exit;
+  end;
+  Device^.Station.Protocol := @Device^.Protocol;
+  Device^.Station.CypressFirmware := Device^.CypressFirmware;
+  Device^.Station.Hooks.Context := Device;
+  Device^.Station.Hooks.ConnectDone := @StationConnectDone;
+  Device^.Station.Hooks.Roamed := @StationRoamed;
+  Device^.Station.Hooks.Disconnected := @StationDisconnected;
+  Device^.Station.Hooks.ExternalAuthentication := @StationExternalAuthentication;
+  Device^.Station.Hooks.ManagementFrame := @StationManagementFrame;
   InitializeMutex(Device^.CommandLock);
   InitializeMutex(Device^.DpcLock);
   InitializeEvent(Device^.Wake, EventKindSynchronization, False);
@@ -927,6 +1429,7 @@ begin
   if Device^.Thread = nil then
   begin
     Func^.DriverContext := nil;
+    FreeKernelMemory(Device^.Events);
     FreeKernelMemory(Device);
     Exit;
   end;
@@ -950,13 +1453,45 @@ begin
   Func^.DriverContext := nil;
 end;
 
+var
+  FunctionMatches: array[0..High(DeviceIds) + 1] of TDeviceMatch;
+  FunctionDriver: TDriverDescription;
+
+{ The SDIO function's sub-node (Drivers.Mmc.SdioBus): bound as
+  brcmf_ops_sdio_probe is for each function. }
+function StartFunctionNode(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if BindSdioFunctionNode(Node, @Driver) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartDeclined;
+end;
+
+function StopFunctionNode(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  UnbindSdioFunctionNode(Node);
+  Result := True;
+end;
+
+procedure RemoveFunctionNode(Node: PDeviceNode);
+begin
+  UnbindSdioFunctionNode(Node);
+end;
+
 procedure RegisterBroadcomWirelessDriver;
 begin
   Driver.Name := 'brcmfmac';
   Driver.Ids := @DeviceIds[0];
   Driver.Probe := @Probe;
   Driver.Remove := @Remove;
+  { The functions of hosts without a device node; those with one are the
+    device manager's (sdio: rules, so the module loads only for them). }
   RegisterSdioDriver(@Driver);
+  SdioFunctionNodeMatches(@DeviceIds[0], @FunctionMatches[0], Length(FunctionMatches));
+  RegisterBusDriver(FunctionDriver, DeviceBusSubFunction, 'brcmfmac', @FunctionMatches[0], DeviceServiceIoSystem,
+    @StartFunctionNode);
+  FunctionDriver.StopDevice := @StopFunctionNode;
+  FunctionDriver.RemoveDevice := @RemoveFunctionNode;
 end;
 
 end.

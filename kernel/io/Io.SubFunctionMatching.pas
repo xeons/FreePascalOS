@@ -67,6 +67,10 @@ const
     (HD Audio) controller. }
   HdAudioLegacyApi = 1;
   HdAudioCodecFunction = 'hd-audio.codec';
+  { An SDIO card's function (Drivers.Mmc.SdioBus): its vendor and
+    device as a codec's are (HasCodecIdentity), its interface class in
+    FunctionType; Linux's modalias "sdio:c07v02D0dA9BF". }
+  SdioFunctionName = 'mmc.sdio';
 
 type
   TSubFunctionIdentity = record
@@ -92,6 +96,9 @@ function SubFunctionNameMatch(Bus: LongWord; Name: PChar; Rank: LongWord; Data: 
 { An HD Audio codec by vendor and device (its 32-bit vendor id);
   Revision MatchAny (or 0, as Linux's rev_id) for any. }
 function HdAudioCodecMatch(VendorId, DeviceId: Word; Revision: LongWord; Data: Pointer): TDeviceMatch;
+{ An SDIO function by vendor and device (sdio_device_id; SDIO_ANY_ID is
+  MatchAny). }
+function SdioFunctionMatch(VendorId, DeviceId: LongWord; Data: Pointer): TDeviceMatch;
 { Every codec of a vendor. }
 function HdAudioVendorMatch(VendorId: Word; Data: Pointer): TDeviceMatch;
 { A WMI block by its GUID (upper or lower case). }
@@ -135,6 +142,13 @@ begin
     Result.BcdDeviceLow := Revision;
     Result.BcdDeviceHigh := Revision;
   end;
+end;
+
+function SdioFunctionMatch(VendorId, DeviceId: LongWord; Data: Pointer): TDeviceMatch;
+begin
+  Result := SubFunctionNameMatch(DeviceBusSubFunction, SdioFunctionName, 0, Data);
+  Result.VendorId := VendorId;
+  Result.DeviceId := DeviceId;
 end;
 
 function HdAudioVendorMatch(VendorId: Word; Data: Pointer): TDeviceMatch;
@@ -256,9 +270,34 @@ begin
     AppendHexText(@Text[0], SizeOf(Text), DeviceId, 4);
 end;
 
+procedure AppendSdioPart(var Text: TMatchText; VendorId, DeviceId: LongWord);
+begin
+  AppendText(@Text[0], SizeOf(Text), 'sdio:');
+  if VendorId <> MatchAny then
+  begin
+    AppendText(@Text[0], SizeOf(Text), 'v');
+    AppendHexText(@Text[0], SizeOf(Text), VendorId, 4);
+  end;
+  if DeviceId <> MatchAny then
+  begin
+    AppendText(@Text[0], SizeOf(Text), 'd');
+    AppendHexText(@Text[0], SizeOf(Text), DeviceId, 4);
+  end;
+end;
+
+function IsSdioName(Name: PChar): Boolean;
+begin
+  Result := (Name <> nil) and TextIsEqual(Name, SdioFunctionName);
+end;
+
 procedure FormatSubFunctionRule(constref Match: TDeviceMatch; out Text: TMatchText);
 begin
   Text[0] := #0;
+  if (Match.TextKind = MatchTextSubFunction) and IsSdioName(Match.Text) and NamesCodec(Match) then
+  begin
+    AppendSdioPart(Text, Match.VendorId, Match.DeviceId);
+    Exit;
+  end;
   if Match.TextKind = MatchTextWmiGuid then
   begin
     AppendText(@Text[0], SizeOf(Text), 'wmi:');
@@ -318,7 +357,22 @@ var
   Text: TMatchText;
 begin
   Result := 0;
-  if Identity.HasCodecIdentity then
+  if Identity.HasCodecIdentity and IsSdioName(@Identity.Name[0]) then
+  begin
+    { sdio_bus_uevent's modalias, then without the class. }
+    Text[0] := #0;
+    AppendText(@Text[0], SizeOf(Text), 'sdio:c');
+    AppendHexText(@Text[0], SizeOf(Text), Identity.FunctionType, 2);
+    AppendText(@Text[0], SizeOf(Text), 'v');
+    AppendHexText(@Text[0], SizeOf(Text), Identity.VendorId, 4);
+    AppendText(@Text[0], SizeOf(Text), 'd');
+    AppendHexText(@Text[0], SizeOf(Text), Identity.DeviceId, 4);
+    AddIdentifier(Identifiers, Capacity, Result, Text);
+    Text[0] := #0;
+    AppendSdioPart(Text, Identity.VendorId, Identity.DeviceId);
+    AddIdentifier(Identifiers, Capacity, Result, Text);
+  end
+  else if Identity.HasCodecIdentity then
   begin
     Text[0] := #0;
     AppendCodecPart(Text, Identity.VendorId, Identity.DeviceId);
