@@ -56,6 +56,10 @@ type
     { The handle to wait on (signaled while interrupts wait to be
       taken), or -1 when there is none (a replayed interrupt). }
     function WaitHandle: Int64; virtual;
+    { Waits up to TimeoutMilliseconds for an interrupt to take (a driver
+      that waits for its device inside a request); by default (no
+      handle) it only yields. }
+    procedure WaitFor(TimeoutMilliseconds: LongInt); virtual;
     { How many interrupts came since the last take. }
     function Take(out Count: QWord): LongInt; virtual; abstract;
     { The driver has dealt with the device: the line may fire again. }
@@ -94,6 +98,11 @@ end;
 function TDeviceInterrupt.WaitHandle: Int64;
 begin
   Result := -1;
+end;
+
+procedure TDeviceInterrupt.WaitFor(TimeoutMilliseconds: LongInt);
+begin
+  Sleep(0);
 end;
 
 function TDeviceBus.EventHandle: Int64;

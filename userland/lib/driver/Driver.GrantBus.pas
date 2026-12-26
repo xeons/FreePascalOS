@@ -60,6 +60,7 @@ type
     constructor Create(Handle: Int64; AIndex: LongWord);
     destructor Destroy; override;
     function WaitHandle: Int64; override;
+    procedure WaitFor(TimeoutMilliseconds: LongInt); override;
     function Take(out Count: QWord): LongInt; override;
     function Acknowledge: LongInt; override;
   end;
@@ -163,6 +164,11 @@ end;
 function TGrantInterrupt.WaitHandle: Int64;
 begin
   Result := FHandle;
+end;
+
+procedure TGrantInterrupt.WaitFor(TimeoutMilliseconds: LongInt);
+begin
+  WaitForHandles([FHandle], TimeoutMilliseconds);
 end;
 
 function TGrantInterrupt.Take(out Count: QWord): LongInt;

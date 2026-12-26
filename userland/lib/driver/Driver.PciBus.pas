@@ -114,6 +114,9 @@ type
     function Config32(Offset: LongWord): LongWord;
     { The offset of capability Id (0: none). }
     function FindCapability(Id: Byte): LongWord;
+    { The offset of extended capability Id in a PCI Express function's
+      configuration space (pci_find_ext_capability; 0: none). }
+    function FindExtendedCapability(Id: Word): LongWord;
   end;
 
 function PciDmaModeName(Mode: LongWord): string;
@@ -264,6 +267,28 @@ begin
   if ReadConfig(Offset, 4, Value) <> ErrorNone then
     Value := $FFFFFFFF;
   Result := Value;
+end;
+
+function TPciFunctionBus.FindExtendedCapability(Id: Word): LongWord;
+var
+  Offset: LongWord;
+  Header: LongWord;
+  Steps: LongInt;
+begin
+  Result := 0;
+  Offset := $100;
+  Steps := 0;
+  { At most (4096 - 256) / 8 capabilities (PCI_CFG_SPACE_EXP_SIZE). }
+  while (Offset >= $100) and (Offset < $1000) and (Steps < 480) do
+  begin
+    Header := Config32(Offset);
+    if (Header = 0) or (Header = $FFFFFFFF) then
+      Exit;
+    if (Header and $FFFF) = Id then
+      Exit(Offset);
+    Offset := (Header shr 20) and $FFC;
+    Inc(Steps);
+  end;
 end;
 
 function TPciFunctionBus.FindCapability(Id: Byte): LongWord;
