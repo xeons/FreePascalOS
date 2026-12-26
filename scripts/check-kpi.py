@@ -73,6 +73,43 @@ TOKEN = re.compile(r"""
 INCLUDE = re.compile(r'\{\$I(?:NCLUDE)?\s+([^}\s]+)\s*\}', re.I)
 
 
+# Symbols the kernel's build never defines: their branches are not the
+# kernel's (DRIVER_LIBRARY: kernel sources built into libdriver as well,
+# such as the MMC core, docs/architecture/driver-framework-user-mode-u5.md).
+UNDEFINED_SYMBOLS = {'driver_library'}
+CONDITIONAL = re.compile(r'\{\$(ifdef|ifndef|else|endif)\b\s*([A-Za-z0-9_]*)[^}]*\}', re.I)
+
+
+def kernel_branches(text):
+    """Text with the branches the kernel's build leaves out removed: those
+    of {$ifdef X} (and the {$else} of {$ifndef X}) for X in
+    UNDEFINED_SYMBOLS. Other conditionals keep both branches."""
+    result = []
+    stack = []  # per open conditional: (known, keeping)
+    position = 0
+
+    def keeping():
+        return all(keep for known, keep in stack if known)
+
+    for match in CONDITIONAL.finditer(text):
+        if keeping():
+            result.append(text[position:match.start()])
+        position = match.end()
+        kind = match.group(1).lower()
+        symbol = match.group(2).lower()
+        if kind in ('ifdef', 'ifndef'):
+            known = symbol in UNDEFINED_SYMBOLS
+            stack.append((known, kind == 'ifndef'))
+        elif kind == 'else' and stack:
+            known, keep = stack[-1]
+            stack[-1] = (known, not keep)
+        elif kind == 'endif' and stack:
+            stack.pop()
+    if keeping():
+        result.append(text[position:])
+    return ''.join(result)
+
+
 def read_source(path, seen=None):
     """The text of a unit with its include files put in place."""
     seen = seen or set()
@@ -88,7 +125,7 @@ def read_source(path, seen=None):
                 seen.add(candidate)
                 return read_source(candidate, seen)
         return ''
-    return INCLUDE.sub(expand, text)
+    return INCLUDE.sub(expand, kernel_branches(text))
 
 
 def tokens(text):

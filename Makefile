@@ -43,6 +43,7 @@
 #                         on modelled functions (host)
 #   make rtsx-pci-replay-test  the Realtek PCI card reader against Linux's own accesses, its SD host on a modelled
 #                         card (host)
+#   make rtsx-pci-qemu-test  the card reader's driver on a modelled reader, its card a disk read and written (QEMU)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
 #   make usb-u3-driver-test  U3's drivers in QEMU: USB serial (FTDI), smart cards, printers, raw access (QEMU)
@@ -1301,6 +1302,14 @@ i2c-user-mode-driver-test: esp $(SYSTEM_DISK)
 user-mode-pci-qemu-test: esp $(SYSTEM_DISK)
 	python3 -I scripts/test-user-mode-pci-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# The card reader's block class end to end in QEMU: rtsxtest (the rtsx-pci
+# driver on a modelled reader and SD card, bound to pci-testdev) publishes
+# the card as a disk, which dd reads and writes (the rtsx machine of the
+# script above).
+.PHONY: rtsx-pci-qemu-test
+rtsx-pci-qemu-test: esp $(SYSTEM_DISK)
+	PCI_TESTS=rtsx python3 -I scripts/test-user-mode-pci-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The USB camera in QEMU (driver.test=usb,usb-virtual): usb-video in user
 # mode on the relay's virtual UVC camera (frame rate, drops, processor
 # time, ErrorNoSpace for 640x480, controls, crash-every while streaming),
@@ -2421,7 +2430,7 @@ PCI_DRIVER_REPLAY_TEST := build/tools/PciDriverReplayTest
 PCI_DRIVER_REPLAY_TEST_UNITS := build/tools/pci-driver-replay-test-units
 PCI_DRIVER_REPLAY_TEST_SOURCES := tools/PciDriverReplayTest/PciDriverReplayTest.pas tools/CryptoTest/TestChecks.pas \
 	tools/UsbDriverReplayTest/UsbDriverHarness.pas kernel/relay/Relay.PciPolicy.pas \
-	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) \
+	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard shared/PendingDriversAbi.*) \
 	$(wildcard userland/lib/driver/*.pas) $(wildcard userland/lib/drivers/virtio-rng/*) \
 	$(wildcard userland/lib/drivers/virtio-input/*) $(wildcard userland/lib/drivers/rtl8139test/*)
 
@@ -2445,6 +2454,7 @@ pci-driver-replay-test: $(PCI_DRIVER_REPLAY_TEST)
 RTSX_PCI_REPLAY_TEST := build/tools/RtsxPciReplayTest
 RTSX_PCI_REPLAY_TEST_UNITS := build/tools/rtsx-pci-replay-test-units
 RTSX_PCI_REPLAY_TEST_SOURCES := $(wildcard tools/RtsxPciReplayTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	$(wildcard userland/lib/drivers/rtsxtest/RtsxReaderModel.pas) \
 	kernel/relay/Relay.PciPolicy.pas shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) \
 	$(wildcard userland/lib/driver/*.pas) $(wildcard userland/lib/drivers/rtsx-pci/*) \
 	$(wildcard kernel/drivers/mmc/Drivers.Mmc.*.pas) kernel/io/Io.MmcCardRegisters.pas
@@ -2453,7 +2463,7 @@ $(RTSX_PCI_REPLAY_TEST): $(RTSX_PCI_REPLAY_TEST_SOURCES)
 	@mkdir -p $(RTSX_PCI_REPLAY_TEST_UNITS)
 	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -dDRIVER_LIBRARY -Futools/CryptoTest -Futools/RtsxPciReplayTest \
 		-Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fuuserland/lib/driver \
-		-Fukernel/drivers/mmc -Fukernel/io -Fuuserland/lib/drivers/rtsx-pci \
+		-Fukernel/drivers/mmc -Fukernel/io -Fuuserland/lib/drivers/rtsx-pci -Fuuserland/lib/drivers/rtsxtest \
 		-FU$(RTSX_PCI_REPLAY_TEST_UNITS) -o$@ tools/RtsxPciReplayTest/RtsxPciReplayTest.pas
 
 .PHONY: rtsx-pci-replay-test

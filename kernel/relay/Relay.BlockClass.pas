@@ -38,6 +38,15 @@
   to the next instance (Relay.Requests' replay), so a restart only
   delays it. After a removal the pieces fail with ErrorNoDevice and the
   disk is marked removed.
+
+  Once the system runs (DiskArrivalIsEnabled), a disk published goes
+  through the steps of any disk found late (Io.DiskArrival): its
+  partitions read, it and they in /dev, their volumes mounted; one gone
+  has its volumes taken away and leaves /dev. Those steps read and
+  write the disk, so they wait for the driver's completions, which the
+  relay's worker drains: they run on a thread of the class's own
+  (RelayBlock), in the order the disks came and went, never on the
+  worker. Before then Io.Startup's batches take the disk.
 }
 unit Relay.BlockClass;
 
@@ -66,6 +75,8 @@ uses
   Objects.Manager,
   Io.Manager,
   Io.BlockDevice,
+  Io.DiskArrival,
+  Processes.Thread,
   Relay.Requests,
   Debug.Output;
 
@@ -106,6 +117,112 @@ type
 
 var
   StorageDriver: PDriverObject = nil;
+
+{ --- Arrival and removal on the class's thread ------------------------------------ }
+
+const
+  AnnouncementSlots = 64;
+  AnnouncerPriority = 18;
+  AnnouncerStackSize = 256 * 1024;
+
+type
+  TAnnouncement = record
+    Disk: PBlockDevice;
+    Arrival: Boolean;
+  end;
+
+var
+  Announcements: array[0..AnnouncementSlots - 1] of TAnnouncement;
+  AnnouncementFirst: LongInt = 0;
+  AnnouncementCount: LongInt = 0;
+  AnnouncementLock: TMutex;
+  AnnouncementWork: TEvent;
+  AnnouncerStarted: Boolean = False;
+  AnnouncementsLost: Boolean = False;
+
+procedure RunAnnouncer(Context: Pointer);
+var
+  Next: TAnnouncement;
+  Have: Boolean;
+begin
+  repeat
+    WaitForEvent(AnnouncementWork);
+    repeat
+      AcquireMutex(AnnouncementLock);
+      Have := AnnouncementCount > 0;
+      if Have then
+      begin
+        Next := Announcements[AnnouncementFirst];
+        AnnouncementFirst := (AnnouncementFirst + 1) mod AnnouncementSlots;
+        Dec(AnnouncementCount);
+      end;
+      ReleaseMutex(AnnouncementLock);
+      if Have then
+      begin
+        if Next.Arrival then
+        begin
+          { Gone before its turn: its removal follows. }
+          if not Next.Disk^.IsRemoved then
+            AnnounceDiskArrival(Next.Disk);
+        end
+        else
+          AnnounceDiskRemoval(Next.Disk);
+      end;
+    until not Have;
+  until False;
+end;
+
+procedure StartAnnouncer;
+var
+  Previous: TLedgerOwner;
+begin
+  if AnnouncerStarted then
+    Exit;
+  InitializeMutex(AnnouncementLock);
+  InitializeEvent(AnnouncementWork, EventKindSynchronization, False);
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  AnnouncerStarted := CreateSystemThread(@RunAnnouncer, nil, AnnouncerPriority, 'RelayBlock', False,
+    AnnouncerStackSize) <> nil;
+  LeaveLedgerOwner(Previous);
+end;
+
+{ Queues Disk's arrival or removal; False when it cannot be (the thread
+  did not start, or the queue is full), the caller then doing without. }
+function Announce(Disk: PBlockDevice; Arrival: Boolean): Boolean;
+var
+  Lost: Boolean;
+begin
+  Result := False;
+  if not DiskArrivalIsEnabled then
+    Exit;
+  StartAnnouncer;
+  if not AnnouncerStarted then
+    Exit;
+  Lost := False;
+  AcquireMutex(AnnouncementLock);
+  if AnnouncementCount < AnnouncementSlots then
+  begin
+    Announcements[(AnnouncementFirst + AnnouncementCount) mod AnnouncementSlots].Disk := Disk;
+    Announcements[(AnnouncementFirst + AnnouncementCount) mod AnnouncementSlots].Arrival := Arrival;
+    Inc(AnnouncementCount);
+    Result := True;
+  end
+  else if not AnnouncementsLost then
+  begin
+    AnnouncementsLost := True;
+    Lost := True;
+  end;
+  ReleaseMutex(AnnouncementLock);
+  if Result then
+    SignalEvent(AnnouncementWork);
+  if Lost then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('relay');
+    DebugWriteLine('block class: too many disks coming and going at once; one left out of /dev');
+    DebugEndMessage;
+  end;
+end;
 
 function PartOf(Relay: PRelay): PBlockRelay;
 begin
@@ -220,7 +337,8 @@ begin
   if Part^.Disk = nil then
     Exit;
   MarkDiskRemoved(Part^.Disk);
-  UnlistBlockDevices(Part^.Disk);
+  if not Announce(Part^.Disk, False) then
+    UnlistBlockDevices(Part^.Disk);
   Part^.Disk := nil;
   if Part^.Storage <> nil then
   begin
@@ -280,6 +398,7 @@ begin
   Part^.Disk^.StorageDevice := Part^.Storage;
   RegisterBlockDevice(Part^.Disk);
   WriteBlockDeviceDescription(Part^.Disk);
+  Announce(Part^.Disk, True);
 end;
 
 { --- Events ------------------------------------------------------------------------- }
@@ -375,7 +494,10 @@ begin
     Exit;
   Part^.Withdrawn := True;
   if Part^.Disk <> nil then
+  begin
     MarkDiskRemoved(Part^.Disk);
+    Announce(Part^.Disk, False);
+  end;
   Part^.Disk := nil;
   if Part^.Storage <> nil then
     Part^.Storage^.Extension := nil;

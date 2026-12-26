@@ -725,13 +725,13 @@ end;
 
 constructor TModelSdCard.Create(Model: TRtsxReaderModel; Count: LongWord);
 var
-  Index: LongWord;
+  Index: LongInt;
 begin
   inherited Create;
   FModel := Model;
   BlockCount := Count;
   SetLength(Blocks, QWord(Count) * 512);
-  for Index := 0 to Count * 512 - 1 do
+  for Index := 0 to LongInt(Count) * 512 - 1 do
     Blocks[Index] := Byte(Index * 7 + Index div 512);
   FState := StateIdle;
   FBlockLength := 512;
