@@ -91,8 +91,10 @@ procedure RtlClearBp(Chip: PR8152; McuType: Word);
 var
   Breakpoints: array[0..31] of Byte;
   BreakpointCount: Word;
+  Index: Integer;
 begin
-  FillChar(Breakpoints, SizeOf(Breakpoints), 0);
+  for Index := 0 to High(Breakpoints) do
+    Breakpoints[Index] := 0;
   case Chip^.Version of
     RtlVer08, RtlVer09, RtlVer10, RtlVer11, RtlVer12, RtlVer13, RtlVer15,
     RtlVer03, RtlVer04, RtlVer05, RtlVer06:

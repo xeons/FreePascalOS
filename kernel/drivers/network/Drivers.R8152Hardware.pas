@@ -424,11 +424,13 @@ end;
 procedure R8153U1u2en(Chip: PR8152; Enable: Boolean);
 var
   U1U2: array[0..7] of Byte;
+  Index: Integer;
 begin
-  if Enable then
-    FillChar(U1U2, SizeOf(U1U2), $FF)
-  else
-    FillChar(U1U2, SizeOf(U1U2), 0);
+  for Index := 0 to High(U1U2) do
+    if Enable then
+      U1U2[Index] := $FF
+    else
+      U1U2[Index] := 0;
   UsbOcpWrite(Chip, UsbTolerance, ByteEnSixBytes, SizeOf(U1U2), @U1U2[0]);
 end;
 

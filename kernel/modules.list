@@ -1069,6 +1069,45 @@ rule usb usb:v07C9p000EicFFiscFFip00
 rule usb usb:v07C9p000FicFFiscFFip00
 rule usb usb:v07C9p0010icFFiscFFip00
 
+module r8152
+description Realtek RTL8152, RTL8153, RTL8156, RTL8157 and RTL8159 USB Ethernet adapters and docks
+roots Drivers.UsbR8152
+entry usb-drivers Drivers.UsbR8152 RegisterR8152Driver
+rule usb usb:v0BDAp8050
+rule usb usb:v0BDAp8053
+rule usb usb:v0BDAp8152
+rule usb usb:v0BDAp8153
+rule usb usb:v0BDAp8155
+rule usb usb:v0BDAp8156
+rule usb usb:v0BDAp8157
+rule usb usb:v0BDAp815A
+rule usb usb:v045Ep07AB
+rule usb usb:v045Ep07C6
+rule usb usb:v045Ep0927
+rule usb usb:v045Ep0C5E
+rule usb usb:v04E8pA101
+rule usb usb:v17EFp304F
+rule usb usb:v17EFp3054
+rule usb usb:v17EFp3062
+rule usb usb:v17EFp3069
+rule usb usb:v17EFp3082
+rule usb usb:v17EFp3098
+rule usb usb:v17EFp7205
+rule usb usb:v17EFp720C
+rule usb usb:v17EFp7214
+rule usb usb:v17EFp721E
+rule usb usb:v17EFpA359
+rule usb usb:v17EFpA387
+rule usb usb:v13B1p0041
+rule usb usb:v0955p09FF
+rule usb usb:v2357p0601
+rule usb usb:v2357p0602
+rule usb usb:v2001pB301
+rule usb usb:v413CpB097
+rule usb usb:v0B05p1976
+rule usb usb:v20F4pE02B
+rule usb usb:v20F4pE02C
+
 module hid-steelseries
 description SteelSeries devices: MSI laptops' RGB keyboard and light bar, Arctis headsets' battery
 roots Drivers.UsbSteelSeries

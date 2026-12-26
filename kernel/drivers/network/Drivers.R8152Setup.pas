@@ -49,29 +49,10 @@ interface
 uses
   Drivers.R8152Registers,
   Drivers.R8152Access,
-  Drivers.UsbNetFraming;
+  Drivers.UsbNetFraming,
+  Drivers.UsbVendorConfigurations;
 
 const
-  { r8152's id table (rtl8152_table): vendor and product. }
-  R8152DeviceCount = 34;
-  R8152Devices: array[0..R8152DeviceCount - 1] of array[0..1] of Word = (
-    { Realtek }
-    ($0BDA, $8050), ($0BDA, $8053), ($0BDA, $8152), ($0BDA, $8153), ($0BDA, $8155), ($0BDA, $8156),
-    ($0BDA, $8157), ($0BDA, $815A),
-    { Microsoft }
-    ($045E, $07AB), ($045E, $07C6), ($045E, $0927), ($045E, $0C5E),
-    ($04E8, $A101),
-    { Lenovo }
-    ($17EF, $304F), ($17EF, $3054), ($17EF, $3062), ($17EF, $3069), ($17EF, $3082), ($17EF, $3098),
-    ($17EF, $7205), ($17EF, $720C), ($17EF, $7214), ($17EF, $721E), ($17EF, $A359), ($17EF, $A387),
-    ($13B1, $0041),
-    ($0955, $09FF),
-    ($2357, $0601), ($2357, $0602),
-    ($2001, $B301),
-    ($413C, $B097),
-    ($0B05, $1976),
-    ($20F4, $E02B), ($20F4, $E02C));
-
   VendorIdRealtek = $0BDA;
   VendorIdLenovo = $17EF;
 
@@ -166,38 +147,12 @@ uses
 
 function RtlVersionOfTcr0(Tcr0: LongWord): Byte;
 begin
-  case (Tcr0 shr 16) and VersionMask of
-    $4C00: Result := RtlVer01;
-    $4C10: Result := RtlVer02;
-    $5C00: Result := RtlVer03;
-    $5C10: Result := RtlVer04;
-    $5C20: Result := RtlVer05;
-    $5C30: Result := RtlVer06;
-    $4800: Result := RtlVer07;
-    $6000: Result := RtlVer08;
-    $6010: Result := RtlVer09;
-    $7010: Result := RtlTest01;
-    $7020: Result := RtlVer10;
-    $7030: Result := RtlVer11;
-    $7400: Result := RtlVer12;
-    $7410: Result := RtlVer13;
-    $6400: Result := RtlVer14;
-    $7420: Result := RtlVer15;
-    $1030: Result := RtlVer16;
-    $2020: Result := RtlVer17;
-  else
-    Result := RtlVerUnknown;
-  end;
+  Result := RealtekEthernetVersion(Tcr0);
 end;
 
 function R8152DeviceListed(VendorId, ProductId: Word): Boolean;
-var
-  Index: Integer;
 begin
-  for Index := 0 to R8152DeviceCount - 1 do
-    if (R8152Devices[Index][0] = VendorId) and (R8152Devices[Index][1] = ProductId) then
-      Exit(True);
-  Result := False;
+  Result := RealtekEthernetListed(VendorId, ProductId);
 end;
 
 procedure DescriptorsV1(Chip: PR8152);
@@ -483,7 +438,7 @@ end;
 function HexDigit(Character: Byte; out Value: Byte): Boolean;
 begin
   Result := True;
-  case Chr(Character) of
+  case Char(Character) of
     '0'..'9': Value := Character - Ord('0');
     'a'..'f': Value := Character - Ord('a') + 10;
     'A'..'F': Value := Character - Ord('A') + 10;
@@ -815,7 +770,8 @@ function R8152FillTransmit(Chip: PR8152; const Frames: array of TNcmFrame; Count
   Capacity: LongWord; out Taken: Integer): LongWord;
 var
   Remain: LongInt;
-  Offset, FrameLength, Index: LongWord;
+  Offset, FrameLength: LongWord;
+  Position: LongInt;
   Descriptor: PByte;
 begin
   Taken := 0;
@@ -830,8 +786,8 @@ begin
       Break;
     Offset := AlignOffset(Offset, Chip^.TxDescAlign);
     Descriptor := Buffer + Offset;
-    for Index := 0 to Chip^.TxDescSize - 1 do
-      Descriptor[Index] := 0;
+    for Position := 0 to LongInt(Chip^.TxDescSize) - 1 do
+      Descriptor[Position] := 0;
     { r8152_tx_csum (no offload): opts1 the length and both segment
       bits, opts2 0; r8157_tx_len: opts3 and the signature. }
     WriteDword(Descriptor, FrameLength or TxFs or TxLs);
@@ -841,7 +797,8 @@ begin
       WriteDword(Descriptor + 12, TxSig);
     end;
     Inc(Offset, Chip^.TxDescSize);
-    Move(Frames[Taken].Data^, Buffer[Offset], FrameLength);
+    for Position := 0 to LongInt(FrameLength) - 1 do
+      Buffer[LongInt(Offset) + Position] := Frames[Taken].Data[Position];
     Inc(Offset, FrameLength);
     Inc(Taken);
     Remain := LongInt(Capacity) - LongInt(AlignOffset(Offset, Chip^.TxDescAlign));
