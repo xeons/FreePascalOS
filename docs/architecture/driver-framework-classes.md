@@ -192,9 +192,12 @@ below and collected at the end of the [second half](driver-framework-classes-dev
   `usb`, a node per interface (with `usb:icCCiscSSipPP` and its
   shorter forms) bound by the ordinary matcher, Linux's
   `usb_device_id` rules and order ([device-nodes.md](device-nodes.md),
-  "USB"). No EHCI, OHCI or UHCI (USB 2 ports on machines without xHCI
-  routing, and QEMU's `usb-ehci`, are not driven); no DWC2 (the Pi's
-  USB-C port in host mode).
+  "USB"). `Drivers.Ehci` and `Drivers.EhciRules` (EHCI, the second
+  host controller driver behind the core: control, bulk and interrupt
+  transfers with split transactions through a hub's TT; low and full
+  speed devices on a root port handed to the companion controller,
+  which is not driven). No OHCI or UHCI (out of scope, below); no DWC2
+  (the Pi's USB-C port in host mode).
 - **Framework:** the host controller driver is a bus driver. It
   creates a node per USB **device** (identifiers `usb:vVVVVpPPPP` and
   the device class) with the core's generic device driver, which
@@ -224,8 +227,9 @@ below and collected at the end of the [second half](driver-framework-classes-dev
   power; raw access for unbound interfaces (user-mode note, "Raw
   access for applications").
 - **Gap:** interface association nodes (a function of several
-  interfaces is still one driver claiming the others); EHCI (and the companion
-  question: OHCI and UHCI are **out of scope** unless a target machine
+  interfaces is still one driver claiming the others); EHCI's
+  isochronous transfers (iTDs and siTDs), runtime power and system
+  sleep (OHCI and UHCI are **out of scope** unless a target machine
   needs them, since USB 1.1 devices work through a USB 2 hub's
   transaction translator on xHCI and EHCI); DWC2 for the Pi; selective
   suspend; the quirk table.

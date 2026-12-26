@@ -42,7 +42,8 @@ drivers, whichever has the answer.
     i8042        the PS/2 keyboard and mouse ports: a library module
 
 That is the design's list less what does not exist or is core: there is
-no EHCI or DWC2 driver; the file systems are core (the design's open
+no DWC2 driver (EHCI is part of `usb-core`, so a USB disk on an EHCI
+port is a boot volume too); the file systems are core (the design's open
 question 2); a network boot's system volume is a RAM disk, so its card
 needs no boot driver (below). The order is the file's and the
 registration's: after the built-in drivers, SATA, virtio, NVMe, then

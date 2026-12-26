@@ -63,6 +63,7 @@
 #   make module-loader-qemu-test  Driver modules loaded: signed, unsigned, refused (bad signature, unknown
 #                   symbol, outside the KPI), usb-video by name, usb-audio on hot plug and at boot
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
+#   make ehci-qemu-test       EHCI in QEMU: usb-ehci and ICH9's with UHCI companions, a disk and a keyboard hot plugged
 #   make audio-registration-qemu-test  Sound inputs and outputs registered from three threads at once (QEMU)
 #   make tco-watchdog-qemu-test        Intel TCO watchdog through lpc-ich and itco-wdt, armed and petted (QEMU)
 #   make time-alarm-qemu-test  The ACPI time and alarm device as the clock and wake alarm (QEMU)
@@ -1459,6 +1460,14 @@ hwreport-qemu-test: esp $(SYSTEM_DISK)
 usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+.PHONY: ehci-qemu-test
+# EHCI in QEMU (docs/architecture/driver-framework-status.md, "The USB
+# core and EHCI"): usb-ehci with a keyboard, a tablet and a USB disk, and
+# ICH9's EHCI with UHCI companions, whose full speed mouse is handed to a
+# companion; a disk and a keyboard plugged in and out.
+ehci-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-ehci.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The resource ledger on USB unplug in QEMU, every driver in checking
 # mode (driver.check=all): a keyboard, a mouse, a tablet, a USB disk, a
 # USB audio device, a mouse behind a hub and a hub with a keyboard
@@ -2274,7 +2283,7 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
 		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
 		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
-		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
+		kernel/drivers/usb/Drivers.EhciRules.pas shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<

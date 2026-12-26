@@ -234,6 +234,7 @@ uses
 {$endif}
 {$ifdef BUILTIN_USB_CORE}
   Drivers.Xhci,
+  Drivers.Ehci,
   Drivers.UsbCore,
 {$endif}
 {$ifdef BUILTIN_USB4}
@@ -637,6 +638,7 @@ begin
 {$endif}
 {$ifdef BUILTIN_USB_CORE}
   RegisterXhciDriver;
+  RegisterEhciDriver;
 {$endif}
 {$ifdef BUILTIN_USB4}
   RegisterUsb4HostInterfaceDriver;
