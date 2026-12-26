@@ -2650,6 +2650,7 @@ const
   Ath11kDbgCe = $8000;
   Ath11kDbgCfr = $10000;
   Ath11kDbgCfrDump = $20000;
+  Ath11kHostVersionString = 'WIN';
   Ath11kTxRingMask0 = 1;
   Ath11kTxRingMask1 = 2;
   Ath11kTxRingMask2 = 4;

@@ -45,6 +45,7 @@ uses
   QualcommWireless.HardwareTables,
   QualcommWireless.Hardware,
   QualcommWireless.QmiMessages,
+  QualcommWireless.HalDefinitions,
   QualcommWireless.Qmi;
 
 const
@@ -55,6 +56,9 @@ const
 
 type
   TFirmwareModel = record
+    WlanConfiguration: TQmiWlanfwWlanCfgReqMsgV01;
+    WlanMode: LongWord;
+    WlanIni: Byte;
     Inbox: array of TBytes;
     Requests: TStringList;
     HelloSeen: Boolean;
@@ -155,6 +159,8 @@ end;
 
 procedure ModelHandle(const Data: PByte; Length: LongWord);
 var
+  Ini: TQmiWlanfwWlanIniReqMsgV01;
+  Mode: TQmiWlanfwWlanModeReqMsgV01;
   Packet: PQrtrHeaderV1;
   Control: TQrtrControlPacket;
   Payload: TBytes;
@@ -270,6 +276,26 @@ begin
           Inc(Model.BoardSegments);
           Inc(Model.BoardBytes, Bdf.DataLen);
         end;
+        Respond(QmiHeader^.MessageId, QmiHeader^.TransactionId);
+      end;
+    QmiWlanfwWlanIniReqV01:
+      begin
+        FillChar(Ini, SizeOf(Ini), 0);
+        QmiDecodeMessage(Body, Packet^.Size, @QmiWlanfwWlanIniReqMsgV01Elements[0], @Ini);
+        Model.WlanIni := Ini.Enablefwlog;
+        Respond(QmiHeader^.MessageId, QmiHeader^.TransactionId);
+      end;
+    QmiWlanfwWlanCfgReqV01:
+      begin
+        FillChar(Model.WlanConfiguration, SizeOf(Model.WlanConfiguration), 0);
+        QmiDecodeMessage(Body, Packet^.Size, @QmiWlanfwWlanCfgReqMsgV01Elements[0], @Model.WlanConfiguration);
+        Respond(QmiHeader^.MessageId, QmiHeader^.TransactionId);
+      end;
+    QmiWlanfwWlanModeReqV01:
+      begin
+        FillChar(Mode, SizeOf(Mode), 0);
+        QmiDecodeMessage(Body, Packet^.Size, @QmiWlanfwWlanModeReqMsgV01Elements[0], @Mode);
+        Model.WlanMode := Mode.Mode;
         Respond(QmiHeader^.MessageId, QmiHeader^.TransactionId);
       end;
     QmiWlanfwM3InfoReqV01:
@@ -435,6 +461,9 @@ procedure TestConversation;
 var
   Platform: TAth11kQmiPlatform;
   Step: Integer;
+  Tables: ^TAth11kParameterTables;
+  Shadow: array[0..39] of LongWord;
+  Same: Boolean;
   BoardRequests: string;
   Found: PByte;
   FoundLength: PtrUInt;
@@ -490,6 +519,36 @@ begin
   Check((Model.M3Size = 8) and (Model.M3Address <> 0), 'ath11k qmi flow: M3 given by address and size');
   Check(Reports.IndexOf('ath11k: chip_id 2') >= 0, 'ath11k qmi flow: the chip id reported');
   Check(Reports.IndexOf('WLAN.HSP.1.1-03125') >= 0, 'ath11k qmi flow: the build id without its prefix');
+  { ath11k_core_start_firmware: wcn6855 hw2.1's tables (entry 5 of
+    core.c's ath11k_hw_params), a shadow register list. }
+  Tables := @Ath11kParameterTableIndexes[5];
+  for Step := 0 to High(Shadow) do
+    Shadow[Step] := $A3829C + LongWord(Step) * 4;
+  Model.Requests.Clear;
+  Check(Ath11kQmiFirmwareStart(Qmi, Ath11kFirmwareModeNormal, Ath11kTargetPipeTables[Tables^.TargetCopyEngineTable],
+    Ath11kHardwareParameterTable[5].TargetCopyEngineCount, Ath11kServicePipeTables[Tables^.ServiceMapTable],
+    Ath11kHardwareParameterTable[5].ServiceMapLength, @Shadow[0], Length(Shadow)) = 0,
+    'ath11k qmi flow: firmware start');
+  Check(Model.Requests.CommaText = '2F,23,22', 'ath11k qmi flow: wlan ini, wlan cfg, wlan mode in Linux''s order (' +
+    Model.Requests.CommaText + ')');
+  Check(Model.WlanIni = 1, 'ath11k qmi flow: firmware logging on (fw_wmi_diag_event)');
+  with Model.WlanConfiguration do
+  begin
+    Check((HostVersionValid = 1) and (StrPas(@HostVersion[0]) = 'WIN'), 'ath11k qmi flow: the host version');
+    Check((TgtCfgLen = 9) and (TgtCfg[4].PipeNum = 4) and (TgtCfg[4].Nentries = 256) and (TgtCfg[4].Flags = 8) and
+      (TgtCfg[6].NbytesMax = 16384), 'ath11k qmi flow: the target copy engines of ath11k_target_ce_config_wlan_qca6390');
+    Same := SvcCfgLen = 14;
+    for Step := 0 to 13 do
+      Same := Same and (SvcCfg[Step].ServiceId = Ath11kTargetServiceToCeMapWlanQca6390[Step].ServiceId) and
+        (SvcCfg[Step].PipeDir = Ath11kTargetServiceToCeMapWlanQca6390[Step].Direction) and
+        (SvcCfg[Step].PipeNum = Ath11kTargetServiceToCeMapWlanQca6390[Step].PipeNumber);
+    Check(Same, 'ath11k qmi flow: ath11k_target_service_to_ce_map_wlan_qca6390 sent as it is');
+    Check((ShadowRegValid = 0) and (ShadowRegV2Valid = 1) and (ShadowRegV2Len = 36) and (ShadowRegV2[35].Addr = Shadow[35]),
+      'ath11k qmi flow: shadow registers v2, at most QMI_WLANFW_MAX_NUM_SHADOW_REG_V2_V01');
+  end;
+  Check(Model.WlanMode = Ath11kFirmwareModeNormal, 'ath11k qmi flow: mission mode');
+  Model.Requests.Clear;
+  Check((Ath11kQmiFirmwareStop(Qmi) = 0) and (Model.WlanMode = Ath11kFirmwareModeOff), 'ath11k qmi flow: mode off');
   Ath11kQmiRelease(Qmi);
   Check(Model.Allocations = 0, 'ath11k qmi flow: the DMA memory released');
   Model.Requests.Free;

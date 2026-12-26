@@ -494,6 +494,10 @@ def main():
         headers += [(item, 'hal') for item in parse_file(os.path.join(linux, BASE, name), name, True)]
     for name in WMI_HEADERS:
         headers += [(item, 'wmi') for item in parse_file(os.path.join(linux, BASE, name), name)]
+    # qmi.h's strings (its numbers are QualcommWireless.QmiMessages').
+    for item in parse_file(os.path.join(linux, BASE, 'qmi.h'), 'qmi.h', True):
+        if item.kind == 'define' and not item.members[0] and item.members[1].startswith('"'):
+            headers.append((item, 'hal'))
     # Enums the tables name, compiled but not written out.
     for path, names in [('include/uapi/linux/nl80211.h', ['nl80211_iftype'])]:
         for item in parse_file(os.path.join(linux, path), path, True):

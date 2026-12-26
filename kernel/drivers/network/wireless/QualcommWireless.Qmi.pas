@@ -50,7 +50,8 @@ uses
   Qualcomm.QmiEncoding,
   Qualcomm.Qrtr,
   QualcommWireless.HardwareTables,
-  QualcommWireless.QmiMessages;
+  QualcommWireless.QmiMessages,
+  QualcommWireless.HalDefinitions;
 
 const
   { qmi.c. }
@@ -201,6 +202,14 @@ procedure Ath11kQmiRelease(var Qmi: TAth11kQmi);
 { The AMSS image for MHI: firmware-2.bin's, else nil (amss.bin is the
   driver's to load). }
 function Ath11kQmiAmssImage(var Qmi: TAth11kQmi; out Size: PtrUInt): PByte;
+{ ath11k_qmi_firmware_start: wlan_ini (where fw_wmi_diag_event), the WLAN
+  configuration (the target copy engines, the service map, the shadow
+  registers v2 of chips with supports_shadow_regs) and the mode. }
+function Ath11kQmiFirmwareStart(var Qmi: TAth11kQmi; Mode: LongWord; TargetPipes: PAth11kTargetPipe;
+  TargetPipeCount: Integer; ServicePipes: PAth11kServicePipe; ServicePipeCount: Integer; Shadow: PLongWord;
+  ShadowCount: Integer): Integer;
+{ ath11k_qmi_firmware_stop: mode off. }
+function Ath11kQmiFirmwareStop(var Qmi: TAth11kQmi): Integer;
 
 implementation
 
@@ -1198,6 +1207,108 @@ function Ath11kQmiAmssImage(var Qmi: TAth11kQmi; out Size: PtrUInt): PByte;
 begin
   Size := Qmi.AmssSize;
   Result := Qmi.AmssData;
+end;
+
+{ ath11k_qmi_wlanfw_wlan_ini_send. }
+function WlanIni(var Qmi: TAth11kQmi; Enable: Boolean): Integer;
+var
+  Message: TQmiWlanfwWlanIniReqMsgV01;
+  Response: TQmiWlanfwWlanIniRespMsgV01;
+begin
+  ZeroMemory(@Message, SizeOf(Message));
+  ZeroMemory(@Response, SizeOf(Response));
+  Message.EnablefwlogValid := 1;
+  Message.Enablefwlog := Ord(Enable);
+  Result := Request(Qmi, QmiWlanfwWlanIniReqV01, QmiWlanfwWlanIniReqMsgV01MaxLen,
+    @QmiWlanfwWlanIniReqMsgV01Elements[0], @Message, @QmiWlanfwWlanIniRespMsgV01Elements[0], @Response,
+    'ath11k: qmi failed to send wlan fw ini');
+end;
+
+{ ath11k_qmi_wlanfw_wlan_cfg_send. }
+function WlanConfiguration(var Qmi: TAth11kQmi; TargetPipes: PAth11kTargetPipe; TargetPipeCount: Integer;
+  ServicePipes: PAth11kServicePipe; ServicePipeCount: Integer; Shadow: PLongWord; ShadowCount: Integer): Integer;
+var
+  Request_: TQmiWlanfwWlanCfgReqMsgV01;
+  Message: ^TQmiWlanfwWlanCfgReqMsgV01;
+  Response: TQmiWlanfwWlanCfgRespMsgV01;
+  Index: Integer;
+begin
+  Message := @Request_;
+  if (TargetPipeCount > Length(Message^.TgtCfg)) or (ServicePipeCount > Length(Message^.SvcCfg)) then
+    Exit(Ath11kErrorInvalid);
+  ZeroMemory(Message, SizeOf(TQmiWlanfwWlanCfgReqMsgV01));
+  ZeroMemory(@Response, SizeOf(Response));
+  Message^.HostVersionValid := 1;
+  CopyText(@Message^.HostVersion[0], SizeOf(Message^.HostVersion), Ath11kHostVersionString);
+  Message^.TgtCfgValid := 1;
+  Message^.TgtCfgLen := TargetPipeCount;
+  for Index := 0 to TargetPipeCount - 1 do
+  begin
+    Message^.TgtCfg[Index].PipeNum := TargetPipes[Index].PipeNumber;
+    Message^.TgtCfg[Index].PipeDir := TargetPipes[Index].Direction;
+    Message^.TgtCfg[Index].Nentries := TargetPipes[Index].Entries;
+    Message^.TgtCfg[Index].NbytesMax := TargetPipes[Index].MaximumBytes;
+    Message^.TgtCfg[Index].Flags := TargetPipes[Index].Flags;
+  end;
+  Message^.SvcCfgValid := 1;
+  Message^.SvcCfgLen := ServicePipeCount;
+  for Index := 0 to ServicePipeCount - 1 do
+  begin
+    Message^.SvcCfg[Index].ServiceId := ServicePipes[Index].ServiceId;
+    Message^.SvcCfg[Index].PipeDir := ServicePipes[Index].Direction;
+    Message^.SvcCfg[Index].PipeNum := ServicePipes[Index].PipeNumber;
+  end;
+  Message^.ShadowRegValid := 0;
+  if Qmi.Parameters^.SupportsShadowRegisters then
+  begin
+    Message^.ShadowRegV2Valid := 1;
+    if ShadowCount > QmiWlanfwMaxNumShadowRegV2V01 then
+      ShadowCount := QmiWlanfwMaxNumShadowRegV2V01;
+    Message^.ShadowRegV2Len := ShadowCount;
+    for Index := 0 to ShadowCount - 1 do
+      Message^.ShadowRegV2[Index].Addr := Shadow[Index];
+  end;
+  Result := Request(Qmi, QmiWlanfwWlanCfgReqV01, QmiWlanfwWlanCfgReqMsgV01MaxLen,
+    @QmiWlanfwWlanCfgReqMsgV01Elements[0], Message, @QmiWlanfwWlanCfgRespMsgV01Elements[0], @Response,
+    'ath11k: qmi failed to send wlan cfg');
+end;
+
+{ ath11k_qmi_wlanfw_mode_send. }
+function WlanMode(var Qmi: TAth11kQmi; Mode: LongWord): Integer;
+var
+  Message: TQmiWlanfwWlanModeReqMsgV01;
+  Response: TQmiWlanfwWlanModeRespMsgV01;
+begin
+  ZeroMemory(@Message, SizeOf(Message));
+  ZeroMemory(@Response, SizeOf(Response));
+  Message.Mode := Mode;
+  Message.HwDebugValid := 1;
+  Message.HwDebug := 0;
+  Result := Request(Qmi, QmiWlanfwWlanModeReqV01, QmiWlanfwWlanModeReqMsgV01MaxLen,
+    @QmiWlanfwWlanModeReqMsgV01Elements[0], @Message, @QmiWlanfwWlanModeRespMsgV01Elements[0], @Response,
+    'ath11k: qmi failed to send wlan fw mode');
+end;
+
+function Ath11kQmiFirmwareStart(var Qmi: TAth11kQmi; Mode: LongWord; TargetPipes: PAth11kTargetPipe;
+  TargetPipeCount: Integer; ServicePipes: PAth11kServicePipe; ServicePipeCount: Integer; Shadow: PLongWord;
+  ShadowCount: Integer): Integer;
+begin
+  if Qmi.Parameters^.FirmwareWmiDiagnosticEvent then
+  begin
+    Result := WlanIni(Qmi, True);
+    if Result < 0 then
+      Exit;
+  end;
+  Result := WlanConfiguration(Qmi, TargetPipes, TargetPipeCount, ServicePipes, ServicePipeCount, Shadow,
+    ShadowCount);
+  if Result < 0 then
+    Exit;
+  Result := WlanMode(Qmi, Mode);
+end;
+
+function Ath11kQmiFirmwareStop(var Qmi: TAth11kQmi): Integer;
+begin
+  Result := WlanMode(Qmi, Ath11kFirmwareModeOff);
 end;
 
 end.
