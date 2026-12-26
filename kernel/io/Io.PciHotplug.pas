@@ -91,6 +91,15 @@ function ForgetPciHotplugFunctionsWithoutLink: Integer;
   level. }
 procedure BeginPciLinkReset;
 procedure EndPciLinkReset;
+{ The hot plug capable port whose slot Pci is behind (nil if none): a
+  function there is removable (eject). }
+function HotplugPortAbove(Pci: PPciDevice): PPciDevice;
+{ Eject's last step, its drivers already stopped (Linux's
+  pciehp_disable_slot after the stop): the slot below Port powered off
+  with its power indicator out when it has a power controller, and the
+  functions below gone. True if the slot was powered off. Passive
+  level; no device action may be running (it takes the rescan lock). }
+function PowerOffHotplugSlot(Port: PPciDevice): Boolean;
 
 implementation
 
@@ -920,6 +929,48 @@ begin
     PciWrite16(Port, Capability + ExpressSlotControl, Control);
   end;
   MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
+end;
+
+function HotplugPortAbove(Pci: PPciDevice): PPciDevice;
+var
+  Index: LongInt;
+  Port: PPciDevice;
+begin
+  Result := nil;
+  if Pci = nil then
+    Exit;
+  for Index := 0 to PciDeviceCount - 1 do
+  begin
+    Port := PciDeviceAt(Index);
+    if (Port <> Pci) and (Port^.Segment = Pci^.Segment) and IsHotplugPort(Port) and (SecondaryBus(Port) <> 0) and
+       (Pci^.Bus >= SecondaryBus(Port)) and (Pci^.Bus <= SubordinateBus(Port)) then
+      { The innermost: the port nearest to Pci. }
+      if (Result = nil) or (SecondaryBus(Port) > SecondaryBus(Result)) then
+        Result := Port;
+  end;
+end;
+
+function PowerOffHotplugSlot(Port: PPciDevice): Boolean;
+var
+  Capability: Word;
+  Control: Word;
+begin
+  Result := False;
+  if Port = nil then
+    Exit;
+  AcquireMutex(RescanLock);
+  Capability := FindPciCapability(Port, PciCapabilityExpress);
+  if (Capability <> 0) and
+     ((PciRead32(Port, Capability + ExpressSlotCapabilities) and ExpressSlotPowerControllerPresent) <> 0) then
+  begin
+    Control := PciRead16(Port, Capability + ExpressSlotControl);
+    Control := (Control and not ExpressSlotPowerIndicatorMask) or ExpressSlotPowerOff or ExpressSlotPowerIndicatorOff;
+    PciWrite16(Port, Capability + ExpressSlotControl, Control);
+    SayDevice(Port, 'hot plug: ejected, the slot is powered off (the card may be pulled)');
+    MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
+    Result := True;
+  end;
+  ReleaseMutex(RescanLock);
 end;
 
 function RescanPciHotplugPorts: Integer;

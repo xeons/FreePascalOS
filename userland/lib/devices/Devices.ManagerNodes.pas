@@ -72,6 +72,13 @@ procedure ReadDeviceTimeline(Tree: TDeviceTree; Reader: TDeviceManagerReader; Af
 { An event record as a timeline entry of Tree (the node's identifier in
   it found by its kernel identifier). }
 procedure FillDeviceEvent(Tree: TDeviceTree; constref Source: TAbiDeviceEvent; Event: TDeviceEvent);
+{ M6's states of Node from its recovery properties: restarting while a
+  recovery runs, warning while it is recovered inside its window (or
+  its last suspend missed its standby constraint). }
+procedure ApplyRecoveryStatus(Node: TDeviceNode);
+{ The recovery steps of Tree's events from First on: "(step N, T after
+  the recovery began)". }
+procedure AnnotateRecoveries(Tree: TDeviceTree; First: Integer);
 
 implementation
 
@@ -646,6 +653,43 @@ begin
   Node.Power.Wake := FieldText(Power.Wake);
 end;
 
+{ M6's states from the recovery properties (Io.DeviceRecovery):
+  restarting while a recovery runs, warning while a recovered device is
+  still inside its recovery window or when the last suspend did not meet
+  its standby constraint. }
+procedure ApplyRecoveryStatus(Node: TDeviceNode);
+var
+  State, InWindow, Failure: string;
+begin
+  State := Node.PropertyValue('recovery.state');
+  if (Node.StatusCode = 'DEVICE-STOPPED/RECOVERING') or (Copy(State, 1, 10) = 'recovering') then
+  begin
+    Node.Status := StatusRestarting;
+    if State <> '' then
+      Node.StatusText := State;
+    Exit;
+  end;
+  if Node.Status <> StatusStarted then
+    Exit;
+  InWindow := Node.PropertyValue('recovery.in-window');
+  if (State = 'recovered') and (InWindow <> '') and (InWindow <> '0') then
+  begin
+    Node.Status := StatusWarning;
+    Failure := Node.PropertyValue('recovery.last-failure');
+    Node.StatusText := Format('working; recovered %s times in the recovery window', [InWindow]);
+    if Failure <> '' then
+      Node.StatusText := Node.StatusText + ' (last: ' + Failure + ')';
+    Exit;
+  end;
+  if Node.Power.Known and ((Node.Power.Flags and DevicePowerHasConstraint) <> 0) and
+     ((Node.Power.Flags and DevicePowerConstraintChecked) <> 0) and
+     ((Node.Power.Flags and DevicePowerConstraintMet) = 0) then
+  begin
+    Node.Status := StatusWarning;
+    Node.StatusText := 'working; the last suspend did not meet its standby constraint';
+  end;
+end;
+
 { The state, reason, driver and binding of the node. }
 procedure ApplyRecords(Tree: TDeviceTree; Reader: TDeviceManagerReader; Node: TDeviceNode;
   constref Summary: TAbiDeviceNodeSummary; OwnNode: Boolean);
@@ -753,6 +797,44 @@ begin
   if Reason = '' then
     Reason := LowerCase(StatusName(Status));
   Node.StatusText := Reason;
+  ApplyRecoveryStatus(Node);
+end;
+
+{ A recovery's steps in the timeline: each step after "recovery begins"
+  says which it is, and the end (recovered, or given up) how long the
+  recovery took. }
+procedure AnnotateRecoveries(Tree: TDeviceTree; First: Integer);
+var
+  Index, Other: Integer;
+  Event, Began: TDeviceEvent;
+  Steps: Integer;
+begin
+  for Index := First to Tree.EventCount - 1 do
+  begin
+    Event := Tree.Event(Index);
+    if (Event.Kind <> 'recovery') or (Event.Text = 'recovery begins') then
+      Continue;
+    Began := nil;
+    Steps := 1;
+    for Other := Index - 1 downto 0 do
+    begin
+      if (Tree.Event(Other).KernelNodeId <> Event.KernelNodeId) or (Tree.Event(Other).Boot <> Event.Boot) then
+        Continue;
+      if Tree.Event(Other).Kind = 'recovery' then
+      begin
+        if Tree.Event(Other).Text = 'recovery begins' then
+        begin
+          Began := Tree.Event(Other);
+          Break;
+        end;
+        Inc(Steps);
+      end;
+    end;
+    if (Began = nil) or (Event.Time < Began.Time) then
+      Continue;
+    Event.Text := Format('%s (step %d, %s after the recovery began)', [Event.Text, Steps,
+      MillisecondsText(Event.Time - Began.Time)]);
+  end;
 end;
 
 procedure ReadDrivers(Tree: TDeviceTree; Reader: TDeviceManagerReader);
@@ -812,7 +894,9 @@ var
   Page: TAbiDevicesEventPage;
   Index: Integer;
   Pages: Integer;
+  First: Integer;
 begin
+  First := Tree.EventCount;
   Page := Default(TAbiDevicesEventPage);
   Page.AfterSequence := AfterSequence;
   Pages := 0;
@@ -827,6 +911,7 @@ begin
       Page.AfterSequence := Page.Events[Page.Count - 1].Sequence;
     Inc(Pages);
   until (Page.Count = 0) or (Pages >= MaximumPages);
+  AnnotateRecoveries(Tree, First);
 end;
 
 { The hardware data's node of an ACPI or I2C node (the kernel's

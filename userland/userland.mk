@@ -1248,8 +1248,9 @@ $(PRINTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/printservice -Fu
 	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS)
 $(PRINTING_PROGRAMS): $(PDF_LIBRARY) $(IMAGE_LIBRARY) $(TLS_LIBRARY) $(wildcard userland/system/printservice/*.pas)
 # The devices command and hwreport read the machine's devices and write
-# the hardware report through libdevices.
-DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport)
+# the hardware report through libdevices; the driver service keeps each
+# boot's devices with it, and drivers is the devices command's other half.
+DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport drivers)
 $(DEVICES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson
 $(DEVICES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
 $(DEVICES_PROGRAMS): $(DEVICES_LIBRARY)
@@ -1266,10 +1267,16 @@ $(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY) $(SYSTEM_PANE
 # The driver host runs a user-mode driver with libdriver, the driver
 # service reads the packages' manifests with it (Driver.Manifest); the
 # drivers command and drivertest only need the Abi.
-DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost driverservice)
+DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost)
 $(DRIVER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver
 $(DRIVER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS)
 $(DRIVER_PROGRAMS): $(DRIVER_LIBRARY)
+# The driver service also keeps each boot's devices (libdevices).
+DRIVER_SERVICE_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverservice)
+$(DRIVER_SERVICE_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver -ldevices -ljson
+$(DRIVER_SERVICE_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS) -Fu$(DEVICES_LIBRARY_OBJECTS) \
+	-Fu$(JSON_LIBRARY_OBJECTS)
+$(DRIVER_SERVICE_PROGRAMS): $(DRIVER_LIBRARY) $(DEVICES_LIBRARY)
 # jsonformat checks and prints JSON through libjson.
 JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
 $(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson
@@ -1320,9 +1327,12 @@ $(CLIPBOARD_PROGRAMS): $(CONTROLS_LIBRARY) $(IMAGE_LIBRARY)
 # The system settings service keeps what it changes in the settings and
 # sets the sound outputs.
 SYSTEM_SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,systemsettings)
-$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration
-$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS)
-$(SYSTEM_SETTINGS_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
+# The Device Manager's kept actions (libdevices) are made here for
+# anyone but root.
+$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration -ldevices -ljson
+$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
+	-Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
+$(SYSTEM_SETTINGS_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY) $(DEVICES_LIBRARY)
 # The wireless service and the simulated access points use libwireless
 # (WPA2, SAE, OWE).
 WIRELESS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,wireless wifisim)
@@ -1469,7 +1479,8 @@ $(MODULE_DIRECTORY)/modules.stamp: $(KERNEL_ELF) ;
 $(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh \
 		$(MODULE_DIRECTORY)/modules.stamp $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
-		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS)
+		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS) \
+		$(wildcard kernel/parity/*.toml)
 	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
 		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" FIRST_BOOT="$(FIRST_BOOT)" PORTS_IMAGE_ROOT="$(SYSTEM_DISK_PORTS_ROOT)" \
 		KERNEL_MODULE_DIRECTORY="$(MODULE_DIRECTORY)/lib/modules" \

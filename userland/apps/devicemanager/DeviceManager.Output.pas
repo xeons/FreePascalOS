@@ -37,6 +37,12 @@ procedure Say(const Text: string);
 { "place NAME X Y": the middle of Control, a control of Window. }
 procedure SayControlPlace(const Name: string; Window: TWindow; Control: TControl);
 
+
+var
+  { --say-page: each page shown is said a line at a time ("page-line
+    TEXT", then "page-end KEY"), for the tests. }
+  SayPageLines: Boolean = False;
+
 implementation
 
 uses

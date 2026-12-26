@@ -69,7 +69,8 @@ uses
   Devices.Source,
   Devices.Views,
   Devices.EventStream,
-  DeviceManager.DevicePages,
+  Devices.Timeline,
+  Devices.DevicePages,
   DeviceManager.Actions,
   DeviceManager.DeviceTreePane,
   DeviceManager.DetailPane,
@@ -94,6 +95,8 @@ type
     FAttentionItem: TMenuItem;
     FHiddenItem: TMenuItem;
     FActionItems: array[TDeviceManagerAction] of TMenuItem;
+    FEditMenu: TMenuItem;
+    FUndoItem: TMenuItem;
     FSummary: TPanel;
     FSummaryLabel: TLabel;
     FFilterBar: TPanel;
@@ -107,6 +110,8 @@ type
     FStatusBar: TStatusBar;
     FFollower: TDeviceEventFollower;
     FFilling: Boolean;
+    FLiveSystem: Boolean;
+    procedure TimelineFilterChanged(Sender: TControl);
     procedure BuildMenus;
     procedure BuildCommandBar;
     procedure BuildPanes;
@@ -142,6 +147,8 @@ type
     procedure ExitChosen(Item: TMenuItem);
     procedure AboutChosen(Item: TMenuItem);
     procedure ActionChosen(Item: TMenuItem);
+    procedure EditOpening(Item: TMenuItem);
+    procedure UndoChosen(Item: TMenuItem);
     procedure EnableActions;
   protected
     procedure TimerFired(TimerId: LongWord); override;
@@ -155,6 +162,15 @@ type
     { Does Kind to the device chosen (the Action menu's), then reads the
       devices again. }
     procedure ActOnChosen(Kind: TDeviceManagerAction);
+    { Edit > Undo: kept action Number (0: the newest). }
+    procedure UndoAction(Number: Integer);
+    { Says the chosen device's page (--say-page). }
+    procedure SayPage;
+    { The timeline's filter at start (--timeline-kind and the like). }
+    procedure SetTimelineFilter(Kind: Integer; Severity: TEventSeverity; Earlier: Boolean);
+    { The running system's devices (not a recording): the boots the
+      driver service kept are laid over them. }
+    property LiveSystem: Boolean read FLiveSystem write FLiveSystem;
   end;
 
 implementation
@@ -171,6 +187,10 @@ uses
   Controls.LayoutRules,
   HardwareReport.Destination,
   Devices.Report,
+  Devices.BootHistory,
+  Devices.DeviceSettings,
+  DeviceManager.DriverActions,
+  Sys.BootStart,
   DeviceManager.Output;
 
 const
@@ -231,6 +251,12 @@ begin
   AddItemAccelerator(Self, Item, KeyS, ModifierControl);
   Menu.AddSeparator;
   Menu.Add('E&xit', @ExitChosen);
+  { Edit: Undo the newest kept action (Ctrl+Z), then the last few. }
+  FEditMenu := FMenuBar.Menu.Add('&Edit');
+  FEditMenu.OnOpening := @EditOpening;
+  FUndoItem := FEditMenu.Add('&Undo', @UndoChosen, 'Ctrl+Z');
+  FUndoItem.Tag := 0;
+  AddItemAccelerator(Self, FUndoItem, KeyZ, ModifierControl);
   Menu := FMenuBar.Menu.Add('&View');
   for View := Low(TDeviceView) to High(TDeviceView) do
   begin
@@ -251,11 +277,33 @@ begin
   FActionItems[ActionEnable] := Menu.Add('&Enable Device...', @ActionChosen);
   FActionItems[ActionRestart] := Menu.Add('Re&start Device...', @ActionChosen);
   FActionItems[ActionRebind] := Menu.Add('Re&bind Driver...', @ActionChosen);
-  FActionItems[ActionReloadModule] := Menu.Add('Re&load Driver Module...', @ActionChosen);
+  FActionItems[ActionReset] := Menu.Add('Rese&t Device...', @ActionChosen);
+  FActionItems[ActionEject] := Menu.Add('Safely Remo&ve (Eject)...', @ActionChosen);
+  Menu.AddSeparator;
+  FActionItems[ActionLoadModule] := Menu.Add('L&oad Driver Module...', @ActionChosen);
+  FActionItems[ActionRestartModule] := Menu.Add('Restart Driver &Module...', @ActionChosen);
+  FActionItems[ActionReloadModule] := Menu.Add('S&wap Driver Module (Installed Version)...', @ActionChosen);
+  FActionItems[ActionRollbackModule] := Menu.Add('Roll Back Driver Mo&dule...', @ActionChosen);
   FActionItems[ActionUnloadModule] := Menu.Add('&Unload Driver Module...', @ActionChosen);
+  FActionItems[ActionDisableDriver] := Menu.Add('Disable Dri&ver...', @ActionChosen);
+  FActionItems[ActionEnableDriver] := Menu.Add('Enable Driver...', @ActionChosen);
+  FActionItems[ActionInstallDriver] := Menu.Add('Install Driver &Package...', @ActionChosen);
+  Menu.AddSeparator;
+  FActionItems[ActionHealth] := Menu.Add('&Health Reporter...', @ActionChosen);
+  { The developer tools (an administrator's): checking mode, fault
+    injection and the trace ring. }
+  Item := Menu.Add('Developer &Tools');
+  FActionItems[ActionCheckDriver] := Item.Add('&Checking Mode On or Off...', @ActionChosen);
+  FActionItems[ActionInjectFaults] := Item.Add('&Fault Injection...', @ActionChosen);
+  FActionItems[ActionTraceDevice] := Item.Add('&Trace Ring On or Off', @ActionChosen);
   Menu.AddSeparator;
   FActionItems[ActionAllowIdle] := Menu.Add('Allow &Idle Power-Down', @ActionChosen);
   FActionItems[ActionKeepUp] := Menu.Add('&Keep Powered Up', @ActionChosen);
+  FActionItems[ActionAllowDevice] := Menu.Add('Allo&w Device to Connect...', @ActionChosen);
+  FActionItems[ActionBlockDevice] := Menu.Add('Bloc&k Device...', @ActionChosen);
+  FActionItems[ActionForget] := Menu.Add('&Forget Device...', @ActionChosen);
+  Menu.AddSeparator;
+  FActionItems[ActionRescan] := Menu.Add('Scan for &Hardware Changes', @ActionChosen);
   for Kind := Low(TDeviceManagerAction) to High(TDeviceManagerAction) do
     FActionItems[Kind].Tag := Ord(Kind);
   Menu.AddSeparator;
@@ -322,6 +370,7 @@ begin
   FTimeline := TTimelinePane.Create(Root);
   FTimeline.SetBounds(0, 0, 0, TimelineHeight);
   FTimeline.Align := AlignBottom;
+  FTimeline.OnFilterChanged := @TimelineFilterChanged;
   FTreePane := TDeviceTreePane.Create(Root);
   FTreePane.Tree.SetBounds(0, 0, 380, 0);
   FTreePane.Tree.Align := AlignLeft;
@@ -385,6 +434,12 @@ end;
 procedure TDeviceManagerWindow.ReadDevices;
 begin
   FSource.ReadTree(FDeviceTree);
+  if FLiveSystem then
+  begin
+    AddEarlierBoots(FDeviceTree, DefaultBootHistoryFolder, BootStartNanoseconds);
+    AddJournalEvents(FDeviceTree, DefaultDriverStateFolder, BootStartNanoseconds);
+    ModulesText := ReadModulesText;
+  end;
   FLogLines.Free;
   FLogLines := FSource.KernelLogLines;
   NoteRates;
@@ -460,6 +515,7 @@ begin
   if (Chosen <> nil) and not Chosen.IsGroup then
     Node := Chosen.Node;
   FTimeline.ShowEvents(FDeviceTree, Node);
+  Say(Format('timeline %s shown %d', [FTimeline.FilterText, FTimeline.Shown]));
   EnableActions;
   if WantsRates then
     StartTimer(RatesTimer, RatesMilliseconds);
@@ -491,8 +547,10 @@ begin
     Say('action ' + ActionKey(Kind) + ' does not fit the device chosen');
     Exit;
   end;
-  Key := FTreePane.Chosen.Key;
-  if not RunDeviceAction(Self, FSource, Node, Kind) then
+  Key := '';
+  if FTreePane.Chosen <> nil then
+    Key := FTreePane.Chosen.Key;
+  if not RunDeviceAction(Self, FSource, FDeviceTree, Node, Kind) then
     Exit;
   { Its state changed: read again, the same device chosen. }
   ReadDevices;
@@ -502,11 +560,62 @@ begin
   if (FTreePane.Chosen <> nil) and (FTreePane.Chosen.Node <> nil) then
     Say(Format('status %s %s %s: %s', [FTreePane.Chosen.Key, StatusKey(FTreePane.Chosen.Node.Status),
       FTreePane.Chosen.Node.StatusCode, FTreePane.Chosen.Node.StatusText]));
+  SayPage;
 end;
 
 procedure TDeviceManagerWindow.ActionChosen(Item: TMenuItem);
 begin
   ActOnChosen(TDeviceManagerAction(Item.Tag));
+end;
+
+procedure TDeviceManagerWindow.EditOpening(Item: TMenuItem);
+var
+  Undoable: TDeviceActionEntries;
+  Index: Integer;
+  Entry: TMenuItem;
+begin
+  Undoable := UndoableActions(ReadActionJournal(DefaultDriverStateFolder), UndoListLength);
+  FEditMenu.DeleteFrom(1);
+  if Length(Undoable) = 0 then
+  begin
+    FUndoItem.Text := '&Undo';
+    FUndoItem.Enabled := False;
+    Exit;
+  end;
+  FUndoItem.Text := '&Undo ' + Undoable[0].Verb + ' ' + Undoable[0].Target;
+  FUndoItem.Enabled := FSource.DeviceManager <> nil;
+  if Length(Undoable) < 2 then
+    Exit;
+  FEditMenu.AddSeparator;
+  for Index := 0 to High(Undoable) do
+  begin
+    Entry := FEditMenu.Add(Format('Undo #%d: %s %s (%s)', [Undoable[Index].Number, Undoable[Index].Verb,
+      Undoable[Index].Target, Undoable[Index].Time]), @UndoChosen);
+    Entry.Tag := Undoable[Index].Number;
+    Entry.Enabled := FUndoItem.Enabled;
+  end;
+end;
+
+procedure TDeviceManagerWindow.UndoChosen(Item: TMenuItem);
+begin
+  UndoAction(Item.Tag);
+end;
+
+procedure TDeviceManagerWindow.UndoAction(Number: Integer);
+var
+  Key: string;
+begin
+  if FSource.DeviceManager = nil then
+    Exit;
+  Key := '';
+  if FTreePane.Chosen <> nil then
+    Key := FTreePane.Chosen.Key;
+  if not RunUndo(Self, FSource, FDeviceTree, Number) then
+    Exit;
+  ReadDevices;
+  ShowView;
+  if (Key <> '') and FTreePane.Choose(Key) then
+    ShowChosen;
 end;
 
 procedure TDeviceManagerWindow.ShowSummary;
@@ -627,6 +736,7 @@ begin
     StartTimer(EventsTimer, EventsMilliseconds);
   Say('view ' + ViewKey(FView));
   Say('page ' + DevicePageKeys[FDetail.Page]);
+  SayPage;
   TellPlaces;
 end;
 
@@ -678,9 +788,29 @@ begin
   end;
 end;
 
+{ --say-page (the tests): the page's text, a line at a time. }
+procedure TDeviceManagerWindow.SayPage;
+var
+  Lines: TStringList;
+  Index: Integer;
+begin
+  if not SayPageLines or (FTreePane.Chosen = nil) or (FTreePane.Chosen.Node = nil) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := DevicePageText(FTreePane.Chosen.Node, FDetail.Page, FDeviceTree, FLogLines, nil);
+    for Index := 0 to Lines.Count - 1 do
+      Say('page-line ' + Lines[Index]);
+    Say('page-end ' + DevicePageKeys[FDetail.Page]);
+  finally
+    Lines.Free;
+  end;
+end;
+
 procedure TDeviceManagerWindow.PageChanged(Sender: TControl);
 begin
   Say('page ' + DevicePageKeys[FDetail.Page]);
+  SayPage;
   if WantsRates then
     StartTimer(RatesTimer, RatesMilliseconds)
   else
@@ -813,6 +943,16 @@ procedure TDeviceManagerWindow.CloseRequested;
 begin
   Say('exit');
   QuitMessageLoop(0);
+end;
+
+procedure TDeviceManagerWindow.TimelineFilterChanged(Sender: TControl);
+begin
+  Say(Format('timeline %s shown %d', [FTimeline.FilterText, FTimeline.Shown]));
+end;
+
+procedure TDeviceManagerWindow.SetTimelineFilter(Kind: Integer; Severity: TEventSeverity; Earlier: Boolean);
+begin
+  FTimeline.SetFilter(Kind, Severity, Earlier);
 end;
 
 end.

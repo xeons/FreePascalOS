@@ -61,7 +61,11 @@
 
   /dev/modules: reading it lists the modules (loaded, with their
   address, size and signature, or not), writing "load NAME" loads one
-  by name (the drivers command, drivers modules and drivers load). Its
+  by name (the drivers command, drivers modules and drivers load),
+  "disable NAME" and "enable NAME" disable or enable a driver for the
+  rest of this boot (drivers disable and enable, which also keep it in
+  driver.disable= for the next boots; the devices are unbound by the
+  command, after their impact). Its
   last lines say "safe-mode on" in safe mode and "last-known-good NAME
   disabled" (or "named") when the last boot stopped while NAME was
   starting.
@@ -95,6 +99,12 @@ function RequestModule(Name: PChar): Boolean;
 function ReadIndexModuleImage(Name: PChar; out Size: QWord): PByte;
 { Name was unloaded (Modules.Unload): loadable again. }
 procedure NoteModuleUnloaded(Name: PChar);
+{ devices rescan's second half (after the hot plug ports): every node
+  without a driver looked up in the index again, the modules found
+  loaded, and the nodes offered to the drivers there now (as Linux's
+  bus rescan probes the unbound devices). Returns how many nodes got a
+  driver. Passive level. }
+function RescanForDrivers: LongInt;
 
 implementation
 
@@ -118,6 +128,8 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
+  Io.ResourceLedger,
+  Io.FaultInjection,
   Io.DeviceStopping,
   Io.TextBuffers,
   Io.DriverStartup,
@@ -262,6 +274,34 @@ begin
   FreeKernelMemory(Index.Rules);
   IndexText := nil;
   ZeroMemory(@Index, SizeOf(Index));
+end;
+
+function ReadIndex: Boolean; forward;
+
+{ "reindex": the index read again (a driver package was installed). The
+  index before is kept in memory, never freed (what was loaded from it
+  may point into it); if the new one cannot be read, it stays. }
+function ReadIndexAgain: Boolean;
+var
+  OldIndex: TModuleList;
+  OldText: PChar;
+begin
+  AcquireMutex(IndexLock);
+  OldIndex := Index;
+  OldText := IndexText;
+  Result := False;
+  IndexRead := False;
+  IndexText := nil;
+  ZeroMemory(@Index, SizeOf(Index));
+  if ReadIndex then
+    Result := True
+  else
+  begin
+    Index := OldIndex;
+    IndexText := OldText;
+    IndexRead := OldText <> nil;
+  end;
+  ReleaseMutex(IndexLock);
 end;
 
 { Reads the index (the index lock held). }
@@ -761,6 +801,34 @@ begin
   until False;
 end;
 
+function CountWithoutDriver: LongInt;
+var
+  Position: LongInt;
+begin
+  Result := 0;
+  LockDeviceTree;
+  for Position := 0 to DeviceNodeCount - 1 do
+    if DeviceNodeAt(Position)^.State = DeviceStateNoDriver then
+      Inc(Result);
+  UnlockDeviceTree;
+end;
+
+function RescanForDrivers: LongInt;
+var
+  Before: LongInt;
+begin
+  Before := CountWithoutDriver;
+  AcquireMutex(IndexLock);
+  LoadForEveryNode;
+  ReleaseMutex(IndexLock);
+  if (WantedCount > 0) or StandInsAdded then
+    LoadWanted;
+  OfferToNewDrivers;
+  Result := Before - CountWithoutDriver;
+  if Result < 0 then
+    Result := 0;
+end;
+
 procedure CheckLastKnownGood; forward;
 
 procedure RunModuleBootPass;
@@ -865,6 +933,9 @@ begin
     else
     begin
       if States[Position] = ModuleStateFailed then
+        States[Position] := ModuleStateAvailable;
+      { Disabled at start, enabled since (drivers enable). }
+      if (States[Position] = ModuleStateDisabled) and (DriverDisableReason(Name) = DriverNotDisabled) then
         States[Position] := ModuleStateAvailable;
       if States[Position] = ModuleStateAvailable then
       begin
@@ -988,6 +1059,13 @@ begin
     end;
   if SafeMode then
     AppendText(Text, Capacity, 'safe-mode on'#10);
+  if CheckedDriverList^ <> #0 then
+  begin
+    AppendText(Text, Capacity, 'checking ');
+    AppendText(Text, Capacity, CheckedDriverList);
+    AppendText(Text, Capacity, #10);
+  end;
+  WriteInjectionList(Text, Capacity);
   if LastStarting[0] <> #0 then
   begin
     AppendText(Text, Capacity, 'last-known-good ');
@@ -1119,7 +1197,9 @@ end;
   mode lets only root write. }
 function WriteModulesDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
-  Command: array[0..ModuleNameLength + 32] of Char;
+  Command: array[0..ModuleNameLength + 255] of Char;
+  Rest: PChar;
+  Problem: array[0..63] of Char;
   Length: QWord;
   Verb: PChar;
   Name: PChar;
@@ -1136,15 +1216,47 @@ begin
     Dec(Length);
     Command[Length] := #0;
   end;
+  if TextIsEqual(@Command[0], 'reindex') then
+  begin
+    Request.Information := Int64(Request.Length);
+    if ReadIndexAgain then
+      Exit(ErrorNone);
+    Exit(ErrorNotFound);
+  end;
   Verb := SplitCommand(@Command[0], Name, Count);
   if (Name = nil) or (Name^ = #0) then
     Exit(ErrorInvalidArgument);
   Request.Information := Int64(Request.Length);
+  { What follows the name (check's on or off, inject's rules). }
+  Rest := Name + TextLength(Name);
+  if PtrUInt(Rest - PChar(@Command[0])) < Length then
+    Inc(Rest);
+  if TextIsEqual(Verb, 'check') then
+  begin
+    if not (TextIsEqual(Rest, 'on') or TextIsEqual(Rest, 'off')) then
+      Exit(ErrorInvalidArgument);
+    if not SetDriverChecking(Name, TextIsEqual(Rest, 'on')) then
+      Exit(ErrorNoSpace);
+    RefreshDriverChecking(Name);
+    Exit(ErrorNone);
+  end;
+  if TextIsEqual(Verb, 'inject') then
+    Exit(SetDriverInjection(Name, Rest, @Problem[0], SizeOf(Problem)));
   if TextIsEqual(Verb, 'load') then
   begin
     if LoadModuleByName(Name) then
       Exit(ErrorNone);
     Exit(ErrorNotFound);
+  end;
+  if TextIsEqual(Verb, 'disable') or TextIsEqual(Verb, 'enable') then
+  begin
+    if not SetDriverDisabledByAdministrator(Name, TextIsEqual(Verb, 'disable')) then
+      Exit(ErrorOutOfMemory);
+    { A module's driver enabled again: its module loaded if it is not,
+      then the devices left disabled offered to its drivers. }
+    if TextIsEqual(Verb, 'enable') and LoadModuleByName(Name) then
+      SetDriverDisabledByAdministrator(Name, False);
+    Exit(ErrorNone);
   end;
   Action := PAbiModuleAction(AllocateZeroedKernelMemory(SizeOf(TAbiModuleAction)));
   if Action = nil then
@@ -1221,6 +1333,7 @@ end;
 procedure InitializeModuleRequests;
 var
   Dispatch: TDispatchTable;
+  ModulesDevice: PDeviceObject;
 begin
   InitializeMutex(IndexLock);
   LastResult[0] := #0;
@@ -1235,8 +1348,12 @@ begin
   FillMemory(@Dispatch, SizeOf(Dispatch), 0);
   Dispatch[IoFunctionRead] := @ReadModulesDevice;
   Dispatch[IoFunctionWrite] := @WriteModulesDevice;
-  { rw-r--r--: everyone reads the list, root loads. }
-  CreateDevice(CreateDriver('modules', Dispatch), 'modules', DeviceKindCharacter, $1A4, 0);
+  { rw-r--r--: everyone reads the list, root loads. Seekable: a list
+    longer than one read goes on from where the last stopped (the text
+    is made again for each read, as Linux's seq_file). }
+  ModulesDevice := CreateDevice(CreateDriver('modules', Dispatch), 'modules', DeviceKindCharacter, $1A4, 0);
+  if ModulesDevice <> nil then
+    ModulesDevice^.Seekable := True;
 end;
 
 end.

@@ -14,6 +14,12 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
@@ -25,15 +31,28 @@
   buses, GPIO, the DMA domain, and what its driver holds: the resource
   ledger), Driver (which took it and why: the rule
   and its rank, every driver that matched and what came of it; or what
-  it waits for, why it failed, who disabled it), Log (the kernel log's
-  lines about it) and Details (the decoded raw data: a configuration
+  it waits for, why it failed, who disabled it; its module's copy and
+  signature, and the developer tools' state: checking mode, fault
+  injection, the trace ring), Power, Performance, Health (its driver's
+  health reporters), History (its states with their times, failures
+  and recovery steps, this boot's and earlier boots', and the count
+  toward the recovery limit), Firmware (the files its driver loaded and
+  the firmware events of the timeline, the device's own firmware
+  version), Dependencies (suppliers, consumers, a composite's parts and
+  a sub-node's parent), Log (the kernel log's
+  lines about it), Parity (its driver's parity file: the reference it
+  follows and the features implemented, partial, missing; Devices.Parity)
+  and Details (the decoded raw data: a configuration
   space, descriptors, an EDID). The Overview has the status code, the
   links to the devices it needs and that need it, its history, and the
   hardware errors the kernel recorded for it (PCIe AER/DPC, the
   firmware's error sources: Devices.HardwareErrors), the last few in
   full.
+
+  The Device Manager's window shows these pages; devices show --tab NAME
+  and --all print them.
 }
-unit DeviceManager.DevicePages;
+unit Devices.DevicePages;
 
 {$mode objfpc}
 {$H+}
@@ -46,20 +65,25 @@ uses
   Devices.ManagerReader;
 
 type
-  TDevicePage = (PageOverview, PageIdentifiers, PageResources, PageDriver, PagePower, PagePerformance, PageLog,
-    PageDetails);
+  TDevicePage = (PageOverview, PageIdentifiers, PageResources, PageDriver, PagePower, PagePerformance, PageHealth,
+    PageHistory, PageFirmware, PageDependencies, PageLog, PageParity, PageDetails);
 
 const
   DevicePageCaptions: array[TDevicePage] of string = ('Overview', 'Identifiers', 'Resources', 'Driver', 'Power',
-    'Performance', 'Log', 'Details');
+    'Performance', 'Health', 'History', 'Firmware', 'Dependencies', 'Log', 'Parity', 'Details');
   DevicePageKeys: array[TDevicePage] of string = ('overview', 'identifiers', 'resources', 'driver', 'power',
-    'performance', 'log', 'details');
+    'performance', 'health', 'history', 'firmware', 'dependencies', 'log', 'parity', 'details');
 
 var
   { The Performance page reads each device's counters from here when it
     is drawn (nil: a recording or JSON without them), and shows the rates
     since the time before. }
   CountersReader: TDeviceManagerReader = nil;
+  { /dev/modules' text as last read ('' when not known): the Driver
+    page's checking and fault injection lines. }
+  ModulesText: string = '';
+  { Where the Parity page finds the drivers' parity files. }
+  ParityFilesFolder: string = '/lib/drivers';
 
 { The page's text for Node. LogLines: the whole kernel log (the Log page
   picks its lines); Rates: interrupts a second by resource text since the
@@ -67,6 +91,8 @@ var
 function DevicePageText(Node: TDeviceNode; Page: TDevicePage; Tree: TDeviceTree; LogLines, Rates: TStrings): string;
 { The key a resource's rate is kept under. }
 function RateKey(Node: TDeviceNode; Index: Integer): string;
+{ The page of Key ("health"), False if none. }
+function DevicePageOfKey(const Key: string; out Page: TDevicePage): Boolean;
 
 implementation
 
@@ -76,7 +102,24 @@ uses
   Devices.HardwareErrors,
   Devices.KernelLog,
   Devices.ManagerOutput,
-  Devices.PowerTexts;
+  Devices.PowerTexts,
+  Devices.DriverTexts,
+  Devices.Timeline,
+  Devices.Parity;
+
+function DevicePageOfKey(const Key: string; out Page: TDevicePage): Boolean;
+var
+  Candidate: TDevicePage;
+begin
+  for Candidate := Low(TDevicePage) to High(TDevicePage) do
+    if DevicePageKeys[Candidate] = Key then
+    begin
+      Page := Candidate;
+      Exit(True);
+    end;
+  Page := PageOverview;
+  Result := False;
+end;
 
 var
   { The counters read last, by kernel node. }
@@ -308,6 +351,41 @@ begin
   Lines.Add('Interrupt rates show after the next reading (View > Refresh, or every few seconds on this page).');
 end;
 
+{ The developer tools' state for Node's driver: checking mode, fault
+  injection, the trace ring. }
+procedure AddDeveloperTools(Node: TDeviceNode; Lines: TStrings);
+var
+  Rules: string;
+  Enabled: Boolean;
+  Written: QWord;
+begin
+  if (Node.Driver = '') or Node.DriverImplied then
+    Exit;
+  Lines.Add('');
+  Lines.Add('Developer tools (Action > Developer Tools; an administrator''s):');
+  if ModulesText = '' then
+    Lines.Add('  Checking mode: not known here')
+  else if DriverIsCheckedIn(ModulesText, Node.Driver) then
+    Lines.Add('  Checking mode: on for ' + Node.Driver + ' (its devices from their next start)')
+  else
+    Lines.Add('  Checking mode: off');
+  Rules := InjectionRulesOf(ModulesText, Node.Driver);
+  if Rules <> '' then
+    Lines.Add('  Fault injection: ' + Rules)
+  else
+    Lines.Add('  Fault injection: none');
+  if (CountersReader <> nil) and (Node.KernelId <> 0) and (Node.DriverMode <> 'user') then
+  begin
+    ReadDeviceTrace(CountersReader, Node.KernelId, High(QWord) - 1, Enabled, Written);
+    if Enabled then
+      Lines.Add(Format('  Trace ring: on, %d entries written (devices drivers trace %s show)', [Written, Node.Id]))
+    else
+      Lines.Add('  Trace ring: off');
+  end
+  else if Node.DriverMode = 'user' then
+    Lines.Add('  Trace ring: its relay''s (drivers trace ' + Node.Driver + ' on|off|show)');
+end;
+
 procedure AddDriver(Node: TDeviceNode; Lines: TStrings);
 var
   Index: Integer;
@@ -315,9 +393,15 @@ begin
   if Node.KernelId <> 0 then
   begin
     if Node.Driver <> '' then
-      Lines.Add('Driver: ' + Node.Driver)
+      Lines.Add('Driver:     ' + Node.Driver)
     else
       Lines.Add('No driver runs it.');
+    if Node.DriverMode = 'user' then
+      Lines.Add(Format('Mode:       user (relay %s, host process %d, restarted %d times)', [Node.RelayState,
+        Node.HostProcessId, Node.DriverRestarts]))
+    else if Node.Driver <> '' then
+      Lines.Add('Mode:       kernel');
+    WriteModuleLines(CountersReader, Node, Lines);
     Lines.Add('');
     Lines.Add('Why this driver:');
     WriteWhyDriver(Node, Lines, '  ');
@@ -328,9 +412,10 @@ begin
       for Index := 0 to Node.Identifiers.Count - 1 do
         Lines.Add('  ' + Node.Identifiers[Index]);
     end;
+    AddDeveloperTools(Node, Lines);
     Lines.Add('');
-    Lines.Add('Drivers are built into the kernel: disabling, binding another and restarting come with stage M3 ' +
-      '(driver.disable= at boot disables one now).');
+    Lines.Add('Action: Disable, Enable, Restart, Rebind, Reset; Load, Restart, Swap, Roll Back and Unload ' +
+      'Driver Module; Edit > Undo for what is kept.');
     Exit;
   end;
   if (Node.Driver <> '') and Node.DriverImplied then
@@ -340,7 +425,7 @@ begin
   end
   else if Node.Driver <> '' then
   begin
-    Lines.Add('Built-in driver: ' + Node.Driver);
+    Lines.Add('Driver: ' + Node.Driver);
     Lines.Add('  ' + Node.StatusText);
   end
   else if Node.Status = StatusNoDriver then
@@ -354,8 +439,159 @@ begin
   else
     Lines.Add('The kernel does not say which driver runs this device (' + Node.StatusText + ').');
   Lines.Add('');
-  Lines.Add('Drivers are built into the kernel; loading, unloading and choosing another come with the driver ' +
-    'framework.');
+  Lines.Add('This device is the hardware data''s only (not the device manager''s): its driver''s actions are not ' +
+    'offered.');
+end;
+
+{ The node's states with their times, its failures and recovery steps
+  (this boot's and earlier boots'), and the count toward the limit. }
+procedure AddHistory(Node: TDeviceNode; Tree: TDeviceTree; Lines: TStrings);
+var
+  Index, Shown: Integer;
+  Event: TDeviceEvent;
+  Count, Recovered, InWindow: string;
+begin
+  Lines.Add('Status: ' + StatusName(Node.Status) + ': ' + Node.StatusText);
+  Count := Node.PropertyValue('recovery.count');
+  Recovered := Node.PropertyValue('recovery.recovered');
+  InWindow := Node.PropertyValue('recovery.in-window');
+  if Count <> '' then
+  begin
+    Lines.Add(Format('Recoveries: %s this boot, %s of them recovered; %s in the recovery window (at the limit ' +
+      'the device is disabled until the next boot)', [Count, Recovered, InWindow]));
+    if Node.PropertyValue('recovery.state') <> '' then
+      Lines.Add('Recovery:   ' + Node.PropertyValue('recovery.state'));
+    if Node.PropertyValue('recovery.last-failure') <> '' then
+      Lines.Add('Last failure: ' + Node.PropertyValue('recovery.last-failure') + ' ' +
+        Node.PropertyValue('recovery.last-detail'));
+  end
+  else
+    Lines.Add('Recoveries: none this boot');
+  if Node.DriverMode = 'user' then
+    Lines.Add(Format('Its driver''s host was restarted %d times', [Node.DriverRestarts]));
+  Lines.Add('');
+  Lines.Add('States:');
+  if Length(Node.History) = 0 then
+    Lines.Add('  (none kept)');
+  for Index := 0 to High(Node.History) do
+  begin
+    if Node.History[Index].StatusCode <> '' then
+      Lines.Add(Format('  %10s  %s (%s)', [MillisecondsText(Node.History[Index].Time),
+        LowerCase(StatusName(Node.History[Index].Status)), Node.History[Index].StatusCode]))
+    else
+      Lines.Add(Format('  %10s  %s', [MillisecondsText(Node.History[Index].Time),
+        LowerCase(StatusName(Node.History[Index].Status))]));
+  end;
+  Lines.Add('');
+  Lines.Add('Failures, recoveries and restarts (newest last):');
+  Shown := 0;
+  if Tree <> nil then
+    for Index := 0 to Tree.EventCount - 1 do
+    begin
+      Event := Tree.Event(Index);
+      if ((Event.NodeId <> Node.Id) and ((Event.KernelNodeId = 0) or (Event.KernelNodeId <> Node.KernelId))) then
+        Continue;
+      if (Event.Kind <> 'failure') and (Event.Kind <> 'recovery') and (Event.Kind <> 'start-failed') and
+         (Event.Kind <> 'stopped') and (Event.Kind <> 'action') and (Event.Status <> StatusRestarting) then
+        Continue;
+      if Event.Boot > 0 then
+        Lines.Add(Format('  boot %d  %10s  %s', [Event.Boot, MillisecondsText(Event.Time),
+          Event.Sentence]))
+      else
+        Lines.Add(Format('  %10s  %s', [MillisecondsText(Event.Time), Event.Sentence]));
+      Inc(Shown);
+    end;
+  if Shown = 0 then
+    Lines.Add('  (none)');
+end;
+
+{ The files its driver loaded, the firmware events of this boot and the
+  earlier ones kept, and the versions the device or its driver report. }
+procedure AddFirmware(Node: TDeviceNode; Tree: TDeviceTree; Lines: TStrings);
+var
+  Index, Count: Integer;
+  Event: TDeviceEvent;
+  Name: string;
+begin
+  Name := Node.PropertyValue('Firmware path');
+  if Name <> '' then
+    Lines.Add('Loaded:     ' + Name)
+  else
+    Lines.Add('Loaded:     no firmware file (its driver asked for none, or the device has its own)');
+  Count := 0;
+  for Index := 0 to High(Node.Properties) do
+    if (Pos('firmware', LowerCase(Node.Properties[Index].Name)) > 0) and
+       (Node.Properties[Index].Name <> 'Firmware path') then
+    begin
+      if Count = 0 then
+        Lines.Add('Reported:');
+      Lines.Add('  ' + Node.Properties[Index].Name + ': ' + Node.Properties[Index].Value);
+      Inc(Count);
+    end;
+  Lines.Add('');
+  Lines.Add('Requests (the timeline''s firmware events, newest last):');
+  Count := 0;
+  if Tree <> nil then
+    for Index := 0 to Tree.EventCount - 1 do
+    begin
+      Event := Tree.Event(Index);
+      if (Event.NodeId <> Node.Id) or (EventKindGroupOf(Event.Kind) <> KindFirmware) then
+        Continue;
+      if Event.Boot <> 0 then
+        Lines.Add(Format('  boot %d, %s  %s', [Event.Boot, MillisecondsText(Event.Time), Event.Sentence]))
+      else
+        Lines.Add(Format('  %s  %s', [MillisecondsText(Event.Time), Event.Sentence]));
+      Inc(Count);
+    end;
+  if Count = 0 then
+    Lines.Add('  none');
+  Lines.Add('');
+  Lines.Add('Updates: the Firmware Update page of the Control Panel lists what the firmware of the machine can take.');
+end;
+
+{ What the device needs and what needs it, a composite's parts, a
+  sub-node's parent. }
+procedure AddDependencies(Node: TDeviceNode; Tree: TDeviceTree; Lines: TStrings);
+var
+  Index, Count: Integer;
+  Other: TDeviceNode;
+begin
+  Count := 0;
+  Lines.Add('Needs (suppliers):');
+  for Index := 0 to High(Node.Links) do
+    if Node.Links[Index].Supplier then
+    begin
+      Lines.Add(Format('  %-10s %s [%s] %s', [Node.Links[Index].Kind, Node.Links[Index].OtherName,
+        Node.Links[Index].OtherId, LowerCase(StatusName(Node.Links[Index].OtherStatus))]));
+      if Node.Links[Index].Notes <> '' then
+        Lines.Add('             ' + Node.Links[Index].Notes);
+      Inc(Count);
+    end;
+  if (Count = 0) and (Node.ParentId <> '') and (Tree <> nil) then
+  begin
+    Other := Tree.Find(Node.ParentId);
+    if Other <> nil then
+      Lines.Add(Format('  parent     %s [%s]', [Other.Name, Other.Id]));
+  end
+  else if Count = 0 then
+    Lines.Add('  nothing');
+  Count := 0;
+  Lines.Add('Needed by (consumers):');
+  for Index := 0 to High(Node.Links) do
+    if not Node.Links[Index].Supplier then
+    begin
+      Lines.Add(Format('  %-10s %s [%s] %s', [Node.Links[Index].Kind, Node.Links[Index].OtherName,
+        Node.Links[Index].OtherId, LowerCase(StatusName(Node.Links[Index].OtherStatus))]));
+      Inc(Count);
+    end;
+  if Count = 0 then
+    Lines.Add('  nothing');
+  if Node.Assembly.Known and ((Node.Assembly.Kind <> '') or (Node.Assembly.SubFunctionCount > 0) or
+     (Node.Assembly.CompositeCount > 0)) then
+  begin
+    Lines.Add('Assembly:');
+    WriteAssembly(Tree, Node, Lines, '  ');
+  end;
 end;
 
 procedure AddLog(Node: TDeviceNode; LogLines: TStrings; Lines: TStrings);
@@ -399,10 +635,16 @@ begin
         begin
           AddPowerLines(Node, Lines);
           Lines.Add('');
-          Lines.Add('Action > Allow Idle Power-Down or Keep Powered Up changes it until the next boot.');
+          Lines.Add('Action > Allow Idle Power-Down or Keep Powered Up changes it, kept for the next boots ' +
+            '(Edit > Undo takes it back).');
         end;
       PagePerformance: AddPerformance(Node, Lines);
+      PageHealth: WriteHealthLines(CountersReader, Node, Lines);
+      PageHistory: AddHistory(Node, Tree, Lines);
+      PageFirmware: AddFirmware(Node, Tree, Lines);
+      PageDependencies: AddDependencies(Node, Tree, Lines);
       PageLog: AddLog(Node, LogLines, Lines);
+      PageParity: WriteParityLines(Node, ParityFilesFolder, Lines);
       PageDetails:
         if Node.Details.Count > 0 then
           Lines.AddStrings(Node.Details)

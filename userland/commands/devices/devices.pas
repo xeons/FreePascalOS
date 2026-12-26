@@ -34,8 +34,28 @@
   devices show DEVICE --tab power|performance  one tab of it: its power
                            (holds, wake, the standby constraint) or its
                            counters (rates over a second)
-  devices power DEVICE [idle on|off]  its power; idle on allows idle
-                           power-down, off keeps it up (root)
+  devices power DEVICE [idle on|off] [wake on|off]  its power; idle on
+                           allows idle power-down, off keeps it up; wake
+                           lets it wake the machine from sleep or not;
+                           kept for the next boots (root)
+  devices disable DEVICE   leave it without a driver, now and at every
+                           boot; enable DEVICE gives it one again (root)
+  devices bind DEVICE DRIVER --always  this driver for it at every boot
+                           (an override); bind DEVICE --always goes back
+                           to the matcher's choice
+  devices allow|block DEVICE  an external (USB4) device's PCIe tunnel
+                           allowed when it is connected, or not (root)
+  devices drivers disable|enable NAME  a driver disabled or enabled, now
+                           and at every boot (driver.disable=) (root)
+  devices undo [N]         undo the newest action that can be undone, or
+                           action N: an action of its own (root)
+  devices actions          the actions kept (/var/lib/drivers/actions.txt)
+                           with who made them and their undo
+                           The kept actions that could cost control of
+                           the machine (the keyboard the console reads,
+                           the display in use, this SSH session's
+                           network) wait for Enter within 15 s and are
+                           undone without it; --keep keeps them at once
   devices top              every device's interrupts and requests per
                            second over -t SECONDS (default 2), busiest first
   devices problems         only what is not working, with the reasons
@@ -43,7 +63,18 @@
                            what it waits for
   devices info             the device manager's generation and counts, and
                            safe mode, last known good, drivers disabled
-  devices timeline [DEVICE] the device manager's events of this boot
+  devices timeline [DEVICE] the device manager's events, newest first:
+                           this boot's, or with --boot=N|previous|all the
+                           earlier boots' the driver service kept; --kind=
+                           (hotplug, binding, waits, power, failures,
+                           firmware, drivers, configuration, classes,
+                           other), --severity= (info, notice, warning,
+                           error: that and worse) and --since=TIME (this
+                           boot, after TIME since start) filter
+  devices boots            the boots the driver service kept
+                           (/var/lib/drivers/boots, the last 10)
+  devices forget DEVICE    leave a device that is not connected now out
+                           of the earlier boots (root)
   devices events [DEVICE]  the events as they come, for -t SECONDS
                            (default 10; 0 until ended); "watch" is the same
                            without an end
@@ -57,6 +88,13 @@
                            same) in its place; its disks and network
                            interfaces wait meanwhile
   devices restart DEVICE   stop and start its driver again
+  devices eject DEVICE     safely remove a USB device or a card behind a
+                           hot plug slot: the volumes of its disks
+                           unmounted (asked first), the disks' caches
+                           written out, its driver stopped with a
+                           shutdown, the slot powered off; it says
+                           DEVICE-STOPPED/EJECTED until it is plugged in
+                           again (root)
   devices cycle DEVICE [N] restart it N times (checking mode's cycling)
   devices check DRIVER cycle=N  cycle every device DRIVER drives
                            Each action shows first what it affects (what
@@ -118,7 +156,13 @@ uses
   DevicesCommand.Manager,
   DevicesCommand.Actions,
   DevicesCommand.Health,
-  DevicesCommand.Power;
+  DevicesCommand.Power,
+  DevicesCommand.Persistent,
+  DevicesCommand.Drivers,
+  Devices.Timeline,
+  Devices.BootHistory,
+  Devices.DeviceSettings,
+  Sys.BootStart;
 
 const
   Usage = 'Usage: devices [COMMAND] [OPTION]...'#10 +
@@ -131,12 +175,23 @@ const
     '  by-dependency        by dependency: suppliers and what needs them'#10 +
     '  by-power             by power state, with what holds each up'#10 +
     '  show DEVICE          one device in full (--tab power|performance: one tab)'#10 +
-    '  power DEVICE [idle on|off]  its power; allow or forbid idle power-down (root)'#10 +
+    '  power DEVICE [idle on|off] [wake on|off]  its power; allow or forbid idle'#10 +
+    '                       power-down, wake from sleep; kept for the next boots (root)'#10 +
+    '  disable DEVICE       leave it without a driver, now and at every boot (root)'#10 +
+    '  enable DEVICE        give it a driver again (root)'#10 +
+    '  bind DEVICE DRIVER --always  this driver at every boot (no DRIVER: the matcher''s)'#10 +
+    '  allow|block DEVICE   an external (USB4) device''s PCIe tunnel allowed or not (root)'#10 +
+    '  drivers disable|enable NAME  a driver off or on, now and at every boot (root)'#10 +
+    '  undo [N]             undo the newest action, or action N (root)'#10 +
+    '  actions              the actions kept, with who made them and their undo'#10 +
     '  top                  interrupts and requests per second (-t SECONDS, default 2)'#10 +
     '  problems             only what is not working, with the reasons'#10 +
     '  why DEVICE           why this driver, or what it waits for'#10 +
     '  info                 the device manager''s generation and counts'#10 +
-    '  timeline [DEVICE]    the device manager''s events of this boot'#10 +
+    '  timeline [DEVICE]    the device manager''s events, newest first (--boot=N|previous|all:'#10 +
+    '                       earlier boots; --kind, --severity, --since to filter)'#10 +
+    '  boots                the boots the driver service kept (the last 10)'#10 +
+    '  forget DEVICE        leave a device that is not connected out of the earlier boots'#10 +
     '  events [DEVICE]      the events as they come (-t SECONDS, default 10)'#10 +
     '  watch [DEVICE]       the events as they come, until ended'#10 +
     '  drivers              the kernel''s drivers'#10 +
@@ -147,6 +202,8 @@ const
     '  rebind DEVICE [DRIVER]  stop its driver and bind DRIVER (or the same)'#10 +
     '  restart DEVICE       stop and start its driver again'#10 +
     '  cycle DEVICE [N]     restart it N times (default 10)'#10 +
+    '  eject DEVICE         safely remove it: its volumes unmounted, its disks flushed, its'#10 +
+    '                       driver stopped, a hot plug slot powered off (root)'#10 +
     '  reset DEVICE         restart its driver around a reset of the device'#10 +
     '                       (--kind=flr, port, bus or none; root)'#10 +
     '  drivers health [DEVICE] [diagnose|dump|recover|clear REPORTER]'#10 +
@@ -160,7 +217,7 @@ const
     'Options:'#10 +
     '      --json                 print JSON'#10 +
     '      --problems             only the devices that need attention'#10 +
-    '      --all                  the hidden devices too'#10 +
+    '      --all                  the hidden devices too (and those of earlier boots)'#10 +
     '      --details              show: the decoded raw data too'#10 +
     '      --from=PATH            read a recording or a devices.json instead of the system'#10 +
     '  -t, --seconds=SECONDS      events: how long to watch'#10 +
@@ -169,8 +226,19 @@ const
     '      --dry-run              actions: only show what the action affects'#10 +
     '  -y, --yes                  actions: do not ask'#10 +
     '      --force                actions: the system volume''s disk too'#10 +
+    '      --always               bind: keep it as an override for every boot'#10 +
+    '      --keep                 keep a provisional action without waiting for Enter'#10 +
     '      --kind=KIND            reset: flr (the default), port, bus or none'#10 +
-    '      --tab=TAB              show: power or performance'#10;
+    '      --tab=TAB              show: a page of the device''s pane (overview, identifiers,'#10 +
+    '                             resources, driver, power, performance, health, history, log,'#10 +
+    '                             firmware, dependencies, parity, details; all: every one,'#10 +
+    '                             as show --all)'#10 +
+    '      --installed            drivers list: every module and driver package, loaded or not'#10 +
+    '      --kind=KINDS           timeline: hotplug, binding, waits, power, failures, firmware,'#10 +
+    '                             drivers, configuration, classes, other (commas between)'#10 +
+    '      --severity=LEVEL       timeline: info, notice, warning or error and worse'#10 +
+    '      --since=TIME           timeline: this boot''s events after TIME since start (5m)'#10 +
+    '      --boot=N               timeline: boot N, previous, or all kept boots'#10;
 
   OptionJson = 1;
   OptionProblems = 2;
@@ -185,6 +253,12 @@ const
   OptionForce = 11;
   OptionKind = 12;
   OptionTab = 13;
+  OptionSeverity = 14;
+  OptionSince = 15;
+  OptionBoot = 16;
+  OptionAlways = 17;
+  OptionKeep = 18;
+  OptionInstalled = 19;
 
 type
   PDeviceSource = ^TDeviceSource;
@@ -203,6 +277,11 @@ var
   SecondsGiven: Boolean;
   Tab: string;
   ActionOptions: TDeviceActionOptions;
+  KindText: string;
+  SeverityText: string;
+  SinceText: string;
+  BootText: string;
+  Installed: Boolean;
 
 procedure ReadArguments;
 var
@@ -225,11 +304,18 @@ begin
     CommandOption('y', 'yes', False, OptionYes),
     CommandOption(#0, 'force', False, OptionForce),
     CommandOption(#0, 'kind', True, OptionKind),
-    CommandOption(#0, 'tab', True, OptionTab)], Usage);
+    CommandOption(#0, 'tab', True, OptionTab),
+    CommandOption(#0, 'severity', True, OptionSeverity),
+    CommandOption(#0, 'since', True, OptionSince),
+    CommandOption(#0, 'boot', True, OptionBoot),
+    CommandOption(#0, 'always', False, OptionAlways),
+    CommandOption(#0, 'keep', False, OptionKeep),
+    CommandOption(#0, 'installed', False, OptionInstalled)], Usage);
   Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionJson: AsJson := True;
+      OptionInstalled: Installed := True;
       OptionProblems: ProblemsOnly := True;
       OptionAll: ShowAll := True;
       OptionDetails: WithDetails := True;
@@ -246,7 +332,16 @@ begin
       OptionDryRun: ActionOptions.DryRun := True;
       OptionYes: ActionOptions.Yes := True;
       OptionForce: ActionOptions.Force := True;
-      OptionKind: ActionOptions.ResetKind := Value;
+      OptionKind:
+        begin
+          ActionOptions.ResetKind := Value;
+          KindText := Value;
+        end;
+      OptionSeverity: SeverityText := Value;
+      OptionSince: SinceText := Value;
+      OptionBoot: BootText := Value;
+      OptionAlways: ActionOptions.Always := True;
+      OptionKeep: ActionOptions.Keep := True;
     end;
   Command := 'list';
   for Index := 0 to CommandLine.OperandCount - 1 do
@@ -301,6 +396,13 @@ begin
   end;
   try
     Result := Source.ReadTree(Tree);
+    { The running system's tree with the boots the driver service kept:
+      remembered devices and the earlier timelines. }
+    if Path = '' then
+    begin
+      AddEarlierBoots(Tree, DefaultBootHistoryFolder, BootStartNanoseconds);
+      AddJournalEvents(Tree, DefaultDriverStateFolder, BootStartNanoseconds);
+    end;
   finally
     if KeptSource <> nil then
       KeptSource^ := Source
@@ -529,7 +631,7 @@ begin
     CycleDriverDevices(Source, Tree, Operands[0], ActionOptions);
     Exit;
   end;
-  if (Command = 'unbind') or (Command = 'restart') or (Command = 'reset') then
+  if (Command = 'unbind') or (Command = 'restart') or (Command = 'reset') or (Command = 'eject') then
     NeedOperands(1)
   else
     NeedOperandsBetween(1, 2);
@@ -554,6 +656,68 @@ begin
     FailWithUsageHint(Format('%s needs %d operand(s)', [Command, Count]));
   if Operands.Count > Count then
     FailWithUsageHint(Format('extra operand ''%s''', [Operands[Count]]));
+end;
+
+{ --kind, --severity, --since and --boot for the timeline. }
+function TimelineFilter(Tree: TDeviceTree): TTimelineFilter;
+var
+  Words: TStringArray;
+  Word: string;
+  Group: TEventKindGroup;
+  Number: Integer;
+  Multiplier: QWord;
+  Text: string;
+begin
+  Result := DefaultTimelineFilter;
+  Result.NodeId := OptionalDeviceId(Tree);
+  if KindText <> '' then
+  begin
+    Words := KindText.Split([',']);
+    for Word in Words do
+      if ReadEventKindGroup(Trim(Word), Group) then
+        Include(Result.Kinds, Group)
+      else
+        FailWithUsageHint(Format('''%s'': --kind takes hotplug, binding, waits, power, failures, firmware, ' +
+          'drivers, configuration, classes or other (commas between several)', [Word]));
+  end;
+  if (SeverityText <> '') and not ReadEventSeverity(SeverityText, Result.MinimumSeverity) then
+    FailWithUsageHint(Format('''%s'': --severity takes info, notice, warning or error', [SeverityText]));
+  if SinceText <> '' then
+  begin
+    Text := SinceText;
+    Multiplier := 1000;
+    case LowerCase(Copy(Text, Length(Text), 1)) of
+      's': Delete(Text, Length(Text), 1);
+      'm':
+        begin
+          Delete(Text, Length(Text), 1);
+          Multiplier := 60000;
+        end;
+      'h':
+        begin
+          Delete(Text, Length(Text), 1);
+          Multiplier := 3600000;
+        end;
+    end;
+    if not TryStrToInt(Text, Number) or (Number < 0) then
+      FailWithUsageHint(Format('''%s'': --since takes the time since start (120, 120s, 5m, 1h)', [SinceText]));
+    Result.SinceMilliseconds := QWord(Number) * Multiplier;
+  end;
+  if BootText = 'all' then
+    Result.EarlierBoots := True
+  else if BootText = 'previous' then
+  begin
+    if Length(Tree.EarlierBoots) = 0 then
+      Fail(1, 'no earlier boot is kept (devices boots)');
+    Result.OnlyBoot := Tree.EarlierBoots[0].Number;
+  end
+  else if BootText <> '' then
+  begin
+    if not TryStrToInt(BootText, Number) or (Number <= 0) then
+      FailWithUsageHint(Format('''%s'': --boot takes a boot''s number, previous or all', [BootText]));
+    if Number <> Tree.BootNumber then
+      Result.OnlyBoot := Number;
+  end;
 end;
 
 var
@@ -612,34 +776,75 @@ begin
       NeedOperands(0);
       ShowView(Tree, ViewByPower, Filter);
     end
-    else if (Command = 'show') and (Tab = 'power') then
+    else if (Command = 'show') and (Tab = 'power') and AsJson then
     begin
       NeedOperands(1);
-      ShowDevicePower(OperandDevice(Tree));
+      ShowDevicePowerJson(OperandDevice(Tree));
     end
     else if (Command = 'show') and (Tab = 'performance') then
     begin
       NeedOperands(1);
       ShowDevicePerformance(Source, OperandDevice(Tree));
     end
+    else if (Command = 'show') and ((Tab <> '') or ShowAll) then
+    begin
+      NeedOperands(1);
+      { --all: every page. }
+      if Tab = '' then
+        Tab := 'all';
+      ShowDevicePages(Source, Tree, OperandDevice(Tree), Tab, AsJson);
+    end
     else if Command = 'show' then
     begin
       NeedOperands(1);
-      if Tab <> '' then
-        FailWithUsageHint(Format('''%s'': --tab takes power or performance', [Tab]));
       ShowDevice(Tree, Operands[0]);
     end
     else if Command = 'power' then
     begin
-      if Operands.Count = 1 then
+      if (Operands.Count = 1) and AsJson then
+        ShowDevicePowerJson(OperandDevice(Tree))
+      else if Operands.Count = 1 then
         ShowDevicePower(OperandDevice(Tree))
       else
       begin
         NeedOperands(3);
-        if Operands[1] <> 'idle' then
-          FailWithUsageHint(Format('''%s'': power DEVICE takes idle on|off', [Operands[1]]));
-        SetDeviceIdlePolicy(Source, OperandDevice(Tree), Operands[2]);
+        ActionOptions.AsJson := AsJson;
+        SetPowerSwitch(Source, Tree, OperandDevice(Tree), Operands[1], Operands[2], ActionOptions);
       end;
+    end
+    else if (Command = 'disable') or (Command = 'enable') or (Command = 'allow') or (Command = 'block') or
+            ((Command = 'bind') and ActionOptions.Always) then
+    begin
+      ActionOptions.AsJson := AsJson;
+      if Command = 'bind' then
+      begin
+        NeedOperandsBetween(1, 2);
+        if Operands.Count = 2 then
+          ActionOptions.Driver := Operands[1];
+      end
+      else
+        NeedOperands(1);
+      RunPersistentDeviceCommand(Source, Tree, OperandDevice(Tree), Command, ActionOptions);
+    end
+    else if Command = 'undo' then
+    begin
+      NeedOperandsBetween(0, 1);
+      ActionOptions.AsJson := AsJson;
+      if Operands.Count = 0 then
+        UndoAction(Source, Tree, 0, ActionOptions)
+      else
+        UndoAction(Source, Tree, StrToIntDef(StringReplace(Operands[0], '#', '', []), -1), ActionOptions);
+    end
+    else if Command = 'actions' then
+    begin
+      NeedOperands(0);
+      ShowActions(AsJson);
+    end
+    else if (Command = 'drivers') and (Operands.Count = 2) and ((Operands[0] = 'disable') or
+            (Operands[0] = 'enable')) then
+    begin
+      ActionOptions.AsJson := AsJson;
+      RunDriverSwitch(Source, Tree, Operands[1], Operands[0] = 'disable', ActionOptions);
     end
     else if Command = 'top' then
     begin
@@ -677,7 +882,17 @@ begin
       ShowSnapshotInfo(Tree);
     end
     else if Command = 'timeline' then
-      ShowTimeline(Tree, OptionalDeviceId(Tree), AsJson)
+      ShowTimeline(Tree, TimelineFilter(Tree), AsJson)
+    else if Command = 'boots' then
+    begin
+      NeedOperands(0);
+      ShowBoots(Tree, AsJson);
+    end
+    else if Command = 'forget' then
+    begin
+      NeedOperands(1);
+      ForgetDevice(OperandDevice(Tree));
+    end
     else if (Command = 'events') or (Command = 'watch') then
     begin
       if Source = nil then
@@ -702,6 +917,12 @@ begin
       else
         RunHealthAction(Source, OperandDevice(Tree), Operands[1], Operands[2], AsJson);
     end
+    else if (Command = 'drivers') and RunDriversSubcommand(Source, Tree, Operands, AsJson, Installed,
+            ActionOptions.Yes) then
+    else if (Command = 'drivers') and (Operands.Count > 0) then
+      { The drivers program's own (index, latency, copies, a relay's
+        restart, mode). }
+      HandToDriversProgram(Operands)
     else if Command = 'drivers' then
     begin
       NeedOperands(0);
@@ -715,7 +936,7 @@ begin
       ShowDriverRules(Source, Operands[0]);
     end
     else if (Command = 'unbind') or (Command = 'bind') or (Command = 'rebind') or (Command = 'restart') or
-            (Command = 'cycle') or (Command = 'check') or (Command = 'reset') then
+            (Command = 'cycle') or (Command = 'check') or (Command = 'reset') or (Command = 'eject') then
       RunAction(Source, Tree)
     else if Command = 'rescan' then
     begin

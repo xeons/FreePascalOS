@@ -87,7 +87,13 @@ type
     { Its driver is disabled (driver.disable=). }
     StatusDisabled,
     { Being stopped for removal. }
-    StatusRemoving);
+    StatusRemoving,
+    { Its recovery is in progress (DEVICE-STOPPED/RECOVERING): the step
+      in StatusText. }
+    StatusRestarting,
+    { Working, with a warning in StatusText: it recovered in the last
+      hour, or the last suspend did not meet its standby constraint. }
+    StatusWarning);
   TDeviceStatuses = set of TDeviceStatus;
 
   TDeviceResourceKind = (ResourceMemory, ResourceIoPorts, ResourceInterrupt, ResourceBusNumbers, ResourceGpio,
@@ -232,6 +238,9 @@ type
     StatusCode: string;
     Driver: string;
     Text: string;
+    { The boot it happened in: 0 this one, else the boot record's
+      number (Devices.BootHistory). }
+    Boot: Integer;
     { "added: nvme", a line for the timeline. }
     function Sentence: string;
   end;
@@ -388,6 +397,20 @@ type
     function OwnerText: string;
   end;
 
+  { One boot the driver service recorded. }
+  TDeviceBootInfo = record
+    Number: Integer;
+    { "2026-12-25 10:04:31", wall clock, as recorded. }
+    Started: string;
+    StartNanoseconds: Int64;
+    Folder: string;
+    DeviceCount: Integer;
+    EventCount: Integer;
+    { The half of the folder its last whole save is in ('A', 'B'). }
+    Saved: string;
+  end;
+  TDeviceBootInfos = array of TDeviceBootInfo;
+
   TDeviceTree = class
   private
     FNodes: TObjectList;
@@ -418,6 +441,13 @@ type
     Events: TObjectList;
     EventsLost: QWord;
     Drivers: TDeviceDriverInfos;
+    { The earlier boots the driver service kept (Devices.BootHistory),
+      newest first, and their events (TDeviceEvent, Boot set), newest
+      boot first and in each boot oldest first. }
+    EarlierBoots: TDeviceBootInfos;
+    EarlierEvents: TObjectList;
+    { This boot's record number, 0 if the driver service keeps none. }
+    BootNumber: Integer;
     constructor Create;
     destructor Destroy; override;
     procedure Clear;
@@ -488,7 +518,7 @@ end;
 function StatusName(Status: TDeviceStatus): string;
 const
   Names: array[TDeviceStatus] of string = ('Not known', 'Started', 'No driver', 'Not connected', 'Waiting',
-    'Starting', 'Failed', 'Disabled', 'Removing');
+    'Starting', 'Failed', 'Disabled', 'Removing', 'Restarting', 'Started, with warnings');
 begin
   Result := Names[Status];
 end;
@@ -496,7 +526,7 @@ end;
 function StatusMark(Status: TDeviceStatus): string;
 const
   Marks: array[TDeviceStatus] of string = ('[-]', '[ok]', '[none]', '[gone]', '[wait]', '[start]', '[FAIL]', '[off]',
-    '[removing]');
+    '[removing]', '[restart]', '[warn]');
 begin
   Result := Marks[Status];
 end;
@@ -504,14 +534,14 @@ end;
 function StatusKey(Status: TDeviceStatus): string;
 const
   Keys: array[TDeviceStatus] of string = ('unknown', 'started', 'no-driver', 'gone', 'waiting', 'starting',
-    'failed', 'disabled', 'removing');
+    'failed', 'disabled', 'removing', 'restarting', 'warning');
 begin
   Result := Keys[Status];
 end;
 
 function ProblemStatuses: TDeviceStatuses;
 begin
-  Result := [StatusNoDriver, StatusGone, StatusWaiting, StatusFailed, StatusDisabled];
+  Result := [StatusNoDriver, StatusGone, StatusWaiting, StatusFailed, StatusDisabled, StatusRestarting];
 end;
 
 function MillisecondsText(Milliseconds: QWord): string;
@@ -726,6 +756,7 @@ begin
   FIndex.CaseSensitive := True;
   FInterrupts := TObjectList.Create(True);
   Events := TObjectList.Create(True);
+  EarlierEvents := TObjectList.Create(True);
   Problems := TStringList.Create;
   Clear;
 end;
@@ -734,6 +765,7 @@ destructor TDeviceTree.Destroy;
 begin
   Problems.Free;
   Events.Free;
+  EarlierEvents.Free;
   FInterrupts.Free;
   FIndex.Free;
   FNodes.Free;
@@ -747,6 +779,9 @@ begin
   FInterrupts.Clear;
   Problems.Clear;
   Events.Clear;
+  EarlierEvents.Clear;
+  EarlierBoots := nil;
+  BootNumber := 0;
   EventsLost := 0;
   Drivers := nil;
   HasDeviceManager := False;

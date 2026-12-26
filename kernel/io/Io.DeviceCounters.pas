@@ -79,7 +79,8 @@ uses
   Kernel.Interrupts,
   Io.RuntimePowerEngine,
   Io.RuntimePower,
-  Io.DeviceRecovery;
+  Io.DeviceRecovery,
+  Io.DeviceTrace;
 
 function LatencyBucket(Nanoseconds: QWord): LongInt;
 var
@@ -96,6 +97,8 @@ begin
   Request.CountedSince := ClockNanoseconds;
   if Node = nil then
     Exit;
+  if Node^.TraceSlot <> 0 then
+    TraceRequestStarted(Node, Request);
   AtomicIncrement(Node^.Counters.RequestsStarted);
   AtomicIncrement(Node^.Counters.InFlight);
 end;
@@ -134,6 +137,8 @@ begin
   Bytes := 0;
   if Request.Information > 0 then
     Bytes := QWord(Request.Information);
+  if Node^.TraceSlot <> 0 then
+    TraceRequestFinished(Node, Request, Status, ClockNanoseconds - Request.CountedSince);
   CountFinish(Node, Status, Request.Operation = IoFunctionRead, Request.Operation = IoFunctionWrite, Bytes,
     Request.CountedSince);
   Request.CountedSince := 0;
@@ -143,6 +148,8 @@ procedure CountGateEntered(Node: PDeviceNode);
 begin
   if Node = nil then
     Exit;
+  if Node^.TraceSlot <> 0 then
+    TraceTransfer(Node, False, 0, False, 0);
   AtomicIncrement(Node^.Counters.RequestsStarted);
   AtomicIncrement(Node^.Counters.InFlight);
 end;
@@ -151,6 +158,8 @@ procedure CountGateLeft(Node: PDeviceNode; Status: LongInt; Write: Boolean; Byte
 begin
   if Node = nil then
     Exit;
+  if Node^.TraceSlot <> 0 then
+    TraceTransfer(Node, True, Status, Write, Bytes);
   CountFinish(Node, Status, not Write, Write, Bytes, StartedAt);
 end;
 

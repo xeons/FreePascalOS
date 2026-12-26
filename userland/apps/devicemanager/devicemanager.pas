@@ -20,6 +20,7 @@
   devicemanager - the machine's devices, in a window
 
   devicemanager [--from PATH] [--view type|connection|resource] [--attention]
+                [--timeline-kind KIND] [--timeline-severity LEVEL] [--earlier-boots]
                 [--page overview|identifiers|resources|driver|log|details]
                 [--act disable|enable|restart|rebind] [DEVICE]
 
@@ -47,7 +48,13 @@
   affects (DeviceManager.Actions; stage M3 of
   docs/architecture/driver-framework-device-manager.md).
 
-  --attention starts with only the devices that need attention. --from
+  --attention starts with only the devices that need attention;
+  --timeline-kind, --timeline-severity and --earlier-boots set the
+  timeline's filter (Devices.Timeline's kinds: hotplug, binding, waits,
+  power, failures, firmware, drivers, configuration, classes, other;
+  severities info, notice, warning, error). The running system's
+  devices come with the boots the driver service kept: devices not
+  connected now under Hidden devices, their events under Earlier boots. --from
   reads a recording (devices record) instead of the running
   system; DEVICE (an identifier such as pci/0000:00:1f.3) is chosen at
   start, and --act does that action to it as the Action menu would
@@ -55,7 +62,8 @@
 
   Prints what happens, a line each: "devicemanager: devices N interrupts
   N" and "generation N timeline N" after each reading, "view KEY", "page
-  KEY", "chose ID", "status ID STATUS CODE: REASON", "search TEXT",
+  KEY", "chose ID", "timeline FILTER shown N" (the timeline's filter
+  and how many events it shows), "status ID STATUS CODE: REASON", "search TEXT",
   "filter attention on|off hidden on|off", the actions' lines
   (DeviceManager.Actions: "action KEY ID SEVERITY affected N users N",
   then done, not done, refused or cancelled), "event KIND NODE DRIVER" for
@@ -65,12 +73,16 @@
   box, the details, the Copy and Report buttons, the timeline, the view
   buttons, screen pixels) and "exit".
 
+  --say-page also prints the page shown, a line each ("page-line TEXT",
+  then "page-end"); --answer TEXT is what a question the action asks
+  (a module's name, fault injection rules) is answered with.
+
   The units are in userland/apps/devicemanager: DeviceManager.MainWindow,
-  DeviceManager.Actions,
+  DeviceManager.Actions, DeviceManager.DriverActions,
   DeviceManager.DeviceTreePane, DeviceManager.DetailPane,
-  DeviceManager.DevicePages, DeviceManager.TimelinePane and
-  DeviceManager.Output; the devices come
-  from libdevices (userland/lib/devices).
+  DeviceManager.TimelinePane and DeviceManager.Output; the devices and
+  the pages' texts (Devices.DevicePages) come from libdevices
+  (userland/lib/devices).
 }
 program DeviceManager;
 
@@ -84,8 +96,11 @@ uses
   Devices.Source,
   Devices.Views,
   Devices.Contents,
-  DeviceManager.DevicePages,
+  Devices.Timeline,
+  Devices.DevicePages,
   DeviceManager.Actions,
+  DeviceManager.DriverActions,
+  DeviceManager.Output,
   DeviceManager.MainWindow;
 
 var
@@ -102,7 +117,14 @@ var
   PageCandidate: TDevicePage;
   ActKey: string;
   ActKind: TDeviceManagerAction;
+  KindGroup: TEventKindGroup;
+  TimelineKind: Integer;
+  TimelineSeverity: TEventSeverity;
+  EarlierBoots: Boolean;
 begin
+  TimelineKind := -1;
+  TimelineSeverity := SeverityInformation;
+  EarlierBoots := False;
   ActKey := '';
   View := ViewByType;
   Page := PageOverview;
@@ -137,6 +159,26 @@ begin
       Inc(Index);
       ActKey := ParamStr(Index);
     end
+    else if (Argument = '--timeline-kind') and (Index < ParamCount) then
+    begin
+      Inc(Index);
+      if ReadEventKindGroup(ParamStr(Index), KindGroup) then
+        TimelineKind := Ord(KindGroup);
+    end
+    else if (Argument = '--timeline-severity') and (Index < ParamCount) then
+    begin
+      Inc(Index);
+      ReadEventSeverity(ParamStr(Index), TimelineSeverity);
+    end
+    else if Argument = '--earlier-boots' then
+      EarlierBoots := True
+    else if Argument = '--say-page' then
+      SayPageLines := True
+    else if (Argument = '--answer') and (Index < ParamCount) then
+    begin
+      Inc(Index);
+      GivenAnswer := ParamStr(Index);
+    end
     else if Argument = '--attention' then
       Attention := True
     else
@@ -148,9 +190,13 @@ begin
   else
     Source := OpenDeviceSource;
   Window := TDeviceManagerWindow.Create(Source);
+  Window.LiveSystem := FromPath = '';
+  Window.SetTimelineFilter(TimelineKind, TimelineSeverity, EarlierBoots);
   Window.Show;
   Window.Start(View, DeviceId, Page, Attention);
-  if (ActKey <> '') and ActionOfKey(ActKey, ActKind) then
+  if ActKey = 'undo' then
+    Window.UndoAction(0)
+  else if (ActKey <> '') and ActionOfKey(ActKey, ActKind) then
     Window.ActOnChosen(ActKind);
   RunMessageLoop;
   Window.Free;

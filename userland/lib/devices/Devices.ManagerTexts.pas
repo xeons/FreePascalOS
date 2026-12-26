@@ -130,6 +130,7 @@ begin
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
     DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
     DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
+    DeviceStatusEjected: Result := 'DEVICE-STOPPED/EJECTED';
     DeviceStatusDisabledSafeMode: Result := 'DEVICE-DISABLED/SAFE-MODE';
     DeviceStatusDisabledLastKnownGood: Result := 'DEVICE-DISABLED/LAST-KNOWN-GOOD';
   else
@@ -246,6 +247,7 @@ begin
     DeviceEventPartArrived: Result := 'part-arrived';
     DeviceEventPartLost: Result := 'part-lost';
     DeviceEventPropertyChanged: Result := 'property';
+    DeviceEventDriverStopped: Result := 'stopped';
   else
     Result := Format('kind-%d', [Kind]);
   end;

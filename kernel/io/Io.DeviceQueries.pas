@@ -64,7 +64,8 @@ uses
   Io.PciBus,
   Io.RuntimePower,
   Io.DeviceCounters,
-  Io.DevicePowerQueries;
+  Io.DevicePowerQueries,
+  Io.DeviceTrace;
 
 procedure FillSnapshotInfo(out Info: TAbiDevicesSnapshotInfo);
 begin
@@ -334,6 +335,7 @@ begin
     DevicePartAssembly: Result := SizeOf(TAbiDeviceAssembly);
     DevicePartPower: Result := SizeOf(TAbiDevicePower);
     DevicePartCounters: Result := SizeOf(TAbiDeviceCounters);
+    DevicePartTrace: Result := SizeOf(TAbiDeviceTrace);
   else
     Result := 0;
   end;
@@ -343,6 +345,7 @@ function DescribeDeviceNode(Buffer: Pointer; Length: QWord; ShowAddresses: Boole
 var
   Header: TAbiDevicePartHeader;
   AfterEntry: LongWord;
+  TraceAfter: QWord;
   Node: PDeviceNode;
 begin
   if (Buffer = nil) or (Length < SizeOf(TAbiDevicePartHeader)) then
@@ -353,6 +356,9 @@ begin
   AfterEntry := 0;
   if Header.Part = DevicePartLedger then
     AfterEntry := PAbiDeviceLedger(Buffer)^.AfterEntry;
+  TraceAfter := 0;
+  if Header.Part = DevicePartTrace then
+    TraceAfter := PAbiDeviceTrace(Buffer)^.After;
   ZeroMemory(Buffer, Length);
   PAbiDevicePartHeader(Buffer)^.NodeId := Header.NodeId;
   PAbiDevicePartHeader(Buffer)^.Part := Header.Part;
@@ -376,6 +382,15 @@ begin
   begin
     PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
     DescribeNodePower(Node, PAbiDevicePower(Buffer)^);
+    Exit(ErrorNone);
+  end;
+  { The trace ring is read without the tree's lock (its entries are
+    checked by their sequence numbers). }
+  if Header.Part = DevicePartTrace then
+  begin
+    PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
+    PAbiDeviceTrace(Buffer)^.After := TraceAfter;
+    DescribeNodeTrace(Node, PAbiDeviceTrace(Buffer)^);
     Exit(ErrorNone);
   end;
   if Header.Part = DevicePartCounters then

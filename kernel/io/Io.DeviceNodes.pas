@@ -424,6 +424,9 @@ type
     { What the framework counts for it (Io.DeviceCounters; Device
       Manager's Performance tab). }
     Counters: TDeviceNodeCounters;
+    { Its trace ring (Io.DeviceTrace), 1 to DeviceTraceRings; 0: not
+      traced. }
+    TraceSlot: LongInt;
   end;
 
 procedure InitializeDeviceNodes;
@@ -843,6 +846,7 @@ begin
     DeviceStatusRecovering: Result := 'DEVICE-STOPPED/RECOVERING';
     DeviceStatusNoDriverModuleUnloaded: Result := 'DEVICE-NO-DRIVER/MODULE-UNLOADED';
     DeviceStatusStoppedForSwap: Result := 'DEVICE-STOPPED/SWAPPING';
+    DeviceStatusEjected: Result := 'DEVICE-STOPPED/EJECTED';
     DeviceStatusDisabledSafeMode: Result := 'DEVICE-DISABLED/SAFE-MODE';
     DeviceStatusDisabledLastKnownGood: Result := 'DEVICE-DISABLED/LAST-KNOWN-GOOD';
   else

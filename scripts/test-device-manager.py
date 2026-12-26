@@ -44,10 +44,21 @@ in, as scripts/take-screenshots.py does) and checks
     the open Device Manager hears the events and reads the devices
     again (one more device, its timeline), and devices events prints the
     node added and nvme bound;
+  - the timeline's filter by kind and severity (--timeline-kind,
+    --timeline-severity: fewer events than the whole);
   - its actions (stage M3, devicemanager --act): the PS/2 mouse port
     restarted, disabled and enabled after the box showing what it
     affects (Enter goes on, root's password as the administrator's), the
-    system volume's controller refused as protected.
+    system volume's controller refused as protected; the hot plugged
+    NVMe drive reset (Reset Device), then safely removed (Eject: its
+    slot powered off), and Scan for Hardware Changes;
+  - the pages and tools of the driver pane (stages M4 to M6, --say-page
+    and --answer): Resources with the resource ledger, Driver with the
+    module copy and its signature, Parity (kernel/parity's nvme file),
+    Health and History, the By host view; checking mode, fault
+    injection and the trace ring of the hot plugged NVMe drive turned
+    on and off, its module restarted on a fresh copy and rolled back,
+    and a module of the index loaded.
 
     scripts/test-device-manager.py
 
@@ -440,6 +451,11 @@ def device_action(session, device_id, key, output):
     session.machine.monitor_command('sendkey ret')
     if session.wait_for_line(output, r'password-asked', 10):
         session.machine.type_keys('root\n')
+    # A change that could cost control of the machine (an input device
+    # in use): kept with Keep, which has the focus.
+    if session.wait_for_line(output, r'keep-asked \d+', 8):
+        time.sleep(1)
+        session.machine.monitor_command('sendkey ret')
     ended = session.wait_for_line(output, r'action %s %s (done|not done.*|refused.*|cancelled)' %
                                   (key, re.escape(device_id)), 90)
     check('%s: done' % key, ended is not None and ended.group(1) == 'done', ended.group(0) if ended else '')
@@ -463,6 +479,7 @@ def test_actions(session, tree):
         check('disable: the port is left without a driver', status not in (None, 'started'), repr(status))
         status = device_action(session, mouse_id, 'enable', '/tmp/dm-enable.out')
         check('enable: the port is started again', status == 'started', repr(status))
+    test_undo(session, mouse[0]['id'] if mouse else None)
     session.output('devicemanager --act restart pci/0000:00:1f.2 > /tmp/dm-protected.out 2>&1 &')
     refused = session.wait_for_line('/tmp/dm-protected.out', r'action restart pci/0000:00:1f.2 refused: (.*)', 60)
     protected = session.wait_for_line('/tmp/dm-protected.out', r'action restart pci/0000:00:1f.2 forced-only', 5)
@@ -472,6 +489,218 @@ def test_actions(session, tree):
     session.shot('device-manager-protected')
     session.machine.monitor_command('sendkey ret')
     time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    test_reset_eject_rescan(session)
+
+
+def undo_newest(session, output):
+    """devicemanager --act undo: Edit > Undo, going on in its box."""
+    session.output('devicemanager --act undo > %s 2>&1 &' % output)
+    shown = session.wait_for_line(output, r'undo #(\d+) ', 60)
+    time.sleep(2)
+    session.machine.monitor_command('sendkey ret')
+    if session.wait_for_line(output, r'password-asked', 10):
+        session.machine.type_keys('root\n')
+    ended = session.wait_for_line(output, r'undo #(\d+) (done|not done.*|cancelled)', 90)
+    time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    return ended
+
+
+def test_undo(session, mouse_id):
+    """Disable and Enable are kept and journalled; Edit > Undo undoes the
+    newest (the enable: the port without a driver), then that undo."""
+    if not mouse_id:
+        return
+    listed = run_as_root(session, 'devices actions', '/tmp/dm-actions.out', 30)
+    check('undo: the window\'s disable and enable are kept with their undo',
+          re.search(r'disable acpi/\S+ .*\(undo: enable', listed) is not None and
+          re.search(r'enable acpi/\S+ .*\(undo: disable', listed) is not None, listed[-500:])
+    first = undo_newest(session, '/tmp/dm-undo1.out')
+    check('undo: Edit > Undo undoes the enable', first is not None and first.group(2) == 'done',
+          first.group(0) if first else '')
+    shown = session.output("devices show '%s'" % mouse_id)
+    check('undo: the port is without a driver again', re.search(r'Code:\s+DEVICE-UNBOUND/BY-ADMINISTRATOR', shown) is not None,
+          shown[-300:])
+    second = undo_newest(session, '/tmp/dm-undo2.out')
+    check('undo: and undoing that gives it its driver again', second is not None and second.group(2) == 'done',
+          second.group(0) if second else '')
+    # Its driver's start may take a moment (the PS/2 mouse's reset).
+    for attempt in range(6):
+        shown = session.output("devices show '%s'" % mouse_id)
+        if re.search(r'Status:\s+\[ok\] Started', shown):
+            break
+        time.sleep(2)
+    status_line = re.search(r'Status:.*', shown)
+    check('undo: the port has its driver', re.search(r'Status:\s+\[ok\] Started', shown) is not None,
+          status_line.group(0) if status_line else shown[-300:])
+
+
+def page_lines(session, device_id, key, output, view=None):
+    """The lines of device_id's page KEY as the window shows it
+    (--say-page)."""
+    session.output("devicemanager --say-page %s--page %s '%s' > %s 2>&1 &" %
+                   ('--view %s ' % view if view else '', key, device_id, output))
+    ended = session.wait_for_line(output, r'page-end %s' % key, 60)
+    # Each line as the window says it ("devicemanager: page-line TEXT").
+    lines = [re.sub(r'^(devicemanager: )?page-line ', '', line) for line in session.program_lines(output)
+             if re.match(r'^(devicemanager: )?page-line ', line)]
+    time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    return ended is not None, lines, '\n'.join(lines[-12:])
+
+
+def tool_action(session, key, device_id, answer, output):
+    """devicemanager --act KEY --answer ANSWER on device_id, root's
+    password given to the system settings service; the line that ends
+    it."""
+    session.output("devicemanager --act %s --answer '%s' '%s' > %s 2>&1 &" % (key, answer, device_id, output))
+    if session.wait_for_line(output, r'password-asked', 20):
+        session.machine.type_keys('root\n')
+    ended = session.wait_for_line(output, r'action %s %s.* (done.*|not done.*|refused.*|cancelled)$' %
+                                  (re.escape(key), re.escape(device_id)), 120)
+    time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    return ended.group(0) if ended else session.output('cat ' + output)[-300:]
+
+
+def test_driver_tools(session, nvme_id):
+    """The driver pane's pages (Resources with the ledger, Driver with
+    the module and its signature, Health, History, Parity), the By host
+    view, and the driver tools of the Action menu: checking mode, fault
+    injection, the trace ring, a fresh module copy and its roll back,
+    and loading a module."""
+    shown, lines, text = page_lines(session, nvme_id, 'resources', '/tmp/dm-page-resources.out')
+    check('Resources page: the resource ledger\'s holdings', shown and
+          any('Held by its driver (the resource ledger)' in line for line in lines), text[-400:])
+    shown, lines, text = page_lines(session, nvme_id, 'driver', '/tmp/dm-page-driver.out')
+    check('Driver page: its module and signature', shown and any(line.startswith('Module:     nvme, copy') for line in lines)
+          and any(line.startswith('Signature:  signed') for line in lines), text[-600:])
+    check('Driver page: the developer tools\' switches', any('Checking mode: off' in line for line in lines) and
+          any('Fault injection: none' in line for line in lines) and any('Trace ring: off' in line for line in lines),
+          text[-600:])
+    shown, lines, text = page_lines(session, nvme_id, 'parity', '/tmp/dm-page-parity.out')
+    check('Parity page: the NVMe driver follows Linux\'s', shown and
+          any(line.startswith('Follows:    Linux 7.3.7 drivers/nvme/host') for line in lines), text[-400:])
+    shown, lines, text = page_lines(session, nvme_id, 'health', '/tmp/dm-page-health.out')
+    check('Health page: shown', shown and len(lines) > 0, text[-300:])
+    shown, lines, text = page_lines(session, nvme_id, 'history', '/tmp/dm-page-history.out')
+    check('History page: its states and recoveries', shown and 'States:' in lines and
+          any(line.startswith('Recoveries:') or line.startswith('Recovery:') for line in lines), text[-400:])
+    shown, lines, text = page_lines(session, nvme_id, 'overview', '/tmp/dm-view-host.out', view='host')
+    text = session.output('cat /tmp/dm-view-host.out')
+    check('By host view: chosen', 'view host' in text, text[-300:])
+    ended = tool_action(session, 'check-driver', nvme_id, 'yes', '/tmp/dm-check.out')
+    check('checking mode: turned on for nvme', re.search(r'check-driver \S+ on done', ended) is not None, ended)
+    modules = session.output('cat /dev/modules')
+    check('checking mode: /dev/modules lists nvme', re.search(r'^checking .*nvme', modules, re.M) is not None,
+          modules[-300:])
+    ended = tool_action(session, 'check-driver', nvme_id, 'yes', '/tmp/dm-check2.out')
+    check('checking mode: and off again', re.search(r'check-driver \S+ off done', ended) is not None, ended)
+    ended = tool_action(session, 'inject', nvme_id, 'fault-after=1000000', '/tmp/dm-inject.out')
+    modules = session.output('cat /dev/modules')
+    check('fault injection: armed for nvme', 'done' in ended and
+          re.search(r'^inject nvme: fault-after=1000000', modules, re.M) is not None, ended + modules[-200:])
+    ended = tool_action(session, 'inject', nvme_id, 'clear', '/tmp/dm-inject2.out')
+    modules = session.output('cat /dev/modules')
+    check('fault injection: cleared', 'done' in ended and 'inject nvme:' not in modules, ended)
+    ended = tool_action(session, 'trace', nvme_id, 'yes', '/tmp/dm-trace.out')
+    check('trace ring: on', re.search(r'trace \S+ on done', ended) is not None, ended)
+    # Each disk read a little (the hot plugged drive's among them), then
+    # the ring.
+    shown = run_as_root(session, "for d in \\$(ls /dev | grep -E '^disk[0-9]+\\$'); do dd if=/dev/\\$d of=/dev/null "
+                        "bs=4096 count=16; done; devices drivers trace '%s' show" % nvme_id, '/tmp/dm-trace-show.out', 60)
+    check('trace ring: the requests of a read', re.search(r'trace ring of', shown) is not None and
+          re.search(r'(->|<-) ', shown) is not None, shown[-400:])
+    ended = tool_action(session, 'trace', nvme_id, 'yes', '/tmp/dm-trace2.out')
+    check('trace ring: off', re.search(r'trace \S+ off done', ended) is not None, ended)
+    ended = tool_action(session, 'restart-module', nvme_id, 'yes', '/tmp/dm-restart-module.out')
+    check('restart module: a fresh copy of nvme', re.search(r'restart-module \S+ nvme done', ended) is not None, ended)
+    ended = tool_action(session, 'rollback-module', nvme_id, 'yes', '/tmp/dm-rollback-module.out')
+    check('roll back module: the copy before', re.search(r'rollback-module \S+ nvme done', ended) is not None, ended)
+    shown = session.output("devices show '%s'" % nvme_id)
+    check('the drive has nvme after the copies changed', re.search(r'Status:\s+\[ok\] Started', shown) is not None,
+          shown[-300:])
+    ended = tool_action(session, 'load-module', nvme_id, 'e1000', '/tmp/dm-load-module.out')
+    modules = session.output('cat /dev/modules')
+    check('load module: e1000 from the index', 'done' in ended and
+          re.search(r'^loaded e1000 ', modules, re.M) is not None, ended + modules[-200:])
+
+
+def test_kept_driver(session, rtl_id):
+    """Enable Driver on the RTL8139 its driver.disable= left without a
+    driver, then Disable Driver: kept through the system settings
+    service, journalled; the Firmware and Dependencies pages."""
+    if not rtl_id:
+        return
+    ended = tool_action(session, 'enable-driver', rtl_id, 'yes', '/tmp/dm-enable-driver.out')
+    check('Enable Driver: rtl8139 enabled and kept', 'done' in ended, ended)
+    actions = run_as_root(session, 'devices actions', '/tmp/dm-actions2.out', 30)
+    check('Enable Driver: journalled', re.search(r'driver-enable rtl8139', actions) is not None, actions[-300:])
+    ended = tool_action(session, 'disable-driver', rtl_id, 'yes', '/tmp/dm-disable-driver.out')
+    check('Disable Driver: rtl8139 disabled again', 'done' in ended, ended)
+    shown, lines, text = page_lines(session, rtl_id, 'firmware', '/tmp/dm-page-firmware.out')
+    check('Firmware page: shown', shown and any(line.startswith('Loaded:') for line in lines), text[-300:])
+    shown, lines, text = page_lines(session, rtl_id, 'dependencies', '/tmp/dm-page-dependencies.out')
+    check('Dependencies page: suppliers and consumers', shown and 'Needs (suppliers):' in lines and
+          'Needed by (consumers):' in lines, text[-300:])
+
+
+def test_reset_eject_rescan(session):
+    """Reset Device, Safely Remove and Scan for Hardware Changes on the
+    NVMe drive hot plugged in test_live (behind the hot plug port)."""
+    listed = session.output('devices tree')
+    found = re.search(r'\[(pci/[^\]]+)\] #\d+  driver nvme', listed)
+    check('the hot plugged NVMe drive is there to reset and eject', found is not None, listed[-400:])
+    if not found:
+        return
+    nvme_id = found.group(1)
+    test_driver_tools(session, nvme_id)
+    status = device_action(session, nvme_id, 'reset', '/tmp/dm-reset.out')
+    check('reset: the drive is started again', status == 'started', repr(status))
+    device_action(session, nvme_id, 'eject', '/tmp/dm-eject.out')
+    # The box saying it can be unplugged was closed; now the window.
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    told = session.output('cat /tmp/dm-eject.out')
+    check('eject: the box says it can be unplugged', 'done' in told, told[-300:])
+    listed = session.output('devices show %s' % nvme_id)
+    check('eject: the drive is ejected or gone with its slot powered off',
+          re.search(r'DEVICE-STOPPED/EJECTED|not connected|no such device|removed', listed, re.I) is not None,
+          listed[-300:])
+    session.output('devicemanager --act rescan > /tmp/dm-rescan.out 2>&1 &')
+    if session.wait_for_line('/tmp/dm-rescan.out', r'password-asked', 30):
+        session.machine.type_keys('root\n')
+    ended = session.wait_for_line('/tmp/dm-rescan.out', r'action rescan (done|not done.*|cancelled)', 90)
+    check('rescan: Scan for Hardware Changes is done', ended is not None and ended.group(1).startswith('done'),
+          ended.group(0) if ended else '')
+    time.sleep(2)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+
+
+def test_timeline(session):
+    """The timeline's filter (Devices.Timeline): kind and severity."""
+    session.output('devicemanager --timeline-kind binding --timeline-severity notice > /tmp/dm-timeline.out 2>&1 &')
+    shown = session.wait_for_line('/tmp/dm-timeline.out', r'timeline kind binding severity notice boots this shown (\d+)',
+                                  60)
+    check('the timeline filtered to bindings, notices and worse', shown is not None and int(shown.group(1)) > 0,
+          shown.group(0) if shown else '')
+    every = None
+    session.output('devicemanager > /tmp/dm-timeline-all.out 2>&1 &')
+    every = session.wait_for_line('/tmp/dm-timeline-all.out', r'timeline kind all severity info boots this shown (\d+)',
+                                  60)
+    check('the whole timeline shows more', every is not None and shown is not None and
+          int(every.group(1)) > int(shown.group(1)), (every.group(0) if every else '') + ' / ' +
+          (shown.group(0) if shown else ''))
+    time.sleep(2)
+    session.shot('device-manager-timeline-filtered')
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
     session.machine.monitor_command('sendkey alt-f4')
     time.sleep(2)
 
@@ -503,6 +732,8 @@ def main():
         test_control_panel(session)
         test_live(session, rtl_id)
         test_actions(session, tree)
+        test_kept_driver(session, rtl_id)
+        test_timeline(session)
     finally:
         machine.stop()
         if not os.environ.get('DEVICE_TEST_KEEP'):

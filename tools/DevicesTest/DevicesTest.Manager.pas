@@ -55,6 +55,12 @@ uses
   Devices.EventStream,
   Devices.Views,
   Devices.PowerTexts,
+  Devices.Timeline,
+  Devices.BootHistory,
+  Devices.DeviceSettings,
+  Devices.Parity,
+  Devices.DriverTexts,
+  Devices.DevicePages,
   Devices.Json,
   Devices.TextOutput,
   DevicesTest.Records,
@@ -454,6 +460,364 @@ begin
   end;
 end;
 
+{ Devices.BootHistory and Devices.Timeline: two boots kept, the first
+  with the fixture's devices; a tree of the second gets them as
+  remembered devices with the first boot's events; forget; ten kept. }
+procedure CheckBootHistory(const Scratch, Folder: string);
+const
+  Second = Int64(1000000000);
+var
+  Root: string;
+  Boot, Again: TDeviceBootInfo;
+  Reader: TRecordedDeviceManagerReader;
+  Tree: TDeviceTree;
+  Node: TDeviceNode;
+  Lines: TStringList;
+  Filter: TTimelineFilter;
+  Index, Added, Recovery: Integer;
+  Event: TDeviceEvent;
+begin
+  Root := IncludeTrailingPathDelimiter(Scratch) + 'boots';
+  RemoveTree(Root);
+  Check(OpenBootRecord(Root, 1000 * Second, '2026-12-24 10:00:00 UTC', Boot) and (Boot.Number = 1),
+    'boot history: the first boot is number 1');
+  Reader := TRecordedDeviceManagerReader.Create(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName);
+  try
+    Check(SaveBootRecord(Reader, Boot) and (Boot.Saved = 'A') and (Boot.DeviceCount > 5),
+      Format('boot history: its devices are written (%d devices, %d events)', [Boot.DeviceCount, Boot.EventCount]));
+    Check(SaveBootRecord(Reader, Boot) and (Boot.Saved = 'B'), 'boot history: written again in the other half');
+  finally
+    Reader.Free;
+  end;
+  Check(OpenBootRecord(Root, 1000 * Second + 2 * Second, '', Again) and (Again.Number = 1),
+    'boot history: a start 2 s apart is the same boot (the service started again)');
+  Check(OpenBootRecord(Root, 2000 * Second, '2026-12-25 09:00:00 UTC', Boot) and (Boot.Number = 2),
+    'boot history: a new boot is number 2');
+  Tree := TDeviceTree.Create;
+  try
+    Added := AddEarlierBoots(Tree, Root, 2000 * Second);
+    Check((Tree.BootNumber = 2) and (Length(Tree.EarlierBoots) = 1) and (Tree.EarlierBoots[0].Number = 1),
+      'boot history: this boot is 2, boot 1 is earlier');
+    Node := Tree.Find('pci/0000:00:14.0');
+    Check((Added > 5) and (Node <> nil) and Node.Remembered and (Node.Status = StatusGone) and
+      (Node.PropertyValue('Last seen boot') = '1') and (Pos('boot 1 (2026-12-24 10:00:00 UTC)', Node.StatusText) > 0) and
+      (Node.Driver = 'xhci'), Format('boot history: %d devices of boot 1 remembered, xHCI with its driver', [Added]));
+    Recovery := 0;
+    for Index := 0 to Tree.EarlierEvents.Count - 1 do
+    begin
+      Event := TDeviceEvent(Tree.EarlierEvents[Index]);
+      if Event.Boot = 1 then
+        Inc(Recovery);
+    end;
+    Check((Tree.EarlierEvents.Count > 0) and (Recovery = Tree.EarlierEvents.Count),
+      Format('boot history: boot 1''s %d events, each saying its boot', [Tree.EarlierEvents.Count]));
+    Lines := TStringList.Create;
+    try
+      Filter := DefaultTimelineFilter;
+      Check(TimelineLines(Tree, Filter, Lines) = 0, 'timeline: this boot alone has no events here');
+      Filter.EarlierBoots := True;
+      Check((TimelineLines(Tree, Filter, Lines) = Tree.EarlierEvents.Count) and (Lines.Count > 0) and
+        (Lines[0] = '--- boot 1, started 2026-12-24 10:00:00 UTC ---'), 'timeline: the earlier boot under its line');
+      Lines.Clear;
+      Filter.Kinds := [KindBinding];
+      TimelineLines(Tree, Filter, Lines);
+      for Index := 1 to Lines.Count - 1 do
+        if Pos(' bound', Lines[Index]) + Pos(' unbound', Lines[Index]) + Pos(' state', Lines[Index]) = 0 then
+        begin
+          Check(False, 'timeline: only binding events pass --kind=binding: ' + Lines[Index]);
+          Break;
+        end;
+      Check(Lines.Count > 1, Format('timeline: --kind=binding leaves %d lines', [Lines.Count]));
+      Lines.Clear;
+      Filter.Kinds := [];
+      Filter.MinimumSeverity := SeverityError;
+      Filter.NodeId := 'pci/0000:00:14.0';
+      TimelineLines(Tree, Filter, Lines);
+      Check(Lines.Count = 0, 'timeline: no errors of the xHCI controller');
+    finally
+      Lines.Free;
+    end;
+  finally
+    Tree.Free;
+  end;
+  Check(EventKindGroupOf('recovery') = KindFailures, 'timeline: a recovery step is of the failures');
+  Check(EventKindGroupOf('added') = KindHotPlug, 'timeline: an arrival is hot plug');
+  Event := TDeviceEvent.Create;
+  try
+    Event.Kind := 'start-failed';
+    Check(EventSeverityOf(Event) = SeverityError, 'timeline: a failed start is an error');
+    Event.Kind := 'waiting';
+    Check(EventSeverityOf(Event) = SeverityWarning, 'timeline: a wait is a warning');
+    Event.Kind := 'bound';
+    Check(EventSeverityOf(Event) = SeverityNotice, 'timeline: a binding is a notice');
+  finally
+    Event.Free;
+  end;
+  Check(ForgetRememberedDevice(Root, 'pci/0000:00:14.0'), 'boot history: forget writes');
+  Tree := TDeviceTree.Create;
+  try
+    AddEarlierBoots(Tree, Root, 2000 * Second);
+    Check(Tree.Find('pci/0000:00:14.0') = nil, 'boot history: a forgotten device is left out');
+  finally
+    Tree.Free;
+  end;
+  for Index := 3 to 14 do
+    OpenBootRecord(Root, Int64(Index) * 1000 * Second, '', Boot);
+  Check((Length(ListBootRecords(Root)) = KeptBoots) and (ListBootRecords(Root)[0].Number = 14) and
+    (ListBootRecords(Root)[KeptBoots - 1].Number = 5), 'boot history: the last 10 boots are kept, the oldest removed');
+end;
+
+{ Devices.DeviceSettings: the settings file, the inverses, the journal
+  and its undo, this boot's actions in the timeline. }
+procedure CheckDeviceSettings(const Scratch: string);
+const
+  Boot = Int64(5000000000000);
+var
+  Folder: string;
+  Settings, Again: TDeviceSettings;
+  Verb, Value: string;
+  Entry, Undo: TDeviceActionEntry;
+  Entries, Undoable: TDeviceActionEntries;
+  Tree: TDeviceTree;
+  Index, Added: Integer;
+  Found: Boolean;
+begin
+  Folder := IncludeTrailingPathDelimiter(Scratch) + 'drivers-state';
+  RemoveTree(Folder);
+  Settings := TDeviceSettings.Create;
+  Again := TDeviceSettings.Create;
+  try
+    ApplyVerb(Settings, 'disable', 'pci/0000:00:05.0', '');
+    ApplyVerb(Settings, 'bind', 'pci/0000:00:03.0', 'e1000e');
+    ApplyVerb(Settings, 'idle-power', 'pci/0000:00:04.0', 'off');
+    ApplyVerb(Settings, 'allow', 'usb4:0123456789abcdef', '');
+    ApplyVerb(Settings, 'driver-disable', 'rtl8139', '');
+    Check(Settings.SaveToFolder(Folder), 'settings: written');
+    Again.LoadFromFolder(Folder);
+    Check((Again.Count = 5) and (Again.ValueOf(SettingDisabled, 'pci/0000:00:05.0') = 'yes') and
+      (Again.ValueOf(SettingDriver, 'pci/0000:00:03.0') = 'e1000e') and
+      (Again.ValueOf(SettingIdlePower, 'pci/0000:00:04.0') = 'off') and
+      (Again.ValueOf(SettingApproval, 'usb4:0123456789abcdef') = 'allow') and
+      (Again.ValueOf(SettingDriverDisabled, 'rtl8139') = 'yes'), 'settings: read back, each kind');
+    ApplyVerb(Again, 'enable', 'pci/0000:00:05.0', '');
+    Check((Again.Count = 4) and (Again.ValueOf(SettingDisabled, 'pci/0000:00:05.0') = ''),
+      'settings: enable takes the disable away');
+    Check(InverseOf(Settings, 'disable', 'x', '', '', Verb, Value) and (Verb = 'enable'),
+      'inverse: disable is undone by enable');
+    Check(InverseOf(Settings, 'bind', 'pci/0000:00:03.0', 'igb', '', Verb, Value) and (Verb = 'bind') and
+      (Value = 'e1000e'), 'inverse: an override goes back to the one before');
+    Check(InverseOf(Settings, 'bind', 'pci/0000:00:09.0', 'igb', '', Verb, Value) and (Verb = 'unbind-override'),
+      'inverse: a first override goes back to the matcher''s choice');
+    Check(InverseOf(Settings, 'idle-power', 'pci/0000:00:08.0', 'off', 'on', Verb, Value) and
+      (Verb = 'idle-power') and (Value = 'on'), 'inverse: a switch goes back to the state the device had');
+    Check(InverseOf(Settings, 'allow', 'usb4:1', '', '', Verb, Value) and (Verb = 'block'),
+      'inverse: allow is undone by block');
+    Check(not InverseOf(Settings, 'reset', 'x', '', '', Verb, Value) and (NotUndoableReason('reset') <> ''),
+      'inverse: a reset cannot be undone, and says why');
+  finally
+    Again.Free;
+    Settings.Free;
+  end;
+  Entry := Default(TDeviceActionEntry);
+  Entry.Verb := 'disable';
+  Entry.Target := 'pci/0000:00:05.0';
+  Entry.Who := 'root';
+  Entry.InverseVerb := 'enable';
+  Entry.BootStart := Boot;
+  Entry.Uptime := 1500;
+  Check(AppendActionJournal(Folder, Entry) and (Entry.Number = 1), 'journal: the first action is #1');
+  Entry.Verb := 'reset';
+  Entry.InverseVerb := '';
+  Entry.Uptime := 2500;
+  AppendActionJournal(Folder, Entry);
+  Undo := Default(TDeviceActionEntry);
+  Undo.Verb := 'enable';
+  Undo.Target := 'pci/0000:00:05.0';
+  Undo.InverseVerb := 'disable';
+  Undo.UndoOf := 1;
+  Undo.BootStart := Boot;
+  Undo.Uptime := 3500;
+  Check(AppendActionJournal(Folder, Undo) and (Undo.Number = 3), 'journal: an undo is an action of its own (#3)');
+  Entries := ReadActionJournal(Folder);
+  Check((Length(Entries) = 3) and (Entries[0].UndoneBy = 3) and (Entries[2].UndoOf = 1),
+    'journal: the undone action names its undo');
+  Undoable := UndoableActions(Entries, UndoListLength);
+  Check((Length(Undoable) = 1) and (Undoable[0].Number = 3),
+    'journal: what can be undone: not the undone, not the reset');
+  Check(Pos('(undone by #3)', ActionText(Entries[0])) > 0, 'journal: its text says it was undone');
+  Tree := TDeviceTree.Create;
+  try
+    Added := AddJournalEvents(Tree, Folder, Boot + 1000000000);
+    Found := False;
+    for Index := 0 to Tree.EventCount - 1 do
+      if (Tree.Event(Index).Kind = 'action') and (Pos('#3 enable', Tree.Event(Index).Text) > 0) and
+         (Pos('Undo: disable', Tree.Event(Index).Text) > 0) then
+        Found := True;
+    Check((Added = 3) and Found, 'timeline: this boot''s actions with their undo');
+    Check(AddJournalEvents(Tree, Folder, Boot + 60 * Int64(1000000000)) = 0,
+      'timeline: another boot''s actions are not this boot''s');
+  finally
+    Tree.Free;
+  end;
+  for Index := 1 to KeptJournalEntries + 5 do
+  begin
+    Entry := Default(TDeviceActionEntry);
+    Entry.Verb := 'idle-power';
+    Entry.Target := 'x';
+    AppendActionJournal(Folder, Entry);
+  end;
+  Entries := ReadActionJournal(Folder);
+  Check((Length(Entries) = KeptJournalEntries) and (Entries[High(Entries)].Number = KeptJournalEntries + 8),
+    'journal: the last 200 kept, numbers going on');
+end;
+
+{ The driver tools' texts: the parity files of kernel/parity, /dev/modules'
+  lines, By host, the M6 states and the recovery steps. }
+procedure CheckDriverTools(const Scratch: string);
+const
+  ModulesText = 'loaded nvme at ffff800000000000 size 65536 signed 1 drivers'#10 +
+    'available rtw88 network 4 rules'#10 + 'disabled ath10k network 2 rules'#10 + 'checking nvme,e1000e'#10 +
+    'inject e1000e: request-fail=3,times=2'#10;
+var
+  Search: TSearchRec;
+  Parity: TDriverParity;
+  Files, Lines: TStringList;
+  Index, Implemented: Integer;
+  AllRead: Boolean;
+  Modules: TIndexModules;
+  Tree: TDeviceTree;
+  Kernel, Hosted, Waiting, Recovering, Recovered: TDeviceNode;
+  Root, Group: TDeviceViewItem;
+  Event: TDeviceEvent;
+  Folder: string;
+  Page: TDevicePage;
+begin
+  Files := TStringList.Create;
+  Lines := TStringList.Create;
+  try
+    AllRead := True;
+    if FindFirst('kernel/parity/*.toml', faAnyFile, Search) = 0 then
+    begin
+      repeat
+        Files.Add(Search.Name);
+        Parity := ReadParityFile('kernel/parity/' + Search.Name);
+        if not Parity.Found or (Parity.Problem <> '') or (Parity.Driver = '') or (Parity.Reference = '') or
+           (Length(Parity.Features) = 0) then
+        begin
+          AllRead := False;
+          WriteLn('parity file ', Search.Name, ': ', Parity.Problem);
+        end;
+      until FindNext(Search) <> 0;
+      FindClose(Search);
+    end;
+    Check((Files.Count >= 6) and AllRead, Format('parity: the %d files of kernel/parity read whole', [Files.Count]));
+    Folder := IncludeTrailingPathDelimiter(Scratch) + 'parity';
+    RemoveTree(Folder);
+    ForceDirectories(Folder + '/nvme');
+    Lines.Text := 'driver = "nvme"'#10 + 'reference = "Linux 7.3.7 drivers/nvme/host"'#10 + 'license = "GPL-2.0"'#10 +
+      '[[feature]]'#10 + 'name = "Reset"'#10 + 'state = "implemented"'#10 + '[[feature]]'#10 +
+      'name = "Zoned namespaces"'#10 + 'state = "missing"'#10 + 'when = "bus=usb"'#10 + '[[feature]]'#10 +
+      'name = "APST"'#10 + 'state = "partial"'#10 + 'note = "no quirks"'#10;
+    Lines.SaveToFile(Folder + '/nvme/parity.toml');
+    Parity := FindDriverParity(Folder, 'nvme');
+    Check(Parity.Found and (Parity.Reference = 'Linux 7.3.7 drivers/nvme/host') and (Length(Parity.Features) = 3) and
+      (Parity.Features[1].State = ParityMissing) and (Parity.Features[2].Note = 'no quirks'),
+      'parity: a driver''s file found and read');
+    Check(not FindDriverParity(Folder, 'e1000e').Found, 'parity: none for a driver without a file');
+    Tree := TDeviceTree.Create;
+    try
+      Kernel := Tree.Add(TDeviceNode.Create('pci/0000:01:00.0', BusPci));
+      Kernel.Name := 'NVMe controller';
+      Kernel.Driver := 'nvme';
+      Kernel.DriverMode := 'kernel';
+      Kernel.Status := StatusStarted;
+      Implemented := CountParityState(Parity, Kernel, ParityImplemented);
+      Check((Implemented = 1) and (CountParityState(Parity, Kernel, ParityMissing) = 0),
+        'parity: a feature for another bus does not count for a PCI device');
+      Lines.Clear;
+      WriteParityLines(Kernel, Folder, Lines);
+      Check((Pos('Linux 7.3.7 drivers/nvme/host', Lines.Text) > 0) and (Pos('APST', Lines.Text) > 0) and
+        (Pos('Zoned', Lines.Text) = 0), 'parity: the Parity tab''s lines, the features that apply');
+      Hosted := Tree.Add(TDeviceNode.Create('usb/1-2', BusUsb));
+      Hosted.Name := 'Touchpad';
+      Hosted.Driver := 'hid-multitouch';
+      Hosted.DriverMode := 'user';
+      Hosted.HostProcessId := 412;
+      Hosted.Status := StatusStarted;
+      Waiting := Tree.Add(TDeviceNode.Create('usb/1-3', BusUsb));
+      Waiting.Name := 'Camera';
+      Waiting.Driver := 'uvc';
+      Waiting.DriverMode := 'user';
+      Waiting.Status := StatusStarting;
+      Root := BuildView(Tree, ViewByHost, NoFilter);
+      try
+        Group := FindItem(Root, 'host/kernel');
+        Check((Group <> nil) and (Group.Count = 1) and (Group[0].Key = 'pci/0000:01:00.0'), 'By host: in the kernel');
+        Group := FindItem(Root, 'host/412');
+        Check((Group <> nil) and (Group.Count = 1) and (Group[0].Key = 'usb/1-2'), 'By host: its host process');
+        Group := FindItem(Root, 'host/waiting');
+        Check((Group <> nil) and (Group.Count = 1), 'By host: a user-mode driver waiting for its host');
+      finally
+        Root.Free;
+      end;
+      Recovering := Tree.Add(TDeviceNode.Create('pci/0000:02:00.0', BusPci));
+      Recovering.Driver := 'iwlwifi';
+      Recovering.Status := StatusStarted;
+      Recovering.AddProperty('recovery.state', 'recovering: attempt 1 of 3, restart in 100 ms');
+      ApplyRecoveryStatus(Recovering);
+      Check((Recovering.Status = StatusRestarting) and (Pos('attempt 1 of 3', Recovering.StatusText) > 0),
+        'M6: restarting while its recovery runs');
+      Recovered := Tree.Add(TDeviceNode.Create('pci/0000:03:00.0', BusPci));
+      Recovered.Driver := 'rtw88';
+      Recovered.Status := StatusStarted;
+      Recovered.AddProperty('recovery.state', 'recovered');
+      Recovered.AddProperty('recovery.in-window', '2');
+      Recovered.AddProperty('recovery.last-failure', 'firmware-crash');
+      ApplyRecoveryStatus(Recovered);
+      Check((Recovered.Status = StatusWarning) and (Pos('2 times', Recovered.StatusText) > 0) and
+        (Pos('firmware-crash', Recovered.StatusText) > 0), 'M6: warning while recovered inside its window');
+      ApplyRecoveryStatus(Kernel);
+      Check(Kernel.Status = StatusStarted, 'M6: a device never recovered stays started');
+      Event := Tree.AddEvent;
+      Event.Kind := 'recovery';
+      Event.Text := 'recovery begins';
+      Event.Time := 1000;
+      Event.KernelNodeId := 7;
+      Event := Tree.AddEvent;
+      Event.Kind := 'stopped';
+      Event.Time := 1100;
+      Event.KernelNodeId := 7;
+      Event := Tree.AddEvent;
+      Event.Kind := 'recovery';
+      Event.Text := 'recovered';
+      Event.Time := 1500;
+      Event.KernelNodeId := 7;
+      AnnotateRecoveries(Tree, 0);
+      Check(Tree.Event(2).Text = 'recovered (step 1, 0.500 s after the recovery began)',
+        'M6: a recovery step says which it is and how long since the recovery began: ' + Tree.Event(2).Text);
+      Check(Tree.Event(0).Text = 'recovery begins', 'M6: the beginning is left as it is');
+      Lines.Text := DevicePageText(Recovered, PageHistory, Tree, nil, nil);
+      Check(Pos('firmware-crash', Lines.Text) > 0, 'History page: the last failure');
+      Check(DevicePageOfKey('parity', Page) and (Page = PageParity) and DevicePageOfKey('history', Page) and
+        (Page = PageHistory) and not DevicePageOfKey('nothing', Page), 'pages: found by their keys');
+    finally
+      Tree.Free;
+    end;
+    Modules := IndexModulesOf(ModulesText);
+    Check((Length(Modules) = 2) and (Modules[0].Name = 'rtw88') and (Modules[0].State = 'available') and
+      (Modules[1].State = 'disabled'), 'modules text: the index''s modules not loaded');
+    Check(CheckedDriversOf(ModulesText) = 'nvme,e1000e', 'modules text: the checked drivers');
+    Check(DriverIsCheckedIn(ModulesText, 'e1000e') and not DriverIsCheckedIn(ModulesText, 'rtw88'),
+      'modules text: a driver checked or not');
+    Check(DriverIsCheckedIn('checking all'#10, 'rtw88'), 'modules text: all checks every driver');
+    Check((InjectionRulesOf(ModulesText, 'e1000e') = 'request-fail=3,times=2') and
+      (InjectionRulesOf(ModulesText, 'nvme') = ''), 'modules text: a driver''s injection rules');
+  finally
+    Lines.Free;
+    Files.Free;
+  end;
+end;
+
 procedure CheckDeviceManager(const Scratch: string);
 var
   Folder: string;
@@ -476,6 +840,9 @@ begin
     Source.Free;
   end;
   WriteDeviceManagerRecording(Folder);
+  CheckBootHistory(Scratch, Folder);
+  CheckDeviceSettings(Scratch);
+  CheckDriverTools(Scratch);
   CheckShiftingRead(Folder);
 end;
 

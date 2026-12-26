@@ -1,0 +1,55 @@
+# The Parity tab's file of the ath10k driver (QCA9377, QCA6174,
+# QCA6164). Kept in step with docs/architecture/wireless-ath10k.md.
+driver = "ath10k"
+module = "ath10k"
+reference = "Linux 7.3.7 drivers/net/wireless/ath/ath10k (pci, WMI TLV)"
+license = "ISC, translated"
+audit = "docs/architecture/wireless-ath10k.md"
+checked = "2026-12"
+
+[[feature]]
+name = "Probe and bring-up in Linux's order (copy engines, BMI, HTC, WMI TLV)"
+state = "implemented"
+
+[[feature]]
+name = "Connecting: scan, authentication, association, keys"
+state = "implemented"
+
+[[feature]]
+name = "Firmware crash recovery and system sleep"
+state = "implemented"
+note = "as ath10k_core_restart"
+
+[[feature]]
+name = "Chip sleep between register accesses (pci_ps)"
+state = "missing"
+note = "the chip is kept awake: costs power, not function"
+
+[[feature]]
+name = "Driver unbind"
+state = "missing"
+note = "the 802.11 layer has no adapter unregister yet"
+
+[[feature]]
+name = "Channel list trimmed to the service ready's range"
+state = "missing"
+note = "ath10k_mac_update_channel_list is not ported yet"
+
+[[feature]]
+name = "Transmit slots"
+state = "partial"
+note = "256 slots, each a 4 KiB copy buffer; the firmware is still told 1056 as Linux tells it"
+
+[[feature]]
+name = "Checksum offload"
+state = "not-applicable"
+note = "not asked for; the network stack computes checksums"
+
+[[feature]]
+name = "AP, P2P, mesh, IBSS, TDLS, monitor, WoW, DFS, 160 MHz, WEP"
+state = "not-applicable"
+
+[[feature]]
+name = "QCA988x, QCA99x0, SDIO, USB and WCN3990 parts"
+state = "not-applicable"
+note = "other WMI dialects or buses"

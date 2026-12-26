@@ -53,6 +53,9 @@ function StatusOfKeyText(const Key: string): TDeviceStatus;
 
 implementation
 
+uses
+  Devices.Timeline;
+
 function StatusOfKeyText(const Key: string): TDeviceStatus;
 var
   Status: TDeviceStatus;
@@ -206,6 +209,10 @@ begin
   Result.PutInteger('sequence', Int64(Event.Sequence));
   Result.PutInteger('time', Int64(Event.Time));
   Result.PutString('device', Event.NodeId);
+  if Event.Boot <> 0 then
+    Result.PutInteger('boot', Event.Boot);
+  Result.PutString('group', EventKindGroupKey(EventKindGroupOf(Event.Kind)));
+  Result.PutString('severity', EventSeverityKey(EventSeverityOf(Event)));
   Result.PutInteger('kernelId', Int64(Event.KernelNodeId));
   Result.PutString('kind', Event.Kind);
   Result.PutString('status', StatusKey(Event.Status));

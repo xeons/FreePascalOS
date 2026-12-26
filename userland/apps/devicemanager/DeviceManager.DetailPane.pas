@@ -19,7 +19,7 @@
 {
   The device chosen, on the right: a band with its name, its status
   with the reason and the status code, and a Copy button, then its pages (Overview, Identifiers, Resources,
-  Driver, Log, Details: DeviceManager.DevicePages) as tabs, each text
+  Driver, Log, Details: Devices.DevicePages) as tabs, each text
   that can be selected. Copy puts the page shown on the clipboard.
 }
 unit DeviceManager.DetailPane;
@@ -40,7 +40,7 @@ uses
   Controls.TextView,
   Devices.Model,
   Devices.Views,
-  DeviceManager.DevicePages;
+  Devices.DevicePages;
 
 type
   TDetailPane = class(TPanel)

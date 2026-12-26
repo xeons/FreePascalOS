@@ -193,6 +193,7 @@ uses
   Io.RuntimePower,
   Io.HealthReporters,
   Io.DeviceSleep,
+  Io.PciHotplug,
   Debug.Output;
 
 const
@@ -652,7 +653,7 @@ begin
   Owner := LongWord(Node^.Id);
   Node^.StopReason := Reason;
   SetDeviceNodeState(Node, DeviceStateStopping, DeviceStatusNone, nil, 0);
-  if Reason = DeviceStopUnbind then
+  if (Reason = DeviceStopUnbind) or (Reason = DeviceStopShutdown) then
     Hold := ClassHoldFail
   else
     Hold := ClassHoldWait;
@@ -711,6 +712,9 @@ begin
   case Kind of
     DeviceActionUnbind: Result := DeviceStopUnbind;
     DeviceActionRebind: Result := DeviceStopRebind;
+    { Its driver is told the device goes away for good (a disk's
+      shutdown notification, as Linux's sd_shutdown or nvme's). }
+    DeviceActionEject: Result := DeviceStopShutdown;
   else
     Result := DeviceStopRestart;
   end;
@@ -744,6 +748,8 @@ begin
           'stopped for its driver''s module to be replaced')
       else if Action.Action = DeviceActionUnbind then
         ForgetNodeDriver(Node, DeviceStateUnbound, DeviceStatusUnboundByAdministrator, 'unbound by the administrator')
+      else if Action.Action = DeviceActionEject then
+        ForgetNodeDriver(Node, DeviceStateUnbound, DeviceStatusEjected, 'safely removed: it can be unplugged now')
       else if (Action.Flags and ActionForRecovery) <> 0 then
         ForgetNodeDriver(Node, DeviceStateStopped, DeviceStatusRecovering, 'stopped for its recovery')
       else
@@ -833,8 +839,21 @@ var
   Turn: LongWord;
   Turns: LongWord;
   Kept: TAbiDeviceAction;
+  Member: LongInt;
 begin
   case Action.Action of
+    DeviceActionEject:
+      begin
+        { What its disks hold in their caches written out first (a
+          stop's flush is the driver's; this one is the class's, as
+          Linux's sd_sync_cache before a removal). }
+        for Member := 0 to Plan^.Stop.Count - 1 do
+          if not FlushClassDevicesOfNode(LongWord(PlanNode(Member)^.Id)) then
+            SayNode(PlanNode(Member), 'a cache of its class devices could not be flushed');
+        Result := StopPlan(Action);
+        StartPlan(False, nil);
+        SettlePlan;
+      end;
     DeviceActionUnbind:
       begin
         Result := StopPlan(Action);
@@ -882,8 +901,32 @@ begin
   end;
 end;
 
+{ A device a person can take out: on USB, or behind a PCI Express hot
+  plug slot. }
+function NodeIsRemovable(Node: PDeviceNode): Boolean;
+begin
+  Result := (Node^.Bus = DeviceBusUsb) or (HotplugPortAbove(PciOf(Node)) <> nil);
+end;
+
+{ An eject while a volume on its disks is mounted is refused: the
+  caller unmounts it first (devices eject and the Device Manager do,
+  as udisks does before its power-off). }
+procedure RefuseMountedVolumes(var Action: TAbiDeviceAction);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to LongInt(Action.UserCount) - 1 do
+    if (Action.Users[Index].Kind = DeviceUserMountedVolume) and (Action.Severity < DeviceImpactRefused) then
+    begin
+      SetReason(Action, @Action.Users[Index].Text[0]);
+      AppendReason(Action, ' is mounted: unmount it first');
+      Action.Severity := DeviceImpactRefused;
+    end;
+end;
+
 function RunDeviceAction(var Action: TAbiDeviceAction; Administrator: Boolean): LongInt;
 var
+  SlotPort: PPciDevice;
   Target: PDeviceNode;
   Chosen: PDriverDescription;
   Holds: Boolean;
@@ -897,7 +940,8 @@ begin
   Action.Severity := DeviceImpactNone;
   Action.AffectedCount := 0;
   Action.UserCount := 0;
-  if (Action.Action < DeviceActionUnbind) or (Action.Action > DeviceActionCycle) then
+  if ((Action.Action < DeviceActionUnbind) or (Action.Action > DeviceActionCycle)) and
+     (Action.Action <> DeviceActionEject) then
     Exit(ErrorInvalidArgument);
   Action.Flags := Action.Flags and not ActionForRecovery;
   DryRun := (Action.Flags and DeviceActionDryRun) <> 0;
@@ -950,9 +994,18 @@ begin
     ReleaseActions;
     Exit;
   end;
+  if (Action.Action = DeviceActionEject) and not NodeIsRemovable(Target) then
+  begin
+    SetReason(Action, 'it is not removable (built in, not behind a hot plug slot): unbind it instead');
+    Action.Severity := DeviceImpactRefused;
+    ReleaseActions;
+    Exit;
+  end;
   BuildPlan(Target);
-  Holds := Action.Action <> DeviceActionUnbind;
+  Holds := (Action.Action <> DeviceActionUnbind) and (Action.Action <> DeviceActionEject);
   ComputeImpact(Action, Holds);
+  if Action.Action = DeviceActionEject then
+    RefuseMountedVolumes(Action);
   if DryRun or (Action.Severity = DeviceImpactRefused) or
      ((Action.Severity = DeviceImpactForcedOnly) and ((Action.Flags and DeviceActionForce) = 0)) then
   begin
@@ -963,7 +1016,14 @@ begin
   if DoAction(Action, Target, Chosen) then
     Action.Done := 1;
   Action.Generation := DeviceTreeGeneration;
+  SlotPort := nil;
+  if (Action.Action = DeviceActionEject) and (Action.Done = 1) then
+    SlotPort := HotplugPortAbove(PciOf(Target));
   ReleaseActions;
+  { The slot powered off once no action runs (the rescan's lock is
+    taken before an action's by the hot plug path). }
+  if SlotPort <> nil then
+    PowerOffHotplugSlot(SlotPort);
 end;
 
 { Something of Node's plan still runs a driver. }

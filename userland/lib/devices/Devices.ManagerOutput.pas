@@ -85,6 +85,8 @@ begin
     StatusGone: Result := 'not connected';
     StatusStarting: Result := 'starting';
     StatusRemoving: Result := 'removing';
+    StatusRestarting: Result := 'restarting';
+    StatusWarning: Result := 'warning';
   else
     Result := '';
   end;

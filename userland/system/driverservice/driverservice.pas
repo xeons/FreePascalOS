@@ -36,6 +36,14 @@
   itself, so the service's channel is passed to it with the control
   channel (tried for ServiceConnectMilliseconds; without it the host
   starts with none, and its driver says so).
+  Each boot's devices and events are kept under /var/lib/drivers/boots
+  (DriverService.BootRecords, the last 10 boots), for the Device
+  Manager's remembered devices and earlier boots' timelines; before
+  the first, the persistent device settings (/var/lib/drivers/
+  settings.txt: devices disabled, driver overrides, power and wake
+  switches) are given to the kernel (DriverService.Settings), and the
+  USB4 devices allowed are approved as they come.
+
   It reaps hosts that ended and logs how; restarting one is the
   relay's decision, which asks for a new host. If the kernel's channel
   breaks it connects again.
@@ -61,7 +69,9 @@ uses
   Sys.Jobs,
   Util.Logins,
   Driver.Manifest,
-  DriverService.UsbAccess;
+  DriverService.UsbAccess,
+  DriverService.BootRecords,
+  DriverService.Settings;
 
 const
   HostProgram = '/bin/driverhost';
@@ -367,6 +377,7 @@ var
 begin
   if not StartUsbAccessService then
     Log('could not make the port usbaccess: programs cannot ask for raw USB access');
+  StartBootRecords(@ApplySettingsAtStart);
   repeat
     Channel := Connect;
     Log('connected to the kernel''s relays');
