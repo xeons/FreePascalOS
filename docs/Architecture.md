@@ -2147,9 +2147,10 @@ libformatting and mkfs: ext4, FAT12/16/32 and exFAT made in the system, block ta
 
 ### [Firmware variables](architecture/firmware-variables.md)
 
-UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries
+UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries, capsules (/dev/efi_capsule_loader) and the ESRT (/dev/esrt)
 
 - [Runtime services after boot](architecture/firmware-variables.md#runtime-services-after-boot)
+- [Capsules and the ESRT](architecture/firmware-variables.md#capsules-and-the-esrt)
 - [CallFirmwareVariable](architecture/firmware-variables.md#callfirmwarevariable)
 - [Userland](architecture/firmware-variables.md#userland)
 - [bootentries](architecture/firmware-variables.md#bootentries)

@@ -169,6 +169,16 @@ const
     Data1: $F2FD1544; Data2: $9794; Data3: $4A2C;
     Data4: ($99, $2E, $E5, $BB, $CF, $20, $E3, $94));
 
+  { EFI_SYSTEM_RESOURCE_TABLE_GUID (the ESRT) and
+    EFI_RT_PROPERTIES_TABLE_GUID. }
+  SystemResourceTableGuid: TEfiGuid = (
+    Data1: $B122A263; Data2: $3661; Data3: $4F68;
+    Data4: ($99, $29, $78, $F8, $B0, $D6, $21, $80));
+
+  RuntimePropertiesTableGuid: TEfiGuid = (
+    Data1: $EB66918A; Data2: $7EEF; Data3: $402A;
+    Data4: ($84, $2E, $93, $1D, $21, $C3, $8A, $E9));
+
   SmbiosTableGuid: TEfiGuid = (
     Data1: $EB9D2D31; Data2: $2D88; Data3: $11D3;
     Data4: ($9A, $16, $00, $90, $27, $3F, $C1, $4D));

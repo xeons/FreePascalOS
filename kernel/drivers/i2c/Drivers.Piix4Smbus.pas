@@ -156,7 +156,7 @@ begin
   PartBytes := TextLength(Part);
   if PartBytes > TextBytes then
     Exit(False);
-  for Start := 0 to TextBytes - PartBytes do
+  for Start := 0 to TextBytes - PartBytes do { unsigned-loop: PartBytes <= TextBytes (checked above) }
   begin
     Matched := True;
     Index := 0;

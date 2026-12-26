@@ -85,16 +85,17 @@ From the survey's per-machine gaps and class entries:
 | USB audio class 2 | common | `sound/usb/` |
 | DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
 | RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
-| Firmware update | all | `drivers/firmware/efi/capsule-loader.c` |
+| Firmware update | all | `drivers/firmware/efi/capsule-loader.c` | built: the kernel's side (firmware-variables.md, "Capsules and the ESRT") |
 
-Of the second table, the two watchdogs, the clocks' alarms and the PIIX4
-SMBus are built ("Watchdogs", "Clocks and alarms" and "The PIIX4 SMBus"
-in "As built" below); the rest of its rows are left, each a driver of its own
-for after the merge: Intel's PMC counters, AMD's
-PMF and sensor fusion hub, the SteelSeries keyboard light, the Pi 5's
-brcmfmac, VC4/V3D and DWC2, EHCI, the virtio devices listed, igc,
-ath11k and ath12k, USB Ethernet, USB audio class 2, DisplayPort
-alternate mode and MST, and capsule firmware update.
+Of the second table, the two watchdogs, the clocks' alarms, the PIIX4
+SMBus and the kernel's side of capsule updates are built ("Watchdogs",
+"Clocks and alarms" and "The PIIX4 SMBus" in "As built" below; capsules
+in [firmware-variables.md](firmware-variables.md), "Capsules and the
+ESRT"); the rest of its rows are left, each a driver of its own:
+Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
+keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI, the virtio
+devices listed, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
 

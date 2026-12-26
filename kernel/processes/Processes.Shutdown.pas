@@ -79,6 +79,7 @@ uses
   Processes.Thread,
   Processes.Termination,
   Processes.EndRequests,
+  Firmware.Capsules,
   Debug.Output;
 
 const
@@ -200,6 +201,8 @@ begin
   else
     Report('halting');
   end;
+  { capsule_reboot_notify: no capsule from here on. }
+  StopCapsules;
   LetCoordinatorFinish;
   EndUserProcesses;
   FinishBootLogFile;
