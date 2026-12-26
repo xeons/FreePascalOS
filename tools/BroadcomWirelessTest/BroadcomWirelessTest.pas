@@ -456,6 +456,11 @@ const
   ModelRamBase = $198000;
   ModelRamSize = $C8000;
   ModelMac: array[0..5] of Byte = ($B8, $27, $EB, $11, $22, $33);
+  { The access point the modelled firmware joins. }
+  ModelAp: array[0..5] of Byte = ($02, $00, $00, $00, $AB, $01);
+  { What assoc_req_ies and assoc_resp_ies answer. }
+  ModelRequestElements: array[0..5] of Byte = ($00, $04, $48, $6F, $6D, $65);
+  ModelResponseElements: array[0..9] of Byte = ($01, $08, $82, $84, $8B, $96, $0C, $12, $18, $24);
 
 type
   TRegister = record
@@ -487,6 +492,12 @@ type
     ReceiveSequence: Byte;
     TransmitSequence: Byte;
     CommandsSeen: TStringList;
+    { The sets the host sent: their iovar name (or C and the command) and
+      what follows the name. }
+    SetNames: array of AnsiString;
+    SetData: array of array of Byte;
+    { The data channel's frames from the host (after the SDPCM header). }
+    DataFrames: array of array of Byte;
     FramesFromHost: Integer;
     BadFrames: Integer;
     constructor Create;
@@ -503,6 +514,10 @@ type
     procedure HostFrame(Frame: PByte; FrameBytes: LongWord);
     procedure Answer(Channel: Byte; const Payload: array of Byte);
     procedure SendEvent(Code, Status: LongWord; const Data: array of Byte);
+    procedure SendEventFrom(Code, Status, Flags, Reason: LongWord; const From: array of Byte;
+      const Data: array of Byte);
+    function LastSet(const Name: AnsiString; out Data: TBytes): Boolean;
+    procedure SendData(const Ethernet: array of Byte);
   end;
 
 constructor TChipModel.Create;
@@ -763,6 +778,37 @@ begin
 end;
 
 procedure TChipModel.SendEvent(Code, Status: LongWord; const Data: array of Byte);
+begin
+  SendEventFrom(Code, Status, 0, 0, ModelMac, Data);
+end;
+
+function TChipModel.LastSet(const Name: AnsiString; out Data: TBytes): Boolean;
+var
+  Index: Integer;
+begin
+  Data := nil;
+  for Index := High(SetNames) downto 0 do
+    if SetNames[Index] = Name then
+    begin
+      Data := SetData[Index];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure TChipModel.SendData(const Ethernet: array of Byte);
+var
+  Payload: array of Byte;
+begin
+  SetLength(Payload, BcdcHeaderBytes + Length(Ethernet));
+  FillChar(Payload[0], Length(Payload), 0);
+  Payload[0] := BcdcProtocolVersion shl BcdcFlagVersionShift;
+  Move(Ethernet[0], Payload[BcdcHeaderBytes], Length(Ethernet));
+  Answer(SdpcmDataChannel, Payload);
+end;
+
+procedure TChipModel.SendEventFrom(Code, Status, Flags, Reason: LongWord; const From: array of Byte;
+  const Data: array of Byte);
 var
   Payload: array of Byte;
   Event: PByte;
@@ -796,10 +842,12 @@ begin
   Event[21] := $18;
   Be16(Event + 22, BcmilcpBcmSubtypeEvent);
   Be16(Event + 24, 2);
+  Be16(Event + 26, Flags);
   Be32(Event + 28, Code);
   Be32(Event + 32, Status);
+  Be32(Event + 36, Reason);
   Be32(Event + 44, Length(Data));
-  Move(ModelMac[0], Event[48], 6);
+  Move(From[0], Event[48], 6);
   if Length(Data) > 0 then
     Move(Data[0], Event[EventHeaderBytes], Length(Data));
   Answer(SdpcmEventChannel, Payload);
@@ -815,6 +863,7 @@ var
   ReplyData: array of Byte;
   Info: array of Byte;
   Results: array of Byte;
+  Remembered: TBytes;
   Text: AnsiString;
 begin
   Inc(FramesFromHost);
@@ -829,6 +878,13 @@ begin
   ReceiveSequence := Software and $FF;
   Channel := (Software shr 8) and $F;
   Offset := Software shr 24;
+  if Channel = SdpcmDataChannel then
+  begin
+    SetLength(DataFrames, System.Length(DataFrames) + 1);
+    SetLength(DataFrames[High(DataFrames)], FrameLength - Offset);
+    Move(Frame[Offset], DataFrames[High(DataFrames)][0], FrameLength - Offset);
+    Exit;
+  end;
   if Channel <> SdpcmControlChannel then
     Exit;
   Dcmd := Frame + Offset;
@@ -843,6 +899,27 @@ begin
     CommandsSeen.Add(Format('%d %s', [Command, Name]))
   else
     CommandsSeen.Add(IntToStr(Command));
+  if (Flags and BcdcDcmdSet) <> 0 then
+  begin
+    SetLength(SetNames, System.Length(SetNames) + 1);
+    SetLength(SetData, System.Length(SetData) + 1);
+    if Command = CommandSetVariable then
+    begin
+      SetNames[High(SetNames)] := Name;
+      if DataLength > LongWord(System.Length(Name)) + 1 then
+      begin
+        SetLength(SetData[High(SetData)], DataLength - LongWord(System.Length(Name)) - 1);
+        Move(Data[System.Length(Name) + 1], SetData[High(SetData)][0], System.Length(SetData[High(SetData)]));
+      end;
+    end
+    else
+    begin
+      SetNames[High(SetNames)] := 'C' + IntToStr(Command);
+      SetLength(SetData[High(SetData)], DataLength);
+      if DataLength > 0 then
+        Move(Data[0], SetData[High(SetData)][0], DataLength);
+    end;
+  end;
   { The answer: the same header and the data the get asks for. }
   SetLength(ReplyData, DataLength);
   if DataLength > 0 then
@@ -855,7 +932,20 @@ begin
     else if Name = 'ver' then
       Text := 'wl0: Jan  4 2021 19:56:29 version 7.45.229 (617f1f5 CY) FWID 01-2dbd9d2e'#10
     else if Name = 'clmver' then
-      Text := 'API: 12.2'#10'Data: 9.10.105'#10;
+      Text := 'API: 12.2'#10'Data: 9.10.105'#10
+    else if (Name = 'assoc_info') and (DataLength >= 8) then
+    begin
+      ReplyData[0] := System.Length(ModelRequestElements);
+      ReplyData[4] := System.Length(ModelResponseElements);
+    end
+    else if Name = 'assoc_req_ies' then
+      Move(ModelRequestElements[0], ReplyData[0], System.Length(ModelRequestElements))
+    else if Name = 'assoc_resp_ies' then
+      Move(ModelResponseElements[0], ReplyData[0], System.Length(ModelResponseElements))
+    { The firmware keeps what was set: a get answers it. }
+    else if LastSet(Name, Remembered) and (System.Length(Remembered) > 0) and
+      (LongWord(System.Length(Remembered)) <= DataLength) then
+      Move(Remembered[0], ReplyData[0], System.Length(Remembered));
     if (Text <> '') and (LongWord(System.Length(Text)) < DataLength) then
       Move(Text[1], ReplyData[0], System.Length(Text));
   end;
@@ -897,6 +987,16 @@ begin
     SendEvent(EventEscanResult, EventStatusPartial, Results);
     SendEvent(EventEscanResult, EventStatusSuccess, []);
   end;
+  { The join: the association's SET_SSID success, the link up, then the
+    access point's first EAPOL frame. }
+  if (Command = CommandSetVariable) and (Name = 'join') then
+  begin
+    SendEventFrom(EventSetSsid, EventStatusSuccess, 0, 0, ModelAp, []);
+    SendEventFrom(EventLink, EventStatusSuccess, EventMessageLink, 0, ModelAp, []);
+    SendData([ModelMac[0], ModelMac[1], ModelMac[2], ModelMac[3], ModelMac[4], ModelMac[5],
+      ModelAp[0], ModelAp[1], ModelAp[2], ModelAp[3], ModelAp[4], ModelAp[5], $88, $8E,
+      $02, $03, $00, $5F, $02, $00, $8A]);
+  end;
 end;
 
 { --- The test's upper layer ------------------------------------------------------------------------ }
@@ -906,6 +1006,7 @@ var
   TestBus: TBroadcomSdioBus;
   Events: array of TBroadcomEvent;
   EventBytes: array of array of Byte;
+  DataFromFirmware: array of array of Byte;
 
 procedure TestReceive(Context: Pointer; Frame: PByte; Length: Integer; IsEvent: Boolean);
 var
@@ -913,8 +1014,15 @@ var
   Event: TBroadcomEvent;
 begin
   Offset := PullBcdcHeader(Frame, Length, InterfaceIndex);
-  if (Offset < 0) or not IsEvent then
+  if Offset < 0 then
     Exit;
+  if not IsEvent then
+  begin
+    SetLength(DataFromFirmware, System.Length(DataFromFirmware) + 1);
+    SetLength(DataFromFirmware[High(DataFromFirmware)], Length - Offset);
+    Move(Frame[Offset], DataFromFirmware[High(DataFromFirmware)][0], Length - Offset);
+    Exit;
+  end;
   if ParseEvent(Frame + Offset, Length - Offset, Event) then
   begin
     SetLength(EventBytes, System.Length(EventBytes) + 1);
@@ -952,6 +1060,276 @@ end;
 function TestReceiveControl(Context: Pointer; Buffer: PByte; Capacity: LongWord): LongInt;
 begin
   Result := SdioBusReceiveControl(@TestBus, Buffer, Capacity);
+end;
+
+{ --- The station against the modelled firmware ------------------------------------------------------ }
+
+var
+  ConnectDoneCount: Integer;
+  ConnectDoneStatus: Word;
+  ConnectDoneBssid: array[0..5] of Byte;
+  ConnectDoneResponse: array of Byte;
+  DisconnectedCount: Integer;
+  DisconnectedReason: Word;
+  DisconnectedLocally: Boolean;
+
+procedure TestConnectDone(Context: Pointer; Status: Word; Bssid: PByte; Response: PByte; ResponseLength: Integer);
+begin
+  Inc(ConnectDoneCount);
+  ConnectDoneStatus := Status;
+  Move(Bssid^, ConnectDoneBssid[0], 6);
+  SetLength(ConnectDoneResponse, ResponseLength);
+  if ResponseLength > 0 then
+    Move(Response^, ConnectDoneResponse[0], ResponseLength);
+end;
+
+procedure TestDisconnected(Context: Pointer; Reason: Word; LocallyGenerated: Boolean);
+begin
+  Inc(DisconnectedCount);
+  DisconnectedReason := Reason;
+  DisconnectedLocally := LocallyGenerated;
+end;
+
+procedure PumpBus;
+var
+  Round: Integer;
+begin
+  for Round := 1 to 6 do
+  begin
+    PollSdioBus(@TestBus);
+    RunSdioBusDpc(@TestBus);
+  end;
+end;
+
+{ The event worker: the events the DPC collected, handled after it. }
+procedure HandleCollectedEvents(Station: PBroadcomStation; First: Integer);
+var
+  Index: Integer;
+  Event: TBroadcomEvent;
+begin
+  for Index := First to High(Events) do
+  begin
+    Event := Events[Index];
+    if Length(EventBytes[Index]) > 0 then
+      Event.Data := @EventBytes[Index][0]
+    else
+      Event.Data := nil;
+    StationHandleEvent(Station, Event);
+  end;
+end;
+
+function LeAt(const Data: TBytes; Offset: Integer): LongWord;
+begin
+  if Offset + 4 > Length(Data) then
+    Exit($DEADBEEF);
+  Result := Data[Offset] or (Data[Offset + 1] shl 8) or (Data[Offset + 2] shl 16) or (LongWord(Data[Offset + 3]) shl 24);
+end;
+
+procedure TestModelledStation(Protocol: PBroadcomProtocol);
+const
+  { WPA2-PSK with CCMP: the RSN element the layer gives. }
+  Rsn: array[0..21] of Byte = ($30, $14, $01, $00, $00, $0F, $AC, $04, $01, $00, $00, $0F, $AC, $04, $01, $00,
+    $00, $0F, $AC, $02, $00, $00);
+  PairwiseKey: array[0..15] of Byte = ($10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F);
+  GroupKey: array[0..15] of Byte = ($20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $2A, $2B, $2C, $2D, $2E, $2F);
+  GroupSequence: array[0..5] of Byte = ($05, $04, $03, $02, $01, $00);
+var
+  Station: TBroadcomStation;
+  Request: TStationConnectRequest;
+  Data: TBytes;
+  First, Index, Used, Before: Integer;
+  Frame: array[0..255] of Byte;
+  Ethernet: array[0..255] of Byte;
+  Packet: array[0..255] of Byte;
+  Priority: Byte;
+  Fine: Boolean;
+begin
+  FillChar(Station, SizeOf(Station), 0);
+  Station.Protocol := Protocol;
+  Station.CypressFirmware := True;
+  Station.Chip := $4345;
+  Station.IoType := 2;
+  Station.Hooks.ConnectDone := @TestConnectDone;
+  Station.Hooks.Disconnected := @TestDisconnected;
+  Move(ModelMac[0], Station.Address[0], 6);
+
+  { The connect, as the 802.11 layer asks it for a WPA2-PSK network. }
+  FillChar(Request, SizeOf(Request), 0);
+  Request.SsidLength := 4;
+  Move(PChar('Home')^, Request.Ssid[0], 4);
+  Move(ModelAp[0], Request.Bssid[0], 6);
+  Request.HasBssid := True;
+  Request.Channel := 6;
+  Request.AuthenticationType := AuthenticationTypeOpen;
+  Request.Akm := AkmPsk;
+  Request.PairwiseCipher := CipherCcmp;
+  Request.GroupCipher := CipherCcmp;
+  Request.Privacy := True;
+  Request.Elements := @Rsn[0];
+  Request.ElementsLength := SizeOf(Rsn);
+  First := Length(Events);
+  Check(StationConnect(@Station, Request) = 0, 'station: the connect sent');
+  Check(Model.LastSet('wpaie', Data) and (Length(Data) = SizeOf(Rsn)) and (CompareByte(Data[0], Rsn[0], SizeOf(Rsn)) = 0),
+    'station: wpaie holds the RSN element');
+  Check(Model.LastSet('wpa_auth', Data) and (LeAt(Data, 0) = BrcmValue_WPA2_AUTH_PSK), 'station: wpa_auth WPA2_AUTH_PSK');
+  Check(Model.LastSet('auth', Data) and (LeAt(Data, 0) = 0), 'station: auth open (0)');
+  Check(Model.LastSet('wsec', Data) and (LeAt(Data, 0) = BrcmValue_AES_ENABLED), 'station: wsec AES_ENABLED');
+  Check(Model.LastSet('join', Data), 'station: the bsscfg join');
+  if Length(Data) >= BrcmAt_brcmf_ext_join_params_le_assoc_le_chanspec_list + 2 then
+  begin
+    Check(LeAt(Data, BrcmAt_brcmf_ext_join_params_le_ssid_le_SSID_len) = 4, 'station: join SSID_len');
+    Check(CompareByte(Data[BrcmAt_brcmf_ext_join_params_le_ssid_le_SSID], PChar('Home')^, 4) = 0, 'station: join SSID');
+    Check(LeAt(Data, BrcmAt_brcmf_ext_join_params_le_scan_le_scan_type) and $FF = $FF,
+      'station: join scan_type -1 (the firmware''s default)');
+    Check(LeAt(Data, BrcmAt_brcmf_ext_join_params_le_scan_le_active_time) = BrcmValue_BRCMF_SCAN_JOIN_ACTIVE_DWELL_TIME_MS,
+      'station: join active_time BRCMF_SCAN_JOIN_ACTIVE_DWELL_TIME_MS');
+    Check(CompareByte(Data[BrcmAt_brcmf_ext_join_params_le_assoc_le_bssid], ModelAp[0], 6) = 0, 'station: join bssid');
+    Check(LeAt(Data, BrcmAt_brcmf_ext_join_params_le_assoc_le_chanspec_num) = 1, 'station: join chanspec_num 1');
+    Check(Data[BrcmAt_brcmf_ext_join_params_le_assoc_le_chanspec_list] = 6, 'station: join chanspec channel 6');
+  end
+  else
+    Check(False, 'station: join with its chanspec');
+
+  { The firmware's SET_SSID and LINK, and the EAPOL frame behind them. }
+  PumpBus;
+  Check(Length(Events) - First = 2, 'station: SET_SSID and LINK received');
+  Check(Length(DataFromFirmware) = 1, 'station: the access point''s EAPOL frame received');
+  HandleCollectedEvents(@Station, First);
+  Check(ConnectDoneCount = 1, 'station: connect done reported once');
+  Check(ConnectDoneStatus = 0, 'station: connect done with success');
+  Check(CompareByte(ConnectDoneBssid[0], ModelAp[0], 6) = 0, 'station: connect done for the access point');
+  Check((Length(ConnectDoneResponse) = SizeOf(ModelResponseElements)) and
+    (CompareByte(ConnectDoneResponse[0], ModelResponseElements[0], SizeOf(ModelResponseElements)) = 0),
+    'station: the association response elements from assoc_resp_ies');
+  Check((Station.RequestElementsLength = SizeOf(ModelRequestElements)) and
+    (CompareByte(Station.RequestElements[0], ModelRequestElements[0], SizeOf(ModelRequestElements)) = 0),
+    'station: the request elements from assoc_req_ies');
+  Check(Station.Connected and not Station.Connecting, 'station: connected');
+
+  { The EAPOL frame as the layer gets it: data from the DS, not
+    protected yet. }
+  if Length(DataFromFirmware) = 1 then
+  begin
+    Used := EthernetToWireless(@DataFromFirmware[0][0], Length(DataFromFirmware[0]), @Station.Bssid[0], False,
+      @Frame[0], SizeOf(Frame));
+    Check(Used = WirelessHeaderBytes + 8 + Length(DataFromFirmware[0]) - 14, 'station: the EAPOL frame as 802.11');
+    Check((Frame[0] = $08) and (Frame[1] = $02), 'station: a data frame from the DS');
+    Check((CompareByte(Frame[4], ModelMac[0], 6) = 0) and (CompareByte(Frame[10], ModelAp[0], 6) = 0) and
+      (CompareByte(Frame[16], ModelAp[0], 6) = 0), 'station: addresses DA, BSSID, SA');
+    Check((Frame[24] = $AA) and (Frame[25] = $AA) and (Frame[26] = 3) and (Frame[30] = $88) and (Frame[31] = $8E),
+      'station: RFC 1042 SNAP with 888e');
+  end;
+
+  { The supplicant's answer: the layer's QoS data frame to the DS, as
+    the 802.3 frame with its BCDC header on the data channel. }
+  FillChar(Frame, SizeOf(Frame), 0);
+  Frame[0] := $88;
+  Frame[1] := $01;
+  Move(ModelAp[0], Frame[4], 6);
+  Move(ModelMac[0], Frame[10], 6);
+  Move(ModelAp[0], Frame[16], 6);
+  Frame[24] := 6;
+  Frame[26] := $AA;
+  Frame[27] := $AA;
+  Frame[28] := 3;
+  Frame[32] := $88;
+  Frame[33] := $8E;
+  for Index := 0 to 9 do
+    Frame[34 + Index] := Index;
+  Used := WirelessToEthernet(@Frame[0], 44, @Ethernet[0], SizeOf(Ethernet), Priority);
+  Check(Used = 14 + 10, 'station: the 802.11 frame as 802.3');
+  Check(Priority = 6, 'station: the priority from the QoS TID');
+  Before := Length(Model.DataFrames);
+  PushBcdcHeader(@Packet[0], 0, Priority);
+  Move(Ethernet[0], Packet[BcdcHeaderBytes], Used);
+  Check(SdioBusSendData(@TestBus, @Packet[0], BcdcHeaderBytes + Used, Priority), 'station: queued on the bus');
+  PumpBus;
+  Check(Length(Model.DataFrames) = Before + 1, 'station: the firmware got the data frame');
+  if Length(Model.DataFrames) = Before + 1 then
+  begin
+    Data := Model.DataFrames[Before];
+    Fine := (Length(Data) >= BcdcHeaderBytes + Used) and
+      (CompareByte(Data[BcdcHeaderBytes], ModelAp[0], 6) = 0) and
+      (CompareByte(Data[BcdcHeaderBytes + 6], ModelMac[0], 6) = 0) and
+      (Data[BcdcHeaderBytes + 12] = $88) and (Data[BcdcHeaderBytes + 13] = $8E) and
+      (Data[BcdcHeaderBytes + 14 + 9] = 9);
+    Check(Fine, 'station: DA, SA, EtherType and payload');
+    Check((Data[0] shr BcdcFlagVersionShift) = BcdcProtocolVersion, 'station: BCDC version');
+    Check((Data[1] and 7) = 6, 'station: BCDC priority 6');
+  end;
+
+  { The keys (as the supplicant installs them). }
+  Check(StationAddKey(@Station, 0, True, @ModelAp[0], CipherCcmp, @PairwiseKey[0], 16, nil) = 0,
+    'station: the pairwise key sent');
+  Check(Model.LastSet('wsec_key', Data), 'station: wsec_key for the pairwise key');
+  if Length(Data) = BrcmSize_brcmf_wsec_key_le then
+  begin
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_index) = 0, 'station: pairwise index 0');
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_len) = 16, 'station: pairwise len 16');
+    Check(CompareByte(Data[BrcmAt_brcmf_wsec_key_le_data], PairwiseKey[0], 16) = 0, 'station: pairwise data');
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_algo) = BrcmValue_CRYPTO_ALGO_AES_CCM, 'station: pairwise CRYPTO_ALGO_AES_CCM');
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_flags) = 0, 'station: pairwise flags 0');
+    Check(CompareByte(Data[BrcmAt_brcmf_wsec_key_le_ea], ModelAp[0], 6) = 0, 'station: pairwise ea the access point');
+  end
+  else
+    Check(False, 'station: wsec_key is sizeof(brcmf_wsec_key_le)');
+  Check(StationAddKey(@Station, 1, False, nil, CipherCcmp, @GroupKey[0], 16, @GroupSequence[0]) = 0,
+    'station: the group key sent');
+  Check(Model.LastSet('wsec_key', Data) and (Length(Data) = BrcmSize_brcmf_wsec_key_le), 'station: wsec_key for the group key');
+  if Length(Data) = BrcmSize_brcmf_wsec_key_le then
+  begin
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_index) = 1, 'station: group index 1');
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_flags) = BrcmValue_BRCMF_PRIMARY_KEY, 'station: group BRCMF_PRIMARY_KEY');
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_iv_initialized) = 1, 'station: group iv_initialized');
+    Check(LeAt(Data, BrcmAt_brcmf_wsec_key_le_rxiv) = $00010203, 'station: group rxiv.hi from the sequence');
+    Check((Data[BrcmAt_brcmf_wsec_key_le_rxiv + 4] = 5) and (Data[BrcmAt_brcmf_wsec_key_le_rxiv + 5] = 4),
+      'station: group rxiv.lo from the sequence');
+    Check((Data[BrcmAt_brcmf_wsec_key_le_ea] = 0) and (Data[BrcmAt_brcmf_wsec_key_le_ea + 5] = 0), 'station: group ea zero');
+  end;
+
+  { Power save. }
+  Check(StationSetPowerSave(@Station, True) = 0, 'station: power save on');
+  Check(Model.LastSet('C' + IntToStr(BrcmValue_BRCMF_C_SET_PM), Data) and (LeAt(Data, 0) = BrcmValue_PM_FAST),
+    'station: BRCMF_C_SET_PM PM_FAST');
+  Check(StationSetPowerSave(@Station, False) = 0, 'station: power save off');
+  Check(Model.LastSet('C' + IntToStr(BrcmValue_BRCMF_C_SET_PM), Data) and (LeAt(Data, 0) = BrcmValue_PM_OFF),
+    'station: BRCMF_C_SET_PM PM_OFF');
+
+  { The access point's deauthentication: the link down, reported as not
+    locally generated, with the firmware told to stop (DISASSOC). }
+  First := Length(Events);
+  Before := Model.CommandsSeen.Count;
+  Model.SendEventFrom(EventDeauthenticationIndication, EventStatusSuccess, 0, 7, ModelAp, []);
+  PumpBus;
+  HandleCollectedEvents(@Station, First);
+  Check(DisconnectedCount = 1, 'station: the deauthentication reported');
+  Check((DisconnectedReason = 7) and not DisconnectedLocally, 'station: reason 7, from the access point');
+  Check(not Station.Connected, 'station: not connected after it');
+  Check((Model.CommandsSeen.Count > Before) and
+    (Model.CommandsSeen[Model.CommandsSeen.Count - 1] = IntToStr(BrcmValue_BRCMF_C_DISASSOC)),
+    'station: BRCMF_C_DISASSOC after the link down');
+
+  { The connect again and the layer's disconnect. }
+  First := Length(Events);
+  Check(StationConnect(@Station, Request) = 0, 'station: the second connect');
+  PumpBus;
+  HandleCollectedEvents(@Station, First);
+  Check((ConnectDoneCount = 2) and Station.Connected, 'station: connected again');
+  Check(StationDisconnect(@Station, 3) = 0, 'station: the disconnect sent');
+  Check(Model.LastSet('C' + IntToStr(BrcmValue_BRCMF_C_DISASSOC), Data) and (Length(Data) = BrcmSize_brcmf_scb_val_le),
+    'station: BRCMF_C_DISASSOC with an scb_val');
+  if Length(Data) = BrcmSize_brcmf_scb_val_le then
+  begin
+    Check(LeAt(Data, BrcmAt_brcmf_scb_val_le_val) = 3, 'station: scb_val val the reason');
+    Check(CompareByte(Data[BrcmAt_brcmf_scb_val_le_ea], ModelAp[0], 6) = 0, 'station: scb_val ea the access point');
+  end;
+  Check(not Station.Connected, 'station: not connected after the disconnect');
+  { The firmware's LINK down after it reports nothing more. }
+  First := Length(Events);
+  Model.SendEventFrom(EventLink, EventStatusSuccess, 0, 0, ModelAp, []);
+  PumpBus;
+  HandleCollectedEvents(@Station, First);
+  Check(DisconnectedCount = 1, 'station: no second report for our own disconnect');
 end;
 
 procedure SetUpChipCard(Card: TChipModel);
@@ -1090,6 +1468,8 @@ begin
     Check(CompareByte(Events[0].Address[0], ModelMac[0], 6) = 0, 'model: the event''s address parsed');
   end;
   Check(TestBus.ReceiveSequence = Model.TransmitSequence, 'model: the receive sequence follows the firmware''s');
+  TestModelledStation(@Protocol);
+  Check(Model.BadFrames = 0, 'model: every frame the host sent had a good SDPCM header');
   StopSdioBus(@TestBus);
   Check(Model.HostInterruptMask = 0, 'model: hostintmask cleared at the stop');
   Check((Model.Function0[SdioCccrIoEnable] and 4) = 0, 'model: function 2 disabled at the stop');

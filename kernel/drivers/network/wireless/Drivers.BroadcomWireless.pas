@@ -1096,10 +1096,17 @@ begin
   MoveMemory(@Request.Bssid[0], @Parameters.Bssid[0], 6);
   Request.HasBssid := True;
   Request.Channel := FrequencyChannel(Parameters.Frequency, Request.FiveGigahertz);
-  if Parameters.Algorithm = WirelessAuthenticationSae then
-    Request.AuthenticationType := AuthenticationTypeSae
+  { brcmf_set_auth_type: open, shared key, SAE, the rest automatic (the
+    layer's algorithms are nl80211's). }
+  case Parameters.Algorithm of
+    WirelessAuthenticationOpen: Request.AuthenticationType := AuthenticationTypeOpen;
+    WirelessAuthenticationSharedKey: Request.AuthenticationType := AuthenticationTypeSharedKey;
+    WirelessAuthenticationSae: Request.AuthenticationType := AuthenticationTypeSae;
   else
-    Request.AuthenticationType := AuthenticationTypeOpen;
+    Request.AuthenticationType := AuthenticationTypeAutomatic;
+  end;
+  { The layer's AKM and cipher numbers are the RSN suite types, as the
+    station's. }
   Request.Akm := Parameters.KeyManagement;
   Request.PairwiseCipher := Parameters.PairwiseCipher;
   Request.GroupCipher := Parameters.GroupCipher;
