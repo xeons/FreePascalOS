@@ -1423,6 +1423,7 @@ ARM64 boot, discovery, memory, exceptions, device tree, Raspberry Pi 4 and 5
     - Testing ([in Native boot (device tree)](architecture/aarch64.md#native-boot-device-tree))
     - For Pi 5 drivers ([in Native boot (device tree)](architecture/aarch64.md#native-boot-device-tree))
   - [Raspberry Pi 4 notes, and the Pi 5](architecture/aarch64.md#raspberry-pi-4-notes-and-the-pi-5)
+  - [QEMU's raspi4b (a machine for the BCM2711's own blocks)](architecture/aarch64.md#qemus-raspi4b-a-machine-for-the-bcm2711s-own-blocks)
   - [Trying it on a Raspberry Pi 4](architecture/aarch64.md#trying-it-on-a-raspberry-pi-4)
   - [Trying it on a Raspberry Pi 5](architecture/aarch64.md#trying-it-on-a-raspberry-pi-5)
     - Downloads ([in Trying it on a Raspberry Pi 5](architecture/aarch64.md#trying-it-on-a-raspberry-pi-5))

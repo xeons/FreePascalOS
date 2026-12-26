@@ -77,7 +77,7 @@ From the survey's per-machine gaps and class entries:
 | SteelSeries per-key keyboard light | MSI | `drivers/hid/hid-steelseries.c`, `hid-steelseries-arctis.c` (Linux 7.3.7 has one now) | built: the MSI RGB keyboard and light bar (Linux's DMI table only), the Arctis headsets' battery, the SRW-S1 wheel ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "SteelSeries") |
 | brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
-| DWC2 | Pi 5 | `drivers/usb/dwc2/` |
+| DWC2 | Pi 5 | `drivers/usb/dwc2/` | not built; QEMU's raspi4b is its test machine (aarch64.md, "QEMU's raspi4b") |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-q.c`, `ehci-sched.c`, `ehci-hub.c`, `ehci-pci.c`, `pci-quirks.c` | built: "The USB core and EHCI" in "As built" (isochronous, Clear-TT-Buffer, runtime power, system sleep and ehci-pci's quirks included) |
 | virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | all built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound", "virtio-9p", "virtio-fs" and "virtio-iommu" in "As built") |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
