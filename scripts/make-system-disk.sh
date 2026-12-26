@@ -292,6 +292,38 @@ if [[ -n "${LINUX_FIRMWARE_DIRECTORY:-}" && -d "${LINUX_FIRMWARE_DIRECTORY:-}" ]
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/bluetooth-firmware.list" Bluetooth WHENCE.bluetooth
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/ethernet-firmware.list" Ethernet WHENCE.ethernet
 fi
+# The Raspberry Pis' Bluetooth patches (scripts/bluetooth-firmware-rpi.list)
+# from Raspberry Pi's bluez-firmware download beside linux-firmware's
+# (scripts/fetch-gpu-firmware.sh), under the names its package installs.
+rpi_bluetooth_directory="${RPI_BLUETOOTH_FIRMWARE_DIRECTORY:-}"
+if [[ -z "$rpi_bluetooth_directory" && -n "${LINUX_FIRMWARE_DIRECTORY:-}" ]]; then
+    rpi_bluetooth_directory="$(dirname "$LINUX_FIRMWARE_DIRECTORY")/bluez-firmware-rpi"
+fi
+if [[ -n "$rpi_bluetooth_directory" && -d "$rpi_bluetooth_directory" ]]; then
+    rpi_copied=0
+    rpi_licences=()
+    while read -r path name licence; do
+        [[ -z "$path" || "$path" == \#* ]] && continue
+        [[ -f "$rpi_bluetooth_directory/$path" ]] || continue
+        mkdir -p "$staging_directory/lib/firmware/$(dirname "$name")"
+        cp "$rpi_bluetooth_directory/$path" "$staging_directory/lib/firmware/$name"
+        rpi_copied=$((rpi_copied + 1))
+        if [[ -f "$rpi_bluetooth_directory/$licence" ]]; then
+            cp "$rpi_bluetooth_directory/$licence" "$staging_directory/lib/firmware/$(dirname "$name")/$(basename "$licence")"
+            [[ " ${rpi_licences[*]} " == *" $(basename "$licence") "* ]] || rpi_licences+=("$(basename "$licence")")
+        fi
+    done < "$source_directory/scripts/bluetooth-firmware-rpi.list"
+    if (( rpi_copied > 0 )); then
+        {
+            echo "Raspberry Pi Bluetooth firmware, copied unmodified from Raspberry Pi's bluez-firmware"
+            echo "(https://github.com/RPi-Distro/bluez-firmware,"
+            echo "commit $(git -C "$rpi_bluetooth_directory" log -1 --format='%H, %cs' 2> /dev/null || echo unknown))."
+            echo "It is not part of FreePascalOS and not covered by its licence: it is"
+            echo "distributed under its vendor's terms, in ${rpi_licences[*]} beside the files."
+        } > "$staging_directory/lib/firmware/WHENCE.bluetooth-rpi"
+        echo "Raspberry Pi Bluetooth firmware: $rpi_copied files from $rpi_bluetooth_directory"
+    fi
+fi
 # The native Free Pascal compiler (/bin/fpc, /bin/ppcx64 or ppca64,
 # /etc/fpc.cfg, the units in /usr/lib/fpc), when it was built
 # (toolchain/fpc/fpc.mk; NATIVE_FPC=no leaves it out). Of Free Pascal's

@@ -432,6 +432,13 @@ rule sub sdio:v02D0dA804
 rule sub sdio:v02D0d4355
 rule sub sdio:v04B4dBD3D
 
+module hci-bcm
+description Broadcom UART Bluetooth (hci_bcm with btbcm: the Raspberry Pi 5's CYW43455)
+arch arm64
+roots Drivers.BroadcomBluetooth
+entry register Drivers.BroadcomBluetooth RegisterBroadcomBluetoothDriver
+rule dt dt:brcm,bcm7271-uart
+
 module ath11k
 description Qualcomm 802.11ax Wi-Fi (ath11k)
 roots Drivers.QualcommWireless
