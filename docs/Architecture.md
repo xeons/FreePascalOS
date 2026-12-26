@@ -1853,6 +1853,7 @@ DRAFT: hot swap (the resource ledger, rundown protection, the grace period, swap
   - [Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7)
     - Matches ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
     - Fixed ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
+    - Second pass (after phases 8 and U5) ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
     - Differences kept ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
     - Tests after ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
 - [Recovery](architecture/driver-framework-recovery.md#recovery)
