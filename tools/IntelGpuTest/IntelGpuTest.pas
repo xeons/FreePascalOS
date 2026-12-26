@@ -51,6 +51,7 @@ uses
   HdmiTests,
   HotplugTests,
   TypecPortTests,
+  MstStreamTests,
   UapiTests;
 
 begin
@@ -79,6 +80,7 @@ begin
     RunHdmiTests('');
   RunHotplugTests;
   RunTypecPortTests;
+  RunMstStreamTests;
   RunUapiTests;
   if Failures > 0 then
   begin
