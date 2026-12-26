@@ -30,9 +30,9 @@
   give the peer more when it has two or fewer left.
 
   The multiplexer's other commands are answered (RPN, RLS, Test,
-  flow on/off; NSC for any other). Hands-free (Bluetooth.HandsFree) is
-  the only user: an outgoing DLC to the headset's channel, or an
-  incoming one to our audio gateway's.
+  flow on/off; NSC for any other). The Bluetooth service is the user,
+  through /dev/rfcomm (Bluetooth.RfcommDevice): its hands-free gateway
+  opens a DLC to the headset's channel, or takes one to our gateway's.
 }
 unit Bluetooth.Rfcomm;
 
@@ -95,6 +95,7 @@ type
 
 procedure StartRfcomm;
 procedure RegisterRfcommServer(ServerChannel: Byte; Accept: TRfcommAccept);
+procedure RemoveRfcommServer(ServerChannel: Byte);
 { Opens a DLC to the peer's server channel (the session first if
   there is none). nil if there is no room. }
 function OpenRfcommChannel(Connection: PConnection; ServerChannel: Byte; Handlers: PRfcommHandlers;
@@ -674,6 +675,17 @@ begin
   L2capHandlers.Received := @L2capReceived;
   L2capHandlers.Closed := @L2capClosed;
   RegisterL2capServer(PsmRfcomm, @AcceptRfcomm);
+end;
+
+procedure RemoveRfcommServer(ServerChannel: Byte);
+var
+  Index: Integer;
+begin
+  Index := FindServer(ServerChannel);
+  if Index < 0 then
+    Exit;
+  Servers[Index] := Servers[ServerCount - 1];
+  Dec(ServerCount);
 end;
 
 procedure RegisterRfcommServer(ServerChannel: Byte; Accept: TRfcommAccept);

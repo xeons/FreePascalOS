@@ -17,24 +17,21 @@
 }
 
 {
-  The Hands-Free Profile 1.7's audio gateway (and the Headset
-  Profile's), so a headset's microphone is a sound input: while
-  something records from it (the input this unit registers), the
-  headset's voice link is open and what it sends is decoded and put
-  into the input's ring at 48 kHz.
-
-  - The headset's hands-free record is looked up (SDP, service class
-    111Eh; the headset profile's 1108h if it has none) and an RFCOMM
-    channel opened to it, or the headset opens one to our gateway
-    record's channel (Bluetooth.SdpServer).
-  - The AT dialogue (Bluetooth.HandsFreeAt) sets up the service level
-    connection; then, when audio is wanted, the codec connection
-    (+BCS: mSBC when both sides have it, else CVSD) and the voice link
-    (Bluetooth.Sco). A link set up with mSBC that fails is tried again
-    with CVSD.
+  The hands-free and headset profiles' voice side (as Linux's sco.c
+  keeps the links in the kernel and the AT commands are user space's,
+  PipeWire's backend-native.c): the Bluetooth service runs the RFCOMM
+  AT dialogue (the service level connection, +BCS's codec connection)
+  and binds its state here (BindVoice); this unit makes the headset's
+  microphone a sound input. While something records from it, the
+  service is told (BluetoothEventVoiceWanted), does the codec
+  connection and asks for the voice link (ConnectVoice); what the
+  headset sends is decoded and put into the input's ring at 48 kHz.
+  The headset's own voice link is accepted with the bound codec.
   - Each SCO packet received is answered with one of the same length
     (silence, as mSBC or CVSD), which keeps the headset's side paced as
     a phone's would be.
+  - The link's coming, failing (the service tries CVSD after mSBC, HFP
+    1.7 5.7.6) and going are told (BluetoothEventVoiceState).
 }
 unit Bluetooth.HandsFree;
 
@@ -44,14 +41,20 @@ unit Bluetooth.HandsFree;
 interface
 
 uses
+  Abi.SystemCalls,
+  PendingBluetoothAbi,
   Bluetooth.Connections;
 
 procedure StartHandsFree;
-{ The user connected an audio device: its hands-free unit too. }
-procedure ConnectHandsFree(Connection: PConnection);
+{ /dev/bluetooth's requests (stack's lock held). }
+function BindVoice(const Voice: TAbiBluetoothVoice): LongInt;
+function ConnectVoice(const Voice: TAbiBluetoothVoice): LongInt;
+function DisconnectVoice(const Voice: TAbiBluetoothVoice): LongInt;
+{ BluetoothVoiceCodec* bits the controller can carry. }
+function VoiceCodecs: LongWord;
 procedure StopHandsFreeOnConnection(Connection: PConnection);
-{ The thread, lock held: opens or closes the voice link as recording
-  starts and stops. }
+{ The thread, lock held: tells the service when recording starts and
+  stops. }
 procedure ServiceHandsFree;
 
 implementation
@@ -59,49 +62,42 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
+  Kernel.Clock,
   Io.AudioOutput,
   Io.AudioInput,
   Bluetooth.Definitions,
   Bluetooth.Controller,
   Bluetooth.Devices,
-  Bluetooth.Sdp,
-  Bluetooth.SdpElements,
-  Bluetooth.SdpServer,
-  Bluetooth.Rfcomm,
   Bluetooth.ScoRules,
   Bluetooth.Sco,
-  Bluetooth.HandsFreeAt,
   Bluetooth.SbcFrames,
   Bluetooth.SpeechStream,
+  Bluetooth.UserEvents,
   Debug.Output;
 
 const
-  LineCapacity = 256;
   RingBytes = AudioPeriodCount * AudioPeriodBytes;
+  WantedRepeatMilliseconds = 2000;
 
 type
   PGateway = ^TGateway;
   TGateway = record
     Connection: PConnection;
-    Channel: PRfcommChannel;
-    At: TAgState;
-    Line: array[0..LineCapacity - 1] of Char;
-    LineLength: LongWord;
-    { The headset profile (no service level negotiation, CVSD). }
-    IsHeadset: Boolean;
+    { The service's binding: BluetoothVoice* flags, the codec chosen. }
+    Flags: LongWord;
+    Codec: LongWord;
     { The voice link: being set up, and up. }
     AudioPending: Boolean;
     Link: PScoLink;
-    { The headset asked for audio (AT+BCC, the HSP button). }
-    AudioAsked: Boolean;
-    TriedNarrowband: Boolean;
+    { The service was told the input's state (and when). }
+    WantedTold: Boolean;
+    WantedToldAt: QWord;
     Receiver: TSpeechReceiver;
     Sender: TSpeechSender;
     Answer: array[0..255] of Byte;
   end;
 
 var
-  RfcommHandlers: TRfcommHandlers;
   Input: PAudioInput;
   { Set by the capture side, acted on by our thread. }
   Capturing: Boolean;
@@ -121,7 +117,7 @@ begin
   Device := Gateway^.Connection^.Device;
   DebugBeginMessage;
   DebugWriteTag('bluetooth');
-  if Gateway^.IsHeadset then
+  if (Gateway^.Flags and BluetoothVoiceHeadset) <> 0 then
     DebugWrite('headset')
   else
     DebugWrite('hands-free');
@@ -194,53 +190,44 @@ end;
 
 { --- The voice link ----------------------------------------------------------- }
 
-procedure SendAt(Gateway: PGateway; const Output: TAtOutput);
-begin
-  if (Output.Length > 0) and (Gateway^.Channel <> nil) then
-    SendRfcomm(Gateway^.Channel, PByte(@Output.Text[0]), Output.Length);
-end;
-
-{ The audio link is wanted: the codec connection first when codecs are
-  negotiated, else the link itself (CVSD). }
-procedure OpenAudio(Gateway: PGateway);
+function GatewayFor(const Address: TAbiBluetoothAddress): PGateway;
 var
-  Output: TAtOutput;
-  Codec: Byte;
+  Index: Integer;
+  Wanted: TBluetoothAddress;
 begin
-  if (Gateway^.Link <> nil) or Gateway^.AudioPending or not Gateway^.At.ServiceLevelUp then
-    Exit;
-  Gateway^.AudioPending := True;
-  if not Gateway^.IsHeadset and CodecNegotiationUsed(Gateway^.At) then
-  begin
-    Codec := PreferredCodec(Gateway^.At);
-    if Gateway^.TriedNarrowband then
-      Codec := CodecCvsd;
-    ProposeCodec(Gateway^.At, Codec, Output);
-    SendAt(Gateway, Output);
-    Exit;
-  end;
-  Gateway^.At.SelectedCodec := CodecCvsd;
-  if not ConnectSco(Gateway^.Connection, ScoCodecCvsd) then
-    Gateway^.AudioPending := False;
+  Move(Address[0], Wanted[0], 6);
+  for Index := 0 to MaximumConnections - 1 do
+    if Connections[Index].InUse and not Connections[Index].IsLe and
+       SameBluetoothAddress(Connections[Index].Address, Wanted) then
+      Exit(GatewayOf(@Connections[Index]));
+  Result := nil;
 end;
 
-procedure CloseAudio(Gateway: PGateway);
-begin
-  Gateway^.AudioAsked := False;
-  if Gateway^.Link <> nil then
-    DisconnectSco(Gateway^.Link);
-end;
-
-procedure CodecConfirmed(Gateway: PGateway);
+function ConnectionFor(const Address: TAbiBluetoothAddress): PConnection;
 var
-  Codec: TScoCodec;
+  Index: Integer;
+  Wanted: TBluetoothAddress;
 begin
-  if Gateway^.At.SelectedCodec = CodecMsbc then
-    Codec := ScoCodecTransparent
+  Move(Address[0], Wanted[0], 6);
+  for Index := 0 to MaximumConnections - 1 do
+    if Connections[Index].InUse and not Connections[Index].IsLe and
+       SameBluetoothAddress(Connections[Index].Address, Wanted) then
+      Exit(@Connections[Index]);
+  Result := nil;
+end;
+
+procedure PostVoiceState(Gateway: PGateway; Status, Value: LongWord);
+begin
+  PostBluetoothEvent(BluetoothEventVoiceState, Gateway^.Connection^.Address, Gateway^.Connection^.AddressType,
+    Status, Value, 0, nil);
+end;
+
+function ScoCodecOf(Codec: LongWord): TScoCodec;
+begin
+  if Codec = BluetoothVoiceCodecMsbc then
+    Result := ScoCodecTransparent
   else
-    Codec := ScoCodecCvsd;
-  if not ConnectSco(Gateway^.Connection, Codec) then
-    Gateway^.AudioPending := False;
+    Result := ScoCodecCvsd;
 end;
 
 function ScoAccept(Connection: PConnection; out Codec: TScoCodec): Boolean;
@@ -249,9 +236,9 @@ var
 begin
   Codec := ScoCodecCvsd;
   Gateway := GatewayOf(Connection);
-  Result := (Gateway <> nil) and Gateway^.At.ServiceLevelUp;
-  if Result and (Gateway^.At.SelectedCodec = CodecMsbc) then
-    Codec := ScoCodecTransparent;
+  Result := (Gateway <> nil) and ((Gateway^.Flags and BluetoothVoiceServiceLevel) <> 0);
+  if Result then
+    Codec := ScoCodecOf(Gateway^.Codec);
 end;
 
 procedure ScoOpened(Link: PScoLink);
@@ -271,11 +258,18 @@ begin
   StartSpeechReceiver(Gateway^.Receiver, Wideband);
   StartSpeechSender(Gateway^.Sender, Wideband);
   if Wideband then
-    WriteGateway(Gateway, 'microphone on, mSBC (16 kHz)')
+  begin
+    WriteGateway(Gateway, 'microphone on, mSBC (16 kHz)');
+    PostVoiceState(Gateway, 0, BluetoothVoiceCodecMsbc);
+  end
   else
+  begin
     WriteGateway(Gateway, 'microphone on, CVSD (8 kHz)');
+    PostVoiceState(Gateway, 0, BluetoothVoiceCodecCvsd);
+  end;
 end;
 
+{ The service tries again (with CVSD after mSBC, HFP 1.7 5.7.6). }
 procedure ScoFailed(Connection: PConnection; Status: Byte);
 var
   Gateway: PGateway;
@@ -284,15 +278,10 @@ begin
   if Gateway = nil then
     Exit;
   Gateway^.AudioPending := False;
-  { mSBC refused: CVSD next time round (HFP 1.7, 5.7.6). }
-  if (Gateway^.At.SelectedCodec = CodecMsbc) and not Gateway^.TriedNarrowband then
-  begin
-    Gateway^.TriedNarrowband := True;
-    if Capturing or Gateway^.AudioAsked then
-      OpenAudio(Gateway);
-    Exit;
-  end;
   WriteGateway(Gateway, 'the voice link could not be set up');
+  if Status = 0 then
+    Status := $FF;
+  PostVoiceState(Gateway, Status, 0);
 end;
 
 procedure ScoClosed(Link: PScoLink; Reason: Byte);
@@ -303,8 +292,8 @@ begin
   if (Gateway = nil) or (Gateway^.Link <> Link) then
     Exit;
   Gateway^.Link := nil;
-  Gateway^.AudioAsked := False;
   WriteGateway(Gateway, 'microphone off');
+  PostVoiceState(Gateway, 0, 0);
 end;
 
 procedure ScoReceived(Link: PScoLink; Data: PByte; Length: LongWord);
@@ -319,89 +308,7 @@ begin
   SendScoData(Link, @Gateway^.Answer[0], Length);
 end;
 
-{ --- The AT dialogue ------------------------------------------------------------ }
-
-procedure TakeActions(Gateway: PGateway; Actions: LongWord);
-begin
-  if (Actions and AtActionServiceLevelUp) <> 0 then
-  begin
-    if CodecNegotiationUsed(Gateway^.At) and (PreferredCodec(Gateway^.At) = CodecMsbc) then
-      WriteGateway(Gateway, 'service level connection up, CVSD and mSBC')
-    else
-      WriteGateway(Gateway, 'service level connection up, CVSD');
-    if Capturing then
-      OpenAudio(Gateway);
-  end;
-  if (Actions and AtActionCodecConfirmed) <> 0 then
-    CodecConfirmed(Gateway);
-  if ((Actions and AtActionCodecRefused) <> 0) and Gateway^.AudioPending then
-  begin
-    Gateway^.AudioPending := False;
-    if not Gateway^.TriedNarrowband then
-    begin
-      Gateway^.TriedNarrowband := True;
-      OpenAudio(Gateway);
-    end;
-  end;
-  if (Actions and AtActionAudioWanted) <> 0 then
-  begin
-    Gateway^.AudioAsked := True;
-    OpenAudio(Gateway);
-  end;
-  if (Actions and AtActionHeadsetButton) <> 0 then
-  begin
-    if Gateway^.Link <> nil then
-      CloseAudio(Gateway)
-    else
-    begin
-      Gateway^.AudioAsked := True;
-      OpenAudio(Gateway);
-    end;
-  end;
-end;
-
-procedure ChannelReceived(Channel: PRfcommChannel; Data: PByte; Length: LongWord);
-var
-  Gateway: PGateway;
-  Index: LongWord;
-  Output: TAtOutput;
-begin
-  Gateway := PGateway(Channel^.Context);
-  if Gateway = nil then
-    Exit;
-  for Index := 1 to Length do
-  begin
-    if Char(Data[Index - 1]) = #13 then
-    begin
-      HandleAtLine(Gateway^.At, @Gateway^.Line[0], Gateway^.LineLength, Output);
-      Gateway^.LineLength := 0;
-      SendAt(Gateway, Output);
-      TakeActions(Gateway, Output.Actions);
-    end
-    else if Gateway^.LineLength < LineCapacity then
-    begin
-      Gateway^.Line[Gateway^.LineLength] := Char(Data[Index - 1]);
-      Inc(Gateway^.LineLength);
-    end;
-  end;
-end;
-
-procedure ChannelOpened(Channel: PRfcommChannel);
-var
-  Gateway: PGateway;
-begin
-  Gateway := PGateway(Channel^.Context);
-  if Gateway = nil then
-    Exit;
-  if Gateway^.IsHeadset then
-  begin
-    { The headset profile has no service level negotiation. }
-    Gateway^.At.ServiceLevelUp := True;
-    WriteGateway(Gateway, 'connected (headset profile), CVSD');
-    if Capturing then
-      OpenAudio(Gateway);
-  end;
-end;
+{ --- The service's requests ------------------------------------------------------- }
 
 procedure FreeGateway(Gateway: PGateway);
 begin
@@ -411,111 +318,91 @@ begin
   FreeKernelMemory(Gateway);
 end;
 
-procedure ChannelClosed(Channel: PRfcommChannel);
+function BindVoice(const Voice: TAbiBluetoothVoice): LongInt;
 var
+  Connection: PConnection;
   Gateway: PGateway;
 begin
-  Gateway := PGateway(Channel^.Context);
-  if (Gateway = nil) or (Gateway^.Channel <> Channel) then
-    Exit;
-  Gateway^.Channel := nil;
-  WriteGateway(Gateway, 'disconnected');
-  FreeGateway(Gateway);
-end;
-
-function NewGateway(Connection: PConnection): PGateway;
-begin
-  Result := PGateway(AllocateZeroedKernelMemory(SizeOf(TGateway)));
-  if Result = nil then
-    Exit;
-  Result^.Connection := Connection;
-  StartAgState(Result^.At, WidebandSpeechAvailable);
-  Connection^.HandsFree := Result;
-end;
-
-{ A hands-free unit (or headset) opened a channel to our gateway. }
-function AcceptGateway(Channel: PRfcommChannel): Boolean;
-var
-  Gateway: PGateway;
-  Pending: PRfcommChannel;
-begin
-  Result := False;
-  Gateway := GatewayOf(Channel^.Connection);
-  if Gateway = nil then
+  Connection := ConnectionFor(Voice.Address);
+  if Connection = nil then
+    Exit(ErrorNotFound);
+  Gateway := GatewayOf(Connection);
+  if Voice.Flags = 0 then
   begin
-    Gateway := NewGateway(Channel^.Connection);
-    if Gateway = nil then
-      Exit;
-  end
-  else
-  begin
-    if (Gateway^.Channel <> nil) and (Gateway^.Channel^.State = RfcommChannelOpen) then
-      Exit;
-    { Ours was still on its way: theirs is taken instead. }
-    Pending := Gateway^.Channel;
-    Gateway^.Channel := nil;
-    if Pending <> nil then
+    if Gateway <> nil then
     begin
-      Pending^.Context := nil;
-      CloseRfcommChannel(Pending);
-    end;
-  end;
-  Gateway^.Channel := Channel;
-  Channel^.Handlers := @RfcommHandlers;
-  Channel^.Context := Gateway;
-  Result := True;
-end;
-
-procedure ServiceFound(Connection: PConnection; Found: Boolean; Channel: Byte; Features: Word); forward;
-
-procedure HeadsetFound(Connection: PConnection; Found: Boolean; Channel: Byte; Features: Word);
-var
-  Gateway: PGateway;
-begin
-  Gateway := GatewayOf(Connection);
-  if (Gateway = nil) or (Gateway^.Channel <> nil) then
-    Exit;
-  if not Found then
-  begin
-    FreeGateway(Gateway);
-    Exit;
-  end;
-  Gateway^.IsHeadset := True;
-  Gateway^.Channel := OpenRfcommChannel(Connection, Channel, @RfcommHandlers, Gateway);
-  if Gateway^.Channel = nil then
-    FreeGateway(Gateway);
-end;
-
-procedure ServiceFound(Connection: PConnection; Found: Boolean; Channel: Byte; Features: Word);
-var
-  Gateway: PGateway;
-begin
-  Gateway := GatewayOf(Connection);
-  if (Gateway = nil) or (Gateway^.Channel <> nil) then
-    Exit;
-  if not Found then
-  begin
-    { No hands-free record: perhaps the headset profile. }
-    if not QueryRfcommService(Connection, UuidHeadset, @HeadsetFound) then
+      WriteGateway(Gateway, 'unbound by the Bluetooth service');
       FreeGateway(Gateway);
-    Exit;
+    end;
+    Exit(ErrorNone);
   end;
-  Gateway^.Channel := OpenRfcommChannel(Connection, Channel, @RfcommHandlers, Gateway);
-  if Gateway^.Channel = nil then
-    FreeGateway(Gateway);
+  if (Voice.Codec <> BluetoothVoiceCodecCvsd) and (Voice.Codec <> BluetoothVoiceCodecMsbc) then
+    Exit(ErrorInvalidArgument);
+  if (Voice.Codec = BluetoothVoiceCodecMsbc) and not WidebandSpeechAvailable then
+    Exit(ErrorUnsupported);
+  if Gateway = nil then
+  begin
+    Gateway := PGateway(AllocateZeroedKernelMemory(SizeOf(TGateway)));
+    if Gateway = nil then
+      Exit(ErrorOutOfMemory);
+    Gateway^.Connection := Connection;
+    Connection^.HandsFree := Gateway;
+  end;
+  if (Gateway^.Flags <> Voice.Flags) or (Gateway^.Codec <> Voice.Codec) then
+  begin
+    Gateway^.Flags := Voice.Flags;
+    Gateway^.Codec := Voice.Codec;
+    if (Voice.Flags and BluetoothVoiceHeadset) <> 0 then
+      WriteGateway(Gateway, 'service level connection up (headset profile), CVSD')
+    else if Voice.Codec = BluetoothVoiceCodecMsbc then
+      WriteGateway(Gateway, 'service level connection up, mSBC chosen')
+    else
+      WriteGateway(Gateway, 'service level connection up, CVSD');
+  end;
+  { What the input wants is told again to a gateway bound late. }
+  Gateway^.WantedTold := False;
+  Result := ErrorNone;
 end;
 
-procedure ConnectHandsFree(Connection: PConnection);
+function ConnectVoice(const Voice: TAbiBluetoothVoice): LongInt;
 var
   Gateway: PGateway;
 begin
-  if Connection^.IsLe or (GatewayOf(Connection) <> nil) then
-    Exit;
-  Gateway := NewGateway(Connection);
+  Gateway := GatewayFor(Voice.Address);
+  if (Gateway = nil) or ((Gateway^.Flags and BluetoothVoiceServiceLevel) = 0) then
+    Exit(ErrorNotFound);
+  if Gateway^.Link <> nil then
+    Exit(ErrorNone);
+  if Gateway^.AudioPending then
+    Exit(ErrorBusy);
+  if (Voice.Codec = BluetoothVoiceCodecCvsd) or (Voice.Codec = BluetoothVoiceCodecMsbc) then
+    Gateway^.Codec := Voice.Codec;
+  Gateway^.AudioPending := True;
+  if not ConnectSco(Gateway^.Connection, ScoCodecOf(Gateway^.Codec)) then
+  begin
+    Gateway^.AudioPending := False;
+    Exit(ErrorBusy);
+  end;
+  Result := ErrorNone;
+end;
+
+function DisconnectVoice(const Voice: TAbiBluetoothVoice): LongInt;
+var
+  Gateway: PGateway;
+begin
+  Gateway := GatewayFor(Voice.Address);
   if Gateway = nil then
-    Exit;
-  if not QueryRfcommService(Connection, UuidHandsFree, @ServiceFound) then
-    FreeGateway(Gateway);
+    Exit(ErrorNotFound);
+  if Gateway^.Link <> nil then
+    DisconnectSco(Gateway^.Link);
+  Result := ErrorNone;
+end;
+
+function VoiceCodecs: LongWord;
+begin
+  Result := BluetoothVoiceCodecCvsd;
+  if WidebandSpeechAvailable then
+    Result := Result or BluetoothVoiceCodecMsbc;
 end;
 
 procedure StopHandsFreeOnConnection(Connection: PConnection);
@@ -525,30 +412,42 @@ begin
   Gateway := GatewayOf(Connection);
   if Gateway = nil then
     Exit;
-  if Gateway^.Channel <> nil then
-    Gateway^.Channel^.Context := nil;
   { Its links go with the connection. }
   Gateway^.Link := nil;
   FreeGateway(Gateway);
 end;
 
+{ The input started or stopped: the gateway that serves it (the first
+  bound) tells the service, which does the codec connection and asks
+  for the link, or closes it; again every 2 s while they differ. }
 procedure ServiceHandsFree;
 var
   Index: Integer;
   Gateway: PGateway;
+  Now: QWord;
+  LinkUp: Boolean;
 begin
   for Index := 0 to MaximumConnections - 1 do
   begin
     if not Connections[Index].InUse then
       Continue;
     Gateway := GatewayOf(@Connections[Index]);
-    if (Gateway = nil) or not Gateway^.At.ServiceLevelUp then
+    if (Gateway = nil) or ((Gateway^.Flags and BluetoothVoiceServiceLevel) = 0) then
       Continue;
-    if Capturing and (Gateway^.Link = nil) and not Gateway^.AudioPending then
-      OpenAudio(Gateway)
-    else if not Capturing and not Gateway^.AudioAsked and (Gateway^.Link <> nil) and
-      (Gateway^.Link^.State = ScoLinkOpen) then
-      CloseAudio(Gateway);
+    LinkUp := (Gateway^.Link <> nil) or Gateway^.AudioPending;
+    if Capturing = LinkUp then
+      Gateway^.WantedTold := False
+    else
+    begin
+      Now := UptimeMilliseconds;
+      if not Gateway^.WantedTold or (Now - Gateway^.WantedToldAt >= WantedRepeatMilliseconds) then
+      begin
+        Gateway^.WantedTold := True;
+        Gateway^.WantedToldAt := Now;
+        PostBluetoothEvent(BluetoothEventVoiceWanted, Gateway^.Connection^.Address,
+          Gateway^.Connection^.AddressType, 0, Ord(Capturing), 0, nil);
+      end;
+    end;
     { The first gateway serves the input. }
     Break;
   end;
@@ -559,10 +458,6 @@ var
   Sco: TScoHandlers;
   Routines: TAudioInputRoutines;
 begin
-  RfcommHandlers.Opened := @ChannelOpened;
-  RfcommHandlers.Received := @ChannelReceived;
-  RfcommHandlers.Closed := @ChannelClosed;
-  RegisterRfcommServer(HandsFreeGatewayChannel, @AcceptGateway);
   Sco.Accept := @ScoAccept;
   Sco.Opened := @ScoOpened;
   Sco.Failed := @ScoFailed;

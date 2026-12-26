@@ -17,11 +17,13 @@
 }
 
 {
-  Connecting the right profiles once a link is secure: HID over GATT
-  for an LE device (a peripheral never connects it by itself), the HID
-  host or the A2DP stream for a BR/EDR device the user asked to connect
-  or pair (a BR/EDR device that came back by itself opens its own
-  channels).
+  Connecting the right profiles once a link is secure: the kernel's HID
+  host for a BR/EDR HID device the user asked to connect or pair (a
+  BR/EDR device that came back by itself opens its own channels); every
+  other profile is the Bluetooth service's (HID over GATT, A2DP, AVRCP,
+  hands-free), which hears of the secured link (a Connected event,
+  BluetoothEventUserInitiated when the user asked) and connects them
+  as bluetoothd's device.c does after bonding.
 
   Also making and dropping links on the user's request, one connection
   attempt at a time. A link that is already there, or that the device
@@ -70,8 +72,7 @@ uses
   Bluetooth.Pairing,
   Bluetooth.Discovery,
   Bluetooth.ProfileDrivers,
-  Bluetooth.Audio,
-  Bluetooth.HandsFree,
+  PendingBluetoothAbi,
   Bluetooth.UserEvents,
   Bluetooth.ConnectRules,
   Debug.Output;
@@ -149,31 +150,21 @@ end;
 procedure ProfilesSecured(Connection: PConnection);
 var
   Device: PKnownDevice;
+  Flags: LongWord;
 begin
   Device := Connection^.Device;
   if Device = nil then
     Exit;
-  PostBluetoothEvent(BluetoothEventConnected, Device^.Address, Device^.AddressType, 0, Device^.Flags, 0,
+  Flags := 0;
+  if Connection^.WantsProfiles then
+    Flags := BluetoothEventUserInitiated;
+  PostBluetoothEvent(BluetoothEventConnected, Device^.Address, Device^.AddressType, 0, Device^.Flags, Flags,
     @Device^.Name[0]);
-  if Connection^.IsLe then
-  begin
-    if Assigned(HidProfile.ConnectLowEnergy) then
-      HidProfile.ConnectLowEnergy(Connection);
-    Exit;
-  end;
-  if not Connection^.WantsProfiles then
+  if Connection^.IsLe or not Connection^.WantsProfiles then
     Exit;
   Connection^.WantsProfiles := False;
-  if (Device^.Flags and BluetoothDeviceIsHid) <> 0 then
-  begin
-    if Assigned(HidProfile.ConnectClassic) then
-      HidProfile.ConnectClassic(Connection);
-  end
-  else if (Device^.Flags and BluetoothDeviceIsAudio) <> 0 then
-  begin
-    ConnectAudio(Connection);
-    ConnectHandsFree(Connection);
-  end;
+  if ((Device^.Flags and BluetoothDeviceIsHid) <> 0) and Assigned(HidProfile.ConnectClassic) then
+    HidProfile.ConnectClassic(Connection);
 end;
 
 { Already linked: secure it and connect its profiles. }

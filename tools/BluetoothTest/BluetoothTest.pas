@@ -51,7 +51,8 @@ uses
   BluetoothTest.Sco,
   BluetoothTest.Sbc,
   BluetoothTest.Protocols,
-  BluetoothTest.Pacing;
+  BluetoothTest.Pacing,
+  BluetoothTest.Channels;
 
 var
   FirmwareDirectory: string = '';
@@ -77,5 +78,7 @@ begin
   TestProtocols;
   TestMediaPacing;
   TestConnectRules;
+  TestLeCredits;
+  TestFrameQueue;
   FinishChecks('Bluetooth');
 end.

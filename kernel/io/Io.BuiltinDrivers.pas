@@ -330,6 +330,7 @@ uses
   AmdGpu.Report,
 {$endif}
   Bluetooth.HidHost,
+  Drivers.UserHid,
 {$ifdef BUILTIN_USB_CORE}
   Relay.UsbDevices,
 {$endif}
@@ -482,8 +483,10 @@ begin
 {$ifdef BUILTIN_AMDGPU}
   RegisterAmdGpuReports;
 {$endif}
-  { The Bluetooth stack's HID profile (Bluetooth.ProfileDrivers). }
+  { The Bluetooth stack's HID profile (Bluetooth.ProfileDrivers), and
+    /dev/uhid for HID devices a process carries (HID over GATT). }
   RegisterBluetoothHidProfile;
+  CreateUserHidDevice;
   { The USB bus's side of the user-mode driver relay (Relay.Buses). }
 {$ifdef BUILTIN_USB_CORE}
   RegisterRelayUsbBackend;

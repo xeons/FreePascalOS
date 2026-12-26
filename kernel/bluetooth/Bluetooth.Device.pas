@@ -21,7 +21,9 @@
   one open at a time, for the Bluetooth service. Reads take the stack's
   events (Bluetooth.UserEvents); requests turn the radio on and off,
   look for devices, pair, connect, answer pairing questions and give
-  the stored bonds.
+  the stored bonds; and for the profiles the service runs
+  (PendingBluetoothAbi.inc): the HID descriptors the kernel's HID host
+  uses, and the hands-free state the voice link follows.
 }
 unit Bluetooth.Device;
 
@@ -40,7 +42,9 @@ implementation
 
 uses
   Abi.SystemCalls,
+  PendingBluetoothAbi,
   Runtime.Memory,
+  Memory.KernelHeap,
   Kernel.Mutex,
   Kernel.Clock,
   Io.Manager,
@@ -52,6 +56,8 @@ uses
   Bluetooth.Discovery,
   Bluetooth.Pairing,
   Bluetooth.Profiles,
+  Bluetooth.ProfileDrivers,
+  Bluetooth.HandsFree,
   Bluetooth.UserEvents,
   Debug.Output;
 
@@ -287,6 +293,72 @@ begin
   end;
 end;
 
+{ ControlBluetoothLoadHidDescriptor: kept with the device (the service
+  gives it with the bonds) for the HID host. }
+function LoadHidDescriptor(var Request: TIoRequest): LongInt;
+var
+  Descriptor: PAbiBluetoothHidDescriptor;
+  Address: TBluetoothAddress;
+  Device: PKnownDevice;
+  Copy: PByte;
+  Connection: PConnection;
+begin
+  if (Request.Buffer = nil) or (Request.Length <> SizeOf(TAbiBluetoothHidDescriptor)) then
+    Exit(ErrorInvalidArgument);
+  Descriptor := PAbiBluetoothHidDescriptor(Request.Buffer);
+  if (Descriptor^.Length = 0) or (Descriptor^.Length > BluetoothHidDescriptorMaximum) then
+    Exit(ErrorInvalidArgument);
+  Move(Descriptor^.Address[0], Address[0], 6);
+  Device := FindOrAddKnownDevice(Address, Descriptor^.AddressType);
+  if Device = nil then
+    Exit(ErrorNoSpace);
+  Copy := AllocateKernelMemory(Descriptor^.Length);
+  if Copy = nil then
+    Exit(ErrorOutOfMemory);
+  CopyMemory(Copy, @Descriptor^.Data[0], Descriptor^.Length);
+  if Device^.HidDescriptor <> nil then
+    FreeKernelMemory(Device^.HidDescriptor);
+  Device^.HidDescriptor := Copy;
+  Device^.HidDescriptorLength := Descriptor^.Length;
+  Device^.Flags := Device^.Flags or BluetoothDeviceIsHid;
+  Connection := ConnectionForDevice(Device);
+  if (Connection <> nil) and Assigned(HidProfile.DescriptorLoaded) then
+    HidProfile.DescriptorLoaded(Connection);
+  Result := ErrorNone;
+end;
+
+function ConnectHidRequest(var Request: TIoRequest): LongInt;
+var
+  Device: PKnownDevice;
+  Connection: PConnection;
+begin
+  Device := DeviceOfRequest(Request);
+  if Device = nil then
+    Exit(ErrorNotFound);
+  Connection := ConnectionForDevice(Device);
+  if (Connection = nil) or not Assigned(HidProfile.ConnectClassic) then
+    Exit(ErrorNotFound);
+  HidProfile.ConnectClassic(Connection);
+  Result := ErrorNone;
+end;
+
+function VoiceRequest(var Request: TIoRequest): LongInt;
+var
+  Voice: PAbiBluetoothVoice;
+begin
+  if (Request.Buffer = nil) or (Request.Length <> SizeOf(TAbiBluetoothVoice)) then
+    Exit(ErrorInvalidArgument);
+  Voice := PAbiBluetoothVoice(Request.Buffer);
+  case Request.ControlCode of
+    ControlBluetoothBindVoice:
+      Result := BindVoice(Voice^);
+    ControlBluetoothConnectVoice:
+      Result := ConnectVoice(Voice^);
+  else
+    Result := DisconnectVoice(Voice^);
+  end;
+end;
+
 function ControlBluetooth(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   Controller: PBluetoothController;
@@ -307,7 +379,8 @@ begin
     Exit(ErrorNotFound);
   AcquireMutex(Controller^.Lock);
   if (Controller^.Setup <> BluetoothSetupReady) and (Request.ControlCode <> ControlBluetoothLoadKey) and
-     (Request.ControlCode <> ControlBluetoothListDevices) then
+     (Request.ControlCode <> ControlBluetoothListDevices) and
+     (Request.ControlCode <> ControlBluetoothLoadHidDescriptor) then
   begin
     ReleaseMutex(Controller^.Lock);
     Exit(ErrorBusy);
@@ -350,6 +423,17 @@ begin
         Result := ErrorNone
       else
         Result := ErrorNoSpace;
+    ControlBluetoothLoadHidDescriptor:
+      Result := LoadHidDescriptor(Request);
+    ControlBluetoothConnectHid:
+      Result := ConnectHidRequest(Request);
+    ControlBluetoothGetVoiceCodecs:
+      begin
+        Request.Information := VoiceCodecs;
+        Result := ErrorNone;
+      end;
+    ControlBluetoothBindVoice, ControlBluetoothConnectVoice, ControlBluetoothDisconnectVoice:
+      Result := VoiceRequest(Request);
   else
     Result := ErrorUnsupported;
   end;

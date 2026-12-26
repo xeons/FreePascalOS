@@ -67,7 +67,6 @@ uses
   Bluetooth.Events,
   Bluetooth.L2cap,
   Bluetooth.Smp,
-  Bluetooth.Sdp,
   Bluetooth.ProfileDrivers,
   Bluetooth.Audio,
   Bluetooth.Rfcomm,
@@ -77,6 +76,8 @@ uses
   Bluetooth.Profiles,
   Bluetooth.UserEvents,
   Bluetooth.Device,
+  Bluetooth.L2capDevice,
+  Bluetooth.RfcommDevice,
   Debug.Output;
 
 const
@@ -95,13 +96,14 @@ begin
   InitializeBluetoothUserEvents;
   { What the setup is doing shows in the state. }
   SetupProgressChanged := @PostBluetoothStateEvent;
-  StartSdpServer;
   StartRfcomm;
   if Assigned(HidProfile.Start) then
     HidProfile.Start();
   StartBluetoothAudio;
   StartHandsFree;
   CreateBluetoothDevice;
+  CreateL2capDevice;
+  CreateRfcommDevice;
 end;
 
 procedure BeginSetup(Controller: PBluetoothController; Text: PChar);
@@ -203,6 +205,8 @@ begin
   end;
   CheckCommandTimeout(Controller);
   CheckL2capTimeouts;
+  CheckL2capDeviceTimeouts;
+  CheckRfcommDeviceTimeouts;
   CheckSmpTimeouts;
   CheckScan;
   CheckConnectAttempt;

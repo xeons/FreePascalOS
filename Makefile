@@ -4095,12 +4095,13 @@ BLUETOOTH_TEST := build/tools/BluetoothTest
 BLUETOOTH_TEST_SOURCES := $(wildcard tools/BluetoothTest/*.pas) $(wildcard tools/BluetoothTest/stubs/*.pas) \
 	tools/CryptoTest/TestChecks.pas \
 	$(wildcard kernel/bluetooth/*.pas) $(wildcard kernel/drivers/bluetooth/*.pas) \
+	$(wildcard userland/system/bluetoothservice/*.pas) shared/PendingBluetoothAbi.inc shared/PendingBluetoothAbi.pas \
 	kernel/wireless/Wireless.Aes.pas $(wildcard kernel/cryptography/*.pas) shared/Runtime.Memory.pas
 
 $(BLUETOOTH_TEST): $(BLUETOOTH_TEST_SOURCES)
 	@mkdir -p build/tools/bluetooth-test-units
 	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/BluetoothTest -Futools/BluetoothTest/stubs -Futools/CryptoTest -Fukernel/bluetooth \
-		-Fukernel/drivers/bluetooth -Fukernel/wireless -Fukernel/cryptography -Fushared -Fishared \
+		-Fuuserland/system/bluetoothservice -Fukernel/drivers/bluetooth -Fukernel/wireless -Fukernel/cryptography -Fushared -Fishared \
 		-FUbuild/tools/bluetooth-test-units -o$@ tools/BluetoothTest/BluetoothTest.pas
 
 .PHONY: bluetooth-test bluetooth-sbc-check
