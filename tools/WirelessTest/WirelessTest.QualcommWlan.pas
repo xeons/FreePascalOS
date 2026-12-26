@@ -41,7 +41,9 @@ uses
   QualcommWireless.HardwareTables,
   QualcommWireless.HalDefinitions,
   QualcommWireless.WmiDefinitions,
-  QualcommWireless.Hal;
+  QualcommWireless.Hal,
+  QualcommWireless.CopyEngine,
+  QualcommWireless.Htc;
 
 {$I WirelessTest.QualcommWlanLayouts.inc}
 {$I WirelessTest.QualcommHalTrace.inc}
@@ -193,6 +195,199 @@ begin
   Ath11kHalRelease(Hal);
 end;
 
+{ --- Copy engines and HTC against a modelled chip ------------------------------- }
+
+var
+  Engines: TAth11kCopyEngines;
+  Htc: TAth11kHtc;
+  ModelHal: TAth11kHal;
+  Clock: QWord;
+  Received: string;
+  ReceivedPipe: Integer;
+  Pending: array of Byte;
+
+function ModelMemory(Context: Pointer; Size: PtrUInt): Pointer;
+begin
+  Result := AllocMem(Size);
+end;
+
+procedure ModelFreeMemory(Context: Pointer; Memory: Pointer);
+begin
+  FreeMem(Memory);
+end;
+
+procedure ModelReceive(Context: Pointer; Pipe: Integer; Handler: LongWord; Data: PByte; Length: LongWord);
+begin
+  ReceivedPipe := Pipe;
+  if Handler = Ath11kCopyEngineHandlerHtcRxCompletionHandler then
+    Ath11kHtcReceive(Htc, Data, Length)
+  else
+    Received := Received + 'other ';
+end;
+
+{ The chip completes a receive on Pipe: the posted buffer gets Data, the
+  status ring an entry with its length, rdp the status ring's head. }
+procedure ChipReceive(Pipe: Integer; const Data: array of Byte);
+var
+  Status, Destination: PAth11kSrng;
+  Entry: PHalCeSrngDstStatusDesc;
+  Ring: PAth11kCopyEngineRing;
+begin
+  Ring := Engines.Pipes[Pipe].Destination;
+  Destination := @ModelHal.Srngs[Ring^.HalRingId];
+  Status := @ModelHal.Srngs[Engines.Pipes[Pipe].Status^.HalRingId];
+  Move(Data[0], (Ring^.Buffers + Ring^.SoftwareIndex * Ring^.BufferSize)^, Length(Data));
+  Entry := PHalCeSrngDstStatusDesc(Status^.RingBase + Status^.SharedPointer^);
+  Entry^.Flags := FieldPrepare(HalCeDstStatusDescFlagsLen, Length(Data));
+  Status^.SharedPointer^ := (Status^.SharedPointer^ + Status^.EntrySize) mod Status^.RingSize;
+  if Destination = nil then
+    Exit;
+end;
+
+function HtcSendToEngine(Context: Pointer; Pipe: Integer; Data: PByte; Length: LongWord; TransferId: Word): Integer;
+var
+  Index: Integer;
+begin
+  Result := Ath11kCopyEngineSend(Engines, Pipe, Data, Length, TransferId);
+  Received := Received + 'send' + IntToStr(Pipe) + ':';
+  for Index := 0 to Integer(Length) - 1 do
+    Received := Received + LowerCase(IntToHex(Data[Index], 2));
+  Received := Received + ' ';
+end;
+
+procedure HtcPump(Context: Pointer; Milliseconds: LongWord);
+begin
+  Inc(Clock, Milliseconds);
+  if Length(Pending) > 0 then
+  begin
+    ChipReceive(2, Pending);
+    SetLength(Pending, 0);
+  end;
+  Ath11kCopyEngineServiceAll(Engines);
+end;
+
+function HtcClock(Context: Pointer): QWord;
+begin
+  Result := Clock;
+end;
+
+procedure QueueControl(const Words: array of LongWord);
+var
+  Index: Integer;
+begin
+  SetLength(Pending, 4 * Length(Words));
+  for Index := 0 to High(Words) do
+    Move(Words[Index], Pending[4 * Index], 4);
+end;
+
+procedure TestCopyEnginesAndHtc;
+var
+  Platform: TAth11kHalPlatform;
+  EnginePlatform: TAth11kCopyEnginePlatform;
+  HtcPlatform: TAth11kHtcPlatform;
+  Tables: ^TAth11kParameterTables;
+  Request: TAth11kHtcConnectRequest;
+  Response: TAth11kHtcConnectResponse;
+  Source: PAth11kSrng;
+  Payload: array[0..3] of Byte = (1, 2, 3, 4);
+  Expected, Index: Integer;
+begin
+  FillChar(Platform, SizeOf(Platform), 0);
+  Platform.ReadRegister := @ModelRead;
+  Platform.WriteRegister := @ModelWrite;
+  Platform.AllocateDma := @ModelAllocate;
+  Platform.FreeDma := @ModelFree;
+  NextBus := $40000000;
+  { wcn6855 hw2.0: entry 5 of core.c's ath11k_hw_params. }
+  Tables := @Ath11kParameterTableIndexes[5];
+  Check(Ath11kHalInitialize(ModelHal, Platform, Ath11kHardwareParameterTable[5].RegisterTable, True) = 0,
+    'ath11k ce: the HAL of wcn6855');
+  FillChar(EnginePlatform, SizeOf(EnginePlatform), 0);
+  EnginePlatform.AllocateDma := @ModelAllocate;
+  EnginePlatform.FreeDma := @ModelFree;
+  EnginePlatform.AllocateMemory := @ModelMemory;
+  EnginePlatform.FreeMemory := @ModelFreeMemory;
+  EnginePlatform.Receive := @ModelReceive;
+  Check(Ath11kCopyEngineAllocatePipes(Engines, EnginePlatform, @ModelHal,
+    Ath11kCopyEngineAttributeTables[Tables^.HostCopyEngineTable], Ath11kHardwareParameterTable[5].CopyEngineCount,
+    Ath11kHardwareParameterTable[5].CreditFlow) = 0, 'ath11k ce: the pipes of ath11k_host_ce_config_qca6390');
+  Check((Engines.Pipes[4].Source^.Entries = 2048) and (Engines.Pipes[1].Destination^.Entries = 512) and
+    (Engines.Pipes[0].Destination = nil), 'ath11k ce: ring sizes rounded as roundup_pow_of_two does');
+  Ath11kCopyEngineSetMessageInterrupt(Engines, $FEE00000, 3, 1);
+  Ath11kCopyEngineShadowConfiguration(Engines);
+  { ath11k_hal_srng_shadow_config's rings (every ring of the generated
+    configuration but the copy engines' and LMAC rings), then a source
+    ring per CE with source entries, a destination and a status ring per
+    CE with destination entries. }
+  Expected := 0;
+  for Index := 0 to HalMaxRingTypes - 1 do
+    if not (Index in [HalCeSrc, HalCeDst, HalCeDstStatus]) and not ModelHal.Configuration[Index].LmacRing then
+      Inc(Expected, ModelHal.Configuration[Index].MaximumRings);
+  for Index := 0 to Engines.Count - 1 do
+  begin
+    if Engines.Attributes[Index].SourceEntries > 0 then
+      Inc(Expected);
+    if Engines.Attributes[Index].DestinationEntries > 0 then
+      Inc(Expected, 2);
+  end;
+  Check(ModelHal.ShadowRegisterCount = Expected, 'ath11k ce: shadow registers of the rings and the copy ' +
+    'engines (' + IntToStr(ModelHal.ShadowRegisterCount) + ')');
+  Check(Ath11kCopyEngineInitializePipes(Engines) = 0, 'ath11k ce: ath11k_ce_init_pipes');
+  Check(Engines.Pipes[1].ReceiveBuffersNeeded = 510, 'ath11k ce: a destination ring wants nentries - 2 buffers');
+  Check(Ath11kCopyEnginePostReceiveBuffers(Engines) = 0, 'ath11k ce: receive buffers posted');
+  Check((Engines.Pipes[1].ReceiveBuffersNeeded = 0) and (ModelHal.Srngs[Engines.Pipes[1].Destination^.HalRingId].
+    HeadPointer = 510 * 2), 'ath11k ce: 510 destination descriptors given to the chip');
+  Check(Ath11kHalMaximumEntries(ModelHal, HalCeSrc) > 0, 'ath11k ce: source rings have a maximum');
+  { HTC over the copy engines. }
+  FillChar(HtcPlatform, SizeOf(HtcPlatform), 0);
+  HtcPlatform.Send := @HtcSendToEngine;
+  HtcPlatform.Pump := @HtcPump;
+  HtcPlatform.Milliseconds := @HtcClock;
+  Received := '';
+  Check(Ath11kHtcInitialize(Htc, HtcPlatform, True, True, Ath11kServicePipeTables[Tables^.ServiceMapTable],
+    Ath11kHardwareParameterTable[5].ServiceMapLength, WmiHostHwModeMax, Ath11kHardwareParameterTable[5].MaximumRadios) = 0,
+    'ath11k htc: the control endpoint');
+  Check((Htc.Endpoints[0].UplinkPipe = 0) and (Htc.Endpoints[0].DownlinkPipe = 2), 'ath11k htc: the control ' +
+    'service on pipes 0 and 2 (ath11k_target_service_to_ce_map_wlan_qca6390)');
+  { The ready message: header (endpoint 0, 8 bytes), credits 2 of 1792 bytes. }
+  QueueControl([$00080000, 0, $00020001, $00000700]);
+  Check(Ath11kHtcWaitTarget(Htc) = 0, 'ath11k htc: the ready message');
+  Check((Htc.TotalTransmitCredits = 1) and (Htc.TargetCreditSize = $700) and
+    (Htc.ServiceAllocations[0].ServiceId = Ath11kHtcSvcIdWmiControl) and (Htc.ServiceAllocations[0].CreditAllocation = 0),
+    'ath11k htc: one credit with shadow registers, divided by the three radios (as Linux does)');
+  { Connect WMI: the response gives endpoint 1, 1024 bytes. }
+  QueueControl([$000C0000, 0, Ath11kHtcSvcIdWmiControl shl 16 or Ath11kHtcMsgConnectServiceRespId, $04000100, 0]);
+  FillChar(Request, SizeOf(Request), 0);
+  Request.ServiceId := Ath11kHtcSvcIdWmiControl;
+  Received := '';
+  Check(Ath11kHtcConnectService(Htc, Request, Response) = 0, 'ath11k htc: WMI connected');
+  { Header: endpoint 0, no credit flag (the control endpoint has no credit
+    flow), payload 8; the message: CONNECT_SERVICE, service $100, flags 0
+    (an allocation of no credits, credit flow kept for WMI). }
+  Check(Received = 'send0:00000800000000000200000100000000 ', 'ath11k htc: the connect message as htc.c builds it (' +
+    Received + ')');
+  Check((Response.EndpointId = 1) and (Htc.Endpoints[1].UplinkPipe = 3) and (Htc.Endpoints[1].DownlinkPipe = 2) and
+    Htc.Endpoints[1].TransmitCreditFlow and (Htc.Endpoints[1].MaximumMessageLength = 1024),
+    'ath11k htc: WMI on endpoint 1, pipes 3 and 2, with credit flow');
+  Check(Ath11kHtcSend(Htc, 1, @Payload[0], 4) = Ath11kHtcErrorTryAgain, 'ath11k htc: no credits, no send');
+  { Endpoint 1, trailer present, payload 12: four bytes, then a trailer of
+    8 (struct ath11k_htc_record_hdr, 4 bytes: CREDITS of 4; the report:
+    endpoint 1, 2 credits). }
+  QueueControl([$000C0001 or (Ath11kHtcFlagTrailerPresent shl 8), 8, $DDCCBBAA, $00000401, $00000201]);
+  HtcPump(nil, 1);
+  Check(Htc.Endpoints[1].TransmitCredits = 2, 'ath11k htc: the trailer''s credit report (' +
+    IntToStr(Htc.Endpoints[1].TransmitCredits) + ' credits, pipe ' + IntToStr(ReceivedPipe) + ')');
+  Received := '';
+  Check(Ath11kHtcSend(Htc, 1, @Payload[0], 4) = 0, 'ath11k htc: a credit, a send');
+  Check((Received = 'send3:010104000000000001020304 ') and (Htc.Endpoints[1].TransmitCredits = 1),
+    'ath11k htc: the header with NEED_CREDIT_UPDATE and sequence 0, one credit used (' + Received + ')');
+  Source := @ModelHal.Srngs[Engines.Pipes[3].Source^.HalRingId];
+  Check(Source^.HeadPointer = Source^.EntrySize, 'ath11k ce: the send took one source descriptor');
+  Check(Ath11kHtcStart(Htc) = 0, 'ath11k htc: setup complete sent');
+  Ath11kCopyEngineFreePipes(Engines);
+  Ath11kHalRelease(ModelHal);
+end;
+
 procedure TestQualcommWlan;
 var
   Index: Integer;
@@ -200,6 +395,7 @@ begin
   CheckAth11kWlanLayouts;
   for Index := 0 to High(Ath11kHalTraceScenarios) do
     TestHalScenario(Ath11kHalTraceScenarios[Index]);
+  TestCopyEnginesAndHtc;
 end;
 
 end.
