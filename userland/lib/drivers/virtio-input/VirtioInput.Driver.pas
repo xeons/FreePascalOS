@@ -136,8 +136,6 @@ type
 
 implementation
 
-{$include PendingDriversAbi.inc}
-
 destructor TVirtioInputDriver.Destroy;
 begin
   FDevice.Free;

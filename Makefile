@@ -2430,7 +2430,7 @@ PCI_DRIVER_REPLAY_TEST := build/tools/PciDriverReplayTest
 PCI_DRIVER_REPLAY_TEST_UNITS := build/tools/pci-driver-replay-test-units
 PCI_DRIVER_REPLAY_TEST_SOURCES := tools/PciDriverReplayTest/PciDriverReplayTest.pas tools/CryptoTest/TestChecks.pas \
 	tools/UsbDriverReplayTest/UsbDriverHarness.pas kernel/relay/Relay.PciPolicy.pas \
-	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard shared/PendingDriversAbi.*) \
+	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) \
 	$(wildcard userland/lib/driver/*.pas) $(wildcard userland/lib/drivers/virtio-rng/*) \
 	$(wildcard userland/lib/drivers/virtio-input/*) $(wildcard userland/lib/drivers/rtl8139test/*)
 

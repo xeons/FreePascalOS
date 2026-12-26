@@ -87,7 +87,6 @@ uses
   Drivers.KeyboardTranslation,
   Drivers.KeyboardRepeat,
   Relay.Requests,
-  PendingDriversAbi,
   Debug.Output;
 
 const

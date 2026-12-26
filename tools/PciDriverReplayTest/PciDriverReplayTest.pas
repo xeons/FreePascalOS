@@ -50,7 +50,6 @@ uses
   VirtioRng.Driver,
   VirtioInput.Driver,
   Rtl8139Test.Driver,
-  PendingDriversAbi,
   UsbDriverHarness;
 
 { --- The configuration write policy -------------------------------------------- }

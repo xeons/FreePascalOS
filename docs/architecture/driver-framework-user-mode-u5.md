@@ -17,9 +17,9 @@ design.
 
 ## What exists
 
-- **Protocol 1.6** (pending: `shared/PendingDriversAbi.inc` until the
-  ABI-dependent commit moves it into `shared/Abi.Drivers.inc` with
-  `DriverProtocolMinor` 6): an input device's lock lights, the
+- **Protocol 1.6** (`shared/Abi.Drivers.inc`, `DriverProtocolMinor`
+  6; built behind an interim `shared/PendingDriversAbi.inc` and moved
+  in by its last commit): an input device's lock lights, the
   capability `DriverInputLights` and the control
   `DriverControlInputLights` (1244, `Value` the Num, Caps and Scroll
   Lock bits as Linux's LED codes 0 to 2).

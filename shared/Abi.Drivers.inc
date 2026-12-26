@@ -108,8 +108,12 @@ const
     ControlGrantFreeDma), its reset (ControlGrantResetDevice); the
     random number, input and block classes (DriverClassRandom,
     DriverClassInput, DriverClassBlock); a PCI driver's grant policy in
-    the driver index (DriverServiceRegisterPciPolicy); PCI matches. }
-  DriverProtocolMinor = 5;
+    the driver index (DriverServiceRegisterPciPolicy); PCI matches.
+    1.6: an input device's lights (U5): an input class device published
+    with DriverInputLights is sent its keyboard's lock lights
+    (DriverControlInputLights) when they change, when it is published
+    and after a restart. }
+  DriverProtocolMinor = 6;
   DriverProtocolOldestMajor = 1;
 
   DriverNameLength = 32;
@@ -1691,6 +1695,18 @@ const
   { Writes so far on the medium for good (a control request without a
     buffer). }
   DriverControlBlockFlush = 1243;
+  { Input (1.6): the keyboard's lock lights now, a control request
+    without a buffer (Value: DriverInputLight* bits) to a device
+    published with DriverInputLights. Sent when the lights change (a
+    lock key pressed on the device's keyboard), once it is published and
+    again after a restart; one at a time, the newest state replacing a
+    waiting one. The device's other lights are not named. }
+  DriverControlInputLights = 1244;
+
+  { DriverControlInputLights' Value: bit N is Linux's LED code N. }
+  DriverInputLightNumLock = $0001;
+  DriverInputLightCapsLock = $0002;
+  DriverInputLightScrollLock = $0004;
 
   { TAbiDriverInputReport.Kind. }
   { Published: what the device has (InputCapability*), its name and
@@ -1705,6 +1721,10 @@ const
   DriverInputAbsolute = $0004;
   DriverInputButtons = $0008;
   DriverInputWheel = $0010;
+  { The device has lock lights (1.6; Linux's EV_LED, LED_NUML, LED_CAPSL
+    or LED_SCROLLL); the relay sends their state with
+    DriverControlInputLights. }
+  DriverInputLights = $0020;
   DriverInputNameLength = 64;
   DriverInputMaximumEvents = 32;
   { TAbiDriverInputEventItem.Kind, Linux's event types (EV_KEY, EV_REL,
