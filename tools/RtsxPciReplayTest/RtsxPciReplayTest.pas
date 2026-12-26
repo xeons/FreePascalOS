@@ -39,7 +39,8 @@
       RtsxPci.Sdmmc over the model's echoing card (EchoCard); the log
       must be Linux's (expected/sdmmc-*.log)
     the SD host and the MMC core on a modelled card (RtsxPci.Sdmmc,
-      Drivers.Mmc.*, Driver.MmcCard), see TestSdStack
+      Drivers.Mmc.*, Driver.MmcCard) as RtsxPci.Driver runs them, see
+      RtsxSdStackTest
 }
 program RtsxPciReplayTest;
 
@@ -61,7 +62,8 @@ uses
   RtsxPci.Pcr,
   RtsxPci.Chips,
   RtsxPci.Sdmmc,
-  Drivers.Mmc.Host;
+  Drivers.Mmc.Host,
+  RtsxSdStackTest;
 
 type
   { The scenario's hooks: delays and the slots' card events, logged. }
@@ -598,5 +600,7 @@ begin
     OnlyDevice := ParamStr(2);
   TestPcr;
   TestSdmmc;
+  if OnlyDevice = '' then
+    TestSdStack;
   FinishChecks('rtsx-pci replay');
 end.

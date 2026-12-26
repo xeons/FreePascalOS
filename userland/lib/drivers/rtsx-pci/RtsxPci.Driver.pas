@@ -68,6 +68,7 @@ type
     FSlot: TRtsxSdmmcHost;
     FCard: TMmcBlockCard;
     FCardChangePending: Boolean;
+    FDelayHook: TRtsxDelayHook;
     procedure SdCardEvent;
     procedure ServeCardChange;
   public
@@ -89,6 +90,9 @@ type
     property Pcr: TRtsxPcr read FPcr;
     property Slot: TRtsxSdmmcHost read FSlot;
     property Card: TMmcBlockCard read FCard;
+    { The PCR's delays (udelay, mdelay, msleep) through this when set
+      before StartDevice (the host tests' clock); else slept. }
+    property DelayHook: TRtsxDelayHook read FDelayHook write FDelayHook;
   end;
 
 implementation
@@ -130,6 +134,7 @@ var
 begin
   Classes := Default(TClassDeviceList);
   FPcr := TRtsxPcr.Create(FPci);
+  FPcr.OnDelay := FDelayHook;
   { msi_en: on by default (module parameter). }
   Status := FPcr.Probe(True);
   if Status < 0 then

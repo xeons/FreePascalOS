@@ -113,6 +113,8 @@ type
     destructor Destroy; override;
     procedure Line(const Text: string);
     procedure RegisterWrite(Address: LongWord; Mask, Data: Byte);
+    { SD_BUS_STAT's line bits from the card. }
+    procedure UpdateLines;
     { BIPR & BIER: the interrupt raised. True if it was. }
     function RaiseIfPending: Boolean;
     function ReadConfig(Offset, Width: LongWord; out Value: LongWord): LongInt; override;
@@ -140,6 +142,7 @@ type
     FMultipleAddress: LongWord;
     FMultipleIsRead: Boolean;
     FMultipleActive: Boolean;
+    FSwitchArgument: LongWord;
     function Status: LongWord;
     procedure R1(var Response: TModelResponse; Opcode: Byte; Value: LongWord);
   public
@@ -147,6 +150,9 @@ type
     BlockCount: LongWord;
     Uhs: Boolean;
     Signal180: Boolean;
+    { CMD11 answered, the lines held low until the host's clock stops
+      for the voltage switch. }
+    Switching: Boolean;
     { The RX sample points at which a tuning block reads well (bit per
       phase; 0: tuning fails). }
     GoodPhases: LongWord;
@@ -161,6 +167,8 @@ type
     TuningBlocks: LongInt;
     LastOpcode: Byte;
     constructor Create(Model: TRtsxReaderModel; Count: LongWord);
+    { Taken out of the slot: no answers, the slot empty, SD_INT. }
+    procedure TakeOut;
     { The command in SD_CMD0-4 (the response bytes as the chip keeps
       them: SD_CMD0-4 for a 48-bit one, the ping-pong buffer's 16 for
       R2). }
@@ -198,6 +206,11 @@ const
   SdBlockCntL = $FDB1 and $3FFF;
   SdBlockCntH = $FDB2 and $3FFF;
   SdTransfer = $FDB3 and $3FFF;
+  { SD_BUS_STAT: SD_CLK_FORCE_STOP 40, SD_DAT3..0_STATUS 10..02,
+    SD_CMD_STATUS 01. }
+  SdBusStat = $FDA5 and $3FFF;
+  SdClkForceStop = $40;
+  SdLineStatus = $1F;
   SdVprxCtl = $FC2B and $3FFF;
   CardDataSource = $FD5B and $3FFF;
   PpbufBase2 = $FA00 and $3FFF;
@@ -332,6 +345,23 @@ begin
   end;
   if (Address = EfuseCtl5261) or (Address = EfuseCtl525A) then
     Regs[Address] := Regs[Address] and $7F;
+  if (Address = SdBusStat) and (Card <> nil) then
+  begin
+    { The voltage switch stops the clock: the card switched lets its
+      lines go. }
+    if (Mask and Data and SdClkForceStop) <> 0 then
+      Card.Switching := False;
+    UpdateLines;
+  end;
+end;
+
+procedure TRtsxReaderModel.UpdateLines;
+begin
+  { The CMD and DAT lines: high unless a card holds them low (CMD11's
+    switch under way, or no card). }
+  Regs[SdBusStat] := Regs[SdBusStat] and not SdLineStatus;
+  if (Card <> nil) and not Card.Removed and not Card.Switching then
+    Regs[SdBusStat] := Regs[SdBusStat] or SdLineStatus;
 end;
 
 function TRtsxReaderModel.RaiseIfPending: Boolean;
@@ -710,6 +740,12 @@ begin
   GoodPhases := $00FFFF00;
 end;
 
+procedure TModelSdCard.TakeOut;
+begin
+  Removed := True;
+  FModel.SetPresence(0, ModelSdInt);
+end;
+
 function TModelSdCard.Status: LongWord;
 begin
   Result := (LongWord(FState) shl 9) or (LongWord(1) shl 8);
@@ -788,7 +824,9 @@ begin
     11:
       begin
         Signal180 := True;
+        Switching := True;
         R1(Result, Opcode, Status);
+        FModel.UpdateLines;
       end;
     2:
       begin
@@ -845,6 +883,8 @@ begin
       end;
     6, 19:
       begin
+        if Opcode = 6 then
+          FSwitchArgument := Argument;
         R1(Result, Opcode, Status);
         FState := StateData;
       end;
@@ -879,6 +919,14 @@ begin
   else
     Result.Answered := False;
   end;
+end;
+
+{ CMD6's argument's group: 0xF (no change) reads as the default. }
+function SwitchedFunction(Argument: LongWord): Byte;
+begin
+  Result := Argument and $0F;
+  if Result = $0F then
+    Result := 0;
 end;
 
 function TModelSdCard.ReadData(Opcode: Byte; Into: PByte; Bytes: LongWord): Boolean;
@@ -918,11 +966,17 @@ begin
         begin
           Into[0] := $00;
           Into[1] := $C8;
+          { Group 4 (current limit) all, group 1 (bus speed) default
+            and high speed, or every UHS-I mode. }
+          Into[7] := $0F;
           Into[12] := $80;
           Into[13] := $03;
           if Uhs then
             Into[13] := $1F;
-          Into[16] := (FMultipleAddress and $0F);
+          { The functions switched to (or that would be): group 1 in
+            byte 16's low half, group 3 and 4 in byte 15's. }
+          Into[16] := SwitchedFunction(FSwitchArgument);
+          Into[15] := (SwitchedFunction(FSwitchArgument shr 8) shl 4) or SwitchedFunction(FSwitchArgument shr 12);
         end;
         Exit(True);
       end;
@@ -940,7 +994,7 @@ begin
         begin
           if (RemoveAfterBlocks <> 0) and (BlocksMoved >= RemoveAfterBlocks) then
           begin
-            Removed := True;
+            TakeOut;
             Exit(False);
           end;
           if FMultipleAddress >= BlockCount then
@@ -968,7 +1022,7 @@ begin
   begin
     if (RemoveAfterBlocks <> 0) and (BlocksMoved >= RemoveAfterBlocks) then
     begin
-      Removed := True;
+      TakeOut;
       Exit(False);
     end;
     if FMultipleAddress >= BlockCount then
