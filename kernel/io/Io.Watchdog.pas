@@ -130,9 +130,16 @@ procedure PetWatchdogNow;
 { Resets the machine through the watchdog, if it can; returns if not. }
 procedure ResetThroughWatchdog;
 
+{ Linux's acpi_has_watchdog: the firmware has a WDAT table that does not
+  use the RTC's ports, and acpi_no_watchdog is not set; the Intel TCO
+  cells are not made then (the WDAT watchdog drives the same timer). }
+function AcpiHasWatchdog: Boolean;
+
 implementation
 
 uses
+  Firmware.Acpi,
+  Firmware.WdatTable,
   Kernel.Options,
   Kernel.Panic,
   Kernel.Timers,
@@ -447,6 +454,17 @@ begin
     Seconds := $FFFFFFFF;
   if ArmWatchdog(LongWord(Seconds)) then
     WriteArmed;
+end;
+
+function AcpiHasWatchdog: Boolean;
+var
+  Header: PAcpiTableHeader;
+begin
+  Result := False;
+  if KernelOptionIsSet('acpi_no_watchdog') then
+    Exit;
+  Header := FindAcpiTable('WDAT', 0);
+  Result := (Header <> nil) and not WdatUsesRtc(PByte(Header), Header^.Length);
 end;
 
 end.

@@ -40,9 +40,11 @@
   out status bits cleared, NO_REBOOT set again unless the firmware left
   the timer running (Linux's WDOG_HW_RUNNING: the core pets it; here it
   is armed by default for 30 s, so it is petted), the 30 s heartbeat
-  set. Versions 1, 3, 4 and 5 and the BXT PMC's NO_REBOOT are not made
-  by any parent here (their chipsets' LPC and PMC drivers are not
-  built); the driver takes versions 2 to 6.
+  set. Parents: Drivers.LpcIch (2), Drivers.I801Smbus (4 with the
+  P2SB's SMBCTRL, 6), Drivers.IntelPmcBxt (5, NO_REBOOT through the
+  PMC's GCR: itco.no-reboot-pmc, compared under its mask as
+  intel_pmc_gcr_update does). Versions 1 and 3 come from LPC bridges
+  whose entries are not in Drivers.LpcIch.
 }
 unit Drivers.IntelTcoWatchdog;
 
@@ -93,6 +95,9 @@ var
   ChipName: array[0..31] of Char;
   Registered: TWatchdogDevice;
   WasRunning: Boolean;
+  { no_reboot_use_pmc: NO_REBOOT is PMC_CFG_NO_REBOOT_EN in the PMC's
+    GCR (itco.gcs the GCR's PMC_CFG). }
+  UsePmc: Boolean;
 
 function SecondsToTicks(Seconds: LongWord): LongWord;
 begin
@@ -140,7 +145,12 @@ begin
   Gcs^ := Value;
   FullMemoryBarrier;
   Again := Gcs^;
-  Result := Value = Again;
+  { intel_pmc_gcr_update compares only the bit; update_no_reboot_bit_mem
+    the whole register. }
+  if UsePmc then
+    Result := (Value and NoRebootBit) = (Again and NoRebootBit)
+  else
+    Result := Value = Again;
 end;
 
 { iTCO_wdt_set_timeout. }
@@ -241,6 +251,7 @@ begin
   end;
   Version := LongWord(Number);
   TcoBase := Word(GcsAddress);
+  UsePmc := ReadNumber(Node, 'itco.no-reboot-pmc', Number) and (Number <> 0);
   ChipName[0] := #0;
   if not ReadNodeTextProperty(Node, 'itco.name', @ChipName[0], SizeOf(ChipName)) then
     ChipName := 'Intel';
@@ -308,14 +319,15 @@ begin
 end;
 
 var
-  TcoMatches: array[0..2] of TDeviceMatch;
+  TcoMatches: array[0..3] of TDeviceMatch;
   TcoDescription: TDriverDescription;
 
 procedure RegisterIntelTcoWatchdogDriver;
 begin
   TcoMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'lpc-ich.itco-wdt', 0, nil);
   TcoMatches[1] := SubFunctionNameMatch(DeviceBusSubFunction, 'i801-smbus.itco-wdt', 0, nil);
-  TcoMatches[2] := EndOfMatches;
+  TcoMatches[2] := SubFunctionNameMatch(DeviceBusSubFunction, 'intel-pmc-bxt.itco-wdt', 0, nil);
+  TcoMatches[3] := EndOfMatches;
   RegisterBusDriver(TcoDescription, DeviceBusSubFunction, 'itco-wdt', @TcoMatches[0], DeviceServiceIoSystem,
     @StartTcoNode);
   TcoDescription.StopDevice := @StopTcoNode;

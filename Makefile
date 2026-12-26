@@ -2711,7 +2711,8 @@ usb4-test: $(USB4_TEST)
 # underflow (Firmware.AcpiTableChecks).
 ACPI_TABLE_TEST := build/tools/AcpiTableTest
 
-$(ACPI_TABLE_TEST): tools/AcpiTableTest/AcpiTableTest.pas kernel/firmware/Firmware.AcpiTableChecks.pas
+$(ACPI_TABLE_TEST): tools/AcpiTableTest/AcpiTableTest.pas kernel/firmware/Firmware.AcpiTableChecks.pas \
+		kernel/firmware/Firmware.WdatTable.pas
 	@mkdir -p build/tools/acpi-table-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -FEbuild/tools -FUbuild/tools/acpi-table-units $<
 

@@ -156,6 +156,7 @@ Io.AcpiEmbeddedController: ReadEmbeddedControllerAddress WriteEmbeddedController
 Io.AcpiVideoKeys: AcpiVideoHandlesBrightnessKeys
 Io.AcpiDevicePower: AcpiDevicePowerManageable AcpiDeviceStateValid AcpiDeviceUsesPowerResources AcpiDevicePowerState SetAcpiDevicePower ChooseAcpiDeviceState AcpiDeviceCanWake AcpiDeviceWakeState SetAcpiDeviceWake AcpiDeviceHasMethod AcpiStateName CountAcpiPowerResources
 Firmware.Acpi
+Firmware.WdatTable
 Firmware.AcpiConnections
 Firmware.AcpiDeviceFunctions
 Firmware.AcpiDeviceWalk
@@ -394,6 +395,12 @@ Drivers.DesignWareI2cWaiting
 # driver share.
 Drivers.HidFieldTable
 Drivers.HidSensors
+
+[library intel-p2sb]
+# Intel's P2SB bridge BAR (Linux's built-in p2sb_bar), which the i801's
+# TCO cell (Sunrise Point's NO_REBOOT) and other PCH drivers reach the
+# sideband registers through.
+Drivers.IntelP2sb
 
 [library sound-machines]
 # The sound machine tables (Linux's snd_soc_acpi_*_machines) and their

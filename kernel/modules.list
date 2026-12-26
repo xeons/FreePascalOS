@@ -711,6 +711,21 @@ roots Drivers.IntelTcoWatchdog
 entry register Drivers.IntelTcoWatchdog RegisterIntelTcoWatchdogDriver
 rule sub sub:lpc-ich.itco-wdt
 rule sub sub:i801-smbus.itco-wdt
+rule sub sub:intel-pmc-bxt.itco-wdt
+
+module wdat-wdt
+description The ACPI watchdog (WDAT; wdat_wdt)
+arch amd64
+class system
+roots Drivers.WdatWatchdog
+entry io-system-started Drivers.WdatWatchdog StartWdatWatchdog
+
+module intel-pmc-bxt
+description Intel Broxton, Apollo Lake and Gemini Lake PMC: its TCO watchdog cell (intel_pmc_bxt)
+arch amd64
+roots Drivers.IntelPmcBxt
+entry register Drivers.IntelPmcBxt RegisterIntelPmcBxtDriver
+rule acpi acpi:INT34D2
 
 module amd-fch-smbus
 description AMD FCH SMBus function: its TCO watchdog cell

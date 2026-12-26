@@ -68,7 +68,7 @@ From the survey's per-machine gaps and class entries:
 | Item | Machine | Linux 7.3.7 | State |
 |---|---|---|---|
 | SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` | built: see "As built" |
-| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) | built for version 6 (MSI) and 2 (QEMU); the Acer's and Asus's Gemini Lake and Apollo Lake have it behind the PMC (`intel_pmc_bxt`), not built |
+| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) | built: versions 2 (QEMU), 4 (P2SB), 5 (the Broxton PMC: Acer, Asus), 6 (MSI); and WDAT |
 | PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` |
 | Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` |
 | AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` |
@@ -435,12 +435,22 @@ the ISA bridge driver's (the ACPI devices below it) and gets an
 `amd-fch-smbus` as its driver, which makes the SP5100's sub-function
 (i2c-piix4 not built yet). `Io.Watchdog` now gives a watchdog
 registered after its policy ran (a demand module) the policy then.
-Differences kept: WDAT (`acpi_has_watchdog`, the ACPI watchdog Linux
-prefers when the firmware has one) has no driver, so the TCO is used
-whatever the firmware says; Sunrise Point's TCO (P2SB) and Broxton's
-PMC are not made. Tests: `make tco-watchdog-qemu-test` (8 checks).
-On the MSI, the log says `[watchdog] Found a Intel PCH TCO device
-(Version=6, TCOBASE=0x...)`; on the Framework 16 `[watchdog] Using
+Then `acpi_watchdog.c`, `wdat_wdt.c`, `p2sb.c` and `intel_pmc_bxt.c`
+(read before, compared after: the WDAT header and entry offsets, its
+refusals, the actions' arithmetic, P2SBC's hide bit and the Goldmont
+place, SBREG_SMBCTRL, the PMC's GCR and TCO offsets and
+PMC_CFG_NO_REBOOT_EN): the WDAT watchdog (`wdat-wdt`), the P2SB library
+for Sunrise Point's TCO, the Broxton PMC's TCO cell; the Intel cells
+are not made while the firmware has a WDAT table, as in Linux. Kept
+different: the WDAT watchdog has no node and no sleep stop; the PMC's
+SCU IPC, P-unit and telemetry cells are not built. Tests: `make
+tco-watchdog-qemu-test` (15 checks, with a WDAT table on the second
+boot), `make acpi-table-test` (the WDAT parser).
+On the MSI, the log says `[wdat] ACPI watchdog: ...` if its firmware
+has a WDAT table, else `[watchdog] Found a Intel PCH TCO device
+(Version=6, TCOBASE=0x...)`; on the Acer and Asus (Gemini Lake, Apollo
+Lake) `[intel-pmc-bxt] TCO watchdog at ports 0x...` and `Found a Apollo
+Lake SoC TCO device (Version=5, ...)` (or the WDAT line); on the Framework 16 `[watchdog] Using
 0xFEB00000 for watchdog MMIO address (SB800 TCO timer)`; boot with
 `watchdog=30` to arm either and see `armed for 30 s`.
 

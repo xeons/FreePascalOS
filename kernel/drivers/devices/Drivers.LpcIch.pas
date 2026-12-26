@@ -30,9 +30,8 @@
   (Drivers.IntelTcoWatchdog) with iTCO version 2. Linux's table has
   every LPC bridge from the ICH0 on; only the ICH9 family's entries are
   here (the other chips' TCO versions and GPIO, SPI and pin control
-  cells are not built), and ACPI's WDAT watchdog, which Linux prefers
-  when the firmware has one (acpi_has_watchdog), is not built, so the
-  TCO is used whatever WDAT says.
+  cells are not built). When the firmware has a WDAT table the TCO is
+  left to it (acpi_has_watchdog, Drivers.WdatWatchdog).
 }
 unit Drivers.LpcIch;
 
@@ -55,6 +54,7 @@ uses
   Io.DeviceManager,
   Io.SubFunctionMatching,
   Io.SubFunctions,
+  Io.Watchdog,
   Debug.Output;
 
 const
@@ -119,6 +119,11 @@ begin
   if Chip < 0 then
   begin
     SetNodeReason(Node, 'an LPC bridge whose cells this driver does not know (only the ICH9 family''s)');
+    Exit(DeviceStartDeclined);
+  end;
+  if AcpiHasWatchdog then
+  begin
+    SetNodeReason(Node, 'the firmware''s WDAT watchdog is used instead of the TCO');
     Exit(DeviceStartDeclined);
   end;
   Base := PciRead32(Pci, AcpiBase) and AcpiBaseMask;

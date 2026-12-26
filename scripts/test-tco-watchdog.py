@@ -28,6 +28,12 @@ after the watchdog policy ran, is armed when it registers. Checks that
     started once (a pet that failed would have let QEMU reset it);
   - devices tree shows the sub-function bound by itco-wdt.
 
+Then again with a WDAT table (QEMU's -acpitable) whose actions drive the
+same TCO, as Intel's firmware writes them (TCO_RLD, TCOv2_TMR, TCO1_CNT's
+halt bit, TCO2_STS, and GCS's NO_REBOOT in the RCBA for SET_REBOOT):
+wdat-wdt drives it, lpc-ich leaves the TCO to it (acpi_has_watchdog),
+it is armed for 4 s and the machine is up, started once, 25 s later.
+
     test-tco-watchdog.py <esp-directory> <system-disk-image>
 
 Prints "TCO WATCHDOG TEST PASSED" and exits with 0 when every check
@@ -35,6 +41,7 @@ passed.
 """
 import os
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -55,6 +62,35 @@ subprocess.run([os.path.join(scripts, 'make-disk-image.sh'), esp, esp_image], ch
                stdout=subprocess.DEVNULL)
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 
+
+def wdat_table():
+    """A WDAT for q35's TCO at ports 660h (ACPI base 600h + 60h)."""
+    def entry(action, instruction, space, width, offset, address, value, mask):
+        # action, instruction, reserved; generic address (space, bit
+        # width, bit offset, access width, address); value, mask.
+        return struct.pack('<BBHBBBBQII', action, instruction, 0, space, width * 8, offset,
+                           {1: 1, 2: 2, 4: 3}[width], address, value, mask)
+    io, memory, preserve = 1, 0, 0x80
+    entries = [
+        entry(1, 2, io, 2, 0, 0x660, 1, 0x3FF),                       # RESET: TCO_RLD
+        entry(6, 3 | preserve, io, 2, 0, 0x672, 0, 0x3FF),            # SET_COUNTDOWN: TCOv2_TMR
+        entry(4, 1, io, 2, 0, 0x660, 0, 0x3FF),                       # GET_CURRENT_COUNTDOWN
+        entry(8, 0, io, 2, 11, 0x668, 0, 1),                          # GET_RUNNING_STATE
+        entry(9, 2 | preserve, io, 2, 11, 0x668, 0, 1),               # SET_RUNNING_STATE
+        entry(11, 2 | preserve, io, 2, 11, 0x668, 1, 1),              # SET_STOPPED_STATE
+        entry(17, 2 | preserve, memory, 4, 5, 0xFED1F410, 0, 1),      # SET_REBOOT: GCS NO_REBOOT
+        entry(32, 0, io, 2, 1, 0x666, 1, 1),                          # GET_STATUS: SECOND_TO_STS
+        entry(33, 2, io, 2, 1, 0x666, 1, 1),                          # SET_STATUS
+    ]
+    body = struct.pack('<IHBBB3sIIIB3sI', 32, 0xFFFF, 0xFF, 0xFF, 0xFF, b'\0' * 3, 600, 0x3FF, 4, 1, b'\0' * 3,
+                       len(entries)) + b''.join(entries)
+    length = 36 + len(body)
+    header = struct.pack('<4sIBB6s8sI4sI', b'WDAT', length, 1, 0, b'FPOS  ', b'TESTWDAT', 1, b'FPOS', 1)
+    table = bytearray(header + body)
+    table[9] = (-sum(table)) & 0xFF
+    return bytes(table)
+
+
 machine = SerialMachine(work, 'TCO WATCHDOG', [
     '-drive', 'format=raw,file=' + esp_image,
     '-drive', 'format=raw,file=' + os.path.join(work, 'system.img')], memory='1G')
@@ -74,6 +110,32 @@ check('devices tree has the TCO sub-function', 'Intel TCO watchdog' in text, tex
 check('nothing panicked', 'KERNEL PANIC' not in log)
 
 machine.power_off()
-machine.finish()
+machine.save_log()
+
+# The same TCO through the firmware's WDAT table.
+wdat = os.path.join(work, 'wdat.dat')
+with open(wdat, 'wb') as output:
+    output.write(wdat_table())
+machine2 = SerialMachine(work, 'TCO WATCHDOG', [
+    '-drive', 'format=raw,file=' + esp_image,
+    '-drive', 'format=raw,file=' + os.path.join(work, 'system.img'),
+    '-acpitable', 'file=' + wdat], memory='1G', log_name='serial-wdat.log')
+machine2.checks = machine.checks
+machine2.wait_for_shell()
+machine2.collect(25)
+log = bytes(machine2.received).decode(errors='replace').replace('\r', '')
+lines = '\n'.join(line for line in log.split('\n') if 'watchdog' in line or 'wdat' in line or 'lpc-ich' in line)
+check = machine2.check
+check('wdat: wdat-wdt read the table\'s 9 actions', '[wdat] ACPI watchdog: 9 actions, period 600 ms, 3 to 613 s' in log,
+      lines)
+check('wdat: lpc-ich left the TCO to it', 'Found a ICH9 TCO device' not in log and
+      '[lpc-ich] ICH9 LPC bridge: TCO watchdog at' not in log, lines)
+check('wdat: armed for 4 s', 'ACPI watchdog (WDAT) armed for 4 s' in log, lines)
+text = machine2.shell('echo up', 'UP')
+check('wdat: the shell answers 25 s later', 'UP DONE 0' in text, text[-400:])
+check('wdat: the machine started once', log.count(' - kernel starting') == 1)
+check('wdat: nothing panicked', 'KERNEL PANIC' not in log)
+machine2.power_off()
+machine2.finish()
 for name in ('system.img', 'esp.img'):
     os.remove(os.path.join(work, name))

@@ -37,9 +37,9 @@
   The TCO watchdog (i801_add_tco): on the PCHs Linux marks
   FEATURE_TCO_CNL, when TCOCTL (54h) has bit 8, the itco-wdt
   sub-function with TCOBASE (50h, bit 0 cleared) and iTCO version 6
-  (Drivers.IntelTcoWatchdog). FEATURE_TCO_SPT's (Sunrise Point to Comet
-  Lake V) needs NO_REBOOT through the P2SB bridge, which is not built:
-  said in the log, no sub-function. Linux skips both when the firmware
+  (Drivers.IntelTcoWatchdog); FEATURE_TCO_SPT's (Sunrise Point to Comet
+  Lake V): version 4, NO_REBOOT in SMBCTRL at the P2SB's BAR plus
+  C6000Ch (CF000Ch on Denverton; Drivers.IntelP2sb). Linux skips both when the firmware
   has a WDAT table (acpi_has_watchdog), whose driver is not built here:
   the TCO is used then too.
 
@@ -102,8 +102,10 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.RuntimePower,
+  Io.Watchdog,
   Io.SubFunctionMatching,
   Io.SubFunctions,
+  Drivers.IntelP2sb,
   Drivers.I801SmbusTransactions,
   Debug.Output;
 
@@ -365,6 +367,9 @@ const
   TcoBaseRegister = $50;
   TcoControlRegister = $54;
   TcoControlEnable = $100;
+  { SBREG_SMBCTRL, SBREG_SMBCTRL_DNV. }
+  SidebandSmbusControl = $C6000C;
+  SidebandSmbusControlDenverton = $CF000C;
 
 function I801TcoKind(DeviceId: Word): LongInt;
 var
@@ -388,9 +393,12 @@ var
   Base, Control: LongWord;
   Identity: TSubFunctionIdentity;
   Cell: PDeviceNode;
+  SidebandStart, SidebandLength: QWord;
 begin
+  SidebandStart := 0;
   Kind := I801TcoKind(Pci^.DeviceId);
-  if Kind = 0 then
+  { "If we have ACPI based watchdog use that instead". }
+  if (Kind = 0) or AcpiHasWatchdog then
     Exit;
   Base := PciRead32(Pci, TcoBaseRegister);
   Control := PciRead32(Pci, TcoControlRegister);
@@ -398,9 +406,17 @@ begin
     Exit;
   if Kind = 1 then
   begin
-    DebugWriteTag('i801');
-    DebugWriteLine('the TCO watchdog''s NO_REBOOT is behind the P2SB bridge, which is not built: not made');
-    Exit;
+    { i801_add_tco_spt: NO_REBOOT in SMBCTRL through the P2SB. }
+    if not P2sbBar(0, SidebandStart, SidebandLength) then
+    begin
+      DebugWriteTag('i801');
+      DebugWriteLine('failed to create iTCO device (no P2SB BAR)');
+      Exit;
+    end;
+    if Pci^.DeviceId = $19DF then
+      SidebandStart := SidebandStart + SidebandSmbusControlDenverton
+    else
+      SidebandStart := SidebandStart + SidebandSmbusControl;
   end;
   ZeroMemory(@Identity, SizeOf(Identity));
   CopyText(@Identity.Name[0], 'i801-smbus.itco-wdt', SizeOf(Identity.Name));
@@ -408,7 +424,13 @@ begin
   if Cell = nil then
     Exit;
   LockDeviceTree;
-  SetNodeIntegerProperty(Cell, 'itco.version', 6);
+  if Kind = 1 then
+  begin
+    SetNodeIntegerProperty(Cell, 'itco.version', 4);
+    SetNodeIntegerProperty(Cell, 'itco.gcs', SidebandStart);
+  end
+  else
+    SetNodeIntegerProperty(Cell, 'itco.version', 6);
   SetNodeIntegerProperty(Cell, 'itco.tco-base', Base and not LongWord(1));
   SetNodeTextProperty(Cell, 'itco.name', 'Intel PCH');
   UnlockDeviceTree;
