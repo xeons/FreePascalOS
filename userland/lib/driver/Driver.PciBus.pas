@@ -45,7 +45,6 @@ interface
 uses
   SysUtils,
   Abi.SystemCalls,
-  PendingDriversAbi,
   Driver.Bus;
 
 type

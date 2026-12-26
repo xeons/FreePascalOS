@@ -274,7 +274,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Runtime.Atomic,
-  PendingDriversAbi,
+  Abi.SystemCalls,
   Memory.Layout,
   Memory.PhysicalPages,
   Kernel.PriorityLevel,

@@ -71,7 +71,6 @@ uses
   Relay.Buses,
   Relay.I2cDevices,
   Relay.PciDevices,
-  PendingDriversAbi,
   Debug.Output;
 
 type

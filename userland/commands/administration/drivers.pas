@@ -146,6 +146,9 @@ begin
   Add(DriverGrantGpio, 'GPIO');
   Add(DriverGrantAcpi, 'ACPI');
   Add(DriverGrantHid, 'HID');
+  Add(DriverGrantPci, 'PCI');
+  Add(DriverGrantDma, 'DMA');
+  Add(DriverGrantPorts, 'ports');
 end;
 
 procedure List;

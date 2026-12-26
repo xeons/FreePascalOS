@@ -619,17 +619,11 @@ $(DEVICES_LIBRARY): $(CORE_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/devi
 # libdriver: what user-mode drivers are built on (the device bus over a
 # grant, recorded or replayed; the driver object layer; the request
 # stream and the host's dispatcher).
-# PENDING ABI: shared/PendingDriversAbi.pas (U5's PCI grants) is built
-# into libdriver (copied beside its objects, where the drivers and the
-# programs built with libdriver find it) until Abi.Drivers.inc has it;
-# the commit marked ABI-DEPENDENT removes the copy.
-$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas) shared/PendingDriversAbi.pas \
-	shared/PendingDriversAbi.inc
+$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
 	@rm -rf $(DRIVER_LIBRARY_OBJECTS)
 	@mkdir -p $(DRIVER_LIBRARY_OBJECTS)
-	cp shared/PendingDriversAbi.pas $(DRIVER_LIBRARY_OBJECTS)/
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/driver \
-		-Fu$(DRIVER_LIBRARY_OBJECTS) -FU$(DRIVER_LIBRARY_OBJECTS) userland/lib/driver/Driver.Contents.pas
+		-FU$(DRIVER_LIBRARY_OBJECTS) userland/lib/driver/Driver.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdriver.so -o $@ \
 		$(DRIVER_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
 

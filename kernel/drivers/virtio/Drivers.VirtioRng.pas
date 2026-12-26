@@ -55,7 +55,7 @@ uses
   Io.PciBus,
   Io.TextBuffers,
   Io.EntropySources,
-  PendingDriversAbi,
+  Abi.SystemCalls,
   Relay.Index,
   Relay.PciDevices,
   Drivers.VirtioPci;

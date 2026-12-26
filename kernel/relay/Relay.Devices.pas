@@ -83,7 +83,6 @@ procedure BlankRelaySetup(out Setup: TRelaySetup);
 implementation
 
 uses
-  PendingDriversAbi,
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,

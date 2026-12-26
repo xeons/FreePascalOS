@@ -47,7 +47,6 @@ uses
   SysUtils,
   Classes,
   Abi.SystemCalls,
-  PendingDriversAbi,
   Relay.PciPolicy,
   Driver.Bus,
   Driver.PciBus;

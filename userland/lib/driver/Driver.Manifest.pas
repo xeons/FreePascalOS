@@ -93,8 +93,7 @@ interface
 uses
   SysUtils,
   Classes,
-  Abi.SystemCalls,
-  PendingDriversAbi;
+  Abi.SystemCalls;
 
 type
   EManifest = class(Exception);

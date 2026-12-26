@@ -107,7 +107,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingDriversAbi,
   Runtime.Memory,
   Runtime.Text,
   Runtime.Atomic,

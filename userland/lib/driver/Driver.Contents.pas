@@ -67,7 +67,6 @@ uses
   Driver.GrantHidBus,
   Driver.Manifest,
   Driver.UsbAccessRules,
-  PendingDriversAbi,
   Driver.PciBus,
   Driver.GrantPciBus,
   Driver.VirtioPci;

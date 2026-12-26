@@ -59,7 +59,6 @@ interface
 uses
   SysUtils,
   Abi.SystemCalls,
-  PendingDriversAbi,
   Driver.Bus,
   Driver.PciBus;
 

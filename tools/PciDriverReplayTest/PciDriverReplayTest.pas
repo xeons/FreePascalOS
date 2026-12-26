@@ -39,7 +39,6 @@ uses
   SysUtils,
   Classes,
   Abi.SystemCalls,
-  PendingDriversAbi,
   TestChecks,
   Driver.Objects,
   Driver.Bus,

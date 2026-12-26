@@ -52,7 +52,6 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
-  PendingDriversAbi,
   Memory.KernelHeap,
   Kernel.Events,
   Kernel.SpinLock,

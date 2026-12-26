@@ -60,7 +60,6 @@ uses
   SysUtils,
   Classes,
   Abi.SystemCalls,
-  PendingDriversAbi,
   Driver.Bus,
   Driver.PciBus,
   Driver.Objects;

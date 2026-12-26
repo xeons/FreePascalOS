@@ -71,7 +71,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingDriversAbi,
   Io.DeviceMatching,
   Io.DeviceNodes;
 

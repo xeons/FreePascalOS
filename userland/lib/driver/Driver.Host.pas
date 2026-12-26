@@ -109,8 +109,7 @@ uses
   Driver.GrantUsbBus,
   Driver.GrantI2cBus,
   Driver.GrantHidBus,
-  Driver.GrantPciBus,
-  PendingDriversAbi;
+  Driver.GrantPciBus;
 
 const
   OurLowestMajor = 1;

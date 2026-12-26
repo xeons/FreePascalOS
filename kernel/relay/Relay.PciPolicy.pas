@@ -56,7 +56,7 @@ unit Relay.PciPolicy;
 interface
 
 uses
-  PendingDriversAbi;
+  Abi.SystemCalls;
 
 const
   PciPolicyMaximumVendorCapabilities = 8;

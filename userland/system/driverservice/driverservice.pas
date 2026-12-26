@@ -61,7 +61,6 @@ uses
   Sys.Jobs,
   Util.Logins,
   Driver.Manifest,
-  PendingDriversAbi,
   DriverService.UsbAccess;
 
 const

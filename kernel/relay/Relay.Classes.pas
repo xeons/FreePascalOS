@@ -79,7 +79,6 @@ uses
   Relay.SensorClass,
   Relay.CameraClass,
   Relay.SerialClass,
-  PendingDriversAbi,
   Relay.RandomClass,
   Relay.InputClass,
   Relay.BlockClass;

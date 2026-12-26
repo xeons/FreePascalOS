@@ -36,7 +36,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingDriversAbi,
   Driver.Bus,
   Driver.GrantBus,
   Driver.PciBus;

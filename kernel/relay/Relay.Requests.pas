@@ -96,7 +96,6 @@ implementation
 uses
   Runtime.Memory,
   Abi.SystemCalls,
-  PendingDriversAbi,
   DriverRings,
   Kernel.Events,
   Kernel.SpinLock,
