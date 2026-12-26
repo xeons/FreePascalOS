@@ -600,6 +600,7 @@ begin
   Display^.Number := RegisteredDisplayCount;
   Display^.Adapter := Adapter;
   Display^.OwnerNode := CurrentLedgerOwner;
+  NoteDisplayDriverModule(Display);
   Display^.State := DisplayAttached;
   ReadDpiOption(Display);
   ChoosePhysicalSize(Display);

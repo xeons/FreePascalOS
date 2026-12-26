@@ -141,7 +141,9 @@ var
   { A provider registered after the thread's start (a module's), and
     whether each kind was started. }
   ProvidersAdded: Boolean;
-  ControllerWasStarted: Boolean;
+  { The controller's registration started (Power.PlatformProviders'
+    generation; 0: none yet). }
+  StartedControllerGeneration: QWord;
   IdleDeviceWasStarted: Boolean;
   InputSource: Word;
   { The ac or button driver's list changed (noted by their hook). }
@@ -431,11 +433,13 @@ procedure TakeControllerLid;
 var
   Controller: TPlatformControllerOperations;
   Open: Boolean;
+  Known: Boolean;
 begin
-  Controller := PlatformController;
-  if (Devices.Lid <> nil) or not Assigned(Controller.ReadLid) then
+  if (Devices.Lid <> nil) or not AcquirePlatformController(Controller) then
     Exit;
-  if Controller.ReadLid(Open) then
+  Known := Assigned(Controller.ReadLid) and Controller.ReadLid(Open);
+  ReleasePlatformController(Controller);
+  if Known then
     TakeLidState(Open);
 end;
 
@@ -506,6 +510,19 @@ begin
   ReadStandbyConstraints;
 end;
 
+
+{ Before the summary's message: the controller's routine may log. }
+function ControllerIsPresent: Boolean;
+var
+  Controller: TPlatformControllerOperations;
+begin
+  Result := False;
+  if not AcquirePlatformController(Controller) then
+    Exit;
+  Result := Assigned(Controller.IsPresent) and Controller.IsPresent();
+  ReleasePlatformController(Controller);
+end;
+
 { What was found, in one line: "[platform] lid yes, AC adapters 1,
   backlight yes, embedded controller none". A desktop or a virtual
   machine has none of them. }
@@ -525,7 +542,7 @@ begin
   else
     DebugWrite('no');
   DebugWrite(', embedded controller ');
-  if Assigned(PlatformController.IsPresent) and PlatformController.IsPresent() then
+  if ControllerIsPresent then
     DebugWriteLine('Framework')
   else
     DebugWriteLine('none');
@@ -689,16 +706,28 @@ end;
   controller's driver (Power.PlatformProviders) lets go of it and takes
   it back with its cells. }
 function StopChromeEc(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+var
+  Controller: TPlatformControllerOperations;
 begin
-  if Assigned(PlatformController.Stop) then
-    PlatformController.Stop();
+  if AcquirePlatformController(Controller) then
+  begin
+    if Assigned(Controller.Stop) then
+      Controller.Stop();
+    ReleasePlatformController(Controller);
+  end;
   Result := True;
 end;
 
 function ChromeEcStarted(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+var
+  Controller: TPlatformControllerOperations;
 begin
-  if Assigned(PlatformController.Started) then
-    PlatformController.Started(Node);
+  if AcquirePlatformController(Controller) then
+  begin
+    if Assigned(Controller.Started) then
+      Controller.Started(Node);
+    ReleasePlatformController(Controller);
+  end;
   Result := True;
 end;
 
@@ -727,12 +756,17 @@ end;
 { The controller and the idle device not started yet, if registered
   now; True if one was. }
 function StartNewProviders: Boolean;
+var
+  Controller: TPlatformControllerOperations;
+  Generation: QWord;
 begin
   Result := False;
-  if not ControllerWasStarted and Assigned(PlatformController.Start) then
+  Generation := PlatformControllerGeneration;
+  if (Generation <> StartedControllerGeneration) and AcquirePlatformController(Controller) then
   begin
-    ControllerWasStarted := True;
-    PlatformController.Start(Devices.HasChromeEc);
+    StartedControllerGeneration := Generation;
+    Controller.Start(Devices.HasChromeEc);
+    ReleasePlatformController(Controller);
     TakeControllerLid;
     Result := True;
   end;
@@ -748,6 +782,19 @@ procedure NoteProviderAdded;
 begin
   ProvidersAdded := True;
   SignalEvent(WorkArrived);
+end;
+
+{ The controller's poll, counted in its table's calls (its module may
+  be unloading). }
+procedure PollController;
+var
+  Controller: TPlatformControllerOperations;
+begin
+  if not AcquirePlatformController(Controller) then
+    Exit;
+  if Assigned(Controller.Poll) then
+    Controller.Poll();
+  ReleasePlatformController(Controller);
 end;
 
 procedure RunPlatform(Context: Pointer);
@@ -797,8 +844,7 @@ begin
     if UptimeMilliseconds < NextSlowPoll then
       Continue;
     NextSlowPoll := UptimeMilliseconds + PollMilliseconds;
-    if Assigned(PlatformController.Poll) then
-      PlatformController.Poll();
+    PollController;
     RefreshKeyboardBacklight;
     TakeControllerLid;
   end;
@@ -840,10 +886,13 @@ begin
   end;
   if AutoBrightness then
     State.Flags := State.Flags or PlatformAutoBrightness;
-  Controller := PlatformController;
-  if Assigned(Controller.GetUsbCPorts) and
-     Controller.GetUsbCPorts(State.UsbCPortCount, State.UsbCPorts, State.ChargerInputMilliwatts) then
-    State.Flags := State.Flags or PlatformHasUsbCPorts;
+  if AcquirePlatformController(Controller) then
+  begin
+    if Assigned(Controller.GetUsbCPorts) and
+       Controller.GetUsbCPorts(State.UsbCPortCount, State.UsbCPorts, State.ChargerInputMilliwatts) then
+      State.Flags := State.Flags or PlatformHasUsbCPorts;
+    ReleasePlatformController(Controller);
+  end;
   if CanSuspend and (PreferredSuspendWay = SuspendWayIdle) then
     State.Flags := State.Flags or PlatformSuspendsToIdle;
   GetIdleSleepReport(Sleep);
@@ -862,6 +911,7 @@ end;
 procedure GetPlatformState(out State: TAbiPlatformState);
 var
   PreviousLevel: TPriorityLevel;
+  Controller: TPlatformControllerOperations;
 begin
   ZeroMemory(@State, SizeOf(State));
   State.BatteryCycleCount := BatteryValueUnknown;
@@ -888,8 +938,12 @@ begin
     if BacklightIsBlanked then
       State.Flags := State.Flags or PlatformBacklightBlanked;
   end;
-  if Assigned(PlatformController.AddState) then
-    PlatformController.AddState(State);
+  if AcquirePlatformController(Controller) then
+  begin
+    if Assigned(Controller.AddState) then
+      Controller.AddState(State);
+    ReleasePlatformController(Controller);
+  end;
   AddLaptopExtras(State);
 end;
 
@@ -919,8 +973,9 @@ function SetPlatformControl(Control: LongWord; Value: QWord): LongInt;
 var
   Controller: TPlatformControllerOperations;
   Usb4: TUsb4ControlOperations;
+  Held: Boolean;
 begin
-  Controller := PlatformController;
+  Held := AcquirePlatformController(Controller);
   Usb4 := Usb4Controls;
   case Control of
     PlatformControlChargeLimit:
@@ -957,6 +1012,8 @@ begin
   else
     Result := ErrorInvalidArgument;
   end;
+  if Held then
+    ReleasePlatformController(Controller);
 end;
 
 end.

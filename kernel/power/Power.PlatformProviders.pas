@@ -39,6 +39,16 @@
   it started: the thread is told (SetProviderAddedHook) and starts the
   new controller or idle device as it would have at its own start. A
   routine left nil is skipped (its control answers ErrorUnsupported).
+
+  The controller's table is handed back when its module unloads
+  (UnregisterPlatformController, from the module's finalization, as a
+  Linux platform driver's module_exit undoes its registration): calls
+  into it are counted (AcquirePlatformController and
+  ReleasePlatformController, the table's rundown), the table is emptied
+  and the unregistration waits for the calls in it to return, so
+  nothing of the module is referenced or running when its memory goes.
+  A new registration has a new generation (PlatformControllerGeneration),
+  which the platform thread starts again.
 }
 unit Power.PlatformProviders;
 
@@ -108,21 +118,47 @@ type
   TProviderAddedHook = procedure;
 
 procedure RegisterPlatformController(constref Operations: TPlatformControllerOperations);
+{ The table whose Start is Operations.Start (the module's) is emptied
+  and the calls in it waited for (at most WaitMilliseconds; False if
+  one was still in it). Passive level. }
+function UnregisterPlatformController(constref Operations: TPlatformControllerOperations;
+  WaitMilliseconds: QWord = 5000): Boolean;
+{ The table for a call: False (nothing to release) when none is
+  registered or it is going; else the caller calls it, then
+  ReleasePlatformController. }
+function AcquirePlatformController(out Operations: TPlatformControllerOperations): Boolean;
+{ Operations is cleared: a copy of the table left in a frame that stays
+  live (the platform thread's, waiting) would hold the module's routines
+  for the unload's stack scan. }
+procedure ReleasePlatformController(var Operations: TPlatformControllerOperations);
+{ Counts the controller's registrations. }
+function PlatformControllerGeneration: QWord;
 procedure RegisterLowPowerIdleDevice(constref Operations: TLowPowerIdleOperations);
 procedure RegisterUsb4Controls(constref Operations: TUsb4ControlOperations);
 
 { The platform thread's: called after a table is registered. }
 procedure SetProviderAddedHook(Hook: TProviderAddedHook);
 
-{ The core's side: the tables as registered (all nil without a driver). }
-function PlatformController: TPlatformControllerOperations;
+{ The core's side: the tables as registered (all nil without a driver;
+  the controller's through AcquirePlatformController). }
 function LowPowerIdleDevice: TLowPowerIdleOperations;
 function Usb4Controls: TUsb4ControlOperations;
 
 implementation
 
+uses
+  Runtime.Memory,
+  Runtime.Atomic,
+  Kernel.Clock,
+  Kernel.Scheduler;
+
 var
   Controller: TPlatformControllerOperations;
+  { Calls in the controller's routines now, and whether it is going (no
+    new call). }
+  ControllerCalls: Int64;
+  ControllerGoing: PtrUInt;
+  ControllerGenerationCount: QWord;
   IdleDevice: TLowPowerIdleOperations;
   Usb4: TUsb4ControlOperations;
   ProviderAdded: TProviderAddedHook;
@@ -135,8 +171,59 @@ end;
 procedure RegisterPlatformController(constref Operations: TPlatformControllerOperations);
 begin
   Controller := Operations;
+  Inc(ControllerGenerationCount);
+  FullMemoryBarrier;
+  AtomicExchange(ControllerGoing, 0);
   if Assigned(ProviderAdded) then
     ProviderAdded();
+end;
+
+function UnregisterPlatformController(constref Operations: TPlatformControllerOperations;
+  WaitMilliseconds: QWord): Boolean;
+var
+  GiveUpAt: QWord;
+begin
+  Result := True;
+  if not Assigned(Controller.Start) or (Pointer(Controller.Start) <> Pointer(Operations.Start)) then
+    Exit;
+  AtomicExchange(ControllerGoing, 1);
+  FullMemoryBarrier;
+  GiveUpAt := UptimeMilliseconds + WaitMilliseconds;
+  while ControllerCalls <> 0 do
+  begin
+    if UptimeMilliseconds > GiveUpAt then
+    begin
+      Result := False;
+      Break;
+    end;
+    SleepMilliseconds(1);
+  end;
+  ZeroMemory(@Controller, SizeOf(Controller));
+end;
+
+function AcquirePlatformController(out Operations: TPlatformControllerOperations): Boolean;
+begin
+  AtomicIncrement(ControllerCalls);
+  FullMemoryBarrier;
+  if (AtomicLoad(ControllerGoing) <> 0) or not Assigned(Controller.Start) then
+  begin
+    AtomicDecrement(ControllerCalls);
+    ZeroMemory(@Operations, SizeOf(Operations));
+    Exit(False);
+  end;
+  Operations := Controller;
+  Result := True;
+end;
+
+procedure ReleasePlatformController(var Operations: TPlatformControllerOperations);
+begin
+  ZeroMemory(@Operations, SizeOf(Operations));
+  AtomicDecrement(ControllerCalls);
+end;
+
+function PlatformControllerGeneration: QWord;
+begin
+  Result := ControllerGenerationCount;
 end;
 
 procedure RegisterLowPowerIdleDevice(constref Operations: TLowPowerIdleOperations);
@@ -149,11 +236,6 @@ end;
 procedure RegisterUsb4Controls(constref Operations: TUsb4ControlOperations);
 begin
   Usb4 := Operations;
-end;
-
-function PlatformController: TPlatformControllerOperations;
-begin
-  Result := Controller;
 end;
 
 function LowPowerIdleDevice: TLowPowerIdleOperations;

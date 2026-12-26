@@ -44,6 +44,14 @@
   display is held; for an unbind it fails (what needs a driver answers
   ErrorNoDevice); a held one no driver took back when the node settles
   fails too. It stays (its device, its opener) until a driver comes.
+
+  When the module of the driver that registered a detached display is
+  unloaded (Io.DeviceManager's driver going routine), the display hands
+  the module's state back: its adapter's routines and context are
+  cleared and its driver's name copied into the display, so nothing of
+  the module's memory is referenced from here (drm_dev_unplug leaves
+  the drm_device to its last user, the driver's code gone with the
+  module). The display waits for the next driver as before.
 }
 unit Drivers.DisplayHolds;
 
@@ -64,6 +72,10 @@ procedure RegisterDisplayHolds;
   the driver of the device holding its framebuffer (Message says so).
   Passive level. }
 procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter; Message: PChar = nil);
+{ Display was registered or taken back by the current ledger owner's
+  driver: its module is noted (its state is handed back when the module
+  goes). }
+procedure NoteDisplayDriverModule(Display: PDisplay);
 
 { Linux's aperture_remove_conflicting_pci_devices, for a display driver
   started after the console step (its module loaded later) on Node: if
@@ -236,12 +248,73 @@ begin
   end;
 end;
 
+procedure ForgetDisplayDriver(Driver: PDriverDescription); forward;
+
+var
+  GoingRoutineAdded: Boolean;
+
+procedure NoteDisplayDriverModule(Display: PDisplay);
+var
+  Node: PDeviceNode;
+begin
+  Display^.DriverModule := 0;
+  Display^.GoneDriverName[0] := #0;
+  if CurrentLedgerOwner = LedgerOwnerKernel then
+    Exit;
+  { Its node is starting its driver (nodes are never freed; as
+    Io.DeviceQueues finds a queue's). }
+  Node := FindDeviceNode(CurrentLedgerOwner);
+  if (Node <> nil) and (Node^.Driver <> nil) then
+    Display^.DriverModule := Node^.Driver^.Module;
+  { A module's display: told when a driver goes (the device manager is
+    up by the time any driver starts). }
+  if (Display^.DriverModule <> 0) and not GoingRoutineAdded then
+  begin
+    GoingRoutineAdded := True;
+    AddDriverGoingRoutine(@ForgetDisplayDriver);
+  end;
+end;
+
+{ A driver unregistered (its module going): each detached display its
+  module's driver registered drops what points into the module. Its
+  calls were waited for when it was detached; none can begin while it
+  stays detached. }
+procedure ForgetDisplayDriver(Driver: PDriverDescription);
+var
+  Number: LongInt;
+  Display: PDisplay;
+begin
+  if Driver^.Module = 0 then
+    Exit;
+  for Number := 0 to RegisteredDisplayCount - 1 do
+  begin
+    Display := Displays[Number];
+    if (Display^.DriverModule <> Driver^.Module) or not DisplayIsDetached(Display) then
+      Continue;
+    WaitForCalls(Display, 1000);
+    if Display^.Adapter.DriverName <> nil then
+      CopyText(@Display^.GoneDriverName[0], Display^.Adapter.DriverName, SizeOf(Display^.GoneDriverName))
+    else
+      CopyText(@Display^.GoneDriverName[0], 'firmware', SizeOf(Display^.GoneDriverName));
+    Display^.Adapter.SetMode := nil;
+    Display^.Adapter.Flush := nil;
+    Display^.Adapter.UpdateCursor := nil;
+    Display^.Adapter.Context := nil;
+    Display^.Adapter.DriverName := @Display^.GoneDriverName[0];
+    Display^.Adapter.Capabilities := Display^.Adapter.Capabilities and
+      not (DisplayCapabilityNeedsFlush or DisplayCapabilityHardwareCursor);
+    Display^.DriverModule := 0;
+    SayDisplay(Display, ': its driver''s module went; it waits for a driver');
+  end;
+end;
+
 procedure ReattachDisplay(Display: PDisplay; const Adapter: TDisplayAdapter; Message: PChar);
 var
   Pitch: QWord;
 begin
   Display^.Adapter := Adapter;
   Display^.OwnerNode := CurrentLedgerOwner;
+  NoteDisplayDriverModule(Display);
   { The new driver's cursor starts hidden: the opener sets it again. }
   Display^.Cursor.Visible := False;
   ChoosePhysicalSize(Display);

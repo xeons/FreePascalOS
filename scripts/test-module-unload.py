@@ -367,6 +367,22 @@ if shell:
     for line in kept:
         print('[module-unload]   kept: ' + line, flush=True)
     check('most of the other modules cycle', cycled >= len(kept))
+    # Frameworks hand a module's state back at its unload (the display
+    # layer its held display's routines, the platform layer the
+    # controller's table, the WMI bus its drivers' slots).
+    for name in ('bochs', 'framework-platform'):
+        if name in others:
+            check('drivers cycle %s: freed, not kept (its framework handed its state back)' % name,
+                  not any(line.startswith(name + ' ') for line in kept))
+    # A WMI driver's slot (8 of them) is let go at its unload: wmi-bmof
+    # (QEMU has no WMI device) cycled 10 times, freed each time.
+    if 'wmi-bmof' not in names:
+        _, ok = first.run('drivers load wmi-bmof', 60)
+        check('drivers load wmi-bmof (by name, no device)', ok)
+        if ok:
+            text, ok = first.run('drivers cycle wmi-bmof 10', 320)
+            check('drivers cycle wmi-bmof 10: its WMI driver slot let go at each unload',
+                  ok and re.search(r': done[^\n]*10 cycles', text) is not None and 'its memory kept' not in text)
     check('the shell loads programs after the cycles', programs_load(first))
 
     # --- Suspend to idle ------------------------------------------------------------

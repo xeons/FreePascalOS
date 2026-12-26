@@ -246,10 +246,25 @@ var
 begin
   if (Record_.CycleCount <> BatteryValueUnknown) or (AcpiBatteryCount <> 1) then
     Exit;
-  Controller := PlatformController;
+  if not AcquirePlatformController(Controller) then
+    Exit;
   if Assigned(Controller.ReadBatteryCycleCount) and Controller.ReadBatteryCycleCount(Count) and
      (Count <> AcpiBatteryUnknown) then
     Record_.CycleCount := Count;
+  ReleasePlatformController(Controller);
+end;
+
+{ The controller's battery as battery 0 (False without one). }
+function ControllerDescribesBattery(out Record_: TAbiBattery): Boolean;
+var
+  Controller: TPlatformControllerOperations;
+begin
+  Result := False;
+  ZeroMemory(@Record_, SizeOf(Record_));
+  if not AcquirePlatformController(Controller) then
+    Exit;
+  Result := Assigned(Controller.DescribeBattery) and Controller.DescribeBattery(Record_);
+  ReleasePlatformController(Controller);
 end;
 
 function PerformListBatteries(BufferAddress, Capacity: QWord): Int64;
@@ -272,8 +287,7 @@ begin
     end;
     Inc(Index);
   end;
-  if (Index = 0) and Assigned(PlatformController.DescribeBattery) and
-     PlatformController.DescribeBattery(Record_) then
+  if (Index = 0) and ControllerDescribesBattery(Record_) then
   begin
     if Capacity > 0 then
     begin
