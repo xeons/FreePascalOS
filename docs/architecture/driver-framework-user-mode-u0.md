@@ -11,7 +11,7 @@ the design.
 | Stage | State | Where |
 |---|---|---|
 | **U0** | built: QEMU test and host test pass | `kernel/relay`, `shared/Abi.Drivers.inc`, `shared/DriverRings.pas`, `userland/lib/driver`, `userland/system/driverhost.pas` and `driverservice.pas`, `userland/lib/drivers/relaytest`, `drivers`, `drivertest` |
-| U1 to U6 | not started | |
+| U1 to U6 | built: [U1](driver-framework-user-mode-u1.md), [U2](driver-framework-user-mode-u2.md), [U3](driver-framework-user-mode-u3.md), [U4](driver-framework-user-mode-u4.md), [U5](driver-framework-user-mode-u5.md), [U6](driver-framework-user-mode-u6.md) | |
 
 ## What exists
 

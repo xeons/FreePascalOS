@@ -1538,7 +1538,7 @@ USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID,
 
 ### [The boot set (phase 6 of the driver framework)](architecture/boot-set.md)
 
-boot modules as built: the boot-set file and its folder on the ESP, the UEFI loader reading them into memory for the kernel, the kernel linking them before the buses make nodes with their entries at their start stages, library modules (usb-core, i8042), the load classes boot and system, what happens when a boot module is missing, damaged or refused, BUILTIN= for development images, the installer, the decisions taken where the design was silent, and the tests
+boot modules as built: the boot-set file and its folder on the ESP, the UEFI loader reading them into memory for the kernel, the kernel linking them before the buses make nodes with their entries at their start stages, library modules (usb-core, i8042), the load classes boot and system, what happens when a boot module is missing, damaged or refused, BUILTIN= for development images, the installer and this machine's boot set (written at install from the devices, kept up to date by the driver service, the generic set the boot menu's second choice), the decisions taken where the design was silent, and the tests
 
 - [The pieces](architecture/boot-set.md#the-pieces)
 - [What is in it](architecture/boot-set.md#what-is-in-it)
@@ -1548,6 +1548,8 @@ boot modules as built: the boot-set file and its folder on the ESP, the UEFI loa
 - [The kernel](architecture/boot-set.md#the-kernel)
   - [When a boot module is missing or refused](architecture/boot-set.md#when-a-boot-module-is-missing-or-refused)
 - [The installer and the installed system](architecture/boot-set.md#the-installer-and-the-installed-system)
+- [This machine's boot set](architecture/boot-set.md#this-machines-boot-set)
+  - After driver changes ([in This machine's boot set](architecture/boot-set.md#this-machines-boot-set))
 - [Built in for development](architecture/boot-set.md#built-in-for-development)
 - [Decisions](architecture/boot-set.md#decisions)
 - [Review (after)](architecture/boot-set.md#review-after)
@@ -1960,12 +1962,13 @@ user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the 
 
 ### [Driver framework: user-mode drivers, U4 as built](architecture/driver-framework-user-mode-u4.md)
 
-user-mode drivers stage U4 as built: protocol 1.4, I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design
+user-mode drivers stage U4 as built: protocol 1.4 (1.7: chips of several addresses), I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design
 
 - [What exists](architecture/driver-framework-user-mode-u4.md#what-exists)
 - [Tests](architecture/driver-framework-user-mode-u4.md#tests)
 - [What to try on the laptops](architecture/driver-framework-user-mode-u4.md#what-to-try-on-the-laptops)
 - [Design corrections from U4](architecture/driver-framework-user-mode-u4.md#design-corrections-from-u4)
+- [The leftovers, as built](architecture/driver-framework-user-mode-u4.md#the-leftovers-as-built)
 
 ### [Driver framework: user-mode drivers, U5 as built](architecture/driver-framework-user-mode-u5.md)
 
@@ -1975,6 +1978,16 @@ user-mode drivers stage U5 as built: protocol 1.5 and 1.6, PCI function grants (
 - [Tests](architecture/driver-framework-user-mode-u5.md#tests)
 - [Decisions and what is not driven](architecture/driver-framework-user-mode-u5.md#decisions-and-what-is-not-driven)
 - [Design corrections from U5](architecture/driver-framework-user-mode-u5.md#design-corrections-from-u5)
+
+### [Driver framework: user-mode drivers, U6 as built](architecture/driver-framework-user-mode-u6.md)
+
+user-mode drivers stage U6 as built: the "later" rows measured in QEMU under KVM in both modes (USB audio periods through usbisotest in user mode against the kernel's usb-audio, bulk reads through libusb in user mode against the kernel's usb-storage), the figures, and the decision per row (USB audio, USB network dongles, Bluetooth profiles, HD Audio all stay in the kernel, with why); the read-ahead's stall recovery found in QEMU; the measurement script
+
+- [What was measured, and how](architecture/driver-framework-user-mode-u6.md#what-was-measured-and-how)
+- [The figures](architecture/driver-framework-user-mode-u6.md#the-figures)
+- [Decisions](architecture/driver-framework-user-mode-u6.md#decisions)
+- [What building U6 changed](architecture/driver-framework-user-mode-u6.md#what-building-u6-changed)
+- [Tests](architecture/driver-framework-user-mode-u6.md#tests)
 
 ### [Driver framework: user-mode drivers (DRAFT design)](architecture/driver-framework-user-mode.md)
 

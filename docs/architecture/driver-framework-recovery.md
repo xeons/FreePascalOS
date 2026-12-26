@@ -337,13 +337,26 @@ list's end (cleared); xHCI's isochronous streams and interrupt pipes
 keeping a closed endpoint's driver routines and context (cleared at
 close, `ReleaseIsochronousStream`).
 
-Kept at their unload in the QEMU test, by what they register: `bochs`
-(the console keeps the display with its routines until the next
+Kept at their unload in the first QEMU runs, by what they register:
+`bochs` (the console kept the display with its routines until the next
 driver's) and `framework-platform` (its platform controller table, which
-the platform layer has no unregistration for; the platform thread was
+the platform layer had no unregistration for; the platform thread was
 in its poll routine), both freed by the reaper a few seconds later;
 `i801` (a pointer into its data in a device node's page, not yet named).
-WMI block drivers' slots (`Drivers.WmiBlocks`) are not let go yet.
+Since then the frameworks hand that state back themselves (Modules.Unload
+is unchanged): the display framework notes a display driver's module
+(`NoteDisplayDriverModule`) and forgets its display records when it goes
+(`ForgetDisplayDriver`, a going routine); the platform controller table
+is taken under a rundown (`AcquirePlatformController`,
+`ReleasePlatformController`, which also clears the caller's copy of the
+table: a stale copy left in a live stack frame held the module as "a
+routine of it"; `UnregisterPlatformController` waits for the callers to
+leave, and framework-platform calls it from its finalization); WMI block
+drivers (`Drivers.WmiBlocks`) are forgotten by a going routine, their
+slots reused, each slot's driver owned by the module that registered it
+(`SetDriverOwnerAddress`; without it `wmi-bmof` was refused as "it
+registered no driver"). bochs, framework-platform and wmi-bmof are now
+unloaded and freed at once (module-unload-qemu-test).
 Refused: `usb-core` (a library its users link against), `i8042`,
 `amd-pmc` and `usb-iso-test` (entries without a driver), `ahci` (the
 system volume's).
@@ -782,9 +795,16 @@ Decisions where the design was silent:
   and a reset (`RegisterBusRecovery`): PCI's is `Io.PciReset`, USB's
   a reset on the port of the interface's device. A bus with none
   (the simulated radio's platform node) is restarted without one.
-- **Dumps stay in memory.** Health reporters' dumps are held per
-  reporter (`health.NAME` says "dump held"); no files under
-  `/var/log/devices` yet.
+- **Dumps are saved as files.** Health reporters' dumps are held per
+  reporter (`health.NAME` says "dump held") and the driver service
+  saves each held dump to `/var/log/devices/DEVICE/` (the device's
+  kernel name, else its id, as a folder name), one file a dump with a
+  header (device, driver, reporter, boot, when, the error count), the
+  dump cut at its cap and the folder's oldest let go
+  (`DriverService.HealthDumps`, `Devices.HealthDumps`). `devices drivers
+  health` has a DUMPS column; `devices drivers health DEVICE dumps
+  REPORTER` lists and prints them; Device Manager's Health tab names the
+  dumps saved.
 
 **PCI function reset** (`Io.PciReset`) is `pci_reset_function`: the
 configuration saved and the function disabled, then the first method
