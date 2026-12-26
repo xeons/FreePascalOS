@@ -32,7 +32,9 @@ has it:
 - kernel/drivers/network/wireless/QualcommWireless.WmiDefinitions.pas:
   the same for wmi.h, and wmi.c's TLV policy table (min_len per tag);
 - tools/WirelessTest/WirelessTest.QualcommWlanLayouts.inc: for the host
-  test, every record's size and every field's offset as gcc has them.
+  test, every record's size and every field's offset as gcc has them;
+- tools/WirelessTest/WirelessTest.QualcommHalTrace.inc: hal.c itself run
+  on the host (qualcomm_hal_trace.py), its register writes traced.
 
     make-qualcomm-wlan.py [LINUX_DIRECTORY]
 
@@ -964,3 +966,6 @@ def write(path, lines):
 
 if __name__ == '__main__':
     main()
+    sys.path.insert(0, HERE)
+    import qualcomm_hal_trace
+    qualcomm_hal_trace.hal_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
