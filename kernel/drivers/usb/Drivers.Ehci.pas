@@ -3014,7 +3014,7 @@ end;
 
 { Isochronous transfers are not done yet: refused. }
 function OperationOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
-  const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 begin
   Result := False;
 end;
@@ -3199,6 +3199,8 @@ const
     CloseIsochronousEndpoint: nil;
     StartIsochronous: nil;
     StopIsochronous: nil;
+    StartIsochronousEndpoint: nil;
+    StopIsochronousEndpoint: nil;
     DeviceStreamsOpen: @OperationDeviceStreamsOpen;
     CurrentFrame: @OperationCurrentFrame;
     DeviceCanDoStreams: @OperationDeviceCanDoStreams;
