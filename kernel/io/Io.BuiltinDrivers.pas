@@ -94,6 +94,8 @@ uses
   Drivers.BrcmPcie,
   Drivers.Bcm2712Dma,
   Drivers.Rp1Fan,
+  Drivers.BrcmstbGpio,
+  Drivers.FixedRegulator,
   Drivers.Rp1Pwm,
 {$ifdef BUILTIN_HDMI_AUDIO}
   Drivers.HdmiAudio,
@@ -492,6 +494,10 @@ begin
     registers its ACPI driver too (with the ACPI drivers below). }
   RegisterBcm2835WatchdogDriver;
   RegisterDeviceTreePlatformDrivers;
+  { The BCM2712's GPIO banks and the fixed regulators on their lines
+    (the Pi 5's WL_ON), before the SDIO slot that waits for them. }
+  RegisterBrcmstbGpioDriver;
+  RegisterFixedRegulatorDriver;
   RegisterVideoCoreMailboxDriver;
   RegisterDeviceTreeSerialDrivers;
   RegisterBrcmPcieDriver;

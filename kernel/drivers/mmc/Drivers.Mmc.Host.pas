@@ -122,7 +122,7 @@ type
   { The response formats (MMC_RSP_*): R1 and R6 and R7 alike, R1b with
     busy, R2 136 bits, R3 without CRC and index. }
   TMmcResponseType = (MmcResponseNone, MmcResponseR1, MmcResponseR1b, MmcResponseR2, MmcResponseR3,
-    MmcResponseR6, MmcResponseR7);
+    MmcResponseR6, MmcResponseR7, MmcResponseR4, MmcResponseR5);
 
   { Why a command failed (cmd->error): ETIMEDOUT, EILSEQ (a CRC or
     response bit error), EIO, ENOMEDIUM, EINVAL. }
@@ -135,6 +135,8 @@ type
     BlockSize: LongWord;
     BlockCount: LongWord;
     Buffer: PByte;
+    { No CMD12 after several blocks (mrq->stop NULL): SDIO's CMD53. }
+    NoStop: Boolean;
   end;
 
   PMmcCommand = ^TMmcCommand;
@@ -168,6 +170,9 @@ type
     BusWidth: TMmcBusWidth;
     Timing: TMmcTiming;
   end;
+
+  { mmc_pwrseq's steps (pre_power_on, post_power_on, power_off). }
+  TMmcPowerSequenceStep = (MmcPowerSequencePrePowerOn, MmcPowerSequencePostPowerOn, MmcPowerSequencePowerOff);
 
   TMmcHostOperations = record
     Request: function(Context: Pointer; var Command: TMmcCommand): Boolean;
@@ -226,6 +231,22 @@ type
     Claim: TMutex;
     { The light trigger requests drive ("" none). }
     LightTrigger: array[0..15] of Char;
+    { The largest block (max_blk_size) and the most blocks (max_blk_count)
+      one request moves; 0: 512 and 65535. }
+    MaximumBlockBytes: LongWord;
+    MaximumBlockCount: LongWord;
+    { SDIO (host->ops->enable_sdio_irq, nil: the core polls): the card's
+      interrupt passed on (Enable) or held; the host calls
+      SdioInterruptSignal(SdioInterruptContext) at dispatch level when it
+      came (sdio_signal_irq), the interrupt held until enabled again
+      (ack_sdio_irq). InitializeMmcHost sets these nil. }
+    EnableSdioInterrupt: procedure(Context: Pointer; Enable: Boolean);
+    SdioInterruptSignal: procedure(Context: Pointer);
+    SdioInterruptContext: Pointer;
+    { The slot's power sequence (host->pwrseq: mmc-pwrseq-simple's reset
+      lines and clock), nil for none. }
+    PowerSequence: procedure(Context: Pointer; Step: TMmcPowerSequenceStep);
+    PowerSequenceContext: Pointer;
   end;
 
 { The host's driver fills Operations, Context and the limits first. }
@@ -270,6 +291,10 @@ function MmcWaitForData(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead
 function MmcWaitForDataCommand(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead: Boolean;
   BlockCount, BlockSize: LongWord; Buffer: PByte; out Command: TMmcCommand): Boolean;
 
+{ mmc_wait_for_req: a command as the caller built it (its Data, if any,
+  the caller's); its error in Command. }
+function MmcRunRequest(Host: PMmcHost; var Command: TMmcCommand): Boolean;
+
 function MmcCardIsPresent(Host: PMmcHost): Boolean;
 function MmcCardIsReadOnly(Host: PMmcHost): Boolean;
 
@@ -294,6 +319,17 @@ begin
   Host^.CanRetune := False;
   Host^.NeedRetune := False;
   Host^.DoingRetune := False;
+  Host^.EnableSdioInterrupt := nil;
+  Host^.SdioInterruptSignal := nil;
+  Host^.SdioInterruptContext := nil;
+  Host^.PowerSequence := nil;
+  Host^.PowerSequenceContext := nil;
+end;
+
+procedure RunPowerSequence(Host: PMmcHost; Step: TMmcPowerSequenceStep);
+begin
+  if Assigned(Host^.PowerSequence) then
+    Host^.PowerSequence(Host^.PowerSequenceContext, Step);
 end;
 
 procedure ClaimMmcHost(Host: PMmcHost);
@@ -361,12 +397,14 @@ begin
   Host^.InitialHertz := InitialHertz;
   Host^.Signal180 := False;
   DisableRetune(Host);
+  RunPowerSequence(Host, MmcPowerSequencePrePowerOn);
   Wanted.PowerMode := MmcPowerModeOn;
   Wanted.Vdd := Host^.Vdd;
   Wanted.ClockHertz := InitialHertz;
   Wanted.BusWidth := MmcBusWidth1;
   Wanted.Timing := MmcTimingLegacy;
   Result := SetIos(Host, Wanted);
+  RunPowerSequence(Host, MmcPowerSequencePostPowerOn);
 end;
 
 function MmcPowerUp(Host: PMmcHost; InitialHertz: LongWord): Boolean;
@@ -379,6 +417,7 @@ var
   Wanted: TMmcIos;
 begin
   DisableRetune(Host);
+  RunPowerSequence(Host, MmcPowerSequencePowerOff);
   Host^.Vdd := 0;
   Host^.Signal180 := False;
   Wanted.PowerMode := MmcPowerModeOff;
@@ -584,6 +623,7 @@ begin
   Data.BlockSize := BlockSize;
   Data.BlockCount := BlockCount;
   Data.Buffer := Buffer;
+  Data.NoStop := False;
   Command.Argument := Argument;
   Command.ResponseType := MmcResponseR1;
   Command.Data := @Data;
@@ -597,6 +637,16 @@ var
   Command: TMmcCommand;
 begin
   Result := MmcWaitForDataCommand(Host, Opcode, Argument, IsRead, BlockCount, BlockSize, Buffer, Command);
+end;
+
+function MmcRunRequest(Host: PMmcHost; var Command: TMmcCommand): Boolean;
+begin
+  if (Command.Data <> nil) and (QWord(Command.Data^.BlockCount) * Command.Data^.BlockSize > Host^.MaximumRequestBytes) then
+  begin
+    Command.Error := MmcErrorInvalid;
+    Exit(False);
+  end;
+  Result := RunRequest(Host, Command);
 end;
 
 function MmcCardIsPresent(Host: PMmcHost): Boolean;

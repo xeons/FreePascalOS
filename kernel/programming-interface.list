@@ -496,6 +496,10 @@ Drivers.Mmc.Commands
 Drivers.Mmc.Host
 Drivers.Mmc.Rescan
 Drivers.Mmc.SdCard
+Drivers.Mmc.Sdio
+Drivers.Mmc.SdioBus
+Drivers.Mmc.SdioInterrupts
+Drivers.Mmc.SlotPower
 Drivers.Mmc.Transfer
 Drivers.Memstick.Core
 Drivers.Memstick.Disk

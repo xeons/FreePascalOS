@@ -41,7 +41,7 @@ function RunCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; ResponseK
   the card and Buffer (at most SdhciBounceBytes); multiple blocks end
   with an automatic CMD12. }
 function RunDataCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; IsRead: Boolean;
-  BlockCount, BlockSize: LongWord; Buffer: PByte): Boolean;
+  BlockCount, BlockSize: LongWord; Buffer: PByte; AutoStop: Boolean = True): Boolean;
 
 { Sends a command with TransferMode set (block size and count already
   written) and waits for its "command complete". }
@@ -186,6 +186,10 @@ var
   Status: LongWord;
   ReadyBit: LongWord;
   Words: PLongWord;
+  Tail: PByte;
+  TailBytes: LongWord;
+  TailIndex: LongWord;
+  Scratch: LongWord;
 begin
   Result := False;
   if IsRead then
@@ -206,12 +210,32 @@ begin
         Words[Word32 - 1] := SdhciRead32(Host, SdhciBufferData)
       else
         SdhciWrite32(Host, SdhciBufferData, Words[Word32 - 1]);
+    { A byte-mode block (SDIO's CMD53) that is not whole words: the last
+      word's low bytes (sdhci_read_block_pio's scratch). }
+    TailBytes := BlockSize and 3;
+    if TailBytes <> 0 then
+    begin
+      Tail := Buffer + (Block - 1) * BlockSize + (BlockSize and not LongWord(3));
+      if IsRead then
+      begin
+        Scratch := SdhciRead32(Host, SdhciBufferData);
+        for TailIndex := 0 to TailBytes - 1 do { unsigned-loop: TailBytes is 1 to 3 here }
+          Tail[TailIndex] := Byte(Scratch shr (TailIndex * 8));
+      end
+      else
+      begin
+        Scratch := 0;
+        for TailIndex := 0 to TailBytes - 1 do { unsigned-loop: TailBytes is 1 to 3 here }
+          Scratch := Scratch or (LongWord(Tail[TailIndex]) shl (TailIndex * 8));
+        SdhciWrite32(Host, SdhciBufferData, Scratch);
+      end;
+    end;
   end;
   Result := True;
 end;
 
 function RunDataCommand(Host: PSdhciHost; Index: Byte; Argument: LongWord; IsRead: Boolean;
-  BlockCount, BlockSize: LongWord; Buffer: PByte): Boolean;
+  BlockCount, BlockSize: LongWord; Buffer: PByte; AutoStop: Boolean): Boolean;
 var
   ByteCount: LongWord;
   TransferMode: Word;
@@ -225,8 +249,13 @@ begin
   TransferMode := TransferBlockCountEnable;
   if IsRead then
     TransferMode := TransferMode or TransferRead;
+  { Several blocks: CMD12 after them (mrq->stop), not after SDIO's CMD53. }
   if BlockCount > 1 then
-    TransferMode := TransferMode or TransferMultipleBlocks or TransferAutoCommand12;
+  begin
+    TransferMode := TransferMode or TransferMultipleBlocks;
+    if AutoStop then
+      TransferMode := TransferMode or TransferAutoCommand12;
+  end;
 
   Control := SdhciRead8(Host, SdhciHostControl1) and not HostControlDmaMask;
   if Host^.UsesAdma then
@@ -253,7 +282,7 @@ begin
   if not Host^.UsesAdma and not TransferByProcessor(Host, IsRead, BlockCount, BlockSize, Buffer) then
   begin
     RecoverFromError(Host, Host^.LastError, True);
-    if BlockCount > 1 then
+    if (BlockCount > 1) and AutoStop then
       RunCommand(Host, MmcStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
     Exit;
   end;
@@ -261,7 +290,7 @@ begin
   if ((Status and InterruptTransferComplete) = 0) or ((Status and ErrorsAll) <> 0) then
   begin
     RecoverFromError(Host, Status, True);
-    if BlockCount > 1 then
+    if (BlockCount > 1) and AutoStop then
       RunCommand(Host, MmcStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
     Exit;
   end;

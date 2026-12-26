@@ -142,7 +142,11 @@ uses
   Io.PciBus,
   Io.DeviceTreeMatching,
   Io.DeviceTreeBus,
-  Io.DeviceTreeDrivers;
+  Io.DeviceTreeDrivers,
+  Drivers.Mmc.Sdio,
+  Drivers.Mmc.SdioBus,
+  Drivers.Mmc.SdioInterrupts,
+  Drivers.Mmc.SlotPower;
 
 const
   PciClassBaseSystem = $08;
@@ -181,6 +185,11 @@ type
     WatcherEnded: TEvent;
     { The BCM2712's cfg block, set up for SD (put back on removal). }
     Bcm2712: TBcm2712SlotConfig;
+    { An SDIO slot (a device below it in the tree: the Pi 5's Wi-Fi):
+      its card while up, the card's supply and power sequence. }
+    IsSdioSlot: Boolean;
+    Sdio: PSdioCard;
+    SdioPower: TMmcSlotPower;
     { Its device node (PCI slots; nil for the platform's) and its card
       host in the mmc classes (Io.MemoryCards). }
     Node: PDeviceNode;
@@ -305,6 +314,12 @@ begin
   end
   else
   begin
+    if Failure.Sdio <> nil then
+    begin
+      DebugWrite('SDIO: ');
+      DebugWrite(Failure.Sdio);
+      DebugWrite('; ');
+    end;
     DebugWrite('SD: ');
     DebugWrite(Failure.Sd);
     DebugWrite('; MMC: ');
@@ -352,6 +367,109 @@ begin
   Result := MmcCreateDisk(@Slot^.Mmc, Card, Slot^.CardHost);
   if Result <> nil then
     ReportCard(Slot, Result);
+end;
+
+{ --- SDIO ---------------------------------------------------------------------- }
+
+procedure SignalSlotSdio(Context: Pointer);
+begin
+  SdioSignalInterrupt(PSdioCard(Context));
+end;
+
+procedure SetSlotSupply(Context: Pointer; Enable: Boolean);
+begin
+  SetMmcSlotSupply(PMmcSlotPower(Context), Enable);
+end;
+
+{ The SDIO card in the slot brought up (mmc_attach_sdio) and offered to
+  the function drivers (Drivers.Mmc.SdioBus); the host released. True
+  if it came up. }
+function BringUpSdioCard(Slot: PSdSlot): Boolean;
+var
+  Card: TMmcCard;
+  Failure: TMmcAttachFailure;
+  IsSdio: Boolean;
+  Sdio: PSdioCard;
+  Taken: Integer;
+begin
+  Result := False;
+  Sdio := PSdioCard(AllocateZeroedKernelMemory(SizeOf(TSdioCard)));
+  if Sdio = nil then
+    Exit;
+  ClaimMmcHost(@Slot^.Mmc);
+  if not MmcAttachAnyCard(@Slot^.Mmc, Card, Sdio, IsSdio, Failure) or not IsSdio then
+  begin
+    if IsSdio = False then
+      MmcPowerOff(@Slot^.Mmc);
+    ReleaseMmcHost(@Slot^.Mmc);
+    ReportAttachFailure(Slot, Failure);
+    FreeKernelMemory(Sdio);
+    Exit;
+  end;
+  Slot^.Sdio := Sdio;
+  SetUpSdhciSdio(@Slot^.Host, @Slot^.Mmc, @SignalSlotSdio, Sdio);
+  ReleaseMmcHost(@Slot^.Mmc);
+  StartSdioInterruptWorker(Sdio);
+  DebugBeginMessage;
+  DebugWriteTag('sdhci');
+  WriteSlotName(Slot);
+  DebugWrite(': SDIO card ');
+  DebugWriteHex(Sdio^.CisVendor, 4);
+  DebugWrite(':');
+  DebugWriteHex(Sdio^.CisDevice, 4);
+  DebugWrite(', ');
+  DebugWriteDecimal(Sdio^.FunctionCount);
+  DebugWrite(' functions, CCCR ');
+  DebugWriteDecimal(Sdio^.Cccr.CccrVersion);
+  DebugWrite(' SDIO ');
+  DebugWriteDecimal(Sdio^.Cccr.SdioVersion);
+  DebugWrite(', ');
+  DebugWriteDecimal(Slot^.Mmc.ActualHertz div 1000000);
+  if Sdio^.InHighSpeed then
+    DebugWrite(' MHz high speed')
+  else
+    DebugWrite(' MHz');
+  if Sdio^.FourBitBus then
+    DebugWrite(', 4-bit');
+  if Slot^.Mmc.EnableSdioInterrupt <> nil then
+    DebugWriteLine(', card interrupt')
+  else
+    DebugWriteLine(', interrupt polled');
+  DebugEndMessage;
+  Taken := AddSdioCard(Sdio, Slot^.Platform^.DeviceTreeNode);
+  if Taken = 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('sdhci');
+    WriteSlotName(Slot);
+    DebugWriteLine(': no driver took the SDIO card''s functions');
+    DebugEndMessage;
+  end;
+  Result := True;
+end;
+
+{ The function drivers' removes, the interrupt worker ended, the card
+  powered off (its supply too). }
+procedure TakeSdioCardAway(Slot: PSdSlot);
+var
+  Sdio: PSdioCard;
+begin
+  Sdio := Slot^.Sdio;
+  if Sdio = nil then
+    Exit;
+  RemoveSdioCard(Sdio);
+  ClaimMmcHost(@Slot^.Mmc);
+  MmcRemoveSdio(Sdio);
+  ReleaseMmcHost(@Slot^.Mmc);
+  StopSdioInterruptWorker(Sdio);
+  ClaimMmcHost(@Slot^.Mmc);
+  MmcPowerOff(@Slot^.Mmc);
+  ReleaseMmcHost(@Slot^.Mmc);
+  Slot^.Mmc.EnableSdioInterrupt := nil;
+  Slot^.Sdio := nil;
+  { The worker may still hold it if it did not end. }
+  if Sdio^.WorkerContext = nil then
+    FreeKernelMemory(Sdio);
 end;
 
 { --- Card detect -------------------------------------------------------------- }
@@ -457,6 +575,16 @@ begin
   { The kind of slot (byt_emmc_probe_slot and the others). }
   Slot^.Mmc.Capabilities := Slot^.Mmc.Capabilities or Slot^.Fixes.MmcCapabilities;
   Slot^.Host.UsesInterrupts := ConnectSlotInterrupt(Slot);
+  if Slot^.IsSdioSlot then
+  begin
+    { mmc-pwrseq and the vmmc regulator (the Pi 5's WL_ON). }
+    Slot^.Host.SupplyRoutine := @SetSlotSupply;
+    Slot^.Host.SupplyContext := @Slot^.SdioPower;
+    Slot^.Mmc.PowerSequence := @RunMmcSlotPowerSequence;
+    Slot^.Mmc.PowerSequenceContext := @Slot^.SdioPower;
+    Slot^.WatcherStopping := False;
+    Exit(BringUpSdioCard(Slot));
+  end;
   ClaimMmcHost(@Slot^.Mmc);
   Slot^.CardWasPresent := MmcCardIsPresent(@Slot^.Mmc);
   Slot^.Disk := BringUpCard(Slot, False);
@@ -537,12 +665,14 @@ begin
       Exit(False);
     Slot^.HasWatcher := False;
   end;
+  TakeSdioCardAway(Slot);
   ClaimMmcHost(@Slot^.Mmc);
   MmcDiskIsGone(Slot^.Disk);
   ShutDownHost(@Slot^.Host);
   ReleaseMmcHost(@Slot^.Mmc);
   DisconnectSlotInterrupt(Slot);
   CancelDeferredCall(Slot^.Host.WakeWaiter);
+  CancelDeferredCall(Slot^.Host.SdioSignalCall);
   Result := True;
 end;
 
@@ -642,7 +772,7 @@ var
 begin
   if PlatformDeviceHasId(Device, 'brcm,bcm2712-sdhci') then
   begin
-    PrepareBcm2712Slot(Device, TreeClockHertz, Slot^.Bcm2712);
+    PrepareBcm2712Slot(Device, not Slot^.IsSdioSlot, TreeClockHertz, Slot^.Bcm2712);
     Quirks.Flags := QuirkBrokenCardDetect;
     Quirks.FallbackClockHertz := TreeClockHertz;
   end
@@ -666,14 +796,24 @@ function ProbePlatformSlot(Device: PPlatformDevice): Boolean;
 var
   Slot: PSdSlot;
   Length: QWord;
+  Missing: PChar;
 begin
   Result := False;
-  if PlatformDeviceHasId(Device, 'brcm,bcm2712-sdhci') and Bcm2712SlotHoldsSdioDevice(Device) then
-    Exit;
   Slot := PSdSlot(AllocateZeroedKernelMemory(SizeOf(TSdSlot)));
   if Slot = nil then
     Exit;
   Slot^.Platform := Device;
+  Slot^.IsSdioSlot := PlatformDeviceHasId(Device, 'brcm,bcm2712-sdhci') and Bcm2712SlotHoldsSdioDevice(Device);
+  if Slot^.IsSdioSlot and not PrepareMmcSlotPower(Device^.DeviceTreeNode, Slot^.SdioPower, Missing) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('sdhci');
+    DebugWrite(@Device^.Path[0]);
+    DebugWrite(': ');
+    DebugWrite(Missing);
+    DebugWriteLine(' has no driver: the SDIO card is not powered');
+    DebugEndMessage;
+  end;
   Slot^.Host.Registers := PByte(MapPlatformMemory(Device, 0, Length));
   Slot^.RegistersBytes := Length;
   if (Slot^.Host.Registers = nil) or (Length < SdhciRegisterSpan) then
@@ -714,11 +854,6 @@ var
   Device: PPlatformDevice;
 begin
   Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
-  if Bcm2712SlotHoldsSdioDevice(Device) then
-  begin
-    SetNodeReason(Node, 'it holds an SDIO device, not a card');
-    Exit(DeviceStartDeclined);
-  end;
   Result := StartWithPlatformProbe(Node, @ProbePlatformSlot, 'its registers are missing or too short');
 end;
 

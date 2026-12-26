@@ -248,7 +248,7 @@ begin
   RunTuning(Host, Opcode);
   { sdhci_end_tuning. }
   SdhciClearStatus(Host);
-  EnableInterrupts(Host, InterruptsUsed);
+  EnableInterrupts(Host, SdhciInterruptMask(Host));
 end;
 
 procedure SetUpSdhciUhs(Sdhci: PSdhciHost; Mmc: PMmcHost);

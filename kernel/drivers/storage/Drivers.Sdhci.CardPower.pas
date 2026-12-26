@@ -80,6 +80,8 @@ procedure PowerDownCard(Host: PSdhciHost);
 begin
   SdhciWrite16(Host, SdhciClockControl, SdhciRead16(Host, SdhciClockControl) and not ClockCardEnable);
   SdhciWrite8(Host, SdhciPowerControl, 0);
+  if Assigned(Host^.SupplyRoutine) then
+    Host^.SupplyRoutine(Host^.SupplyContext, False);
   if (Host^.Quirks.Flags and QuirkPowerOffDelay) <> 0 then
     SleepMilliseconds(15);
 end;
@@ -154,13 +156,15 @@ begin
       HostControl2DriverTypeMask or HostControl2ExecuteTuning or HostControl2TunedClock));
   Host^.Signalling180 := False;
   SleepMilliseconds(10);
+  if Assigned(Host^.SupplyRoutine) then
+    Host^.SupplyRoutine(Host^.SupplyContext, True);
   SetBusPower(Host, Vdd);
   SdhciWrite8(Host, SdhciHostControl1, 0);
   SdhciWrite8(Host, SdhciTimeoutControl, TimeoutLongest);
   SdhciWrite32(Host, SdhciInterruptStatus, InterruptsUsed);
-  SdhciWrite32(Host, SdhciInterruptStatusEnable, InterruptsUsed);
+  SdhciWrite32(Host, SdhciInterruptStatusEnable, SdhciInterruptMask(Host));
   if Host^.UsesInterrupts then
-    SdhciWrite32(Host, SdhciInterruptSignalEnable, InterruptsUsed)
+    SdhciWrite32(Host, SdhciInterruptSignalEnable, SdhciInterruptMask(Host))
   else
     SdhciWrite32(Host, SdhciInterruptSignalEnable, 0);
   Result := SetCardClock(Host, IdentificationClockHertz);

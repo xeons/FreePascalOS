@@ -47,6 +47,11 @@ uses
 { After InitializeHost: Mmc's operations and limits for the slot
   (InitializeMmcHost is the caller's). }
 procedure SetUpSdhciMmcHost(Sdhci: PSdhciHost; Mmc: PMmcHost);
+type
+  TSdhciSdioSignal = procedure(Context: Pointer);
+{ An SDIO slot, its interrupt connected (or polled): the card's interrupt
+  goes to Signal(SignalContext) at dispatch level (sdio_signal_irq). }
+procedure SetUpSdhciSdio(Sdhci: PSdhciHost; Mmc: PMmcHost; Signal: TSdhciSdioSignal; SignalContext: Pointer);
 
 implementation
 
@@ -70,13 +75,13 @@ end;
 function ResponseFlags(ResponseType: TMmcResponseType): Word;
 begin
   case ResponseType of
-    MmcResponseR1, MmcResponseR6, MmcResponseR7:
+    MmcResponseR1, MmcResponseR5, MmcResponseR6, MmcResponseR7:
       Result := CommandResponse48 or CommandCrcCheck or CommandIndexCheck;
     MmcResponseR1b:
       Result := CommandResponse48Busy or CommandCrcCheck or CommandIndexCheck;
     MmcResponseR2:
       Result := CommandResponse136 or CommandCrcCheck;
-    MmcResponseR3:
+    MmcResponseR3, MmcResponseR4:
       Result := CommandResponse48;
   else
     Result := CommandResponseNone;
@@ -102,7 +107,7 @@ begin
   Host := PSdhciHost(Context);
   if Command.Data <> nil then
     Result := RunDataCommand(Host, Command.Opcode, Command.Argument, Command.Data^.IsRead, Command.Data^.BlockCount,
-      Command.Data^.BlockSize, Command.Data^.Buffer)
+      Command.Data^.BlockSize, Command.Data^.Buffer, not Command.Data^.NoStop)
   else
     Result := RunCommand(Host, Command.Opcode, Command.Argument, ResponseFlags(Command.ResponseType));
   for Index := 0 to 3 do
@@ -168,7 +173,24 @@ begin
   ResetCardByLine(PSdhciHost(Context));
 end;
 
+procedure SdhciEnableSdio(Context: Pointer; Enable: Boolean);
+begin
+  SdhciEnableSdioInterrupt(PSdhciHost(Context), Enable);
+end;
+
+procedure SetUpSdhciSdio(Sdhci: PSdhciHost; Mmc: PMmcHost; Signal: TSdhciSdioSignal; SignalContext: Pointer);
+begin
+  Sdhci^.SdioSignal := Signal;
+  Sdhci^.SdioContext := SignalContext;
+  if Sdhci^.UsesInterrupts then
+    Mmc^.EnableSdioInterrupt := @SdhciEnableSdio
+  else
+    Mmc^.EnableSdioInterrupt := nil;
+end;
+
 procedure SetUpSdhciMmcHost(Sdhci: PSdhciHost; Mmc: PMmcHost);
+var
+  BlockCode: LongWord;
 begin
   Mmc^.Operations.Request := @SdhciRequest;
   Mmc^.Operations.SetIos := @SdhciSetIos;
@@ -196,6 +218,12 @@ begin
   { ocr_avail: every voltage the capabilities name. }
   Mmc^.OcrAvailable := SlotVoltageWindows(Sdhci);
   Mmc^.MaximumRequestBytes := SdhciBounceBytes;
+  { max_blk_size (a reserved 3 read as 512) and max_blk_count. }
+  BlockCode := (Sdhci^.Capabilities shr CapabilityMaximumBlockShift) and CapabilityMaximumBlockMask;
+  if BlockCode >= 3 then
+    BlockCode := 0;
+  Mmc^.MaximumBlockBytes := LongWord(512) shl BlockCode;
+  Mmc^.MaximumBlockCount := 65535;
   SetUpSdhciUhs(Sdhci, Mmc);
 end;
 
