@@ -26,6 +26,7 @@
     usb:v046Dp0825            usb:ic0Eisc01           usb:v0BDApD8D0d0100-0200
     acpi:PNP0C50              acpi:c0C0330            dt:brcm,bcm2712-pcie
     i2c:elan_i2c              hdaudio:v10EC0256       sub:cros-ec-fan
+    sdio:v02D0dA9BF
     composite:hdmi-audio      wmi:ABBC0F6D-8EA1-11D1-00A0-C90629100000
 
   A rule read back is a TDeviceMatch with the fields its text names and
@@ -285,6 +286,26 @@ begin
     Match.TextKind := MatchTextSubFunction;
     Match.Text := HdAudioCodecFunction;
     Result := ParseCodec(Text + 8, Match);
+  end
+  else if StartsWith(Text, 'sdio:') then
+  begin
+    { An SDIO function: "sdio:v02D0dA9BF" (FormatSubFunctionRule). }
+    Match.TextKind := MatchTextSubFunction;
+    Match.Text := SdioFunctionName;
+    Text := Text + 5;
+    if Text^ = 'v' then
+    begin
+      Inc(Text);
+      if not ReadHex(Text, 4, Match.VendorId) then
+        Exit;
+    end;
+    if Text^ = 'd' then
+    begin
+      Inc(Text);
+      if not ReadHex(Text, 4, Match.DeviceId) then
+        Exit;
+    end;
+    Result := (Text^ = #0) and ((Match.VendorId <> MatchAny) or (Match.DeviceId <> MatchAny));
   end
   else if StartsWith(Text, 'sub:') or StartsWith(Text, 'composite:') then
   begin

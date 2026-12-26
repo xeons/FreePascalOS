@@ -341,6 +341,8 @@ var
   Copy: array[0..MatchTextLength - 1] of Char;
   Parsed: TDeviceMatch;
   Failed: LongInt;
+  Identity: TSubFunctionIdentity;
+  Identifiers: array[0..3] of TMatchText;
 
   procedure Add(constref Match: TDeviceMatch);
   begin
@@ -399,6 +401,8 @@ begin
   Add(SubFunctionNameMatch(DeviceBusSubFunction, 'cros-ec-fan', 0, nil));
   Add(SubFunctionNameMatch(DeviceBusComposite, 'hdmi-audio', 0, nil));
   Add(WmiGuidMatch('ABBC0F6D-8EA1-11D1-00A0-C90629100000', nil));
+  Add(SdioFunctionMatch($02D0, $A9BF, nil));
+  Add(SdioFunctionMatch($04B4, MatchAny, nil));
 
   Failed := 0;
   for Index := 0 to High(Samples) do
@@ -441,6 +445,41 @@ begin
       WriteLn('FAILED: ', PChar(@Copy[0]), ' is read as a rule');
       Inc(Failed);
     end;
+  end;
+  { An SDIO function's node (Drivers.Mmc.SdioBus): its identifiers are
+    Linux's modalias and the rule's form, and the rule applies to it only. }
+  FillChar(Identity, SizeOf(Identity), 0);
+  Move(PChar(SdioFunctionName)^, Identity.Name[0], Length(SdioFunctionName));
+  Identity.HasCodecIdentity := True;
+  Identity.VendorId := $02D0;
+  Identity.DeviceId := $A9BF;
+  Identity.FunctionType := 7;
+  FillChar(Identifiers, SizeOf(Identifiers), 0);
+  if (FormatSubFunctionIdentifiers(DeviceBusSubFunction, Identity, @Identifiers[0][0], 4) <> 3) or
+     (AnsiString(PChar(@Identifiers[0][0])) <> 'sdio:c07v02D0dA9BF') or
+     (AnsiString(PChar(@Identifiers[1][0])) <> 'sdio:v02D0dA9BF') or
+     (AnsiString(PChar(@Identifiers[2][0])) <> 'sub:mmc.sdio') then
+  begin
+    WriteLn('FAILED: an SDIO function''s identifiers: ', PChar(@Identifiers[0][0]), ' ', PChar(@Identifiers[1][0]));
+    Inc(Failed);
+  end;
+  Copy := 'sdio:v02D0dA9BF';
+  if not ParseMatchRule(DeviceBusSubFunction, @Copy[0], Parsed) or not SubFunctionMatchApplies(Parsed, Identity) then
+  begin
+    WriteLn('FAILED: sdio:v02D0dA9BF does not apply to its function');
+    Inc(Failed);
+  end;
+  Identity.DeviceId := $A9A6;
+  if SubFunctionMatchApplies(Parsed, Identity) then
+  begin
+    WriteLn('FAILED: sdio:v02D0dA9BF applies to 02D0:A9A6');
+    Inc(Failed);
+  end;
+  Copy := 'sdio:';
+  if ParseMatchRule(DeviceBusSubFunction, @Copy[0], Parsed) then
+  begin
+    WriteLn('FAILED: sdio: alone is read as a rule');
+    Inc(Failed);
   end;
   WriteLn('rules: ', Length(Samples), ' read back, ', Failed, ' failed');
   if Failed = 0 then

@@ -80,6 +80,9 @@ uses
   Drivers.Mmc.Host,
   Drivers.Mmc.Sdio,
   Drivers.Mmc.SdioBus,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
   Runtime.Atomic,
   Wireless.Definitions,
   Wireless.Adapters,
@@ -1450,13 +1453,45 @@ begin
   Func^.DriverContext := nil;
 end;
 
+var
+  FunctionMatches: array[0..High(DeviceIds) + 1] of TDeviceMatch;
+  FunctionDriver: TDriverDescription;
+
+{ The SDIO function's sub-node (Drivers.Mmc.SdioBus): bound as
+  brcmf_ops_sdio_probe is for each function. }
+function StartFunctionNode(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if BindSdioFunctionNode(Node, @Driver) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartDeclined;
+end;
+
+function StopFunctionNode(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  UnbindSdioFunctionNode(Node);
+  Result := True;
+end;
+
+procedure RemoveFunctionNode(Node: PDeviceNode);
+begin
+  UnbindSdioFunctionNode(Node);
+end;
+
 procedure RegisterBroadcomWirelessDriver;
 begin
   Driver.Name := 'brcmfmac';
   Driver.Ids := @DeviceIds[0];
   Driver.Probe := @Probe;
   Driver.Remove := @Remove;
+  { The functions of hosts without a device node; those with one are the
+    device manager's (sdio: rules, so the module loads only for them). }
   RegisterSdioDriver(@Driver);
+  SdioFunctionNodeMatches(@DeviceIds[0], @FunctionMatches[0], Length(FunctionMatches));
+  RegisterBusDriver(FunctionDriver, DeviceBusSubFunction, 'brcmfmac', @FunctionMatches[0], DeviceServiceIoSystem,
+    @StartFunctionNode);
+  FunctionDriver.StopDevice := @StopFunctionNode;
+  FunctionDriver.RemoveDevice := @RemoveFunctionNode;
 end;
 
 end.

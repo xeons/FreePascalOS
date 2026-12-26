@@ -407,7 +407,30 @@ module brcmfmac
 description Broadcom and Cypress FullMAC Wi-Fi over SDIO (brcmfmac: the Raspberry Pi 4's and 5's CYW43455)
 roots Drivers.BroadcomWireless
 entry register Drivers.BroadcomWireless RegisterBroadcomWirelessDriver
-class system
+rule sub sdio:v02D0dA887
+rule sub sdio:v02D0d4324
+rule sub sdio:v02D0d4329
+rule sub sdio:v02D0d4330
+rule sub sdio:v02D0d4334
+rule sub sdio:v02D0dA94C
+rule sub sdio:v02D0dA94D
+rule sub sdio:v02D0dA962
+rule sub sdio:v02D0dA9A4
+rule sub sdio:v02D0d4335
+rule sub sdio:v02D0d4339
+rule sub sdio:v02D0dA9A6
+rule sub sdio:v02D0dA9AF
+rule sub sdio:v02D0d4345
+rule sub sdio:v02D0dA9BF
+rule sub sdio:v02D0d4354
+rule sub sdio:v02D0d4356
+rule sub sdio:v02D0d4359
+rule sub sdio:v02D0dAAE7
+rule sub sdio:v02D0dAAE8
+rule sub sdio:v02D0d4373
+rule sub sdio:v02D0dA804
+rule sub sdio:v02D0d4355
+rule sub sdio:v04B4dBD3D
 
 module ath11k
 description Qualcomm 802.11ax Wi-Fi (ath11k)

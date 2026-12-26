@@ -212,6 +212,8 @@ type
       none), and the driver bound. }
     TreeNode: LongInt;
     Driver: Pointer;
+    { Its function sub-node (a PDeviceNode), nil without one. }
+    Node: Pointer;
   end;
 
   TSdioCccr = record
