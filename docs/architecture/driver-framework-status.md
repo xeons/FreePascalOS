@@ -82,7 +82,7 @@ From the survey's per-machine gaps and class entries:
 | virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon built ("virtio-balloon" in "As built"); the rest left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
-| USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
+| USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` | usbnet, cdc_ether, rndis_host and cdc_ncm built ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB Ethernet"); r8152 and ax88179_178a left |
 | USB audio class 2 | common | `sound/usb/` |
 | DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
 | RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
@@ -898,7 +898,7 @@ Linux 7.3.7: `drivers/usb/core/hcd.c` (`usb_hcd`, `hc_driver`),
   fails. The core keeps the controllers' list (`UsbHostControllerCount`,
   `VisitUsbDevices`, `WriteUsbPortSummary`, `StartUsbPortWatchers`) and
   what every controller driver needs of hub.c (placing a device in the
-  tree, its descriptors and first configuration, its setup line, telling
+  tree, its descriptors and chosen configuration (usb_choose_configuration), its setup line, telling
   its class drivers it went).
 - **xHCI is one host controller driver behind it**
   (`Drivers.Xhci`, interface: its registration only); the

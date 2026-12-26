@@ -1946,6 +1946,15 @@ the class survey's last USB rows as built, each read from Linux 7.3.7 first and 
   - The drivers ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
   - Compared after with Linux ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
   - For the user ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+- [USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet)
+  - usbnet ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - cdc_ether ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - rndis_host ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - cdc_ncm ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - The USB core ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Tests ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Compared after with Linux ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Left ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
 
 ### [Driver framework: user-mode drivers, U0 as built](architecture/driver-framework-user-mode-u0.md)
 

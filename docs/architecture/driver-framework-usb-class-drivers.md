@@ -89,3 +89,153 @@ pure, in `make usb-descriptor-test`):
 in Linux's DMI table, so its SteelSeries controller is left to the HID
 driver, as on Linux 7.3.7; `devices` names the driver of 1038:1122's
 interface 0 (`hid`), and the log says "MSI RGB quirk not applicable".
+
+## USB Ethernet
+
+Linux 7.3.7's `drivers/net/usb/usbnet.c`, `cdc_ether.c`,
+`rndis_host.c`, `cdc_ncm.c`, `include/linux/usb/usbnet.h`,
+`cdc_ncm.h`, `rndis_host.h`, `include/linux/rndis.h`,
+`include/uapi/linux/usb/cdc.h`, and from the USB core
+`drivers/usb/core/generic.c` (`usb_choose_configuration`) and
+`message.c` (`cdc_parse_cdc_header`).
+
+**usbnet** (`Drivers.UsbNet`, the library module `usbnet`, its
+`[library usbnet]` set with `Drivers.UsbNetFraming`): a minidriver
+gives a `TUsbNetInfo`, `struct driver_info`'s description, flags
+(`FLAG_*` with Linux's values), data and its bind, unbind, reset,
+check_connect, status, link_reset, rx_fixup, tx_fixup and set_rx_mode.
+`UsbNetProbe` is `usbnet_probe`: the address starts as usbnet's
+`node_id` (random, made once at the library's registration), the
+minidriver's bind or `usbnet_get_endpoints` (the first setting with a
+bulk pair, SET_INTERFACE unless it is setting 0 with
+`FLAG_NO_SETINT`), the MTU from `hard_mtu`, `rx_urb_size` defaulting to
+`hard_mtu`, a random address if the one found is not usable, the card
+registered with the network class (eth0 ...), the carrier off for
+`FLAG_LINK_INTR`; then `usbnet_open`: reset, check_connect, the status
+endpoint read with `init_status`' period (at least 7 at high speed, 3
+otherwise), the bulk IN endpoint read over and over.
+
+- Receiving (`rx_complete`, `rx_process`): a transfer shorter than the
+  hard header length is a length error; else the minidriver's rx_fixup
+  takes its frames, or it is one frame.
+- Sending (`usbnet_start_xmit`): the network class's Transmit copies a
+  frame into a 32-slot queue (it must not wait); the device's thread
+  runs the tx_fixup over what waits and sends the transfer, with a
+  zero length packet after one ending on a packet boundary for
+  `FLAG_SEND_ZLP`, else a pad byte unless `FLAG_MULTI_PACKET`.
+- The thread is `usbnet_deferred_kevent` too: a stalled OUT endpoint's
+  halt cleared, `EVENT_LINK_RESET` (link_reset, then the link change),
+  `EVENT_LINK_CHANGE` (`__handle_link_change`: the carrier on once asked
+  for by `usbnet_link_change`), `EVENT_SET_RX_MODE` (the network class's
+  multicast filter, passed on by the thread since its call holds the
+  network lock).
+- Stopping: the USB core closed the interfaces' endpoints; the thread
+  ends, the minidriver's unbind runs (an RNDIS HALT), the card is
+  removed; an unplug runs the same from the removal handler.
+
+**cdc_ether** (`Drivers.UsbCdcEther`, module `cdc-ether`): its 52 table
+entries extracted from `products[]` in order, the 31 that are not CDC
+Ethernet (Zaurus, Novatel, Dell, HP, Huawei, Realtek's RTL8153,
+Lenovo, Aquantia, ASIX, ...) declined as `driver_info` 0 is, the
+`cdc_info`, `ami_bmc_info`, `zte_cdc_info` and `wwan_info` entries with
+their flags and routines. `usbnet_generic_cdc_bind` as Linux: the CDC
+descriptors from the interface's extra, else the configuration's,
+else the first endpoint's; the union (master and slave swapped when
+the slave is probed, a data interface of class 0Ah required), the
+RNDIS checks (ACM capabilities, interfaces 0 and 1 hard-wired without
+a union), `wMaxSegmentSize` as `hard_mtu`, the MDLM GUID and detail
+checks, the data interface claimed, the status endpoint the control
+interface's single interrupt IN one with 8 bytes or more and an
+interval. Then the packet filter (`usbnet_cdc_update_filter`: directed
+and broadcast, promiscuous and all multicast as asked) and the address
+from the iMACAddress string (12 hex digits). `usbnet_cdc_status`:
+NETWORK_CONNECTION is the link, SPEED_CHANGE the speeds (also split
+over two reports). ZTE's address and destination fixups.
+
+**rndis_host** (`Drivers.UsbRndisHost`, module `rndis-host`): its 9
+entries. `rndis_command`: SEND_ENCAPSULATED_COMMAND, then up to 10
+GET_ENCAPSULATED_RESPONSE polls 40 ms apart, an INDICATE logged and a
+KEEPALIVE answered on the way, request ids never 0, HALT and RESET
+unanswered. `generic_rndis_bind`: the CDC bind (the status endpoint
+required), the 44-byte header added to the hard header, INIT with the
+receive size (`hard_mtu + maxpacket + 1` rounded to the packet; 2048 at
+high speed), the MTU lowered to what the device takes,
+OID_GEN_PHYSICAL_MEDIUM (a wireless medium refused for
+`FLAG_RNDIS_PHYM_NOT_WIRELESS`), OID_802_3_PERMANENT_ADDRESS, the
+packet filter (`RNDIS_DEFAULT_FILTER`, 2Dh); a failure after INIT sends
+HALT. Data: `rndis_tx_fixup`'s header, `rndis_rx_fixup`'s batches.
+
+**cdc_ncm** (`Drivers.UsbCdcNcm`, module `cdc-ncm`): its 20 entries
+and six infos (NO ZLP, SEND ZLP, Apple tethering and private, WWAN, WWAN
+without ARP). `cdc_ncm_bind_common`: the descriptors on the control
+interface, the data interface claimed and reset (its NCM setting, then
+0), GET_NTB_PARAMETERS, SET_CRC_MODE off for a function with CRC mode,
+SET_NTB_FORMAT (16 unless 32 is preferred), 10 ms, setting 1 again,
+`cdc_ncm_find_endpoints` on both interfaces, the address; `cdc_ncm_setup`:
+`cdc_ncm_check_rx_max`/`tx_max` (16 KiB defaults, the pad byte when the
+transmit size is a packet multiple and not the device's own), the
+`min_tx_pkt` three packets short (`clamp_t(u16, ...)`), the alignment,
+divisor and remainder fixed as `cdc_ncm_fix_modulus`, SET_NTB_INPUT_SIZE
+(the device's size kept if it fails), GET and SET_MAX_DATAGRAM_SIZE.
+`cdc_ncm_fill_tx_frame`: one NDP after the header, each datagram at the
+divisor's remainder, up to the datagram limit or the block's end,
+padded to the full block past `min_tx_pkt` without `FLAG_SEND_ZLP`, a
+short packet forced otherwise; `cdc_ncm_rx_fixup` with
+`cdc_ncm_rx_verify_nth16/32` and `ndp16/32` (every NDP of the chain, 50
+at most). `cdc_ncm_status` as Linux (its own word order for the speeds).
+
+**The USB core** for them: `UsbChooseConfiguration` is
+`usb_choose_configuration` (it replaces taking the first
+configuration): audio's UAC3 or first one, a first RNDIS or ActiveSync
+configuration kept unless a class one follows, else the first one
+whose first interface is not vendor specific, else the first; the
+kernel option `usbconfig=VVVV:PPPP:N` sets configuration N of that
+vendor and product, as writing `bConfigurationValue` in sysfs does.
+`UsbStartBulkIn` reads up to `UsbMaximumTransfer` (64 KiB, for NCM's
+16 KiB blocks: xHCI's buffer aligned to its size so its one TRB never
+crosses a 64 KiB boundary, EHCI's pages one qTD chain); `UsbBulkTransfer`
+of 0 bytes OUT is a zero length packet (xHCI's one empty TRB).
+
+**Tests:** `make usb-descriptor-test` (the framings: a CDC ECM
+configuration's settings, endpoints and descriptors, a duplicate
+Ethernet descriptor, the MAC string, the filter bits, the transmit
+length rule, the RNDIS receive size, INIT, QUERY, SET and HALT bytes,
+replies, query answers, batched and single packets; NCM's sizes from an
+RTL8156's parameters and a block built and taken apart in NTB16 and
+NTB32, a full block padded; the configuration choice).
+`make usb-net-qemu-test`: QEMU's usb-net on xHCI as CDC Ethernet
+(chosen over its first, RNDIS, configuration) and as RNDIS
+(`usbconfig=0525:A4A2:2`), each registered as eth0 with QEMU's address,
+configured by DHCP and pinging the gateway with small and full size
+frames. QEMU's usb-net is full speed, so EHCI (high speed only) cannot
+have it; QEMU has no NCM device.
+
+**Compared after with Linux:**
+
+- No coalescing timer for NCM (Linux holds a block up to 400 us for
+  more frames): the queue is the batch, a block goes when the thread
+  gets to it with what waits.
+- `RNDIS_DRIVER_DATA_POLL_STATUS` (2Wire, ActiveSync): Linux reads the
+  status endpoint once before polling the control channel; here the
+  status endpoint is read only once the device is open, so those
+  devices rely on the control polls.
+- A transfer that ends right after an RNDIS message (no frame left)
+  counts no length error here (Linux counts one in `rx_process`).
+- One receive transfer in flight (`rx_qlen`'s queue of URBs is one
+  repeating read) and no runtime power (`manage_power`): the interfaces
+  are not autosuspended.
+- WWAN and WLAN devices are named eth like every Ethernet adapter (the
+  network class has no wwan kind); `FLAG_NOARP` is not passed on.
+- cdc_ncm's IAD fallback (no union, an association of two interfaces)
+  is not read: the configuration's associations are not kept; MBIM is
+  not driven (no cdc_mbim), so an NCM/MBIM function is taken in its NCM
+  setting, as Linux with `prefer_mbim` off; `CDC_NCM_FLAG_NDP_TO_END`
+  (huawei_cdc_ncm's) is not built.
+- The configuration choice skips the bus power rule (the ports' power
+  budgets are not kept).
+
+**Left:** r8152 (RTL8152/8153/8156, its firmware from the rtl_nic
+files `scripts/ethernet-firmware.list` would name) and ax88179_178a.
+Until then an RTL8153 or RTL8156 in its CDC configuration is driven by
+cdc_ether or cdc_ncm when the device offers one (Linux's cdc_ether
+declines 0BDA:8153's ECM function for r8152).

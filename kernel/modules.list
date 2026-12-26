@@ -945,6 +945,110 @@ roots Drivers.QmkKeyboardBacklight
 entry usb-drivers Drivers.QmkKeyboardBacklight RegisterQmkBacklightDriver
 rule usb usb:v32ACic03
 
+# USB network devices (drivers/net/usb): usbnet, the library its
+# minidrivers share, and the class minidrivers.
+module usbnet
+description USB network devices: usbnet, what the USB Ethernet minidrivers share
+library usbnet
+roots Drivers.UsbNet
+entry register Drivers.UsbNet RegisterUsbNet
+
+module cdc-ether
+description CDC Ethernet (ECM) USB network devices and CDC MDLM modems
+roots Drivers.UsbCdcEther
+entry usb-drivers Drivers.UsbCdcEther RegisterCdcEtherDriver
+rule usb usb:v04DDp8004ic02isc06ip00
+rule usb usb:v04DDp8005ic02isc06ip00
+rule usb usb:v04DDp8005ic02isc0Aip00
+rule usb usb:v04DDp8006ic02isc06ip00
+rule usb usb:v04DDp8006ic02isc0Aip00
+rule usb usb:v04DDp8007ic02isc06ip00
+rule usb usb:v04DDp8007ic02isc0Aip00
+rule usb usb:v04DDp9031ic02isc06ip00
+rule usb usb:v04DDp9032ic02isc06ip00
+rule usb usb:v04DDp9032ic02isc0Aip00
+rule usb usb:v04DDp9050ic02isc06ip00
+rule usb usb:v07B4p0F02ic02isc06ip00
+rule usb usb:v1004p61AAic02isc06ip00
+rule usb usb:v046DpC11Fic02isc0Aip00
+rule usb usb:v1410pB001ic02isc06ip00
+rule usb usb:v1410p9010ic02isc06ip00
+rule usb usb:v413Cp8195ic02isc06ip00
+rule usb usb:v413Cp8196ic02isc06ip00
+rule usb usb:v413Cp819Bic02isc06ip00
+rule usb usb:v1410p9011ic02isc06ip00
+rule usb usb:v03F0p421Dic02isc06ip00
+rule usb usb:v16D5p650Aic02isc06ip00
+rule usb usb:v12D1p14ACin01
+rule usb usb:v0BDAp8153ic02isc06ip00
+rule usb usb:v17EFp721Eic02isc06ip00
+rule usb usb:v17EFpA359ic02isc06ip00
+rule usb usb:v2ECApC101ic02isc06ip00
+rule usb usb:v0B95p2790ic02isc06ip00
+rule usb usb:v0B95p2791ic02isc06ip00
+rule usb usb:v20F4pE05Aic02isc06ip00
+rule usb usb:v1C04p0015ic02isc06ip00
+rule usb usb:v19D2p1003ic02isc06ip00
+rule usb usb:v19D2p1015ic02isc06ip00
+rule usb usb:v19D2p1173ic02isc06ip00
+rule usb usb:v19D2p1177ic02isc06ip00
+rule usb usb:v19D2p1181ic02isc06ip00
+rule usb usb:v1BC7ic02isc06ip00
+rule usb usb:v413Cp81BAic02isc06ip00
+rule usb usb:v12D1p15C1ic02isc06ip00
+rule usb usb:v19D2ic02isc06ip00
+rule usb usb:v1546p1143ic02isc06ip00
+rule usb usb:v1546p1104ic02isc06ip00
+rule usb usb:v1546p1313ic02isc06ip00
+rule usb usb:v1546p1343ic02isc06ip00
+rule usb usb:v1E2Dp0061ic02isc06ip00
+rule usb usb:v1E2Dp0055ic02isc06ip00
+rule usb usb:v1E2Dp005Bic02isc06ip00
+rule usb usb:v1E2Dp0069ic02isc06ip00
+rule usb usb:v046BpFFB0ic02isc06ip00
+rule usb usb:ic02isc06ip00
+rule usb usb:ic02isc0Aip00
+rule usb usb:v12D1ic02isc06ipFF
+
+module rndis-host
+description RNDIS USB network devices: tethering phones, modems
+roots Drivers.UsbRndisHost
+entry usb-drivers Drivers.UsbRndisHost RegisterRndisHostDriver
+rule usb usb:v1630p0042ic02isc02ipFF
+rule usb usb:v238Bic02isc02ipFF
+rule usb usb:v19D2icE0isc01ip03
+rule usb usb:v19D2ic02isc02ipFF
+rule usb usb:ic02isc02ipFF
+rule usb usb:v1BC7p7030icE0isc01ip03
+rule usb usb:icEFisc01ip01
+rule usb usb:icE0isc01ip03
+rule usb usb:icEFisc04ip01
+
+module cdc-ncm
+description CDC NCM USB network devices: adapters, docks, phones, LTE modules
+roots Drivers.UsbCdcNcm
+entry usb-drivers Drivers.UsbCdcNcm RegisterCdcNcmDriver
+rule usb usb:v05ACp12A8in02
+rule usb usb:v05ACp12A8in04
+rule usb usb:v05ACp12ABin02
+rule usb usb:v05ACp12ABin04
+rule usb usb:v05ACp1902in00
+rule usb usb:v05ACp1902in02
+rule usb usb:v05ACp1905in00
+rule usb usb:v05ACp1905in02
+rule usb usb:v0BDBic02isc0Dip00
+rule usb usb:v1BC7p0036ic02isc0Dip00
+rule usb usb:v413Cp81BBic02isc0Dip00
+rule usb usb:v413Cp81BCic02isc0Dip00
+rule usb usb:v413Cic02isc0Dip00
+rule usb usb:v0930ic02isc0Dip00
+rule usb usb:v12D1ic02isc0Dip00
+rule usb usb:v1519p0443ic02isc0Dip00
+rule usb usb:v1546p1010ic02isc0Dip00
+rule usb usb:v8087p095Aic02isc0Dip00
+rule usb usb:v17E9ic02isc0Dip00
+rule usb usb:ic02isc0Dip00
+
 module hid-steelseries
 description SteelSeries devices: MSI laptops' RGB keyboard and light bar, Arctis headsets' battery
 roots Drivers.UsbSteelSeries

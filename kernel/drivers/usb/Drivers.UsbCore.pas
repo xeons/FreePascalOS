@@ -373,10 +373,14 @@ function UsbGetDescriptor(Device: PUsbDevice; DescriptorType: Byte; Buffer: Poin
   as UTF-8 in Text (Capacity bytes, ended by a zero). False if Index is
   0 or the device gave none (Text is empty then). Passive level. }
 function UsbString(Device: PUsbDevice; Index: Byte; Text: PChar; Capacity: LongWord): Boolean;
-{ Reads the configuration descriptor (all of it, the controller's node's
-  memory) and sets that configuration (usb_set_configuration of the
-  first one, as usb_choose_configuration's choice of most devices). }
-function UsbSetFirstConfiguration(Device: PUsbDevice): Boolean;
+{ Chooses the configuration as usb_choose_configuration does
+  (ChooseUsbConfiguration: the first for most devices, a class one
+  over a first RNDIS one), or the one the kernel option
+  usbconfig=VVVV:PPPP:N names for this vendor and product (what writing
+  bConfigurationValue in Linux's sysfs does); reads its configuration
+  descriptor (all of it, the controller's node's memory) and sets it
+  (usb_set_configuration). }
+function UsbChooseConfiguration(Device: PUsbDevice): Boolean;
 { The device's setup line: "usb: Port 1-2: device 0627:0001, full
   speed, control packets of 8 bytes". }
 procedure WriteUsbDeviceSetUp(Device: PUsbDevice);
@@ -416,7 +420,7 @@ function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: W
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
 { Starts reading the bulk IN endpoint Address over and over, as an
   interrupt pipe is read: each transfer of up to Length bytes (at most
-  a page; it ends early at a short packet) goes to Handler. For a class
+  UsbMaximumTransfer; it ends early at a short packet) goes to Handler. For a class
   driver whose device sends on a bulk endpoint whenever it likes (a
   Bluetooth controller's ACL data). Counts among the device's
   MaximumInterruptPipes. }
@@ -579,7 +583,8 @@ procedure WriteUsbDeviceIdentity(Device: PUsbDevice);
   the screen needs when a USB disk was not found. }
 procedure WriteUsbPortSummary;
 { Moves up to Length (at most UsbMaximumTransfer) bytes on the bulk
-  endpoint EndpointAddress (opened with UsbOpenBulkEndpoints);
+  endpoint EndpointAddress (opened with UsbOpenBulkEndpoints; Length 0
+  on an OUT endpoint: a zero length packet);
   Transferred says how many moved. TimeoutMilliseconds: how long it may
   take before it is given up (0: the controller's usual 5 s; a driver
   ported from Linux passes usb_bulk_msg's timeout). }
@@ -644,10 +649,17 @@ uses
   Runtime.Atomic,
   Runtime.Text,
   Memory.KernelHeap,
+  Kernel.Options,
   Kernel.LedgerOwners,
   Io.ResourceLedger,
   Drivers.UsbBus,
   Debug.Output;
+
+type
+  TUsbConfigurationHeader = record
+    Bytes: array[0..8] of Byte;
+    TotalLength: Word;
+  end;
 
 var
   HostControllers: array[0..MaximumUsbHostControllers - 1] of PUsbHostController;
@@ -781,29 +793,145 @@ begin
   Result := Output > 0;
 end;
 
-function UsbSetFirstConfiguration(Device: PUsbDevice): Boolean;
+{ usbconfig=VVVV:PPPP:N for this device: N, else 0. }
+function ConfigurationAsked(Device: PUsbDevice): Byte;
+var
+  Text: array[0..31] of Char;
+  Position, Field: Integer;
+  Values: array[0..2] of LongWord;
+  Digit: LongWord;
+begin
+  Result := 0;
+  if not GetKernelOptionValue('usbconfig', @Text[0], SizeOf(Text)) then
+    Exit;
+  Values[0] := 0;
+  Values[1] := 0;
+  Values[2] := 0;
+  Field := 0;
+  Position := 0;
+  while (Text[Position] <> #0) and (Position < High(Text)) do
+  begin
+    case Text[Position] of
+      '0'..'9': Digit := Ord(Text[Position]) - Ord('0');
+      'a'..'f': Digit := Ord(Text[Position]) - Ord('a') + 10;
+      'A'..'F': Digit := Ord(Text[Position]) - Ord('A') + 10;
+      ':':
+        begin
+          Inc(Field);
+          if Field > 2 then
+            Exit;
+          Inc(Position);
+          Continue;
+        end;
+    else
+      Exit;
+    end;
+    if (Field = 2) and (Digit > 9) then
+      Exit;
+    if Field = 2 then
+      Values[2] := Values[2] * 10 + Digit
+    else
+      Values[Field] := Values[Field] * 16 + Digit;
+    Inc(Position);
+  end;
+  if (Field = 2) and (Values[0] = (Device^.DeviceDescriptor[8] or (Word(Device^.DeviceDescriptor[9]) shl 8))) and
+     (Values[1] = (Device^.DeviceDescriptor[10] or (Word(Device^.DeviceDescriptor[11]) shl 8))) and
+     (Values[2] <= 255) then
+    Result := Values[2];
+end;
+
+{ GET_DESCRIPTOR of configuration Index: its header and whole length. }
+function ReadConfigurationHeader(Device: PUsbDevice; Index: Byte; out Header: TUsbConfigurationHeader): Boolean;
+const
+  RequestGetDescriptor = 6;
+begin
+  Result := UsbControlTransfer(Device, $80, RequestGetDescriptor, (Word(UsbDescriptorConfiguration) shl 8) or Index,
+    0, @Header.Bytes[0], 9) and (Header.Bytes[1] = UsbDescriptorConfiguration);
+  if Result then
+    Header.TotalLength := Header.Bytes[2] or (Word(Header.Bytes[3]) shl 8);
+  Result := Result and (Header.TotalLength >= 9);
+end;
+
+{ The first interface descriptor of configuration Index (read whole
+  into the heap for the look). }
+procedure ReadConfigurationChoice(Device: PUsbDevice; Index: Byte; out Choice: TUsbConfigurationChoice);
+const
+  RequestGetDescriptor = 6;
+var
+  Header: TUsbConfigurationHeader;
+  Data: PByte;
+  Position: LongWord;
+begin
+  ZeroMemory(@Choice, SizeOf(Choice));
+  if not ReadConfigurationHeader(Device, Index, Header) then
+    Exit;
+  Choice.Value := Header.Bytes[5];
+  Data := PByte(AllocateKernelMemory(Header.TotalLength));
+  if Data = nil then
+    Exit;
+  if UsbControlTransfer(Device, $80, RequestGetDescriptor, (Word(UsbDescriptorConfiguration) shl 8) or Index, 0,
+    Data, Header.TotalLength) then
+  begin
+    Position := 0;
+    while Position + 2 <= Header.TotalLength do
+    begin
+      if Data[Position] < 2 then
+        Break;
+      if (Data[Position + 1] = UsbDescriptorInterface) and (Data[Position] >= 9) and
+         (Position + 9 <= Header.TotalLength) and (Data[Position + 3] = 0) then
+      begin
+        Choice.HasInterface := True;
+        Choice.InterfaceClass := Data[Position + 5];
+        Choice.Subclass := Data[Position + 6];
+        Choice.Protocol := Data[Position + 7];
+        Break;
+      end;
+      Inc(Position, Data[Position]);
+    end;
+  end;
+  FreeKernelMemory(Data);
+end;
+
+function UsbChooseConfiguration(Device: PUsbDevice): Boolean;
 const
   RequestSetConfiguration = 9;
 var
-  Header: array[0..8] of Byte;
-  TotalLength: Word;
+  Header: TUsbConfigurationHeader;
+  Choices: array[0..MaximumUsbConfigurations - 1] of TUsbConfigurationChoice;
+  Count, Index, Chosen: Integer;
+  Asked: Byte;
 begin
   Result := False;
-  if not UsbGetDescriptor(Device, UsbDescriptorConfiguration, @Header[0], 9) then
-    Exit;
-  TotalLength := Header[2] or (Word(Header[3]) shl 8);
-  if TotalLength < 9 then
+  Count := Device^.DeviceDescriptor[17];
+  if Count > MaximumUsbConfigurations then
+    Count := MaximumUsbConfigurations;
+  Chosen := 0;
+  if Count > 1 then
+  begin
+    for Index := 0 to Count - 1 do
+      ReadConfigurationChoice(Device, Index, Choices[Index]);
+    Chosen := ChooseUsbConfiguration(Device^.DeviceDescriptor[4], Choices, Count);
+    Asked := ConfigurationAsked(Device);
+    if Asked <> 0 then
+      for Index := 0 to Count - 1 do
+        if Choices[Index].Value = Asked then
+          Chosen := Index;
+    if Chosen < 0 then
+      Chosen := 0;
+  end;
+  if not ReadConfigurationHeader(Device, Chosen, Header) then
     Exit;
   { Freed with the device if anything fails from here on. }
-  Device^.Configuration := PByte(AllocateKernelMemory(TotalLength));
+  Device^.Configuration := PByte(AllocateKernelMemory(Header.TotalLength));
   if (Device^.Configuration <> nil) and (Device^.Host^.Node <> nil) then
     SetKernelMemoryOwner(Device^.Configuration, Device^.Host^.Node^.Id);
   if (Device^.Configuration = nil) or
-     not UsbGetDescriptor(Device, UsbDescriptorConfiguration, Device^.Configuration, TotalLength) then
+     not UsbControlTransfer(Device, $80, 6, (Word(UsbDescriptorConfiguration) shl 8) or Chosen, 0,
+       Device^.Configuration, Header.TotalLength) then
     Exit;
-  Device^.ConfigurationLength := TotalLength;
-  Device^.ConfigurationValue := Header[5];
-  Result := UsbControlTransfer(Device, 0, RequestSetConfiguration, Header[5], 0, nil, 0);
+  Device^.ConfigurationLength := Header.TotalLength;
+  Device^.ConfigurationValue := Header.Bytes[5];
+  Result := UsbControlTransfer(Device, 0, RequestSetConfiguration, Header.Bytes[5], 0, nil, 0);
 end;
 
 procedure WriteUsbDeviceSetUp(Device: PUsbDevice);

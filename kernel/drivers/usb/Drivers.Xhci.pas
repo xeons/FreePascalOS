@@ -1219,6 +1219,14 @@ var
   IsLast: Boolean;
 begin
   Controller := PXhciController(Device^.Controller);
+  { A zero length packet (URB_ZERO_PACKET's, or a zero length URB): one
+    TRB moving nothing, as xhci_queue_bulk_tx queues. }
+  if Length = 0 then
+  begin
+    NotePending(Device, EnqueueTrb(Device^.Rings[ContextIndex], Device^.DmaPagesBusAddress[0], 0,
+      FirstControl or Flags or LastFlags), 0);
+    Exit;
+  end;
   PageIndex := 0;
   Before := 0;
   while Before < Length do
@@ -1456,11 +1464,12 @@ begin
   Transferred := 0;
   Controller := PXhciController(Device^.Controller);
   IsIn := (EndpointAddress and $80) <> 0;
-  if (Length = 0) or (Length > UsbMaximumTransfer) or
+  { Zero bytes only out: a zero length packet ending a transfer. }
+  if ((Length = 0) and IsIn) or (Length > UsbMaximumTransfer) or
      not IsOpenBulkEndpoint(Device, EndpointAddress, ContextIndex) then
     Exit(UsbTransferFailed);
   AcquireMutex(Device^.TransferLock);
-  if not IsIn then
+  if not IsIn and (Length <> 0) then
     CopyToDmaPages(Device, Buffer, Length);
   ResetEvent(Device^.TransferDone);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
@@ -2208,6 +2217,7 @@ end;
 function StartBulkInLocked(Device: PXhciDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
 var
+  Alignment: LongWord;
   Controller: PXhciController;
   PreviousLevel: TPriorityLevel;
   Pipe: ^TUsbInterruptPipe;
@@ -2216,10 +2226,15 @@ begin
   Controller := PXhciController(Device^.Controller);
   if Device^.IsGone or (Device^.InterruptPipeCount = MaximumInterruptPipes) or ((Address and $80) = 0) or
      not EndpointContextIndex(Address, ContextIndex) or HasInterruptPipe(Device, ContextIndex) or
-     (MaximumPacket = 0) or (Length = 0) or (Length > PageSize) then
+     (MaximumPacket = 0) or (Length = 0) or (Length > UsbMaximumTransfer) then
     Exit(False);
   Pipe := @Device^.InterruptPipes[Device^.InterruptPipeCount];
-  if not AllocateDmaBuffer(Controller^.Host.Dma, PageSize, DmaShared, Pipe^.BufferDma) then
+  { One Normal TRB a read: its buffer may not cross a 64 KiB boundary
+    (xHCI 4.11.7.1), so it is aligned to its own size, a power of two. }
+  Alignment := PageSize;
+  while Alignment < Length do
+    Alignment := Alignment * 2;
+  if not AllocateAlignedDmaBuffer(Controller^.Host.Dma, Alignment, Alignment, DmaShared, Pipe^.BufferDma) then
     Exit(False);
   Pipe^.Buffer := Pipe^.BufferDma.Address;
   Pipe^.BufferBusAddress := Pipe^.BufferDma.DeviceAddress;
@@ -3078,7 +3093,7 @@ begin
     if UsbGetDescriptor(Device, UsbDescriptorDevice, @Device^.DeviceDescriptor[0], 18) then
     begin
       Failed := 'configuration not read or not set';
-      if UsbSetFirstConfiguration(Device) then
+      if UsbChooseConfiguration(Device) then
         Failed := nil;
     end;
   end;

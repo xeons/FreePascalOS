@@ -64,6 +64,7 @@
 #                   symbol, outside the KPI), usb-video by name, usb-audio on hot plug and at boot
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make ehci-qemu-test       EHCI in QEMU: usb-ehci and ICH9's with UHCI companions, a disk and a keyboard hot plugged
+#   make usb-net-qemu-test    QEMU's usb-net as CDC Ethernet and RNDIS on xHCI: DHCP and pings
 #   make audio-registration-qemu-test  Sound inputs and outputs registered from three threads at once (QEMU)
 #   make tco-watchdog-qemu-test        Intel TCO watchdog through lpc-ich and itco-wdt, armed and petted (QEMU)
 #   make time-alarm-qemu-test  The ACPI time and alarm device as the clock and wake alarm (QEMU)
@@ -1460,6 +1461,14 @@ hwreport-qemu-test: esp $(SYSTEM_DISK)
 usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+.PHONY: usb-net-qemu-test
+# USB network devices in QEMU (docs/architecture/driver-framework-usb-
+# class-drivers.md, "USB Ethernet"): usb-net's CDC Ethernet configuration
+# (cdc_ether) and its RNDIS one (rndis_host, chosen by usbconfig=) on
+# xHCI, each configured by DHCP and pinging the gateway.
+usb-net-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-usb-net.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 .PHONY: ehci-qemu-test
 # EHCI in QEMU (docs/architecture/driver-framework-status.md, "The USB
 # core and EHCI"): usb-ehci with a keyboard, a tablet and a USB disk, and
@@ -2300,10 +2309,10 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
 		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
 		kernel/drivers/usb/Drivers.EhciRules.pas kernel/drivers/hid/Drivers.SteelSeriesReports.pas \
-		kernel/drivers/gamepads/Drivers.SteelSeriesWheel.pas \
+		kernel/drivers/gamepads/Drivers.SteelSeriesWheel.pas kernel/drivers/network/Drivers.UsbNetFraming.pas \
 		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
-	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/drivers/gamepads -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/drivers/gamepads -Fukernel/drivers/network -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)
