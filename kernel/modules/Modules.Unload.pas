@@ -115,6 +115,7 @@ uses
   Modules.GracePeriod,
   Modules.References,
   Modules.Requests,
+  Debug.KernelSymbols,
   Debug.Output;
 
 const
@@ -347,6 +348,30 @@ begin
   AppendHexText(Note, Capacity, Scan.Value, 16);
 end;
 
+{ Where on the thread's stack the value the stack scan found is, and
+  in which routine's frame (the log's). }
+procedure ReportStackHit(Name: PChar; constref Scan: TStackScan);
+begin
+  if not Scan.Found then
+    Exit;
+  DebugBeginMessage;
+  DebugWriteTag('modules');
+  DebugWrite(Name);
+  DebugWrite(': the value is ');
+  DebugWriteKernelSymbol(Scan.Value);
+  if Scan.At = 0 then
+    DebugWriteLine(', a return of its calls through the protection key thunks')
+  else
+  begin
+    DebugWrite(', ');
+    DebugWriteDecimal(Scan.BelowTop);
+    DebugWrite(' bytes below its stack''s top, in the frame of ');
+    DebugWriteKernelSymbol(Scan.FrameOwner);
+    DebugWriteLine('');
+  end;
+  DebugEndMessage;
+end;
+
 { Every value the scan found, in the log (what kept the copy). }
 procedure ReportReferences(Name: PChar; constref Scan: TReferenceScan);
 var
@@ -431,6 +456,8 @@ begin
   if not ScanStacksForModule(Ranges, Stacks) then
   begin
     DescribeStackHit(Stacks, @Note[0], SizeOf(Note));
+    if not Reaping then
+      ReportStackHit(Name, Stacks);
     FreeKernelMemory(LargeFirst);
     FreeKernelMemory(LargeLimit);
     KeepCopy(Slot, Name, @Note[0], Action);

@@ -1427,6 +1427,18 @@ begin
     Node^.ChosenDriver := Saved;
 end;
 
+{ Node is being stopped or started by an action (under the action
+  lock): that action ends first, by its calls' deadlines. A stop whose
+  deadline passed reports its hung call before it fails the node, so the
+  recovery that takes the report can find the node still stopping. }
+procedure WaitForNodeAction(Node: PDeviceNode);
+begin
+  if (Node^.State <> DeviceStateStopping) and (Node^.State <> DeviceStateStarting) then
+    Exit;
+  AcquireMutex(ActionLock);
+  ReleaseMutex(ActionLock);
+end;
+
 function SwapFailedNode(Node: PDeviceNode; New, Old: PDriverDescription; Reset: TRecoveryResetRoutine;
   Context: Pointer; Reason: PChar; Capacity: PtrUInt): TNodeSwapOutcome;
 begin
@@ -1449,6 +1461,7 @@ begin
     Reason[0] := #0;
   if (Node = nil) or (New = nil) then
     Exit;
+  WaitForNodeAction(Node);
   if (Node^.State = DeviceStateFailed) and (Node^.HeldStatus = 0) then
     Exit(SwapFailedNode(Node, New, Old, Reset, Context, Reason, Capacity));
   if Node^.State <> DeviceStateStarted then

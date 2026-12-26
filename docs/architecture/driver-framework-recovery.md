@@ -403,6 +403,8 @@ password, as the device actions) hold.
   hung copy's case, sampled by the reaper every 5 s) could be read
   clean there and the copy freed under it. The interrupt frames on the
   stack give the interrupted RSPs; a code address at either word counts.
+  Only live trap frames count (the second pass below): their
+  DispatchInterrupt frame is on the thread's frame chain.
 - *A hung copy was freed under a program's call.* The stack scan takes a
   user thread still running after 5 tries as clean (its calls into a
   driver were drained by the unload). For a hung copy the call that
@@ -437,6 +439,51 @@ password, as the device actions) hold.
   already let go without a driver.* They get their drivers back now, as
   when a device cannot be let go (the drivers unregistered by then stay
   unregistered: the unload is to be run again).
+
+**Second pass (after phases 8 and U5).** `module-unload-qemu-test`
+failed now and then on driver-framework's tip; four causes, all fixed:
+- *A recovery could find its node still stopping.* A stop whose
+  deadline passes reports its hung call (`CallDriverWithDeadline`'s
+  watchdog) before the action fails the node, and the recovery thread
+  can take the report first: `SwapNodeDriver` refused the node ("it is
+  not started (stopping)"), the fresh copy was left without the device
+  and the old copy hung, and the unload that followed found nothing to
+  refuse. `SwapNodeDriver` now waits for the action under way on a
+  stopping or starting node (the action lock) and decides on the state
+  it leaves (failed: the fresh copy starts it). The test was right.
+- *Stale interrupt frames kept copies.* The stack scan took any
+  interrupt frame pattern (a kernel CS above a value, RFLAGS above that)
+  in the live part of a stack as an interrupted context, and with the
+  first pass also read the words at its RSP. A pattern left by an
+  earlier interrupt in a slot of a live frame not written since (a
+  service's kernel stack after a call into virtio-net) named the copy
+  and kept it. A trap frame now counts only where it is live: the frame
+  of `DispatchInterrupt` is on the thread's frame chain, the trap frame
+  at its fixed place above it (RIP at +168, CS +176, RFLAGS +184, RSP
+  +192), and the RBP the entry pushed (+96) equals the one
+  `DispatchInterrupt` saved. Every interrupt that preempts a thread
+  passes there (the switch is made inside `DispatchInterrupt`'s calls),
+  so no live frame is missed.
+- *Stale routine addresses kept copies.* A routine's start (a deferred
+  call's or a timer's routine, a driver's operation) that an interrupt
+  handler left on the interrupted thread's stack lay in a slot the next
+  frame built there never wrote (seen: `FinishPortCommands` of ahci in
+  `WaitForAnyEvent`'s frame of the DriverService thread, 1520 bytes
+  below its top). `DispatchHardwareInterrupt` now clears the dead stack
+  below it after the handler (8 KB at most, interrupts off;
+  `EraseDeadStack`, x86-64), as Linux's stack erasing clears what a
+  system call left; nothing live is cleared, so no reference is lost.
+  A copy kept by a stack now logs where the value is: how far below the
+  stack's top and in which routine's frame.
+- *The loader's freed tables kept copies.* A cycle of usb-audio was
+  kept by "routines" at +56 to +112 of a live 280-byte heap block: the
+  symbol values (`SymbolValues`, indices 7 to 14) of an earlier load,
+  freed and handed to an allocation that never wrote those bytes. The
+  copies of a module are linked at the same place each time, so a
+  stale table names the next copy. The loader now clears its tables of
+  addresses (the symbol values, the copy's symbols and exports) before
+  it frees them (`FreeAddressTable`). In this and the two above the test
+  was right too: those copies had nothing left in them.
 
 **Differences kept.**
 - Linux's `try_stop_module` takes the references away and sets GOING in

@@ -108,6 +108,8 @@ uses
   Kernel.ProcessorTime,
   Kernel.Processors,
   Kernel.LedgerOwners,
+  Kernel.Arch.ProcessorBlock,
+  Kernel.Threads,
   Debug.Output;
 
 type
@@ -292,6 +294,27 @@ begin
   DebugEndMessage;
 end;
 
+const
+  { How much of the dead stack below an interrupt's dispatch is cleared
+    after its handler (with the deferred calls and timer routines it
+    ran): the depth they use, with room. }
+  HandlerStackEraseBytes = 8192;
+
+{ What the handler left below the stack pointer (its frames, a driver's
+  routine addresses and data pointers in them) is cleared, interrupts
+  off: frames built over it later (the switch the dispatch may make
+  now, a wait the interrupted thread enters) would hold those values in
+  slots they never write, and the module unloader's stack scan would
+  read them as references into the driver's module. }
+procedure EraseHandlerStack;
+var
+  Thread: PThreadControlBlock;
+begin
+  Thread := PThreadControlBlock(ArchCurrentThreadBlock);
+  if (Thread <> nil) and (Thread^.StackBase <> 0) then
+    EraseDeadStack(Thread^.StackBase, Thread^.StackTop, HandlerStackEraseBytes);
+end;
+
 procedure DispatchHardwareInterrupt(Frame: PTrapFrame; Vector: Byte);
 var
   PreviousLevel: TPriorityLevel;
@@ -336,6 +359,7 @@ begin
     ReportUnexpectedInterrupt(Vector);
 
   DisableInterrupts;
+  EraseHandlerStack;
   AtomicDecrement(Running[Vector]);
   RaiseHeldInterrupts(PreviousLevel);
   ArchSetPriorityLevel(PreviousLevel);
