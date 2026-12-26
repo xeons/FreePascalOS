@@ -209,6 +209,7 @@ type
     FDoneArmed: Boolean;
     FDone: Boolean;
     FCardDetectDue: QWord;
+    FIdleDue: QWord;
     FExpressCapability: LongWord;
     function ConfigWordUpdate(Offset: LongWord; Clear, SetBits: Word): LongInt;
   public
@@ -360,6 +361,13 @@ type
     function Resume: LongInt;
     { rtsx_pci_runtime_idle's work: power saving. }
     procedure RuntimeIdle;
+    { pm_runtime_mark_last_busy on the slot (autosuspend 200 ms, set by
+      rtsx_pci_sdmmc's probe): its device suspends 200 ms after the last
+      use, and the reader with no active child then runs its runtime idle
+      (power saving). The deadline (0: none) and its work. }
+    procedure MarkBusy;
+    property IdleDue: QWord read FIdleDue;
+    procedure RunIdle;
 
     { rtsx_pci_isr: True if it was the chip's. }
     function Isr: Boolean;
@@ -1819,6 +1827,19 @@ begin
   if Result <> 0 then
     Exit;
   Result := InitHw;
+end;
+
+procedure TRtsxPcr.MarkBusy;
+begin
+  FIdleDue := GetTickCount64 + 200;
+end;
+
+procedure TRtsxPcr.RunIdle;
+begin
+  FIdleDue := 0;
+  if RemovePci or (State = PdevStatIdle) then
+    Exit;
+  RuntimeIdle;
 end;
 
 procedure TRtsxPcr.RuntimeIdle;

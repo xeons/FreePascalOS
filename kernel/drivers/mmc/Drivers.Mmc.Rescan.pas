@@ -79,7 +79,7 @@ begin
     MmcHardwareResetForInit(Host);
     if MmcAttachSd(Host, Card, Failure.Sd) then
       Exit(True);
-    if MmcAttachMmc(Host, Card, Failure.Mmc) then
+    if ((Host^.Capabilities and MmcCapNoMmc) = 0) and MmcAttachMmc(Host, Card, Failure.Mmc) then
       Exit(True);
   end;
   MmcPowerOff(Host);
