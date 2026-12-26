@@ -32,7 +32,9 @@
   and 4.0.1 the DFS slice 2 divider over the DENTIST VCO
   (dcn32_dump_clk_registers, dcn401_dump_clk_registers: the boot
   snapshot). The counts are the resource pools' (num_ddc, num_audio,
-  num_stream_encoder). Pure, for the host tests.
+  num_stream_encoder) and their I2C speeds; the HDMI stream encoder's
+  audio registers and the DDC lines' hardware I2C engine and pads
+  (dce_i2c_hw.c, hw_ddc.c). Pure, for the host tests.
 
   Translated from Linux's drivers/gpu/drm/amd/display/dc/resource and
   dc/clk_mgr (dcn30_resource.c, dcn302_resource.c, dcn303_resource.c, dcn314_resource.c, dcn32_resource.c,
@@ -73,6 +75,7 @@ const
   MaximumAmdAuxEngines = 6;
   MaximumAmdDigs = 6;
   MaximumAmdAzaliaEndpoints = 8;
+  MaximumAmdDdcLines = 6;
 
 type
   TAmdAuxEngineRegisters = record
@@ -107,6 +110,32 @@ type
     AfmtMemoryPower: TAmdRegister;
     { The HPD pin of the same number. }
     HotPlugStatus: TAmdRegister;
+    HdmiAudioPacketControl: TAmdRegister;
+    HdmiAcrPacketControl: TAmdRegister;
+    HdmiAcr32Cts: TAmdRegister;
+    HdmiAcr32N: TAmdRegister;
+    HdmiAcr44Cts: TAmdRegister;
+    HdmiAcr44N: TAmdRegister;
+    HdmiAcr48Cts: TAmdRegister;
+    HdmiAcr48N: TAmdRegister;
+    HdmiInfoframeControl0: TAmdRegister;
+    HdmiInfoframeControl1: TAmdRegister;
+    HdmiGeneralControl: TAmdRegister;
+    { HDMI_CONTROL: the deep colour enc1_stream_encoder_hdmi_set_stream_attribute set. }
+    HdmiControl: TAmdRegister;
+    Afmt60958Control1: TAmdRegister;
+    Afmt60958Control2: TAmdRegister;
+  end;
+
+  { A DDC line (DDC1 is line 0): its I2C engine's setup, speed and
+    status, and its pad's GPIO mask, A and enable registers. }
+  TAmdDdcLineRegisters = record
+    Setup: TAmdRegister;
+    Speed: TAmdRegister;
+    HwStatus: TAmdRegister;
+    PadMask: TAmdRegister;
+    PadA: TAmdRegister;
+    PadEnable: TAmdRegister;
   end;
 
   { How the DisplayPort reference clock is found. }
@@ -133,6 +162,28 @@ type
     Dto0Module: TAmdRegister;
     Dto1Phase: TAmdRegister;
     Dto1Module: TAmdRegister;
+
+    { The DDC lines the resource pool makes I2C engines for (num_ddc). }
+    DdcCount: LongInt;
+    DdcLines: array[0..MaximumAmdDdcLines - 1] of TAmdDdcLineRegisters;
+    I2cControl: TAmdRegister;
+    I2cArbitration: TAmdRegister;
+    I2cSwStatus: TAmdRegister;
+    I2cTransactions: array[0..3] of TAmdRegister;
+    I2cData: TAmdRegister;
+    TimeBaseDivider: TAmdRegister;
+    AuxControl5: TAmdRegister;
+    PhyAuxControl: TAmdRegister;
+    { DIO_MEM_PWR_CTRL and _STATUS, where the resource sets the I2C
+      memory low power option (DCN 3.1.4). }
+    I2cMemoryLowPower: Boolean;
+    I2cMemoryPowerControl: TAmdRegister;
+    I2cMemoryPowerStatus: TAmdRegister;
+    { DCN 4.1's DC_I2C_DDC1_CLK_EN (I2C_COMMON_MASK_SH_LIST_DCN401). }
+    I2cClockEnable: Boolean;
+    { dc->caps.i2c_speed_in_khz and i2c_speed_in_khz_hdcp. }
+    I2cSpeedKhz: LongWord;
+    I2cHdcpSpeedKhz: LongWord;
 
     AuxEnable: TAmdRegisterField;
     AuxReset: TAmdRegisterField;
@@ -163,6 +214,8 @@ type
       on (in BackEndModeControl); mask 0 elsewhere. }
     BackEndClockEnable: TAmdRegisterField;
     HotPlugSense: TAmdRegisterField;
+    HdmiDeepColorEnable: TAmdRegisterField;
+    HdmiDeepColorDepth: TAmdRegisterField;
 
     { DCCG_AUDIO_DTO_SEL's mask. }
     DtoSelectMask: LongWord;
@@ -305,7 +358,43 @@ begin
     Io.Digs[Index].AfmtAudioSourceControl := AmdGpu.Reg.Dcn300.RegAfmtAfmtAudioSrcControl[Index];
     Io.Digs[Index].AfmtMemoryPower := AmdGpu.Reg.Dcn300.RegAfmtAfmtMemPwr[Index];
     Io.Digs[Index].HotPlugStatus := AmdGpu.Reg.Dcn300.RegHpdDcHpdIntStatus[Index];
+    Io.Digs[Index].HdmiAudioPacketControl := AmdGpu.Reg.Dcn300.RegDigHdmiAudioPacketControl[Index];
+    Io.Digs[Index].HdmiAcrPacketControl := AmdGpu.Reg.Dcn300.RegDigHdmiAcrPacketControl[Index];
+    Io.Digs[Index].HdmiAcr32Cts := AmdGpu.Reg.Dcn300.RegDigHdmiAcr320[Index];
+    Io.Digs[Index].HdmiAcr32N := AmdGpu.Reg.Dcn300.RegDigHdmiAcr321[Index];
+    Io.Digs[Index].HdmiAcr44Cts := AmdGpu.Reg.Dcn300.RegDigHdmiAcr440[Index];
+    Io.Digs[Index].HdmiAcr44N := AmdGpu.Reg.Dcn300.RegDigHdmiAcr441[Index];
+    Io.Digs[Index].HdmiAcr48Cts := AmdGpu.Reg.Dcn300.RegDigHdmiAcr480[Index];
+    Io.Digs[Index].HdmiAcr48N := AmdGpu.Reg.Dcn300.RegDigHdmiAcr481[Index];
+    Io.Digs[Index].HdmiInfoframeControl0 := AmdGpu.Reg.Dcn300.RegDigHdmiInfoframeControl0[Index];
+    Io.Digs[Index].HdmiInfoframeControl1 := AmdGpu.Reg.Dcn300.RegDigHdmiInfoframeControl1[Index];
+    Io.Digs[Index].HdmiGeneralControl := AmdGpu.Reg.Dcn300.RegDigHdmiGc[Index];
+    Io.Digs[Index].Afmt60958Control1 := AmdGpu.Reg.Dcn300.RegAfmtAfmt609581[Index];
+    Io.Digs[Index].Afmt60958Control2 := AmdGpu.Reg.Dcn300.RegAfmtAfmt609582[Index];
+    Io.Digs[Index].HdmiControl := AmdGpu.Reg.Dcn300.RegDigHdmiControl[Index];
   end;
+  Io.DdcCount := 6;
+  for Index := 0 to Io.DdcCount - 1 do
+  begin
+    Io.DdcLines[Index].Setup := AmdGpu.Reg.Dcn300.RegDcI2cDdcSetup[Index + 1];
+    Io.DdcLines[Index].Speed := AmdGpu.Reg.Dcn300.RegDcI2cDdcSpeed[Index + 1];
+    Io.DdcLines[Index].HwStatus := AmdGpu.Reg.Dcn300.RegDcI2cDdcHwStatus[Index + 1];
+    Io.DdcLines[Index].PadMask := AmdGpu.Reg.Dcn300.RegDcGpioDdcMask[Index + 1];
+    Io.DdcLines[Index].PadA := AmdGpu.Reg.Dcn300.RegDcGpioDdcA[Index + 1];
+    Io.DdcLines[Index].PadEnable := AmdGpu.Reg.Dcn300.RegDcGpioDdcEn[Index + 1];
+  end;
+  for Index := 0 to 3 do
+    Io.I2cTransactions[Index] := AmdGpu.Reg.Dcn300.RegDcI2cTransaction[Index];
+  Io.I2cControl := AmdGpu.Reg.Dcn300.RegDcI2cControl;
+  Io.I2cArbitration := AmdGpu.Reg.Dcn300.RegDcI2cArbitration;
+  Io.I2cSwStatus := AmdGpu.Reg.Dcn300.RegDcI2cSwStatus;
+  Io.I2cData := AmdGpu.Reg.Dcn300.RegDcI2cData;
+  Io.TimeBaseDivider := AmdGpu.Reg.Dcn300.RegMicrosecondTimeBaseDiv;
+  Io.AuxControl5 := AmdGpu.Reg.Dcn300.RegDcGpioAuxCtrl5;
+  Io.PhyAuxControl := AmdGpu.Reg.Dcn300.RegPhyAuxCntl;
+  Io.I2cClockEnable := False;
+  Io.I2cSpeedKhz := 100;
+  Io.I2cHdcpSpeedKhz := 100;
   Io.SupportedSizeRates := AmdGpu.Reg.Dcn300.RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
   Io.StreamFormats := AmdGpu.Reg.Dcn300.RegAzaliaF0CodecFunctionParameterStreamFormats;
   Io.PowerStates := AmdGpu.Reg.Dcn300.RegAzaliaF0CodecFunctionParameterPowerStates;
@@ -337,6 +426,8 @@ begin
   Io.BackEndFrontEnds := AmdGpu.Reg.Dcn300.FieldDigDigBeCntlDigFeSourceSelect;
   Io.BackEndHotPlug := AmdGpu.Reg.Dcn300.FieldDigDigBeCntlDigHpdSelect;
   Io.HotPlugSense := AmdGpu.Reg.Dcn300.FieldHpdDcHpdIntStatusDcHpdSense;
+  Io.HdmiDeepColorEnable := AmdGpu.Reg.Dcn300.FieldDigHdmiControlHdmiDeepColorEnable;
+  Io.HdmiDeepColorDepth := AmdGpu.Reg.Dcn300.FieldDigHdmiControlHdmiDeepColorDepth;
   Io.BackEndMode := AmdGpu.Reg.Dcn300.FieldDigDigBeCntlDigMode;
   Io.BackEndEnable := AmdGpu.Reg.Dcn300.FieldDigDigBeEnCntlDigEnable;
   Io.DtoSelectMask := $30;
@@ -385,7 +476,43 @@ begin
     Io.Digs[Index].AfmtAudioSourceControl := AmdGpu.Reg.Dcn302.RegAfmtAfmtAudioSrcControl[Index];
     Io.Digs[Index].AfmtMemoryPower := AmdGpu.Reg.Dcn302.RegAfmtAfmtMemPwr[Index];
     Io.Digs[Index].HotPlugStatus := AmdGpu.Reg.Dcn302.RegHpdDcHpdIntStatus[Index];
+    Io.Digs[Index].HdmiAudioPacketControl := AmdGpu.Reg.Dcn302.RegDigHdmiAudioPacketControl[Index];
+    Io.Digs[Index].HdmiAcrPacketControl := AmdGpu.Reg.Dcn302.RegDigHdmiAcrPacketControl[Index];
+    Io.Digs[Index].HdmiAcr32Cts := AmdGpu.Reg.Dcn302.RegDigHdmiAcr320[Index];
+    Io.Digs[Index].HdmiAcr32N := AmdGpu.Reg.Dcn302.RegDigHdmiAcr321[Index];
+    Io.Digs[Index].HdmiAcr44Cts := AmdGpu.Reg.Dcn302.RegDigHdmiAcr440[Index];
+    Io.Digs[Index].HdmiAcr44N := AmdGpu.Reg.Dcn302.RegDigHdmiAcr441[Index];
+    Io.Digs[Index].HdmiAcr48Cts := AmdGpu.Reg.Dcn302.RegDigHdmiAcr480[Index];
+    Io.Digs[Index].HdmiAcr48N := AmdGpu.Reg.Dcn302.RegDigHdmiAcr481[Index];
+    Io.Digs[Index].HdmiInfoframeControl0 := AmdGpu.Reg.Dcn302.RegDigHdmiInfoframeControl0[Index];
+    Io.Digs[Index].HdmiInfoframeControl1 := AmdGpu.Reg.Dcn302.RegDigHdmiInfoframeControl1[Index];
+    Io.Digs[Index].HdmiGeneralControl := AmdGpu.Reg.Dcn302.RegDigHdmiGc[Index];
+    Io.Digs[Index].Afmt60958Control1 := AmdGpu.Reg.Dcn302.RegAfmtAfmt609581[Index];
+    Io.Digs[Index].Afmt60958Control2 := AmdGpu.Reg.Dcn302.RegAfmtAfmt609582[Index];
+    Io.Digs[Index].HdmiControl := AmdGpu.Reg.Dcn302.RegDigHdmiControl[Index];
   end;
+  Io.DdcCount := 2;
+  for Index := 0 to Io.DdcCount - 1 do
+  begin
+    Io.DdcLines[Index].Setup := AmdGpu.Reg.Dcn302.RegDcI2cDdcSetup[Index + 1];
+    Io.DdcLines[Index].Speed := AmdGpu.Reg.Dcn302.RegDcI2cDdcSpeed[Index + 1];
+    Io.DdcLines[Index].HwStatus := AmdGpu.Reg.Dcn302.RegDcI2cDdcHwStatus[Index + 1];
+    Io.DdcLines[Index].PadMask := AmdGpu.Reg.Dcn302.RegDcGpioDdcMask[Index + 1];
+    Io.DdcLines[Index].PadA := AmdGpu.Reg.Dcn302.RegDcGpioDdcA[Index + 1];
+    Io.DdcLines[Index].PadEnable := AmdGpu.Reg.Dcn302.RegDcGpioDdcEn[Index + 1];
+  end;
+  for Index := 0 to 3 do
+    Io.I2cTransactions[Index] := AmdGpu.Reg.Dcn302.RegDcI2cTransaction[Index];
+  Io.I2cControl := AmdGpu.Reg.Dcn302.RegDcI2cControl;
+  Io.I2cArbitration := AmdGpu.Reg.Dcn302.RegDcI2cArbitration;
+  Io.I2cSwStatus := AmdGpu.Reg.Dcn302.RegDcI2cSwStatus;
+  Io.I2cData := AmdGpu.Reg.Dcn302.RegDcI2cData;
+  Io.TimeBaseDivider := AmdGpu.Reg.Dcn302.RegMicrosecondTimeBaseDiv;
+  Io.AuxControl5 := AmdGpu.Reg.Dcn302.RegDcGpioAuxCtrl5;
+  Io.PhyAuxControl := AmdGpu.Reg.Dcn302.RegPhyAuxCntl;
+  Io.I2cClockEnable := False;
+  Io.I2cSpeedKhz := 100;
+  Io.I2cHdcpSpeedKhz := 5;
   Io.SupportedSizeRates := AmdGpu.Reg.Dcn302.RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
   Io.StreamFormats := AmdGpu.Reg.Dcn302.RegAzaliaF0CodecFunctionParameterStreamFormats;
   Io.PowerStates := AmdGpu.Reg.Dcn302.RegAzaliaF0CodecFunctionParameterPowerStates;
@@ -417,6 +544,8 @@ begin
   Io.BackEndFrontEnds := AmdGpu.Reg.Dcn302.FieldDigDigBeCntlDigFeSourceSelect;
   Io.BackEndHotPlug := AmdGpu.Reg.Dcn302.FieldDigDigBeCntlDigHpdSelect;
   Io.HotPlugSense := AmdGpu.Reg.Dcn302.FieldHpdDcHpdIntStatusDcHpdSense;
+  Io.HdmiDeepColorEnable := AmdGpu.Reg.Dcn302.FieldDigHdmiControlHdmiDeepColorEnable;
+  Io.HdmiDeepColorDepth := AmdGpu.Reg.Dcn302.FieldDigHdmiControlHdmiDeepColorDepth;
   Io.BackEndMode := AmdGpu.Reg.Dcn302.FieldDigDigBeCntlDigMode;
   Io.BackEndEnable := AmdGpu.Reg.Dcn302.FieldDigDigBeEnCntlDigEnable;
   Io.DtoSelectMask := $30;
@@ -465,7 +594,43 @@ begin
     Io.Digs[Index].AfmtAudioSourceControl := AmdGpu.Reg.Dcn302.RegAfmtAfmtAudioSrcControl[Index];
     Io.Digs[Index].AfmtMemoryPower := AmdGpu.Reg.Dcn302.RegAfmtAfmtMemPwr[Index];
     Io.Digs[Index].HotPlugStatus := AmdGpu.Reg.Dcn302.RegHpdDcHpdIntStatus[Index];
+    Io.Digs[Index].HdmiAudioPacketControl := AmdGpu.Reg.Dcn302.RegDigHdmiAudioPacketControl[Index];
+    Io.Digs[Index].HdmiAcrPacketControl := AmdGpu.Reg.Dcn302.RegDigHdmiAcrPacketControl[Index];
+    Io.Digs[Index].HdmiAcr32Cts := AmdGpu.Reg.Dcn302.RegDigHdmiAcr320[Index];
+    Io.Digs[Index].HdmiAcr32N := AmdGpu.Reg.Dcn302.RegDigHdmiAcr321[Index];
+    Io.Digs[Index].HdmiAcr44Cts := AmdGpu.Reg.Dcn302.RegDigHdmiAcr440[Index];
+    Io.Digs[Index].HdmiAcr44N := AmdGpu.Reg.Dcn302.RegDigHdmiAcr441[Index];
+    Io.Digs[Index].HdmiAcr48Cts := AmdGpu.Reg.Dcn302.RegDigHdmiAcr480[Index];
+    Io.Digs[Index].HdmiAcr48N := AmdGpu.Reg.Dcn302.RegDigHdmiAcr481[Index];
+    Io.Digs[Index].HdmiInfoframeControl0 := AmdGpu.Reg.Dcn302.RegDigHdmiInfoframeControl0[Index];
+    Io.Digs[Index].HdmiInfoframeControl1 := AmdGpu.Reg.Dcn302.RegDigHdmiInfoframeControl1[Index];
+    Io.Digs[Index].HdmiGeneralControl := AmdGpu.Reg.Dcn302.RegDigHdmiGc[Index];
+    Io.Digs[Index].Afmt60958Control1 := AmdGpu.Reg.Dcn302.RegAfmtAfmt609581[Index];
+    Io.Digs[Index].Afmt60958Control2 := AmdGpu.Reg.Dcn302.RegAfmtAfmt609582[Index];
+    Io.Digs[Index].HdmiControl := AmdGpu.Reg.Dcn302.RegDigHdmiControl[Index];
   end;
+  Io.DdcCount := 5;
+  for Index := 0 to Io.DdcCount - 1 do
+  begin
+    Io.DdcLines[Index].Setup := AmdGpu.Reg.Dcn302.RegDcI2cDdcSetup[Index + 1];
+    Io.DdcLines[Index].Speed := AmdGpu.Reg.Dcn302.RegDcI2cDdcSpeed[Index + 1];
+    Io.DdcLines[Index].HwStatus := AmdGpu.Reg.Dcn302.RegDcI2cDdcHwStatus[Index + 1];
+    Io.DdcLines[Index].PadMask := AmdGpu.Reg.Dcn302.RegDcGpioDdcMask[Index + 1];
+    Io.DdcLines[Index].PadA := AmdGpu.Reg.Dcn302.RegDcGpioDdcA[Index + 1];
+    Io.DdcLines[Index].PadEnable := AmdGpu.Reg.Dcn302.RegDcGpioDdcEn[Index + 1];
+  end;
+  for Index := 0 to 3 do
+    Io.I2cTransactions[Index] := AmdGpu.Reg.Dcn302.RegDcI2cTransaction[Index];
+  Io.I2cControl := AmdGpu.Reg.Dcn302.RegDcI2cControl;
+  Io.I2cArbitration := AmdGpu.Reg.Dcn302.RegDcI2cArbitration;
+  Io.I2cSwStatus := AmdGpu.Reg.Dcn302.RegDcI2cSwStatus;
+  Io.I2cData := AmdGpu.Reg.Dcn302.RegDcI2cData;
+  Io.TimeBaseDivider := AmdGpu.Reg.Dcn302.RegMicrosecondTimeBaseDiv;
+  Io.AuxControl5 := AmdGpu.Reg.Dcn302.RegDcGpioAuxCtrl5;
+  Io.PhyAuxControl := AmdGpu.Reg.Dcn302.RegPhyAuxCntl;
+  Io.I2cClockEnable := False;
+  Io.I2cSpeedKhz := 100;
+  Io.I2cHdcpSpeedKhz := 5;
   Io.SupportedSizeRates := AmdGpu.Reg.Dcn302.RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
   Io.StreamFormats := AmdGpu.Reg.Dcn302.RegAzaliaF0CodecFunctionParameterStreamFormats;
   Io.PowerStates := AmdGpu.Reg.Dcn302.RegAzaliaF0CodecFunctionParameterPowerStates;
@@ -497,6 +662,8 @@ begin
   Io.BackEndFrontEnds := AmdGpu.Reg.Dcn302.FieldDigDigBeCntlDigFeSourceSelect;
   Io.BackEndHotPlug := AmdGpu.Reg.Dcn302.FieldDigDigBeCntlDigHpdSelect;
   Io.HotPlugSense := AmdGpu.Reg.Dcn302.FieldHpdDcHpdIntStatusDcHpdSense;
+  Io.HdmiDeepColorEnable := AmdGpu.Reg.Dcn302.FieldDigHdmiControlHdmiDeepColorEnable;
+  Io.HdmiDeepColorDepth := AmdGpu.Reg.Dcn302.FieldDigHdmiControlHdmiDeepColorDepth;
   Io.BackEndMode := AmdGpu.Reg.Dcn302.FieldDigDigBeCntlDigMode;
   Io.BackEndEnable := AmdGpu.Reg.Dcn302.FieldDigDigBeEnCntlDigEnable;
   Io.DtoSelectMask := $30;
@@ -545,7 +712,46 @@ begin
     Io.Digs[Index].AfmtAudioSourceControl := AmdGpu.Reg.Dcn314.RegAfmtAfmtAudioSrcControl[Index];
     Io.Digs[Index].AfmtMemoryPower := AmdGpu.Reg.Dcn314.RegAfmtAfmtMemPwr[Index];
     Io.Digs[Index].HotPlugStatus := AmdGpu.Reg.Dcn314.RegHpdDcHpdIntStatus[Index];
+    Io.Digs[Index].HdmiAudioPacketControl := AmdGpu.Reg.Dcn314.RegDigHdmiAudioPacketControl[Index];
+    Io.Digs[Index].HdmiAcrPacketControl := AmdGpu.Reg.Dcn314.RegDigHdmiAcrPacketControl[Index];
+    Io.Digs[Index].HdmiAcr32Cts := AmdGpu.Reg.Dcn314.RegDigHdmiAcr320[Index];
+    Io.Digs[Index].HdmiAcr32N := AmdGpu.Reg.Dcn314.RegDigHdmiAcr321[Index];
+    Io.Digs[Index].HdmiAcr44Cts := AmdGpu.Reg.Dcn314.RegDigHdmiAcr440[Index];
+    Io.Digs[Index].HdmiAcr44N := AmdGpu.Reg.Dcn314.RegDigHdmiAcr441[Index];
+    Io.Digs[Index].HdmiAcr48Cts := AmdGpu.Reg.Dcn314.RegDigHdmiAcr480[Index];
+    Io.Digs[Index].HdmiAcr48N := AmdGpu.Reg.Dcn314.RegDigHdmiAcr481[Index];
+    Io.Digs[Index].HdmiInfoframeControl0 := AmdGpu.Reg.Dcn314.RegDigHdmiInfoframeControl0[Index];
+    Io.Digs[Index].HdmiInfoframeControl1 := AmdGpu.Reg.Dcn314.RegDigHdmiInfoframeControl1[Index];
+    Io.Digs[Index].HdmiGeneralControl := AmdGpu.Reg.Dcn314.RegDigHdmiGc[Index];
+    Io.Digs[Index].Afmt60958Control1 := AmdGpu.Reg.Dcn314.RegAfmtAfmt609581[Index];
+    Io.Digs[Index].Afmt60958Control2 := AmdGpu.Reg.Dcn314.RegAfmtAfmt609582[Index];
+    Io.Digs[Index].HdmiControl := AmdGpu.Reg.Dcn314.RegDigHdmiControl[Index];
   end;
+  Io.DdcCount := 5;
+  for Index := 0 to Io.DdcCount - 1 do
+  begin
+    Io.DdcLines[Index].Setup := AmdGpu.Reg.Dcn314.RegDcI2cDdcSetup[Index + 1];
+    Io.DdcLines[Index].Speed := AmdGpu.Reg.Dcn314.RegDcI2cDdcSpeed[Index + 1];
+    Io.DdcLines[Index].HwStatus := AmdGpu.Reg.Dcn314.RegDcI2cDdcHwStatus[Index + 1];
+    Io.DdcLines[Index].PadMask := AmdGpu.Reg.Dcn314.RegDcGpioDdcMask[Index + 1];
+    Io.DdcLines[Index].PadA := AmdGpu.Reg.Dcn314.RegDcGpioDdcA[Index + 1];
+    Io.DdcLines[Index].PadEnable := AmdGpu.Reg.Dcn314.RegDcGpioDdcEn[Index + 1];
+  end;
+  for Index := 0 to 3 do
+    Io.I2cTransactions[Index] := AmdGpu.Reg.Dcn314.RegDcI2cTransaction[Index];
+  Io.I2cControl := AmdGpu.Reg.Dcn314.RegDcI2cControl;
+  Io.I2cArbitration := AmdGpu.Reg.Dcn314.RegDcI2cArbitration;
+  Io.I2cSwStatus := AmdGpu.Reg.Dcn314.RegDcI2cSwStatus;
+  Io.I2cData := AmdGpu.Reg.Dcn314.RegDcI2cData;
+  Io.TimeBaseDivider := AmdGpu.Reg.Dcn314.RegMicrosecondTimeBaseDiv;
+  Io.AuxControl5 := AmdGpu.Reg.Dcn314.RegDcGpioAuxCtrl5;
+  Io.PhyAuxControl := AmdGpu.Reg.Dcn314.RegPhyAuxCntl;
+  Io.I2cMemoryPowerControl := AmdGpu.Reg.Dcn314.RegDioMemPwrCtrl;
+  Io.I2cMemoryPowerStatus := AmdGpu.Reg.Dcn314.RegDioMemPwrStatus;
+  Io.I2cMemoryLowPower := True;
+  Io.I2cClockEnable := False;
+  Io.I2cSpeedKhz := 100;
+  Io.I2cHdcpSpeedKhz := 100;
   Io.SupportedSizeRates := AmdGpu.Reg.Dcn314.RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
   Io.StreamFormats := AmdGpu.Reg.Dcn314.RegAzaliaF0CodecFunctionParameterStreamFormats;
   Io.PowerStates := AmdGpu.Reg.Dcn314.RegAzaliaF0CodecFunctionParameterPowerStates;
@@ -577,6 +783,8 @@ begin
   Io.BackEndFrontEnds := AmdGpu.Reg.Dcn314.FieldDigDigBeCntlDigFeSourceSelect;
   Io.BackEndHotPlug := AmdGpu.Reg.Dcn314.FieldDigDigBeCntlDigHpdSelect;
   Io.HotPlugSense := AmdGpu.Reg.Dcn314.FieldHpdDcHpdIntStatusDcHpdSense;
+  Io.HdmiDeepColorEnable := AmdGpu.Reg.Dcn314.FieldDigHdmiControlHdmiDeepColorEnable;
+  Io.HdmiDeepColorDepth := AmdGpu.Reg.Dcn314.FieldDigHdmiControlHdmiDeepColorDepth;
   Io.BackEndMode := AmdGpu.Reg.Dcn314.FieldDigDigBeCntlDigMode;
   Io.BackEndEnable := AmdGpu.Reg.Dcn314.FieldDigDigBeEnCntlDigEnable;
   Io.DtoSelectMask := $70;
@@ -625,7 +833,43 @@ begin
     Io.Digs[Index].AfmtAudioSourceControl := AmdGpu.Reg.Dcn320.RegAfmtAfmtAudioSrcControl[Index];
     Io.Digs[Index].AfmtMemoryPower := AmdGpu.Reg.Dcn320.RegAfmtAfmtMemPwr[Index];
     Io.Digs[Index].HotPlugStatus := AmdGpu.Reg.Dcn320.RegHpdDcHpdIntStatus[Index];
+    Io.Digs[Index].HdmiAudioPacketControl := AmdGpu.Reg.Dcn320.RegDigHdmiAudioPacketControl[Index];
+    Io.Digs[Index].HdmiAcrPacketControl := AmdGpu.Reg.Dcn320.RegDigHdmiAcrPacketControl[Index];
+    Io.Digs[Index].HdmiAcr32Cts := AmdGpu.Reg.Dcn320.RegDigHdmiAcr320[Index];
+    Io.Digs[Index].HdmiAcr32N := AmdGpu.Reg.Dcn320.RegDigHdmiAcr321[Index];
+    Io.Digs[Index].HdmiAcr44Cts := AmdGpu.Reg.Dcn320.RegDigHdmiAcr440[Index];
+    Io.Digs[Index].HdmiAcr44N := AmdGpu.Reg.Dcn320.RegDigHdmiAcr441[Index];
+    Io.Digs[Index].HdmiAcr48Cts := AmdGpu.Reg.Dcn320.RegDigHdmiAcr480[Index];
+    Io.Digs[Index].HdmiAcr48N := AmdGpu.Reg.Dcn320.RegDigHdmiAcr481[Index];
+    Io.Digs[Index].HdmiInfoframeControl0 := AmdGpu.Reg.Dcn320.RegDigHdmiInfoframeControl0[Index];
+    Io.Digs[Index].HdmiInfoframeControl1 := AmdGpu.Reg.Dcn320.RegDigHdmiInfoframeControl1[Index];
+    Io.Digs[Index].HdmiGeneralControl := AmdGpu.Reg.Dcn320.RegDigHdmiGc[Index];
+    Io.Digs[Index].Afmt60958Control1 := AmdGpu.Reg.Dcn320.RegAfmtAfmt609581[Index];
+    Io.Digs[Index].Afmt60958Control2 := AmdGpu.Reg.Dcn320.RegAfmtAfmt609582[Index];
+    Io.Digs[Index].HdmiControl := AmdGpu.Reg.Dcn320.RegDigHdmiControl[Index];
   end;
+  Io.DdcCount := 5;
+  for Index := 0 to Io.DdcCount - 1 do
+  begin
+    Io.DdcLines[Index].Setup := AmdGpu.Reg.Dcn320.RegDcI2cDdcSetup[Index + 1];
+    Io.DdcLines[Index].Speed := AmdGpu.Reg.Dcn320.RegDcI2cDdcSpeed[Index + 1];
+    Io.DdcLines[Index].HwStatus := AmdGpu.Reg.Dcn320.RegDcI2cDdcHwStatus[Index + 1];
+    Io.DdcLines[Index].PadMask := AmdGpu.Reg.Dcn320.RegDcGpioDdcMask[Index + 1];
+    Io.DdcLines[Index].PadA := AmdGpu.Reg.Dcn320.RegDcGpioDdcA[Index + 1];
+    Io.DdcLines[Index].PadEnable := AmdGpu.Reg.Dcn320.RegDcGpioDdcEn[Index + 1];
+  end;
+  for Index := 0 to 3 do
+    Io.I2cTransactions[Index] := AmdGpu.Reg.Dcn320.RegDcI2cTransaction[Index];
+  Io.I2cControl := AmdGpu.Reg.Dcn320.RegDcI2cControl;
+  Io.I2cArbitration := AmdGpu.Reg.Dcn320.RegDcI2cArbitration;
+  Io.I2cSwStatus := AmdGpu.Reg.Dcn320.RegDcI2cSwStatus;
+  Io.I2cData := AmdGpu.Reg.Dcn320.RegDcI2cData;
+  Io.TimeBaseDivider := AmdGpu.Reg.Dcn320.RegMicrosecondTimeBaseDiv;
+  Io.AuxControl5 := AmdGpu.Reg.Dcn320.RegDcGpioAuxCtrl5;
+  Io.PhyAuxControl := AmdGpu.Reg.Dcn320.RegPhyAuxCntl;
+  Io.I2cClockEnable := False;
+  Io.I2cSpeedKhz := 100;
+  Io.I2cHdcpSpeedKhz := 100;
   Io.SupportedSizeRates := AmdGpu.Reg.Dcn320.RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
   Io.StreamFormats := AmdGpu.Reg.Dcn320.RegAzaliaF0CodecFunctionParameterStreamFormats;
   Io.PowerStates := AmdGpu.Reg.Dcn320.RegAzaliaF0CodecFunctionParameterPowerStates;
@@ -657,6 +901,8 @@ begin
   Io.BackEndFrontEnds := AmdGpu.Reg.Dcn320.FieldDigDigBeCntlDigFeSourceSelect;
   Io.BackEndHotPlug := AmdGpu.Reg.Dcn320.FieldDigDigBeCntlDigHpdSelect;
   Io.HotPlugSense := AmdGpu.Reg.Dcn320.FieldHpdDcHpdIntStatusDcHpdSense;
+  Io.HdmiDeepColorEnable := AmdGpu.Reg.Dcn320.FieldDigHdmiControlHdmiDeepColorEnable;
+  Io.HdmiDeepColorDepth := AmdGpu.Reg.Dcn320.FieldDigHdmiControlHdmiDeepColorDepth;
   Io.BackEndMode := AmdGpu.Reg.Dcn320.FieldDigDigBeCntlDigMode;
   Io.BackEndEnable := AmdGpu.Reg.Dcn320.FieldDigDigBeEnCntlDigEnable;
   Io.DtoSelectMask := $70;
@@ -708,7 +954,43 @@ begin
     Io.Digs[Index].AfmtAudioSourceControl := AmdGpu.Reg.Dcn321.RegAfmtAfmtAudioSrcControl[Index];
     Io.Digs[Index].AfmtMemoryPower := AmdGpu.Reg.Dcn321.RegAfmtAfmtMemPwr[Index];
     Io.Digs[Index].HotPlugStatus := AmdGpu.Reg.Dcn321.RegHpdDcHpdIntStatus[Index];
+    Io.Digs[Index].HdmiAudioPacketControl := AmdGpu.Reg.Dcn321.RegDigHdmiAudioPacketControl[Index];
+    Io.Digs[Index].HdmiAcrPacketControl := AmdGpu.Reg.Dcn321.RegDigHdmiAcrPacketControl[Index];
+    Io.Digs[Index].HdmiAcr32Cts := AmdGpu.Reg.Dcn321.RegDigHdmiAcr320[Index];
+    Io.Digs[Index].HdmiAcr32N := AmdGpu.Reg.Dcn321.RegDigHdmiAcr321[Index];
+    Io.Digs[Index].HdmiAcr44Cts := AmdGpu.Reg.Dcn321.RegDigHdmiAcr440[Index];
+    Io.Digs[Index].HdmiAcr44N := AmdGpu.Reg.Dcn321.RegDigHdmiAcr441[Index];
+    Io.Digs[Index].HdmiAcr48Cts := AmdGpu.Reg.Dcn321.RegDigHdmiAcr480[Index];
+    Io.Digs[Index].HdmiAcr48N := AmdGpu.Reg.Dcn321.RegDigHdmiAcr481[Index];
+    Io.Digs[Index].HdmiInfoframeControl0 := AmdGpu.Reg.Dcn321.RegDigHdmiInfoframeControl0[Index];
+    Io.Digs[Index].HdmiInfoframeControl1 := AmdGpu.Reg.Dcn321.RegDigHdmiInfoframeControl1[Index];
+    Io.Digs[Index].HdmiGeneralControl := AmdGpu.Reg.Dcn321.RegDigHdmiGc[Index];
+    Io.Digs[Index].Afmt60958Control1 := AmdGpu.Reg.Dcn321.RegAfmtAfmt609581[Index];
+    Io.Digs[Index].Afmt60958Control2 := AmdGpu.Reg.Dcn321.RegAfmtAfmt609582[Index];
+    Io.Digs[Index].HdmiControl := AmdGpu.Reg.Dcn321.RegDigHdmiControl[Index];
   end;
+  Io.DdcCount := 5;
+  for Index := 0 to Io.DdcCount - 1 do
+  begin
+    Io.DdcLines[Index].Setup := AmdGpu.Reg.Dcn321.RegDcI2cDdcSetup[Index + 1];
+    Io.DdcLines[Index].Speed := AmdGpu.Reg.Dcn321.RegDcI2cDdcSpeed[Index + 1];
+    Io.DdcLines[Index].HwStatus := AmdGpu.Reg.Dcn321.RegDcI2cDdcHwStatus[Index + 1];
+    Io.DdcLines[Index].PadMask := AmdGpu.Reg.Dcn321.RegDcGpioDdcMask[Index + 1];
+    Io.DdcLines[Index].PadA := AmdGpu.Reg.Dcn321.RegDcGpioDdcA[Index + 1];
+    Io.DdcLines[Index].PadEnable := AmdGpu.Reg.Dcn321.RegDcGpioDdcEn[Index + 1];
+  end;
+  for Index := 0 to 3 do
+    Io.I2cTransactions[Index] := AmdGpu.Reg.Dcn321.RegDcI2cTransaction[Index];
+  Io.I2cControl := AmdGpu.Reg.Dcn321.RegDcI2cControl;
+  Io.I2cArbitration := AmdGpu.Reg.Dcn321.RegDcI2cArbitration;
+  Io.I2cSwStatus := AmdGpu.Reg.Dcn321.RegDcI2cSwStatus;
+  Io.I2cData := AmdGpu.Reg.Dcn321.RegDcI2cData;
+  Io.TimeBaseDivider := AmdGpu.Reg.Dcn321.RegMicrosecondTimeBaseDiv;
+  Io.AuxControl5 := AmdGpu.Reg.Dcn321.RegDcGpioAuxCtrl5;
+  Io.PhyAuxControl := AmdGpu.Reg.Dcn321.RegPhyAuxCntl;
+  Io.I2cClockEnable := False;
+  Io.I2cSpeedKhz := 100;
+  Io.I2cHdcpSpeedKhz := 100;
   Io.SupportedSizeRates := AmdGpu.Reg.Dcn321.RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
   Io.StreamFormats := AmdGpu.Reg.Dcn321.RegAzaliaF0CodecFunctionParameterStreamFormats;
   Io.PowerStates := AmdGpu.Reg.Dcn321.RegAzaliaF0CodecFunctionParameterPowerStates;
@@ -740,6 +1022,8 @@ begin
   Io.BackEndFrontEnds := AmdGpu.Reg.Dcn321.FieldDigDigBeCntlDigFeSourceSelect;
   Io.BackEndHotPlug := AmdGpu.Reg.Dcn321.FieldDigDigBeCntlDigHpdSelect;
   Io.HotPlugSense := AmdGpu.Reg.Dcn321.FieldHpdDcHpdIntStatusDcHpdSense;
+  Io.HdmiDeepColorEnable := AmdGpu.Reg.Dcn321.FieldDigHdmiControlHdmiDeepColorEnable;
+  Io.HdmiDeepColorDepth := AmdGpu.Reg.Dcn321.FieldDigHdmiControlHdmiDeepColorDepth;
   Io.BackEndMode := AmdGpu.Reg.Dcn321.FieldDigDigBeCntlDigMode;
   Io.BackEndEnable := AmdGpu.Reg.Dcn321.FieldDigDigBeEnCntlDigEnable;
   Io.DtoSelectMask := $70;
@@ -791,7 +1075,43 @@ begin
     Io.Digs[Index].AfmtAudioSourceControl := AmdGpu.Reg.Dcn410.RegAfmtAfmtAudioSrcControl[Index];
     Io.Digs[Index].AfmtMemoryPower := AmdGpu.Reg.Dcn410.RegAfmtAfmtMemPwr[Index];
     Io.Digs[Index].HotPlugStatus := AmdGpu.Reg.Dcn410.RegHpdDcHpdIntStatus[Index];
+    Io.Digs[Index].HdmiAudioPacketControl := AmdGpu.Reg.Dcn410.RegDigHdmiAudioPacketControl[Index];
+    Io.Digs[Index].HdmiAcrPacketControl := AmdGpu.Reg.Dcn410.RegDigHdmiAcrPacketControl[Index];
+    Io.Digs[Index].HdmiAcr32Cts := AmdGpu.Reg.Dcn410.RegDigHdmiAcr320[Index];
+    Io.Digs[Index].HdmiAcr32N := AmdGpu.Reg.Dcn410.RegDigHdmiAcr321[Index];
+    Io.Digs[Index].HdmiAcr44Cts := AmdGpu.Reg.Dcn410.RegDigHdmiAcr440[Index];
+    Io.Digs[Index].HdmiAcr44N := AmdGpu.Reg.Dcn410.RegDigHdmiAcr441[Index];
+    Io.Digs[Index].HdmiAcr48Cts := AmdGpu.Reg.Dcn410.RegDigHdmiAcr480[Index];
+    Io.Digs[Index].HdmiAcr48N := AmdGpu.Reg.Dcn410.RegDigHdmiAcr481[Index];
+    Io.Digs[Index].HdmiInfoframeControl0 := AmdGpu.Reg.Dcn410.RegDigHdmiInfoframeControl0[Index];
+    Io.Digs[Index].HdmiInfoframeControl1 := AmdGpu.Reg.Dcn410.RegDigHdmiInfoframeControl1[Index];
+    Io.Digs[Index].HdmiGeneralControl := AmdGpu.Reg.Dcn410.RegDigHdmiGc[Index];
+    Io.Digs[Index].Afmt60958Control1 := AmdGpu.Reg.Dcn410.RegAfmtAfmt609581[Index];
+    Io.Digs[Index].Afmt60958Control2 := AmdGpu.Reg.Dcn410.RegAfmtAfmt609582[Index];
+    Io.Digs[Index].HdmiControl := AmdGpu.Reg.Dcn410.RegDigHdmiControl[Index];
   end;
+  Io.DdcCount := 4;
+  for Index := 0 to Io.DdcCount - 1 do
+  begin
+    Io.DdcLines[Index].Setup := AmdGpu.Reg.Dcn410.RegDcI2cDdcSetup[Index + 1];
+    Io.DdcLines[Index].Speed := AmdGpu.Reg.Dcn410.RegDcI2cDdcSpeed[Index + 1];
+    Io.DdcLines[Index].HwStatus := AmdGpu.Reg.Dcn410.RegDcI2cDdcHwStatus[Index + 1];
+    Io.DdcLines[Index].PadMask := AmdGpu.Reg.Dcn410.RegDcGpioDdcMask[Index + 1];
+    Io.DdcLines[Index].PadA := AmdGpu.Reg.Dcn410.RegDcGpioDdcA[Index + 1];
+    Io.DdcLines[Index].PadEnable := AmdGpu.Reg.Dcn410.RegDcGpioDdcEn[Index + 1];
+  end;
+  for Index := 0 to 3 do
+    Io.I2cTransactions[Index] := AmdGpu.Reg.Dcn410.RegDcI2cTransaction[Index];
+  Io.I2cControl := AmdGpu.Reg.Dcn410.RegDcI2cControl;
+  Io.I2cArbitration := AmdGpu.Reg.Dcn410.RegDcI2cArbitration;
+  Io.I2cSwStatus := AmdGpu.Reg.Dcn410.RegDcI2cSwStatus;
+  Io.I2cData := AmdGpu.Reg.Dcn410.RegDcI2cData;
+  Io.TimeBaseDivider := AmdGpu.Reg.Dcn410.RegMicrosecondTimeBaseDiv;
+  Io.AuxControl5 := AmdGpu.Reg.Dcn410.RegDcGpioAuxCtrl5;
+  Io.PhyAuxControl := AmdGpu.Reg.Dcn410.RegPhyAuxCntl;
+  Io.I2cClockEnable := True;
+  Io.I2cSpeedKhz := 95;
+  Io.I2cHdcpSpeedKhz := 95;
   Io.SupportedSizeRates := AmdGpu.Reg.Dcn410.RegAzaliaF0CodecFunctionParameterSupportedSizeRates;
   Io.StreamFormats := AmdGpu.Reg.Dcn410.RegAzaliaF0CodecFunctionParameterStreamFormats;
   Io.PowerStates := AmdGpu.Reg.Dcn410.RegAzaliaF0CodecFunctionParameterPowerStates;
@@ -823,6 +1143,8 @@ begin
   Io.BackEndFrontEnds := AmdGpu.Reg.Dcn410.FieldDigDigBeCntlDigFeSourceSelect;
   Io.BackEndHotPlug := AmdGpu.Reg.Dcn410.FieldDigDigBeCntlDigHpdSelect;
   Io.HotPlugSense := AmdGpu.Reg.Dcn410.FieldHpdDcHpdIntStatusDcHpdSense;
+  Io.HdmiDeepColorEnable := AmdGpu.Reg.Dcn410.FieldDigHdmiControlHdmiDeepColorEnable;
+  Io.HdmiDeepColorDepth := AmdGpu.Reg.Dcn410.FieldDigHdmiControlHdmiDeepColorDepth;
   Io.BackEndMode := AmdGpu.Reg.Dcn410.FieldDigDigBeClkCntlDigBeMode;
   Io.BackEndEnable := AmdGpu.Reg.Dcn410.FieldDigDigBeEnCntlDigBeEnable;
   Io.BackEndClockEnable := AmdGpu.Reg.Dcn410.FieldDigDigBeClkCntlDigBeClkEn;

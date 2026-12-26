@@ -1923,6 +1923,7 @@ DRAFT: which parts of the driver framework are built (phase by phase, with their
     - UAS, with xHCI streams ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - Accelerometers ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - The MSI EC and MSI WMI ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - HDMI and DisplayPort audio on AMD's DCNs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
 - [Migration plan](architecture/driver-framework-status.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))

@@ -17,8 +17,8 @@
 }
 
 {
-  The display's side of HDMI and DisplayPort audio on AMD's DCN 3.x, as
-  Linux's DC programs it for DCN 3.1.4 (dce/dce_audio.c for the azalia
+  The display's side of HDMI and DisplayPort audio on AMD's DCN 3.x and
+  4.x, as Linux's DC programs it (dce/dce_audio.c for the azalia
   endpoint, dio/dcn30/dcn30_dio_stream_encoder.c and dcn10's stream
   encoder for the DIG, dcn30/dcn30_afmt.c and dcn31_afmt.c for the
   AFMT, hwss/dce110 and link/hwss/link_hwss_dio.c for the order):
@@ -26,7 +26,12 @@
   - hardware init (dce_aud_hw_init, endpoint 0 only): the codec's rate
     capabilities 32/44.1/48 kHz, CLKSTOP and EPSS, with the endpoint's
     clock gating off around it;
-  - enable: the stream encoder's audio source (the endpoint) and the
+  - enable: for HDMI the audio part of the stream attributes (the audio
+    InfoFrame on line 2, AVMUTE off), the AFMT's audio clock, the 60958
+    channel status and numbers, the audio delay, and the ACR packet
+    sent automatically with each base rate's N and CTS for the pixel
+    clock and colour depth (get_audio_clock_info's tables); then the
+    stream encoder's audio source (the endpoint) and the
     channels the speakers need, the endpoint's sink information (the
     speaker allocation, HDMI or DP, the audio formats and rates the
     monitor takes, high bit rate, lip sync, the monitor's ids and name,
@@ -46,9 +51,10 @@
   descriptors. As Linux: non-PCM formats get no third byte (DC never
   fills max_bit_rate or vendor_specific), the name length written is the
   name and its terminator, and DisplayPort over 8b/10b SST keeps every
-  rate (check_audio_bandwidth_dp checks only MST and 128b/132b). The
-  HDMI stream encoder's ACR setup is not written: the wiring takes
-  DisplayPort outputs only.
+  rate (check_audio_bandwidth_dp checks only MST and 128b/132b). HDMI's
+  ACR takes the mode's pixel clock as requested and calculated alike
+  (a YCbCr 4:2:0 mode's halving is not made: the encoding is not
+  known here).
 
   Plain Pascal over register routines; tools/DisplayAudioTest compares
   the writes with Linux's sequence. Linux's DC carries this notice:
@@ -105,7 +111,20 @@ type
     AmdAfmtInfoframeControl0,
     AmdAfmt60958Control0,
     AmdAfmtAudioSourceControl,
-    AmdAfmtMemoryPower);
+    AmdAfmtMemoryPower,
+    AmdHdmiAudioPacketControl,
+    AmdHdmiAcrPacketControl,
+    AmdHdmiAcr32Cts,
+    AmdHdmiAcr32N,
+    AmdHdmiAcr44Cts,
+    AmdHdmiAcr44N,
+    AmdHdmiAcr48Cts,
+    AmdHdmiAcr48N,
+    AmdHdmiInfoframeControl0,
+    AmdHdmiInfoframeControl1,
+    AmdHdmiGeneralControl,
+    AmdAfmt60958Control1,
+    AmdAfmt60958Control2);
 
   TAmdAudioRead = function(Context: Pointer; Register: TAmdAudioRegister; Instance: LongInt): LongWord;
   TAmdAudioWrite = procedure(Context: Pointer; Register: TAmdAudioRegister; Instance: LongInt; Value: LongWord);
@@ -130,7 +149,8 @@ type
     { The timing generator (DTO0's source for HDMI). }
     TimingGenerator: LongInt;
     Signal: TAmdAudioSignal;
-    { The mode, for HDMI's bandwidth check and DTO. }
+    { The mode, for HDMI's bandwidth check, ACR and DTO; BitsPerColour
+      (8, 10, 12 or 16) picks the ACR table as the colour depth does. }
     PixelClock100Hz: LongWord;
     HorizontalTotal: LongWord;
     HorizontalActive: LongWord;
@@ -159,6 +179,24 @@ const
   AmdAudioPortId0 = $5558859E;
   AmdAudioPortId1 = $0D989449;
   AmdAudioDtoPhase = 24 * 10000;
+
+type
+  { struct audio_clock_info: the HDMI audio clock regeneration's N and
+    CTS for each base rate at a pixel clock. }
+  TAmdAudioClockInfo = record
+    PixelClock10Khz: LongWord;
+    N32: LongWord;
+    Cts32: LongWord;
+    N44: LongWord;
+    Cts44: LongWord;
+    N48: LongWord;
+    Cts48: LongWord;
+  end;
+
+{ get_audio_clock_info: the table entry of the exact pixel clock (in
+  10 kHz) for the colour depth, or the HDMI specification's "other"
+  (CTS the pixel clock in kHz, N 4096/6272/6144). }
+function AmdAudioClockInfo(BitsPerColour, PixelClock100Hz: LongWord): TAmdAudioClockInfo;
 
 procedure AmdAudioHardwareInit(constref Registers: TAmdAudioRegisters; Endpoint: LongInt);
 procedure AmdAudioEnable(constref Registers: TAmdAudioRegisters; constref Output: TAmdAudioOutput;
@@ -240,6 +278,76 @@ const
   AfmtMemoryPowerDisable = $1;
   AfmtMemoryPowerForceMask = $30;
   AfmtMemoryPowerForceShift = 4;
+  Afmt60958ChannelNumberLeftMask = $00F00000;
+  Afmt60958ChannelNumberLeftShift = 20;
+  Afmt60958ChannelNumberRightMask = $00F00000;
+  Afmt60958ChannelNumberRightShift = 20;
+  { AFMT_60958_2's CHANNEL_NUMBER_2 to _7, four bits each from bit 0. }
+  Afmt60958ChannelNumbers2To7Mask = $00FFFFFF;
+  Afmt60958ChannelNumbers2To7 = $00876543;
+  HdmiAudioDelayEnableMask = $00000030;
+  HdmiAudioDelayEnableShift = 4;
+  HdmiAcrAutoSend = $00001000;
+  HdmiAcrSource = $00000100;
+  HdmiAcrAudioPriority = $80000000;
+  HdmiAcrCtsMask = $FFFFF000;
+  HdmiAcrCtsShift = 12;
+  HdmiAcrNMask = $000FFFFF;
+  HdmiAudioInfoSend = $00000010;
+  HdmiAudioInfoLineMask = $00003F00;
+  HdmiAudioInfoLineShift = 8;
+  { VBI_LINE_0 + 2. }
+  HdmiAudioInfoLine = 2;
+  HdmiGeneralControlAvMute = $00000001;
+
+  { dcn10_stream_encoder.c's audio_clock_info_table, _36bpc and _48bpc. }
+  AudioClocks24: array[0..15] of TAmdAudioClockInfo = (
+    (PixelClock10Khz: 2517; N32: 4576; Cts32: 28125; N44: 7007; Cts44: 31250; N48: 6864; Cts48: 28125),
+    (PixelClock10Khz: 2518; N32: 4576; Cts32: 28125; N44: 7007; Cts44: 31250; N48: 6864; Cts48: 28125),
+    (PixelClock10Khz: 2520; N32: 4096; Cts32: 25200; N44: 6272; Cts44: 28000; N48: 6144; Cts48: 25200),
+    (PixelClock10Khz: 2700; N32: 4096; Cts32: 27000; N44: 6272; Cts44: 30000; N48: 6144; Cts48: 27000),
+    (PixelClock10Khz: 2702; N32: 4096; Cts32: 27027; N44: 6272; Cts44: 30030; N48: 6144; Cts48: 27027),
+    (PixelClock10Khz: 2703; N32: 4096; Cts32: 27027; N44: 6272; Cts44: 30030; N48: 6144; Cts48: 27027),
+    (PixelClock10Khz: 5400; N32: 4096; Cts32: 54000; N44: 6272; Cts44: 60000; N48: 6144; Cts48: 54000),
+    (PixelClock10Khz: 5405; N32: 4096; Cts32: 54054; N44: 6272; Cts44: 60060; N48: 6144; Cts48: 54054),
+    (PixelClock10Khz: 7417; N32: 11648; Cts32: 210937; N44: 17836; Cts44: 234375; N48: 11648; Cts48: 140625),
+    (PixelClock10Khz: 7425; N32: 4096; Cts32: 74250; N44: 6272; Cts44: 82500; N48: 6144; Cts48: 74250),
+    (PixelClock10Khz: 14835; N32: 11648; Cts32: 421875; N44: 8918; Cts44: 234375; N48: 5824; Cts48: 140625),
+    (PixelClock10Khz: 14850; N32: 4096; Cts32: 148500; N44: 6272; Cts44: 165000; N48: 6144; Cts48: 148500),
+    (PixelClock10Khz: 29670; N32: 5824; Cts32: 421875; N44: 4459; Cts44: 234375; N48: 5824; Cts48: 281250),
+    (PixelClock10Khz: 29700; N32: 3072; Cts32: 222750; N44: 4704; Cts44: 247500; N48: 5120; Cts48: 247500),
+    (PixelClock10Khz: 59340; N32: 5824; Cts32: 843750; N44: 8918; Cts44: 937500; N48: 5824; Cts48: 562500),
+    (PixelClock10Khz: 59400; N32: 3072; Cts32: 445500; N44: 9408; Cts44: 990000; N48: 6144; Cts48: 594000));
+  AudioClocks36: array[0..13] of TAmdAudioClockInfo = (
+    (PixelClock10Khz: 2517; N32: 9152; Cts32: 84375; N44: 7007; Cts44: 48875; N48: 9152; Cts48: 56250),
+    (PixelClock10Khz: 2518; N32: 9152; Cts32: 84375; N44: 7007; Cts44: 48875; N48: 9152; Cts48: 56250),
+    (PixelClock10Khz: 2520; N32: 4096; Cts32: 37800; N44: 6272; Cts44: 42000; N48: 6144; Cts48: 37800),
+    (PixelClock10Khz: 2700; N32: 4096; Cts32: 40500; N44: 6272; Cts44: 45000; N48: 6144; Cts48: 40500),
+    (PixelClock10Khz: 2702; N32: 8192; Cts32: 81081; N44: 6272; Cts44: 45045; N48: 8192; Cts48: 54054),
+    (PixelClock10Khz: 2703; N32: 8192; Cts32: 81081; N44: 6272; Cts44: 45045; N48: 8192; Cts48: 54054),
+    (PixelClock10Khz: 5400; N32: 4096; Cts32: 81000; N44: 6272; Cts44: 90000; N48: 6144; Cts48: 81000),
+    (PixelClock10Khz: 5405; N32: 4096; Cts32: 81081; N44: 6272; Cts44: 90090; N48: 6144; Cts48: 81081),
+    (PixelClock10Khz: 7417; N32: 11648; Cts32: 316406; N44: 17836; Cts44: 351562; N48: 11648; Cts48: 210937),
+    (PixelClock10Khz: 7425; N32: 4096; Cts32: 111375; N44: 6272; Cts44: 123750; N48: 6144; Cts48: 111375),
+    (PixelClock10Khz: 14835; N32: 11648; Cts32: 632812; N44: 17836; Cts44: 703125; N48: 11648; Cts48: 421875),
+    (PixelClock10Khz: 14850; N32: 4096; Cts32: 222750; N44: 6272; Cts44: 247500; N48: 6144; Cts48: 222750),
+    (PixelClock10Khz: 29670; N32: 5824; Cts32: 632812; N44: 8918; Cts44: 703125; N48: 5824; Cts48: 421875),
+    (PixelClock10Khz: 29700; N32: 4096; Cts32: 445500; N44: 4704; Cts44: 371250; N48: 5120; Cts48: 371250));
+  AudioClocks48: array[0..13] of TAmdAudioClockInfo = (
+    (PixelClock10Khz: 2517; N32: 4576; Cts32: 56250; N44: 7007; Cts44: 62500; N48: 6864; Cts48: 56250),
+    (PixelClock10Khz: 2518; N32: 4576; Cts32: 56250; N44: 7007; Cts44: 62500; N48: 6864; Cts48: 56250),
+    (PixelClock10Khz: 2520; N32: 4096; Cts32: 50400; N44: 6272; Cts44: 56000; N48: 6144; Cts48: 50400),
+    (PixelClock10Khz: 2700; N32: 4096; Cts32: 54000; N44: 6272; Cts44: 60000; N48: 6144; Cts48: 54000),
+    (PixelClock10Khz: 2702; N32: 4096; Cts32: 54054; N44: 6267; Cts44: 60060; N48: 8192; Cts48: 54054),
+    (PixelClock10Khz: 2703; N32: 4096; Cts32: 54054; N44: 6272; Cts44: 60060; N48: 8192; Cts48: 54054),
+    (PixelClock10Khz: 5400; N32: 4096; Cts32: 108000; N44: 6272; Cts44: 120000; N48: 6144; Cts48: 108000),
+    (PixelClock10Khz: 5405; N32: 4096; Cts32: 108108; N44: 6272; Cts44: 120120; N48: 6144; Cts48: 108108),
+    (PixelClock10Khz: 7417; N32: 11648; Cts32: 421875; N44: 17836; Cts44: 468750; N48: 11648; Cts48: 281250),
+    (PixelClock10Khz: 7425; N32: 4096; Cts32: 148500; N44: 6272; Cts44: 165000; N48: 6144; Cts48: 148500),
+    (PixelClock10Khz: 14835; N32: 11648; Cts32: 843750; N44: 8918; Cts44: 468750; N48: 11648; Cts48: 281250),
+    (PixelClock10Khz: 14850; N32: 4096; Cts32: 297000; N44: 6272; Cts44: 330000; N48: 6144; Cts48: 297000),
+    (PixelClock10Khz: 29670; N32: 5824; Cts32: 843750; N44: 4459; Cts44: 468750; N48: 5824; Cts48: 562500),
+    (PixelClock10Khz: 29700; N32: 3072; Cts32: 445500; N44: 4704; Cts44: 495000; N48: 5120; Cts48: 495000));
 
 function ReadAzEndpoint(constref Registers: TAmdAudioRegisters; Endpoint: LongInt; Index: LongWord): LongWord;
 begin
@@ -585,6 +693,95 @@ begin
     Update(Registers, AmdAfmtAudioPacketControl, Encoder, AfmtSampleSend, AfmtSampleSend);
 end;
 
+function SearchClocks(const Table: array of TAmdAudioClockInfo; PixelClock10Khz: LongWord;
+  out Info: TAmdAudioClockInfo): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(Table) do
+  begin
+    if Table[Index].PixelClock10Khz > PixelClock10Khz then
+      Break;
+    if Table[Index].PixelClock10Khz = PixelClock10Khz then
+    begin
+      Info := Table[Index];
+      Exit(True);
+    end;
+  end;
+  Result := False;
+end;
+
+function AmdAudioClockInfo(BitsPerColour, PixelClock100Hz: LongWord): TAmdAudioClockInfo;
+var
+  Found: Boolean;
+begin
+  case BitsPerColour of
+    16: Found := SearchClocks(AudioClocks48, PixelClock100Hz div 100, Result);
+    12: Found := SearchClocks(AudioClocks36, PixelClock100Hz div 100, Result);
+  else
+    Found := SearchClocks(AudioClocks24, PixelClock100Hz div 100, Result);
+  end;
+  if Found then
+    Exit;
+  Result.PixelClock10Khz := PixelClock100Hz div 100;
+  Result.Cts32 := PixelClock100Hz div 10;
+  Result.Cts44 := PixelClock100Hz div 10;
+  Result.Cts48 := PixelClock100Hz div 10;
+  Result.N32 := 4096;
+  Result.N44 := 6272;
+  Result.N48 := 6144;
+end;
+
+{ enc1_se_enable_audio_clock (the clock-on wait is commented out in
+  Linux too). }
+procedure EnableAudioClock(constref Registers: TAmdAudioRegisters; Encoder: LongInt; Enable: Boolean);
+begin
+  if Enable then
+    Update(Registers, AmdAfmtControl, Encoder, AfmtAudioClockEnable, AfmtAudioClockEnable)
+  else
+    Update(Registers, AmdAfmtControl, Encoder, AfmtAudioClockEnable, 0);
+end;
+
+{ enc3_se_setup_hdmi_audio with afmt3_setup_hdmi_audio. }
+procedure SetUpHdmiAudio(constref Registers: TAmdAudioRegisters; constref Output: TAmdAudioOutput);
+var
+  Encoder: LongInt;
+  Clocks: TAmdAudioClockInfo;
+begin
+  Encoder := Output.Encoder;
+  PowerAfmt(Registers, Encoder, True);
+  Update(Registers, AmdAfmtAudioPacketControl, Encoder, Afmt60958ChannelStatusUpdate, Afmt60958ChannelStatusUpdate);
+  Update(Registers, AmdAfmtAudioPacketControl2, Encoder, AfmtLayoutOverride or Afmt60958OsfOverride, 0);
+  Update(Registers, AmdAfmt60958Control0, Encoder, Afmt60958ChannelNumberLeftMask or Afmt60958ClockAccuracyMask,
+    1 shl Afmt60958ChannelNumberLeftShift);
+  Update(Registers, AmdAfmt60958Control1, Encoder, Afmt60958ChannelNumberRightMask,
+    2 shl Afmt60958ChannelNumberRightShift);
+  Update(Registers, AmdAfmt60958Control2, Encoder, Afmt60958ChannelNumbers2To7Mask, Afmt60958ChannelNumbers2To7);
+  Update(Registers, AmdHdmiAudioPacketControl, Encoder, HdmiAudioDelayEnableMask, 1 shl HdmiAudioDelayEnableShift);
+  Update(Registers, AmdHdmiAcrPacketControl, Encoder, HdmiAcrAutoSend or HdmiAcrSource or HdmiAcrAudioPriority,
+    HdmiAcrAutoSend);
+  Clocks := AmdAudioClockInfo(Output.BitsPerColour, Output.PixelClock100Hz);
+  Update(Registers, AmdHdmiAcr32Cts, Encoder, HdmiAcrCtsMask, Clocks.Cts32 shl HdmiAcrCtsShift);
+  Update(Registers, AmdHdmiAcr32N, Encoder, HdmiAcrNMask, Clocks.N32);
+  Update(Registers, AmdHdmiAcr44Cts, Encoder, HdmiAcrCtsMask, Clocks.Cts44 shl HdmiAcrCtsShift);
+  Update(Registers, AmdHdmiAcr44N, Encoder, HdmiAcrNMask, Clocks.N44);
+  Update(Registers, AmdHdmiAcr48Cts, Encoder, HdmiAcrCtsMask, Clocks.Cts48 shl HdmiAcrCtsShift);
+  Update(Registers, AmdHdmiAcr48N, Encoder, HdmiAcrNMask, Clocks.N48);
+end;
+
+{ The audio part of enc3_stream_encoder_hdmi_set_stream_attribute
+  (Linux writes it with the mode; the mode here is the firmware's, so it
+  is written when the audio starts): the audio InfoFrame sent, its
+  double-buffered registers taken at once, on line 2, AVMUTE off. }
+procedure StartHdmiAudioInfoFrame(constref Registers: TAmdAudioRegisters; Encoder: LongInt);
+begin
+  Update(Registers, AmdHdmiInfoframeControl0, Encoder, HdmiAudioInfoSend, HdmiAudioInfoSend);
+  Update(Registers, AmdAfmtInfoframeControl0, Encoder, AfmtAudioInfoUpdate, AfmtAudioInfoUpdate);
+  Update(Registers, AmdHdmiInfoframeControl1, Encoder, HdmiAudioInfoLineMask,
+    HdmiAudioInfoLine shl HdmiAudioInfoLineShift);
+  Update(Registers, AmdHdmiGeneralControl, Encoder, HdmiGeneralControlAvMute, 0);
+end;
+
 procedure AmdAudioEnable(constref Registers: TAmdAudioRegisters; constref Output: TAmdAudioOutput;
   constref Eld: TEld);
 var
@@ -593,8 +790,15 @@ var
 begin
   AudioInfoOf(Eld, Info);
   Encoder := Output.Encoder;
-  { setup_audio_output: afmt3_se_audio_setup (an AFMT with its power
-    routines leaves its memory's forced power-off to them). }
+  if Output.Signal = AmdAudioHdmi then
+  begin
+    { setup_audio_output: enc3_se_hdmi_audio_setup. }
+    StartHdmiAudioInfoFrame(Registers, Encoder);
+    EnableAudioClock(Registers, Encoder, True);
+    SetUpHdmiAudio(Registers, Output);
+  end;
+  { afmt3_se_audio_setup (an AFMT with its power routines leaves its
+    memory's forced power-off to them). }
   Registers.Write(Registers.Context, AmdAfmtAudioSourceControl, Encoder,
     LongWord(Output.Endpoint) and AfmtAudioSourceSelectMask);
   Update(Registers, AmdAfmtAudioPacketControl2, Encoder, AfmtChannelEnableMask,
@@ -607,7 +811,7 @@ begin
   if Output.Signal = AmdAudioDisplayPort then
   begin
     { enc3_se_dp_audio_enable. }
-    Update(Registers, AmdAfmtControl, Encoder, AfmtAudioClockEnable, AfmtAudioClockEnable);
+    EnableAudioClock(Registers, Encoder, True);
     Registers.Write(Registers.Context, AmdDpSecAudioN, Encoder, DpSecAudioNDefault and DpSecAudioNMask);
     Registers.Write(Registers.Context, AmdDpSecTimestamp, Encoder, DpSecTimestampAutoCalculate);
     PowerAfmt(Registers, Encoder, True);
@@ -636,8 +840,9 @@ begin
       Update(Registers, AmdDpSecControl, Encoder, DpSecStreamEnable, DpSecStreamEnable);
   end
   else
+    { enc1_se_hdmi_audio_disable. }
     PowerAfmt(Registers, Encoder, False);
-  Update(Registers, AmdAfmtControl, Encoder, AfmtAudioClockEnable, 0);
+  EnableAudioClock(Registers, Encoder, False);
   DisableEndpoint(Registers, Output.Endpoint);
 end;
 

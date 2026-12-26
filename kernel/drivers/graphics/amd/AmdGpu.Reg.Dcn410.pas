@@ -311,6 +311,8 @@ const
     (Offset: $219C; Segment: 2),
     (Offset: $22C0; Segment: 2),
     (Offset: $23E4; Segment: 2));
+  FieldAfmtAfmt609580Afmt60958CsChannelNumberL: TAmdRegisterField = (Shift: 20; Mask: $00F00000);
+  FieldAfmtAfmt609580Afmt60958CsClockAccuracy: TAmdRegisterField = (Shift: 28; Mask: $30000000);
   { AFMTn_AFMT_AUDIO_SRC_CONTROL, n = 0 to 3 }
   RegAfmtAfmtAudioSrcControl: array[0..3] of TAmdRegister = (
     (Offset: $2085; Segment: 2),
@@ -330,6 +332,268 @@ const
     (Offset: $176A; Segment: 2),
     (Offset: $1772; Segment: 2));
   FieldHpdDcHpdIntStatusDcHpdSense: TAmdRegisterField = (Shift: 1; Mask: $00000002);
+  { DIGn_HDMI_AUDIO_PACKET_CONTROL, n = 0 to 3 }
+  RegDigHdmiAudioPacketControl: array[0..3] of TAmdRegister = (
+    (Offset: $20A0; Segment: 2),
+    (Offset: $21C4; Segment: 2),
+    (Offset: $22E8; Segment: 2),
+    (Offset: $240C; Segment: 2));
+  FieldDigHdmiAudioPacketControlHdmiAudioDelayEn: TAmdRegisterField = (Shift: 4; Mask: $00000030);
+  { DIGn_HDMI_ACR_PACKET_CONTROL, n = 0 to 3 }
+  RegDigHdmiAcrPacketControl: array[0..3] of TAmdRegister = (
+    (Offset: $20A1; Segment: 2),
+    (Offset: $21C5; Segment: 2),
+    (Offset: $22E9; Segment: 2),
+    (Offset: $240D; Segment: 2));
+  FieldDigHdmiAcrPacketControlHdmiAcrAutoSend: TAmdRegisterField = (Shift: 12; Mask: $00001000);
+  FieldDigHdmiAcrPacketControlHdmiAcrSource: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  FieldDigHdmiAcrPacketControlHdmiAcrAudioPriority: TAmdRegisterField = (Shift: 31; Mask: $80000000);
+  { DIGn_HDMI_ACR_32_0, n = 0 to 3 }
+  RegDigHdmiAcr320: array[0..3] of TAmdRegister = (
+    (Offset: $20B2; Segment: 2),
+    (Offset: $21D6; Segment: 2),
+    (Offset: $22FA; Segment: 2),
+    (Offset: $241E; Segment: 2));
+  FieldDigHdmiAcr320HdmiAcrCts32: TAmdRegisterField = (Shift: 12; Mask: $FFFFF000);
+  { DIGn_HDMI_ACR_32_1, n = 0 to 3 }
+  RegDigHdmiAcr321: array[0..3] of TAmdRegister = (
+    (Offset: $20B3; Segment: 2),
+    (Offset: $21D7; Segment: 2),
+    (Offset: $22FB; Segment: 2),
+    (Offset: $241F; Segment: 2));
+  FieldDigHdmiAcr321HdmiAcrN32: TAmdRegisterField = (Shift: 0; Mask: $000FFFFF);
+  { DIGn_HDMI_ACR_44_0, n = 0 to 3 }
+  RegDigHdmiAcr440: array[0..3] of TAmdRegister = (
+    (Offset: $20B4; Segment: 2),
+    (Offset: $21D8; Segment: 2),
+    (Offset: $22FC; Segment: 2),
+    (Offset: $2420; Segment: 2));
+  FieldDigHdmiAcr440HdmiAcrCts44: TAmdRegisterField = (Shift: 12; Mask: $FFFFF000);
+  { DIGn_HDMI_ACR_44_1, n = 0 to 3 }
+  RegDigHdmiAcr441: array[0..3] of TAmdRegister = (
+    (Offset: $20B5; Segment: 2),
+    (Offset: $21D9; Segment: 2),
+    (Offset: $22FD; Segment: 2),
+    (Offset: $2421; Segment: 2));
+  FieldDigHdmiAcr441HdmiAcrN44: TAmdRegisterField = (Shift: 0; Mask: $000FFFFF);
+  { DIGn_HDMI_ACR_48_0, n = 0 to 3 }
+  RegDigHdmiAcr480: array[0..3] of TAmdRegister = (
+    (Offset: $20B6; Segment: 2),
+    (Offset: $21DA; Segment: 2),
+    (Offset: $22FE; Segment: 2),
+    (Offset: $2422; Segment: 2));
+  FieldDigHdmiAcr480HdmiAcrCts48: TAmdRegisterField = (Shift: 12; Mask: $FFFFF000);
+  { DIGn_HDMI_ACR_48_1, n = 0 to 3 }
+  RegDigHdmiAcr481: array[0..3] of TAmdRegister = (
+    (Offset: $20B7; Segment: 2),
+    (Offset: $21DB; Segment: 2),
+    (Offset: $22FF; Segment: 2),
+    (Offset: $2423; Segment: 2));
+  FieldDigHdmiAcr481HdmiAcrN48: TAmdRegisterField = (Shift: 0; Mask: $000FFFFF);
+  { DIGn_HDMI_INFOFRAME_CONTROL0, n = 0 to 3 }
+  RegDigHdmiInfoframeControl0: array[0..3] of TAmdRegister = (
+    (Offset: $20A3; Segment: 2),
+    (Offset: $21C7; Segment: 2),
+    (Offset: $22EB; Segment: 2),
+    (Offset: $240F; Segment: 2));
+  FieldDigHdmiInfoframeControl0HdmiAudioInfoSend: TAmdRegisterField = (Shift: 4; Mask: $00000010);
+  { DIGn_HDMI_INFOFRAME_CONTROL1, n = 0 to 3 }
+  RegDigHdmiInfoframeControl1: array[0..3] of TAmdRegister = (
+    (Offset: $20A4; Segment: 2),
+    (Offset: $21C8; Segment: 2),
+    (Offset: $22EC; Segment: 2),
+    (Offset: $2410; Segment: 2));
+  FieldDigHdmiInfoframeControl1HdmiAudioInfoLine: TAmdRegisterField = (Shift: 8; Mask: $00003F00);
+  { DIGn_HDMI_GC, n = 0 to 3 }
+  RegDigHdmiGc: array[0..3] of TAmdRegister = (
+    (Offset: $20A8; Segment: 2),
+    (Offset: $21CC; Segment: 2),
+    (Offset: $22F0; Segment: 2),
+    (Offset: $2414; Segment: 2));
+  FieldDigHdmiGcHdmiGcAvmute: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  { DIGn_HDMI_CONTROL, n = 0 to 3 }
+  RegDigHdmiControl: array[0..3] of TAmdRegister = (
+    (Offset: $209E; Segment: 2),
+    (Offset: $21C2; Segment: 2),
+    (Offset: $22E6; Segment: 2),
+    (Offset: $240A; Segment: 2));
+  FieldDigHdmiControlHdmiDeepColorEnable: TAmdRegisterField = (Shift: 24; Mask: $01000000);
+  FieldDigHdmiControlHdmiDeepColorDepth: TAmdRegisterField = (Shift: 28; Mask: $30000000);
+  { AFMTn_AFMT_60958_1, n = 0 to 3 }
+  RegAfmtAfmt609581: array[0..3] of TAmdRegister = (
+    (Offset: $2079; Segment: 2),
+    (Offset: $219D; Segment: 2),
+    (Offset: $22C1; Segment: 2),
+    (Offset: $23E5; Segment: 2));
+  FieldAfmtAfmt609581Afmt60958CsChannelNumberR: TAmdRegisterField = (Shift: 20; Mask: $00F00000);
+  { AFMTn_AFMT_60958_2, n = 0 to 3 }
+  RegAfmtAfmt609582: array[0..3] of TAmdRegister = (
+    (Offset: $207F; Segment: 2),
+    (Offset: $21A3; Segment: 2),
+    (Offset: $22C7; Segment: 2),
+    (Offset: $23EB; Segment: 2));
+  FieldAfmtAfmt609582Afmt60958CsChannelNumber2: TAmdRegisterField = (Shift: 0; Mask: $0000000F);
+  FieldAfmtAfmt609582Afmt60958CsChannelNumber3: TAmdRegisterField = (Shift: 4; Mask: $000000F0);
+  FieldAfmtAfmt609582Afmt60958CsChannelNumber4: TAmdRegisterField = (Shift: 8; Mask: $00000F00);
+  FieldAfmtAfmt609582Afmt60958CsChannelNumber5: TAmdRegisterField = (Shift: 12; Mask: $0000F000);
+  FieldAfmtAfmt609582Afmt60958CsChannelNumber6: TAmdRegisterField = (Shift: 16; Mask: $000F0000);
+  FieldAfmtAfmt609582Afmt60958CsChannelNumber7: TAmdRegisterField = (Shift: 20; Mask: $00F00000);
+  { DC_I2C_CONTROL }
+  RegDcI2cControl: TAmdRegister = (Offset: $1E98; Segment: 2);
+  FieldDcI2cControlDcI2cGo: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDcI2cControlDcI2cSoftReset: TAmdRegisterField = (Shift: 1; Mask: $00000002);
+  FieldDcI2cControlDcI2cSendReset: TAmdRegisterField = (Shift: 2; Mask: $00000004);
+  FieldDcI2cControlDcI2cSwStatusReset: TAmdRegisterField = (Shift: 3; Mask: $00000008);
+  FieldDcI2cControlDcI2cDdcSelect: TAmdRegisterField = (Shift: 8; Mask: $00000700);
+  FieldDcI2cControlDcI2cTransactionCount: TAmdRegisterField = (Shift: 20; Mask: $00300000);
+  FieldDcI2cControlDcI2cDbgRefSel: TAmdRegisterField = (Shift: 31; Mask: $80000000);
+  { DC_I2C_ARBITRATION }
+  RegDcI2cArbitration: TAmdRegister = (Offset: $1E99; Segment: 2);
+  FieldDcI2cArbitrationDcI2cSwPriority: TAmdRegisterField = (Shift: 0; Mask: $00000003);
+  FieldDcI2cArbitrationDcI2cRegRwCntlStatus: TAmdRegisterField = (Shift: 2; Mask: $0000000C);
+  FieldDcI2cArbitrationDcI2cNoQueuedSwGo: TAmdRegisterField = (Shift: 4; Mask: $00000010);
+  FieldDcI2cArbitrationDcI2cAbortHwXfer: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  FieldDcI2cArbitrationDcI2cAbortSwXfer: TAmdRegisterField = (Shift: 12; Mask: $00001000);
+  FieldDcI2cArbitrationDcI2cSwUseI2cRegReq: TAmdRegisterField = (Shift: 20; Mask: $00100000);
+  FieldDcI2cArbitrationDcI2cSwDoneUsingI2cReg: TAmdRegisterField = (Shift: 21; Mask: $00200000);
+  FieldDcI2cArbitrationDcI2cDmcuUseI2cRegReq: TAmdRegisterField = (Shift: 24; Mask: $01000000);
+  FieldDcI2cArbitrationDcI2cDmcuDoneUsingI2cReg: TAmdRegisterField = (Shift: 25; Mask: $02000000);
+  { DC_I2C_SW_STATUS }
+  RegDcI2cSwStatus: TAmdRegister = (Offset: $1E9B; Segment: 2);
+  FieldDcI2cSwStatusDcI2cSwStatus: TAmdRegisterField = (Shift: 0; Mask: $00000003);
+  FieldDcI2cSwStatusDcI2cSwDone: TAmdRegisterField = (Shift: 2; Mask: $00000004);
+  FieldDcI2cSwStatusDcI2cSwAborted: TAmdRegisterField = (Shift: 4; Mask: $00000010);
+  FieldDcI2cSwStatusDcI2cSwTimeout: TAmdRegisterField = (Shift: 5; Mask: $00000020);
+  FieldDcI2cSwStatusDcI2cSwInterrupted: TAmdRegisterField = (Shift: 6; Mask: $00000040);
+  FieldDcI2cSwStatusDcI2cSwBufferOverflow: TAmdRegisterField = (Shift: 7; Mask: $00000080);
+  FieldDcI2cSwStatusDcI2cSwStoppedOnNack: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  FieldDcI2cSwStatusDcI2cSwNack0: TAmdRegisterField = (Shift: 12; Mask: $00001000);
+  FieldDcI2cSwStatusDcI2cSwNack1: TAmdRegisterField = (Shift: 13; Mask: $00002000);
+  FieldDcI2cSwStatusDcI2cSwNack2: TAmdRegisterField = (Shift: 14; Mask: $00004000);
+  FieldDcI2cSwStatusDcI2cSwNack3: TAmdRegisterField = (Shift: 15; Mask: $00008000);
+  FieldDcI2cSwStatusDcI2cSwReq: TAmdRegisterField = (Shift: 18; Mask: $00040000);
+  { DC_I2C_TRANSACTIONn, n = 0 to 3 }
+  RegDcI2cTransaction: array[0..3] of TAmdRegister = (
+    (Offset: $1EAE; Segment: 2),
+    (Offset: $1EAF; Segment: 2),
+    (Offset: $1EB0; Segment: 2),
+    (Offset: $1EB1; Segment: 2));
+  { DC_I2C_TRANSACTION0 }
+  RegDcI2cTransaction0: TAmdRegister = (Offset: $1EAE; Segment: 2);
+  FieldDcI2cTransaction0DcI2cRw0: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDcI2cTransaction0DcI2cStopOnNack0: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  FieldDcI2cTransaction0DcI2cStart0: TAmdRegisterField = (Shift: 12; Mask: $00001000);
+  FieldDcI2cTransaction0DcI2cStop0: TAmdRegisterField = (Shift: 13; Mask: $00002000);
+  FieldDcI2cTransaction0DcI2cCount0: TAmdRegisterField = (Shift: 16; Mask: $03FF0000);
+  { DC_I2C_DATA }
+  RegDcI2cData: TAmdRegister = (Offset: $1EB2; Segment: 2);
+  FieldDcI2cDataDcI2cDataRw: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDcI2cDataDcI2cData: TAmdRegisterField = (Shift: 8; Mask: $0000FF00);
+  FieldDcI2cDataDcI2cIndex: TAmdRegisterField = (Shift: 16; Mask: $03FF0000);
+  FieldDcI2cDataDcI2cIndexWrite: TAmdRegisterField = (Shift: 31; Mask: $80000000);
+  { MICROSECOND_TIME_BASE_DIV }
+  RegMicrosecondTimeBaseDiv: TAmdRegister = (Offset: $007B; Segment: 1);
+  FieldMicrosecondTimeBaseDivMicrosecondTimeBaseDiv: TAmdRegisterField = (Shift: 0; Mask: $0000007F);
+  FieldMicrosecondTimeBaseDivXtalRefDiv: TAmdRegisterField = (Shift: 8; Mask: $00007F00);
+  { DC_I2C_DDCn_SETUP, n = 1 to 6 }
+  RegDcI2cDdcSetup: array[1..6] of TAmdRegister = (
+    (Offset: $1EA3; Segment: 2),
+    (Offset: $1EA5; Segment: 2),
+    (Offset: $1EA7; Segment: 2),
+    (Offset: $1EA9; Segment: 2),
+    (Offset: $1EAB; Segment: 2),
+    (Offset: $1EAD; Segment: 2));
+  { DC_I2C_DDC1_SETUP }
+  RegDcI2cDdc1Setup: TAmdRegister = (Offset: $1EA3; Segment: 2);
+  FieldDcI2cDdc1SetupDcI2cDdc1DataDriveEn: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDcI2cDdc1SetupDcI2cDdc1DataDriveSel: TAmdRegisterField = (Shift: 1; Mask: $00000002);
+  FieldDcI2cDdc1SetupDcI2cDdc1SendResetLength: TAmdRegisterField = (Shift: 2; Mask: $00000004);
+  FieldDcI2cDdc1SetupDcI2cDdc1ClkEn: TAmdRegisterField = (Shift: 3; Mask: $00000008);
+  FieldDcI2cDdc1SetupDcI2cDdc1EdidDetectEnable: TAmdRegisterField = (Shift: 4; Mask: $00000010);
+  FieldDcI2cDdc1SetupDcI2cDdc1EdidDetectMode: TAmdRegisterField = (Shift: 5; Mask: $00000020);
+  FieldDcI2cDdc1SetupDcI2cDdc1Enable: TAmdRegisterField = (Shift: 6; Mask: $00000040);
+  FieldDcI2cDdc1SetupDcI2cDdc1ClkDriveEn: TAmdRegisterField = (Shift: 7; Mask: $00000080);
+  FieldDcI2cDdc1SetupDcI2cDdc1IntraByteDelay: TAmdRegisterField = (Shift: 8; Mask: $0000FF00);
+  FieldDcI2cDdc1SetupDcI2cDdc1IntraTransactionDelay: TAmdRegisterField = (Shift: 16; Mask: $00FF0000);
+  FieldDcI2cDdc1SetupDcI2cDdc1TimeLimit: TAmdRegisterField = (Shift: 24; Mask: $FF000000);
+  { DC_I2C_DDCn_SPEED, n = 1 to 6 }
+  RegDcI2cDdcSpeed: array[1..6] of TAmdRegister = (
+    (Offset: $1EA2; Segment: 2),
+    (Offset: $1EA4; Segment: 2),
+    (Offset: $1EA6; Segment: 2),
+    (Offset: $1EA8; Segment: 2),
+    (Offset: $1EAA; Segment: 2),
+    (Offset: $1EAC; Segment: 2));
+  { DC_I2C_DDC1_SPEED }
+  RegDcI2cDdc1Speed: TAmdRegister = (Offset: $1EA2; Segment: 2);
+  FieldDcI2cDdc1SpeedDcI2cDdc1Threshold: TAmdRegisterField = (Shift: 0; Mask: $00000003);
+  FieldDcI2cDdc1SpeedDcI2cDdc1DisableFilterDuringStall: TAmdRegisterField = (Shift: 4; Mask: $00000010);
+  FieldDcI2cDdc1SpeedDcI2cDdc1StartStopTimingCntl: TAmdRegisterField = (Shift: 8; Mask: $00000300);
+  FieldDcI2cDdc1SpeedDcI2cDdc1Prescale: TAmdRegisterField = (Shift: 16; Mask: $FFFF0000);
+  { DC_I2C_DDCn_HW_STATUS, n = 1 to 6 }
+  RegDcI2cDdcHwStatus: array[1..6] of TAmdRegister = (
+    (Offset: $1E9C; Segment: 2),
+    (Offset: $1E9D; Segment: 2),
+    (Offset: $1E9E; Segment: 2),
+    (Offset: $1E9F; Segment: 2),
+    (Offset: $1EA0; Segment: 2),
+    (Offset: $1EA1; Segment: 2));
+  { DC_I2C_DDC1_HW_STATUS }
+  RegDcI2cDdc1HwStatus: TAmdRegister = (Offset: $1E9C; Segment: 2);
+  FieldDcI2cDdc1HwStatusDcI2cDdc1HwStatus: TAmdRegisterField = (Shift: 0; Mask: $00000003);
+  FieldDcI2cDdc1HwStatusDcI2cDdc1HwDone: TAmdRegisterField = (Shift: 3; Mask: $00000008);
+  FieldDcI2cDdc1HwStatusDcI2cDdc1HwReq: TAmdRegisterField = (Shift: 16; Mask: $00010000);
+  FieldDcI2cDdc1HwStatusDcI2cDdc1HwUrg: TAmdRegisterField = (Shift: 17; Mask: $00020000);
+  FieldDcI2cDdc1HwStatusDcI2cDdc1EdidDetectStatus: TAmdRegisterField = (Shift: 20; Mask: $00100000);
+  FieldDcI2cDdc1HwStatusDcI2cDdc1EdidDetectNumValidTries: TAmdRegisterField = (Shift: 24; Mask: $0F000000);
+  FieldDcI2cDdc1HwStatusDcI2cDdc1EdidDetectState: TAmdRegisterField = (Shift: 28; Mask: $70000000);
+  { DC_GPIO_DDCn_MASK, n = 1 to 6 }
+  RegDcGpioDdcMask: array[1..6] of TAmdRegister = (
+    (Offset: $28D0; Segment: 2),
+    (Offset: $28D4; Segment: 2),
+    (Offset: $28D8; Segment: 2),
+    (Offset: $28DC; Segment: 2),
+    (Offset: $28E0; Segment: 2),
+    (Offset: $28E4; Segment: 2));
+  { DC_GPIO_DDC1_MASK }
+  RegDcGpioDdc1Mask: TAmdRegister = (Offset: $28D0; Segment: 2);
+  FieldDcGpioDdc1MaskDcGpioDdc1clkMask: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDcGpioDdc1MaskDcGpioDdc1clkPdEn: TAmdRegisterField = (Shift: 4; Mask: $00000010);
+  FieldDcGpioDdc1MaskDcGpioDdc1clkRecv: TAmdRegisterField = (Shift: 6; Mask: $00000040);
+  FieldDcGpioDdc1MaskDcGpioDdc1dataMask: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  FieldDcGpioDdc1MaskDcGpioDdc1dataPdEn: TAmdRegisterField = (Shift: 12; Mask: $00001000);
+  FieldDcGpioDdc1MaskDcGpioDdc1dataRecv: TAmdRegisterField = (Shift: 14; Mask: $00004000);
+  FieldDcGpioDdc1MaskAuxPad1Mode: TAmdRegisterField = (Shift: 16; Mask: $00010000);
+  FieldDcGpioDdc1MaskAux1Pol: TAmdRegisterField = (Shift: 20; Mask: $00100000);
+  FieldDcGpioDdc1MaskAllowHwDdc1PdEn: TAmdRegisterField = (Shift: 22; Mask: $00400000);
+  { DC_GPIO_DDCn_A, n = 1 to 6 }
+  RegDcGpioDdcA: array[1..6] of TAmdRegister = (
+    (Offset: $28D1; Segment: 2),
+    (Offset: $28D5; Segment: 2),
+    (Offset: $28D9; Segment: 2),
+    (Offset: $28DD; Segment: 2),
+    (Offset: $28E1; Segment: 2),
+    (Offset: $28E5; Segment: 2));
+  { DC_GPIO_DDC1_A }
+  RegDcGpioDdc1A: TAmdRegister = (Offset: $28D1; Segment: 2);
+  FieldDcGpioDdc1ADcGpioDdc1clkA: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDcGpioDdc1ADcGpioDdc1dataA: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  { DC_GPIO_DDCn_EN, n = 1 to 6 }
+  RegDcGpioDdcEn: array[1..6] of TAmdRegister = (
+    (Offset: $28D2; Segment: 2),
+    (Offset: $28D6; Segment: 2),
+    (Offset: $28DA; Segment: 2),
+    (Offset: $28DE; Segment: 2),
+    (Offset: $28E2; Segment: 2),
+    (Offset: $28E6; Segment: 2));
+  { DC_GPIO_DDC1_EN }
+  RegDcGpioDdc1En: TAmdRegister = (Offset: $28D2; Segment: 2);
+  FieldDcGpioDdc1EnDcGpioDdc1clkEn: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDcGpioDdc1EnDcGpioDdc1dataEn: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  { DC_GPIO_AUX_CTRL_5 }
+  RegDcGpioAuxCtrl5: TAmdRegister = (Offset: $291D; Segment: 2);
+  { PHY_AUX_CNTL }
+  RegPhyAuxCntl: TAmdRegister = (Offset: $28FF; Segment: 2);
 
 implementation
 

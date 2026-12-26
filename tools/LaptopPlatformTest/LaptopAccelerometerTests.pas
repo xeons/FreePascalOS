@@ -67,9 +67,9 @@ end;
 
 function ModelReadRun(Context: Pointer; Reg: Byte; Data: PByte; Count: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: LongInt;
 begin
-  for Index := 0 to Count - 1 do
+  for Index := 0 to LongInt(Count) - 1 do
     Data[Index] := PRegisterModel(Context)^.Registers[Byte(Reg + Index)];
   Result := not PRegisterModel(Context)^.FailAll;
 end;
