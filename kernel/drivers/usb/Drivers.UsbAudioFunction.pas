@@ -2406,6 +2406,34 @@ begin
   end;
 end;
 
+{ snd_usb_pcm_has_fixed_rate: FIXED_RATE, and every setting of the
+  direction has the one same rate. }
+function HasFixedRate(const Audio: TUsbAudioFunction; IsCapture: Boolean): Boolean;
+var
+  Index: Integer;
+  Rate: Int64;
+begin
+  Result := False;
+  if (Audio.QuirkFlags and UsbAudioQuirkFixedRate) = 0 then
+    Exit;
+  Rate := -1;
+  for Index := 0 to Audio.FormatCount - 1 do
+  begin
+    if Audio.Formats[Index].IsCapture <> IsCapture then
+      Continue;
+    if Audio.Formats[Index].RateCount = 0 then
+      { A continuous range. }
+      Exit(False);
+    if Audio.Formats[Index].RateCount > 1 then
+      Exit(False);
+    if Rate < 0 then
+      Rate := Audio.Formats[Index].Rates[0]
+    else if Rate <> Audio.Formats[Index].Rates[0] then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
 function PrepareAudioFormat(var Audio: TUsbAudioFunction; const Format: TUsbAudioFormat; Rate: LongWord): Boolean;
 var
   InterfaceFirst: Boolean;
@@ -2418,7 +2446,7 @@ begin
       Exit(False);
   if not InitializePitch(Audio, Format) then
     Exit(False);
-  if (Audio.QuirkFlags and UsbAudioQuirkFixedRate) = 0 then
+  if not HasFixedRate(Audio, Format.IsCapture) then
     if SetAudioSampleRate(Audio, Format, Rate) < 0 then
       Exit(False);
   if not InterfaceFirst then
