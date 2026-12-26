@@ -146,6 +146,17 @@ was, so the machine always boots to a picture:
   backlight, HDMI through GMBUS (EDID over DDC) with TMDS clocks and
   the scrambling rules, the DDB and watermarks (`skl_watermark.c`) for
   every plane. PSR stays off.
+- **Type-C ports and MST**: `Drivers.IntelTypecPorts` is `intel_tc.c`
+  for display 11 to 13. It covers the FIA and TCSS live status, PHY
+  ownership, the modes, connect with its fallback, the lane counts and
+  the TC-cold domains. At bring-up, `Drivers.IntelTypecPortSetup` logs
+  each VBT Type-C output as the firmware left it ("Type-C ports as the
+  firmware left them").
+  `Drivers.IntelDpMstStreams` holds the MST stream steps of
+  `intel_dp_mst.c` around the payload table and ACT. Neither is called
+  from the modeset yet. See
+  [usb-typec-displayport.md](usb-typec-displayport.md) and
+  [displayport-mst.md](displayport-mst.md).
 - **Scanout buffers** are bound into the GGTT at 256 KiB alignment
   (linear and X-tiled; ADL-P scans tiled buffers through a display page
   table, a later step, so it takes linear ones only for now). The
@@ -214,7 +225,9 @@ declared in `shared/Abi.GraphicsIntel.inc`):
   one is in `tools/IntelGpuTest/data`), the DMC firmware parser against
   linux-firmware's `adlp_dmc.bin` when the download is there, the mode
   read back from transcoder timings, the DisplayPort link training
-  state machine against scripted sinks.
+  state machine against scripted sinks, the Type-C ports
+  (`TypecPortTests`: `intel_tc.c` against a model FIA and TCSS) and the
+  MST stream steps (`MstStreamTests`); 1358 checks.
 - QEMU cannot emulate this GPU: `scripts/test-virtio-gpu.py` and the
   other display tests show that nothing else changed.
 - On the laptop: the checklist "Intel graphics on real hardware" in

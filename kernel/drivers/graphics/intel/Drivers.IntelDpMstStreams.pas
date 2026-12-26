@@ -58,6 +58,10 @@ const
   TransDdiPhsync = LongWord(1) shl 16;
   TransDdiMstTransportSelectMask = LongWord(3) shl 10;
   TransDdiDpVcPayloadAllocate = LongWord(1) shl 8;
+  { CHICKEN_TRANS (A, B, C, D; display 11 to 13) and its FEC stall bit. }
+  ChickenTransA = $420C0;
+  ChickenTransD = $420D8;
+  FecStallDisableDpStreamDpTg = LongWord(1) shl 23;
   DdiPortWidthMask = LongWord(7) shl 1;
 
   DpTransportControlEnable = LongWord(1) shl 31;
@@ -109,6 +113,7 @@ function IntelDpTransportStatus(DisplayVersion: LongWord; Transcoder, Port: Long
 function IntelDpTransportControl(DisplayVersion: LongWord; Transcoder, Port: LongInt): LongWord;
 { DDI_PORT_WIDTH: 3 lanes encode as 4. }
 function IntelDdiPortWidth(Lanes: LongInt): LongWord;
+function IntelChickenTranscoder(Transcoder: LongInt): LongWord;
 { intel_ddi_transcoder_func_reg_val_get for an MST (or UHBR) stream. }
 function IntelMstTranscoderFunction(constref Stream: TIntelMstStream): LongWord;
 { The stream steps; FirstStream / LastStream as Linux's active stream
@@ -142,6 +147,14 @@ begin
     Result := TigerLakeDpTransportControlA + LongWord(Transcoder) * TranscoderStride
   else
     Result := DpTransportControlA + LongWord(Port) * DpTransportPortStride;
+end;
+
+function IntelChickenTranscoder(Transcoder: LongInt): LongWord;
+begin
+  if Transcoder >= 3 then
+    Result := ChickenTransD
+  else
+    Result := ChickenTransA + LongWord(Transcoder) * 4;
 end;
 
 function IntelDdiPortWidth(Lanes: LongInt): LongWord;
@@ -233,6 +246,11 @@ begin
   ActSent := WaitForActSent(Stream, Access);
   Access.CheckAct(Access.Context);
   Result := Access.PayloadPart2(Access.Context);
+  { mst_stream_enable: FECSTALL_DIS_DPTSTREAM_DPTTG follows fec_enable;
+    these streams have no FEC (no DSC), so it is cleared. }
+  if Stream.DisplayVersion >= 12 then
+    Access.Write(Access.Context, IntelChickenTranscoder(Stream.Transcoder),
+      Access.Read(Access.Context, IntelChickenTranscoder(Stream.Transcoder)) and not FecStallDisableDpStreamDpTg);
   if Assigned(Access.EnableTranscoder) then
     Access.EnableTranscoder(Access.Context, True);
 end;

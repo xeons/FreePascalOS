@@ -682,6 +682,7 @@ The AMD driver on hybrid laptops: stage 0, the PCI path and ACPI power, Phoenix'
   - VRAM is the carve-out ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - The sinks ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - DMCUB ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
+  - USB-C paths ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - KMS ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
 - [Tests](architecture/amd-laptop-graphics.md#tests)
 
@@ -1681,6 +1682,16 @@ what migration phase 1's PCI, USB, ACPI, I2C and device tree steps built: device
   - [Tests](architecture/device-nodes.md#tests)
   - [Not done yet](architecture/device-nodes.md#not-done-yet)
 
+### [DisplayPort MST](architecture/displayport-mst.md)
+
+DisplayPort multi-stream transport: the sideband messages (CRCs, headers, every request and reply, chunking), PBN and time slots, the topology manager (probe, ESI, up requests, remote DPCD and EDID, the payload table and ACT), Intel's MST stream steps (intel_dp_mst.c), the tests, what is left
+
+- [The messages: `Graphics.DpMstMessages`](architecture/displayport-mst.md#the-messages-graphicsdpmstmessages)
+- [The topology manager: `Graphics.DpMstTopology`](architecture/displayport-mst.md#the-topology-manager-graphicsdpmsttopology)
+- [Intel: the stream steps: `Drivers.IntelDpMstStreams`](architecture/displayport-mst.md#intel-the-stream-steps-driversinteldpmststreams)
+- [Tests](architecture/displayport-mst.md#tests)
+- [Left](architecture/displayport-mst.md#left)
+
 ### [Driver framework: device classes, graphics to guests (DRAFT design)](architecture/driver-framework-classes-devices.md)
 
 DRAFT: the second half of the device class survey: graphics and display, backlight, sound, cameras, platform and system devices (RTC, watchdog, TPM, power, thermal, processors, suspend, IOMMU, firmware update, hardware errors), virtio, the driver gaps per target machine, what is out of scope
@@ -2500,6 +2511,17 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel 
 - [The gesture engine](architecture/touchpad.md#the-gesture-engine)
 - [Settings](architecture/touchpad.md#settings)
 - [Testing](architecture/touchpad.md#testing)
+
+### [USB-C DisplayPort (alternate mode)](architecture/usb-typec-displayport.md)
+
+DisplayPort over USB-C: the Type-C alternate mode bus, the DisplayPort alternate mode driver, UCSI's alternate modes and DP emulation, the out-of-band hotplug registry, Intel's Type-C ports (intel_tc.c) and AMD DCN 3.1's USB-C paths; what each target laptop does, the tests, what is left
+
+- [The pieces](architecture/usb-typec-displayport.md#the-pieces)
+- [Intel: the Type-C ports](architecture/usb-typec-displayport.md#intel-the-type-c-ports)
+- [AMD: DCN 3.1's USB-C paths](architecture/usb-typec-displayport.md#amd-dcn-31s-usb-c-paths)
+- [What each target does](architecture/usb-typec-displayport.md#what-each-target-does)
+- [Tests](architecture/usb-typec-displayport.md#tests)
+- [Left](architecture/usb-typec-displayport.md#left)
 
 ### [Versions](architecture/versions.md)
 

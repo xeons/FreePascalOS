@@ -36,8 +36,8 @@ uses
 
 var
   Steps: string;
-  Registers: array[0..3] of LongWord;
-  Addresses: array[0..3] of LongWord;
+  Registers: array[0..7] of LongWord;
+  Addresses: array[0..7] of LongWord;
   RegisterCount: LongInt;
   ActComes: Boolean;
 
@@ -193,12 +193,15 @@ begin
   Access.EnableTranscoder := @Transcoder;
   RegisterCount := 0;
   ActComes := True;
+  Registers[Slot(IntelChickenTranscoder(1))] := FecStallDisableDpStreamDpTg or 1;
   Steps := '';
   IntelMstStreamPreEnable(Stream, Access, False);
   IntelMstStreamEnable(Stream, Access, Sent);
   Check(Steps = 'phy-up part1 clock func func clear-act vc-alloc act part2 trans ',
     'ADL-P second stream on: ' + Steps);
   Check(Sent, 'ACT sent');
+  CheckNumber(Registers[Slot($420C4)], 1, 'CHICKEN_TRANS_B: FECSTALL_DIS_DPTSTREAM_DPTTG cleared without FEC');
+  CheckNumber(IntelChickenTranscoder(3), $420D8, 'CHICKEN_TRANS_D');
   Steps := '';
   IntelMstStreamPostDisable(Stream, Access, False, Sent);
   Check(Steps = 'trans-off remove1 clear-act func act remove2 func phy-down clock-off ',
