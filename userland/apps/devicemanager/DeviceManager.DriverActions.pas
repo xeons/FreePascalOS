@@ -87,8 +87,6 @@ uses
   SystemPanels.Administrator,
   DeviceManager.Output;
 
-{$include PendingManagerAbi.inc}
-
 function ReadModulesText: string;
 begin
   Result := ReadModulesFile;

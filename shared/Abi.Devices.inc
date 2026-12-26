@@ -134,8 +134,12 @@ const
     9: control (migration phase 8): the DEVICE-DISABLED/SAFE-MODE and
     DEVICE-DISABLED/LAST-KNOWN-GOOD status codes, DevicePartPower and
     DevicePartCounters with TAbiDevicePower and TAbiDeviceCounters, and
-    DeviceActionPowerPolicy. }
-  DevicesAbiVersion = 9;
+    DeviceActionPowerPolicy.
+    10: the Device Manager's actions (migration phase 8, M3 to M6):
+    DeviceActionEject with the DEVICE-STOPPED/EJECTED status code, and
+    tracing (DeviceActionTrace, DevicePartTrace with TAbiDeviceTrace and
+    TAbiDeviceTraceEntry). }
+  DevicesAbiVersion = 10;
 
   DeviceNameTextLength = 64;
   DeviceLocationLength = 64;
@@ -356,6 +360,11 @@ const
   { DEVICE-STOPPED/SWAPPING: stopped for its driver's module to be
     replaced by another copy (its requests are held). }
   DeviceStatusStoppedForSwap = $0B03;
+  { DEVICE-STOPPED/EJECTED: safely removed (devices eject, Device
+    Manager's Eject): its disks flushed, its driver stopped, its slot
+    powered off where it has power control; it can be unplugged, and
+    is not bound again until it is plugged in again (or enabled). }
+  DeviceStatusEjected = $0B04;
 
   { TAbiDeviceNodeSummary.Flags. }
   { Has children of its own (a bridge, a root bus). }
@@ -390,6 +399,18 @@ const
   DevicePartPower = 10;
   { What the framework counts for it (TAbiDeviceCounters). }
   DevicePartCounters = 11;
+  { DevicePartTrace: the ring's entries after TAbiDeviceTrace.After. }
+  DevicePartTrace = 12;
+  DeviceTraceRings = 8;
+  DeviceTraceRingLength = 256;
+  DeviceTraceEntriesPerPart = 64;
+
+  { TAbiDeviceTraceEntry.Kind. }
+  DeviceTraceRequestStarted = 1;
+  DeviceTraceRequestFinished = 2;
+  DeviceTraceTransferStarted = 3;
+  DeviceTraceTransferFinished = 4;
+  DeviceTraceEvent = 5;
 
 
   { TAbiDeviceAssembly.Kind. }
@@ -611,6 +632,20 @@ const
     Count the DevicePowerPolicy* bits (Linux's power/control: "auto"
     allows idle power-down, "on" forbids it). Root only; no impact. }
   DeviceActionPowerPolicy = 7;
+  { TAbiDeviceAction.Action: safely remove a removable device (a USB
+    device, a function behind a PCI Express hot plug slot): as unbind,
+    with its disks flushed first and its driver told it is shut down;
+    refused while a volume on its disks is mounted (the caller unmounts
+    them first), and for a device that is not removable. }
+  DeviceActionEject = 8;
+  { TAbiDeviceAction.Action: the trace ring of the device's kernel
+    driver (drivers trace NODE on|off): Count 1 turns it on (a ring of
+    DeviceTraceRingLength entries: each request the framework gives the
+    driver and its end, each block transfer through the gate, each
+    event of the node), 0 off (the ring is freed), 2 empties it. Root
+    only; refused with ErrorNoSpace while DeviceTraceRings devices are
+    traced. }
+  DeviceActionTrace = 9;
 
   DevicePowerPolicyAllowIdle = $1;
   DevicePowerPolicyForbidIdle = $2;
@@ -935,6 +970,44 @@ type
     DriverCounters: array[0..DeviceMaximumDriverCounters - 1] of TAbiDeviceCounter;
   end;
   PAbiDeviceCounters = ^TAbiDeviceCounters;
+
+  TAbiDeviceTraceEntry = record
+    { Counts up from 1 while the ring is on. }
+    Sequence: QWord;
+    { Nanoseconds since the system started. }
+    Time: QWord;
+    Kind: LongWord;
+    { A request's function (TIoFunction's number), an event's kind
+      (DeviceEvent*). }
+    Operation: LongWord;
+    { A finished request's or transfer's status (ErrorNone, an error). }
+    Status: LongInt;
+    { A transfer: 1 for a write. }
+    Flags: LongWord;
+    Offset: QWord;
+    Length: QWord;
+    { A request's control code; a finished one's nanoseconds in the
+      driver. }
+    Value: QWord;
+  end;
+
+  TAbiDeviceTrace = record
+    Header: TAbiDevicePartHeader;
+    { In: give entries with a larger Sequence. Out: the last sequence
+      looked at (the next part's After). }
+    After: QWord;
+    { The ring is on; the entries written since it was turned on (the
+      ring holds the last DeviceTraceRingLength of them). }
+    Enabled: LongWord;
+    Count: LongWord;
+    Written: QWord;
+    { More entries after these. }
+    More: LongWord;
+    Reserved: LongWord;
+    Entries: array[0..DeviceTraceEntriesPerPart - 1] of TAbiDeviceTraceEntry;
+  end;
+  PAbiDeviceTrace = ^TAbiDeviceTrace;
+  PAbiDeviceTraceEntry = ^TAbiDeviceTraceEntry;
 
   TAbiDeviceIdentity = record
     Header: TAbiDevicePartHeader;

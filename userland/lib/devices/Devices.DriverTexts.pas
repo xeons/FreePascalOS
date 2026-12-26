@@ -51,8 +51,6 @@ uses
   Devices.Model,
   Devices.ManagerReader;
 
-{$include PendingManagerAbi.inc}
-
 type
   TDeviceHealthReporters = array of TAbiHealthReporterSummary;
   TModuleSummaries = array of TAbiModuleSummary;

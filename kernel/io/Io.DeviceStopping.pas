@@ -194,7 +194,6 @@ uses
   Io.HealthReporters,
   Io.DeviceSleep,
   Io.PciHotplug,
-  PendingManagerAbi,
   Debug.Output;
 
 const

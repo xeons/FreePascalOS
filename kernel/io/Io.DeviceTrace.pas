@@ -53,7 +53,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingManagerAbi,
   Io.Manager;
 
 { Turns Node's ring on (On) or off; Clear empties it. Passive level.

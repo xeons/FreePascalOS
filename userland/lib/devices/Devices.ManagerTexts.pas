@@ -61,11 +61,6 @@ uses
   SysUtils,
   Abi.SystemCalls;
 
-{ PENDING ABI: the Device Manager's M3 to M6 additions until
-  Abi.Devices.inc has them (the commit marked ABI-DEPENDENT removes
-  this). }
-{$include PendingManagerAbi.inc}
-
 function StatusOfDeviceState(State: LongWord): TDeviceStatus;
 begin
   case State of

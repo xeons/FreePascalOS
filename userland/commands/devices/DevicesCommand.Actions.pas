@@ -80,8 +80,6 @@ uses
   Sys.SafeRemoval,
   DevicesCommand.Manager;
 
-{$include PendingManagerAbi.inc}
-
 { --kind: the design's names (driver-framework-device-manager.md):
   flr, a PCI function's reset (pci_reset_function's choice of FLR and
   the rest); port, a USB device's port reset, the same request; bus, the

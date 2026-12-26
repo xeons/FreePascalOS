@@ -51,7 +51,6 @@ uses
   Io.HealthReporters,
   Io.ClassDevices,
   Io.DevicePowerQueries,
-  PendingManagerAbi,
   Io.DeviceTrace;
 
 const

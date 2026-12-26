@@ -65,7 +65,6 @@ uses
   Io.RuntimePower,
   Io.DeviceCounters,
   Io.DevicePowerQueries,
-  PendingManagerAbi,
   Io.DeviceTrace;
 
 procedure FillSnapshotInfo(out Info: TAbiDevicesSnapshotInfo);

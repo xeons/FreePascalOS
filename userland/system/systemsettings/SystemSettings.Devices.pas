@@ -65,11 +65,6 @@ uses
   Devices.PersistentActions,
   SystemSettings.Report;
 
-{ PENDING ABI: the Device Manager's M3 to M6 additions until
-  Abi.Devices.inc has them (the commit marked ABI-DEPENDENT removes
-  this). }
-{$include PendingManagerAbi.inc}
-
 const
   DeviceManagerPath = '/dev/devices';
 

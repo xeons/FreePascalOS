@@ -90,8 +90,6 @@ uses
   Devices.PersistentActions,
   DevicesCommand.Manager;
 
-{$include PendingManagerAbi.inc}
-
 const
   DriversProgram = '/bin/drivers';
   PkgProgram = '/bin/pkg';

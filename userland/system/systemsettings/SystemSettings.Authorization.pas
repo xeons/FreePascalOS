@@ -50,11 +50,6 @@ uses
   Util.Passwords,
   SystemSettings.Devices;
 
-{ PENDING ABI: the Device Manager's M3 to M6 additions until
-  Abi.Devices.inc has them (the commit marked ABI-DEPENDENT removes
-  this). }
-{$include PendingManagerAbi.inc}
-
 const
   WrongPasswordPauseMilliseconds = 1500;
   RootName = 'root';
