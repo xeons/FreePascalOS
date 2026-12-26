@@ -273,6 +273,7 @@ uses
   Objects.Manager,
   Io.BlockOverlay,
   Io.DeviceNodes,
+  Io.DeviceCounters,
   Io.RequestWatchdog,
   Debug.Output;
 
@@ -674,6 +675,9 @@ var
   Request: TIoRequest;
   HoldsBefore: QWord;
   Retries: LongInt;
+  Counted: PDeviceNode;
+  StartedAt: QWord;
+  Status: LongInt;
 begin
   Retries := 0;
   repeat
@@ -687,8 +691,24 @@ begin
       Exit(False);
     { ledtrig-disk's disk-activity, disk-read and disk-write. }
     NoteDiskActivity(Operation = IoFunctionWrite);
-    Result := (CallDriverAndWaitBounded(Device^.StorageDevice, Request, False) = ErrorNone) and
-      (QWord(Request.Information) = Request.Length);
+    { The node's counts (Io.DeviceCounters), here when its driver has no
+      request queue that counts them. }
+    Counted := nil;
+    if Device^.GateReady and (Device^.Gate.Node <> nil) and
+       not PDeviceNode(Device^.Gate.Node)^.Counters.CountsRequests then
+      Counted := PDeviceNode(Device^.Gate.Node);
+    StartedAt := 0;
+    if Counted <> nil then
+    begin
+      StartedAt := ClockNanoseconds;
+      CountGateEntered(Counted);
+    end;
+    Status := CallDriverAndWaitBounded(Device^.StorageDevice, Request, False);
+    Result := (Status = ErrorNone) and (QWord(Request.Information) = Request.Length);
+    if (Status = ErrorNone) and not Result then
+      Status := ErrorIo;
+    if Counted <> nil then
+      CountGateLeft(Counted, Status, Operation = IoFunctionWrite, QWord(Request.Information), StartedAt);
     LeaveGates(Device);
     { A request its driver's stop cut short is sent again once the node
       runs again (the gate holds it until then), as blk-mq requeues the

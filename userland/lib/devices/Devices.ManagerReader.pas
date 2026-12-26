@@ -160,6 +160,8 @@ begin
     DevicePartHistory: Result := SizeOf(TAbiDeviceHistory);
     DevicePartLedger: Result := SizeOf(TAbiDeviceLedger);
     DevicePartAssembly: Result := SizeOf(TAbiDeviceAssembly);
+    DevicePartPower: Result := SizeOf(TAbiDevicePower);
+    DevicePartCounters: Result := SizeOf(TAbiDeviceCounters);
   else
     Result := 0;
   end;
@@ -543,7 +545,7 @@ begin
       begin
         AppendBytes(Stream, List.Nodes[Index], SizeOf(TAbiDeviceNodeSummary));
         Inc(Result);
-        for Part := DevicePartIdentity to DevicePartAssembly do
+        for Part := DevicePartIdentity to DevicePartCounters do
         begin
           if Part = DevicePartLedger then
             Continue;

@@ -62,7 +62,8 @@ uses
   Devices.ManagerTexts,
   Devices.ManagerOutput,
   Devices.EventStream,
-  Devices.JsonManager;
+  Devices.JsonManager,
+  Sys.DriverBootState;
 
 const
   WaitSliceMilliseconds = 500;
@@ -116,6 +117,7 @@ begin
       Inc(Nodes);
   WriteLn(Format('generation %d, %d nodes, %d drivers, last event %d', [Tree.Generation, Nodes,
     Length(Tree.Drivers), Tree.LastEventSequence]));
+  Write(DriverBootNotice(ReadDriverBootState));
 end;
 
 procedure ShowWhy(Node: TDeviceNode);

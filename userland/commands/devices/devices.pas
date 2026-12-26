@@ -23,14 +23,26 @@
   devices [list]           by type: the class groups and their devices
   devices tree             by connection: the buses and what is on each
   devices resources        by resource: memory, ports, interrupts, buses
+  devices by-driver        by driver: each driver and the devices it holds
+  devices by-dependency    by dependency: each supplier and what needs it
+  devices by-power         by power: active, powered down, kept up, and
+                           what holds each up
   devices show DEVICE      one device in full (an identifier from the list,
                            such as pci/0000:00:1f.3 or usb/1-3.2, the device
                            manager's number, or 8086:2725 if one device has
                            it), with why its driver and its links
+  devices show DEVICE --tab power|performance  one tab of it: its power
+                           (holds, wake, the standby constraint) or its
+                           counters (rates over a second)
+  devices power DEVICE [idle on|off]  its power; idle on allows idle
+                           power-down, off keeps it up (root)
+  devices top              every device's interrupts and requests per
+                           second over -t SECONDS (default 2), busiest first
   devices problems         only what is not working, with the reasons
   devices why DEVICE       why this driver; the candidates that lost; or
                            what it waits for
-  devices info             the device manager's generation and counts
+  devices info             the device manager's generation and counts, and
+                           safe mode, last known good, drivers disabled
   devices timeline [DEVICE] the device manager's events of this boot
   devices events [DEVICE]  the events as they come, for -t SECONDS
                            (default 10; 0 until ended); "watch" is the same
@@ -105,7 +117,8 @@ uses
   Devices.Contents,
   DevicesCommand.Manager,
   DevicesCommand.Actions,
-  DevicesCommand.Health;
+  DevicesCommand.Health,
+  DevicesCommand.Power;
 
 const
   Usage = 'Usage: devices [COMMAND] [OPTION]...'#10 +
@@ -114,7 +127,12 @@ const
     '  list                 by type (the default)'#10 +
     '  tree                 by connection'#10 +
     '  resources            by resource (memory, I/O ports, interrupts, bus numbers)'#10 +
-    '  show DEVICE          one device in full'#10 +
+    '  by-driver            by driver'#10 +
+    '  by-dependency        by dependency: suppliers and what needs them'#10 +
+    '  by-power             by power state, with what holds each up'#10 +
+    '  show DEVICE          one device in full (--tab power|performance: one tab)'#10 +
+    '  power DEVICE [idle on|off]  its power; allow or forbid idle power-down (root)'#10 +
+    '  top                  interrupts and requests per second (-t SECONDS, default 2)'#10 +
     '  problems             only what is not working, with the reasons'#10 +
     '  why DEVICE           why this driver, or what it waits for'#10 +
     '  info                 the device manager''s generation and counts'#10 +
@@ -151,7 +169,8 @@ const
     '      --dry-run              actions: only show what the action affects'#10 +
     '  -y, --yes                  actions: do not ask'#10 +
     '      --force                actions: the system volume''s disk too'#10 +
-    '      --kind=KIND            reset: flr (the default), port, bus or none'#10;
+    '      --kind=KIND            reset: flr (the default), port, bus or none'#10 +
+    '      --tab=TAB              show: power or performance'#10;
 
   OptionJson = 1;
   OptionProblems = 2;
@@ -165,6 +184,7 @@ const
   OptionYes = 10;
   OptionForce = 11;
   OptionKind = 12;
+  OptionTab = 13;
 
 type
   PDeviceSource = ^TDeviceSource;
@@ -180,6 +200,8 @@ var
   OutputBase: string;
   IncludeIdentifiers: Boolean;
   Seconds: Integer;
+  SecondsGiven: Boolean;
+  Tab: string;
   ActionOptions: TDeviceActionOptions;
 
 procedure ReadArguments;
@@ -202,7 +224,8 @@ begin
     CommandOption(#0, 'dry-run', False, OptionDryRun),
     CommandOption('y', 'yes', False, OptionYes),
     CommandOption(#0, 'force', False, OptionForce),
-    CommandOption(#0, 'kind', True, OptionKind)], Usage);
+    CommandOption(#0, 'kind', True, OptionKind),
+    CommandOption(#0, 'tab', True, OptionTab)], Usage);
   Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
@@ -214,8 +237,12 @@ begin
       OptionOutput: OutputBase := Value;
       OptionIdentifiers: IncludeIdentifiers := True;
       OptionSeconds:
-        if not TryStrToInt(Value, Seconds) or (Seconds < 0) then
-          FailWithUsageHint(Format('''%s'' is not a number of seconds', [Value]));
+        begin
+          if not TryStrToInt(Value, Seconds) or (Seconds < 0) then
+            FailWithUsageHint(Format('''%s'' is not a number of seconds', [Value]));
+          SecondsGiven := True;
+        end;
+      OptionTab: Tab := LowerCase(Value);
       OptionDryRun: ActionOptions.DryRun := True;
       OptionYes: ActionOptions.Yes := True;
       OptionForce: ActionOptions.Force := True;
@@ -570,10 +597,56 @@ begin
       NeedOperands(0);
       ShowView(Tree, ViewByResource, Filter);
     end
+    else if Command = 'by-driver' then
+    begin
+      NeedOperands(0);
+      ShowView(Tree, ViewByDriver, Filter);
+    end
+    else if Command = 'by-dependency' then
+    begin
+      NeedOperands(0);
+      ShowView(Tree, ViewByDependency, Filter);
+    end
+    else if Command = 'by-power' then
+    begin
+      NeedOperands(0);
+      ShowView(Tree, ViewByPower, Filter);
+    end
+    else if (Command = 'show') and (Tab = 'power') then
+    begin
+      NeedOperands(1);
+      ShowDevicePower(OperandDevice(Tree));
+    end
+    else if (Command = 'show') and (Tab = 'performance') then
+    begin
+      NeedOperands(1);
+      ShowDevicePerformance(Source, OperandDevice(Tree));
+    end
     else if Command = 'show' then
     begin
       NeedOperands(1);
+      if Tab <> '' then
+        FailWithUsageHint(Format('''%s'': --tab takes power or performance', [Tab]));
       ShowDevice(Tree, Operands[0]);
+    end
+    else if Command = 'power' then
+    begin
+      if Operands.Count = 1 then
+        ShowDevicePower(OperandDevice(Tree))
+      else
+      begin
+        NeedOperands(3);
+        if Operands[1] <> 'idle' then
+          FailWithUsageHint(Format('''%s'': power DEVICE takes idle on|off', [Operands[1]]));
+        SetDeviceIdlePolicy(Source, OperandDevice(Tree), Operands[2]);
+      end;
+    end
+    else if Command = 'top' then
+    begin
+      NeedOperands(0);
+      if not SecondsGiven then
+        Seconds := 2;
+      ShowTop(Source, Tree, Seconds);
     end
     else if Command = 'find' then
     begin

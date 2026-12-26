@@ -39,14 +39,32 @@
   for every device (Linux's modprobe would be, and fail the same way).
 
     driver.builtin-only   no module is loaded at all
-    safemode              none by demand (the built-in drivers and the
-                          boot set the loader brought)
+    safemode              the boot set and the modules marked safe
+                          (input and what it needs, Modules.Manifest)
+                          only: no system class module, no other by
+                          demand; their devices say DEVICE-DISABLED/
+                          SAFE-MODE (the design's "the boot set only; no
+                          demand loading except input and the display's
+                          firmware framebuffer": the firmware's
+                          framebuffer is the kernel's own)
     driver.disable=NAMES  these modules are never loaded (as their
                           drivers never bind)
+    driver.last-known-good=on
+                          the module the last boot was starting when it
+                          stopped (Modules.LastKnownGood) is left out
+                          for this boot (DEVICE-DISABLED/LAST-KNOWN-
+                          GOOD); without it the module is only named
+
+  Each module is loaded and its devices bound before the next one
+  loads, with the last known good record written before each, so a
+  machine that stops in a start names the module that stopped it.
 
   /dev/modules: reading it lists the modules (loaded, with their
   address, size and signature, or not), writing "load NAME" loads one
-  by name (the drivers command, drivers modules and drivers load).
+  by name (the drivers command, drivers modules and drivers load). Its
+  last lines say "safe-mode on" in safe mode and "last-known-good NAME
+  disabled" (or "named") when the last boot stopped while NAME was
+  starting.
 }
 unit Modules.Requests;
 
@@ -107,6 +125,7 @@ uses
   Modules.Lifetime,
   Modules.Loader,
   Modules.Unload,
+  Modules.LastKnownGood,
   Debug.Output;
 
 var
@@ -147,9 +166,20 @@ var
   QueueOverflowed: Boolean;
   QueueReady: Boolean;
   RequestsWaiting: TEvent;
-  DemandLoading: Boolean;
   BootPassDone: Boolean;
   DisableList: array[0..DisableListLength - 1] of Char;
+  SafeMode: Boolean;
+  { The modules a pass wants loaded, in the order wanted (the index lock
+    held while it fills). }
+  Wanted: array[0..MaximumIndexModules - 1] of Boolean;
+  WantedOrder: array[0..MaximumIndexModules - 1] of LongInt;
+  WantedCount: LongInt;
+  { A disabled module's stand-in registered while collecting: the nodes
+    are offered again to say so. }
+  StandInsAdded: Boolean;
+  { What last known good found (/dev/modules says it). }
+  LastStarting: array[0..LastKnownGoodNameLength - 1] of Char;
+  LastStartingDisabled: Boolean;
 
 procedure Say(Text: PChar; Detail: PChar);
 begin
@@ -373,6 +403,8 @@ begin
   Result := LoadIndexModuleAtDepth(Position, 0);
 end;
 
+procedure OfferToNewDrivers; forward;
+
 { A module driver.disable= names is never loaded, but a node it would
   have bound says so, as a disabled built-in driver's does: a stand-in
   description with its index rules on Bus, disabled, registers once
@@ -424,8 +456,25 @@ begin
   Result := True;
 end;
 
-{ Loads the modules whose rules match Node (the index lock held). True
-  if one was loaded, or a disabled module's stand-in registered. }
+{ Safe mode leaves Position out (it is not of the boot set's class and
+  not marked safe). }
+function SafeModeLeavesOut(Position: LongInt): Boolean;
+begin
+  Result := SafeMode and (Index.Modules[Position].LoadClass <> ModuleLoadBoot) and
+    not Index.Modules[Position].SafeMode;
+end;
+
+procedure AddWanted(Position: LongInt);
+begin
+  if Wanted[Position] then
+    Exit;
+  Wanted[Position] := True;
+  WantedOrder[WantedCount] := Position;
+  Inc(WantedCount);
+end;
+
+{ Wants the modules whose rules match Node (the index lock held). True
+  if one is wanted, or a disabled module's stand-in registered. }
 function LoadModulesForNode(Node: PDeviceNode): Boolean;
 var
   Rule: LongInt;
@@ -450,12 +499,23 @@ begin
     Driver.Matches := @Table[0];
     if not DriverMatchesNode(@Driver, Node) then
       Continue;
+    if (States[Position] = ModuleStateAvailable) and SafeModeLeavesOut(Position) then
+    begin
+      { Its devices say so, as a disabled module's do. }
+      DisableDriverForThisBoot(Index.Modules[Position].Name, DriverDisabledBySafeMode);
+      States[Position] := ModuleStateDisabled;
+    end;
     if States[Position] = ModuleStateDisabled then
     begin
       if RegisterDisabledStandIn(Position, Driver.Bus, Index.Rules[Rule].UsbDevice) then
+      begin
         Result := True;
+        StandInsAdded := True;
+      end;
       Continue;
     end;
+    if Wanted[Position] then
+      Continue;
     DebugBeginMessage;
     DebugWriteTag('modules');
     DebugWrite(Index.Modules[Position].Name);
@@ -467,9 +527,48 @@ begin
     DebugWrite(Index.Rules[Rule].Text);
     DebugWriteLine(')');
     DebugEndMessage;
-    if LoadIndexModule(Position) then
-      Result := True;
+    AddWanted(Position);
+    Result := True;
   end;
+end;
+
+{ Loads what the pass wanted, one module at a time, each with its
+  devices bound before the next, the last known good record written
+  before each (the index lock not held: binding starts drivers, and a
+  start may ask for a module). True if one was loaded. }
+function LoadWanted: Boolean;
+var
+  Item: LongInt;
+  Position: LongInt;
+  Loaded: Boolean;
+begin
+  Result := False;
+  Item := 0;
+  while Item < WantedCount do
+  begin
+    Position := WantedOrder[Item];
+    Inc(Item);
+    RecordModuleStarting(Index.Modules[Position].Name);
+    AcquireMutex(IndexLock);
+    Loaded := LoadIndexModule(Position);
+    ReleaseMutex(IndexLock);
+    if Loaded then
+    begin
+      Result := True;
+      OfferToNewDrivers;
+    end;
+  end;
+  AcquireMutex(IndexLock);
+  for Item := 0 to WantedCount - 1 do
+    Wanted[WantedOrder[Item]] := False;
+  WantedCount := 0;
+  ReleaseMutex(IndexLock);
+  if StandInsAdded then
+  begin
+    StandInsAdded := False;
+    OfferToNewDrivers;
+  end;
+  RecordModulesSettled;
 end;
 
 { The nodes without a driver that a new driver matches are offered
@@ -636,12 +735,10 @@ var
   Id: QWord;
   Overflowed: Boolean;
   EverOverflowed: Boolean;
-  Loaded: Boolean;
   Node: PDeviceNode;
 begin
   repeat
     WaitForEvent(RequestsWaiting);
-    Loaded := False;
     EverOverflowed := False;
     AcquireMutex(IndexLock);
     { Each take reads and clears the overflow: the one that saw it must
@@ -651,18 +748,20 @@ begin
       if Overflowed then
         EverOverflowed := True;
       Node := FindDeviceNode(Id);
-      if (Node <> nil) and LoadModulesForNode(Node) then
-        Loaded := True;
+      if Node <> nil then
+        LoadModulesForNode(Node);
     end;
     if Overflowed then
       EverOverflowed := True;
-    if EverOverflowed and LoadForEveryNode then
-      Loaded := True;
+    if EverOverflowed then
+      LoadForEveryNode;
     ReleaseMutex(IndexLock);
-    if Loaded then
-      OfferToNewDrivers;
+    if (WantedCount > 0) or StandInsAdded then
+      LoadWanted;
   until False;
 end;
+
+procedure CheckLastKnownGood; forward;
 
 procedure RunModuleBootPass;
 const
@@ -689,37 +788,35 @@ begin
     RunDriverStartup(DriverStageModulesLoaded);
     Exit;
   end;
-  Loaded := False;
+  CheckLastKnownGood;
+  SafeMode := KernelOptionIsSet(SafeModeOption);
+  if SafeMode then
+    Say('safe mode: the boot set and the modules marked safe only (input and what it needs)', nil);
   for Position := 0 to Index.ModuleCount - 1 do
     { Class system, and a boot module no rule names that the boot set
-      did not bring (i8042: no node of its own names it). }
-    if ((Index.Modules[Position].LoadClass = ModuleLoadSystem) or
+      did not bring (i8042: no node of its own names it). Safe mode
+      loads no system module. }
+    if (((Index.Modules[Position].LoadClass = ModuleLoadSystem) and not SafeMode) or
         ((Index.Modules[Position].LoadClass = ModuleLoadBoot) and (Index.Modules[Position].RuleCount = 0))) and
-       LoadIndexModule(Position) then
-      Loaded := True;
-  DemandLoading := not KernelOptionIsSet(SafeModeOption);
-  if not DemandLoading then
-    Say('safe mode: no modules loaded by demand', nil)
-  else if LoadForEveryNode then
-    Loaded := True;
+       (States[Position] = ModuleStateAvailable) then
+      AddWanted(Position);
+  LoadForEveryNode;
   ReleaseMutex(IndexLock);
   { Until nothing more loads: a controller a module drives makes the
     nodes of the devices on it as it starts (an I2C controller's, an
     SMBus's, a sensor hub's collections), and their modules load in the
     pass too, as Linux's deferred probe and udev's coldplug settle
     before the first program runs. }
+  Loaded := LoadWanted;
   Round := 0;
   while Loaded and (Round < MaximumBootRounds) do
   begin
-    OfferToNewDrivers;
     Inc(Round);
     AcquireMutex(IndexLock);
-    Loaded := DemandLoading and LoadForEveryNode;
+    LoadForEveryNode;
     ReleaseMutex(IndexLock);
+    Loaded := LoadWanted;
   end;
-  if Loaded then
-    OfferToNewDrivers;
-  if DemandLoading then
   begin
     QueueReady := True;
     if CreateSystemThread(@RequestThreadMain, nil, RequestThreadPriority, 'ModuleRequests', False) = nil then
@@ -769,14 +866,51 @@ begin
     begin
       if States[Position] = ModuleStateFailed then
         States[Position] := ModuleStateAvailable;
+      if States[Position] = ModuleStateAvailable then
+      begin
+        ReleaseMutex(IndexLock);
+        RecordModuleStarting(Name);
+        AcquireMutex(IndexLock);
+      end;
       Result := LoadIndexModule(Position);
       if not Result and (States[Position] = ModuleStateDisabled) then
-        Say('disabled by driver.disable=: ', Name);
+        Say('disabled for this boot (driver.disable=, safe mode or last known good): ', Name);
     end;
   end;
   ReleaseMutex(IndexLock);
   if Result then
     OfferToNewDrivers;
+  RecordModulesSettled;
+end;
+
+{ What the last boot left (the index lock held, the index read): the
+  module it was starting when it stopped is named and, with
+  driver.last-known-good=on, disabled for this boot. }
+procedure CheckLastKnownGood;
+var
+  Position: LongInt;
+begin
+  OpenLastKnownGood(@LastStarting[0], SizeOf(LastStarting));
+  if LastStarting[0] = #0 then
+    Exit;
+  Position := FindListModule(Index, @LastStarting[0]);
+  LastStartingDisabled := LastKnownGoodDisables and (Position >= 0);
+  DebugBeginMessage;
+  DebugWriteTag('modules');
+  DebugWrite('last known good: the last boot stopped while ');
+  DebugWrite(@LastStarting[0]);
+  if LastStartingDisabled then
+    DebugWriteLine(' was starting: left out for this boot (driver.last-known-good=on)')
+  else if Position < 0 then
+    DebugWriteLine(' was starting (no such module in the index now)')
+  else
+    DebugWriteLine(' was starting (driver.last-known-good=on would leave it out for one boot)');
+  DebugEndMessage;
+  if not LastStartingDisabled then
+    Exit;
+  DisableDriverForThisBoot(@LastStarting[0], DriverDisabledByLastKnownGood);
+  if States[Position] = ModuleStateAvailable then
+    States[Position] := ModuleStateDisabled;
 end;
 
 { --- /dev/modules ------------------------------------------------------- }
@@ -852,6 +986,17 @@ begin
       AppendText(@Line[0], SizeOf(Line), ' rules'#10);
       AppendText(Text, Capacity, @Line[0]);
     end;
+  if SafeMode then
+    AppendText(Text, Capacity, 'safe-mode on'#10);
+  if LastStarting[0] <> #0 then
+  begin
+    AppendText(Text, Capacity, 'last-known-good ');
+    AppendText(Text, Capacity, @LastStarting[0]);
+    if LastStartingDisabled then
+      AppendText(Text, Capacity, ' disabled'#10)
+    else
+      AppendText(Text, Capacity, ' named'#10);
+  end;
   AppendText(Text, Capacity, @LastResult[0]);
   ReleaseMutex(IndexLock);
 end;

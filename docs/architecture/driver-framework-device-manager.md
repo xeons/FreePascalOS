@@ -787,8 +787,67 @@ once). `--act KEY` does the same for the device given at start (the
 tests). Left: reset, rescan, eject, undo, the ledger in the Resources
 tab.
 
-Waits for later stages: the rest of M3 (above); power and health (M4);
-load, unload and hosts (M5).
+### M2 to M6 as built (phase 8)
+
+Phase 8 (driver-framework.md, "As built (phase 8)") added:
+
+- **Views** (`Devices.Views`): By driver (each driver and the devices
+  it holds, then "No driver"), By dependency (each supplier but a
+  parent bus, and the devices that need it with the link's kind), By
+  power (active, idle and powered down, kept up, not managed by its
+  bus, with what holds each up) and Problems (a flat list, the most
+  recent change first). In Device Manager's View menu and as `devices
+  by-driver`, `by-dependency`, `by-power`; `devices problems` keeps its
+  tree form.
+- **Power (M4)**: the kernel's DevicePartPower in every node
+  (`TDeviceNode.Power`), the Power tab (`Devices.PowerTexts`: state,
+  runtime power and why not, holds and who holds it, idle delay,
+  resume latency asked for, suspends, resumes, failures, time active and
+  suspended, wake capable and armed, the standby constraint and whether
+  the last suspend met it), `devices power DEVICE` and `devices show
+  --tab power`. The switch "allow idle power-down": Action > Allow Idle
+  Power-Down and Keep Powered Up, `devices power DEVICE idle on|off`
+  (DeviceActionPowerPolicy; root at once, anyone else through the
+  system settings service with an administrator, as the other device
+  actions). There is no wake switch: nothing arms a device for wake
+  from system sleep yet, and runtime wake is the driver's; the tab says
+  whether it can and is armed.
+- **Performance (M4)**: DevicePartCounters read when the tab is open
+  (every 3 s) or `devices show --tab performance` (two reads a second
+  apart): interrupts and their rate, requests started, completed,
+  failed and timed out, in flight, bytes and their rates, the median
+  and 99th percentile latency from the buckets, queue holds,
+  recoveries, power transitions and the driver's own counters; `devices
+  top` lists every device's interrupt and request rates, busiest first.
+- **Safe mode and last known good** in the views' words: the two
+  status codes, DEVICE-DISABLED/SAFE-MODE and
+  DEVICE-DISABLED/LAST-KNOWN-GOOD; `devices info` says how the boot
+  chose its drivers.
+
+Left (each with its reason):
+
+- Remembered devices and the timeline of **earlier boots** (M2): they
+  need the driver service to write this boot's devices and events where
+  the next boot reads them (`/var/lib/drivers`), which it does not yet;
+  the timeline's filters by kind and severity wait on the same.
+- M3's **reset, rescan and eject** in the window (the command line has
+  `devices reset --kind` and `devices rescan`; eject needs the class
+  holds' "safely remove"), **undo** (needs persistent actions: disable
+  and overrides are for one boot only so far) and the **ledger** in the
+  Resources tab (`devices show` prints it).
+- The **Health tab** (M4) in the window: `devices drivers health`
+  shows and acts on the reporters; the window does not yet.
+- M5 in the window beyond Reload and Unload Driver Module: Load, Swap
+  and Roll back (`drivers load`, `reload`, `rollback` do them), By host,
+  signatures in the driver pane, the checking, injection and tracing
+  switches (`driver.check=`/`driver.inject=` are boot options;
+  `drivers inject` and `drivers trace` act on user-mode relays) and the
+  Parity tab (no package has a parity file yet).
+- M6's restart and crash history in full and the recovery steps in the
+  timeline: the recovery properties (`recovery.*`) show in `devices
+  show`; the window's Status and history tab is not written.
+
+Waits for later stages: the items above.
 
 ## Tests
 

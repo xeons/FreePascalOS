@@ -29,7 +29,9 @@
   later, so files made, renamed or removed anywhere show at once and the
   recycle bin's icon is full or empty as it is. The settings (group
   Desktop) are followed as they change: the icons' options and the
-  wallpaper (Desktop.Wallpaper; a slideshow moves on with a timer).
+  wallpaper (Desktop.Wallpaper; a slideshow moves on with a timer). In
+  safe mode the four corners say so (Sys.DriverBootState), as Windows'
+  desktop does.
 }
 unit Desktop.DesktopWindow;
 
@@ -55,12 +57,14 @@ type
   private
     FDisplayNumber: LongInt;
     FShowsIcons: Boolean;
+    FSafeMode: Boolean;
     FWallpaper: TSurface;
     FView: TDesktopIconView;
     FCommands: TDesktopCommands;
     FFolderWatch: Int64;
     FTrashWatch: Int64;
     procedure PaintWallpaper(Sender: TDesktopIconView; var Canvas: TCanvas);
+    procedure PaintSafeModeCorners(var Canvas: TCanvas);
     procedure ViewOpen(Sender: TDesktopIconView);
     procedure ViewMenu(Sender: TDesktopIconView; OnItem: Boolean; X, Y: LongInt);
     procedure ViewKey(Sender: TDesktopIconView; Code, Modifiers: LongWord; var Handled: Boolean);
@@ -111,7 +115,9 @@ uses
   Desktop.Settings,
   Desktop.IconSettings,
   Desktop.DesktopFolder,
-  Desktop.Report;
+  Desktop.Report,
+  Sys.KernelOptions,
+  Controls.Text;
 
 const
   RefreshTimer = 1;
@@ -124,6 +130,7 @@ constructor TDesktopWindow.CreateDesktop(DisplayNumber: LongInt; Left, Top, Widt
 begin
   FDisplayNumber := DisplayNumber;
   FShowsIcons := ShowsIcons;
+  FSafeMode := KernelOptionIsSet('safemode');
   FFolderWatch := -1;
   FTrashWatch := -1;
   inherited Create('Desktop', Left, Top, Width, Height, WindowDesktop);
@@ -171,6 +178,40 @@ begin
     DrawSurface(Canvas, FWallpaper, MakeRectangle(0, 0, FWallpaper.Width, FWallpaper.Height), 0, 0, False, 255)
   else
     FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), Theme.Desktop);
+  if FSafeMode then
+    PaintSafeModeCorners(Canvas);
+end;
+
+{ "Safe mode" in each corner, light on a dark band so it reads on any
+  wallpaper. }
+procedure TDesktopWindow.PaintSafeModeCorners(var Canvas: TCanvas);
+const
+  Caption = 'Safe mode';
+var
+  Width: LongInt;
+  Height: LongInt;
+  Margin: LongInt;
+  Corner: Integer;
+  Box: TRectangle;
+begin
+  Width := TextWidth(ControlFace, Caption) + Scaled(12);
+  Height := TextHeight(ControlFace) + Scaled(6);
+  Margin := Scaled(4);
+  for Corner := 0 to 3 do
+  begin
+    if Corner in [0, 2] then
+      Box.Left := Margin
+    else
+      Box.Left := PixelWidth - Margin - Width;
+    if Corner in [0, 1] then
+      Box.Top := Margin
+    else
+      Box.Top := PixelHeight - Margin - Height - Scaled(48);
+    Box.Right := Box.Left + Width;
+    Box.Bottom := Box.Top + Height;
+    FillRectangle(Canvas, Box, $FF000000);
+    DrawTextInBox(Canvas, ControlFace, Caption, Box, AlignTextCenter, $FFFFFFFF);
+  end;
 end;
 
 procedure TDesktopWindow.StartSlideshowTimer;

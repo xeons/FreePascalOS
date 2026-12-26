@@ -181,6 +181,28 @@ type
     Present: Boolean;
     Started: Boolean;
   end;
+  { Runtime power, wake and the standby constraint (DevicePartPower). }
+  TDevicePower = record
+    Known: Boolean;
+    { DevicePower* status and flags (Abi.Devices.inc). }
+    Status: LongWord;
+    Flags: LongWord;
+    UsageCount: LongInt;
+    ActiveChildren: LongInt;
+    DelayMilliseconds: LongInt;
+    ResumeLatencyMicroseconds: LongInt;
+    SuspendCount: LongWord;
+    ResumeCount: LongWord;
+    FailureCount: LongWord;
+    ConstraintState: LongWord;
+    StatusSince: QWord;
+    SuspendedMilliseconds: QWord;
+    ActiveMilliseconds: QWord;
+    BusState: string;
+    Holders: string;
+    Wake: string;
+  end;
+
   TDeviceAssembly = record
     Known: Boolean;
     { 'composite', 'subfunction' or ''. }
@@ -318,6 +340,7 @@ type
     Ledger: TDeviceLedger;
     { Sub-node and composite (DevicePartAssembly). }
     Assembly: TDeviceAssembly;
+    Power: TDevicePower;
     { Milliseconds since start: when the node was made and when it
       entered its state (for a gone device: when it was last seen); 0
       not known. }

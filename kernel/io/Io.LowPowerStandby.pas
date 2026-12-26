@@ -44,6 +44,15 @@
   Linux checks only with acpi.check_lps0_constraints=1 (off by default);
   here it runs on every suspend to idle, as it only logs, unless
   standby.constraints=off.
+
+  Device Manager's Power tab (migration phase 8): the list is read at
+  boot, once the device is found (Power.Platform), so each device's
+  constraint shows before any suspend; DescribeStandbyConstraint gives a
+  node's, with what the last suspend to idle found (met or not). It
+  reads the list without a lock: the list only changes on the suspend
+  thread or when the acpi-lps0 driver list changes, and a query racing
+  that sees the old entry or none (a lock here could be held by a
+  thread the suspend froze).
 }
 unit Io.LowPowerStandby;
 
@@ -60,6 +69,15 @@ procedure ForgetLowPowerStandbyDevice;
 procedure RunStandbyCalls(Entering: Boolean);
 { Whether the vendor functions are AMD's (the root complex is AMD's). }
 function PlatformIsAmd: Boolean;
+{ Reads the constraint list (function 1) if the device was found and it
+  was not read yet: at boot, after FindLowPowerStandbyDevice. }
+procedure ReadStandbyConstraints;
+{ Node's constraint: False if the list names no device whose ACPI
+  companion is Node's (or there is no list). Text: the D-state it
+  needs, and what the last check found; Checked: a suspend to idle
+  checked it, and Met what it found; MinimumState: the D-state (0-4). }
+function DescribeStandbyConstraint(Companion: Pointer; Text: PChar; Capacity: PtrUInt;
+  out Checked, Met: Boolean; out MinimumState: Byte): Boolean;
 
 implementation
 
@@ -92,6 +110,10 @@ type
   TConstraint = record
     Node: PAmlNode;
     MinimumState: Byte;
+    { What the last check found (phase 8: Device Manager's Power tab). }
+    Checked: Boolean;
+    Met: Boolean;
+    State: Byte;
   end;
 
 var
@@ -247,6 +269,9 @@ begin
     Exit;
   Constraints[ConstraintCount].Node := Node;
   Constraints[ConstraintCount].MinimumState := Byte(MinimumState);
+  Constraints[ConstraintCount].Checked := False;
+  Constraints[ConstraintCount].Met := False;
+  Constraints[ConstraintCount].State := AcpiStateUnknown;
   Inc(ConstraintCount);
 end;
 
@@ -421,7 +446,11 @@ begin
     BuildPath(Constraints[Index].Node, Path);
     UnlockAmlInterpreter;
     Node := FindDeviceNodeOfCompanion(Constraints[Index].Node);
-    if Manageable and (State <> AcpiStateUnknown) and (State >= Constraints[Index].MinimumState) then
+    Constraints[Index].Checked := True;
+    Constraints[Index].State := State;
+    Constraints[Index].Met := Manageable and (State <> AcpiStateUnknown) and
+      (State >= Constraints[Index].MinimumState);
+    if Constraints[Index].Met then
       Continue;
     Inc(Unmet);
     DescribeHolder(Node, @Holder[0], SizeOf(Holder));
@@ -456,6 +485,51 @@ begin
     DebugWriteDecimal(QWord(ConstraintCount));
     DebugWriteLine(' device constraints not met going in');
     DebugEndMessage;
+  end;
+end;
+
+procedure ReadStandbyConstraints;
+begin
+  if FindLowPowerStandbyDevice then
+    ReadConstraints;
+end;
+
+function DescribeStandbyConstraint(Companion: Pointer; Text: PChar; Capacity: PtrUInt;
+  out Checked, Met: Boolean; out MinimumState: Byte): Boolean;
+var
+  Index: LongInt;
+  Count: LongInt;
+  Entry: TConstraint;
+begin
+  Result := False;
+  Checked := False;
+  Met := False;
+  MinimumState := 0;
+  Text[0] := #0;
+  if Companion = nil then
+    Exit;
+  Count := ConstraintCount;
+  for Index := 0 to Count - 1 do
+  begin
+    Entry := Constraints[Index];
+    if Pointer(Entry.Node) <> Companion then
+      Continue;
+    AppendText(Text, Capacity, 'needs ');
+    AppendText(Text, Capacity, AcpiStateName(Entry.MinimumState));
+    AppendText(Text, Capacity, ' for the deepest idle state');
+    if Entry.Checked then
+    begin
+      AppendText(Text, Capacity, '; last suspend: ');
+      AppendText(Text, Capacity, AcpiStateName(Entry.State));
+      if Entry.Met then
+        AppendText(Text, Capacity, ', met')
+      else
+        AppendText(Text, Capacity, ', not met');
+    end;
+    Checked := Entry.Checked;
+    Met := Entry.Met;
+    MinimumState := Entry.MinimumState;
+    Exit(True);
   end;
 end;
 

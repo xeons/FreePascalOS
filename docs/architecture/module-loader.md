@@ -65,6 +65,11 @@ and why (in Linux's direction wherever Linux has one:
   the modules using its units depend on it and link against its
   symbols (`usb-core`, `i8042`; [boot-set.md](boot-set.md), "Library
   modules").
+- **safe**: loaded in safe mode too (the kernel option `safemode`:
+  the boot set and these only): the input drivers outside the boot set
+  and what they need (i2c-hid, designware-i2c, intel-lpss-i2c,
+  amd-gpio, intel-gpio). Carried into the manifest as `safe`
+  (driver-framework.md, "As built (phase 8)").
 - **rule BUS TEXT [device]**: the module's drivers' match rules, as
   `FormatMatchRule` writes them (`usb:ic01isc01`, `pci:v8086d2725`,
   `acpi:PNP0C14`, `hdaudio:v10EC`), with `device` for a USB device

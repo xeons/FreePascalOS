@@ -25,7 +25,9 @@
   removed, joined), a real-time policy for any thread, and the kernel
   options of the next boots in the boot volume's options file
   (Util.BootOptions) - the processors kept for their own threads
-  (isolcpus) and the real-time safety limit (realtimelimit).
+  (isolcpus) and the real-time safety limit (realtimelimit), and the
+  Devices and drivers page's last known good (driver.last-known-good:
+  on, or empty to take it out).
 }
 unit SystemSettings.Processors;
 
@@ -169,8 +171,10 @@ var
   Percent: LongInt;
 begin
   if Value = '' then
-    Exit((Name = 'isolcpus') or (Name = 'realtimelimit'));
-  if Name = 'isolcpus' then
+    Exit((Name = 'isolcpus') or (Name = 'realtimelimit') or (Name = 'driver.last-known-good'));
+  if Name = 'driver.last-known-good' then
+    Result := (Value = 'on') or (Value = 'off')
+  else if Name = 'isolcpus' then
     Result := ParseProcessorList(Value, Mask) and not MaskHas(Mask, 0)
   else if Name = 'realtimelimit' then
     Result := TryStrToInt(Value, Percent) and (Percent >= 0) and (Percent <= 100)

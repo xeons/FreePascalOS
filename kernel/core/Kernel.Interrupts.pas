@@ -77,6 +77,9 @@ procedure SetInterruptVectorOwner(Vector: Byte; Owner: LongWord);
 procedure DispatchInterrupt(Frame: PTrapFrame);
 
 function InterruptCountForVector(Vector: Byte): QWord;
+{ The interrupts so far of the vectors registered for Owner (a device
+  node's ledger owner; Io.DeviceCounters). }
+function InterruptCountOfOwner(Owner: LongWord): QWord;
 
 { Raises again the interrupts this processor held (an interrupt that came
   in at or below its level: ArchPriorityRegisterMayBeStale) whose level is
@@ -190,6 +193,18 @@ end;
 function InterruptCountForVector(Vector: Byte): QWord;
 begin
   Result := QWord(Registrations[Vector].Count);
+end;
+
+function InterruptCountOfOwner(Owner: LongWord): QWord;
+var
+  Vector: Integer;
+begin
+  Result := 0;
+  if Owner = 0 then
+    Exit;
+  for Vector := 0 to 255 do
+    if Assigned(Registrations[Vector].Handler) and (Registrations[Vector].Owner = Owner) then
+      Inc(Result, QWord(Registrations[Vector].Count));
 end;
 
 var

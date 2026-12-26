@@ -54,6 +54,7 @@ uses
   Devices.ManagerOutput,
   Devices.EventStream,
   Devices.Views,
+  Devices.PowerTexts,
   Devices.Json,
   Devices.TextOutput,
   DevicesTest.Records,
@@ -247,6 +248,88 @@ begin
     (Tree.Event(4).NodeId = 'pci/0000:01:00.0'), 'the last binds nvme');
 end;
 
+{ Phase 8: the Power part, and the views By driver, By dependency, By
+  power and Problems. }
+function FindItem(Item: TDeviceViewItem; const Key: string): TDeviceViewItem;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Item.Count - 1 do
+  begin
+    if Item[Index].Key = Key then
+      Exit(Item[Index]);
+    Result := FindItem(Item[Index], Key);
+    if Result <> nil then
+      Exit;
+  end;
+  Result := nil;
+end;
+
+procedure CheckControlViews(Tree: TDeviceTree);
+var
+  Node: TDeviceNode;
+  Root: TDeviceViewItem;
+  Group: TDeviceViewItem;
+  Lines: TStringList;
+begin
+  Node := Tree.Find('pci/0000:00:14.0');
+  Check((Node <> nil) and Node.Power.Known and (Node.Power.BusState = 'D3hot'), 'xHCI: its power part is read');
+  Check((Node <> nil) and (PowerGroupOf(Node) = PowerGroupSuspended), 'xHCI is in the powered down group');
+  Check((Node <> nil) and (PowerStateText(Node) = 'suspended (D3hot)'), 'xHCI''s power state in words');
+  Lines := TStringList.Create;
+  try
+    if Node <> nil then
+      AddPowerLines(Node, Lines);
+    Check(Lines.IndexOf('Wake: capable, armed now') >= 0, 'its Power tab: wake armed');
+    Check(Lines.IndexOf('Standby constraint: needs D3hot; met at the last suspend') >= 0,
+      'its Power tab: the standby constraint met');
+    Check(Lines.IndexOf('Idle delay: 2000 ms') >= 0, 'its Power tab: the idle delay');
+    Check(Lines.IndexOf('Time: 1 s active, 3 s suspended (75% suspended)') >= 0, 'its Power tab: the time');
+  finally
+    Lines.Free;
+  end;
+  Node := Tree.Find('pci/0000:01:00.0');
+  Check((Node <> nil) and (PowerGroupOf(Node) = PowerGroupActive), 'the NVMe drive is active');
+  Root := BuildView(Tree, ViewByPower, NoFilter);
+  try
+    Group := FindItem(Root, 'power/suspended');
+    Check((Group <> nil) and (Group.Count = 1) and (Group[0].Key = 'pci/0000:00:14.0'), 'By power: xHCI powered down');
+    Group := FindItem(Root, 'power/active');
+    Check((Group <> nil) and (Group.Count = 1) and (Pos('by its classes', Group[0].Detail) > 0),
+      'By power: the NVMe drive active, with who holds it');
+  finally
+    Root.Free;
+  end;
+  Root := BuildView(Tree, ViewByDriver, NoFilter);
+  try
+    Group := FindItem(Root, 'driver/xhci');
+    Check((Group <> nil) and (Group.Count = 1) and (Group[0].Key = 'pci/0000:00:14.0'), 'By driver: xhci holds xHCI');
+    Group := FindItem(Root, 'group/no-driver');
+    Check((Group <> nil) and (FindItem(Group, 'pci/0000:00:1f.3') <> nil), 'By driver: the disabled audio has none');
+  finally
+    Root.Free;
+  end;
+  Root := BuildView(Tree, ViewByDependency, NoFilter);
+  try
+    Group := nil;
+    if Root.Count > 0 then
+      Group := Root[0];
+    Check((Root.Count = 1) and (Group.Node <> nil) and (Group.Node.Id = 'pci/0000:00:1f.3') and (Group.Count = 1) and
+      (Group[0].Node.Id = 'pci/0000:00:1f.4'), 'By dependency: the audio controller, and the SMBus waiting on it');
+  finally
+    Root.Free;
+  end;
+  Root := BuildView(Tree, ViewProblems, NoFilter);
+  try
+    Check((FindItem(Root, 'pci/0000:00:1f.3') <> nil) and (FindItem(Root, 'pci/0000:00:1f.4') <> nil) and
+      (FindItem(Root, 'pci/0000:00:14.0') = nil), 'Problems: the disabled and the waiting, not the started');
+    Check((Root.Count > 0) and (Root[0].Node <> nil), 'Problems: a flat list of devices');
+  finally
+    Root.Free;
+  end;
+  Check(ViewKey(ViewByPower) = 'power', 'the By power view''s key');
+end;
+
 procedure CheckForms(Tree: TDeviceTree);
 var
   Filter: TDeviceFilter;
@@ -385,6 +468,7 @@ begin
   try
     Check(Source.ReadTree(Tree), 'the recording with the device manager reads');
     CheckNodes(Tree);
+    CheckControlViews(Tree);
     CheckForms(Tree);
     CheckStream(Source, Tree, Folder);
   finally
