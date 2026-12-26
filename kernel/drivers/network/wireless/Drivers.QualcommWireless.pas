@@ -89,7 +89,8 @@ uses
   QualcommWireless.Htc,
   QualcommWireless.Htt,
   QualcommWireless.Wmi,
-  QualcommWireless.DataPath;
+  QualcommWireless.DataPath,
+  QualcommWireless.WmiCommands;
 
 const
   StageProbe = 1;

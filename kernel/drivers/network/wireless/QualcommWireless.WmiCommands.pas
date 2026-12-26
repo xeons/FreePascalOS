@@ -194,7 +194,7 @@ begin
   Command^.PdevId := PdevId;
   Command^.MbssidFlags := MbssidFlags;
   Command^.MbssidTxVdevId := MbssidTransmitVdev;
-  Move(Address[0], Command^.VdevMacaddr, 6);
+  MoveMemory(@Command^.VdevMacaddr, @Address[0], 6);
   PLongWord(Buffer + SizeOf(TWmiVdevCreateCmd))^ := Ath11kWmiTlvHeader(WmiTagArrayStruct,
     WmiNumSupportedBandMax * SizeOf(TWmiVdevTxrxStreams));
   Streams := PWmiVdevTxrxStreams(Buffer + SizeOf(TWmiVdevCreateCmd) + TlvHeaderSize);
@@ -428,8 +428,8 @@ begin
   Command^.IeLen := LongWord(Request.ElementsLength);
   if Request.RandomAddress then
   begin
-    Move(Request.Address[0], Command^.MacAddr, 6);
-    Move(Request.AddressMask[0], Command^.MacMask, 6);
+    MoveMemory(@Command^.MacAddr, @Request.Address[0], 6);
+    MoveMemory(@Command^.MacMask, @Request.AddressMask[0], 6);
   end;
   At := Buffer + SizeOf(TWmiStartScanCmd);
   PLongWord(At)^ := Ath11kWmiTlvHeader(WmiTagArrayUint32, ChannelCount * 4);
@@ -453,18 +453,18 @@ begin
   for Index := 0 to Request.SsidCount - 1 do
   begin
     Ssid^.SsidLen := Request.SsidLengths[Index];
-    Move(Request.Ssids[Index, 0], Ssid^.Ssid, Request.SsidLengths[Index]);
+    MoveMemory(@Ssid^.Ssid, @Request.Ssids[Index, 0], Request.SsidLengths[Index]);
     Inc(Ssid);
   end;
   Inc(At, SsidCount * SizeOf(TWmiSsid));
   PLongWord(At)^ := Ath11kWmiTlvHeader(WmiTagArrayFixedStruct, SizeOf(TWmiMacAddr));
   Inc(At, TlvHeaderSize);
-  FillByte(At^, 6, $FF);
+  FillMemory(At, 6, $FF);
   Inc(At, SizeOf(TWmiMacAddr));
   PLongWord(At)^ := Ath11kWmiTlvHeader(WmiTagArrayByte, ElementsPadded);
   Inc(At, TlvHeaderSize);
   if ElementsPadded > 0 then
-    Move(Request.Elements[0], At^, Request.ElementsLength);
+    MoveMemory(At, @Request.Elements[0], Request.ElementsLength);
   Result := SendFixed(Wmi, Radio, WmiStartScanCmdid, Buffer, Length);
 end;
 

@@ -632,7 +632,7 @@ begin
     Exit(Ath11kDpErrorInvalid);
   end;
   Ath11kHalAccessBegin(Dp.Hal^, Srng^);
-  for Index := 0 to BankCount - 1 do
+  for Index := 0 to BankCount - 1 do { unsigned-loop: BankCount is at least 1 here (1 or Total div the threshold, Total above it) }
   begin
     Entries := Banks[Index].Size div HalLinkDescSize;
     { Linux keeps the address in a u32: the coherent memory is below
