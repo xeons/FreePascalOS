@@ -24,8 +24,10 @@
 
   On the suspend thread (Processes.Suspend makes it), in this order
   (the order Linux's s2idle uses, from its behaviour):
-  1. user threads frozen (Processes.ThreadControl), the volumes synced
-     and the backlight turned off (the panel keeps its power in S0);
+  1. driver hosts told to suspend their devices (Relay.SystemPower),
+     then user threads frozen (Processes.ThreadControl), the volumes
+     synced and the backlight turned off (the panel keeps its power in
+     S0);
   2. every power handler suspends, told it is suspend to idle
      (Io.PowerManagement): NVMe shuts down, the xHCI controller halts
      with its ports' wake bits set, Wi-Fi stops its firmware, I2C-HID
@@ -178,6 +180,8 @@ var
   Blanked: Boolean;
 begin
   UsesAcpi := AcpiNamespaceIsLoaded and AcpiHardware.Present;
+  { Driver hosts quiet their devices while programs still run. }
+  SuspendDriverHosts;
   Frozen := FreezeUserThreads(FreezeMilliseconds);
   DebugBeginMessage;
   DebugWriteTag('power');
@@ -205,6 +209,7 @@ begin
     if Blanked then
       SetBacklightBlanked(False);
     ThawUserThreads;
+    ResumeDriverHosts;
     Say('a driver refused or failed to suspend; not suspending');
     Exit(ErrorBusy);
   end;
@@ -247,6 +252,7 @@ begin
   if Blanked then
     SetBacklightBlanked(False);
   ThawUserThreads;
+  ResumeDriverHosts;
 
   Inc(Report.Count);
   Report.LastMilliseconds := Slept;

@@ -396,6 +396,7 @@ def run_user_mode(table):
     first, ok1 = machine.run('powerstat', 'POWER2')
     machine.collect(1)
     second, ok2 = machine.run('powerstat', 'POWER3')
+    restarts_before = restarts_of(text, 'hid-sensor-hub')
     readings = re.findall(r'Ambient light: ([^\r\n]*)', first + second)
     machine.check('the light sensor kept its place and its readings move (' + ' / '.join(readings) + ')',
                   len(readings) >= 2 and readings[0] != readings[-1])
@@ -405,6 +406,32 @@ def run_user_mode(table):
 
 
 def run_kernel_mode(table):
+    # Suspend to idle: the user-mode hub is told before programs freeze
+    # (its sensors powered off, as the kernel build's PowerEvent and
+    # Linux's hid_sensor_suspend) and after they thaw (on again).
+    start = len(machine.received)
+    text, ok = machine.run('suspend --idle --wake-after-ms 1500', 'SUSPEND1', 60)
+    machine.check('suspend to idle and back with the hub in user mode',
+                  machine.wait_for('woke from suspend to idle after', 30, start))
+    machine.check('the relay suspended its host before the freeze',
+                  re.search(r'\[relay\] system suspend: (\d+) of \1 driver hosts suspended their devices',
+                            machine.text(start)) is not None)
+    machine.collect(3)
+    log = driver_log(machine, 'hid-sensor-hub: ', 'LOG5')
+    machine.check('hid-sensor-hub powered its sensors off for the suspend',
+                  'hid-sensor-hub: system suspend: 2 sensors powered off (D4, no events)' in log)
+    machine.check('and on again after the resume',
+                  'hid-sensor-hub: resume: 2 sensors powered on again (full power, all events)' in log)
+    text, ok = machine.run('drivers', 'DRIVERS3')
+    machine.check('hid-sensor-hub was not restarted by the suspend (' + relay_line(text, 'hid-sensor-hub').strip() + ')',
+                  restarts_of(text, 'hid-sensor-hub') == restarts_before and
+                  'running' in relay_line(text, 'hid-sensor-hub'))
+    first, ok1 = machine.run('powerstat', 'POWER4')
+    machine.collect(1)
+    second, ok2 = machine.run('powerstat', 'POWER5')
+    readings = re.findall(r'Ambient light: ([^\r\n]*)', first + second)
+    machine.check('the light sensor reads again after the resume (' + ' / '.join(readings) + ')',
+                  len(readings) >= 2 and readings[0] != readings[-1])
     machine = Machine('kernel', 'driver.test=hid-virtual driver.mode=hid-sensor-hub:kernel', [], table)
     shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
     machine.check('the shell runs', shell)

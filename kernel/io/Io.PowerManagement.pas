@@ -76,6 +76,17 @@ procedure RunPowerHandlerResume(Index: Integer);
 { Io.DeviceSleep's bracket around the phases (DevicesAreSuspended). }
 procedure NoteDevicesSuspended(Value: Boolean);
 
+type
+  { The driver hosts' system suspend (Relay.SystemPower): before
+    programs are frozen, and after they are thawed. }
+  THostSuspendRoutine = function: Boolean;
+  THostResumeRoutine = procedure;
+
+procedure SetHostPowerRoutines(Suspend: THostSuspendRoutine; Resume: THostResumeRoutine);
+{ The suspend threads': nothing when no relay registered the routines. }
+function SuspendDriverHosts: Boolean;
+procedure ResumeDriverHosts;
+
 { Set before Io.DeviceSleep.SuspendDevices; the handlers ask SuspendingToIdle. }
 procedure SetSuspendKind(Kind: TSuspendKind);
 function SuspendingToIdle: Boolean;
@@ -114,6 +125,29 @@ var
   HandlerCount: Integer;
   CurrentKind: TSuspendKind = SuspendKindRam;
   Suspended: Boolean = False;
+
+var
+  HostSuspend: THostSuspendRoutine;
+  HostResume: THostResumeRoutine;
+
+procedure SetHostPowerRoutines(Suspend: THostSuspendRoutine; Resume: THostResumeRoutine);
+begin
+  HostSuspend := Suspend;
+  HostResume := Resume;
+end;
+
+function SuspendDriverHosts: Boolean;
+begin
+  Result := True;
+  if Assigned(HostSuspend) then
+    Result := HostSuspend();
+end;
+
+procedure ResumeDriverHosts;
+begin
+  if Assigned(HostResume) then
+    HostResume();
+end;
 
 function DevicesAreSuspended: Boolean;
 begin

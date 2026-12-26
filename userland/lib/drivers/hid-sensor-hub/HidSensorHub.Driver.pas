@@ -101,6 +101,8 @@ type
       const RestartRecord: TBytes): LongInt; override;
     function StartDevice(out Classes: TClassDeviceList): LongInt; override;
     procedure StopDevice(Reason: LongWord); override;
+    function Suspend: LongInt; override;
+    procedure Resume; override;
     procedure StartRequest(const Request: TDriverRequest); override;
     procedure Cancel(RequestId: QWord); override;
     procedure ServeBus; override;
@@ -389,6 +391,42 @@ begin
   for Index := 0 to High(FSensors) do
     if FSensors[Index].TurnedOn then
       SetPower(Index, False, Feature);
+end;
+
+{ System suspend, as Linux's hid_sensor_suspend: each sensor turned on
+  gets power off (D4) and no events (_hid_sensor_power_state(st,
+  false)); the kernel build does the same in its PowerEvent. }
+function THidSensorHubDriver.Suspend: LongInt;
+var
+  Index: LongInt;
+  Count: LongInt;
+  Feature: TBytes;
+begin
+  Result := ErrorNone;
+  if not FPublished then
+    Exit;
+  Count := 0;
+  for Index := 0 to High(FSensors) do
+    if FSensors[Index].TurnedOn and (SetPower(Index, False, Feature) = ErrorNone) then
+      Inc(Count);
+  WriteLn(StdErr, 'hid-sensor-hub: system suspend: ', Count, ' sensors powered off (D4, no events)');
+end;
+
+{ hid_sensor_resume's work (hid_sensor_set_power_work): the sensors in
+  use powered on again (full power, all events). }
+procedure THidSensorHubDriver.Resume;
+var
+  Index: LongInt;
+  Count: LongInt;
+  Feature: TBytes;
+begin
+  if not FPublished then
+    Exit;
+  Count := 0;
+  for Index := 0 to High(FSensors) do
+    if FSensors[Index].TurnedOn and (SetPower(Index, True, Feature) = ErrorNone) then
+      Inc(Count);
+  WriteLn(StdErr, 'hid-sensor-hub: resume: ', Count, ' sensors powered on again (full power, all events)');
 end;
 
 procedure THidSensorHubDriver.Queue(const Event: TAbiDriverSensorEvent);

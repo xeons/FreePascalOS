@@ -67,6 +67,7 @@ uses
   Processes.Thread,
   Memory.KernelHeap,
   Relay.Registry,
+  Relay.SystemPower,
   Relay.Index,
   Relay.Buses,
   Relay.I2cDevices,
@@ -327,6 +328,7 @@ end;
 procedure StartRelayService;
 begin
   InitializeMutex(ServiceLock);
+  RegisterRelaySystemPower;
   ServiceChannel := nil;
   if Assigned(RelayUsbBus.StartRematching) then
     RelayUsbBus.StartRematching();

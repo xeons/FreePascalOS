@@ -120,6 +120,8 @@ begin
   if PrepareSuspendToRam then
   begin
     Report('suspending to RAM');
+    { Driver hosts quiet their devices first (Relay.SystemPower). }
+    SuspendDriverHosts;
     SyncAllVolumes;
     if not SuspendDevices then
     begin
@@ -146,6 +148,7 @@ begin
     end;
     if Outcome <> ErrorBusy then
       ResumeDevices;
+    ResumeDriverHosts;
     if Outcome = ErrorNone then
       Report('resumed');
   end;

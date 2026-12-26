@@ -70,6 +70,7 @@ uses
   Relay.Requests,
   Relay.Classes,
   Relay.Index,
+  Relay.SystemPower,
   Relay.Service;
 
 const
@@ -83,9 +84,14 @@ var
 begin
   if (Relay^.Phase = PhaseWaitingForHost) and (Now > Relay^.PhaseDeadline) then
     Relay^.PendingFailure := FailureStartRefused
+  else if SystemPowerAnswerOverdue(Relay, Now) then
+    { Restarted after the resume, not while programs are frozen. }
   else if (Relay^.AwaitedSequence <> 0) and (Now > Relay^.PhaseDeadline) then
     Relay^.PendingFailure := FailureDeadline;
   if Relay^.PendingFailure <> FailureNone then
+    Exit;
+  { Frozen for a system suspend: nothing it owes can be late. }
+  if Relay^.SuspendSent or Relay^.HostSuspended then
     Exit;
   if Relay^.DmaFaulted and (Relay^.Phase in [PhaseHello..PhaseRunning]) then
   begin
@@ -167,6 +173,7 @@ begin
     SubmitWaitingRequests(Relay);
     TellClients(Relay);
     ServeClass(Relay);
+    ServeSystemPower(Relay, Now);
     PingIfIdle(Relay, Now);
   end;
   if Relay^.PendingFailure = FailureNone then
