@@ -217,8 +217,9 @@ begin
     (FindInjectionRule(Found, InjectionFaultIn, InjectionRoutineClass) <> nil) and
     (FindInjectionRule(Found, InjectionAllocFail, InjectionRoutineNone)^.Count = 3) and
     (FindInjectionRule(Found, InjectionHangIn, InjectionRoutineRemove) <> nil), 'inject: their rules');
-  Check(not ReadInjectionRules('e1000:hang-in=start', Sets) and (Sets.Count = 0),
-    'inject: hang-in=start refused (a start has no deadline)');
+  Check(ReadInjectionRules('e1000:hang-in=start', Sets) and
+    (FindInjectionRule(FindInjectionSet(Sets, 'e1000'), InjectionHangIn, InjectionRoutineStart) <> nil),
+    'inject: hang-in=start read (the last known good test hangs a start)');
   Check(not ReadInjectionRules('e1000:alloc-fail=0', Sets), 'inject: alloc-fail=0 refused');
   Check((InjectionRoutineOfCall('deferred call') = InjectionRoutineDeferred) and
     (InjectionRoutineOfCall('health dump') = InjectionRoutineHealth) and

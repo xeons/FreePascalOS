@@ -39,9 +39,10 @@
                        deferred (a deferred call it queued), health (its
                        health reporters' routines), class (its class
                        devices' describe and store)
-    hang-in=ROUTINE    the routine (stop, remove: the calls with a
-                       deadline) never returns; a start has none (as
-                       Linux's probe), so hang-in=start is refused
+    hang-in=ROUTINE    the routine (start, stop, remove) never returns;
+                       stop and remove have deadlines, a start has none
+                       (as Linux's probe), so a start that hangs holds up
+                       what waits for it (the last known good test)
     alloc-fail=N       the driver's Nth kernel heap allocation (one made
                        while its node is the ledger owner) fails
     request-lose=N     the Nth request a device queue gives the driver
