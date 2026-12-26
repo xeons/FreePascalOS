@@ -98,6 +98,12 @@ type
     Trace: TStringList;
     Logging: Boolean;
     Card: TModelSdCard;
+    { The golden SD host replay's card (model_card of linux/model.inc),
+      when there is no Card: a run starting SD_TRANSFER ends it at once,
+      the response the command's own bytes (SD_CMD0's start bits
+      cleared); a DMA one (SD_TM_AUTO_READ_2, SD_TM_AUTO_WRITE_3 from
+      the ring buffer) waits for HDBCTLR, which logs the ADMA table. }
+    EchoCard: Boolean;
     { The card's interrupt: the interrupt resource raised. }
     InterruptResource: LongWord;
     { Counters. }
@@ -474,6 +480,18 @@ begin
               FParked := True;
               Exit;
             end;
+          end
+          else if (Address = SdTransfer) and ((Data and SdTransferStart) <> 0) and EchoCard then
+          begin
+            Regs[SdTransfer] := Regs[SdTransfer] and not (SdTransferEnd or SdStatIdle or SdTransferErr);
+            Regs[SdCmd0] := Regs[SdCmd0] and $3F;
+            if ((Data and SdTmModeMask) = SdTmAutoRead2) or (((Data and SdTmModeMask) = SdTmAutoWrite3) and
+              ((Regs[CardDataSource] and PingpongBuffer) = 0)) then
+            begin
+              FParked := True;
+              Exit;
+            end;
+            Regs[SdTransfer] := Regs[SdTransfer] or SdTransferEnd or SdStatIdle;
           end;
         end;
       ReadRegCmd:
@@ -513,6 +531,32 @@ var
 begin
   Inc(DmaRuns);
   IsRead := ((Control shr 29) and 1) <> 0;
+  if EchoCard and (Card = nil) then
+  begin
+    for Index := 0 to 63 do
+    begin
+      Table := DeviceMemory(Mmio32(RtsxHdbar) + QWord(Index) * 8, 8);
+      if Table = nil then
+      begin
+        Line('DMA fault ' + LowHex(Mmio32(RtsxHdbar), 8));
+        Break;
+      end;
+      Entry := PQWord(Table)^;
+      Line('DMA ' + LowHex(Entry, 16));
+      if (Entry and $02) <> 0 then
+        Break;
+    end;
+    if not FParked then
+    begin
+      Bipr := Bipr or ModelTransFail;
+      RaiseIfPending;
+      Exit;
+    end;
+    Regs[SdTransfer] := Regs[SdTransfer] or SdTransferEnd or SdStatIdle;
+    Bipr := Bipr or ModelDataDone;
+    ContinueRun;
+    Exit;
+  end;
   if not FParked or (Card = nil) then
   begin
     Bipr := Bipr or ModelTransFail;

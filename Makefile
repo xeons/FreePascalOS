@@ -2462,7 +2462,8 @@ rtsx-pci-replay-test: $(RTSX_PCI_REPLAY_TEST)
 
 # The golden logs: Linux 7.3.7's drivers/misc/cardreader built on the
 # build machine over the harness's kernel stubs (LINUX_SOURCE= the
-# unpacked linux-7.3.7 tree) and run through the same scenario.
+# unpacked linux-7.3.7 tree) and run through the same scenario, and
+# drivers/mmc/host/rtsx_pci_sdmmc.c with them (expected/sdmmc-*.log).
 HOST_CC ?= cc
 RTSX_PCI_HARNESS := build/tools/rtsx-pci-linux-harness
 RTSX_PCI_CHIPS := rts5209 rts5229 rtl8411 rts5227 rts5249 rts5260 rts5261 rts5228 rts5264
@@ -2475,9 +2476,15 @@ rtsx-pci-replay-golden:
 	$(HOST_CC) -O1 -w -Itools/RtsxPciReplayTest/linux/stubs -idirafter $(LINUX_SOURCE)/include \
 		-I$(LINUX_SOURCE)/drivers/misc/cardreader -o $(RTSX_PCI_HARNESS) tools/RtsxPciReplayTest/linux/harness.c \
 		$(foreach chip,$(RTSX_PCI_CHIPS),$(LINUX_SOURCE)/drivers/misc/cardreader/$(chip).c)
+	$(HOST_CC) -O1 -w -Itools/RtsxPciReplayTest/linux/stubs -idirafter $(LINUX_SOURCE)/include \
+		-I$(LINUX_SOURCE)/drivers/misc/cardreader -I$(LINUX_SOURCE)/drivers/mmc/host -o $(RTSX_PCI_HARNESS)-sdmmc \
+		tools/RtsxPciReplayTest/linux/harness-sdmmc.c \
+		$(foreach chip,$(RTSX_PCI_CHIPS),$(LINUX_SOURCE)/drivers/misc/cardreader/$(chip).c)
 	for id in $(RTSX_PCI_IDS); do for variant in zero pattern; do \
 		$(RTSX_PCI_HARNESS) $$id $$variant tools/RtsxPciReplayTest/expected/$$id-$$variant.log || exit 1; \
-	done; done
+	done; \
+		$(RTSX_PCI_HARNESS)-sdmmc $$id tools/RtsxPciReplayTest/expected/sdmmc-$$id.log || exit 1; \
+	done
 
 # DMA remapping's pure parts: the IVRS reader on the Framework 16's own
 # table and on made ones, the DMAR reader, the device address allocator

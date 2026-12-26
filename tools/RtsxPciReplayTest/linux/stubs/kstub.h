@@ -88,6 +88,7 @@ typedef int irqreturn_t;
 
 struct device {
 	void *driver_data;
+	void *platform_data;
 };
 
 struct pci_bus {
@@ -113,6 +114,7 @@ struct pci_device_id {
 #define PCI_ANY_ID (~0)
 #define PCI_DEVICE(vend, dev) .vendor = (vend), .device = (dev), .subvendor = PCI_ANY_ID, .subdevice = PCI_ANY_ID
 #define PCI_CLASS_OTHERS 0xff
+#define PCI_VENDOR_ID_LENOVO 0x17aa
 
 struct dev_pm_ops {
 	int dummy;
@@ -326,7 +328,7 @@ static inline unsigned int hweight32(unsigned int w) { return __builtin_popcount
 #define dma_set_mask(d, m) 0
 #define dma_alloc_coherent(d, s, h, f) NULL
 #define dma_free_coherent(d, s, c, h) do { } while (0)
-#define dma_map_sg(d, s, n, dir) 0
+#define dma_map_sg(d, s, n, dir) (n)
 #define dma_unmap_sg(d, s, n, dir) do { } while (0)
 #define ioremap(a, l) NULL
 #define iounmap(a) do { } while (0)
