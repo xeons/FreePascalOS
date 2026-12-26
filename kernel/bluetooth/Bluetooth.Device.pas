@@ -22,7 +22,7 @@
   events (Bluetooth.UserEvents); requests turn the radio on and off,
   look for devices, pair, connect, answer pairing questions and give
   the stored bonds; and for the profiles the service runs
-  (PendingBluetoothAbi.inc): the HID descriptors the kernel's HID host
+  (Abi.Bluetooth.inc): the HID descriptors the kernel's HID host
   uses, and the hands-free state the voice link follows.
 }
 unit Bluetooth.Device;
@@ -42,7 +42,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingBluetoothAbi,
   Runtime.Memory,
   Memory.KernelHeap,
   Kernel.Mutex,

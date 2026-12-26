@@ -67,7 +67,6 @@ uses
   Bluetooth.Controller,
   Bluetooth.Devices,
   Bluetooth.L2cap,
-  PendingBluetoothAbi,
   Bluetooth.HidInput,
   Bluetooth.UserEvents,
   Drivers.GamepadHosts,

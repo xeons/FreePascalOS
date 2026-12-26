@@ -811,8 +811,7 @@ the profiles are written against, pure), `BluetoothService.Channels`
 modelled remote), `BluetoothService.Profiles` (listeners, routing by
 device and role, kept channels, the kernel's events),
 `Bluetooth.SdpServer`, `Bluetooth.SdpElements`, `Bluetooth.HandsFreeAt`
-(moved from the kernel). The ABI is in `shared/PendingBluetoothAbi.inc`
-until it joins `Abi.Bluetooth.inc`.
+(moved from the kernel). The ABI is `Abi.Bluetooth.inc`'s (BluetoothAbiVersion 2).
 
 ## The Bluetooth service and its clients
 

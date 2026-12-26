@@ -38,7 +38,6 @@ interface
 uses
   SysUtils,
   Abi.SystemCalls,
-  PendingBluetoothAbi,
   BluetoothService.Links;
 
 type

@@ -50,7 +50,7 @@ unit Bluetooth.Audio;
 interface
 
 uses
-  PendingBluetoothAbi,
+  Abi.SystemCalls,
   Bluetooth.Connections,
   Bluetooth.L2cap;
 
@@ -78,7 +78,6 @@ function ServiceBluetoothAudio: Boolean;
 implementation
 
 uses
-  Abi.SystemCalls,
   Runtime.Memory,
   Kernel.Clock,
   Io.AudioOutput,

@@ -4095,7 +4095,7 @@ BLUETOOTH_TEST := build/tools/BluetoothTest
 BLUETOOTH_TEST_SOURCES := $(wildcard tools/BluetoothTest/*.pas) $(wildcard tools/BluetoothTest/stubs/*.pas) \
 	tools/CryptoTest/TestChecks.pas \
 	$(wildcard kernel/bluetooth/*.pas) $(wildcard kernel/drivers/bluetooth/*.pas) \
-	$(wildcard userland/system/bluetoothservice/*.pas) shared/PendingBluetoothAbi.inc shared/PendingBluetoothAbi.pas \
+	$(wildcard userland/system/bluetoothservice/*.pas) \
 	kernel/wireless/Wireless.Aes.pas $(wildcard kernel/cryptography/*.pas) shared/Runtime.Memory.pas
 
 $(BLUETOOTH_TEST): $(BLUETOOTH_TEST_SOURCES)

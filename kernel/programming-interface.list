@@ -235,15 +235,12 @@ Bluetooth.Packets
 Bluetooth.Thread
 # The stack's side for profile drivers (the HID host; /dev/uhid's HID
 # devices a process carries): links, devices, L2CAP channels, the
-# user's events, the frame queue of a reader. The ABI the Bluetooth
-# service and the kernel share until it joins Abi.Bluetooth.inc
-# (types and constants only).
+# user's events, the frame queue of a reader.
 Bluetooth.Connections: DisconnectLink SendL2capFrame
 Bluetooth.Devices: IsPaired
 Bluetooth.L2cap: ChannelIsOpen OpenL2capChannel RegisterL2capServer SendOnChannel
 Bluetooth.UserEvents: PostBluetoothEvent
 Bluetooth.FrameQueue
-PendingBluetoothAbi:
 Bluetooth.ProfileDrivers: RegisterHidProfile
 
 [subject serial ports]

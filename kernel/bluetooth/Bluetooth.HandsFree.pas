@@ -42,7 +42,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingBluetoothAbi,
   Bluetooth.Connections;
 
 procedure StartHandsFree;

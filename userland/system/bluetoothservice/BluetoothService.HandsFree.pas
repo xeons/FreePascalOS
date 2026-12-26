@@ -39,7 +39,7 @@ interface
 
 uses
   SysUtils,
-  PendingBluetoothAbi,
+  Abi.SystemCalls,
   Bluetooth.HandsFreeAt,
   BluetoothService.Links;
 

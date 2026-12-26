@@ -72,7 +72,6 @@ uses
   Bluetooth.Pairing,
   Bluetooth.Discovery,
   Bluetooth.ProfileDrivers,
-  PendingBluetoothAbi,
   Bluetooth.UserEvents,
   Bluetooth.ConnectRules,
   Debug.Output;

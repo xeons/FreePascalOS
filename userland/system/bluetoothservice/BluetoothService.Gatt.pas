@@ -58,7 +58,7 @@ interface
 
 uses
   SysUtils,
-  PendingBluetoothAbi,
+  Abi.SystemCalls,
   BluetoothService.Links;
 
 const

@@ -45,7 +45,7 @@ interface
 
 uses
   SysUtils,
-  PendingBluetoothAbi,
+  Abi.SystemCalls,
   Bluetooth.Packets,
   Bluetooth.SbcFrames,
   Bluetooth.A2dpCodec,

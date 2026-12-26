@@ -47,8 +47,7 @@ interface
 
 uses
   SysUtils,
-  Abi.SystemCalls,
-  PendingBluetoothAbi;
+  Abi.SystemCalls;
 
 type
   TDeviceControl = function(Code: LongWord; Data: Pointer; Size: QWord; Direction: LongWord): LongInt;

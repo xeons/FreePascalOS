@@ -41,8 +41,6 @@ uses
   Runtime.Text,
   Runtime.Time,
   Abi.SystemCalls,
-  { Until its definitions join Abi.Bluetooth.inc. }
-  PendingBluetoothAbi,
   Abi.Graphics,
   Sys.Kernel,
   Sys.Errors,

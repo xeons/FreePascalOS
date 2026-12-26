@@ -17,7 +17,7 @@
 }
 
 {
-  /dev/rfcomm (PendingBluetoothAbi.inc has its requests): RFCOMM
+  /dev/rfcomm (Abi.Bluetooth.inc has its requests): RFCOMM
   channels for the Bluetooth service (the hands-free gateway's AT
   channel), as Linux's rfcomm/sock.c gives them to user space. Each
   open is one DLC or a listener on a server channel; the requests are
@@ -47,7 +47,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingBluetoothAbi,
   Runtime.Memory,
   Memory.KernelHeap,
   Kernel.Events,

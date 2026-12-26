@@ -17,7 +17,7 @@
 }
 
 {
-  /dev/l2cap (PendingBluetoothAbi.inc has its requests): L2CAP channels
+  /dev/l2cap (Abi.Bluetooth.inc has its requests): L2CAP channels
   for the Bluetooth service, as Linux's l2cap_sock.c gives bluetoothd
   its sockets. Each open is one endpoint: a channel it connected or
   attached, the fixed ATT channel of an LE link, or a listener.
@@ -58,7 +58,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingBluetoothAbi,
   Runtime.Memory,
   Memory.KernelHeap,
   Kernel.Events,

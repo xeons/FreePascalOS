@@ -37,7 +37,6 @@ implementation
 uses
   SysUtils,
   Abi.SystemCalls,
-  PendingBluetoothAbi,
   Sys.Errors,
   Sys.Objects,
   Sys.Kernel,

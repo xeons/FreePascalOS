@@ -17,7 +17,7 @@
 }
 
 {
-  /dev/uhid (PendingBluetoothAbi.inc has its requests): HID devices
+  /dev/uhid (Abi.Bluetooth.inc has its requests): HID devices
   whose transport is a process, as Linux's drivers/hid/uhid.c. The
   Bluetooth service makes one for each HID over GATT keyboard or mouse
   (BlueZ's hog-lib.c does the same through uhid) and for AVRCP's media
@@ -53,7 +53,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingBluetoothAbi,
   Runtime.Memory,
   Memory.KernelHeap,
   Kernel.Events,
