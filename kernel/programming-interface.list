@@ -548,6 +548,16 @@ MediatekWireless.Messages
 MediatekWireless.BlockAckCommands
 MediatekWireless.Reorder
 
+[library qualcomm-mhi]
+# The Modem Host Interface host (Linux's drivers/bus/mhi/host), the IPC
+# router and the QMI message encoding (net/qrtr, drivers/soc/qcom
+# qmi_encdec.c and qmi_interface.c) the Qualcomm Wi-Fi drivers (ath11k,
+# ath12k) run their firmware over.
+Mhi.Definitions
+Mhi.Host
+Qualcomm.QmiEncoding
+Qualcomm.Qrtr
+
 [library tpm-core]
 # The TPM command transport and chip layer the CRB and TIS interfaces
 # share.

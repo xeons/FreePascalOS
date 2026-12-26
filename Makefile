@@ -4068,13 +4068,14 @@ WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/
 	$(wildcard kernel/drivers/network/wireless/RealtekWireless.*.pas kernel/drivers/network/wireless/MediatekWireless.*.pas) \
 	$(wildcard kernel/drivers/network/wireless/RealtekWirelessAc.*.pas kernel/drivers/network/wireless/RealtekWirelessAc.*.inc) \
 	kernel/firmware/Firmware.SmbiosStrings.pas $(wildcard kernel/drivers/network/wireless/AtherosWireless.*.pas) \
+	$(wildcard kernel/drivers/bus/Mhi.*.pas kernel/drivers/bus/Qualcomm.*.pas kernel/drivers/network/wireless/QualcommWireless.*.pas) \
 	$(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas)) $(wildcard userland/lib/tls/*.pas)
 
 $(WIRELESS_TEST): $(WIRELESS_TEST_SOURCES)
 	@mkdir -p build/tools/wireless-test-units
 	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WirelessTest -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/cryptography \
 		-Fuuserland/lib/wireless -Fuuserland/lib/tls -Fukernel/wireless -Fukernel/cryptography -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
-		-Fishared -FUbuild/tools/wireless-test-units -o$@ tools/WirelessTest/WirelessTest.pas
+		-Fukernel/drivers/bus -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fishared -FUbuild/tools/wireless-test-units -o$@ tools/WirelessTest/WirelessTest.pas
 
 .PHONY: wireless-test
 wireless-test: $(WIRELESS_TEST)

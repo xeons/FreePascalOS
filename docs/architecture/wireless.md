@@ -947,6 +947,10 @@ downloads use the connac2 patch and RAM formats already done.
 
 Qualcomm Atheros QCA9377/QCA6174 (ath10k): see [wireless-ath10k.md](wireless-ath10k.md).
 
+Qualcomm QCA6390/WCN6855/QCN9074 (ath11k, over MHI, QRTR and QMI): see
+[wireless-ath11k.md](wireless-ath11k.md); it reaches firmware ready, no
+adapter yet.
+
 ### Realtek and MediaTek on real hardware
 
 The Realtek driver registers the RTL8852BE as wlan0 (the RTL8852AE

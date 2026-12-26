@@ -76,6 +76,11 @@ uses
   WirelessTest.MediatekAccessPoint,
   WirelessTest.MediatekConnac3,
   WirelessTest.Atheros,
+  WirelessTest.Mhi,
+  WirelessTest.QualcommQmi,
+  WirelessTest.QualcommQrtr,
+  WirelessTest.QualcommHardware,
+  WirelessTest.QualcommQmiFlow,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -419,5 +424,10 @@ begin
   TestMediatekAccessPoint;
   TestMediatekConnac3;
   TestAtheros(FirmwareFolder);
+  TestMhi;
+  TestQualcommQmi;
+  TestQualcommQrtr;
+  TestQualcommHardware;
+  TestQualcommQmiFlow(FirmwareFolder);
   FinishChecks('WIRELESS TEST');
 end.

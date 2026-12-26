@@ -230,6 +230,9 @@ uses
 {$ifdef BUILTIN_ATH10K}
   Drivers.AtherosWireless,
 {$endif}
+{$ifdef BUILTIN_ATH11K}
+  Drivers.QualcommWireless,
+{$endif}
   Drivers.SimulatedRadioNode,
 {$ifdef BUILTIN_INTEL_LPSS_I2C}
   Drivers.IntelLpssI2c,
@@ -646,6 +649,9 @@ begin
 {$endif}
 {$ifdef BUILTIN_ATH10K}
   RegisterAtherosWirelessDriver;
+{$endif}
+{$ifdef BUILTIN_ATH11K}
+  RegisterQualcommWirelessDriver;
 {$endif}
   { The tests' simulated radio node (FPOS0003), after the real cards. }
   RegisterSimulatedRadioNodeDriver;
