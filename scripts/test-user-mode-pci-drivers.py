@@ -444,8 +444,32 @@ def run_iommu(name, iommu_device, bound_dma):
         machine.check('devices bind starts it again', ok and running(machine, 'rtl8139test', 30, start))
         machine.check('and it loops frames', loop(machine, 20, 'bind'))
 
+    if name == 'intel':
+        # Rematching moves a dual-mode PCI function between modes, as it
+        # does USB interfaces: virtio-rng to the kernel's build and back
+        # when the driver service sends the index again (its restart).
+        for mode, what in (('kernel', 'the kernel\'s build'), ('user', 'user mode')):
+            machine.run('drivers mode virtio-rng ' + mode, 'MODE' + mode.upper())
+            start = len(machine.received)
+            machine.run('service restart driverservice', 'DSRESTART' + mode.upper(), 60)
+            machine.check('the index sent again, rematching restarts virtio-rng in ' + what,
+                          machine.wait_for('virtio-rng runs in the other mode now: restarted', 60, start))
+            if mode == 'user':
+                machine.check('virtio-rng runs in a host again', running(machine, 'virtio-rng', 30, start))
+            machine.collect(3)
+            text, ok = machine.run('drivers', 'DRIVERS' + mode.upper())
+            machine.check('virtio-rng\'s relay is ' + ('gone' if mode == 'kernel' else 'running') + ' (' +
+                          relay_line(text, 'virtio-rng').strip() + ')',
+                          ('running' in relay_line(text, 'virtio-rng')) == (mode == 'user'))
+            first = entropy_bytes(machine, 'M1' + mode)
+            machine.collect(2)
+            machine.check('and the entropy source reads in ' + what + ' (%d bytes)' % first, first > 0)
+
     text, ok = machine.run('suspend --idle --wake-after-ms 3000', 'IDLE', 90)
     machine.check('suspend to idle and back with the hosts running', ok)
+    machine.check('the relay suspended the hosts before the freeze',
+                  re.search(r'\[relay\] system suspend: (\d+) of \1 driver hosts suspended their devices',
+                            machine.text()) is not None)
     machine.collect(3)
     machine.check('rtl8139test loops frames alike after it', loop(machine, 20, 'idle'))
     machine.check('nothing panicked', 'PANIC' not in machine.text() and 'panic' not in machine.text().lower())
