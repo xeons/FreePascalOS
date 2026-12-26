@@ -2232,6 +2232,8 @@ INTEL_GPU_SOURCES := $(wildcard tools/IntelGpuTest/*.pas) $(wildcard kernel/driv
 	kernel/graphics/Drivers.Edid.pas kernel/graphics/Drivers.DisplayModes.pas \
 	kernel/graphics/Drivers.EdidCta.pas kernel/graphics/Drivers.CeaModes.pas \
 	kernel/graphics/Drivers.CeaModeTable.inc kernel/graphics/Drivers.HdmiInfoframes.pas \
+	kernel/graphics/Graphics.DpMstMessages.pas kernel/graphics/Graphics.DpMstTopology.pas \
+	kernel/graphics/Graphics.DpMstAtomic.pas kernel/graphics/Graphics.DpMstConnectors.pas \
 	shared/Abi.Graphics.pas $(GRAPHICS_ABI_SOURCES)
 
 $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
@@ -2800,7 +2802,8 @@ $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas tools/DeviceNode
 DP_MST_TEST := build/tools/DpMstTest
 
 $(DP_MST_TEST): tools/DpMstTest/DpMstTest.pas kernel/graphics/Graphics.DpMstMessages.pas \
-		kernel/graphics/Graphics.DpMstTopology.pas
+		kernel/graphics/Graphics.DpMstTopology.pas kernel/graphics/Graphics.DpMstAtomic.pas \
+		kernel/graphics/Graphics.DpMstConnectors.pas
 	@mkdir -p build/tools/dp-mst-test-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/graphics -Fushared -Futools/DpMstTest -FEbuild/tools \
 		-FUbuild/tools/dp-mst-test-units $<

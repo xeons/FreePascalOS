@@ -26,7 +26,11 @@
   PAYLOAD_ID_TABLE, LINK_ADDRESS down two levels, ENUM_PATH_RESOURCES,
   a GUID written to a branch without one), an EDID read in several
   chunks, remote DPCD, the payload table (part 1, ACT, part 2, removal)
-  and a CONNECTION_STATUS_NOTIFY with its up ACK.
+  and a CONNECTION_STATUS_NOTIFY with its up ACK; the atomic state
+  (Graphics.DpMstAtomic: time slots found and released, the bandwidth
+  of the path and the payload limits), the connectors of the topology
+  (Graphics.DpMstConnectors: made, named and removed as ports come and
+  go, their status) and the manager's suspend and resume.
 }
 program DpMstTest;
 
@@ -34,7 +38,9 @@ program DpMstTest;
 
 uses
   Graphics.DpMstMessages,
-  Graphics.DpMstTopology;
+  Graphics.DpMstTopology,
+  Graphics.DpMstAtomic,
+  Graphics.DpMstConnectors;
 
 var
   Checks: LongInt;
@@ -484,8 +490,13 @@ begin
     AnswerRequest(RequestMessage.InitialHeader);
 end;
 
+var
+  AuxFails: Boolean;
+
 function ModelRead(Context: Pointer; Address: LongWord; Buffer: PByte; Count: LongInt): LongInt;
 begin
+  if AuxFails then
+    Exit(-5);
   Move(Dpcd[Address], Buffer^, Count);
   Result := Count;
 end;
@@ -721,11 +732,175 @@ begin
   Check(DpMstBranchOf(@Manager, 0) = nil, 'the topology gone');
 end;
 
+procedure SendConnectionStatus(PortNumber, PeerType: Byte);
+var
+  Transmit: TDpSidebandTransmit;
+  Index: LongInt;
+begin
+  FillChar(Transmit, SizeOf(Transmit), 0);
+  Transmit.Message[0] := DpConnectionStatusNotify;
+  Transmit.Message[1] := PortNumber shl 4;
+  for Index := 0 to 15 do
+    Transmit.Message[2 + Index] := Branches[0].Guid[Index];
+  Transmit.Message[18] := PeerType;
+  Transmit.Length := 19;
+  Transmit.Lct := 1;
+  QueueMessage(Transmit, True);
+  DpMstPollEsi(@Manager);
+end;
+
+function PathOf(constref Entry: TDpMstConnector): string;
+begin
+  Result := PChar(@Entry.Path[0]);
+end;
+
+function EntryWithPath(constref Table: TDpMstConnectorTable; const Path: string): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to DpMstMaximumConnectors - 1 do
+    if Table.Entries[Index].InUse and (PathOf(Table.Entries[Index]) = Path) then
+      Exit(Index);
+  Result := -1;
+end;
+
+procedure TestAtomicConnectorsAndResume;
+var
+  Aux: TDpMstAux;
+  State: TDpMstAtomicState;
+  Table: TDpMstConnectorTable;
+  Removed: array[0..15] of LongInt;
+  RemovedCount: LongInt;
+  Added: LongInt;
+  FailingBranch: LongInt;
+  FailingPort: Byte;
+  Child: LongInt;
+  Entry: LongInt;
+  Index: LongInt;
+  Requests0: LongInt;
+  AllSent: Boolean;
+  Rad: array[0..7] of Byte;
+  Path: array[0..47] of Char;
+begin
+  SetUpHub;
+  AuxFails := False;
+  Aux.Context := nil;
+  Aux.Read := @ModelRead;
+  Aux.Write := @ModelWrite;
+  Aux.Sleep := @ModelSleep;
+  Aux.Hotplug := @ModelHotplug;
+  InitializeDpMstManager(@Manager, Aux);
+  DpMstSetMst(@Manager, True);
+  DpMstProbe(@Manager);
+  Child := DpMstFindPort(@Manager, 0, 2)^.Branch;
+  { build_mst_prop_path. }
+  FillChar(Rad, SizeOf(Rad), 0);
+  Rad[0] := $21;
+  DpMstBuildPath(77, 3, Rad, 4, Path);
+  Check(PChar(@Path[0]) = 'mst:77-2-1-4', 'path of port 4 at LCT 3, RAD 2-1');
+  { The connectors: one a port that is not an input. }
+  InitializeDpMstConnectors(Table, 77);
+  Check(DpMstSyncConnectors(@Manager, Table, Added, Removed, RemovedCount), 'the first sync changes the table');
+  CheckValue(Added, 5, 'five output ports: three on the primary, two on the second hub');
+  CheckValue(RemovedCount, 0, 'none removed');
+  Check(EntryWithPath(Table, 'mst:77-1') >= 0, 'mst:77-1');
+  Check(EntryWithPath(Table, 'mst:77-3') >= 0, 'mst:77-3 (nothing plugged, still a connector)');
+  Check(EntryWithPath(Table, 'mst:77-2-1') >= 0, 'mst:77-2-1');
+  Check(EntryWithPath(Table, 'mst:77-0') < 0, 'no connector for the input');
+  Check(Table.Entries[EntryWithPath(Table, 'mst:77-1')].Connected, 'a sink: connected');
+  Check(not Table.Entries[EntryWithPath(Table, 'mst:77-2')].Connected, 'a branch with sideband messages: not');
+  Check(not Table.Entries[EntryWithPath(Table, 'mst:77-3')].Connected, 'no device: not');
+  Check(Table.Entries[EntryWithPath(Table, 'mst:77-2-1')].Connected, 'the second hub''s sink: connected');
+  Check(Table.Entries[EntryWithPath(Table, 'mst:77-2-2')].Connected =
+    DpMstFindPort(@Manager, Child, 2)^.LegacyPlugged, 'a legacy converter: as its LDPS');
+  for Index := 0 to DpMstMaximumConnectors - 1 do
+    Table.Entries[Index].Slot := Index + 100;
+  Check(not DpMstSyncConnectors(@Manager, Table, Added, Removed, RemovedCount), 'a second sync changes nothing');
+  { The atomic state: HBR2 x4, 40 PBN a slot, 63 slots. }
+  DpMstSetLink(@Manager, 540000, 4, 1);
+  DpMstBeginAtomicState(@Manager, State);
+  CheckValue(State.PbnDivider, 40 shl 12, 'pbn_div of HBR2 x4');
+  CheckValue(State.TotalSlots, 63, '63 slots (8b/10b)');
+  CheckValue(DpMstAtomicFindTimeSlots(State, 0, 1, 0, 1063), 27, '1063 PBN: 27 slots');
+  CheckValue(State.PendingCrtcMask, 1, 'the CRTC pending');
+  CheckValue(DpMstAtomicFindTimeSlots(State, Child, 1, 1, 1000), 25, '1000 PBN: 25 slots');
+  CheckValue(DpMstAtomicCheck(@Manager, State, 4, FailingBranch, FailingPort), 0, 'the check passes');
+  CheckValue(DpMstAtomicPayloadOf(State, 0, 1)^.Vcpi, 1, 'VCPI 1');
+  CheckValue(DpMstAtomicPayloadOf(State, Child, 1)^.Vcpi, 2, 'VCPI 2');
+  CheckValue(DpMstAtomicCheck(@Manager, State, 1, FailingBranch, FailingPort), DpMstErrorInvalid,
+    'two payloads with max_payloads 1: -EINVAL');
+  { The second hub's sink has 1280 PBN. }
+  DpMstAtomicFindTimeSlots(State, Child, 1, 1, 1300);
+  CheckValue(DpMstAtomicCheck(@Manager, State, 4, FailingBranch, FailingPort), DpMstErrorNoSpace,
+    '1300 PBN on a 1280 PBN port: -ENOSPC');
+  Check((FailingBranch = Child) and (FailingPort = 1), 'the failing port named');
+  DpMstAtomicFindTimeSlots(State, Child, 1, 1, 1000);
+  { Released: PBN 0, the VCPI's bit free; no allocation again in one state. }
+  CheckValue(DpMstAtomicReleaseTimeSlots(State, 0, 1, 0, -1, True, True), 0, 'release');
+  Check(DpMstAtomicPayloadOf(State, 0, 1)^.Delete and (DpMstAtomicPayloadOf(State, 0, 1)^.Pbn = 0),
+    'the payload to delete');
+  CheckValue(State.PayloadMask, 2, 'VCPI 1 free');
+  CheckValue(DpMstAtomicFindTimeSlots(State, 0, 1, 0, 500), DpMstErrorInvalid, 'no allocation after a release');
+  CheckValue(DpMstAtomicReleaseTimeSlots(State, Child, 1, 1, 1, False, False), 0, 'no modeset: nothing released');
+  Check(not DpMstAtomicPayloadOf(State, Child, 1)^.Delete, 'the payload kept');
+  { Slots run out on HBR x1 (5 PBN a slot... 1000 PBN wants 200). }
+  DpMstBeginAtomicState(@Manager, State);
+  DpMstAtomicSetLink(State, 162000, 1, 1);
+  Check(DpMstAtomicFindTimeSlots(State, 0, 1, 0, 1000) > 63, 'RBR x1: more slots than the link has');
+  CheckValue(DpMstAtomicCheck(@Manager, State, 4, FailingBranch, FailingPort), DpMstErrorNoSpace,
+    'not enough time slots: -ENOSPC');
+  { The sink on port 1 unplugged: still a connector, not connected; a
+    payload there has no PBN to use. }
+  SendConnectionStatus(1, DpPeerDeviceSstSink);
+  Check(DpMstSyncConnectors(@Manager, Table, Added, Removed, RemovedCount), 'the sync after a CSN');
+  Check(not Table.Entries[EntryWithPath(Table, 'mst:77-1')].Connected, 'mst:77-1 disconnected');
+  CheckValue(RemovedCount, 0, 'its connector stays');
+  DpMstBeginAtomicState(@Manager, State);
+  DpMstAtomicSetLink(State, 540000, 4, 1);
+  DpMstAtomicFindTimeSlots(State, 0, 1, 0, 500);
+  CheckValue(DpMstAtomicCheck(@Manager, State, 4, FailingBranch, FailingPort), DpMstErrorInvalid,
+    'a payload on a port without PBN: -EINVAL');
+  { Suspend and resume. }
+  DpMstSuspend(@Manager);
+  CheckValue(Dpcd[DpcdMstmControl], DpMstEnable or DpUpstreamIsSource, 'suspend: MSTM_CTRL without UP_REQ_EN');
+  Check(not Manager.Branches[0].LinkAddressSent and not Manager.Branches[Child].LinkAddressSent,
+    'suspend: every LINK_ADDRESS to send again');
+  { The hub forgot its GUID. }
+  FillChar(Dpcd[DpcdGuid], 16, 0);
+  Requests0 := RequestCount;
+  CheckValue(DpMstResume(@Manager), 0, 'resume');
+  CheckValue(Dpcd[DpcdMstmControl], 7, 'resume: MSTM_CTRL with UP_REQ_EN');
+  Check(Dpcd[DpcdGuid + 6] and $F0 = $40, 'resume: a GUID written to the hub that forgot it');
+  Check(RequestCount > Requests0, 'resume: the topology probed again');
+  AllSent := True;
+  for Index := 0 to DpMstMaximumBranches - 1 do
+    if Manager.Branches[Index].InUse and not Manager.Branches[Index].LinkAddressSent then
+      AllSent := False;
+  Check(AllSent, 'resume: every branch probed');
+  AuxFails := True;
+  CheckValue(DpMstResume(@Manager), -1, 'resume with the hub gone (undocked)');
+  AuxFails := False;
+  { The second hub unplugged: its ports' connectors go. }
+  SendConnectionStatus(2, DpPeerDeviceNone);
+  DpMstSyncConnectors(@Manager, Table, Added, Removed, RemovedCount);
+  CheckValue(RemovedCount, 2, 'the second hub''s two connectors removed');
+  Entry := EntryWithPath(Table, 'mst:77-2-1');
+  Check(Entry < 0, 'mst:77-2-1 gone');
+  Check((Removed[0] >= 100) and (Removed[1] >= 100), 'their slots given back');
+  Check(EntryWithPath(Table, 'mst:77-2') >= 0, 'the port itself keeps its connector');
+  { MST off: every connector goes. }
+  DpMstSetMst(@Manager, False);
+  DpMstSyncConnectors(@Manager, Table, Added, Removed, RemovedCount);
+  CheckValue(RemovedCount, 3, 'MST off: the rest removed');
+  CheckValue(Table.Count, 0, 'the table empty');
+end;
+
 begin
   TestArithmetic;
   TestCrcAndHeaders;
   TestRequestRoundTrips;
   TestManager;
+  TestAtomicConnectorsAndResume;
   WriteLn('dp-mst-test: ', Checks - Failures, ' of ', Checks, ' checks passed');
   if Failures > 0 then
     Halt(1);

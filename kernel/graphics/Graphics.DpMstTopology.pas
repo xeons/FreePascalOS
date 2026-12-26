@@ -174,6 +174,14 @@ function DpReadMstCapability(Manager: PDpMstManager): LongInt;
 function DpMstSetMst(Manager: PDpMstManager; Enable: Boolean): LongInt;
 { drm_dp_mst_link_probe_work; True when the topology changed. }
 function DpMstProbe(Manager: PDpMstManager): Boolean;
+{ drm_dp_mst_topology_mgr_suspend: up requests off (MSTM_CTRL MST_EN |
+  UPSTREAM_IS_SRC), every branch's LINK_ADDRESS to be sent again. }
+procedure DpMstSuspend(Manager: PDpMstManager);
+{ drm_dp_mst_topology_mgr_resume with sync: the DPCD caps read, MSTM_CTRL
+  written, the primary's GUID read and checked (written when the hub
+  forgot it), the topology probed again; -1 when the hub is gone (the
+  owner turns MST off, as intel_dp_mst_resume). }
+function DpMstResume(Manager: PDpMstManager): LongInt;
 { drm_dp_mst_hpd_irq_handle_event over 4 ESI bytes from SINK_COUNT_ESI;
   Ack gets the bits to write back to ESI0 and up. }
 function DpMstHandleEsi(Manager: PDpMstManager; Esi: PByte; Ack: PByte; out Handled: Boolean): LongInt;
@@ -808,6 +816,46 @@ begin
   if Result and Assigned(Manager^.Aux.Hotplug) then
     Manager^.Aux.Hotplug(Manager^.Aux.Context);
   ProcessUpRequests(Manager);
+end;
+
+procedure InvalidateBranch(Manager: PDpMstManager; Branch: LongInt);
+var
+  Index: LongInt;
+begin
+  Manager^.Branches[Branch].LinkAddressSent := False;
+  for Index := 0 to DpMstMaximumPorts - 1 do
+    if Manager^.Branches[Branch].Ports[Index].InUse and (Manager^.Branches[Branch].Ports[Index].Branch <> DpMstNoBranch) then
+      InvalidateBranch(Manager, Manager^.Branches[Branch].Ports[Index].Branch);
+end;
+
+procedure DpMstSuspend(Manager: PDpMstManager);
+begin
+  AuxWriteByte(Manager, DpcdMstmControl, DpMstEnable or DpUpstreamIsSource);
+  { The up requests a wait left queued are handled first (flush_work). }
+  ProcessUpRequests(Manager);
+  if Manager^.MstState and Manager^.Branches[0].InUse then
+    InvalidateBranch(Manager, 0);
+end;
+
+function DpMstResume(Manager: PDpMstManager): LongInt;
+var
+  Guid: TDpGuid;
+begin
+  Result := -1;
+  if not Manager^.Branches[0].InUse then
+    Exit;
+  if AuxRead(Manager, 0, @Manager^.Dpcd[0], SizeOf(Manager^.Dpcd)) < 0 then
+    Exit;
+  if AuxWriteByte(Manager, DpcdMstmControl, DpMstEnable or DpUpRequestEnable or DpUpstreamIsSource) < 0 then
+    Exit;
+  { Some hubs forget their GUIDs over a suspend. }
+  if AuxRead(Manager, DpcdGuid, @Guid[0], SizeOf(Guid)) < 0 then
+    Exit;
+  if CheckBranchGuid(Manager, 0, Guid) <> 0 then
+    Exit;
+  Manager^.ProbeWanted := True;
+  DpMstProbe(Manager);
+  Result := 0;
 end;
 
 { drm_dp_mst_handle_conn_stat: True when a probe is wanted. }

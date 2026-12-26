@@ -53,6 +53,7 @@ uses
   TypecPortTests,
   MstStreamTests,
   TypecLinkTests,
+  MstConfigTests,
   UapiTests;
 
 begin
@@ -83,6 +84,7 @@ begin
   RunTypecPortTests;
   RunMstStreamTests;
   RunTypecLinkTests;
+  RunMstConfigTests;
   RunUapiTests;
   if Failures > 0 then
   begin
