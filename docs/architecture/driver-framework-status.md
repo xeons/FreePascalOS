@@ -79,7 +79,7 @@ From the survey's per-machine gaps and class entries:
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` |
-| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio and console built ("virtio-balloon", "virtio-mmio" and "virtio-console" in "As built"); sound, fs/9p and iommu left |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon, mmio, console and sound built ("virtio-balloon", "virtio-mmio", "virtio-console" and "virtio-sound" in "As built"); fs/9p and iommu left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
@@ -95,7 +95,7 @@ in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"); the rest of its rows are left, each a driver of its own:
 Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
 keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI, the virtio
-devices listed but the balloon, virtio-mmio and the console, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+devices listed but the balloon, virtio-mmio, the console and sound, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
 and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
@@ -592,6 +592,44 @@ Unix sockets: the name, data both ways, a read ending when the host
 closes, the console's output, a restart; microvm with
 virtio-serial-device without multiport: the console's output: 18
 checks).
+
+**virtio-sound.** Linux 7.3.7's `sound/virtio/` (virtio_card.c,
+virtio_ctl_msg.c, virtio_pcm.c, virtio_pcm_msg.c, virtio_pcm_ops.c,
+virtio_jack.c, virtio_chmap.c, virtio_kctl.c) and
+`uapi/linux/virtio_snd.h`, read before and compared after:
+`Drivers.VirtioSound` (module `virtio-snd`, `pci:v1AF4d1059` and
+`sub:virtio-mmio.sound`; a legacy transport refused as
+`virtsnd_validate` does) with VIRTIO_SND_F_CTLS; the four queues; the
+configuration's jacks, streams, channel maps and controls each queried
+with its INFO request and checked as Linux (channel range, formats,
+rates, direction; a control's type, count and enumerated items, with
+CTL_ENUM_ITEMS); control messages one at a time with the 1000 ms
+timeout and Linux's status mapping; the event queue filled with 8-byte
+events and enabled last (jack events set the output's route to
+headphones while a headphone jack, default configuration device 2, is
+connected; XRUN logged and counted; CTL_NOTIFY logged). The sound class
+is 16-bit stereo at 48 kHz in 16 pages of 4 KiB: the first output and
+input streams that take S16, 48000 and two channels become /dev/audioN
+and /dev/audioinN with SET_PARAMS (64 KiB, 4 KiB, MSG_POLLING and
+EVT_XRUNS if the stream has them), PREPARE, START, STOP, RELEASE (the
+messages waited back, "failed to flush I/O queue") and PREPARE again
+as Linux's hw_params, prepare, trigger and sync_stop; each period one
+message (xfer, page, status), offered as the mixer writes it
+(`PeriodWritten`) and played when the device gives it back; capture
+offers the whole ring at start and each period again as it fills. The
+output's volume is the device's writable integer VOLUME control
+(scaled over its range) when there is one, else the mixer's.
+Deviations: streams in other formats, rates or channel counts are
+listed but not used; JACK_REMAP and the TLV requests are not sent;
+xruns do not stop the stream (the mixer plays on); no ABI output kind
+for virtio yet (the output is "Sound output", kind 0). QEMU 11.1
+answers JACK_INFO and CHMAP_INFO with NOT_SUPP, which fails the card as
+it fails Linux's probe, so jacks, channel maps and controls are
+untested. Test: `make virtio-sound-qemu-test` (q35 with three cards:
+1000 Hz then 440 Hz played into QEMU's wav backend and checked by
+`check-audio.py`, a second recorded from the second card, again after a
+restart of its node, the jacks card refused; microvm with
+virtio-sound-device on a version 2 transport: 14 checks).
 
 What phase 6 found:
 

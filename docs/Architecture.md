@@ -1935,6 +1935,7 @@ DRAFT: which parts of the driver framework are built (phase by phase, with their
     - virtio-balloon ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - virtio-mmio ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - virtio-console ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-sound ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
 - [Migration plan](architecture/driver-framework-status.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))

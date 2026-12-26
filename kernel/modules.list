@@ -1222,6 +1222,13 @@ rule pci pci:v1AF4d1043
 rule pci pci:v1AF4d1003
 rule sub sub:virtio-mmio.console
 
+module virtio-snd
+description Virtio sound cards (virtio-snd: PCM playback and capture, jacks, channel maps, controls)
+roots Drivers.VirtioSound
+entry register Drivers.VirtioSound RegisterVirtioSoundDriver
+rule pci pci:v1AF4d1059
+rule sub sub:virtio-mmio.sound
+
 module iproc-rng200
 description Broadcom iProc RNG200 (the Raspberry Pi 4's and 5's random number generator)
 arch arm64

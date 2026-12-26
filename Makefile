@@ -79,6 +79,7 @@
 #   make virtio-devices-test  virtio-mmio's command line form and the virtio devices' messages (host)
 #   make virtio-mmio-qemu-test  virtio-mmio on QEMU's microvm: ACPI (legacy and modern) and the command line
 #   make virtio-console-qemu-test  virtio-console: multiport ports and the console on PCI, the console on virtio-mmio
+#   make virtio-sound-qemu-test  virtio-snd: playback heard by QEMU, capture, a restart, virtio-mmio
 #   make graphics-logic-test  The graphics framework's range allocator, memory manager,
 #                   timelines, scheduler, handle tables and KMS checks (host)
 #   make amdgpu-logic-test  The AMD driver's IP discovery, ATOM tables, VFCT, firmware
@@ -1514,6 +1515,13 @@ virtio-mmio-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: virtio-console-qemu-test
 virtio-console-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-virtio-console.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# virtio-snd: QEMU's virtio-sound-pci on its wav backend (the tones
+# checked by check-audio.py), recording from a second card, a card QEMU
+# refuses JACK_INFO for, and virtio-sound-device on microvm.
+.PHONY: virtio-sound-qemu-test
+virtio-sound-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-virtio-sound.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The device classes in QEMU (docs/architecture/device-classes.md): the
 # ACPI batteries and thermal zones, a USB stick and an AHCI CD drive
