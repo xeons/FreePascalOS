@@ -86,6 +86,7 @@ uses
   WirelessTest.QualcommWmiCommands,
   WirelessTest.QualcommWmiEvents,
   WirelessTest.QualcommRxDescriptors,
+  WirelessTest.QualcommMac,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -439,5 +440,6 @@ begin
   TestQualcommWmiCommands;
   TestQualcommWmiEvents;
   TestQualcommRxDescriptors;
+  TestQualcommMac;
   FinishChecks('WIRELESS TEST');
 end.
