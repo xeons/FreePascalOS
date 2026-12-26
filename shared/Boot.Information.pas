@@ -37,7 +37,7 @@ interface
 const
   { 'FPOSBOOT' in little endian ASCII. }
   BootInformationSignature = QWord($544F4F42534F5046);
-  BootInformationVersion = 10;
+  BootInformationVersion = 11;
 
   MaximumMemoryRegions = 512;
   { The firmware's runtime ranges (its runtime services' code, data and
@@ -222,12 +222,12 @@ type
     FirmwareRuntimeServices: QWord;
     FirmwareRuntimeRangeCount: QWord;
     FirmwareRuntimeRanges: array[0..MaximumFirmwareRuntimeRanges - 1] of TFirmwareRuntimeRange;
-    { The runtime services the firmware supports (since version 10):
+    { The runtime services the firmware supports (since version 11):
       its EFI_RT_PROPERTIES_TABLE's mask, RuntimeSupportedAll without
       one (Boot.FirmwareResources); zero on a native boot. }
     FirmwareRuntimeSupported: LongWord;
 
-    { The firmware's ESRT (since version 10): EsrtState is what the
+    { The firmware's ESRT (since version 11): EsrtState is what the
       loader found (an EsrtState of Boot.FirmwareResources), EsrtDetail
       the value for its message; EsrtOriginal the table's address,
       EsrtCopy its copy in boot data pages and EsrtSize the copy's size

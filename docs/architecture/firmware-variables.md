@@ -37,7 +37,7 @@ those pages are not global, so they belong to that space's ASID only. It
 logs `[uefi] runtime services at ..., N runtime ranges mapped 1:1 ...;
 services supported 3FFFh, revision 00020046h` (the mask is the
 firmware's `EFI_RT_PROPERTIES_TABLE`'s, which the loader passes since
-boot information version 10, all fourteen services without one; a
+boot information version 11, all fourteen services without one; a
 service outside it is never called, as Linux's
 `efi_rt_services_supported`).
 
