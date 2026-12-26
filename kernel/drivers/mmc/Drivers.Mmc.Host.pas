@@ -60,8 +60,11 @@ unit Drivers.Mmc.Host;
 
 interface
 
+{ The same source is built into libdriver for user-mode hosts (U5's
+  card reader, DRIVER_LIBRARY): there Driver.MmcPlatform gives the
+  claim, the clock, the sleep and the light. }
 uses
-  Kernel.Mutex;
+  {$ifdef DRIVER_LIBRARY}Driver.MmcPlatform{$else}Kernel.Mutex{$endif};
 
 const
   { Capabilities (MMC_CAP_*, MMC_CAP2_*). }
@@ -270,10 +273,10 @@ function HighestBit(Value: LongWord): Integer;
 implementation
 
 uses
-  Runtime.Memory,
+  Runtime.Memory{$ifndef DRIVER_LIBRARY},
   Kernel.Clock,
   Kernel.Scheduler,
-  Io.Lights;
+  Io.Lights{$endif};
 
 procedure InitializeMmcHost(Host: PMmcHost);
 begin

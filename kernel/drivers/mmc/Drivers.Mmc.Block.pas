@@ -68,59 +68,16 @@ uses
   Runtime.Text,
   Memory.KernelHeap,
   Objects.Manager,
-  Drivers.Mmc.Commands;
+  Drivers.Mmc.Commands,
+  Drivers.Mmc.Transfer;
 
 var
   BlockDriver: PDriverObject;
 
 function MoveBlocks(Disk: PMmcDisk; IsWrite: Boolean; FirstBlock: QWord; BlockCount: LongWord;
   Buffer: PByte): Boolean;
-var
-  Done: LongWord;
-  Piece: LongWord;
-  MostBlocks: LongWord;
-  Address: QWord;
-  Opcode: Byte;
-  Attempt: Integer;
-  Moved: Boolean;
 begin
-  Result := False;
-  MostBlocks := Disk^.Host^.MaximumRequestBytes div SdBlockSize;
-  if MostBlocks = 0 then
-    Exit;
-  Done := 0;
-  while Done < BlockCount do
-  begin
-    Piece := BlockCount - Done;
-    if Piece > MostBlocks then
-      Piece := MostBlocks;
-    Address := FirstBlock + Done;
-    if not Disk^.Card.HighCapacity then
-      Address := Address * SdBlockSize;
-    if Address > High(LongWord) then
-      Exit;
-    if IsWrite then
-    begin
-      Opcode := MmcWriteBlock;
-      if Piece > 1 then
-        Opcode := MmcWriteMultipleBlocks;
-    end
-    else
-    begin
-      Opcode := MmcReadSingleBlock;
-      if Piece > 1 then
-        Opcode := MmcReadMultipleBlocks;
-    end;
-    Moved := False;
-    for Attempt := 1 to 2 do
-      if not Moved then
-        Moved := MmcWaitForData(Disk^.Host, Opcode, LongWord(Address), not IsWrite, Piece, SdBlockSize,
-          Buffer + QWord(Done) * SdBlockSize);
-    if not Moved then
-      Exit;
-    Done := Done + Piece;
-  end;
-  Result := True;
+  Result := MmcMoveBlocks(Disk^.Host, Disk^.Card, IsWrite, FirstBlock, BlockCount, Buffer);
 end;
 
 function TransferMmcBlocks(Device: PDeviceObject; var Request: TIoRequest): LongInt;
@@ -168,13 +125,9 @@ begin
   BlockDriver := CreateDriver('mmcblk', Dispatch);
 end;
 
-{ The card's identity for its parked disk: its CID folded (manufacturer,
-  product, serial number, date), never 0. }
 function CardIdentity(constref Card: TMmcCard): QWord;
 begin
-  Result := (QWord(Card.Cid[0] xor Card.Cid[2]) shl 32) or (Card.Cid[1] xor Card.Cid[3]);
-  if Result = 0 then
-    Result := 1;
+  Result := MmcCardIdentity(Card);
 end;
 
 { mmc_ios_show's name of a UHS-I timing (nil for the others). }

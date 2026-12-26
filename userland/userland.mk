@@ -618,11 +618,16 @@ $(DEVICES_LIBRARY): $(CORE_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/devi
 
 # libdriver: what user-mode drivers are built on (the device bus over a
 # grant, recorded or replayed; the driver object layer; the request
-# stream and the host's dispatcher).
-$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
+# stream and the host's dispatcher). The kernel's MMC/SD core
+# (kernel/drivers/mmc, Io.MmcCardRegisters) is built into it with
+# DRIVER_LIBRARY, over Driver.MmcPlatform.
+DRIVER_LIBRARY_MMC_SOURCES := $(filter-out %/Drivers.Mmc.Block.pas,$(wildcard kernel/drivers/mmc/Drivers.Mmc.*.pas)) \
+	kernel/io/Io.MmcCardRegisters.pas
+$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas) $(DRIVER_LIBRARY_MMC_SOURCES)
 	@rm -rf $(DRIVER_LIBRARY_OBJECTS)
 	@mkdir -p $(DRIVER_LIBRARY_OBJECTS)
-	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/driver \
+	$(TARGET_FPC) $(USER_FLAGS) -dDRIVER_LIBRARY -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/driver -Fukernel/drivers/mmc -Fukernel/io \
 		-FU$(DRIVER_LIBRARY_OBJECTS) userland/lib/driver/Driver.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdriver.so -o $@ \
 		$(DRIVER_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem

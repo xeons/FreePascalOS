@@ -110,8 +110,7 @@ implementation
 
 uses
   Runtime.Memory,
-  Kernel.Scheduler,
-  Kernel.Clock,
+  {$ifdef DRIVER_LIBRARY}Driver.MmcPlatform,{$else}Kernel.Scheduler, Kernel.Clock,{$endif}
   Drivers.Mmc.Commands,
   Drivers.Mmc.Voltage,
   Drivers.Mmc.SdUhs;

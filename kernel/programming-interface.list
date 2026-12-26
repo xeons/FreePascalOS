@@ -441,6 +441,7 @@ Drivers.Mmc.Commands
 Drivers.Mmc.Host
 Drivers.Mmc.Rescan
 Drivers.Mmc.SdCard
+Drivers.Mmc.Transfer
 Drivers.Memstick.Core
 Drivers.Memstick.Disk
 Drivers.Memstick.Host

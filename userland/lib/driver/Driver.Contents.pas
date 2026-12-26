@@ -38,8 +38,10 @@
   (Driver.PciBus: configuration space, BARs, interrupts, DMA) over its
   grant (Driver.GrantPciBus; modelled for tests by Driver.PciModel,
   built with the tests, beside the kernel's policy unit) and the virtio
-  PCI transport on it (Driver.VirtioPci); a driver package's manifest
-  (Driver.Manifest).
+  PCI transport on it (Driver.VirtioPci); the kernel's MMC/SD card core
+  (kernel/drivers/mmc's Drivers.Mmc.*, built with DRIVER_LIBRARY over
+  Driver.MmcPlatform) and a card on it as a disk of the block class
+  (Driver.MmcCard); a driver package's manifest (Driver.Manifest).
   /bin/driverhost runs one driver package from /lib/drivers with it.
 }
 unit Driver.Contents;
@@ -69,7 +71,9 @@ uses
   Driver.UsbAccessRules,
   Driver.PciBus,
   Driver.GrantPciBus,
-  Driver.VirtioPci;
+  Driver.VirtioPci,
+  Driver.MmcPlatform,
+  Driver.MmcCard;
 
 implementation
 
