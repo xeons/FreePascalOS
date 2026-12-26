@@ -280,13 +280,16 @@ type
     ReleaseReports: procedure(Device: PUsbDevice; Address: Byte);
     { Isochronous streams. }
     OpenIsochronousOut: function(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
-      const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+      Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
     OpenIsochronousIn: function(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
       Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
     CloseIsochronous: procedure(Device: PUsbDevice);
     CloseIsochronousEndpoint: procedure(Device: PUsbDevice; Address: Byte);
     StartIsochronous: procedure(Device: PUsbDevice);
     StopIsochronous: procedure(Device: PUsbDevice);
+    { One stream's start and stop (nil: the whole device's are used). }
+    StartIsochronousEndpoint: procedure(Device: PUsbDevice; Address: Byte);
+    StopIsochronousEndpoint: procedure(Device: PUsbDevice; Address: Byte);
     DeviceStreamsOpen: function(Device: PUsbDevice): Boolean;
     { get_frame_number. }
     CurrentFrame: function(Device: PUsbDevice): LongWord;
@@ -437,9 +440,14 @@ procedure UsbHoldReports(Device: PUsbDevice; Address: Byte);
 procedure UsbReleaseReports(Device: PUsbDevice; Address: Byte);
 { Makes the isochronous OUT endpoint Address (Interval as in its
   endpoint descriptor) usable for a stream fed by Routines. A stream an
-  endpoint, up to MaximumIsochronousStreams a device. }
+  endpoint, up to MaximumIsochronousStreams a device. MaximumPacket is
+  the descriptor's wMaxPacketSize as it is (bits 11-12 a high speed
+  endpoint's extra transactions). Up to Limit packets are kept queued
+  (at most MaximumIsochronousPackets); every InterruptEvery'th
+  interrupts. }
 function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
-  const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+  const Routines: TIsochronousRoutines; Context: Pointer; Limit: Integer = PacketsInFlight;
+  InterruptEvery: Integer = 1): Boolean;
 { Makes the isochronous IN endpoint Address usable for a stream whose
   packets Routines supply (each a single piece of shared DMA memory).
   RawMaximumPacket is the endpoint descriptor's wMaxPacketSize as it is
@@ -466,6 +474,10 @@ function UsbDeviceDma(Device: PUsbDevice): PDmaAttributes;
   level). }
 procedure UsbStartIsochronous(Device: PUsbDevice);
 procedure UsbStopIsochronous(Device: PUsbDevice);
+{ The same for the stream on endpoint Address alone (another driver's
+  streams on the device, a camera's beside its microphone's, go on). }
+procedure UsbStartIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+procedure UsbStopIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
 { A class driver's part of setting the device up after waking (each
   driver of an interface adds its own; they run in the order added). }
 procedure UsbAddResumeHandler(Device: PUsbDevice; Handler: TUsbResumeHandler; Context: Pointer);
@@ -1115,10 +1127,11 @@ begin
 end;
 
 function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
-  const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+  const Routines: TIsochronousRoutines; Context: Pointer; Limit: Integer; InterruptEvery: Integer): Boolean;
 begin
   Result := (OperationsOf(Device)^.OpenIsochronousOut <> nil) and
-    OperationsOf(Device)^.OpenIsochronousOut(Device, Address, MaximumPacket, Interval, Routines, Context);
+    OperationsOf(Device)^.OpenIsochronousOut(Device, Address, MaximumPacket, Interval, Limit, InterruptEvery,
+      Routines, Context);
 end;
 
 function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
@@ -1151,6 +1164,22 @@ procedure UsbStopIsochronous(Device: PUsbDevice);
 begin
   if OperationsOf(Device)^.StopIsochronous <> nil then
     OperationsOf(Device)^.StopIsochronous(Device);
+end;
+
+procedure UsbStartIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  if OperationsOf(Device)^.StartIsochronousEndpoint <> nil then
+    OperationsOf(Device)^.StartIsochronousEndpoint(Device, Address)
+  else
+    UsbStartIsochronous(Device);
+end;
+
+procedure UsbStopIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  if OperationsOf(Device)^.StopIsochronousEndpoint <> nil then
+    OperationsOf(Device)^.StopIsochronousEndpoint(Device, Address)
+  else
+    UsbStopIsochronous(Device);
 end;
 
 function UsbDeviceStreamsOpen(Device: PUsbDevice): Boolean;

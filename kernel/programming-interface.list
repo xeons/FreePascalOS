@@ -251,6 +251,7 @@ Drivers.SerialPortOpens
 Io.AudioOutput
 Io.AudioInput
 Io.AudioVolume
+Io.AudioResampler
 
 [subject input]
 Io.InputDevice

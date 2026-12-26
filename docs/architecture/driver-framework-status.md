@@ -83,7 +83,7 @@ From the survey's per-machine gaps and class entries:
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` | usbnet, cdc_ether, rndis_host, cdc_ncm, ax88179_178a and r8152 (RTL8152 to RTL8159, firmware, the configuration choice) built ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB Ethernet"); real-adapter checks left |
-| USB audio class 2 | common | `sound/usb/` |
+| USB audio class 2 | common | `sound/usb/` | UAC1, UAC2 and UAC3 (BADD too) built: formats, clocks, rates, explicit and implicit feedback, the mixer's volume and gain, quirks ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB audio class 2 and 3"); untested on a real UAC2 device |
 | DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
 | RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
 | Firmware update | all | `drivers/firmware/efi/capsule-loader.c` | built: the kernel's side (firmware-variables.md, "Capsules and the ESRT") |
@@ -92,11 +92,12 @@ Of the second table, the two watchdogs, the clocks' alarms, the PIIX4
 SMBus and the kernel's side of capsule updates are built ("Watchdogs",
 "Clocks and alarms" and "The PIIX4 SMBus" in "As built" below; capsules
 in [firmware-variables.md](firmware-variables.md), "Capsules and the
-ESRT"); the rest of its rows are left, each a driver of its own:
-Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
-keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's isochronous
-transfers and sleep, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
-and DisplayPort alternate mode and MST.
+ESRT"), and since then Intel's PMC core, AMD's PMF and sensor fusion
+hub, SteelSeries, the virtio devices, EHCI, USB Ethernet and USB audio
+class 2 and 3 (each in "As built" below); the rest of its rows are left,
+each a driver of its own: the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's
+isochronous transfers and sleep, igc, ath11k and ath12k, and DisplayPort
+alternate mode and MST.
 
 ### As built: the remaining items
 

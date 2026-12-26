@@ -351,7 +351,7 @@ begin
   end;
   Bandwidth := UvcAlternateBandwidth(Alternate^, UsbSpeedIsSuper(Camera^.Device^.Speed));
   Camera^.Streaming := True;
-  UsbStartIsochronous(Camera^.Device);
+  UsbStartIsochronousEndpoint(Camera^.Device, Camera^.Video.Alternates[Camera^.AlternateIndex].Endpoint);
   ReportStarted(Camera, Bandwidth);
   Result := ErrorNone;
 end;
@@ -393,8 +393,10 @@ begin
   if not Camera^.Streaming then
     Exit;
   Camera^.Streaming := False;
-  UsbStopIsochronous(Camera^.Device);
-  UsbCloseIsochronous(Camera^.Device);
+  { Its own stream alone: a microphone's (Drivers.UsbAudio) beside it on
+    the device goes on. }
+  UsbStopIsochronousEndpoint(Camera^.Device, Camera^.Video.Alternates[Camera^.AlternateIndex].Endpoint);
+  UsbCloseIsochronousEndpoint(Camera^.Device, Camera^.Video.Alternates[Camera^.AlternateIndex].Endpoint);
   if not Camera^.Gone then
     SelectSetting(Camera, 0);
   StopUvcFrameAssembler(Camera^.Assembler);

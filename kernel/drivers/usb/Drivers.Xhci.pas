@@ -2345,7 +2345,7 @@ begin
 end;
 
 function XhciOpenIsochronousOut(Device: PXhciDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
-  const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 var
   ContextIndex: LongWord;
   Shape: TIsochronousShape;
@@ -2364,7 +2364,7 @@ begin
   ReleaseAfterTransfer(Held);
   if not Result then
     Exit;
-  IsochronousShapeOf(Device, ContextIndex, False, PacketsInFlight, 1, Shape);
+  IsochronousShapeOf(Device, ContextIndex, False, Limit, InterruptEvery, Shape);
   InitializeIsochronousStream(Device^.Isochronous[Stream], Device^.Rings[ContextIndex],
     @PXhciController(Device^.Controller)^.Host.Dma, Shape, Routines, Context);
   Device^.IsochronousContexts[Stream] := ContextIndex;
@@ -2713,6 +2713,52 @@ begin
   Controller := PXhciController(Device^.Controller);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
   for Stream := 0 to MaximumIsochronousStreams - 1 do
+    Device^.Isochronous[Stream].Streaming := False;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+end;
+
+{ The stream slot open on endpoint Address, -1 if none. }
+function IsochronousStreamOf(Device: PXhciDevice; Address: Byte): Integer;
+var
+  ContextIndex: LongWord;
+  Stream: Integer;
+begin
+  Result := -1;
+  if not EndpointContextIndex(Address, ContextIndex) then
+    Exit;
+  for Stream := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.IsochronousContexts[Stream] = ContextIndex then
+      Exit(Stream);
+end;
+
+procedure XhciStartIsochronousEndpoint(Device: PXhciDevice; Address: Byte);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Stream: Integer;
+begin
+  Controller := PXhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Stream := IsochronousStreamOf(Device, Address);
+  if Stream >= 0 then
+  begin
+    Device^.Isochronous[Stream].Streaming := True;
+    if FillIsochronousStream(Device^.Isochronous[Stream]) then
+      RingDoorbell(Device, Device^.IsochronousContexts[Stream]);
+  end;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+end;
+
+procedure XhciStopIsochronousEndpoint(Device: PXhciDevice; Address: Byte);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Stream: Integer;
+begin
+  Controller := PXhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Stream := IsochronousStreamOf(Device, Address);
+  if Stream >= 0 then
     Device^.Isochronous[Stream].Streaming := False;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
 end;
@@ -5225,9 +5271,10 @@ begin
 end;
 
 function XhciOperationOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
-  const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 begin
-  Result := XhciOpenIsochronousOut(PXhciDevice(Device), Address, MaximumPacket, Interval, Routines, Context);
+  Result := XhciOpenIsochronousOut(PXhciDevice(Device), Address, MaximumPacket, Interval, Limit, InterruptEvery,
+    Routines, Context);
 end;
 
 function XhciOperationOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
@@ -5254,6 +5301,16 @@ end;
 procedure XhciOperationStopIsochronous(Device: PUsbDevice);
 begin
   XhciStopIsochronous(PXhciDevice(Device));
+end;
+
+procedure XhciOperationStartIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  XhciStartIsochronousEndpoint(PXhciDevice(Device), Address);
+end;
+
+procedure XhciOperationStopIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  XhciStopIsochronousEndpoint(PXhciDevice(Device), Address);
 end;
 
 function XhciOperationDeviceStreamsOpen(Device: PUsbDevice): Boolean;
@@ -5452,6 +5509,8 @@ const
     CloseIsochronousEndpoint: @XhciOperationCloseIsochronousEndpoint;
     StartIsochronous: @XhciOperationStartIsochronous;
     StopIsochronous: @XhciOperationStopIsochronous;
+    StartIsochronousEndpoint: @XhciOperationStartIsochronousEndpoint;
+    StopIsochronousEndpoint: @XhciOperationStopIsochronousEndpoint;
     DeviceStreamsOpen: @XhciOperationDeviceStreamsOpen;
     CurrentFrame: @XhciOperationCurrentFrame;
     DeviceCanDoStreams: @XhciOperationDeviceCanDoStreams;
