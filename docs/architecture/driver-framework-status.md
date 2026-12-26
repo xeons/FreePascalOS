@@ -36,6 +36,60 @@ the main note and its other parts (hot swap and recovery are in
 | U5, PCI grants | done: protocol 1.5 and 1.6 (an input device's lock lights); PCI function grants (configuration space through the write policy table, BARs mapped whole pages or by call, ports by call and scripts, MSI-X/MSI and INTx with the disable bit, DMA buffers in a translated IOMMU domain of the function's own with interrupt remapping, refused without unless `driver.dma-without-iommu=unconfined`, bus mastering and decoding by call, the function reset at bind and after a host, fencing, IOMMU faults ending the instance); the random, input and block classes through the relay; libdriver's PCI bus and virtio PCI transport; `virtio-rng` dual mode (the kernel's the default), `virtio-input` user mode only, `rtl8139test` as the DMA test driver; the Realtek PCI card reader (`rtsx-pci`: the PCR, every chip, the SD host, cards as disks of the block class, with the kernel's MMC/SD core built into libdriver) replayed against Linux 7.3.7's own code, `rtsxtest` for the block class in QEMU; `virtio-input`'s lock lights through its status queue | [U5 as built](driver-framework-user-mode-u5.md) |
 | the others | not started | |
 
+## Class survey: remaining items as of phase 8
+
+Every driver or class item the class survey
+([buses to networking](driver-framework-classes.md),
+[graphics to guests](driver-framework-classes-devices.md), "Driver gaps
+by target machine") and the rows above still named as not built when
+phase 8 was merged, with the Linux 7.3.7 files each is built from. The
+user-mode leftovers (U3's raw `/dev/usb` and libusb, U4's, U6), dumps
+as files, the WMI and bochs/framework-platform unload leftovers and
+the per-machine boot set are a separate piece of work and not listed.
+
+**NVIDIA's display driver (the MSI's RTX 3060) is deferred to a project
+of its own after driver-framework merges, by the user's decision**; it
+is the one survey item this list does not build.
+
+From the rows above (3a, 3b, 4a):
+
+| Item | Linux 7.3.7 | State |
+|---|---|---|
+| UAS, with xHCI streams | `drivers/usb/storage/uas.c`, `uas-detect.h`, `unusual_uas.h`; `drivers/usb/host/xhci-mem.c` (`xhci_alloc_stream_info`), `xhci.c` (`xhci_alloc_streams`), `xhci-ring.c` (stream rings) | see "As built" below |
+| TPM random number generator | `drivers/char/tpm/tpm-chip.c` (`tpm_add_hwrng`, `tpm_hwrng_read`), `tpm2-cmd.c` (`tpm2_get_random`) | built before phase 8 (`Drivers.TpmChips`: `tpm-rng-N` in the entropy sources, `make tpm-test`); row 3b's note was stale |
+| Accelerometers beyond the HID sensor hub's | `drivers/platform/x86/acer-wmi.c` (BST0001), `drivers/iio/accel/bmc150-accel-core.c`, `bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c` | see "As built" below |
+| The MSI EC, MSI WMI | `drivers/platform/x86/msi-ec.c`, `msi-ec.h`, `msi-wmi.c` | see "As built" below |
+| HDMI/DP audio on AMD's other DCNs and HDMI outputs | `drivers/gpu/drm/amd/display/dc/dce/dce_audio.c`, `dce_audio.h`, the DCNs' `dcn*_resource.c` audio register lists | see "As built" below |
+| Descriptions from firmware | `drivers/acpi/property.c` (`_DSD` data nodes, `acpi_graph_*`), `drivers/base/property.c` (`fwnode_graph_*`), `drivers/of/property.c` (`of_graph_*`), `sound/soc/amd/acp/amd-acpi-mach.c`, `sound/soc/intel/common/soc-acpi-intel-adl-match.c`, `-glk-match.c`, `-bxt-match.c` | see "As built" below |
+| amdgpu BOCO | `drivers/gpu/drm/amd/amdgpu/atom.c`, `atom.h`, `amdgpu_device.c` (`amdgpu_device_supports_boco`, `amdgpu_device_need_post`, `amdgpu_device_suspend`/`_resume`, `amdgpu_device_ip_resume`), `amdgpu_drv.c` (`amdgpu_pmops_runtime_*`), `amdgpu_atpx_handler.c`, `amdgpu_psp.c`, `psp_v13_0.c` | see "As built" below |
+
+From the survey's per-machine gaps and class entries:
+
+| Item | Machine | Linux 7.3.7 |
+|---|---|---|
+| SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` |
+| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) |
+| PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` |
+| Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` |
+| AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` |
+| AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` |
+| SteelSeries per-key keyboard light | MSI | no Linux driver (OpenRGB's protocol notes) |
+| brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
+| VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
+| DWC2 | Pi 5 | `drivers/usb/dwc2/` |
+| EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` |
+| Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
+| Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
+| USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
+| USB audio class 2 | common | `sound/usb/` |
+| DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
+| RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` |
+| Firmware update | all | `drivers/firmware/efi/capsule-loader.c` |
+
+What of the second table was built, and what is left, is in "As built"
+below.
+
 What phase 6 found:
 
 - **xHCI was a library.** Every USB class driver calls its transfers
