@@ -217,6 +217,12 @@ begin
   Device^.HardwareRadioOn := True;
   Device^.RadioEnabled := True;
   Device^.LastSignal := -90;
+  { No band waiting and no endpoint connected: the record starts zeroed,
+    and a ScanNextBand of 0 read as band 0 still to scan, so every scan
+    was refused (the Acer's QCA9377 never scanned). }
+  Device^.ScanNextBand := -1;
+  Device^.WmiEndpoint := -1;
+  Device^.HttEndpoint := -1;
 end;
 
 function ConnectAtherosInterrupt(Device: PAtherosDevice): Integer;

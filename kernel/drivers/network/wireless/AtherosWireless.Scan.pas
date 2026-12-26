@@ -261,7 +261,10 @@ begin
   Device := PAtherosDevice(Context);
   Result := False;
   if not Device^.Running or not Device^.RadioEnabled or Device^.Crashed then
+  begin
+    Report(Device, 'scan refused: the device is not running, its radio is off, or its firmware crashed');
     Exit;
+  end;
   AcquireMutex(Device^.ConfigurationMutex);
   if (Device^.ScanState = ScanIdle) and (Device^.ScanNextBand < 0) then
   begin
@@ -275,8 +278,12 @@ begin
       if Status <> 0 then
         ReportNumber(Device, 'failed to start hw scan: ', Status);
       Result := Status = 0;
-    end;
-  end;
+    end
+    else
+      Report(Device, 'scan refused: none of its channels is in a band the device has');
+  end
+  else
+    Report(Device, 'scan refused: a scan is already running or a band of the last one is still to come');
   ReleaseMutex(Device^.ConfigurationMutex);
 end;
 
