@@ -935,9 +935,10 @@ to the watchdog. Drivers:
   flag), unlike Linux.
 - `Drivers.Sp5100Tco` (module `sp5100-tco`, Linux's `sp5100_tco`): the
   watchdog of AMD's fusion controller hubs, on the
-  `amd-fch-smbus.sp5100-tco` sub-function of `Drivers.AmdFchSmbus`
-  (the FCH SMBus function, whose SMBus host, i2c-piix4, is not driven
-  yet): the four register layouts by the function's id and revision,
+  `i2c-piix4.sp5100-tco` sub-function of `Drivers.Piix4Smbus` (the FCH
+  SMBus function's driver, made whether its SMBus host could be driven
+  or not; the PM registers' turn shared with it, `Drivers.AmdFchPm`,
+  as Linux's muxed regions): the four register layouts by the function's id and revision,
   the Zen FCHs' through the PM block at FED80300h, the watchdog at
   FEB00000h (or FED80B00h), seconds up to 65535, reset on expiry.
 

@@ -733,22 +733,33 @@ roots Drivers.IntelPmcBxt
 entry register Drivers.IntelPmcBxt RegisterIntelPmcBxtDriver
 rule acpi acpi:INT34D2
 
-module amd-fch-smbus
-description AMD FCH SMBus function: its TCO watchdog cell
+module i2c-piix4
+description PIIX4-compatible SMBus hosts (i2c-piix4), with the AMD FCH's SP5100 TCO watchdog cell
 arch amd64
-roots Drivers.AmdFchSmbus
-entry register Drivers.AmdFchSmbus RegisterAmdFchSmbusDriver
+roots Drivers.Piix4Smbus
+entry register Drivers.Piix4Smbus RegisterPiix4SmbusDriver
+rule pci pci:v8086d7113
+rule pci pci:v8086d719B
+rule pci pci:v1055d9463
+rule pci pci:v1002d4353
+rule pci pci:v1002d4363
+rule pci pci:v1002d4372
 rule pci pci:v1002d4385
 rule pci pci:v1022d780B
 rule pci pci:v1022d790B
 rule pci pci:v1D94d790B
+rule pci pci:v1166d0200
+rule pci pci:v1166d0201
+rule pci pci:v1166d0203
+rule pci pci:v1166d0205
+rule pci pci:v1166d0408
 
 module sp5100-tco
 description AMD SP5100/SB800 TCO watchdog (sp5100_tco)
 arch amd64
 roots Drivers.Sp5100Tco
 entry register Drivers.Sp5100Tco RegisterSp5100TcoDriver
-rule sub sub:amd-fch-smbus.sp5100-tco
+rule sub sub:i2c-piix4.sp5100-tco
 
 module bluetooth-usb
 description USB Bluetooth controllers (btusb)

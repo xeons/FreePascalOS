@@ -616,7 +616,7 @@ Users:
 | `hd-audio` (Intel's DSPs), `snd-pci-ps` (ACP revisions other than 6.3) | the composite `sound-machine` (parts: `controller`; `codec`, the ACPI device the table matched; `amplifier`, each quirk codec), from Linux's `snd_soc_acpi_*_machines` (`Drivers.SoundMachines`) | none: the I2S machine and codec drivers are not built; `machine.driver` names Linux's |
 | `isa-bridge` (an Intel LPC bridge) | `isa-bridge.lpc-ich` (`lpc`), as `lpc_ich` binds the bridge | `lpc-ich`: the ICH9 family's TCO cell below it |
 | `lpc-ich`, `i801-smbus` (Cannon Lake and later) | `lpc-ich.itco-wdt`, `i801-smbus.itco-wdt` (`itco`), the TCO ports, version and NO_REBOOT register as `itco.*` properties | `itco-wdt`: the Intel TCO watchdog |
-| `amd-fch-smbus` (the FCH SMBus function) | `amd-fch-smbus.sp5100-tco` (`watchdog`) | `sp5100-tco`: the SP5100/SB800 TCO watchdog |
+| `i2c-piix4` (the FCH SMBus function) | `i2c-piix4.sp5100-tco` (`watchdog`) | `sp5100-tco`: the SP5100/SB800 TCO watchdog |
 | `cros-ec-lpc` (Framework EC) | `hwmon`, `charge-control`, `keyboard-leds`, `usbpd-charger` by the EC's feature flags, as `cros_ec_dev`'s cells | `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger`: each lets its function answer (fans and sensors, the charge limit, the keyboard light, the USB-C ports) |
 
 A codec's jacks are its node's properties (`jack.headphone` = "plugged

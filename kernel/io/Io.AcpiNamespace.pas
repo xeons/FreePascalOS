@@ -60,6 +60,18 @@ type
 procedure WatchAcpiPorts(First, Last: Word; Watch: TAcpiPortWatch; Context: Pointer);
 procedure StopWatchingAcpiPorts(Context: Pointer);
 
+const
+  AcpiSpaceSystemMemory = 0;
+  AcpiSpaceSystemIo = 1;
+
+{ Linux's acpi_check_region and acpi_check_resource_conflict: whether an
+  operation region of the namespace in Space (AcpiSpaceSystemIo or
+  AcpiSpaceSystemMemory) overlaps Start..Start + Length - 1 and the
+  driver has to leave the range alone (acpi_enforce_resources=strict,
+  the default; lax and no let it). Each overlap is logged as ACPICA's
+  acpi_ut_check_address_range logs it. Takes the interpreter's lock. }
+function AcpiRegionConflicts(Space: Byte; Start, Length: QWord): Boolean;
+
 implementation
 
 uses
@@ -77,6 +89,8 @@ uses
   Firmware.AmlNamespace,
   Firmware.AmlInterpreter,
   Firmware.AcpiPciRouting,
+  Kernel.Options,
+  Runtime.Text,
   Io.Pci,
   Io.AcpiDevices,
   Io.AcpiDevicePower,
@@ -590,6 +604,83 @@ end;
 function AcpiNamespaceIsLoaded: Boolean;
 begin
   Result := Loaded;
+end;
+
+type
+  TRegionCheck = record
+    Space: Byte;
+    First, Last: QWord;
+    Overlaps: Integer;
+  end;
+  PRegionCheck = ^TRegionCheck;
+
+procedure CheckRegion(Node: PAmlNode; Context: Pointer);
+var
+  Check: PRegionCheck;
+  Path: array[0..63] of Char;
+  RegionLast: QWord;
+begin
+  Check := PRegionCheck(Context);
+  if (Node^.Kind <> NodeRegion) or (Node^.Space <> Check^.Space) or (Node^.RegionLength = 0) then
+    Exit;
+  RegionLast := Node^.RegionOffset + Node^.RegionLength - 1;
+  if (Check^.First > RegionLast) or (Check^.Last < Node^.RegionOffset) then
+    Exit;
+  Inc(Check^.Overlaps);
+  NodePathText(Node, @Path[0], SizeOf(Path));
+  DebugBeginMessage;
+  DebugWriteTag('acpi');
+  if Check^.Space = AcpiSpaceSystemIo then
+    DebugWrite('Warning: SystemIO range 0x')
+  else
+    DebugWrite('Warning: SystemMemory range 0x');
+  DebugWriteHex(Check^.First, 16);
+  DebugWrite('-0x');
+  DebugWriteHex(Check^.Last, 16);
+  DebugWrite(' conflicts with OpRegion 0x');
+  DebugWriteHex(Node^.RegionOffset, 16);
+  DebugWrite('-0x');
+  DebugWriteHex(RegionLast, 16);
+  DebugWrite(' (');
+  DebugWrite(@Path[0]);
+  DebugWriteLine(')');
+  DebugEndMessage;
+end;
+
+function AcpiRegionConflicts(Space: Byte; Start, Length: QWord): Boolean;
+var
+  Check: TRegionCheck;
+  Mode: array[0..15] of Char;
+  Strict, Lax: Boolean;
+begin
+  Result := False;
+  Strict := True;
+  Lax := False;
+  if GetKernelOptionValue('acpi_enforce_resources', @Mode[0], SizeOf(Mode)) then
+  begin
+    if TextIsEqual(@Mode[0], 'no') then
+      Exit;
+    if TextIsEqual(@Mode[0], 'lax') then
+    begin
+      Strict := False;
+      Lax := True;
+    end;
+  end;
+  if (Length = 0) or not AcpiNamespaceIsLoaded then
+    Exit;
+  Check.Space := Space;
+  Check.First := Start;
+  Check.Last := Start + Length - 1;
+  Check.Overlaps := 0;
+  LockAmlInterpreter;
+  VisitNodes(NamespaceRoot, @CheckRegion, @Check);
+  UnlockAmlInterpreter;
+  if Check.Overlaps = 0 then
+    Exit;
+  DebugWriteLine('[acpi] OSL: Resource conflict; ACPI support missing from driver?');
+  if Lax then
+    DebugWriteLine('[acpi] OSL: Resource conflict: System may be unstable or behave erratically');
+  Result := Strict;
 end;
 
 procedure LockAmlInterpreter;

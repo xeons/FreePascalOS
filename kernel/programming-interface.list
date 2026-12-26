@@ -398,6 +398,11 @@ Drivers.DesignWareI2cWaiting
 Drivers.HidFieldTable
 Drivers.HidSensors
 
+[library amd-fch-pm]
+# The AMD FCH's power management registers (the CD6h/CD7h index pair and
+# FED80300h), whose turn i2c-piix4 and sp5100-tco share.
+Drivers.AmdFchPm
+
 [library intel-p2sb]
 # Intel's P2SB bridge BAR (Linux's built-in p2sb_bar), which the i801's
 # TCO cell (Sunrise Point's NO_REBOOT) and other PCH drivers reach the

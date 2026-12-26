@@ -39,7 +39,7 @@
 #   make nvme-queue-test      NVMe queue pairs: identifiers, phases, late completions (host)
 #   make driver-ring-test     user-mode drivers: request rings, hostile peers, replay bus (host)
 #   make usb-driver-replay-test  user-mode USB drivers on modelled devices and bus captures (host)
-#   make i2c-driver-replay-test  SMBus emulation, the i801 host, the I2C grant policy, at24, hid-sensor-hub (host)
+#   make i2c-driver-replay-test  SMBus emulation, the i801 and PIIX4 hosts, the I2C grant policy, at24, hid-sensor-hub (host)
 #   make pci-driver-replay-test  the PCI config write policy, PCI manifests, virtio-rng, virtio-input, rtl8139test
 #                         on modelled functions (host)
 #   make rtsx-pci-replay-test  the Realtek PCI card reader against Linux's own accesses, its SD host on a modelled
@@ -2448,7 +2448,8 @@ I2C_DRIVER_REPLAY_TEST := build/tools/I2cDriverReplayTest
 I2C_DRIVER_REPLAY_TEST_UNITS := build/tools/i2c-driver-replay-test-units
 I2C_DRIVER_REPLAY_TEST_SOURCES := tools/I2cDriverReplayTest/I2cDriverReplayTest.pas tools/CryptoTest/TestChecks.pas \
 	tools/UsbDriverReplayTest/UsbDriverHarness.pas kernel/io/Io.I2cSmbus.pas kernel/relay/Relay.I2cPolicy.pas \
-	kernel/drivers/i2c/Drivers.I801SmbusTransactions.pas $(wildcard kernel/drivers/hid/Drivers.Hid*.pas) \
+	kernel/drivers/i2c/Drivers.I801SmbusTransactions.pas kernel/drivers/i2c/Drivers.Piix4SmbusHost.pas \
+	$(wildcard kernel/drivers/hid/Drivers.Hid*.pas) \
 	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
 	$(wildcard userland/lib/drivers/at24/*) $(wildcard userland/lib/drivers/hid-sensor-hub/*) \
 	userland/lib/drivers/i2ctest/driver.toml

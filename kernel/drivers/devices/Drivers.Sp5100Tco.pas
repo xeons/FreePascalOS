@@ -18,7 +18,9 @@
 {
   The SP5100/SB800 TCO watchdog of AMD's fusion controller hubs, as
   Linux 7.3.7's drivers/watchdog/sp5100_tco.c drives it (on the
-  sub-function Drivers.AmdFchSmbus makes):
+  sub-function Drivers.Piix4Smbus makes on the FCH's SMBus function; the
+  PM registers' turn, request_muxed_region's, shared with it through
+  Drivers.AmdFchPm):
 
   - the layout by the SMBus function: 1002:4385 below revision 40h the
     SP5100's; 1022:790B (or Hygon's) from revision 51h on (every Zen
@@ -62,6 +64,7 @@ procedure RegisterSp5100TcoDriver;
 implementation
 
 uses
+  Drivers.AmdFchPm,
   Abi.SystemCalls,
   Runtime.Atomic,
   Kernel.Arch.Cpu,
@@ -382,10 +385,12 @@ begin
   if Pci = nil then
     Exit(DeviceStartFailed);
   Layout := Sp5100LayoutOf(Pci^.VendorId, Pci^.DeviceId, Pci^.Revision);
+  AcquireFchPm;
   if Layout = Sp5100LayoutEfchMmio then
     Done := SetUpMmio(Node)
   else
     Done := SetUpPorts(Node, Pci);
+  ReleaseFchPm;
   if not Done then
   begin
     Unmap;
@@ -435,7 +440,8 @@ var
 
 procedure RegisterSp5100TcoDriver;
 begin
-  TcoMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'amd-fch-smbus.sp5100-tco', 0, nil);
+  PrepareFchPm;
+  TcoMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'i2c-piix4.sp5100-tco', 0, nil);
   TcoMatches[1] := EndOfMatches;
   RegisterBusDriver(TcoDescription, DeviceBusSubFunction, 'sp5100-tco', @TcoMatches[0], DeviceServiceIoSystem,
     @StartTcoNode);

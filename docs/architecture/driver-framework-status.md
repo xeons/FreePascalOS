@@ -69,7 +69,7 @@ From the survey's per-machine gaps and class entries:
 |---|---|---|---|
 | SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` | built: see "As built" |
 | Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) | built: versions 2 (QEMU), 4 (P2SB), 5 (the Broxton PMC: Acer, Asus), 6 (MSI); and WDAT |
-| PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` |
+| PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` | built: see "As built" |
 | Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` |
 | AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` |
 | AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` |
@@ -87,9 +87,10 @@ From the survey's per-machine gaps and class entries:
 | RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
 | Firmware update | all | `drivers/firmware/efi/capsule-loader.c` |
 
-Of the second table, the two watchdogs and the clocks' alarms are built
-("Watchdogs" and "Clocks and alarms" in "As built" below); the rest of its rows are left, each a driver of its own
-for after the merge: the PIIX4 SMBus host, Intel's PMC counters, AMD's
+Of the second table, the two watchdogs, the clocks' alarms and the PIIX4
+SMBus are built ("Watchdogs", "Clocks and alarms" and "The PIIX4 SMBus"
+in "As built" below); the rest of its rows are left, each a driver of its own
+for after the merge: Intel's PMC counters, AMD's
 PMF and sensor fusion hub, the SteelSeries keyboard light, the Pi 5's
 brcmfmac, VC4/V3D and DWC2, EHCI, the virtio devices listed, igc,
 ath11k and ath12k, USB Ethernet, USB audio class 2, DisplayPort
@@ -430,9 +431,8 @@ s heartbeats, the four SP5100 layouts, `sp5100_tco_setupdevice` and
 diagnostics.md, "Hardware watchdogs". The cells are function sub-nodes
 with node properties as Linux's platform data; the LPC bridge stays
 the ISA bridge driver's (the ACPI devices below it) and gets an
-`isa-bridge.lpc-ich` sub-function; the FCH SMBus function gets
-`amd-fch-smbus` as its driver, which makes the SP5100's sub-function
-(i2c-piix4 not built yet). `Io.Watchdog` now gives a watchdog
+`isa-bridge.lpc-ich` sub-function; the FCH SMBus function's driver,
+i2c-piix4 (below), makes the SP5100's sub-function. `Io.Watchdog` now gives a watchdog
 registered after its policy ran (a demand module) the policy then.
 Then `acpi_watchdog.c`, `wdat_wdt.c`, `p2sb.c` and `intel_pmc_bxt.c`
 (read before, compared after: the WDAT header and entry offsets, its
@@ -468,6 +468,34 @@ device"). Kept different: the sysfs attributes and the separate RTC
 class device are not built (one wake alarm, the kernel's); the HPET
 alarm emulation is not needed (the kernel's alarm is the clock's own).
 Test: `make time-alarm-qemu-test` (16 checks).
+
+**The PIIX4 SMBus.** Linux 7.3.7's `i2c-piix4.c` and `i2c-piix4.h`,
+read before and compared after (the PCI ids, `piix4_setup`,
+`piix4_setup_sb800` and `_smba` with each FCH revision's SMB_EN
+location and port selection register, the auxiliary hosts and ASF, the
+transaction's timing and status bits, the SB800 semaphore, the IMC
+mailbox, the companions by hardware port): `Drivers.Piix4Smbus`
+(module `i2c-piix4`) drives every host in its table, one I2C bus per
+port, and replaces the earlier `amd-fch-smbus` as the FCH SMBus
+function's driver, making the SP5100's sub-function; `Drivers.AmdFchPm`
+(library `amd-fch-pm`) is the CD6h/FED80300h turn i2c-piix4 and
+sp5100-tco share, as Linux's muxed regions; `Io.AcpiNamespace`'s
+`AcpiRegionConflicts` is `acpi_check_region` (operation regions
+overlapping the host's ports, `acpi_enforce_resources=strict` by
+default). Kept different: no `force`/`force_addr`, no SPD EEPROM
+instantiation (as for the i801). The transactions and the SB800's
+choices are `Drivers.Piix4SmbusHost`, pure: `make i2c-driver-replay-test`
+runs them on a modelled host and FCH (each protocol, the status bits'
+errors, the 500 polls, a status that will not clear, the port selected
+and put back, the semaphore and its 500 tries, the IMC told and given
+up on, the SMB_EN locations and decoding, the selection registers, the
+port counts and companions; 157 checks with the rest). QEMU's PIIX4 is
+on its pc machine, which has no ECAM (MCFG), and PCI here is ECAM only,
+so there is no QEMU test. On the Framework 16 the log says
+`SMBus Host Controller at 0xb00, revision 0` and `Using register 0x02
+for SMBus port selection`, then two adapters (port 0 and 2) and the
+auxiliary one (port 1), unless an operation region claims the ports
+(`Resource conflict; ACPI support missing from driver?`).
 
 What phase 6 found:
 

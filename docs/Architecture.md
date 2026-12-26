@@ -1929,6 +1929,7 @@ DRAFT: which parts of the driver framework are built (phase by phase, with their
     - amdgpu BOCO ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - Watchdogs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - Clocks and alarms ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - The PIIX4 SMBus ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
 - [Migration plan](architecture/driver-framework-status.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
