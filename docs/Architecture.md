@@ -1960,7 +1960,10 @@ the class survey's last USB rows as built, each read from Linux 7.3.7 first and 
   - ax88179_178a ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
   - Tests ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
   - Compared after with Linux (ax88179_178a) ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
-  - Left ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - r8152 ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - The test against Linux ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Compared after with Linux (r8152) ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Left for r8152 ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
 
 ### [Driver framework: user-mode drivers, U0 as built](architecture/driver-framework-user-mode-u0.md)
 

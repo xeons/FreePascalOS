@@ -301,8 +301,125 @@ against zlib's CRC-32), the old LED modes. QEMU has no AX88179 model.
 - The device tree MAC (`eth_platform_get_mac_address`) is not looked
   for (no USB device tree nodes on x86).
 
-**Left:** r8152 (RTL8152/8153/8156, its firmware from the rtl_nic
-files `scripts/ethernet-firmware.list` would name).
-Until then an RTL8153 or RTL8156 in its CDC configuration is driven by
-cdc_ether or cdc_ncm when the device offers one (Linux's cdc_ether
-declines 0BDA:8153's ECM function for r8152).
+**r8152** (`Drivers.UsbR8152`, module `r8152`, its 34 devices from
+`rtl8152_table` as `rule usb` lines; `drivers/net/usb/r8152.c`) is
+usbnet's minidriver over a chip layer written as pure units that talk
+to the device only through a record of callbacks (`TR8152Host`), so
+the same code runs on the device and in the host test:
+
+- `Drivers.R8152Registers`: the registers, bits and values, the
+  version numbers (`RTL_VER_01` to `RTL_VER_17`, `RTL_TEST_01`
+  included) and the descriptor layouts.
+- `Drivers.R8152Access`: vendor request 5 (C0h read, 40h write, the
+  address in wValue, `MCU_TYPE_PLA` or `MCU_TYPE_USB` with the byte
+  enables in wIndex) as `generic_ocp_read`/`write` and the byte, word
+  and dword routines, the OCP window (`PLA_OCP_GPHY_BASE`), MDIO,
+  SRAM (and SRAM2), the BMU and IP indirect registers through
+  `USB_ADV_CMD`, `poll_timeout_us` with its exact timing, the flags.
+- `Drivers.R8152Firmware`: `rtl8152_check_firmware` (each block's
+  type, length, the PHY union's, NC, NC1, NC2 and speed-up blocks,
+  the MAC patches' break points, the SHA-256 of the file's body,
+  `Cryptography.Sha256` now in the KPI) and `rtl8152_apply_firmware`
+  (the patch key and request, `rtl_post_ram_code`,
+  `rtl_ram_code_speed_up`).
+- `Drivers.R8152Hardware`: the common routines (`rxdy_gated_en`,
+  `rtl_set_eee_plus`, `rtl_rx_vlan_en`, `rtl8152_nic_reset`,
+  `r8153_u1u2en`, `r8153_u2p3en`, `r8153b_ups_flags`,
+  `r8156_ups_flags`, the UPS, power cut, queue wake and ALDPS
+  switches, EEE for each family, `r8153_phy_status`, the PHY patch
+  request, `rtl_phy_patch_request`).
+- `Drivers.R8152Chips` and `Drivers.R8152Chips8156`: every family's
+  `rtl_ops` (init, enable, disable, up, down, unload, in_nway,
+  hw_phy_cfg, autosuspend_en, change_mtu), `rtl8152_set_speed`,
+  `set_carrier`, `r8156_hw_phy_cfg`, `r8156b_hw_phy_cfg` and the
+  RTL8157/8159 PHY settings with `r8159_wait_backup_restore`.
+- `Drivers.R8152Setup`: `rtl_ops_init`'s settings per version,
+  `rtl_fw_init`'s file names, the probe settings (GMII, the default
+  speed and advertisement by USB speed, the Dell TB16 check, the
+  Lenovo pass-through rule), `set_ethernet_addr` with
+  `vendor_mac_passthru_addr_read` (the RTL8153-AD eFuse bit, the
+  RTL8153-BND/BD bits, `\_SB.AMAC` or Lenovo's `\MACA` through the
+  host), open, close, the link work, system suspend and resume, the
+  reset-resume and pre/post reset paths, `rx_bottom`'s walk and
+  `r8152_tx_agg_fill`'s packing (both descriptor kinds).
+
+`Drivers.UsbR8152` binds the vendor-class interface
+(`rtl_check_vendor_ok`: bulk IN 1, bulk OUT 2, interrupt IN 3), reads
+the version (`__rtl_get_hw_ver`, three tries), runs the probe up to
+three times (`PROBE_SHOULD_RETRY`), asks for the firmware file
+(`RequestDeviceFirmware`, optional, kept for resume) and queues the
+PHY work; the file's arrival checks and keeps it and queues the PHY
+work again. The interrupt endpoint's report (`intr_callback`, at
+dispatch level) only sets an atomic flag and defers a link reset; the
+PHY work and the link work run in usbnet's thread under the chip's
+mutex, as `rtl_hw_phy_work_func_t` and `rtl_work_func_t` do (open runs
+a pending PHY work first, as `rtl8152_open`). The receive URB is the
+family's `rx_buf_sz`; usbnet's reset and stop are `rtl8152_open` and
+`rtl8152_close`; a system power handler (`PowerStageDevices`) is
+`rtl8152_system_suspend` and resume, and a USB resume handler (the
+device was reset across S3) is `rtl8152_reset_resume`. usbnet's
+unbind now runs for an unplugged device as well (Linux's
+`usbnet_disconnect`), so the chip's state and the firmware are freed.
+
+`rtl8152_cfgselector_choose_configuration` is in the USB core
+(`Drivers.UsbVendorConfigurations`, called by `UsbChooseConfiguration`
+when a device has more than one configuration): the configuration is
+chosen at enumeration, before any module is loaded, so the rule is
+the core's: a Realtek-family device in the table whose version reads
+known (`PLA_TCR0`, three tries) gets its vendor-class configuration;
+`usbconfig=` still overrides. cdc_ether declines 0BDA:8153 and the
+two Lenovo ECM functions as Linux 7.3.7 does.
+
+The rtl_nic firmware files (`rtl8153a-2` to `-4`, `rtl8153b-2`,
+`rtl8153c-1`, `rtl8156a-2`, `rtl8156b-2`, `rtl8157-1`, `rtl8159-1`)
+are named in `scripts/ethernet-firmware.list` (copied from the host's
+linux-firmware, never committed, licence `LICENCE.rtlwifi-firmware.txt`
+as linux-firmware's WHENCE says).
+
+**The test against Linux:** `tools/R8152LinuxTrace` extracts Linux
+7.3.7's `r8152.c` (203 of its 297 functions, the network stack and
+URBs as stubs in `fake_kernel.h`) and runs it in `harness.c` against a
+model of the chip (register memory with the byte enables, the PHY
+behind the OCP window, the ready bits polled for, the PHY in LAN_ON);
+`make-traces.sh` writes, for RTL8152, RTL8153, RTL8153B, RTL8153C,
+RTL8156, RTL8156B, RTL8157 and RTL8159, every request (with the bytes
+written and read), sleep and event of probe, the PHY work, open, the
+link up at 100M, 1G and 2.5G and down after each, and close
+(`tools/UsbDescriptorTest/r8152/*.trace`, no firmware data).
+`make usb-descriptor-test` replays the Pascal routines against them:
+each request compared in order, each read answered with the recorded
+bytes, each phase on its own; all eight match. Then `rx_bottom`'s walk
+(both descriptors, the checksum verdicts, a cut packet), the transmit
+aggregation (alignment, `tx_v2_set_len` and `TX_SIG`, the aggregate's
+room, the Dell TB16 rule), the pass-through string, the version
+numbers and the configuration choice.
+
+**Compared after with Linux (r8152):**
+
+- No receive VLAN offload (`RTL8152_RX_VLAN` off: the network class
+  has no VLAN tags), no transmit checksum offload or TSO (whole frames
+  come with their checksums; `opts2` stays 0), and the receive
+  checksum verdict is not passed on (the stack verifies).
+- No runtime suspend (`rtl8152_runtime_suspend`, `autosuspend_en`,
+  the U1/U2 and LPM hooks at runtime): USB network devices are not
+  runtime suspended here. `usb_enable_lpm` at the end of the RTL8153
+  and RTL8153B init is a host callback the module leaves empty: the USB
+  core has no link power management control yet.
+- `usb_reset_device` at the start of `rtl8152_probe` is not done (the
+  port watcher's reset would deadlock with the probe that holds the
+  device); the chip's init runs as after a power on.
+- No ethtool (WoL, EEE, link settings, ring sizes, tunables) and no
+  MTU change (the network class's 1500, so `change_mtu` runs only
+  from up with that).
+- The receive mode is applied in usbnet's thread with synchronous
+  requests; `rtl_notifier` (holding off autosuspend around system
+  sleep) has nothing to do without runtime suspend.
+- The device tree MAC (`eth_platform_get_mac_address`) is not looked
+  for.
+
+**Left for r8152:** a firmware load against a real file in the
+replayed scenario (the check and apply routines are tested only on a
+real adapter), the suspend and resume phases in the trace, and a
+check on real adapters: each family's firmware load and link at each
+speed, the configuration choice on an RTL8153 that offers ECM, the
+pass-through on Lenovo and Dell docks, and suspend and resume.

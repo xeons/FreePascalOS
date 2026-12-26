@@ -126,6 +126,10 @@ Io.DmaRemapping: RequestDirectDma DmaRemappingIsActive DmaRemappingFlushIsLazy S
 [subject the firmware service]
 Io.Firmware
 
+[subject cryptography]
+# Pure digests a driver checks a firmware file with (r8152's SHA-256).
+Cryptography.Sha256
+
 [subject the PCI bus]
 Io.Pci
 Io.PciBus
@@ -376,6 +380,9 @@ Drivers.UsbCore
 Drivers.UsbIsochronous
 # Device speeds and locations the class drivers read.
 Drivers.UsbTopology
+# The vendor configurations the core chooses (r8152's cfgselector) and
+# the table and chip versions the driver shares with it.
+Drivers.UsbVendorConfigurations
 # Whether an interface asks for remote wakeup (the HID driver's).
 Drivers.UsbPower
 

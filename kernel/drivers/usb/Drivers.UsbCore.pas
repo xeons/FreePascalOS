@@ -653,6 +653,7 @@ uses
   Kernel.LedgerOwners,
   Io.ResourceLedger,
   Drivers.UsbBus,
+  Drivers.UsbVendorConfigurations,
   Debug.Output;
 
 type
@@ -840,6 +841,25 @@ begin
     Result := Values[2];
 end;
 
+{ rtl8152_cfgselector_choose_configuration's condition: a device of
+  r8152's table whose chip version (__rtl_get_hw_ver, three tries) the
+  driver knows. }
+function VendorModeKnown(Device: PUsbDevice): Boolean;
+var
+  Value: array[0..3] of Byte;
+  Attempt: Integer;
+begin
+  Result := False;
+  if not RealtekEthernetListed(Device^.DeviceDescriptor[8] or (Word(Device^.DeviceDescriptor[9]) shl 8),
+    Device^.DeviceDescriptor[10] or (Word(Device^.DeviceDescriptor[11]) shl 8)) then
+    Exit;
+  for Attempt := 1 to RealtekVersionTries do
+    if UsbControlTransfer(Device, RealtekReadRequestType, RealtekReadRequest, RealtekTcr0Address, RealtekMcuTypePla,
+      @Value[0], 4) then
+      Exit(RealtekEthernetVersion(Value[0] or (LongWord(Value[1]) shl 8) or (LongWord(Value[2]) shl 16) or
+        (LongWord(Value[3]) shl 24)) <> 0);
+end;
+
 { GET_DESCRIPTOR of configuration Index: its header and whole length. }
 function ReadConfigurationHeader(Device: PUsbDevice; Index: Byte; out Header: TUsbConfigurationHeader): Boolean;
 const
@@ -898,7 +918,7 @@ const
 var
   Header: TUsbConfigurationHeader;
   Choices: array[0..MaximumUsbConfigurations - 1] of TUsbConfigurationChoice;
-  Count, Index, Chosen: Integer;
+  Count, Index, Chosen, Vendor: Integer;
   Asked: Byte;
 begin
   Result := False;
@@ -911,6 +931,12 @@ begin
     for Index := 0 to Count - 1 do
       ReadConfigurationChoice(Device, Index, Choices[Index]);
     Chosen := ChooseUsbConfiguration(Device^.DeviceDescriptor[4], Choices, Count);
+    if VendorModeKnown(Device) then
+    begin
+      Vendor := ChooseVendorConfiguration(Choices, Count);
+      if Vendor >= 0 then
+        Chosen := Vendor;
+    end;
     Asked := ConfigurationAsked(Device);
     if Asked <> 0 then
       for Index := 0 to Count - 1 do

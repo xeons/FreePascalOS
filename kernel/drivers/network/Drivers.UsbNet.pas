@@ -1124,7 +1124,9 @@ begin
   WaitForEventWithOptions(Net^.Ended, ThreadEndMilliseconds, False);
   if (Net^.Info^.Stop <> nil) and Net^.Opened and not Usb^.IsGone then
     Net^.Info^.Stop(Net);
-  if (Net^.Info^.Unbind <> nil) and not Usb^.IsGone then
+  { usbnet_disconnect's unbind runs for an unplugged device too: the
+    minidriver lets go of what it holds (its requests then fail). }
+  if Net^.Info^.Unbind <> nil then
     Net^.Info^.Unbind(Net);
   if Net^.Registered then
   begin
