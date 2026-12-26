@@ -74,13 +74,11 @@ type
     NextIdentifier: Byte;
     Reassembly: TL2capReassembly;
     ReassemblyBuffer: array[0..ReassemblyBytes - 1] of Byte;
-    { The LE peer's pairing (Bluetooth.Smp), ATT client
-      (Bluetooth.Gatt), HID host, audio stream, SDP query. }
+    { The LE peer's pairing (Bluetooth.Smp), the HID host, the A2DP
+      media stream. }
     Smp: Pointer;
-    Gatt: Pointer;
     Hid: Pointer;
     Audio: Pointer;
-    SdpQuery: Pointer;
     ConnectedTime: QWord;
     RemoteIoCapability: Byte;
     { Read Remote Supported Features (page 0), read when the link came
@@ -129,7 +127,6 @@ uses
   Bluetooth.Sco,
   Bluetooth.Rfcomm,
   Bluetooth.HandsFree,
-  Bluetooth.Sdp,
   Bluetooth.UserEvents,
   Debug.Output;
 
@@ -235,10 +232,7 @@ begin
   Hid := HidProfile;
   if Assigned(Hid.StopClassic) then
     Hid.StopClassic(Connection);
-  if Assigned(Hid.StopLowEnergy) then
-    Hid.StopLowEnergy(Connection);
   StopSmpOnConnection(Connection);
-  StopSdpOnConnection(Connection);
   CloseConnectionChannels(Connection);
   if Controller <> nil then
     ForgetAclHandle(Controller, Connection^.Handle);

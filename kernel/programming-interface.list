@@ -233,13 +233,14 @@ Bluetooth.Controller
 Bluetooth.Definitions
 Bluetooth.Packets
 Bluetooth.Thread
-# The stack's side for profile drivers (the HID host, HID over GATT):
-# links, devices, L2CAP channels, SDP and the user's events.
+# The stack's side for profile drivers (the HID host; /dev/uhid's HID
+# devices a process carries): links, devices, L2CAP channels, the
+# user's events, the frame queue of a reader.
 Bluetooth.Connections: DisconnectLink SendL2capFrame
 Bluetooth.Devices: IsPaired
 Bluetooth.L2cap: ChannelIsOpen OpenL2capChannel RegisterL2capServer SendOnChannel
-Bluetooth.Sdp: QueryHidDescriptor
 Bluetooth.UserEvents: PostBluetoothEvent
+Bluetooth.FrameQueue
 Bluetooth.ProfileDrivers: RegisterHidProfile
 
 [subject serial ports]

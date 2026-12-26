@@ -125,7 +125,7 @@ the cost) were decided at U6 with measurements, and say so.
 | **Card readers** (Realtek RTS5261 and relatives) | **user** (U5: `rtsx-pci`) | not on the boot path; needs PCI grants with DMA |
 | USB audio | kernel (decided at U6) | the budget measured and met (99.9th percentile under 0.5 ms against 5 ms periods), but the periods go from the kernel's mixer to the kernel's xHCI driver: a host between them buys little ([U6](driver-framework-user-mode-u6.md)) |
 | HD Audio, ACP | kernel (decided at U6) | as USB audio; HDMI audio is tied to the display drivers ([U6](driver-framework-user-mode-u6.md)) |
-| Bluetooth profiles (SDP, RFCOMM, HFP, A2DP and its SBC encoder, GATT, HOGP) | kernel (decided at U6) | see below |
+| **Bluetooth profiles** (SDP, AVDTP and A2DP setup, AVRCP, the HFP and HSP AT layer, GATT, HOGP) | **user** (the Bluetooth service, 2026-12-26) | they parse bytes a remote device chose, as BlueZ's bluetoothd does on Linux; the parts with deadlines or needed without the service stay kernel: RFCOMM, SCO voice links, the A2DP media stream and its SBC encoder, classic HID (hidp); see below |
 
 **Bluetooth profiles.** Today the whole stack is in the kernel
 (`kernel/bluetooth`: HCI, L2CAP, pairing, SDP, RFCOMM, the hands-free
@@ -140,10 +140,32 @@ process. Proposal: keep the transport, HCI, L2CAP, pairing and voice
 links in the kernel; move the profiles into the Bluetooth service as
 an L2CAP client (a new L2CAP channel device), in the last migration
 phase. Open question 7. Decided at U6
-([U6 as built](driver-framework-user-mode-u6.md)): the stack stays
-whole in the kernel, since A2DP and hands-free audio would cross into
-a process and back for every period and Bluetooth keyboards must work
-at the login screen with the driver service down.
+([U6 as built](driver-framework-user-mode-u6.md)) to keep the stack
+whole, then reversed (2026-12-26, the user's decision) with the split
+Linux and BlueZ have, which answers both of U6's reasons:
+
+- **In the kernel** (as `net/bluetooth`): HCI and the transports,
+  L2CAP (with LE credit based channels), SMP pairing and the keys,
+  SCO voice links, RFCOMM, classic HID (`hidp`: a bonded keyboard
+  reconnects and types at boot with the service down, its report
+  descriptor given by the service once and kept), and the A2DP media
+  stream with its SBC encoder fed by the mixer: AVDTP is negotiated in
+  the service, which hands the media channel to the kernel with the
+  configuration, so no audio period crosses into a process. The voice
+  link likewise: the service's AT side binds it, the samples stay in
+  the kernel.
+- **In the Bluetooth service** (as bluetoothd): SDP client and server,
+  AVDTP signalling and A2DP setup, AVRCP, the HFP and HSP AT layer,
+  the GATT client, the battery service and HOGP (a user-mode HID device,
+  `/dev/uhid` as Linux's uhid, parsed by the kernel's HID core).
+- **Between them**: `/dev/l2cap` and `/dev/rfcomm` (as Linux's L2CAP
+  and RFCOMM sockets), `/dev/uhid`, the A2DP hand-off, and the voice
+  binding; channels the service keeps survive its restart, so classic
+  HID stays connected and a playing stream goes on while it restarts
+  ([bluetooth.md](bluetooth.md), "Profiles in the service").
+
+An LE keyboard or mouse (HOGP) needs the service, as on Linux; the
+service starts before the login (the service manager's `after`).
 
 ### Dual-mode drivers
 
@@ -1341,8 +1363,9 @@ drivers.
    about kernel ends.
 6. **I/O permission bitmap** for port I/O: leave out for good, or
    needed for some device on the target machines?
-7. **Bluetooth profiles:** move them to the service as proposed, or
-   leave the stack whole in the kernel since it works?
+7. **Bluetooth profiles:** resolved (2026-12-26): moved to the
+   Bluetooth service with Linux's split (above, "Bluetooth profiles"),
+   reversing U6's decision.
 8. **Fingerprint:** port libfprint (LGPL, C, wide device support) or
    write a native driver for the one reader the Framework has?
 9. **Dual mode's coding subset.** Is keeping some user-mode drivers to

@@ -1,6 +1,6 @@
 # Bluetooth
 
-<!-- summary: USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID, HOGP, A2DP, the Bluetooth service, tests, limits -->
+<!-- summary: USB transport, Intel firmware setup, HCI, L2CAP (LE credit channels), pairing (SSP, LE SC), the profiles in the Bluetooth service as BlueZ has them (SDP, AVDTP, AVRCP, the HFP AT layer, GATT, HOGP over /dev/uhid) on /dev/l2cap and /dev/rfcomm, the kernel's A2DP media stream, voice links and classic HID, restart recovery, tests, limits -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -10,23 +10,30 @@ Part of the architecture notes; the index of every section is in
 Bluetooth from the USB adapter to the desktop: a USB transport and
 Intel's firmware setup (`kernel/drivers/bluetooth`), the host stack
 in the kernel (`kernel/bluetooth`, units `Bluetooth.*`: HCI, L2CAP,
-pairing, SDP, HID, HID over GATT, A2DP), `/dev/bluetooth` for the
-Bluetooth service in user mode (`/bin/bluetoothservice`), which keeps
-the bonds and serves the programs people use (`bluetooth`, the Control
-Panel's Bluetooth page, the taskbar's Bluetooth icon).
+pairing, RFCOMM, voice links, classic HID, the A2DP media stream),
+`/dev/bluetooth` for the Bluetooth service in user mode
+(`/bin/bluetoothservice`), which keeps the bonds, runs the profiles
+(SDP, AVDTP, AVRCP, the hands-free AT layer, GATT and HOGP) on the
+kernel's channel devices as BlueZ's bluetoothd runs them on Linux's
+sockets ("Profiles in the service"), and serves the programs people
+use (`bluetooth`, the Control Panel's Bluetooth page, the taskbar's
+Bluetooth icon).
 
 ```
   bluetooth   Control Panel (Bluetooth)   taskbar (Desktop.BluetoothIndicator/Popup)
         \___________ port "bluetooth" (Sys.BluetoothService) ___________/
-  Bluetooth service: bonds in /etc/bluetooth/devices, power, questions, sound routing
-=========== /dev/bluetooth: controls 700-710, read = TAbiBluetoothEvent (Abi.Bluetooth.inc) ===========
+  Bluetooth service: bonds and HID descriptors in /etc/bluetooth/devices, power, questions,
+  sound routing; profiles: SDP, AVDTP (A2DP setup), AVRCP, HFP/HSP AT, GATT, battery, HOGP
+==== /dev/bluetooth: controls 700-716, events | /dev/l2cap | /dev/rfcomm | /dev/uhid ====
   Bluetooth.Thread       one thread per controller: setup, events, timers, audio, sending
   Bluetooth.Events       HCI events          Bluetooth.Discovery  inquiry + LE scan
   Bluetooth.Profiles     connecting devices, bringing up their profiles when secured
   Bluetooth.Pairing      BR/EDR: SSP, PIN, link keys      Bluetooth.Smp  LE security manager
   Bluetooth.Connections  ACL links, reassembly            Bluetooth.L2cap  channels, signalling
-  Bluetooth.Sdp          SDP server and client      Bluetooth.HidHost  HID (BR/EDR)
-  Bluetooth.Gatt         ATT client (HOGP), small server       Bluetooth.Audio  A2DP source (AVDTP, SBC)
+  Bluetooth.L2capDevice  /dev/l2cap        Bluetooth.RfcommDevice  /dev/rfcomm
+  Drivers.UserHid        /dev/uhid (HID devices a process carries)
+  Bluetooth.HidHost      HID (BR/EDR)      Bluetooth.Audio  A2DP media stream (SBC)
+  Bluetooth.HandsFree    the voice link bound to the service's AT state
   Bluetooth.HidInput     reports into the HID stack (keyboards, pointers, keys, gamepads)
   Bluetooth.Controller   command queue and credits, ACL queue, receive ring
 =========== transport routines (Bluetooth.Controller.TBluetoothTransport) ===========
@@ -45,7 +52,9 @@ Version answers, firmware names) and `IntelBluetooth.SecureSend` (the
 firmware file cut into Secure Send fragments).
 
 Licensing: Linux's `net/bluetooth` and `drivers/bluetooth` are
-GPL-2.0-only, so nothing is translated from them. What Intel's
+GPL-2.0-only and BlueZ is GPL-2.0-or-later, so no code is translated
+from them; their behaviour (the split, the order of requests, the
+values in their headers) is followed. What Intel's
 controllers expect (the vendor commands, their order, the firmware's
 naming) was taken as behaviour, the rest from the Bluetooth Core
 Specification 5.4, the HID, HOGP, A2DP, AVDTP and GAVDP profiles and
@@ -330,6 +339,11 @@ hardware error (the vendor's part, then close and open).
 
 ## Voice links and the hands-free audio gateway
 
+Since the profiles moved ("Profiles in the service"), the RFCOMM
+channel's AT dialogue and the SDP lookups below are the service's;
+the kernel keeps the voice link, its codecs and the audio input, bound
+to the service's AT state.
+
 A headset's microphone is a sound input (`/dev/audioinN`, registered
 when the Bluetooth stack starts): while something records from it, the
 headset's voice link is open and what it sends arrives at 48 kHz
@@ -546,9 +560,11 @@ source (A2DP 1.3, AVDTP 1.3, L2CAP PSM 19h), handle 00010001h, so
 that headphones can connect back. Long answers are cut into parts
 named by a continuation state (the byte offset).
 
-`Bluetooth.Sdp` serves PSM 1 and asks a HID device for its record (its
+The service serves PSM 1 and asks a HID device for its record (its
 report descriptor) the first time it connects; the descriptor is kept
-with the device (and in its bond, so a reconnection does not ask).
+with the bond, so a reconnection does not ask ("Profiles in the
+service"). Our records are the audio source, the hands-free gateway
+and the AVRCP target (handle 00010003h).
 
 ## HID over BR/EDR and HOGP
 
@@ -558,7 +574,8 @@ report descriptor from SDP, and hands its input reports (DATA|INPUT,
 A1h) to `Bluetooth.HidInput`. Output reports (keyboard lights) go back
 as SET_REPORT on the control channel.
 
-`Bluetooth.Gatt` is the ATT client for LE devices (HID over GATT):
+The ATT client for LE devices (HID over GATT) is the service's now
+(`BluetoothService.Gatt`, "Profiles in the service"); what it does:
 Exchange MTU, then the primary services (Read By Group Type), the HID
 service's characteristics (Read By Type) and descriptors (Find
 Information), the Report Map (Read and Read Blob), each Report's
@@ -587,6 +604,10 @@ Log:
 ```
 
 ## A2DP source
+
+Since the profiles moved ("Profiles in the service"), AVDTP's
+signalling below is the service's; the kernel keeps the sound output,
+the media channel it is handed and the SBC encoding and pacing.
 
 `Bluetooth.Audio` registers a sound output of kind Bluetooth
 (`Io.AudioOutput`, `AudioOutputKindBluetooth`) when the first
@@ -677,6 +698,120 @@ prototype filter, fixed point), scale factors, bit allocation
 the frame's CRC-8. Checked by `make bluetooth-sbc-check` against
 ffmpeg's decoder and sbcinfo (from the host when they are there):
 37.7 dB SNR for a 48 kHz joint stereo sweep at bitpool 53.
+
+## Profiles in the service
+
+The profiles moved from the kernel into the Bluetooth service on
+2026-12-26 (open question 7 of the user-mode design, reversing U6's
+decision), with the split Linux and BlueZ have: what parses a remote
+device's bytes runs in a process, what has deadlines or must work
+without the service stays in the kernel.
+
+| Kernel (as `net/bluetooth`) | Service (as bluetoothd) |
+|---|---|
+| HCI, transports, L2CAP with LE credit based channels | SDP server (our records) and client |
+| SMP and BR/EDR pairing, the keys | AVDTP signalling, A2DP setup and SBC negotiation |
+| RFCOMM (`/dev/rfcomm`) | AVRCP target (AVCTP) |
+| SCO voice links (`Bluetooth.HandsFree`) | the HFP and HSP AT layer (`Bluetooth.HandsFreeAt`) |
+| classic HID (`hidp`: `Bluetooth.HidHost`) | GATT client, battery, HOGP |
+| the A2DP media stream and its SBC encoder | which device gets which profile |
+
+**The channel devices.** `/dev/l2cap` (`Bluetooth.L2capDevice`, as
+`l2cap_sock.c`): an open connects (a PSM, basic mode on BR/EDR or LE
+credit based flow control; or the fixed ATT channel of an LE link),
+or listens (a PSM, or ATT: the listener hears of each LE link with its
+first ATT frame) and takes what came with NextIncoming and Attach.
+Security levels are Linux's `BT_SECURITY_*` (SDP 0, low 1, medium 2,
+high 3). Reads return one SDU (`ErrorWouldBlock` while none waits, 0
+bytes once closed), writes send one; GetInfo gives the state, the MTUs
+and the credits. `/dev/rfcomm` (`Bluetooth.RfcommDevice`, as
+`rfcomm/sock.c`) does the same for server channels (incoming ones
+only from paired devices). LE credit based channels follow
+`l2cap_core.c`: MPS the smaller of our MTU and the link's ACL MTU
+less 4, imtu / mps + 1 credits, the SDU length in the first K-frame,
+segments at the peer's MPS, credits given back when they run out,
+and a channel ended on an SDU past our MTU, a K-frame past our MPS,
+or one without a credit (`Bluetooth.LeCredits`, pure).
+
+**Kept channels.** An open can keep its channel under a tag
+(ControlL2capKeep): when the service ends the channel is not closed,
+and ListKept lists it for the next start to attach. The service keeps
+AVDTP's signalling, AVCTP and the hands-free RFCOMM channel by role;
+a media channel handed to the kernel is always kept. After a crash the
+service manager restarts the service (`restart = on-failure`, 2 s),
+which takes them back: AVDTP's stream from ControlL2capGetA2dp (the
+configuration and whether it streams), the hands-free channel bound
+again with CVSD. Classic HID never passes through the service, so a
+keyboard types on while it is down, and the A2DP stream plays on (the
+kernel keeps encoding the mixer); the mixer's Start or Suspend waits
+for the service (MediaWanted is told again every 2 s). An LE
+keyboard or mouse stops with the service, as with bluetoothd: its
+`/dev/uhid` device goes when the open closes, and GATT runs again
+after the restart.
+
+**A2DP.** As initiator (the user connected headphones) or acceptor
+(they connected to us), `BluetoothService.Avdtp` does Discover, Get
+Capabilities, Set Configuration (SBC at 48 kHz, the mixer's rate,
+`Bluetooth.A2dpCodec` choosing), Open; the media channel (the second
+on PSM 25) is handed to the kernel with the configuration
+(ControlL2capHandToA2dp, TAbiA2dpConfiguration), where
+`Bluetooth.Audio` encodes and paces it. When the mixer starts or stops
+the Bluetooth output the kernel tells the service (MediaWanted), which
+sends Start or Suspend and says what was agreed
+(ControlL2capSetStreaming). Errors are avdtp.h's (BAD_ACP_SEID,
+SEP_IN_USE, UNSUPPORTED_CONFIGURATION, BAD_STATE); an unanswered
+command is given up after avdtp.c's REQ_TIMEOUT of 6 s.
+
+**AVRCP** (`BluetoothService.Avrcp`, AVCTP on PSM 23): the target
+record and answers as avrcp.c and avctp.c have them; a headset's play,
+pause, stop, next, previous and volume buttons become consumer control
+usages on a `/dev/uhid` device ("Bluetooth remote control"), which the
+kernel's HID core turns into the media keys the shell acts on, as
+bluetoothd's uinput device does. No track information is offered
+(Get Element Attributes answers none).
+
+**Hands-free.** `BluetoothService.HandsFree` answers the AT lines on
+RFCOMM channel 1 (or the headset's own channel found by SDP) with
+`Bluetooth.HandsFreeAt`; once the service level connection is up it
+binds the kernel's voice link (ControlBluetoothBindVoice: the flags
+and codec), and when something records from the headset (VoiceWanted)
+or the headset asks, proposes the codec (+BCS: mSBC if both can, the
+controller's transparent eSCO given by ControlBluetoothGetVoiceCodecs)
+and asks for the link (ControlBluetoothConnectVoice). mSBC failing on
+the air falls back to CVSD once.
+
+**GATT and HOGP** (`BluetoothService.Gatt`, as gatt-client.c,
+hog-lib.c and profiles/battery): on every secured LE link, Exchange
+MTU (185), the primary services, the characteristics and descriptors
+of HID (1812h), battery (180Fh) and device information (180Ah), then
+reads (PnP ID, report references, the report map with Read Blob, the
+battery level), the HID device made on `/dev/uhid` from the report map
+(bus Bluetooth, the PnP ID's vendor and product), notifications on.
+Input reports get their id put first when UHID_START's flags say the
+input reports are numbered (bt_uhid_input); the keyboard's lights come
+back as output reports and go out by Write Command.
+
+**Classic HID's descriptor.** The kernel's HID host asks for a paired
+device's report descriptor when it lacks one (HidDescriptorWanted);
+the service reads it from the device's SDP record, gives it
+(ControlBluetoothLoadHidDescriptor) and keeps it with the bond, giving
+every stored one when the adapter comes up, so a bonded keyboard is
+taken at boot without the service (`hidp`, as HIDPCONNADD's rd_data).
+
+**Start order.** The service starts in both modes at boot; the login
+(`session` and `console`) is started after it (`after = bluetooth`, the
+service manager's soft ordering, as systemd's After=: a Bluetooth
+service that fails holds nothing up), so the keys are in the kernel
+before anyone logs in.
+
+**Units.** `BluetoothService.Links` (the channel and HID sink classes
+the profiles are written against, pure), `BluetoothService.Channels`
+(the kernel's devices behind them), `BluetoothService.Sdp`,
+`.Avdtp`, `.Avrcp`, `.HandsFree`, `.Gatt` (pure, tested against a
+modelled remote), `BluetoothService.Profiles` (listeners, routing by
+device and role, kept channels, the kernel's events),
+`Bluetooth.SdpServer`, `Bluetooth.SdpElements`, `Bluetooth.HandsFreeAt`
+(moved from the kernel). The ABI is `Abi.Bluetooth.inc`'s (BluetoothAbiVersion 2).
 
 ## The Bluetooth service and its clients
 
@@ -778,7 +913,21 @@ the TS 07.10 examples, credits, PN), the hands-free AT dialogue, our
 gateway record, Linux's eSCO tables and command bytes, btusb's
 alternate settings, SCO reassembly and transmit frames, mSBC (a round
 trip through our decoder at about 38 dB), the H2 stream and the
-resampling.
+resampling. The channel devices' pure parts (`BluetoothTest.Channels`:
+LE credit based flow control against l2cap_core.c's rules, the
+readers' frame queue) and the service's profiles against a modelled
+remote (`BluetoothTest.Profiles`: SDP records and a client query cut
+by a continuation state, AVDTP as initiator and acceptor through the
+hand-off, Start and Suspend both ways, the errors and the request
+timeout, a stream restored after a restart, AVRCP's answers and
+pass through to consumer usages, the hands-free AT sequence to an
+mSBC voice link and the CVSD fallback, HSP's button, GATT discovery
+and HOGP's report map to the input device with numbered reports, the
+lights written back and the battery level). 544 checks in all.
+
+The kernel's channel devices, the hand-off and the restart run only
+on hardware (no controller in QEMU): see "Profiles in the service"
+for what to check.
 
 No emulator has a Bluetooth controller (QEMU dropped its usb-bt-dongle),
 so the stack itself runs only on real machines: the log lines above
@@ -790,7 +939,12 @@ Left for later:
 - calls over the hands-free profile (the gateway only records), our
   audio to the headset over the voice link, HFP's HF indicators and
   echo cancelling;
-- file transfer (OBEX), AVRCP (media keys, absolute volume), PAN;
+- file transfer (OBEX), AVRCP's absolute volume and track information,
+  PAN;
+- EATT (enhanced ATT over LE credit based channels: the channels are
+  there, the service does not open them yet);
+- the hands-free channel after a service restart is bound with CVSD
+  (the AT state, and with it the mSBC choice, is not kept);
 - resampling for sinks without 48 kHz, AAC and other codecs;
 - the peripheral role and advertising (our GATT server is a stub);
 - a GATT attribute cache (HOGP discovers on every connection);

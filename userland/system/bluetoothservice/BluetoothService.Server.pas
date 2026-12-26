@@ -49,7 +49,8 @@ uses
   Util.Accounts,
   Util.Passwords,
   BluetoothService.Bonds,
-  BluetoothService.AudioRoute;
+  BluetoothService.AudioRoute,
+  BluetoothService.Profiles;
 
 const
   RootUser = 0;
@@ -104,6 +105,11 @@ begin
   if Device < 0 then
     Exit(ErrorNotFound);
   Result := ErrorCodeOf(KernelControlHandleWithData(Device, Code, Data, Size, Direction));
+end;
+
+function DeviceHandleOf: Int64;
+begin
+  Result := Device;
 end;
 
 function DeviceNumber(Code: LongWord; Value: QWord): LongInt;
@@ -163,6 +169,7 @@ begin
     if State.Setup = BluetoothSetupReady then
     begin
       Say(Format('ready: %s, firmware %s', [BluetoothAddressText(State.Address), StrPas(@State.Firmware[0])]));
+      ProfilesAdapterReady;
       if not PowerWanted and (State.Powered <> 0) then
         DeviceNumber(ControlBluetoothSetPower, 0);
     end
@@ -229,9 +236,15 @@ begin
       end;
     BluetoothEventKeyCreated:
       StoreBond(Event.Key);
+    BluetoothEventConnected, BluetoothEventHidDescriptorWanted, BluetoothEventVoiceWanted,
+    BluetoothEventVoiceState, BluetoothEventMediaWanted:
+      ProfilesEvent(Event);
     BluetoothEventDisconnected:
-      if SameAddress(Question.Address, Event.Address) then
-        FillChar(Question, SizeOf(Question), 0);
+      begin
+        if SameAddress(Question.Address, Event.Address) then
+          FillChar(Question, SizeOf(Question), 0);
+        ProfilesEvent(Event);
+      end;
   end;
 end;
 
@@ -423,6 +436,7 @@ var
   Ready: Int64;
   Index, FirstConnection, DeviceSlot: Integer;
   LastLook: QWord;
+  Channels: THandleList;
 begin
   TakeNotifications(NotifyEndRequests);
   LoadBonds;
@@ -437,10 +451,12 @@ begin
     Say('the port "bluetooth" could not be made');
     Halt(1);
   end;
+  StartProfiles(@DeviceControl, @DeviceHandleOf, @Say);
   NotifyServiceReady;
   LastLook := 0;
   repeat
-    SetLength(Handles, 2 + Length(Connections) + Ord(Device >= 0));
+    Channels := ProfileHandles;
+    SetLength(Handles, 2 + Length(Connections) + Ord(Device >= 0) + Length(Channels));
     Handles[0] := NotificationsHandle;
     Handles[1] := Port;
     FirstConnection := 2;
@@ -452,6 +468,8 @@ begin
       DeviceSlot := FirstConnection + Length(Connections);
       Handles[DeviceSlot] := Device;
     end;
+    for Index := 0 to High(Channels) do
+      Handles[2 + Length(Connections) + Ord(Device >= 0) + Index] := Channels[Index];
     Ready := WaitForHandles(Handles, 1000);
     if Ready = 0 then
       HandleNotifications
@@ -480,7 +498,9 @@ begin
       FollowController;
       RouteAudio(AnyAudioActive);
     end;
+    ServiceProfiles;
   until Ending;
+  StopProfiles;
   RouteAudio(False);
   if Device >= 0 then
     CloseHandle(Device);

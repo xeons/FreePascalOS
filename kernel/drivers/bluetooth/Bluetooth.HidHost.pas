@@ -20,8 +20,13 @@
   The HID host for BR/EDR keyboards, mice and game controllers (the
   Bluetooth HID profile): two L2CAP channels, control (PSM 11h) and
   interrupt (PSM 13h), opened by us after pairing or by a bonded device
-  that comes back on its own (a keyboard that wakes). The report
-  descriptor comes from the device's SDP record (Bluetooth.Sdp); input
+  that comes back on its own (a keyboard that wakes), as Linux's hidp
+  keeps them in the kernel. The report descriptor is the device's SDP
+  record's, which the Bluetooth service reads and gives (as bluetoothd
+  gives HIDPCONNADD's rd_data; ControlBluetoothLoadHidDescriptor) and
+  stores with the bond, so a bonded keyboard comes back and types with
+  the service down; one with no descriptor yet asks the service
+  (BluetoothEventHidDescriptorWanted) and waits for it. Input
   reports (DATA, type input: A1h, then the report) go to
   Bluetooth.HidInput, output reports (keyboard lights, rumble) go back
   on the interrupt channel (A2h), feature reports as SET_REPORT on the
@@ -45,8 +50,11 @@ procedure StartHidHost;
 { Connects the profile to a paired HID device. }
 procedure ConnectHid(Connection: PConnection);
 procedure StopHidOnConnection(Connection: PConnection);
-{ Io.BuiltinDrivers: the HID host and HID over GATT (Bluetooth.Gatt) as
-  the stack's HID profile (Bluetooth.ProfileDrivers). }
+{ The service gave the device's descriptor: a waiting connection goes
+  on. }
+procedure HidDescriptorLoaded(Connection: PConnection);
+{ Io.BuiltinDrivers: the HID host as the stack's HID profile
+  (Bluetooth.ProfileDrivers). }
 procedure RegisterBluetoothHidProfile;
 
 implementation
@@ -59,12 +67,10 @@ uses
   Bluetooth.Controller,
   Bluetooth.Devices,
   Bluetooth.L2cap,
-  Bluetooth.Sdp,
   Bluetooth.HidInput,
   Bluetooth.UserEvents,
   Drivers.GamepadHosts,
   Debug.Output,
-  Bluetooth.Gatt,
   Bluetooth.ProfileDrivers;
 
 const
@@ -82,6 +88,10 @@ type
     Interrupt: PL2capChannel;
     Input: TBluetoothHidInput;
     Started: Boolean;
+    { We open the channels once the descriptor is there (the user
+      connected); the service was asked for the descriptor. }
+    WantsChannels: Boolean;
+    DescriptorAsked: Boolean;
   end;
 
 const
@@ -152,6 +162,19 @@ begin
     end;
   end;
   UnlockStack(Taken);
+end;
+
+{ The service reads the device's SDP record and gives the descriptor. }
+procedure AskForDescriptor(Host: PHidHost);
+var
+  Device: PKnownDevice;
+begin
+  Device := Host^.Connection^.Device;
+  if (Device = nil) or Host^.DescriptorAsked then
+    Exit;
+  Host^.DescriptorAsked := True;
+  PostBluetoothEvent(BluetoothEventHidDescriptorWanted, Device^.Address, Device^.AddressType, 0, 0, 0,
+    @Device^.Name[0]);
 end;
 
 procedure WriteStarted(Host: PHidHost);
@@ -274,27 +297,23 @@ begin
     Channel^.Handlers := @InterruptHandlers;
   end;
   if Device^.HidDescriptor = nil then
-    QueryHidDescriptor(Channel^.Connection, nil);
+    AskForDescriptor(Host);
   Result := True;
 end;
 
-procedure DescriptorQueried(Connection: PConnection; Found: Boolean);
+procedure HidDescriptorLoaded(Connection: PConnection);
 var
   Host: PHidHost;
 begin
   Host := PHidHost(Connection^.Hid);
-  if Host = nil then
+  if (Host = nil) or (Connection^.Device = nil) or (Connection^.Device^.HidDescriptor = nil) then
     Exit;
-  if not Found then
-  begin
-    DebugBeginMessage;
-    DebugWriteTag('bluetooth');
-    DebugWriteLine('the HID device''s SDP record has no report descriptor');
-    DebugEndMessage;
-    Exit;
-  end;
+  Host^.DescriptorAsked := False;
   if Host^.Control = nil then
-    Host^.Control := OpenL2capChannel(Connection, PsmHidControl, @ControlHandlers, Host)
+  begin
+    if Host^.WantsChannels then
+      Host^.Control := OpenL2capChannel(Connection, PsmHidControl, @ControlHandlers, Host);
+  end
   else
     StartInput(Host);
 end;
@@ -310,8 +329,9 @@ begin
   Host := HostOf(Connection);
   if (Host = nil) or (Host^.Control <> nil) then
     Exit;
+  Host^.WantsChannels := True;
   if Device^.HidDescriptor = nil then
-    QueryHidDescriptor(Connection, @DescriptorQueried)
+    AskForDescriptor(Host)
   else
     Host^.Control := OpenL2capChannel(Connection, PsmHidControl, @ControlHandlers, Host);
 end;
@@ -356,10 +376,8 @@ var
 begin
   Operations.Start := @StartHidHost;
   Operations.ConnectClassic := @ConnectHid;
-  Operations.ConnectLowEnergy := @ConnectHogp;
-  Operations.HandleAttributeFrame := @HandleAttFrame;
   Operations.StopClassic := @StopHidOnConnection;
-  Operations.StopLowEnergy := @StopGattOnConnection;
+  Operations.DescriptorLoaded := @HidDescriptorLoaded;
   RegisterHidProfile(Operations);
 end;
 

@@ -22,7 +22,12 @@
   (BluetoothEventKeyCreated), one line each ("bond" and the record in
   hexadecimal), and whether Bluetooth was left on ("power on/off").
   They go back to the kernel (ControlBluetoothLoadKey) each time a
-  controller comes up.
+  controller comes up. A classic HID device's report descriptor (its
+  SDP record's, as bluetoothd keeps it in the device's cache) is kept
+  beside its bond ("hid", the TAbiBluetoothHidDescriptor's header
+  fields and the descriptor in hexadecimal) and given after the bonds
+  (ControlBluetoothLoadHidDescriptor), so the kernel's HID host takes
+  the keyboard at boot without asking.
 }
 unit BluetoothService.Bonds;
 
@@ -32,10 +37,20 @@ unit BluetoothService.Bonds;
 interface
 
 uses
+  SysUtils,
   Abi.SystemCalls;
+
+type
+  THidRecord = record
+    Address: TAbiBluetoothAddress;
+    AddressType: Byte;
+    Vendor, Product, Version, Country: Word;
+    Descriptor: TBytes;
+  end;
 
 var
   Bonds: array of TAbiBluetoothKey;
+  HidRecords: array of THidRecord;
   PowerWanted: Boolean = True;
 
 procedure LoadBonds;
@@ -45,11 +60,13 @@ procedure SaveBonds;
 procedure StoreBond(const Key: TAbiBluetoothKey);
 function ForgetBond(const Address: TAbiBluetoothAddress): Boolean;
 function FindBond(const Address: TAbiBluetoothAddress): Integer;
+function FindHidRecord(const Address: TAbiBluetoothAddress): Integer;
+{ Keeps (or replaces) a device's report descriptor; saved with the bonds. }
+procedure StoreHidRecord(const HidRecord: THidRecord);
 
 implementation
 
 uses
-  SysUtils,
   Classes,
   Sys.Files,
   Sys.BluetoothService;
@@ -87,6 +104,66 @@ begin
   end;
 end;
 
+function HexToBytes(const Hex: string; out Bytes: TBytes): Boolean;
+var
+  Index, Value: Integer;
+begin
+  Bytes := nil;
+  Result := (Length(Hex) mod 2 = 0) and (Length(Hex) > 0);
+  if not Result then
+    Exit;
+  SetLength(Bytes, Length(Hex) div 2);
+  for Index := 0 to High(Bytes) do
+  begin
+    if not TryStrToInt('$' + Copy(Hex, 2 * Index + 1, 2), Value) then
+      Exit(False);
+    Bytes[Index] := Value;
+  end;
+end;
+
+{ "hid <address bytes as hex> <type> <vendor> <product> <version>
+  <country> <descriptor hex>". }
+procedure TakeHidLine(const Text: string);
+var
+  Parts: TStringArray;
+  HidRecord: THidRecord;
+  AddressBytes: TBytes;
+  Values: array[0..4] of Integer;
+  Index: Integer;
+begin
+  Parts := Text.Split([' ']);
+  if Length(Parts) <> 7 then
+    Exit;
+  if not HexToBytes(Parts[0], AddressBytes) or (Length(AddressBytes) <> SizeOf(TAbiBluetoothAddress)) then
+    Exit;
+  for Index := 0 to 4 do
+    if not TryStrToInt('$' + Parts[1 + Index], Values[Index]) then
+      Exit;
+  if not HexToBytes(Parts[6], HidRecord.Descriptor) or (Length(HidRecord.Descriptor) > 4096) then
+    Exit;
+  Move(AddressBytes[0], HidRecord.Address, SizeOf(HidRecord.Address));
+  HidRecord.AddressType := Values[0];
+  HidRecord.Vendor := Values[1];
+  HidRecord.Product := Values[2];
+  HidRecord.Version := Values[3];
+  HidRecord.Country := Values[4];
+  SetLength(HidRecords, Length(HidRecords) + 1);
+  HidRecords[High(HidRecords)] := HidRecord;
+end;
+
+function HidLine(const HidRecord: THidRecord): string;
+var
+  Index: Integer;
+begin
+  Result := 'hid ';
+  for Index := 0 to SizeOf(HidRecord.Address) - 1 do
+    Result := Result + IntToHex(HidRecord.Address[Index], 2);
+  Result := Result + Format(' %.2x %.4x %.4x %.4x %.2x ', [HidRecord.AddressType, HidRecord.Vendor,
+    HidRecord.Product, HidRecord.Version, HidRecord.Country]);
+  for Index := 0 to High(HidRecord.Descriptor) do
+    Result := Result + IntToHex(HidRecord.Descriptor[Index], 2);
+end;
+
 procedure LoadBonds;
 var
   Lines: TStringList;
@@ -94,6 +171,7 @@ var
   Key: TAbiBluetoothKey;
 begin
   SetLength(Bonds, 0);
+  SetLength(HidRecords, 0);
   if not FileExists(BondsPath) then
     Exit;
   Lines := TStringList.Create;
@@ -112,7 +190,9 @@ begin
       begin
         SetLength(Bonds, Length(Bonds) + 1);
         Bonds[High(Bonds)] := Key;
-      end;
+      end
+      else if Copy(Line, 1, 4) = 'hid ' then
+        TakeHidLine(Trim(Copy(Line, 5, MaxInt)));
   finally
     Lines.Free;
   end;
@@ -122,6 +202,7 @@ procedure SaveBonds;
 var
   Lines: TStringList;
   Key: TAbiBluetoothKey;
+  HidRecord: THidRecord;
   Temporary: string;
 begin
   CreateDirectory(BondsFolder);
@@ -134,6 +215,9 @@ begin
       Lines.Add('power off');
     for Key in Bonds do
       Lines.Add('bond ' + RecordToHex(Key));
+    for HidRecord in HidRecords do
+      if FindBond(HidRecord.Address) >= 0 then
+        Lines.Add(HidLine(HidRecord));
     Temporary := BondsPath + '.new';
     try
       Lines.SaveToFile(Temporary);
@@ -212,6 +296,38 @@ begin
   for Position := Index to High(Bonds) - 1 do
     Bonds[Position] := Bonds[Position + 1];
   SetLength(Bonds, Length(Bonds) - 1);
+  Index := FindHidRecord(Address);
+  if Index >= 0 then
+  begin
+    for Position := Index to High(HidRecords) - 1 do
+      HidRecords[Position] := HidRecords[Position + 1];
+    SetLength(HidRecords, Length(HidRecords) - 1);
+  end;
+  SaveBonds;
+end;
+
+function FindHidRecord(const Address: TAbiBluetoothAddress): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(HidRecords) do
+    if CompareMem(@HidRecords[Index].Address, @Address, SizeOf(Address)) then
+      Exit(Index);
+  Result := -1;
+end;
+
+procedure StoreHidRecord(const HidRecord: THidRecord);
+var
+  Index: Integer;
+begin
+  Index := FindHidRecord(HidRecord.Address);
+  if Index < 0 then
+  begin
+    SetLength(HidRecords, Length(HidRecords) + 1);
+    Index := High(HidRecords);
+  end;
+  HidRecords[Index] := HidRecord;
+  HidRecords[Index].Descriptor := Copy(HidRecord.Descriptor);
   SaveBonds;
 end;
 

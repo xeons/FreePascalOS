@@ -17,17 +17,25 @@
 }
 
 {
-  L2CAP channels (Core volume 3 part A), basic mode only: the fixed
-  channels (signalling, ATT, the security manager) of every link, and
-  the connection-oriented channels profiles open by PSM (SDP, HID
-  control and interrupt, AVDTP).
+  L2CAP channels (Core volume 3 part A): the fixed channels
+  (signalling, ATT, the security manager) of every link, the
+  connection-oriented channels in basic mode on BR/EDR links (HID's in
+  the kernel; SDP, AVDTP, AVCTP and the rest for the Bluetooth service
+  through /dev/l2cap, Bluetooth.L2capDevice), and LE credit based
+  channels (Bluetooth.LeCredits) on LE links, as Linux's l2cap_core.c.
 
   Opening one (either side): Connection Request and Response, then each
   side sends a Configure Request (ours gives our MTU) that the other
-  answers; the channel is open once both are done. A PSM that needs
-  security (everything but SDP) waits for the link to be encrypted
-  (Bluetooth.Pairing asks for it): ours before the request goes, theirs
-  answered "pending, authentication" meanwhile.
+  answers; the channel is open once both are done. A channel's security
+  level (Linux's BT_SECURITY_*: SDP and low need nothing, medium an
+  encrypted link, high an encrypted and authenticated one) is met
+  first: ours waits before the request goes, theirs is answered
+  "pending, authentication" meanwhile (Bluetooth.Pairing secures the
+  link). An LE credit based channel is one LE Credit Based Connection
+  Request and Response (l2cap_le_connect, l2cap_le_connect_req), its
+  security checked as smp_sufficient_security does, refused with
+  "insufficient encryption" or "authentication" rather than waited
+  for.
 
   Profiles open channels (OpenL2capChannel) or take them
   (RegisterL2capServer) and are called back when one opened, carried a
@@ -43,12 +51,21 @@ unit Bluetooth.L2cap;
 interface
 
 uses
-  Bluetooth.Connections;
+  Bluetooth.Connections,
+  Bluetooth.LeCredits;
 
 const
   MaximumChannels = 24;
   { The MTU we take (frames of up to this much come). }
   LocalMtu = 1024;
+  { Modes (Linux's L2CAP_MODE_BASIC, L2CAP_MODE_LE_FLOWCTL). }
+  ChannelModeBasic = $00;
+  ChannelModeLeFlowControl = $80;
+  { Security levels (BT_SECURITY_*). }
+  ChannelSecuritySdp = 0;
+  ChannelSecurityLow = 1;
+  ChannelSecurityMedium = 2;
+  ChannelSecurityHigh = 3;
 
 type
   PL2capChannel = ^TL2capChannel;
@@ -86,15 +103,48 @@ type
     StartedTime: QWord;
     Handlers: PChannelHandlers;
     Context: Pointer;
+    { ChannelMode*, ChannelSecurity*, the MTU we take. }
+    Mode: Byte;
+    Security: LongWord;
+    ReceiveMtu: Word;
+    { LE credit based (Mode ChannelModeLeFlowControl): the credits and
+      the SDU being put together (ReceiveMtu bytes, allocated). }
+    Flow: TLeFlowControl;
+    { Why it closed: the peer's refusal (an L2CAP result), or 0. }
+    CloseStatus: Word;
   end;
 
   { An incoming channel for the server's PSM: set Handlers and Context
     and return True to take it. }
   TL2capAccept = function(Channel: PL2capChannel): Boolean;
 
+  { An ATT frame (the fixed channel 4 of an LE link). }
+  TAttributeFrameHandler = procedure(Connection: PConnection; Data: PByte; Length: LongWord);
+
+  TLinkGoneHandler = procedure(Connection: PConnection);
+
+var
+  { Bluetooth.L2capDevice's: ATT frames for the service, and links that
+    went (their ATT channels with them). }
+  AttributeFrameHandler: TAttributeFrameHandler;
+  LinkGoneHandler: TLinkGoneHandler;
+
 procedure RegisterL2capServer(Psm: Word; Accept: TL2capAccept);
+{ A server for BR/EDR (Le False) or LE credit based channels. False if
+  the PSM is taken or there is no room. }
+function AddL2capServer(Psm: Word; Le: Boolean; Accept: TL2capAccept): Boolean;
+procedure RemoveL2capServer(Psm: Word; Le: Boolean);
+function L2capServerExists(Psm: Word; Le: Boolean): Boolean;
 function OpenL2capChannel(Connection: PConnection; Psm: Word; Handlers: PChannelHandlers;
   Context: Pointer): PL2capChannel;
+{ With a mode (LE credit based on an LE link), a security level and our
+  MTU (0: LocalMtu). }
+function OpenL2capChannelWith(Connection: PConnection; Psm: Word; Mode: Byte; Security: LongWord;
+  ReceiveMtu: Word; Handlers: PChannelHandlers; Context: Pointer): PL2capChannel;
+{ An LE credit based channel: K-frames this SDU needs, and whether the
+  credits are there. }
+function ChannelCanSend(Channel: PL2capChannel; Length: LongWord): Boolean;
+function SendAttributeFrame(Connection: PConnection; Data: PByte; Length: LongWord): Boolean;
 procedure CloseL2capChannel(Channel: PL2capChannel);
 function SendOnChannel(Channel: PL2capChannel; Data: PByte; Length: LongWord): Boolean;
 { A whole L2CAP frame (header first) came on the link. }
@@ -110,6 +160,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Memory.KernelHeap,
   Kernel.Clock,
   Bluetooth.Definitions,
   Bluetooth.Controller,
@@ -117,16 +168,31 @@ uses
   Bluetooth.L2capSignals,
   Bluetooth.Pairing,
   Bluetooth.Smp,
-  Bluetooth.ProfileDrivers,
   Debug.Output;
 
 const
-  MaximumServers = 8;
+  MaximumServers = 16;
   ChannelTimeoutMilliseconds = 15000;
+  { LE signalling (l2cap.h). }
+  SignalLeConnectionRequest = $14;
+  SignalLeConnectionResponse = $15;
+  SignalLeFlowControlCredit = $16;
+  { L2CAP_CR_LE_*. }
+  LeSuccess = $0000;
+  LeBadPsm = $0002;
+  LeNoResources = $0004;
+  LeAuthentication = $0005;
+  LeEncryption = $0008;
+  LeInvalidSourceChannel = $0009;
+  LeSourceChannelInUse = $000A;
+  LeUnacceptableParameters = $000B;
+  { L2CAP_CID_DYN_START, L2CAP_CID_LE_DYN_END. }
+  LeLastDynamicChannel = $007F;
 
 type
   TServer = record
     Psm: Word;
+    Le: Boolean;
     Accept: TL2capAccept;
   end;
 
@@ -137,18 +203,60 @@ var
   NextLocalChannel: Word = L2capFirstDynamicChannel;
   SignalBuffer: array[0..127] of Byte;
 
-procedure RegisterL2capServer(Psm: Word; Accept: TL2capAccept);
+function L2capServerExists(Psm: Word; Le: Boolean): Boolean;
+var
+  Index: Integer;
 begin
-  if ServerCount = MaximumServers then
+  for Index := 0 to ServerCount - 1 do
+    if (Servers[Index].Psm = Psm) and (Servers[Index].Le = Le) then
+      Exit(True);
+  Result := False;
+end;
+
+function AddL2capServer(Psm: Word; Le: Boolean; Accept: TL2capAccept): Boolean;
+begin
+  Result := (ServerCount < MaximumServers) and not L2capServerExists(Psm, Le);
+  if not Result then
     Exit;
   Servers[ServerCount].Psm := Psm;
+  Servers[ServerCount].Le := Le;
   Servers[ServerCount].Accept := Accept;
   Inc(ServerCount);
 end;
 
-function NeedsSecurity(Psm: Word): Boolean;
+procedure RegisterL2capServer(Psm: Word; Accept: TL2capAccept);
 begin
-  Result := Psm <> PsmSdp;
+  AddL2capServer(Psm, False, Accept);
+end;
+
+procedure RemoveL2capServer(Psm: Word; Le: Boolean);
+var
+  Index: Integer;
+begin
+  for Index := 0 to ServerCount - 1 do
+    if (Servers[Index].Psm = Psm) and (Servers[Index].Le = Le) then
+    begin
+      Servers[Index] := Servers[ServerCount - 1];
+      Dec(ServerCount);
+      Exit;
+    end;
+end;
+
+{ smp_sufficient_security / l2cap_chan_check_security: what the
+  channel's level needs of the link. }
+function SecuritySatisfied(Channel: PL2capChannel): Boolean;
+var
+  Connection: PConnection;
+begin
+  Connection := Channel^.Connection;
+  case Channel^.Security of
+    ChannelSecuritySdp, ChannelSecurityLow:
+      Result := True;
+    ChannelSecurityMedium:
+      Result := Connection^.Encrypted;
+  else
+    Result := Connection^.Encrypted and (Connection^.Authenticated or Connection^.IsLe);
+  end;
 end;
 
 function ChannelIsOpen(Channel: PL2capChannel): Boolean;
@@ -175,11 +283,18 @@ begin
   Result^.Psm := Psm;
   Result^.RemoteMtu := L2capDefaultMtu;
   Result^.StartedTime := UptimeMilliseconds;
-  { A local channel id not in use. }
+  Result^.Mode := ChannelModeBasic;
+  Result^.ReceiveMtu := LocalMtu;
+  if Psm = PsmSdp then
+    Result^.Security := ChannelSecuritySdp
+  else
+    Result^.Security := ChannelSecurityMedium;
+  { A local channel id not in use (LE ones from 40h to 7Fh). }
   for Attempt := 0 to 255 do
   begin
     Inc(NextLocalChannel);
-    if NextLocalChannel < L2capFirstDynamicChannel then
+    if (NextLocalChannel < L2capFirstDynamicChannel) or
+       (Connection^.IsLe and (NextLocalChannel > LeLastDynamicChannel)) then
       NextLocalChannel := L2capFirstDynamicChannel;
     InUse := False;
     for Index := 0 to MaximumChannels - 1 do
@@ -214,6 +329,13 @@ begin
 end;
 
 { The channel is finished: its owner hears, then it is free. }
+procedure ReleaseSduBuffer(Channel: PL2capChannel);
+begin
+  if Channel^.Flow.Sdu <> nil then
+    FreeKernelMemory(Channel^.Flow.Sdu);
+  Channel^.Flow.Sdu := nil;
+end;
+
 procedure FreeChannel(Channel: PL2capChannel);
 var
   Handlers: PChannelHandlers;
@@ -222,7 +344,56 @@ begin
   Channel^.Handlers := nil;
   if (Handlers <> nil) and Assigned(Handlers^.Closed) then
     Handlers^.Closed(Channel);
+  ReleaseSduBuffer(Channel);
   Channel^.State := ChannelFree;
+end;
+
+{ LE credit based: the flow control set up with our MTU and the link's. }
+function StartChannelFlow(Channel: PL2capChannel): Boolean;
+var
+  Buffer: PByte;
+begin
+  Buffer := AllocateKernelMemory(Channel^.ReceiveMtu);
+  Result := Buffer <> nil;
+  if Result then
+    StartLeFlowControl(Channel^.Flow, Channel^.ReceiveMtu, AclFragmentLimit(True), Buffer);
+end;
+
+procedure SendLeConnectionRequest(Channel: PL2capChannel);
+var
+  Writer: TPacketWriter;
+  Start: LongWord;
+begin
+  StartWriter(Writer, @SignalBuffer[0], SizeOf(SignalBuffer));
+  Channel^.PendingIdentifier := NextSignalIdentifier(Channel^.Connection);
+  Start := BeginSignal(Writer, SignalLeConnectionRequest, Channel^.PendingIdentifier);
+  PutWord(Writer, Channel^.Psm);
+  PutWord(Writer, Channel^.LocalChannel);
+  PutWord(Writer, Channel^.Flow.LocalMtu);
+  PutWord(Writer, Channel^.Flow.LocalMps);
+  PutWord(Writer, Channel^.Flow.ReceiveCredits);
+  EndSignal(Writer, Start);
+  Channel^.State := ChannelWaitConnectResponse;
+  Channel^.StartedTime := UptimeMilliseconds;
+  SendSignal(Channel^.Connection, Writer);
+end;
+
+{ l2cap_chan_le_send_credits. }
+procedure ReturnLeCredits(Channel: PL2capChannel);
+var
+  Writer: TPacketWriter;
+  Start: LongWord;
+  Credits: Word;
+begin
+  Credits := LeCreditsToReturn(Channel^.Flow);
+  if Credits = 0 then
+    Exit;
+  StartWriter(Writer, @SignalBuffer[0], SizeOf(SignalBuffer));
+  Start := BeginSignal(Writer, SignalLeFlowControlCredit, NextSignalIdentifier(Channel^.Connection));
+  PutWord(Writer, Channel^.LocalChannel);
+  PutWord(Writer, Credits);
+  EndSignal(Writer, Start);
+  SendSignal(Channel^.Connection, Writer);
 end;
 
 procedure SendConnectionRequest(Channel: PL2capChannel);
@@ -270,22 +441,54 @@ begin
   SendConfigureRequest(Channel);
 end;
 
-function OpenL2capChannel(Connection: PConnection; Psm: Word; Handlers: PChannelHandlers;
-  Context: Pointer): PL2capChannel;
+procedure SendOpenRequest(Channel: PL2capChannel);
 begin
+  if Channel^.Mode = ChannelModeLeFlowControl then
+    SendLeConnectionRequest(Channel)
+  else
+    SendConnectionRequest(Channel);
+end;
+
+function OpenL2capChannelWith(Connection: PConnection; Psm: Word; Mode: Byte; Security: LongWord;
+  ReceiveMtu: Word; Handlers: PChannelHandlers; Context: Pointer): PL2capChannel;
+begin
+  Result := nil;
+  if (Mode = ChannelModeLeFlowControl) <> Connection^.IsLe then
+    Exit;
   Result := AllocateChannel(Connection, Psm);
   if Result = nil then
     Exit;
   Result^.Outgoing := True;
   Result^.Handlers := Handlers;
   Result^.Context := Context;
-  if NeedsSecurity(Psm) and not Connection^.Encrypted then
+  Result^.Mode := Mode;
+  Result^.Security := Security;
+  if (ReceiveMtu <> 0) and (ReceiveMtu <= LocalMtu) then
+    Result^.ReceiveMtu := ReceiveMtu;
+  if (Mode = ChannelModeLeFlowControl) and not StartChannelFlow(Result) then
+  begin
+    Result^.State := ChannelFree;
+    Exit(nil);
+  end;
+  if not SecuritySatisfied(Result) then
   begin
     Result^.State := ChannelWaitSecurity;
     SecureConnection(Connection);
   end
   else
-    SendConnectionRequest(Result);
+    SendOpenRequest(Result);
+end;
+
+function OpenL2capChannel(Connection: PConnection; Psm: Word; Handlers: PChannelHandlers;
+  Context: Pointer): PL2capChannel;
+var
+  Security: LongWord;
+begin
+  if Psm = PsmSdp then
+    Security := ChannelSecuritySdp
+  else
+    Security := ChannelSecurityMedium;
+  Result := OpenL2capChannelWith(Connection, Psm, ChannelModeBasic, Security, 0, Handlers, Context);
 end;
 
 procedure SendDisconnect(Channel: PL2capChannel);
@@ -313,10 +516,49 @@ begin
     Channel^.State := ChannelFree;
 end;
 
+function ChannelCanSend(Channel: PL2capChannel; Length: LongWord): Boolean;
+begin
+  Result := (Channel <> nil) and (Channel^.State = ChannelOpen);
+  if Result and (Channel^.Mode = ChannelModeLeFlowControl) then
+    Result := (Length <= Channel^.Flow.RemoteMtu) and
+      (LeFramesForSdu(Channel^.Flow, Length) <= Channel^.Flow.TransmitCredits);
+end;
+
+{ l2cap_segment_le_sdu: one K-frame a credit. }
+function SendLeSdu(Channel: PL2capChannel; Data: PByte; Length: LongWord): Boolean;
+var
+  Frames, FrameLength: LongWord;
+  Index: LongInt;
+  Frame: array[0..LocalMtu + LeSduLengthSize - 1] of Byte;
+begin
+  Result := False;
+  if not ChannelCanSend(Channel, Length) or (Channel^.Flow.RemoteMps > SizeOf(Frame)) then
+    Exit;
+  Frames := LeFramesForSdu(Channel^.Flow, Length);
+  if Frames = 0 then
+    Exit;
+  for Index := 0 to LongInt(Frames) - 1 do
+  begin
+    FrameLength := BuildLeFrame(Channel^.Flow, Data, Length, Index, @Frame[0]);
+    if not SendL2capFrame(Channel^.Connection, Channel^.RemoteChannel, @Frame[0], FrameLength) then
+      Exit;
+    Dec(Channel^.Flow.TransmitCredits);
+  end;
+  Result := True;
+end;
+
 function SendOnChannel(Channel: PL2capChannel; Data: PByte; Length: LongWord): Boolean;
 begin
+  if (Channel <> nil) and (Channel^.Mode = ChannelModeLeFlowControl) then
+    Exit(SendLeSdu(Channel, Data, Length));
   Result := (Channel <> nil) and (Channel^.State = ChannelOpen) and (Length <= Channel^.RemoteMtu) and
     SendL2capFrame(Channel^.Connection, Channel^.RemoteChannel, Data, Length);
+end;
+
+function SendAttributeFrame(Connection: PConnection; Data: PByte; Length: LongWord): Boolean;
+begin
+  Result := (Connection <> nil) and Connection^.IsLe and
+    SendL2capFrame(Connection, L2capAttributeChannel, Data, Length);
 end;
 
 { --- Incoming signals ----------------------------------------------------------- }
@@ -338,7 +580,7 @@ begin
   begin
     Channel^.RemoteChannel := RemoteChannel;
     for Index := 0 to ServerCount - 1 do
-      if Servers[Index].Psm = Psm then
+      if (Servers[Index].Psm = Psm) and not Servers[Index].Le then
       begin
         Taken := Servers[Index].Accept(Channel);
         Break;
@@ -351,7 +593,7 @@ begin
     PutConnectionResponse(Writer, Signal.Identifier, 0, RemoteChannel, ConnectionRefusedPsm, ConnectionStatusNone);
     Exit;
   end;
-  if NeedsSecurity(Psm) and not Connection^.Encrypted then
+  if not SecuritySatisfied(Channel) then
   begin
     Channel^.State := ChannelWaitSecurity;
     Channel^.PendingIdentifier := Signal.Identifier;
@@ -365,6 +607,18 @@ begin
   Channel^.State := ChannelConfiguring;
   Channel^.StartedTime := UptimeMilliseconds;
   PutConfigureRequest(Writer, NextSignalIdentifier(Connection), RemoteChannel, LocalMtu);
+end;
+
+procedure WriteRefusal(Channel: PL2capChannel; ResultCode: Word);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite('channel for PSM ');
+  DebugWriteHex(Channel^.Psm, 4);
+  DebugWrite(' refused, result ');
+  DebugWriteDecimal(ResultCode);
+  DebugWriteLine('');
+  DebugEndMessage;
 end;
 
 procedure HandleConnectionResponse(Connection: PConnection; const Signal: TSignal; var Writer: TPacketWriter);
@@ -391,14 +645,8 @@ begin
     ConnectionPending:
       Channel^.StartedTime := UptimeMilliseconds;
   else
-    DebugBeginMessage;
-    DebugWriteTag('bluetooth');
-    DebugWrite('channel for PSM ');
-    DebugWriteHex(Channel^.Psm, 4);
-    DebugWrite(' refused, result ');
-    DebugWriteDecimal(ResultCode);
-    DebugWriteLine('');
-    DebugEndMessage;
+    WriteRefusal(Channel, ResultCode);
+    Channel^.CloseStatus := ResultCode;
     FreeChannel(Channel);
   end;
 end;
@@ -525,6 +773,214 @@ begin
   QueueCommand(OpLeConnectionUpdate, @Parameters[0], 14);
 end;
 
+{ --- LE credit based channels ---------------------------------------------------- }
+
+procedure PutLeConnectionResponse(var Writer: TPacketWriter; Identifier: Byte; Channel: PL2capChannel;
+  ResultCode: Word);
+var
+  Start: LongWord;
+begin
+  Start := BeginSignal(Writer, SignalLeConnectionResponse, Identifier);
+  if (Channel <> nil) and (ResultCode = LeSuccess) then
+  begin
+    PutWord(Writer, Channel^.LocalChannel);
+    PutWord(Writer, Channel^.Flow.LocalMtu);
+    PutWord(Writer, Channel^.Flow.LocalMps);
+    PutWord(Writer, Channel^.Flow.ReceiveCredits);
+  end
+  else
+  begin
+    PutWord(Writer, 0);
+    PutWord(Writer, 0);
+    PutWord(Writer, 0);
+    PutWord(Writer, 0);
+  end;
+  PutWord(Writer, ResultCode);
+  EndSignal(Writer, Start);
+end;
+
+function ChannelByRemote(Connection: PConnection; RemoteChannel: Word): PL2capChannel;
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumChannels - 1 do
+    if (Channels[Index].State <> ChannelFree) and (Channels[Index].Connection = Connection) and
+       (Channels[Index].RemoteChannel = RemoteChannel) then
+      Exit(@Channels[Index]);
+  Result := nil;
+end;
+
+{ K-frames smaller than the peer's MPS are allowed: ours fit our
+  frame buffer. }
+procedure ClampRemoteMps(Channel: PL2capChannel);
+begin
+  if Channel^.Flow.RemoteMps > LocalMtu then
+    Channel^.Flow.RemoteMps := LocalMtu;
+end;
+
+{ l2cap_le_connect_req. }
+procedure HandleLeConnectionRequest(Connection: PConnection; const Signal: TSignal; var Writer: TPacketWriter);
+var
+  Psm, RemoteChannel, Mtu, Mps, Credits, ResultCode: Word;
+  Index: Integer;
+  Channel: PL2capChannel;
+  Taken: Boolean;
+begin
+  if Signal.Length < 10 then
+    Exit;
+  Psm := ReadWordAt(Signal.Data);
+  RemoteChannel := ReadWordAt(Signal.Data + 2);
+  Mtu := ReadWordAt(Signal.Data + 4);
+  Mps := ReadWordAt(Signal.Data + 6);
+  Credits := ReadWordAt(Signal.Data + 8);
+  if (Mtu < LeMinimumMtu) or (Mps < LeMinimumMtu) then
+  begin
+    PutLeConnectionResponse(Writer, Signal.Identifier, nil, LeUnacceptableParameters);
+    Exit;
+  end;
+  if not L2capServerExists(Psm, True) then
+  begin
+    PutLeConnectionResponse(Writer, Signal.Identifier, nil, LeBadPsm);
+    Exit;
+  end;
+  if (RemoteChannel < L2capFirstDynamicChannel) or (RemoteChannel > LeLastDynamicChannel) then
+  begin
+    PutLeConnectionResponse(Writer, Signal.Identifier, nil, LeInvalidSourceChannel);
+    Exit;
+  end;
+  if ChannelByRemote(Connection, RemoteChannel) <> nil then
+  begin
+    PutLeConnectionResponse(Writer, Signal.Identifier, nil, LeSourceChannelInUse);
+    Exit;
+  end;
+  Channel := AllocateChannel(Connection, Psm);
+  if Channel = nil then
+  begin
+    PutLeConnectionResponse(Writer, Signal.Identifier, nil, LeNoResources);
+    Exit;
+  end;
+  Channel^.Mode := ChannelModeLeFlowControl;
+  Channel^.RemoteChannel := RemoteChannel;
+  Taken := False;
+  for Index := 0 to ServerCount - 1 do
+    if (Servers[Index].Psm = Psm) and Servers[Index].Le then
+    begin
+      Taken := Servers[Index].Accept(Channel);
+      Break;
+    end;
+  ResultCode := LeSuccess;
+  if not Taken then
+    ResultCode := LeBadPsm
+  else if not SecuritySatisfied(Channel) then
+  begin
+    if Channel^.Security = ChannelSecurityMedium then
+      ResultCode := LeEncryption
+    else
+      ResultCode := LeAuthentication;
+  end
+  else if not StartChannelFlow(Channel) then
+    ResultCode := LeNoResources
+  else
+  begin
+    TakeLeRemoteParameters(Channel^.Flow, Mtu, Mps, Credits);
+    ClampRemoteMps(Channel);
+  end;
+  if ResultCode <> LeSuccess then
+  begin
+    Channel^.Handlers := nil;
+    ReleaseSduBuffer(Channel);
+    Channel^.State := ChannelFree;
+    PutLeConnectionResponse(Writer, Signal.Identifier, nil, ResultCode);
+    Exit;
+  end;
+  PutLeConnectionResponse(Writer, Signal.Identifier, Channel, LeSuccess);
+  Channel^.State := ChannelOpen;
+  if (Channel^.Handlers <> nil) and Assigned(Channel^.Handlers^.Opened) then
+    Channel^.Handlers^.Opened(Channel);
+end;
+
+{ l2cap_le_connect_rsp. }
+procedure HandleLeConnectionResponse(Connection: PConnection; const Signal: TSignal);
+var
+  RemoteChannel, Mtu, Mps, Credits, ResultCode: Word;
+  Index: Integer;
+  Channel: PL2capChannel;
+begin
+  if Signal.Length < 10 then
+    Exit;
+  RemoteChannel := ReadWordAt(Signal.Data);
+  Mtu := ReadWordAt(Signal.Data + 2);
+  Mps := ReadWordAt(Signal.Data + 4);
+  Credits := ReadWordAt(Signal.Data + 6);
+  ResultCode := ReadWordAt(Signal.Data + 8);
+  Channel := nil;
+  for Index := 0 to MaximumChannels - 1 do
+    if (Channels[Index].State = ChannelWaitConnectResponse) and (Channels[Index].Connection = Connection) and
+       (Channels[Index].Mode = ChannelModeLeFlowControl) and
+       (Channels[Index].PendingIdentifier = Signal.Identifier) then
+      Channel := @Channels[Index];
+  if Channel = nil then
+    Exit;
+  if (ResultCode = LeSuccess) and ((RemoteChannel < L2capFirstDynamicChannel) or
+     (RemoteChannel > LeLastDynamicChannel) or (ChannelByRemote(Connection, RemoteChannel) <> nil) or
+     not TakeLeRemoteParameters(Channel^.Flow, Mtu, Mps, Credits)) then
+    ResultCode := LeUnacceptableParameters;
+  if ResultCode <> LeSuccess then
+  begin
+    WriteRefusal(Channel, ResultCode);
+    Channel^.CloseStatus := ResultCode;
+    FreeChannel(Channel);
+    Exit;
+  end;
+  ClampRemoteMps(Channel);
+  Channel^.RemoteChannel := RemoteChannel;
+  Channel^.State := ChannelOpen;
+  if (Channel^.Handlers <> nil) and Assigned(Channel^.Handlers^.Opened) then
+    Channel^.Handlers^.Opened(Channel);
+end;
+
+{ l2cap_le_credits: the peer's channel id is our remote one. }
+procedure HandleLeCredits(Connection: PConnection; const Signal: TSignal);
+var
+  Channel: PL2capChannel;
+begin
+  if Signal.Length < 4 then
+    Exit;
+  Channel := ChannelByRemote(Connection, ReadWordAt(Signal.Data));
+  if (Channel = nil) or (Channel^.State <> ChannelOpen) or (Channel^.Mode <> ChannelModeLeFlowControl) then
+    Exit;
+  if not AddLeCredits(Channel^.Flow, ReadWordAt(Signal.Data + 2)) then
+  begin
+    SendDisconnect(Channel);
+    Channel^.State := ChannelWaitDisconnect;
+    Channel^.StartedTime := UptimeMilliseconds;
+    Exit;
+  end;
+  { Senders waiting for credits may go on. }
+  if (Channel^.Handlers <> nil) and Assigned(Channel^.Handlers^.Received) then
+    Channel^.Handlers^.Received(Channel, nil, 0);
+end;
+
+procedure HandleLeData(Channel: PL2capChannel; Data: PByte; Length: LongWord);
+var
+  ReturnCredits: Boolean;
+begin
+  case TakeLeFrame(Channel^.Flow, Data, Length, ReturnCredits) of
+    LeReceiveSdu:
+      if (Channel^.Handlers <> nil) and Assigned(Channel^.Handlers^.Received) then
+        Channel^.Handlers^.Received(Channel, Channel^.Flow.Sdu, Channel^.Flow.SduLength);
+    LeReceiveFailed:
+      begin
+        SendDisconnect(Channel);
+        Channel^.State := ChannelWaitDisconnect;
+        Channel^.StartedTime := UptimeMilliseconds;
+        Exit;
+      end;
+  end;
+  if ReturnCredits and (Channel^.State = ChannelOpen) then
+    ReturnLeCredits(Channel);
+end;
+
 procedure HandleSignals(Connection: PConnection; Data: PByte; Length: LongWord);
 var
   Reader: TPacketReader;
@@ -564,6 +1020,17 @@ begin
           AnswerParameterUpdate(Connection, Signal, Writer);
       SignalCommandReject:
         HandleCommandReject(Connection, Signal);
+      SignalLeConnectionRequest:
+        if Connection^.IsLe then
+          HandleLeConnectionRequest(Connection, Signal, Writer)
+        else
+          PutCommandReject(Writer, Signal.Identifier, RejectNotUnderstood);
+      SignalLeConnectionResponse:
+        if Connection^.IsLe then
+          HandleLeConnectionResponse(Connection, Signal);
+      SignalLeFlowControlCredit:
+        if Connection^.IsLe then
+          HandleLeCredits(Connection, Signal);
       SignalEchoResponse, SignalInformationResponse, SignalConnectionParameterUpdateResponse:
         ;
     else
@@ -596,8 +1063,8 @@ begin
     L2capSignallingChannel, L2capLeSignallingChannel:
       HandleSignals(Connection, Frame, PayloadLength);
     L2capAttributeChannel:
-      if Assigned(HidProfile.HandleAttributeFrame) then
-        HidProfile.HandleAttributeFrame(Connection, Frame, PayloadLength);
+      if Connection^.IsLe and Assigned(AttributeFrameHandler) then
+        AttributeFrameHandler(Connection, Frame, PayloadLength);
     L2capSecurityManagerChannel:
       HandleSmpFrame(Connection, Frame, PayloadLength);
   else
@@ -607,7 +1074,9 @@ begin
       if (Channel^.State = ChannelOpen) and (Channel^.Connection = Connection) and
          (Channel^.LocalChannel = ChannelId) then
       begin
-        if (Channel^.Handlers <> nil) and Assigned(Channel^.Handlers^.Received) then
+        if Channel^.Mode = ChannelModeLeFlowControl then
+          HandleLeData(Channel, Frame, PayloadLength)
+        else if (Channel^.Handlers <> nil) and Assigned(Channel^.Handlers^.Received) then
           Channel^.Handlers^.Received(Channel, Frame, PayloadLength);
         Break;
       end;
@@ -628,14 +1097,17 @@ begin
       Continue;
     if Channel^.Outgoing then
     begin
-      if Secure then
-        SendConnectionRequest(Channel)
+      if Secure and SecuritySatisfied(Channel) then
+        SendOpenRequest(Channel)
       else
+      begin
+        Channel^.CloseStatus := ConnectionRefusedSecurity;
         FreeChannel(Channel);
+      end;
       Continue;
     end;
     StartWriter(Writer, @SignalBuffer[0], SizeOf(SignalBuffer));
-    if Secure then
+    if Secure and SecuritySatisfied(Channel) then
       AcceptIncoming(Channel, Channel^.PendingIdentifier)
     else
     begin
@@ -651,6 +1123,8 @@ procedure CloseConnectionChannels(Connection: PConnection);
 var
   Index: Integer;
 begin
+  if Assigned(LinkGoneHandler) then
+    LinkGoneHandler(Connection);
   for Index := 0 to MaximumChannels - 1 do
     if (Channels[Index].State <> ChannelFree) and (Channels[Index].Connection = Connection) then
       FreeChannel(@Channels[Index]);

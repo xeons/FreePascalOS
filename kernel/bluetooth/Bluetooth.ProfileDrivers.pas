@@ -17,16 +17,17 @@
 }
 
 {
-  The Bluetooth stack's profile drivers: HID (the classic HID host and
-  HID over GATT on LE links, kernel/drivers/bluetooth's Bluetooth.HidHost
-  and Bluetooth.Gatt, on the HID and game controller libraries) is a
-  driver that registers its operations here, as Linux's hidp registers
-  with L2CAP, so the stack (Bluetooth.Thread, Bluetooth.Profiles,
-  Bluetooth.L2cap, Bluetooth.Connections) names no HID code.
+  The Bluetooth stack's profile drivers: the classic HID host
+  (kernel/drivers/bluetooth's Bluetooth.HidHost, on the HID and game
+  controller libraries) is a driver that registers its operations here,
+  as Linux's hidp registers with L2CAP, so the stack (Bluetooth.Thread,
+  Bluetooth.Profiles, Bluetooth.Connections) names no HID code. HID
+  over GATT is the Bluetooth service's (BlueZ's hog-lib.c), through
+  /dev/l2cap's ATT channel and /dev/uhid.
 
   Registered from the built-in table (Io.BuiltinDrivers) before the
   Bluetooth thread starts. Without a profile, HID devices stay
-  unconnected and attribute frames are dropped.
+  unconnected.
 }
 unit Bluetooth.ProfileDrivers;
 
@@ -41,15 +42,12 @@ type
   THidProfileOperations = record
     { With the Bluetooth thread's start (the HID host's channels). }
     Start: procedure;
-    { A paired HID device on a classic link (the HID host), a secured LE
-      link (HID over GATT discovery). }
+    { A paired HID device on a classic link. }
     ConnectClassic: procedure(Connection: PConnection);
-    ConnectLowEnergy: procedure(Connection: PConnection);
-    { An attribute protocol frame (the LE attribute channel). }
-    HandleAttributeFrame: procedure(Connection: PConnection; Data: PByte; Length: LongWord);
-    { The link goes: the HID host's side, then the GATT side. }
+    { The link goes. }
     StopClassic: procedure(Connection: PConnection);
-    StopLowEnergy: procedure(Connection: PConnection);
+    { The service gave the device's report descriptor. }
+    DescriptorLoaded: procedure(Connection: PConnection);
   end;
 
 procedure RegisterHidProfile(constref Operations: THidProfileOperations);
