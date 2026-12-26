@@ -77,6 +77,7 @@ type
     Tlpic, Rlpic, Hgptc, Mpc, Scc, Ecol, Mcc, Latecol, Dc, Rlec, Xonrxc, Xontxc, Xoffrxc, Xofftxc: QWord;
     Fcruc, Gptc, Gotc, Rnbc, Ruc, Rfc, Rjc, Tor, Tot, Tpr, Ptc64, Ptc127, Ptc255, Ptc511, Ptc1023: QWord;
     Ptc1522, Mptc, Bptc, Tpt, Colc, Algnerrc, Tsctc, Iac, Rxerrc, Cexterr, Tncrs, Txdrop, Doosync: QWord;
+    Mgptc, Mgprc, Mgpdc: QWord;
   end;
 
   { rtnl_link_stats64 as igc_update_stats fills it. }
@@ -1203,6 +1204,10 @@ begin
   Totals^.TxCarrierErrors := Counters^.Tncrs;
   { Tx Dropped }
   Totals^.TxDropped := Counters^.Txdrop;
+  { Management Stats }
+  Inc(Counters^.Mgptc, IgcRead(Hardware^, IgcMgtptc));
+  Inc(Counters^.Mgprc, IgcRead(Hardware^, IgcMgtprc));
+  Inc(Counters^.Mgpdc, IgcRead(Hardware^, IgcMgtpdc));
 end;
 
 { --- Down, shutdown, resume ---------------------------------------------------------- }
