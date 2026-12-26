@@ -226,7 +226,10 @@ begin
     Node := FindDeviceNode(Ids[Index]);
     if Node = nil then
       Continue;
-    if Node^.State = DeviceStateNoDriver then
+    { A node disabled because each of its drivers was (driver.disable=)
+      may have a new one too. }
+    if (Node^.State = DeviceStateNoDriver) or ((Node^.State = DeviceStateDisabled) and
+       (Node^.StatusCode = DeviceStatusDisabledDriver)) then
     begin
       if OfferNodeToNewDrivers(Node) then
         Offered := True;

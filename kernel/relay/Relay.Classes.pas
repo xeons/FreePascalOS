@@ -22,7 +22,9 @@
   (Relay.GamepadClass), a camera (Relay.CameraClass, which keeps its
   own camera event and fill reads posted) and a serial port
   (Relay.SerialClass, which keeps its own event and receive reads
-  posted). A driver of a user-mode class service (DriverClassService)
+  posted), a hardware random number generator (Relay.RandomClass), an
+  input device (Relay.InputClass) and a block device
+  (Relay.BlockClass), each keeping its own reads posted (1.5). A driver of a user-mode class service (DriverClassService)
   publishes nothing here.
 
   What the driver publishes comes up the ring as class events: the relay
@@ -76,7 +78,10 @@ uses
   Relay.GamepadClass,
   Relay.SensorClass,
   Relay.CameraClass,
-  Relay.SerialClass;
+  Relay.SerialClass,
+  Relay.RandomClass,
+  Relay.InputClass,
+  Relay.BlockClass;
 
 const
   EventReadsPosted = 4;
@@ -170,6 +175,12 @@ begin
   Result := True;
   if Relay^.ClassKind = DriverClassCamera then
     Exit(InitializeCameraClass(Relay));
+  if Relay^.ClassKind = DriverClassRandom then
+    Exit(InitializeRandomClass(Relay));
+  if Relay^.ClassKind = DriverClassInput then
+    Exit(InitializeInputClass(Relay));
+  if Relay^.ClassKind = DriverClassBlock then
+    Exit(InitializeBlockClass(Relay));
   if Relay^.ClassKind = DriverClassSerial then
     Exit(InitializeSerialClass(Relay));
   if not (Relay^.ClassKind in [DriverClassKeyboardLight, DriverClassGamepad, DriverClassSensor]) then
@@ -200,6 +211,21 @@ begin
     CameraInstanceRunning(Relay);
     Exit;
   end;
+  if Relay^.ClassKind = DriverClassRandom then
+  begin
+    RandomInstanceRunning(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassInput then
+  begin
+    InputInstanceRunning(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassBlock then
+  begin
+    BlockInstanceRunning(Relay);
+    Exit;
+  end;
   if Relay^.ClassKind = DriverClassSerial then
   begin
     SerialInstanceRunning(Relay);
@@ -226,6 +252,21 @@ begin
     ServeCameraClass(Relay);
     Exit;
   end;
+  if Relay^.ClassKind = DriverClassRandom then
+  begin
+    ServeRandomClass(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassInput then
+  begin
+    ServeInputClass(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassBlock then
+  begin
+    ServeBlockClass(Relay);
+    Exit;
+  end;
   if Relay^.ClassKind = DriverClassSerial then
   begin
     ServeSerialClass(Relay);
@@ -247,6 +288,21 @@ begin
   if Relay^.ClassKind = DriverClassCamera then
   begin
     WithdrawCameraClass(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassRandom then
+  begin
+    WithdrawRandomClass(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassInput then
+  begin
+    WithdrawInputClass(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassBlock then
+  begin
+    WithdrawBlockClass(Relay);
     Exit;
   end;
   if Relay^.ClassKind = DriverClassSerial then

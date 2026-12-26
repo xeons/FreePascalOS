@@ -129,6 +129,7 @@ procedure RegisterPackage(Channel: Int64; const Folder: string; Modes: TStrings)
 var
   Manifest: TDriverManifest;
   Entry: TAbiDriverServiceDriver;
+  Policy: TAbiDriverServicePciPolicy;
   Mode: string;
 begin
   try
@@ -136,6 +137,9 @@ begin
     if Manifest.Name <> Folder then
       raise EManifest.Create('its name is not its folder''s');
     Entry := ManifestToServiceEntry(Manifest);
+    Policy := Default(TAbiDriverServicePciPolicy);
+    if ManifestIsPci(Manifest) then
+      Policy := ManifestToPciPolicy(Manifest);
   except
     on Problem: Exception do
     begin
@@ -151,6 +155,11 @@ begin
     else
       Entry.Flags := Entry.Flags and not DriverIndexUserMode;
   end;
+  { A PCI driver's grant policy first: its functions may be bound the
+    moment its entry is in. }
+  if (Policy.Header.Kind = DriverServiceRegisterPciPolicy) and
+     (SendMessage(Channel, @Policy, SizeOf(Policy), []) <> ErrorNone) then
+    Log(Format('the PCI grant policy of %s could not be sent', [Manifest.Name]));
   if SendMessage(Channel, @Entry, SizeOf(Entry), []) = ErrorNone then
     Log(Format('indexed %s %s (%d matches)', [Manifest.Name, Manifest.Version, Length(Manifest.Matches)]));
 end;

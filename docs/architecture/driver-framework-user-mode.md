@@ -1257,6 +1257,10 @@ drivers, since neither exists today and both are trivial); then a
 user-mode build of an existing simple DMA driver (AC'97 or the RTL8139)
 purely as a test of the DMA path under `crash-every`; then the first
 real one: the Realtek card reader.
+Built but the card reader: [U5 as built](driver-framework-user-mode-u5.md)
+(a policy sent after its function was bound is taken late; DMA needs
+interrupt remapping and a group of one; INTx needs the disable bit; the
+function is reset at bind, as VFIO's).
 
 **U6. Evaluate the "later" rows** with measurements from the dual-mode
 drivers: USB audio; USB network dongles; Bluetooth profiles into the

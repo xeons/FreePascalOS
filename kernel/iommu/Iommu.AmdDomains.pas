@@ -68,6 +68,7 @@ function StartAmdDmaRemapping(Mode: Integer): Boolean;
 implementation
 
 uses
+  Hal.InterruptRemapping,
   Runtime.Memory,
   Memory.Layout,
   Firmware.IvrsTable,
@@ -420,6 +421,7 @@ begin
   Operations.FlushAfterMap := @FlushAfterMap;
   Operations.AddReservedRegions := @AddReservedRegions;
   Operations.PollFaults := @PollFaults;
+  Operations.RemapsInterrupts := InterruptRemappingKind = RemappingAmd;
   Result := StartDmaRemapping(Operations, TDmaRemappingMode(Mode));
   if Result then
     BlockUnusedAmdDeviceEntries;

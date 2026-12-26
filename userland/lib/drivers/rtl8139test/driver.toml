@@ -1,0 +1,26 @@
+# The RTL8139 in user mode as the U5 tests' DMA path (driver.test=pci,
+# make user-mode-pci-qemu-test): loopback frames through DMA buffers of
+# the grant, its ports by call, INTx; a DMA outside the domain and an
+# unacknowledged interrupt on demand. Values from the kernel's
+# Drivers.Rtl8139 (Linux 7.3 drivers/net/ethernet/realtek/8139too.c).
+name = "rtl8139test"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "Linux 7.3 drivers/net/ethernet/realtek/8139too.c"
+mode = ["user"]
+protocol = "1.5"
+host = "per-device"
+memory-limit = "8M"
+test = true
+
+[[match]]
+bus = "pci"
+id = ["pci:v10ECd8139"]
+
+[grant]
+kind = "pci-function"
+dma = true
+ports = true
+
+[publishes]
+classes = ["test"]

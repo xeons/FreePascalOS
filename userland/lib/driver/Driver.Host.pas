@@ -37,8 +37,9 @@
 
   AddDevice's bus kind says which bus the grant is: a device's
   resources (TGrantBus), a USB interface (TGrantUsbBus, its ring
-  opened at once), an I2C device (TGrantI2cBus, the same) or a HID
-  collection (TGrantHidBus, the same).
+  opened at once), an I2C device (TGrantI2cBus, the same), a HID
+  collection (TGrantHidBus, the same) or a PCI function (TGrantPciBus,
+  protocol 1.5).
 
   Under DriverCheckStrictProtocol (driver.check=) a malformed message
   from the relay ends the host instead of being answered with an error.
@@ -107,7 +108,8 @@ uses
   Driver.GrantBus,
   Driver.GrantUsbBus,
   Driver.GrantI2cBus,
-  Driver.GrantHidBus;
+  Driver.GrantHidBus,
+  Driver.GrantPciBus;
 
 const
   OurLowestMajor = 1;
@@ -267,6 +269,8 @@ begin
   end
   else if Add.BusKind = DriverBusResources then
     FBus := TGrantBus.Create(Handles[0])
+  else if Add.BusKind = DriverBusPciFunction then
+    FBus := TGrantPciBus.Create(Handles[0])
   else
   begin
     CloseHandle(Handles[0]);

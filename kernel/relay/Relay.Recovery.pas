@@ -102,6 +102,7 @@ begin
     FailureInjectedCrash: Result := 'injected crash';
     FailureRestartAsked: Result := 'restart asked for';
     FailureDeviceGone: Result := 'the device was removed';
+    FailureDmaFault: Result := 'the device''s DMA reached memory it was not given';
   else
     Result := 'unknown';
   end;
@@ -118,6 +119,11 @@ begin
   ReleaseSpinLock(Relay^.Lock, PreviousLevel);
   if Relay^.Grant <> nil then
     RevokeDeviceGrant(PDeviceGrant(Relay^.Grant));
+  { A device the driver reached directly stops reaching memory, and the
+    driver stops reaching it, before the host is ended (the order at
+    teardown: bus mastering, the DMA domain). }
+  if Assigned(Relay^.Device.Fence) then
+    Relay^.Device.Fence(Relay^.Device.Context);
   for Index := 0 to GrantMaximumResources - 1 do
     if Relay^.Interrupts[Index] <> nil then
     begin
@@ -201,7 +207,7 @@ procedure EndInstance(Relay: PRelay; Failure: TRelayFailure);
 begin
   if (Relay^.KernelEnd <> nil) and (Relay^.Phase = PhaseRunning) and
      not (Failure in [FailureHostEnded, FailureInjectedCrash, FailureRestartAsked, FailureViolations,
-       FailureNotConfined, FailureDeviceGone]) then
+       FailureNotConfined, FailureDeviceGone, FailureDmaFault]) then
     StopCleanly(Relay, DriverMessageStopDevice)
   else if (Relay^.KernelEnd <> nil) and (Relay^.Phase = PhaseRunning) and (Failure = FailureDeviceGone) then
     StopCleanly(Relay, DriverMessageSurpriseRemoved);
@@ -221,6 +227,9 @@ begin
   CloseUsbStreams(Relay);
   ReclaimOutstandingRequests(Relay);
   Relay^.Device.Reset(Relay^.Device.Context);
+  { Only after the reset: the DMA the instance held. }
+  if Assigned(Relay^.Device.AfterReset) then
+    Relay^.Device.AfterReset(Relay^.Device.Context);
   ReleaseRingSection(Relay);
   if Relay^.Grant <> nil then
     DereferenceObject(Relay^.Grant);
