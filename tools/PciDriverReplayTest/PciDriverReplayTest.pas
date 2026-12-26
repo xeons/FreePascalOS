@@ -485,13 +485,51 @@ type
   protected
     function ReadDevice(Offset: LongWord): Byte; override;
     procedure WriteDevice(Offset: LongWord; Value: Byte); override;
+    function Serve(Queue: LongWord; Buffer: PByte; Bytes: LongWord): LongWord; override;
   public
     Select: Byte;
     Subselect: Byte;
+    { QEMU's virtio keyboard (keys, EV_LED's Num, Caps and Scroll Lock)
+      instead of its tablet. }
+    Keyboard: Boolean;
+    { The status queue's events as read: type, code, value. }
+    StatusEvents: array of array[0..2] of LongInt;
     Pending: array of array[0..3] of Word;
     { The event in the next buffer of the event queue. }
     procedure Send(Kind, Code: Word; Value: LongInt);
   end;
+
+function KeyboardConfig(Select, Subselect: Byte; out Bytes: TBytes): Byte;
+const
+  Name = 'QEMU Virtio Keyboard';
+begin
+  Bytes := nil;
+  case Select of
+    VirtioInputConfigIdName:
+      begin
+        SetLength(Bytes, Length(Name));
+        Move(Name[1], Bytes[0], Length(Name));
+      end;
+    VirtioInputConfigEventBits:
+      case Subselect of
+        EventKey:
+          begin
+            { KEY_ESC to KEY_KPDOT. }
+            SetLength(Bytes, 11);
+            FillChar(Bytes[0], 11, $FF);
+            Bytes[0] := $FE;
+          end;
+        { EV_LED: LED_NUML, LED_CAPSL, LED_SCROLLL, LED_COMPOSE,
+          LED_KANA (QEMU's virtio-input-hid). }
+        $11:
+          begin
+            SetLength(Bytes, 1);
+            Bytes[0] := $1F;
+          end;
+      end;
+  end;
+  Result := Length(Bytes);
+end;
 
 function InputConfig(Select, Subselect: Byte; out Bytes: TBytes): Byte;
 const
@@ -535,12 +573,27 @@ begin
   Result := Length(Bytes);
 end;
 
+function TInputModel.Serve(Queue: LongWord; Buffer: PByte; Bytes: LongWord): LongWord;
+begin
+  Result := 0;
+  if (Queue = 1) and (Bytes >= 8) then
+  begin
+    SetLength(StatusEvents, Length(StatusEvents) + 1);
+    StatusEvents[High(StatusEvents)][0] := PWord(Buffer)^;
+    StatusEvents[High(StatusEvents)][1] := PWord(Buffer + 2)^;
+    StatusEvents[High(StatusEvents)][2] := PLongInt(Buffer + 4)^;
+  end;
+end;
+
 function TInputModel.ReadDevice(Offset: LongWord): Byte;
 var
   Bytes: TBytes;
   Size: Byte;
 begin
-  Size := InputConfig(Select, Subselect, Bytes);
+  if Keyboard then
+    Size := KeyboardConfig(Select, Subselect, Bytes)
+  else
+    Size := InputConfig(Select, Subselect, Bytes);
   case Offset of
     0: Result := Select;
     1: Result := Subselect;
@@ -644,6 +697,88 @@ begin
     Check(Model.DmaFaults = 0, 'virtio-input: its buffers given back as they are read (no fault over 140 events)');
     Read1.Free;
     Read2.Free;
+  finally
+    Driver.Free;
+    Completer.Free;
+    Model.Free;
+  end;
+end;
+
+function StatusIs(Model: TInputModel; Index: LongInt; Code, Value: LongInt): Boolean;
+begin
+  Result := (Index < Length(Model.StatusEvents)) and (Model.StatusEvents[Index][0] = $11) and
+    (Model.StatusEvents[Index][1] = Code) and (Model.StatusEvents[Index][2] = Value);
+end;
+
+procedure TestVirtioInputLights;
+var
+  Model: TInputModel;
+  Driver: TVirtioInputDriver;
+  Completer: TListCompleter;
+  Classes: TClassDeviceList;
+  Read: TTestRequest;
+  Lights: TTestRequest;
+  Done: TCompletion;
+  Report: TAbiDriverInputReport;
+  Index: LongInt;
+  NextId: QWord;
+
+  function SetLights(Value: LongWord): Boolean;
+  begin
+    Inc(NextId);
+    Lights := TTestRequest.Create(NextId, DriverRequestControl, DriverControlInputLights, Value, 0);
+    Driver.StartRequest(Lights.Request);
+    Result := Completer.Find(NextId, Done) and (Done.Status = ErrorNone);
+    Lights.Free;
+    while Model.Process(1) do ;
+    Fire(Driver, Model);
+  end;
+
+begin
+  Model := TInputModel.Create($1052, $098000);
+  Model.Keyboard := True;
+  Model.Holding := True;
+  Model.Policy.Rights := DriverPciRightDma;
+  Completer := TListCompleter.Create;
+  Driver := TVirtioInputDriver.Create;
+  Driver.Completer := Completer;
+  NextId := 10;
+  try
+    Driver.AddDevice(Model, 'pci:0000:00:05.0', 1, nil);
+    Check(Driver.StartDevice(Classes) = ErrorNone, 'virtio-input lights: a keyboard starts');
+    Check(Model.Queues[1].Enabled = 1, 'virtio-input lights: its status queue enabled (virtinput_init_vqs)');
+    Read := TTestRequest.Create(1, DriverRequestRead, DriverControlInputEvent, 0, SizeOf(TAbiDriverInputReport));
+    Driver.StartRequest(Read.Request);
+    Move(Read.Buffer[0], Report, SizeOf(Report));
+    Check(Completer.Find(1, Done) and (Report.Capabilities = DriverInputKeys or DriverInputLights),
+      'virtio-input lights: published with keys and lock lights (EV_LED) ($' + IntToHex(Report.Capabilities, 2) + ')');
+    Read.Free;
+    Check(SetLights(0) and (Length(Model.StatusEvents) = 0),
+      'virtio-input lights: all off as the device starts: nothing sent (the input core passes changes)');
+    Check(SetLights(DriverInputLightCapsLock) and (Length(Model.StatusEvents) = 1) and StatusIs(Model, 0, 1, 1),
+      'virtio-input lights: Caps Lock on: EV_LED LED_CAPSL 1 on the status queue');
+    Check(SetLights(DriverInputLightCapsLock or DriverInputLightNumLock) and (Length(Model.StatusEvents) = 2) and
+      StatusIs(Model, 1, 0, 1), 'virtio-input lights: Num Lock on too: only LED_NUML sent');
+    Check(SetLights(DriverInputLightScrollLock) and (Length(Model.StatusEvents) = 5) and StatusIs(Model, 2, 0, 0) and
+      StatusIs(Model, 3, 1, 0) and StatusIs(Model, 4, 2, 1),
+      'virtio-input lights: Scroll Lock alone: LED_NUML 0, LED_CAPSL 0, LED_SCROLLL 1, in code order, no EV_SYN');
+    for Index := 1 to 40 do
+      SetLights(LongWord(Index and 1) * DriverInputLightCapsLock);
+    Check((Length(Model.StatusEvents) = 46) and (Model.DmaFaults = 0),
+      'virtio-input lights: status buffers given back as the device reads them (41 more changes, ' +
+      IntToStr(Length(Model.StatusEvents)) + ' events)');
+    Model.StatusEvents := nil;
+    Inc(NextId);
+    Lights := TTestRequest.Create(NextId, DriverRequestControl, DriverControlInputLights, 0, 0);
+    for Index := 1 to 20 do
+    begin
+      Lights.Request.Entry.Value := (Index and 1) * DriverInputLightNumLock;
+      Driver.StartRequest(Lights.Request);
+    end;
+    Lights.Free;
+    while Model.Process(1) do ;
+    Check(Length(Model.StatusEvents) = 16, Format('virtio-input lights: with the device not reading, the changes past ' +
+      'its 16 buffers are lost (virtinput_send_status), %d sent', [Length(Model.StatusEvents)]));
   finally
     Driver.Free;
     Completer.Free;
@@ -804,6 +939,7 @@ begin
   TestManifests;
   TestVirtioRng;
   TestVirtioInput;
+  TestVirtioInputLights;
   TestRtl8139;
   FinishChecks('pci-driver-replay-test');
 end.

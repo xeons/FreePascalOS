@@ -34,9 +34,19 @@
   The events of an EV_SYN frame go up as one input report through the
   relay (DriverControlInputEvent, Relay.InputClass); the first report
   publishes what the device has. Reports wait (at most MaximumWaiting)
-  while no read is posted. The status queue (1: LEDs and sounds, from
-  the kernel to the device) is not driven: the keyboard's lights stay
-  as the device has them.
+  while no read is posted.
+
+  The status queue (1) takes the keyboard's lock lights to the device,
+  as virtinput_status: a device whose EV_LED bitmap has LED_NUML,
+  LED_CAPSL or LED_SCROLLL is published with DriverInputLights, and the
+  relay's DriverControlInputLights (1.6) becomes one status event
+  (EV_LED, the light's code, 0 or 1) for each light the device has
+  whose state differs from the last sent, as the input core passes only
+  changed lights to a device (input_handle_event, the device's led
+  bits starting clear); no EV_SYN goes, as SYN_REPORT is not passed to
+  the device. Each event is an eight-byte buffer the device reads; one
+  given back is free again (virtinput_recv_status); with none free the
+  event is lost, as virtinput_send_status's failure loses it.
 }
 unit VirtioInput.Driver;
 
@@ -65,6 +75,13 @@ const
   EventKey = 1;
   EventRelative = 2;
   EventAbsolute = 3;
+  EventLight = $11;
+  { LED_NUML, LED_CAPSL, LED_SCROLLL; LED_CNT. }
+  LightNumLock = 0;
+  LightCapsLock = 1;
+  LightScrollLock = 2;
+  LightCount = 16;
+  StatusBuffers = 16;
   SyncReport = 0;
   SyncDropped = 3;
   EventBuffers = 64;
@@ -78,6 +95,13 @@ type
     FDevice: TVirtioPciDevice;
     FQueue: TVirtqueue;
     FEvents: TPciDmaBuffer;
+    FStatusQueue: TVirtqueue;
+    FStatus: TPciDmaBuffer;
+    FStatusFree: array[0..StatusBuffers - 1] of Boolean;
+    { The lights the device has (EV_LED bits) and their state last sent
+      (input_dev's led bits). }
+    FLights: Word;
+    FLightsShown: Word;
     FInterrupt: TDeviceInterrupt;
     FReads: array of TDriverRequest;
     FWaiting: array of TAbiDriverInputReport;
@@ -92,6 +116,9 @@ type
     procedure Send(const Report: TAbiDriverInputReport);
     procedure Answer;
     procedure TakeEvent(Kind, Code: Word; Value: LongInt);
+    procedure ReclaimStatus;
+    function SendStatus(Kind, Code: Word; Value: LongInt): Boolean;
+    procedure SetLights(Wanted: LongWord);
   public
     destructor Destroy; override;
     function Name: string; override;
@@ -114,6 +141,8 @@ begin
   FDevice.Free;
   if (FEvents <> nil) and (FPci <> nil) then
     FPci.FreeDma(FEvents);
+  if (FStatus <> nil) and (FPci <> nil) then
+    FPci.FreeDma(FStatus);
   inherited Destroy;
 end;
 
@@ -175,6 +204,7 @@ var
   Size: Byte;
   Text: TBytes;
   Capabilities: LongWord;
+  Code: LongInt;
 
   procedure ReadAxis(Code: Byte; var Axis: TAbiDriverInputAxis);
   begin
@@ -218,6 +248,13 @@ begin
     ReadAxis(0, FPublished.AxisX);
     ReadAxis(1, FPublished.AxisY);
   end;
+  { virtinput_cfg_bits(EV_LED, ledbit, LED_CNT). }
+  FLights := 0;
+  for Code := 0 to LightCount - 1 do
+    if ConfigBit(VirtioInputConfigEventBits, EventLight, LongWord(Code)) then
+      FLights := FLights or (1 shl Code);
+  if (FLights and ((1 shl LightNumLock) or (1 shl LightCapsLock) or (1 shl LightScrollLock))) <> 0 then
+    Capabilities := Capabilities or DriverInputLights;
   FPublished.Capabilities := Capabilities;
   WriteLn(StdErr, 'virtio-input: "', StrPas(@FPublished.Name[0]), '", capabilities $',
     IntToHex(Capabilities, 2));
@@ -248,9 +285,17 @@ begin
     FDevice.NegotiateFeatures(0);
     FInterrupt := FDevice.ConnectInterrupt;
     FQueue := FDevice.SetUpQueue(0, EventBuffers);
+    { virtinput_init_vqs: the events and the status queue. }
+    FStatusQueue := FDevice.SetUpQueue(1, StatusBuffers);
     Status := FPci.AllocateDma(EventBuffers * EventBytes, 0, FEvents);
     if Status <> ErrorNone then
       raise EVirtio.CreateFmt('no DMA buffer (error %d)', [Status]);
+    Status := FPci.AllocateDma(StatusBuffers * EventBytes, 0, FStatus);
+    if Status <> ErrorNone then
+      raise EVirtio.CreateFmt('no DMA buffer (error %d)', [Status]);
+    for Index := 0 to StatusBuffers - 1 do
+      FStatusFree[Index] := True;
+    FLightsShown := 0;
     Describe;
     FDevice.DriverReady;
     { virtinput_fill_evt: as many buffers as the queue takes. }
@@ -349,8 +394,79 @@ begin
   end;
 end;
 
+{ virtinput_recv_status: the status buffers the device read, free. }
+procedure TVirtioInputDriver.ReclaimStatus;
+var
+  Token: PtrUInt;
+  Written: LongWord;
+begin
+  if FStatusQueue = nil then
+    Exit;
+  while FStatusQueue.TakeUsed(Token, Written) do
+    if Token < StatusBuffers then
+      FStatusFree[Token] := True;
+end;
+
+{ virtinput_send_status: one event to the device; False if it was lost
+  (no buffer free). }
+function TVirtioInputDriver.SendStatus(Kind, Code: Word; Value: LongInt): Boolean;
+var
+  Index: LongInt;
+  Event: PByte;
+  Segment: TVirtqSegment;
+begin
+  Result := False;
+  ReclaimStatus;
+  for Index := 0 to StatusBuffers - 1 do
+    if FStatusFree[Index] then
+    begin
+      Event := FStatus.Address + LongWord(Index) * EventBytes;
+      PWord(Event)^ := NtoLE(Kind);
+      PWord(Event + 2)^ := NtoLE(Code);
+      PLongInt(Event + 4)^ := NtoLE(Value);
+      Segment.DeviceAddress := FStatus.DeviceAddress + LongWord(Index) * EventBytes;
+      Segment.Length := EventBytes;
+      Segment.Writable := False;
+      if not FStatusQueue.Add([Segment], PtrUInt(Index)) then
+        Exit;
+      FStatusFree[Index] := False;
+      FStatusQueue.Kick;
+      Exit(True);
+    end;
+end;
+
+{ The relay's lock lights (DriverInputLight* bits, Linux's LED codes):
+  the lights the device has that changed, as the input core passes
+  them on. }
+procedure TVirtioInputDriver.SetLights(Wanted: LongWord);
+var
+  Code: LongInt;
+  Bit: Word;
+begin
+  for Code := LightNumLock to LightScrollLock do
+  begin
+    Bit := 1 shl Code;
+    if ((FLights and Bit) = 0) or (((Wanted and Bit) <> 0) = ((FLightsShown and Bit) <> 0)) then
+      Continue;
+    FLightsShown := FLightsShown xor Bit;
+    if not SendStatus(EventLight, Code, Ord((Wanted and Bit) <> 0)) then
+      WriteLn(StdErr, 'virtio-input: no status buffer free, a light''s change lost');
+  end;
+end;
+
 procedure TVirtioInputDriver.StartRequest(const Request: TDriverRequest);
 begin
+  if (Request.Entry.Operation = DriverRequestControl) and (Request.Entry.Code = DriverControlInputLights) then
+  begin
+    if FStatusQueue = nil then
+    begin
+      Complete(Request, ErrorNoDevice, 0);
+      Exit;
+    end;
+    SetLights(LongWord(Request.Entry.Value));
+    Complete(Request, ErrorNone, 0);
+    Exit;
+  end;
   if (Request.Entry.Operation <> DriverRequestRead) or (Request.Entry.Code <> DriverControlInputEvent) or
      (Request.Data = nil) or (Request.Entry.BufferLength < 8) then
   begin
@@ -397,6 +513,7 @@ begin
   end;
   if Taken then
     FQueue.Kick;
+  ReclaimStatus;
   if not FDevice.UsesMsix then
     Interrupt.Acknowledge;
 end;

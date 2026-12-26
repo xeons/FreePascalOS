@@ -36,10 +36,12 @@
   (Driver.I2cReplay); a HID collection's bus (Driver.HidBus, modelled
   there too) over its grant (Driver.GrantHidBus); a PCI function's bus
   (Driver.PciBus: configuration space, BARs, interrupts, DMA) over its
-  grant (Driver.GrantPciBus; modelled for tests by Driver.PciModel,
-  built with the tests, beside the kernel's policy unit) and the virtio
-  PCI transport on it (Driver.VirtioPci); a driver package's manifest
-  (Driver.Manifest).
+  grant (Driver.GrantPciBus; modelled for tests and test drivers by
+  Driver.PciModel, with the kernel's policy unit) and the virtio
+  PCI transport on it (Driver.VirtioPci); the kernel's MMC/SD card core
+  (kernel/drivers/mmc's Drivers.Mmc.*, built with DRIVER_LIBRARY over
+  Driver.MmcPlatform) and a card on it as a disk of the block class
+  (Driver.MmcCard); a driver package's manifest (Driver.Manifest).
   /bin/driverhost runs one driver package from /lib/drivers with it.
 }
 unit Driver.Contents;
@@ -69,7 +71,10 @@ uses
   Driver.UsbAccessRules,
   Driver.PciBus,
   Driver.GrantPciBus,
-  Driver.VirtioPci;
+  Driver.PciModel,
+  Driver.VirtioPci,
+  Driver.MmcPlatform,
+  Driver.MmcCard;
 
 implementation
 

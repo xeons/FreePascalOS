@@ -34,6 +34,13 @@
   After a restart (and after the device goes) keys and buttons held are
   let go, so nothing stays pressed for programs.
 
+  A device published with lock lights (DriverInputLights, 1.6) is sent
+  the state of its keyboard's (DriverControlInputLights: Num, Caps and
+  Scroll Lock as Linux's LED codes) when a lock key changes it, once it
+  is published (as Linux's keyboard handler does at kbd_start) and
+  again after a restart: one request at a time from the relay's worker,
+  the newest state replacing one not yet sent.
+
   Linux's key codes 1-88 are set 1 scan codes; the rest of a keyboard's
   (the navigation block, the right-hand modifiers, the keypad's Enter
   and slash, the logo keys, the media keys) are E0 codes, as
@@ -133,6 +140,12 @@ type
     Running: Boolean;
     Withdrawn: Boolean;
     Name: array[0..23] of Char;
+    { The lock lights for the device (DriverInputLight* bits), owed
+      when not yet sent; one request in flight at a time. }
+    LightsWanted: LongWord;
+    LightsOwed: Boolean;
+    LightsInFlight: Boolean;
+    LightsRequest: TIoRequest;
   end;
 
 var
@@ -194,6 +207,28 @@ begin
     (ScanCode <> ScanScrollLock);
 end;
 
+{ The keyboard's lock lights (Drivers.KeyboardTranslation's Light*
+  bits) as DriverInputLight* bits. }
+function DeviceLights(Lights: Byte): LongWord;
+begin
+  Result := 0;
+  if (Lights and LightNumLock) <> 0 then
+    Result := Result or DriverInputLightNumLock;
+  if (Lights and LightCapsLock) <> 0 then
+    Result := Result or DriverInputLightCapsLock;
+  if (Lights and LightScrollLock) <> 0 then
+    Result := Result or DriverInputLightScrollLock;
+end;
+
+{ Part's lock held: the lights owed to a device that has them. }
+procedure OweLights(Part: PInputRelay);
+begin
+  if ((Part^.Capabilities and DriverInputLights) = 0) or (Part^.Keyboard = nil) then
+    Exit;
+  Part^.LightsWanted := DeviceLights(KeyboardLights(Part^.Keys));
+  Part^.LightsOwed := True;
+end;
+
 { Part's lock held. }
 procedure SendKey(Part: PInputRelay; ScanCode: Word; Released: Boolean);
 begin
@@ -201,7 +236,8 @@ begin
     Exit;
   if not Released then
     RequestIdleWake(IdleWakeKeyboard, ScanCode);
-  TranslateKey(Part^.Keys, Byte(ScanCode), (ScanCode and ExtendedKey) <> 0, Released);
+  if TranslateKey(Part^.Keys, Byte(ScanCode), (ScanCode and ExtendedKey) <> 0, Released) then
+    OweLights(Part);
 end;
 
 { The repeat timer's call (dispatch level). }
@@ -306,6 +342,7 @@ end;
 procedure TakePublished(Part: PInputRelay; constref Report: TAbiDriverInputReport);
 var
   Name: array[0..DriverInputNameLength - 1] of Char;
+  PreviousLevel: TPriorityLevel;
 begin
   if Part^.Published then
     Exit;
@@ -336,8 +373,16 @@ begin
   end;
   if Part^.PointerNoted then
     DebugWrite(', pointing device');
+  if (Part^.Capabilities and DriverInputLights) <> 0 then
+    DebugWrite(', lock lights');
   DebugWriteLine('');
   DebugEndMessage;
+  { kbd_start: the device shown the lights as they are. }
+  PreviousLevel := AcquireSpinLock(Part^.Lock);
+  OweLights(Part);
+  ReleaseSpinLock(Part^.Lock, PreviousLevel);
+  if Part^.LightsOwed then
+    SignalEvent(Part^.Relay^.Work);
 end;
 
 procedure TakeKey(Part: PInputRelay; Code: Word; Value: LongInt);
@@ -388,6 +433,8 @@ begin
   else if Part^.RepeatScanCode <> ScanCode then
     SendKey(Part, ScanCode, False);
   ReleaseSpinLock(Part^.Lock, PreviousLevel);
+  if Part^.LightsOwed then
+    SignalEvent(Part^.Relay^.Work);
 end;
 
 procedure TakeEvents(Part: PInputRelay; constref Report: TAbiDriverInputReport);
@@ -533,20 +580,72 @@ procedure InputInstanceRunning(Relay: PRelay);
 var
   Part: PInputRelay;
   Index: LongInt;
+  PreviousLevel: TPriorityLevel;
 begin
   Part := PartOf(Relay);
   if (Part = nil) or Part^.Withdrawn then
     Exit;
-  { The last instance's keys are not held any more. }
+  { The last instance's keys are not held any more; its lights are sent
+    to the new one. }
   if Part^.Running then
+  begin
     ReleaseEverything(Part);
+    PreviousLevel := AcquireSpinLock(Part^.Lock);
+    OweLights(Part);
+    ReleaseSpinLock(Part^.Lock, PreviousLevel);
+  end;
   Part^.Running := True;
   for Index := 0 to InputReads - 1 do
     PostRead(@Part^.Reads[Index]);
 end;
 
-procedure ServeInputClass(Relay: PRelay);
+procedure LightsDone(Request: PIoRequest);
+var
+  Part: PInputRelay;
 begin
+  Part := PInputRelay(Request^.CompletionContext);
+  Part^.LightsInFlight := False;
+  { Not taken (the instance ended first): the next one is sent them at
+    its start. }
+  if (Request^.Status <> ErrorNone) and (Request^.Status <> ErrorNoDevice) then
+    Part^.LightsOwed := True;
+  if Part^.LightsOwed then
+    SignalEvent(Part^.Relay^.Work);
+end;
+
+procedure ServeInputClass(Relay: PRelay);
+var
+  Part: PInputRelay;
+  PreviousLevel: TPriorityLevel;
+  Lights: LongWord;
+  Send: Boolean;
+begin
+  Part := PartOf(Relay);
+  if (Part = nil) or Part^.Withdrawn then
+    Exit;
+  Send := False;
+  Lights := 0;
+  PreviousLevel := AcquireSpinLock(Part^.Lock);
+  if Part^.LightsOwed and not Part^.LightsInFlight and Part^.Running then
+  begin
+    Part^.LightsOwed := False;
+    Part^.LightsInFlight := True;
+    Lights := Part^.LightsWanted;
+    Send := True;
+  end;
+  ReleaseSpinLock(Part^.Lock, PreviousLevel);
+  if not Send then
+    Exit;
+  FillMemory(@Part^.LightsRequest, SizeOf(TIoRequest), 0);
+  Part^.LightsRequest.Operation := IoFunctionControl;
+  Part^.LightsRequest.Device := Relay^.ClassDevice;
+  Part^.LightsRequest.ControlCode := DriverControlInputLights;
+  Part^.LightsRequest.ControlArgument := Lights;
+  Part^.LightsRequest.Status := StatusPending;
+  Part^.LightsRequest.CompletionRoutine := @LightsDone;
+  Part^.LightsRequest.CompletionContext := Part;
+  if SendRelayRequest(Relay, Part^.LightsRequest) <> StatusPending then
+    Part^.LightsInFlight := False;
 end;
 
 procedure WithdrawInputClass(Relay: PRelay);

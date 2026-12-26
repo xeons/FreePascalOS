@@ -1257,10 +1257,12 @@ drivers, since neither exists today and both are trivial); then a
 user-mode build of an existing simple DMA driver (AC'97 or the RTL8139)
 purely as a test of the DMA path under `crash-every`; then the first
 real one: the Realtek card reader.
-Built but the card reader: [U5 as built](driver-framework-user-mode-u5.md)
-(a policy sent after its function was bound is taken late; DMA needs
-interrupt remapping and a group of one; INTx needs the disable bit; the
-function is reset at bind, as VFIO's).
+Built: [U5 as built](driver-framework-user-mode-u5.md) (a policy sent
+after its function was bound is taken late; DMA needs interrupt
+remapping and a group of one; INTx needs the disable bit; the function
+is reset at bind, as VFIO's; the card reader with the kernel's MMC/SD
+core built into libdriver, its accesses replayed against Linux's own
+code; an input device's lock lights in protocol 1.6).
 
 **U6. Evaluate the "later" rows** with measurements from the dual-mode
 drivers: USB audio; USB network dongles; Bluetooth profiles into the

@@ -35,7 +35,10 @@ driver.disable=rtl8139 (the kernel's own driver kept off the card):
     relay; it keeps being read after crash-every=2;
   - virtio-input: the keyboard (relaykeyboardN) and the tablet are
     published; keys sent with QEMU's sendkey and the tablet's motion
-    come through as reports;
+    come through as reports; Caps Lock pressed on it lights it: the
+    relay's lock lights (DriverControlInputLights, 1.6) go out on its
+    status queue (QEMU's info virtio-queue-status) and reach QEMU's
+    keyboard state (its VNC display's vnc_key_guest_leds trace);
   - rtl8139test: frames looped back through its DMA buffers alike; the
     same while it crashes every 2 s; its host exiting, its DMA going
     outside the domain (an IOMMU fault: the instance ends, the host is
@@ -49,9 +52,17 @@ A machine without an IOMMU (iommu=off) refuses rtl8139test DMA
 (no DMA: no IOMMU translates it; its start fails); with
 driver.dma-without-iommu=unconfined it is given unconfined DMA and loops.
 
+The card reader's machine (rtsx; make rtsx-pci-qemu-test runs it alone)
+has QEMU's pci-testdev, which rtsxtest binds: the rtsx-pci driver whole
+on a modelled RTS525A with a modelled 16 MiB SD card (there is no QEMU
+card reader). The card comes up and is published through the block
+class as a disk of the block layer (its size, "SD card"); the shell's dd
+reads its blocks (the model's pattern, compared by SHA-256), writes
+blocks elsewhere and reads them back, and the relay counts the requests.
+
     test-user-mode-pci-drivers.py <esp-directory> <system-disk-image>
 
-PCI_TESTS= picks machines (intel, amd, none, unconfined).
+PCI_TESTS= picks machines (intel, amd, none, unconfined, rtsx).
 """
 
 import os
@@ -79,7 +90,7 @@ PREFIX = '[user-mode-pci-drivers] '
 BASE_OPTIONS = 'driver.test=pci driver.mode=virtio-rng:user driver.disable=rtl8139'
 VIRTIO = 'disable-legacy=on,iommu_platform=on'
 DEVICES = ['-device', 'virtio-rng-pci,' + VIRTIO,
-           '-device', 'virtio-keyboard-pci,' + VIRTIO,
+           '-device', 'virtio-keyboard-pci,id=keyboard,' + VIRTIO,
            '-device', 'virtio-tablet-pci,' + VIRTIO,
            '-netdev', 'user,id=net0', '-device', 'rtl8139,netdev=net0']
 
@@ -271,9 +282,33 @@ def wait_restart(machine, start, failure, seconds=30):
     return bool(recovered), again
 
 
+def status_used(machine):
+    """The virtio keyboard's status queue's used index (-1 unknown)."""
+    text = machine.monitor('info virtio-queue-status /machine/peripheral/keyboard/virtio-backend 1')
+    found = re.search(r'used_idx:\s+(\d+)', text)
+    return int(found.group(1)) if found else -1
+
+
+def guest_lights(trace_path):
+    """The keyboard lights QEMU's VNC display was last told (caps, num,
+    scroll), None if never."""
+    try:
+        with open(trace_path, 'r', errors='replace') as trace:
+            found = re.findall(r'vnc_key_guest_leds\D*caps (\d),? num (\d),? scroll (\d)', trace.read())
+    except OSError:
+        return None
+    return tuple(int(value) for value in found[-1]) if found else None
+
+
 def run_iommu(name, iommu_device, bound_dma):
+    trace_path = os.path.join(build_directory, 'user-mode-pci-qemu-test-' + name + '-trace.log')
+    if os.path.exists(trace_path):
+        os.remove(trace_path)
     machine = Machine(name, 'intremap=on iommu=on ' + BASE_OPTIONS,
-                      ['-device', iommu_device] + DEVICES, 'q35,kernel-irqchip=split', '2G')
+                      ['-device', iommu_device] + DEVICES +
+                      ['-vnc', 'unix:' + os.path.join(build_directory, 'user-mode-pci-qemu-test-' + name + '-vnc.sock'),
+                       '-trace', 'enable=vnc_key_guest_leds,file=' + trace_path],
+                      'q35,kernel-irqchip=split', '2G')
     shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 180)
     machine.check('the shell runs', shell)
     if not shell:
@@ -323,6 +358,29 @@ def run_iommu(name, iommu_device, bound_dma):
                   'xyZ' in machine.text(start))
     machine.serial_in.write(b'\x15')
     machine.collect(1)
+    # Caps Lock on the virtio keyboard: its light, through the relay's
+    # lights request and the status queue, to QEMU's keyboard state.
+    before = status_used(machine)
+    # The lights sent at publication (the system's Num Lock, on at boot).
+    shown = guest_lights(trace_path)
+    machine.check('the keyboard was sent its lights when published (%s)' % (shown,),
+                  shown is not None and shown[0] == 0)
+    if shown is None:
+        shown = (0, 0, 0)
+    machine.monitor('sendkey caps_lock')
+    machine.collect(2)
+    after = status_used(machine)
+    machine.check('Caps Lock on the virtio keyboard sends its light on the status queue (used %d, then %d)' %
+                  (before, after), after > before >= 0)
+    machine.check('and QEMU\'s keyboard shows Caps Lock (%s)' % (guest_lights(trace_path),),
+                  guest_lights(trace_path) == (1,) + shown[1:])
+    machine.monitor('sendkey caps_lock')
+    machine.collect(2)
+    machine.check('Caps Lock again puts it out (%s)' % (guest_lights(trace_path),),
+                  guest_lights(trace_path) == shown)
+    machine.check('the relay says the keyboard has lock lights',
+                  re.search(r'virtio-input: input device "[^"]*Keyboard[^"]*", keyboard relaykeyboard\d+, lock lights',
+                            machine.text()))
     text, ok = machine.run('drivers', 'DRIVERS0B')
     machine.check('the keys and the motion are virtio-input\'s completed reports',
                   'virtio-input (process' not in machine.text(start) and
@@ -420,7 +478,69 @@ def run_without_iommu(name, options, expect_dma):
     return machine.report(name)
 
 
-wanted = os.environ.get('PCI_TESTS', 'intel,amd,none,unconfined').split(',')
+def card_pattern(first_block, count):
+    """The model card's blocks (RtsxReaderModel's TModelSdCard: byte i of
+    the card is i * 7 + i div 512, modulo 256)."""
+    first = first_block * 512
+    return bytes(((first + index) * 7 + (first + index) // 512) & 0xFF for index in range(count * 512))
+
+
+def sha256_of(text):
+    found = re.search(r'\b([0-9a-f]{64})\b', text)
+    return found.group(1) if found else ''
+
+
+def run_rtsx(name):
+    import hashlib
+    machine = Machine(name, 'driver.test=pci', ['-device', 'pci-testdev'])
+    shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 180)
+    machine.check('the shell runs', shell)
+    if not shell:
+        machine.stop()
+        return machine.report(name)
+    text, ok = machine.run('drivers index', 'INDEX')
+    machine.check('drivers index lists the rtsxtest test driver',
+                  ok and re.search(r'rtsxtest 1\.0\.0  user mode only, test', text))
+    machine.check('rtsxtest runs', running(machine, 'rtsxtest', 90))
+    machine.wait_for('SD card', 30)
+    machine.collect(2)
+    found = re.search(r'\[block\] (disk\d+): [^\r\n]*\(32768 blocks of 512 bytes\) SD card', machine.text())
+    machine.check('the card is published through the block class: ' + (found.group(0) if found else 'no disk'),
+                  found)
+    if not found:
+        machine.stop()
+        return machine.report(name)
+    disk = found.group(1)
+    text, ok = machine.run('dd if=/dev/%s of=/dev/null bs=512 count=1' % disk, 'PROBE')
+    machine.check('dd opens the disk', ok)
+    if not ok:
+        print(PREFIX + 'dd: ' + ' '.join(text.split()[-40:]))
+    text, ok = machine.run('dd if=/dev/%s bs=512 skip=1000 count=8 2>/dev/null | sha256sum' % disk, 'READ')
+    expected = hashlib.sha256(card_pattern(1000, 8)).hexdigest()
+    machine.check('dd reads its blocks 1000-1007, the card\'s (%s)' % sha256_of(text), sha256_of(text) == expected)
+    text, ok = machine.run('dd if=/dev/%s bs=4096 skip=2 count=64 2>/dev/null | sha256sum' % disk, 'READLONG')
+    expected = hashlib.sha256(card_pattern(16, 512)).hexdigest()
+    machine.check('and 256 KiB in 4 KiB pieces (%s)' % sha256_of(text), sha256_of(text) == expected)
+    text, ok = machine.run('drivers', 'BEFORE')
+    before = re.search(r'driver rtsxtest[^\n]*\n[^\n]*\n\s*requests (\d+) submitted', text)
+    text, ok = machine.run('dd if=/dev/%s of=/tmp/blocks bs=512 skip=1000 count=8 2>/dev/null && '
+                           'dd if=/tmp/blocks of=/dev/%s bs=512 seek=3000 count=8 2>/dev/null && sync' % (disk, disk),
+                           'WRITE', 60)
+    machine.check('dd writes blocks 3000-3007', ok)
+    text, ok = machine.run('dd if=/dev/%s bs=512 skip=3000 count=8 2>/dev/null | sha256sum' % disk, 'READBACK')
+    expected = hashlib.sha256(card_pattern(1000, 8)).hexdigest()
+    machine.check('they read back as written (%s)' % sha256_of(text), sha256_of(text) == expected)
+    text, ok = machine.run('drivers', 'AFTER')
+    after = re.search(r'driver rtsxtest[^\n]*\n[^\n]*\n\s*requests (\d+) submitted', text)
+    machine.check('the relay took them as requests (%s, then %s)' %
+                  (before.group(1) if before else '?', after.group(1) if after else '?'),
+                  before and after and int(after.group(1)) > int(before.group(1)))
+    machine.check('the driver host did not restart', 'rtsxtest (process' not in machine.text())
+    machine.stop()
+    return machine.report(name)
+
+
+wanted = os.environ.get('PCI_TESTS', 'intel,amd,none,unconfined,rtsx').split(',')
 passed = True
 if 'intel' in wanted:
     passed = run_iommu('intel', 'intel-iommu,intremap=on,caching-mode=on', 'DMA in a domain of its own') and passed
@@ -430,6 +550,8 @@ if 'none' in wanted:
     passed = run_without_iommu('none', '', False) and passed
 if 'unconfined' in wanted:
     passed = run_without_iommu('unconfined', 'driver.dma-without-iommu=unconfined', True) and passed
+if 'rtsx' in wanted:
+    passed = run_rtsx('rtsx') and passed
 if not passed:
     print('USER-MODE PCI DRIVER TEST FAILED')
     sys.exit(1)

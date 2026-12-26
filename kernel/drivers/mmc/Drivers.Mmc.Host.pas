@@ -60,8 +60,11 @@ unit Drivers.Mmc.Host;
 
 interface
 
+{ The same source is built into libdriver for user-mode hosts (U5's
+  card reader, DRIVER_LIBRARY): there Driver.MmcPlatform gives the
+  claim, the clock, the sleep and the light. }
 uses
-  Kernel.Mutex;
+  {$ifdef DRIVER_LIBRARY}Driver.MmcPlatform{$else}Kernel.Mutex{$endif};
 
 const
   { Capabilities (MMC_CAP_*, MMC_CAP2_*). }
@@ -78,6 +81,12 @@ const
   { MMC_CAP2_FULL_PWR_CYCLE: the host can cut the card's power, so the
     voltage chosen comes with a power cycle (mmc_select_voltage). }
   MmcCapFullPowerCycle = LongWord(1) shl 5;
+  { MMC_CAP2_NO_MMC: the slot takes SD cards only, so no MMC is tried
+    (mmc_rescan_try_freq). }
+  MmcCapNoMmc = LongWord(1) shl 6;
+  { MMC_CAP2_NO_WRITE_PROTECT: the slot's write-protect switch is not
+    wired, so a card is never read only by it (mmc_sd_get_ro). }
+  MmcCapNoWriteProtect = LongWord(1) shl 7;
   { The UHS-I bus speed modes (MMC_CAP_UHS_SDR12 .. _DDR50, the same
     bits as Linux's). }
   MmcCapUhsSdr12 = LongWord(1) shl 16;
@@ -270,10 +279,10 @@ function HighestBit(Value: LongWord): Integer;
 implementation
 
 uses
-  Runtime.Memory,
+  Runtime.Memory{$ifndef DRIVER_LIBRARY},
   Kernel.Clock,
   Kernel.Scheduler,
-  Io.Lights;
+  Io.Lights{$endif};
 
 procedure InitializeMmcHost(Host: PMmcHost);
 begin
@@ -599,6 +608,8 @@ end;
 
 function MmcCardIsReadOnly(Host: PMmcHost): Boolean;
 begin
+  if (Host^.Capabilities and MmcCapNoWriteProtect) <> 0 then
+    Exit(False);
   Result := Assigned(Host^.Operations.ReadOnly) and Host^.Operations.ReadOnly(Host^.Context);
 end;
 

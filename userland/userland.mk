@@ -618,11 +618,19 @@ $(DEVICES_LIBRARY): $(CORE_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/devi
 
 # libdriver: what user-mode drivers are built on (the device bus over a
 # grant, recorded or replayed; the driver object layer; the request
-# stream and the host's dispatcher).
-$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
+# stream and the host's dispatcher). The kernel's MMC/SD core
+# (kernel/drivers/mmc, Io.MmcCardRegisters) is built into it with
+# DRIVER_LIBRARY, over Driver.MmcPlatform; the modelled PCI function
+# (Driver.PciModel, with the kernel's configuration policy,
+# Relay.PciPolicy) for test drivers on a model, such as rtsxtest.
+DRIVER_LIBRARY_MMC_SOURCES := $(filter-out %/Drivers.Mmc.Block.pas,$(wildcard kernel/drivers/mmc/Drivers.Mmc.*.pas)) \
+	kernel/io/Io.MmcCardRegisters.pas
+$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas) $(DRIVER_LIBRARY_MMC_SOURCES) \
+		kernel/relay/Relay.PciPolicy.pas
 	@rm -rf $(DRIVER_LIBRARY_OBJECTS)
 	@mkdir -p $(DRIVER_LIBRARY_OBJECTS)
-	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/driver \
+	$(TARGET_FPC) $(USER_FLAGS) -dDRIVER_LIBRARY -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/driver -Fukernel/drivers/mmc -Fukernel/io -Fukernel/relay \
 		-FU$(DRIVER_LIBRARY_OBJECTS) userland/lib/driver/Driver.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdriver.so -o $@ \
 		$(DRIVER_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
@@ -653,6 +661,9 @@ $(USER_DRIVER_OUTPUT)/goodix-fingerprint.so: $(wildcard userland/system/fingerpr
 # must rebuild the user-mode driver too).
 $(USER_DRIVER_OUTPUT)/hid-sensor-hub.so: kernel/drivers/hid/Drivers.HidSensors.pas \
 	kernel/drivers/hid/Drivers.HidFieldTable.pas
+# The card reader's test driver: rtsx-pci's units on the reader model.
+DRIVER_EXTRA_UNITS_rtsxtest := -Fuuserland/lib/drivers/rtsx-pci
+$(USER_DRIVER_OUTPUT)/rtsxtest.so: $(wildcard userland/lib/drivers/rtsx-pci/*.pas)
 $(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas) $$(wildcard userland/lib/drivers/$$*/driver.toml)
 	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
 	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)

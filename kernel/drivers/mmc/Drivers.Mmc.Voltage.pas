@@ -52,7 +52,7 @@ function MmcHostSetUhsVoltage(Host: PMmcHost): Boolean;
 implementation
 
 uses
-  Kernel.Scheduler;
+  {$ifdef DRIVER_LIBRARY}Driver.MmcPlatform{$else}Kernel.Scheduler{$endif};
 
 const
   SdSwitchVoltage = 11;

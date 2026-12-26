@@ -13,7 +13,7 @@ design.
 |---|---|---|
 | U0 to U2 | built | [U0](driver-framework-user-mode-u0.md), [U1](driver-framework-user-mode-u1.md), [U2](driver-framework-user-mode-u2.md) |
 | **U4** | built: host tests and the QEMU test pass; at24 reads QEMU's EEPROM through the i801 SMBus host in user mode, also while crashing every 2 s; i2ctest reaches every grant kind on the SSDT's test device; the virtual sensor hub's light sensor runs through hid-sensor-hub in both modes; the Framework 16's sensor hub untested in user mode | `kernel/relay` (`Relay.I2cDevices`, `Relay.I2cPolicy`, `Relay.AcpiGrant`, `Relay.AcpiCalls`, `Relay.PlatformGrants`, `Relay.HidCollections`, `Relay.SensorClass`, `Relay.VirtualHidSensor`), `kernel/io` (`Io.I2cSmbus`, `Io.HidFunctions`, GPIO outputs in `Io.GpioControllers`), `kernel/drivers/i2c` (`Drivers.I801Smbus*`), `kernel/drivers/gpio/Drivers.GpioSimulator.pas`, `kernel/drivers/hid` (`Drivers.HidSensorHub`, i2c-hid's sensor hub sub-node), `userland/lib/driver` (`Driver.I2cBus`, `Driver.GrantI2cBus`, `Driver.I2cReplay`, `Driver.HidBus`, `Driver.GrantHidBus`), `userland/lib/drivers/{at24,i2ctest,hid-sensor-hub}` |
-| U5 | built but the card reader: [U5 as built](driver-framework-user-mode-u5.md) | |
+| U5 | built: [U5 as built](driver-framework-user-mode-u5.md) | |
 | U6 | not started | |
 
 ## What exists

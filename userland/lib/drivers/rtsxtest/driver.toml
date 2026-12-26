@@ -1,0 +1,23 @@
+# The rtsx-pci driver whole on a modelled RTS525A reader with a modelled
+# SD card (RtsxTest.Driver, driver.test=pci, make rtsx-pci-qemu-test):
+# the card a disk of the block class, read and written from the shell.
+# Bound to QEMU's pci-testdev, which it does not touch.
+name = "rtsxtest"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "Linux 7.3.7 drivers/misc/cardreader/rtsx_pcr.c, drivers/mmc/host/rtsx_pci_sdmmc.c"
+mode = ["user"]
+protocol = "1.5"
+host = "per-device"
+memory-limit = "64M"
+test = true
+
+[[match]]
+bus = "pci"
+id = ["pci:v1B36d0005"]
+
+[grant]
+kind = "pci-function"
+
+[publishes]
+classes = ["block"]

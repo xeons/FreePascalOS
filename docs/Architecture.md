@@ -1969,11 +1969,11 @@ user-mode drivers stage U4 as built: protocol 1.4, I2C device grants (transfers 
 
 ### [Driver framework: user-mode drivers, U5 as built](architecture/driver-framework-user-mode-u5.md)
 
-user-mode drivers stage U5 as built: protocol 1.5, PCI function grants (configuration space through a write policy table, BARs mapped whole pages, ports by call, MSI-X/MSI and INTx interrupts, DMA buffers in a translated IOMMU domain of the function's own, bus mastering, the function's reset, fencing on a crash, IOMMU faults ending the instance), driver.dma-without-iommu, libdriver's PCI bus and virtio PCI transport, virtio-rng dual mode and virtio-input in user mode, the random, input and block classes through the relay, rtl8139test as the DMA test driver, tests, what was not built (rtsx-pci), corrections to the design
+user-mode drivers stage U5 as built: protocol 1.5 and 1.6, PCI function grants (configuration space through a write policy table, BARs mapped whole pages, ports by call, MSI-X/MSI and INTx interrupts, DMA buffers in a translated IOMMU domain of the function's own, bus mastering, the function's reset, fencing on a crash, IOMMU faults ending the instance), driver.dma-without-iommu, libdriver's PCI bus, virtio PCI transport and MMC/SD core, virtio-rng dual mode and virtio-input in user mode (its lock lights through the status queue), the Realtek PCI card reader (rtsx-pci: the PCR, every chip, the SD host, cards as disks) replayed against Linux's own code, the random, input and block classes through the relay, rtl8139test and rtsxtest as test drivers, tests, decisions, corrections to the design
 
 - [What exists](architecture/driver-framework-user-mode-u5.md#what-exists)
 - [Tests](architecture/driver-framework-user-mode-u5.md#tests)
-- [What was not built](architecture/driver-framework-user-mode-u5.md#what-was-not-built)
+- [Decisions and what is not driven](architecture/driver-framework-user-mode-u5.md#decisions-and-what-is-not-driven)
 - [Design corrections from U5](architecture/driver-framework-user-mode-u5.md#design-corrections-from-u5)
 
 ### [Driver framework: user-mode drivers (DRAFT design)](architecture/driver-framework-user-mode.md)
