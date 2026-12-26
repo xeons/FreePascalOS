@@ -368,6 +368,11 @@ procedure NoteUsbControllerLostState;
 function UsbPlaceDevice(Device: PUsbDevice; Hub: PUsbDevice; Port: LongWord): Boolean;
 { GET_DESCRIPTOR of type DescriptorType (index 0) into Buffer. }
 function UsbGetDescriptor(Device: PUsbDevice; DescriptorType: Byte; Buffer: Pointer; Length: Word): Boolean;
+{ usb_string: string descriptor Index (iManufacturer, iProduct,
+  iSerialNumber...) in the device's first language (usb_get_langid),
+  as UTF-8 in Text (Capacity bytes, ended by a zero). False if Index is
+  0 or the device gave none (Text is empty then). Passive level. }
+function UsbString(Device: PUsbDevice; Index: Byte; Text: PChar; Capacity: LongWord): Boolean;
 { Reads the configuration descriptor (all of it, the controller's node's
   memory) and sets that configuration (usb_set_configuration of the
   first one, as usb_choose_configuration's choice of most devices). }
@@ -709,6 +714,71 @@ const
   RequestGetDescriptor = 6;
 begin
   Result := UsbControlTransfer(Device, $80, RequestGetDescriptor, Word(DescriptorType) shl 8, 0, Buffer, Length);
+end;
+
+{ usb_string: the string descriptor Index in the device's first
+  language, as UTF-8. False if there is none. }
+function UsbString(Device: PUsbDevice; Index: Byte; Text: PChar; Capacity: LongWord): Boolean;
+const
+  RequestGetDescriptor = 6;
+  UsbDescriptorString = 3;
+var
+  Buffer: array[0..255] of Byte;
+  Language: Word;
+  Position: LongWord;
+  Output: LongWord;
+  Character: Word;
+begin
+  Result := False;
+  Text[0] := #0;
+  if (Index = 0) or (Capacity < 2) then
+    Exit;
+  ZeroMemory(@Buffer, SizeOf(Buffer));
+  if not UsbControlTransfer(Device, $80, RequestGetDescriptor, Word(UsbDescriptorString) shl 8, 0,
+       @Buffer[0], 255) then
+    Exit;
+  { usb_get_langid: no language given, English (0409h). }
+  if (Buffer[0] < 4) or (Buffer[1] <> UsbDescriptorString) then
+    Language := $0409
+  else
+    Language := Buffer[2] or (Word(Buffer[3]) shl 8);
+  ZeroMemory(@Buffer, SizeOf(Buffer));
+  if not UsbControlTransfer(Device, $80, RequestGetDescriptor, (Word(UsbDescriptorString) shl 8) or
+       Index, Language, @Buffer[0], 255) or (Buffer[0] < 2) or (Buffer[1] <> UsbDescriptorString) then
+    Exit;
+  Position := 2;
+  Output := 0;
+  while (Position + 1 < Buffer[0]) do
+  begin
+    Character := Buffer[Position] or (Word(Buffer[Position + 1]) shl 8);
+    Inc(Position, 2);
+    if Character < $80 then
+    begin
+      if Output + 1 >= Capacity then
+        Break;
+      Text[Output] := Char(Character);
+      Inc(Output);
+    end
+    else if Character < $800 then
+    begin
+      if Output + 2 >= Capacity then
+        Break;
+      Text[Output] := Char($C0 or (Character shr 6));
+      Text[Output + 1] := Char($80 or (Character and $3F));
+      Inc(Output, 2);
+    end
+    else
+    begin
+      if Output + 3 >= Capacity then
+        Break;
+      Text[Output] := Char($E0 or (Character shr 12));
+      Text[Output + 1] := Char($80 or ((Character shr 6) and $3F));
+      Text[Output + 2] := Char($80 or (Character and $3F));
+      Inc(Output, 3);
+    end;
+  end;
+  Text[Output] := #0;
+  Result := Output > 0;
 end;
 
 function UsbSetFirstConfiguration(Device: PUsbDevice): Boolean;

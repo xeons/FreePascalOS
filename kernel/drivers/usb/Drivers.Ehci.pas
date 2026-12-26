@@ -2636,7 +2636,7 @@ begin
     Controller^.DummyQueueHead.QueueHead[4] := EhciListEnd;
     Controller^.DummyQueueHead.QueueHead[5] := EhciListEnd;
   end;
-  for Frame := 0 to Controller^.FrameListSize - 1 do
+  for Frame := 0 to Controller^.FrameListSize - 1 do { unsigned-loop: the frame list has 256, 512 or 1024 entries }
     Controller^.FrameList[Frame] := EmptyFrameEntry(Controller);
   Result := True;
 end;

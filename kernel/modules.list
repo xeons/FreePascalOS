@@ -945,6 +945,30 @@ roots Drivers.QmkKeyboardBacklight
 entry usb-drivers Drivers.QmkKeyboardBacklight RegisterQmkBacklightDriver
 rule usb usb:v32ACic03
 
+module hid-steelseries
+description SteelSeries devices: MSI laptops' RGB keyboard and light bar, Arctis headsets' battery
+roots Drivers.UsbSteelSeries
+entry usb-drivers Drivers.UsbSteelSeries RegisterSteelSeriesDriver
+rule usb usb:v1038p1122ic03
+rule usb usb:v1038p1161ic03
+rule usb usb:v1038p12B6ic03
+rule usb usb:v1038p12ADic03
+rule usb usb:v1038p12C2ic03
+rule usb usb:v1038p2253ic03
+rule usb usb:v1038p2202ic03
+rule usb usb:v1038p2206ic03
+rule usb usb:v1038p22A4ic03
+rule usb usb:v1038p223Aic03
+rule usb usb:v1038p227Aic03
+rule usb usb:v1038p22A1ic03
+rule usb usb:v1038p22A7ic03
+rule usb usb:v1038p22A5ic03
+rule usb usb:v1038p22A9ic03
+rule usb usb:v1038p227Eic03
+rule usb usb:v1038p2258ic03
+rule usb usb:v1038p229Eic03
+rule usb usb:v1038p22ADic03
+
 module acp-pdm
 description AMD audio coprocessor digital microphones (ACP 6.3 PDM)
 roots Drivers.AcpPdm

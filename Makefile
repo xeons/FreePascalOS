@@ -2299,9 +2299,11 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
 		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
 		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
-		kernel/drivers/usb/Drivers.EhciRules.pas shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
+		kernel/drivers/usb/Drivers.EhciRules.pas kernel/drivers/hid/Drivers.SteelSeriesReports.pas \
+		kernel/drivers/gamepads/Drivers.SteelSeriesWheel.pas \
+		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
-	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/drivers/gamepads -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)

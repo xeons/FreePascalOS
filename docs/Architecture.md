@@ -1937,6 +1937,16 @@ DRAFT: which parts of the driver framework are built (phase by phase, with their
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
 
+### [Driver framework: the class survey's remaining USB drivers, as built](architecture/driver-framework-usb-class-drivers.md)
+
+the class survey's last USB rows as built, each read from Linux 7.3.7 first and compared after: SteelSeries (the MSI RGB keyboard and light bar, the Arctis headsets' battery, the SRW-S1 wheel); USB Ethernet (usbnet with cdc_ether, cdc_ncm, rndis_host, r8152 and ax88179_178a); USB audio class 2 and 3; the rest of EHCI (isochronous transfers, runtime power and sleep, Clear-TT-Buffer, the missing ehci-pci quirks); DWC2; the tests and what is left
+
+- [SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries)
+  - The bytes ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+  - The drivers ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+  - Compared after with Linux ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+  - For the user ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+
 ### [Driver framework: user-mode drivers, U0 as built](architecture/driver-framework-user-mode-u0.md)
 
 user-mode drivers stage U0 as built: the driver ABI, request rings, grants and interrupt objects, the relay, driver service and driverhost, libdriver with record and replay, checking and fault injection, the test device, tests and latency, confinement gaps, corrections to the design

@@ -77,6 +77,8 @@ uses
   Runtime.Text,
   Relay.Index,
   Relay.UsbDevices,
+  Io.Lights,
+  Drivers.SteelSeriesWheel,
   Debug.Output;
 
 const
@@ -96,12 +98,27 @@ const
 
 type
   PUsbGamepad = ^TUsbGamepad;
+
+  { One of an SRW-S1 wheel's lights (the light class's context). }
+  PWheelLight = ^TWheelLight;
+  TWheelLight = record
+    Pad: PUsbGamepad;
+    Index: LongInt;
+    Light: PLight;
+    Name: array[0..95] of Char;
+  end;
+
   TUsbGamepad = record
     Host: TGamepadHost;
     Usb: PUsbDevice;
     InterfaceNumber: Byte;
     { The interrupt OUT endpoint, 0 if none. }
     OutAddress: Byte;
+    { An SRW-S1 wheel's lights (steelseries_srws1_data): their state and
+      each light, the last "all". }
+    IsSrws1: Boolean;
+    WheelState: Word;
+    WheelLights: array[0..Srws1LightCount] of TWheelLight;
   end;
 
 { --- Sending (the Gamepads thread, passive level) ---------------------------------- }
@@ -162,8 +179,11 @@ end;
 
 { Unplugged: the host stops and gives up its place, then the record is
   freed (its reports stopped with the device's slot). }
+procedure UnregisterWheelLights(Pad: PUsbGamepad); forward;
+
 procedure RemoveUsbGamepad(Usb: PUsbDevice; Context: Pointer);
 begin
+  UnregisterWheelLights(PUsbGamepad(Context));
   StopGamepadHost(@PUsbGamepad(Context)^.Host);
   UnregisterGamepadHost(@PUsbGamepad(Context)^.Host);
   FreeKernelMemory(Context);
@@ -178,6 +198,7 @@ function StopUsbGamepad(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Contex
 begin
   if IsUsbRelayBinding(Context) then
     Exit(UsbRelayStop(Usb, UsbInterface, Context, Reason));
+  UnregisterWheelLights(PUsbGamepad(Context));
   StopGamepadHost(@PUsbGamepad(Context)^.Host);
   UnregisterGamepadHost(@PUsbGamepad(Context)^.Host);
   Result := True;
@@ -228,6 +249,89 @@ begin
   DebugEndMessage;
 end;
 
+procedure WriteFixup(Usb: PUsbDevice; Number: Byte);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  WriteUsbDeviceLocation(Usb);
+  DebugWrite(': interface ');
+  DebugWriteDecimal(Number);
+  DebugWriteLine(': Fixing up Steelseries SRW-S1 report descriptor');
+  DebugEndMessage;
+end;
+
+{ --- The SRW-S1 wheel's lights (hid-steelseries.c) ----------------------------- }
+
+{ steelseries_srws1_set_leds: its output report (on the interrupt OUT
+  endpoint if it has one, else as SET_REPORT: hid_hw_request). }
+function SendWheelLights(Pad: PUsbGamepad): Boolean;
+var
+  Report: TSrws1OutputReport;
+  Message: TGamepadMessage;
+begin
+  BuildSrws1LightsReport(Pad^.WheelState, Report);
+  ZeroMemory(@Message, SizeOf(Message));
+  Message.Transport := GamepadSendOutputReport;
+  Message.ReportId := 0;
+  Message.Length := Srws1OutputReportLength;
+  CopyMemory(@Message.Data[0], @Report[0], Srws1OutputReportLength);
+  Result := SendUsbMessage(@Pad^.Host, Message);
+end;
+
+function SetWheelLight(Context: Pointer; Brightness: LongWord): Boolean;
+var
+  Entry: PWheelLight;
+begin
+  Entry := PWheelLight(Context);
+  Result := True;
+  if SetSrws1Light(Entry^.Pad^.WheelState, Entry^.Index, Brightness <> 0) then
+    Result := SendWheelLights(Entry^.Pad);
+end;
+
+{ steelseries_srws1_probe's lights: all off, then "all" and each one
+  (max brightness 1) named by the wheel's serial number. }
+procedure RegisterWheelLights(Pad: PUsbGamepad);
+var
+  Serial: array[0..63] of Char;
+  Index: LongInt;
+  Order: LongInt;
+begin
+  Pad^.IsSrws1 := True;
+  Pad^.WheelState := 0;
+  SendWheelLights(Pad);
+  UsbString(Pad^.Usb, Pad^.Usb^.DeviceDescriptor[16], @Serial[0], SizeOf(Serial));
+  { "all" first, then each (as Linux registers them). }
+  for Order := 0 to Srws1LightCount do
+  begin
+    Index := (Order + Srws1LightCount) mod (Srws1LightCount + 1);
+    Pad^.WheelLights[Index].Pad := Pad;
+    Pad^.WheelLights[Index].Index := Index;
+    Srws1LightName(@Serial[0], Index, @Pad^.WheelLights[Index].Name[0], SizeOf(Pad^.WheelLights[Index].Name));
+    Pad^.WheelLights[Index].Light := RegisterLight(Pad^.Usb^.ProbingNode, @Pad^.WheelLights[Index].Name[0], 1, 0,
+      nil, @SetWheelLight, @Pad^.WheelLights[Index]);
+    if Pad^.WheelLights[Index].Light = nil then
+    begin
+      { Linux lets the driver go on without its lights. }
+      DebugWriteLine('[usb] failed to register an SRW-S1 light');
+      Break;
+    end;
+  end;
+end;
+
+procedure UnregisterWheelLights(Pad: PUsbGamepad);
+var
+  Index: LongInt;
+begin
+  if not Pad^.IsSrws1 then
+    Exit;
+  for Index := 0 to Srws1LightCount do
+    if Pad^.WheelLights[Index].Light <> nil then
+    begin
+      UnregisterLight(Pad^.WheelLights[Index].Light);
+      Pad^.WheelLights[Index].Light := nil;
+    end;
+end;
+
 { Sets up the device's protocol (reading a HID interface's report
   descriptor); False if the interface is no game controller. }
 function PrepareDevice(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Protocol: Word;
@@ -249,6 +353,17 @@ begin
     Descriptor := ReadReportDescriptor(Usb, UsbInterface, DescriptorLength);
     if Descriptor = nil then
       Exit(False);
+  end;
+  { steelseries_srws1_report_fixup: the wheel's dials as Generic
+    Desktop axes. }
+  if (Vendor = Srws1VendorId) and (Product = Srws1ProductId) and
+     Srws1DescriptorNeedsFixup(Descriptor, DescriptorLength) then
+  begin
+    WriteFixup(Usb, UsbInterface^.Number);
+    Result := StartGamepadDevice(Device, Protocol, GamepadBusUsb, Vendor, Product, Version, nil,
+      Srws1FixedDescriptor, Srws1FixedDescriptorLength);
+    FreeKernelMemory(Descriptor);
+    Exit;
   end;
   Result := StartGamepadDevice(Device, Protocol, GamepadBusUsb, Vendor, Product, Version, nil, Descriptor,
     DescriptorLength);
@@ -311,6 +426,8 @@ begin
   if not UsbStartInterruptIn(Usb, InEndpoint.Address, InEndpoint.MaximumPacket, InEndpoint.Interval, @HandleReport,
        Pad) then
     DebugWriteLine('[usb] a game controller''s interrupt IN endpoint could not be started');
+  if (Vendor = Srws1VendorId) and (Product = Srws1ProductId) and (Protocol = GamepadProtocolHid) then
+    RegisterWheelLights(Pad);
 end;
 
 const
