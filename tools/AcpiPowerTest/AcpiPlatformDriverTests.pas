@@ -21,7 +21,8 @@
   outside the table refused, a malformed LPAT rejected), asus-nb-wmi's
   key filter (the brightness keys left to ACPI video, the volume keys
   to the PS/2 keyboard once it sent them), the acer_wmi_keymap entries
-  the event handler depends on, and the dock switch mapping.
+  the event handler depends on, the dock switch mapping, and msi-wmi's
+  keymap, event codes, 50 ms press filter and backlight levels.
 }
 unit AcpiPlatformDriverTests;
 
@@ -43,7 +44,8 @@ uses
   Firmware.AcpiLpat,
   Io.SparseKeymaps,
   Drivers.AsusWmiKeys,
-  Drivers.AcerWmiKeys;
+  Drivers.AcerWmiKeys,
+  Drivers.MsiWmiKeys;
 
 procedure Check(Condition: Boolean; const What: string);
 begin
@@ -139,8 +141,58 @@ begin
   Check(not LinuxSwitchToSwitch(3, Switch), 'SW_RFKILL_ALL has no switch here');
 end;
 
+{ msi-wmi.c's msi_wmi_keymap and msi_wmi_notify. }
+procedure CheckMsiWmiKeys;
+var
+  Key: PSparseKey;
+  Code: LongWord;
+  Last: QWord;
+  Count: Integer;
+begin
+  Count := 0;
+  while MsiWmiKeymap[Count].Kind <> SparseKeyEnd do
+    Inc(Count);
+  CheckNumber(Count, 19, 'msi-wmi: 19 keymap entries');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $D0);
+  Check((Key <> nil) and (Key^.Kind = SparseKeyKey) and (Key^.LinuxCode = LinuxKeyBrightnessUp), 'msi-wmi: D0h brightness up');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $D4);
+  Check((Key <> nil) and (Key^.Kind = SparseKeyKey) and (Key^.LinuxCode = LinuxKeyMute), 'msi-wmi: D4h mute');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $D3);
+  Check((Key <> nil) and (Key^.LinuxCode = LinuxKeyVolumeDown), 'msi-wmi: D3h volume down');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $57);
+  Check((Key <> nil) and (Key^.Kind = SparseKeyIgnore) and (Key^.LinuxCode = LinuxKeyCamera), 'msi-wmi: 57h camera ignored');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $60);
+  Check((Key <> nil) and (Key^.Kind = SparseKeyKey) and (Key^.LinuxCode = LinuxKeyProg1), 'msi-wmi: 60h turbo PROG1');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $69);
+  Check((Key <> nil) and (Key^.LinuxCode = LinuxKeyProg2), 'msi-wmi: 69h eco PROG2');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $29);
+  Check((Key <> nil) and (Key^.Kind = SparseKeyKey) and (Key^.LinuxCode = LinuxKeyF15), 'msi-wmi: 29h M-Center F15');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $00);
+  Check((Key <> nil) and (Key^.Kind = SparseKeyIgnore), 'msi-wmi: 00h ignored');
+  Check(FindSparseKey(@MsiWmiKeymap[0], $D5) = nil, 'msi-wmi: D5h unknown');
+  Check(MsiWmiEventCode(MsiWmiEventInteger, $D2, 0, 0, Code) and (Code = $D2), 'msi-wmi: an integer event');
+  Check(MsiWmiEventCode(MsiWmiEventBuffer, 0, 2, $29, Code) and (Code = $29), 'msi-wmi: a buffer''s first byte');
+  Check(MsiWmiEventCode(MsiWmiEventBuffer, 0, 4, $60, Code) and (Code = $60), 'msi-wmi: an oversized buffer');
+  Check(not MsiWmiEventCode(MsiWmiEventBuffer, 0, 1, $60, Code), 'msi-wmi: a 1-byte buffer dropped');
+  Check(not MsiWmiEventCode(MsiWmiEventOther, 0, 0, 0, Code), 'msi-wmi: a string dropped');
+  Last := 0;
+  Check(MsiWmiTakePress(Last, 1000000), 'msi-wmi: the first press taken');
+  Check(not MsiWmiTakePress(Last, 1049999), 'msi-wmi: within 50 ms dropped');
+  Check(MsiWmiTakePress(Last, 1050000), 'msi-wmi: at 50 ms taken');
+  CheckNumber(Last, 1050000, 'msi-wmi: last_pressed moved');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $D1);
+  Check(not MsiWmiReportsKey(Key, $D1, False), 'msi-wmi: brightness left to ACPI video');
+  Check(MsiWmiReportsKey(Key, $D1, True), 'msi-wmi: brightness reported with its backlight');
+  Key := FindSparseKey(@MsiWmiKeymap[0], $D2);
+  Check(MsiWmiReportsKey(Key, $D2, False), 'msi-wmi: volume reported');
+  CheckNumber(MsiWmiBacklightLevel($99), 3, 'msi-wmi: 99h level 3');
+  CheckNumber(MsiWmiBacklightLevel($FF), 5, 'msi-wmi: FFh level 5');
+  CheckNumber(MsiWmiBacklightLevel($98), -1, 'msi-wmi: 98h no level');
+end;
+
 procedure RunPlatformDriverTests;
 begin
+  CheckMsiWmiKeys;
   CheckLpat;
   CheckAsusFilter;
   CheckAcerKeys;

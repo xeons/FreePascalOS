@@ -58,6 +58,7 @@ uses
   LaptopSensorTests,
   LaptopMotionTests,
   LaptopPeripheralTests,
+  LaptopMsiEcTests,
   Drivers.ChromeEcCells;
 
 
@@ -475,6 +476,7 @@ begin
   TestSensors;
   TestMotionSensors;
   TestPeripherals;
+  TestMsiEc;
   if Failures > 0 then
   begin
     WriteLn(Format('LAPTOP PLATFORM TEST FAILED: %d of %d checks', [Failures, Checks]));

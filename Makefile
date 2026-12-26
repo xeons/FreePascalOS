@@ -1707,7 +1707,8 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/io/Io.SensorMountMatrix.pas kernel/io/Io.SwitchStates.pas shared/SensorOrientation.pas \
 		userland/system/displayserver/Server.Rotation.pas userland/lib/drawing/Drawing.Rectangles.pas \
 		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
-		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas
+		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas \
+		kernel/drivers/platform/Drivers.MsiEcConfigurations.pas
 	@mkdir -p build/tools/laptop-platform-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power -Fukernel/io \
 		-Fushared -Futools/LaptopPlatformTest -Fuuserland/system/displayserver -Fuuserland/lib/drawing -FEbuild/tools \
@@ -1951,7 +1952,7 @@ $(ACPI_POWER_TEST): tools/AcpiPowerTest/AcpiPowerTest.pas tools/AcpiPowerTest/Ac
 		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas tools/AcpiPowerTest/AcpiPlatformDriverTests.pas \
 		kernel/firmware/Firmware.AcpiLpat.pas kernel/io/Io.SparseKeymaps.pas \
 		kernel/drivers/platform/Drivers.AsusWmiKeys.pas kernel/drivers/platform/Drivers.AcerWmiKeys.pas \
-		shared/BacklightLevels.pas $(AML_TEST_SOURCES)
+		kernel/drivers/platform/Drivers.MsiWmiKeys.pas shared/BacklightLevels.pas $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/acpi-power-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units \
 		-Fukernel/io -Fukernel/drivers/platform $<

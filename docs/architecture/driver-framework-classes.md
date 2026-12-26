@@ -453,7 +453,9 @@ table.
     the EC firmware version, a table in Linux).
 - **Power and recovery:** profiles are replayed after resume and after
   a driver restart, by the class.
-- **Gap:** the WMI bus, the profile class, the MSI EC driver.
+- **Gap:** the WMI bus, the profile class. The MSI EC driver (charge
+  thresholds, as Linux 7.3.7 drives it) and msi-wmi are built
+  ([status](driver-framework-status.md), "As built").
 
 ### Device tree platform devices, GPIO, pin control, clocks, regulators, resets
 

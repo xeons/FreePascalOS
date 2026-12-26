@@ -512,6 +512,14 @@ rule sub wmi:6AF4F258-B401-42FD-BE91-3D4AC2D7C0D3
 rule sub wmi:61EF69EA-865C-4BC3-A502-A0DEBA0CB531
 rule sub wmi:67C3371D-95A3-4C37-BB61-DD47B491DAAB
 
+module msi-wmi
+description MSI laptop WMI hotkeys (msi-wmi)
+roots Drivers.MsiWmi
+entry register Drivers.MsiWmi RegisterMsiWmiDriver
+rule sub wmi:551A1F84-FBDD-4125-91DB-3EA8F44F1D45
+rule sub wmi:B6F3EEF2-3D2F-49DC-9DE3-85BCE18C62F2
+rule sub wmi:5B3CC38A-40D9-7245-8AE6-1145B751BE3F
+
 module intel-vbtn
 description Intel virtual buttons
 roots Drivers.IntelVirtualButtons
@@ -1132,6 +1140,15 @@ rule sub sub:cros-ec.charge-control
 rule sub sub:cros-ec.keyboard-leds
 rule sub sub:cros-ec.led
 rule sub sub:cros-ec.usbpd-charger
+
+# msi-ec loads by DMI in Linux: it has no node, so it is loaded in
+# every boot pass and looks for an MSI machine itself.
+module msi-ec
+description MSI laptops' embedded controller: battery charge thresholds (msi-ec)
+arch amd64
+class system
+roots Drivers.MsiEc
+entry io-system-started Drivers.MsiEc StartMsiEc
 
 module amd-pmc
 description AMD's power management controller as the low-power idle device (amd-pmc)

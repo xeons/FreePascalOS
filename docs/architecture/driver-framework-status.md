@@ -58,7 +58,7 @@ From the rows above (3a, 3b, 4a):
 | UAS, with xHCI streams | `drivers/usb/storage/uas.c`, `uas-detect.h`, `unusual_uas.h`; `drivers/usb/host/xhci-mem.c` (`xhci_alloc_stream_info`), `xhci.c` (`xhci_alloc_streams`), `xhci-ring.c` (stream rings) | built: see "As built" below |
 | TPM random number generator | `drivers/char/tpm/tpm-chip.c` (`tpm_add_hwrng`, `tpm_hwrng_read`), `tpm2-cmd.c` (`tpm2_get_random`) | built before phase 8 (`Drivers.TpmChips`: `tpm-rng-N` in the entropy sources, `make tpm-test`); row 3b's note was stale |
 | Accelerometers beyond the HID sensor hub's | `drivers/platform/x86/acer-wmi.c` (BST0001), `drivers/iio/accel/bmc150-accel-core.c`, `bmc150-accel-i2c.c`, `kxcjk-1013.c`, `mxc4005.c` | see "As built" below |
-| The MSI EC, MSI WMI | `drivers/platform/x86/msi-ec.c`, `msi-ec.h`, `msi-wmi.c` | see "As built" below |
+| The MSI EC, MSI WMI | `drivers/platform/x86/msi-ec.c`, `msi-ec.h`, `msi-wmi.c` | built: see "As built" below |
 | HDMI/DP audio on AMD's other DCNs and HDMI outputs | `drivers/gpu/drm/amd/display/dc/dce/dce_audio.c`, `dce_audio.h`, the DCNs' `dcn*_resource.c` audio register lists | see "As built" below |
 | Descriptions from firmware | `drivers/acpi/property.c` (`_DSD` data nodes, `acpi_graph_*`), `drivers/base/property.c` (`fwnode_graph_*`), `drivers/of/property.c` (`of_graph_*`), `sound/soc/amd/acp/amd-acpi-mach.c`, `sound/soc/intel/common/soc-acpi-intel-adl-match.c`, `-glk-match.c`, `-bxt-match.c` | see "As built" below |
 | amdgpu BOCO | `drivers/gpu/drm/amd/amdgpu/atom.c`, `atom.h`, `amdgpu_device.c` (`amdgpu_device_supports_boco`, `amdgpu_device_need_post`, `amdgpu_device_suspend`/`_resume`, `amdgpu_device_ip_resume`), `amdgpu_drv.c` (`amdgpu_pmops_runtime_*`), `amdgpu_atpx_handler.c`, `amdgpu_psp.c`, `psp_v13_0.c` | see "As built" below |
@@ -161,6 +161,44 @@ Dequeue fields, read before and compared after:
   without, the file system read and write tests on both and the images
   checked on the host, a Bulk-Only stick left to usb-storage, a
   rebind, an unplug, the restart's reset).
+
+**The MSI EC and MSI WMI.** Linux 7.3.7's `msi-ec.c`, `msi-ec.h` and
+`msi-wmi.c`, read before and compared after:
+
+- `msi-ec` (`Drivers.MsiEc`, `Drivers.MsiEcConfigurations`, a module
+  of its own loaded in every boot pass, as Linux's by DMI): on an
+  SMBIOS system vendor containing "MICRO-STAR INT" or "Micro-Star
+  International" the EC's firmware version (A0h, 12 bytes) is looked up
+  in all 15 of msi-ec.c's configurations (CONF0 to CONF14, the 31
+  allowed versions, every field: charge control, webcam, Fn/Win swap,
+  cooler boost, shift and fan modes, super battery, the processor's
+  and graphics' temperatures and fans, mute LEDs, keyboard backlight,
+  FF01h where Linux has MSI_EC_ADDR_UNKNOWN or _UNSUPP). Linux 7.3.7
+  uses only the charge control from them, so that is what is driven:
+  `charge_control_start_threshold` and `charge_control_end_threshold`
+  on every battery (a power supply extension, the battery hook's
+  equivalent), shown and stored as `charge_control_threshold_show` and
+  `_store` do (out of range shows the top, the u8 sum must land in
+  range). A version not in the table is refused with Linux's two
+  messages. The GE76 12UE's EC version is not among Linux's 31 (none
+  of 17K4), so there it says "Firmware version is not supported", as
+  Linux does.
+- `msi-wmi` (`Drivers.MsiWmi`, `Drivers.MsiWmiKeys`): the MSI or MSI
+  Wind event GUID's events as keys by `msi_wmi_keymap` (all 19
+  entries), integers and buffers as `msi_wmi_notify` takes them, the
+  50 ms filter on the MSI GUID; its BIOS block's backlight is Linux's
+  only when ACPI video's backlight type is vendor, which it never is
+  here (as in acer-wmi), so the brightness keys are left to ACPI video
+  as Linux leaves them then.
+- Tests: `make laptop-platform-test` (the table against msi-ec.c: all
+  31 versions to their configurations, every configuration's charge
+  control, shift and fan mode addresses, cooler boost, keyboard
+  backlight state fields, CONF0 whole, the lookup's three answers, the
+  thresholds' arithmetic at its edges); `make acpi-power-test`
+  (msi-wmi's keymap, event codes, press filter, backlight levels).
+  Neither EC nor WMI device exists in QEMU; on the GE76 the log line
+  `[msi-ec] Firmware version is not supported: '...'` (or, on a
+  listed model, `[msi-ec] firmware ...: configuration N`) is the check.
 
 What phase 6 found:
 
