@@ -425,6 +425,11 @@ PARAMETER_FIELDS = [
 ]
 
 
+# struct ath11k_hw_ops members whose function each operations entry names.
+OPERATION_MEMBERS = ['wmi_init_config']
+LINUX_PATH = ['']
+
+
 class Program:
     def __init__(self):
         self.parts = []  # (item or None, text)
@@ -494,16 +499,22 @@ def main():
         headers += [(item, 'hal') for item in parse_file(os.path.join(linux, BASE, name), name, True)]
     for name in WMI_HEADERS:
         headers += [(item, 'wmi') for item in parse_file(os.path.join(linux, BASE, name), name)]
+    # The numbers .c files define for themselves.
+    for name in ['dp_tx.c']:
+        for item in parse_file(os.path.join(linux, BASE, name), name, True):
+            if item.kind == 'define':
+                headers.append((item, 'hal'))
     # qmi.h's strings (its numbers are QualcommWireless.QmiMessages').
     for item in parse_file(os.path.join(linux, BASE, 'qmi.h'), 'qmi.h', True):
         if item.kind == 'define' and not item.members[0] and item.members[1].startswith('"'):
             headers.append((item, 'hal'))
     # Enums the tables name, compiled but not written out.
-    for path, names in [('include/uapi/linux/nl80211.h', ['nl80211_iftype'])]:
+    for path, names in [('include/uapi/linux/nl80211.h', ['nl80211_iftype', 'nl80211_band'])]:
         for item in parse_file(os.path.join(linux, path), path, True):
             if item.kind == 'enum' and item.name in names:
                 item.required = True
-                headers.insert(0, (item, 'none'))
+                # The bands index the host's per-band capabilities.
+                headers.insert(0, (item, 'hal' if item.name == 'nl80211_band' else 'none'))
     tables_items, tables, handlers = c_tables(linux)
     entries = hw_params_references(linux)
 
@@ -648,6 +659,7 @@ def main():
 
 
 def write_units(linux, output, headers, records, values, tables, handlers, entries):
+    LINUX_PATH[0] = linux
     sizes, fields, numbers, strings = {}, {}, {}, {}
     pipes, services, attrs, masks, rbms, hal_params, srngs, policies = {}, {}, {}, {}, {}, {}, {}, {}
     params, refs, halregs = {}, {}, {}
@@ -850,6 +862,22 @@ def table_declarations(tables, pipes, services, attrs, masks, rbms, hal_params, 
     ops = sorted({refs[key] for key in refs if key[1] == 'hw_ops' and refs[key] != '-'})
     for index, name in enumerate(ops):
         out.append('  Ath11kOperations%s = %d;' % (camel(name.replace('_ops', '')), index))
+    # The functions each struct ath11k_hw_ops of hw.c names, by member:
+    # Ath11kHardwareOperation<Function> numbers them, the tables give each
+    # operations entry's.
+    hw_c = strip_comments(open(os.path.join(LINUX_PATH[0], BASE, 'hw.c')).read())
+    members = {}
+    for name in ops:
+        body = block_after(hw_c, hw_c.index('const struct ath11k_hw_ops %s = ' % name))
+        for member, function in re.findall(r'\.(\w+)\s*=\s*(\w+)', body):
+            members.setdefault(member, {})[name] = function
+    for member in OPERATION_MEMBERS:
+        functions = sorted(set(members[member].values()))
+        for index, function in enumerate(functions):
+            out.append('  Ath11kHardwareOperation%s = %d;' % (camel(function.replace('ath11k_', '')), index))
+        out.append('  { hw_ops->%s of each operations entry. }' % member)
+        out.append('  Ath11kOperations%s: array[0..%d] of Byte = (%s);' % (
+            camel(member), len(ops) - 1, ', '.join(str(functions.index(members[member][name])) for name in ops)))
 
     def table_of(kind, rows_of, width, row_text, type_name, label):
         names = tables.get(kind, [])
@@ -973,3 +1001,5 @@ if __name__ == '__main__':
     sys.path.insert(0, HERE)
     import qualcomm_hal_trace
     qualcomm_hal_trace.hal_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
+    import qualcomm_wmi_trace
+    qualcomm_wmi_trace.wmi_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)

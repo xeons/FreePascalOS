@@ -42,6 +42,13 @@ unit QualcommWireless.HalDefinitions;
 interface
 
 const
+  Nl80211Band2ghz = 0;
+  Nl80211Band5ghz = 1;
+  Nl80211Band60ghz = 2;
+  Nl80211Band6ghz = 3;
+  Nl80211BandS1ghz = 4;
+  Nl80211BandLc = 5;
+  NumNl80211Bands = 6;
   BufferAddrInfo0Addr = $FFFFFFFF;
   BufferAddrInfo1Addr = $FF;
   BufferAddrInfo1RetBufMgr = $700;
@@ -2650,6 +2657,7 @@ const
   Ath11kDbgCe = $8000;
   Ath11kDbgCfr = $10000;
   Ath11kDbgCfrDump = $20000;
+  HttTargetVersionTimeoutHz = $BB8;
   Ath11kHostVersionString = 'WIN';
   Ath11kTxRingMask0 = 1;
   Ath11kTxRingMask1 = 2;
@@ -4356,6 +4364,10 @@ const
   Ath11kOperationsQcn9074 = 4;
   Ath11kOperationsWcn6750 = 5;
   Ath11kOperationsWcn6855 = 6;
+  Ath11kHardwareOperationInitWmiConfigIpq8074 = 0;
+  Ath11kHardwareOperationInitWmiConfigQca6390 = 1;
+  { hw_ops->wmi_init_config of each operations entry. }
+  Ath11kOperationsWmiInitConfig: array[0..6] of Byte = (0, 0, 0, 1, 0, 1, 1);
   { ath11k_target_ce_config_wlan_ipq8074 }
   Ath11kTargetCeConfigWlanIpq8074: array[0..10] of TAth11kTargetPipe = (
     (PipeNumber: 0; Direction: 2; Entries: 32; MaximumBytes: 2048; Flags: $0; Reserved: 0),

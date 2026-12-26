@@ -3169,6 +3169,19 @@ type
   end;
   PWmiServiceAvailableEvent = ^TWmiServiceAvailableEvent;
 
+  { struct vdev_create_params (wmi.h), 36 bytes. }
+  TVdevCreateParams = packed record
+    IfId: Byte;
+    Reserved1: array[0..2] of Byte;
+    Kind: LongWord;
+    Subtype: LongWord;
+    Chains: array[0..11] of Byte;
+    PdevId: LongWord;
+    MbssidFlags: LongWord;
+    MbssidTxVdevId: LongWord;
+  end;
+  PVdevCreateParams = ^TVdevCreateParams;
+
   { struct wmi_vdev_create_cmd (wmi.h), 40 bytes. }
   TWmiVdevCreateCmd = packed record
     TlvHeader: LongWord;

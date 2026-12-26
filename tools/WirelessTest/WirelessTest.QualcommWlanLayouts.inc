@@ -1292,6 +1292,14 @@ begin
   Check(SizeOf(TWmiServiceAvailableEvent) = 20, 'ath11k: sizeof(struct wmi_service_available_event)');
   Check(PtrUInt(@PWmiServiceAvailableEvent(nil)^.WmiServiceSegmentOffset) = 0, 'ath11k: wmi_service_available_event.wmi_service_segment_offset');
   Check(PtrUInt(@PWmiServiceAvailableEvent(nil)^.WmiServiceSegmentBitmap) = 4, 'ath11k: wmi_service_available_event.wmi_service_segment_bitmap');
+  Check(SizeOf(TVdevCreateParams) = 36, 'ath11k: sizeof(struct vdev_create_params)');
+  Check(PtrUInt(@PVdevCreateParams(nil)^.IfId) = 0, 'ath11k: vdev_create_params.if_id');
+  Check(PtrUInt(@PVdevCreateParams(nil)^.Kind) = 4, 'ath11k: vdev_create_params.type');
+  Check(PtrUInt(@PVdevCreateParams(nil)^.Subtype) = 8, 'ath11k: vdev_create_params.subtype');
+  Check(PtrUInt(@PVdevCreateParams(nil)^.Chains) = 12, 'ath11k: vdev_create_params.chains');
+  Check(PtrUInt(@PVdevCreateParams(nil)^.PdevId) = 24, 'ath11k: vdev_create_params.pdev_id');
+  Check(PtrUInt(@PVdevCreateParams(nil)^.MbssidFlags) = 28, 'ath11k: vdev_create_params.mbssid_flags');
+  Check(PtrUInt(@PVdevCreateParams(nil)^.MbssidTxVdevId) = 32, 'ath11k: vdev_create_params.mbssid_tx_vdev_id');
   Check(SizeOf(TWmiVdevCreateCmd) = 40, 'ath11k: sizeof(struct wmi_vdev_create_cmd)');
   Check(PtrUInt(@PWmiVdevCreateCmd(nil)^.TlvHeader) = 0, 'ath11k: wmi_vdev_create_cmd.tlv_header');
   Check(PtrUInt(@PWmiVdevCreateCmd(nil)^.VdevId) = 4, 'ath11k: wmi_vdev_create_cmd.vdev_id');

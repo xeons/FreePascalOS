@@ -84,7 +84,9 @@ uses
   QualcommWireless.Qmi,
   QualcommWireless.Hal,
   QualcommWireless.CopyEngine,
-  QualcommWireless.Htc;
+  QualcommWireless.Htc,
+  QualcommWireless.Htt,
+  QualcommWireless.Wmi;
 
 const
   StageProbe = 1;
@@ -147,6 +149,8 @@ type
     Hal: TAth11kHal;
     Engines: TAth11kCopyEngines;
     Htc: TAth11kHtc;
+    Htt: TAth11kHtt;
+    Wmi: TAth11kWmi;
   end;
   PQualcommDevice = ^TQualcommDevice;
 
@@ -553,6 +557,93 @@ begin
     Ath11kCopyEngineSetMessageInterrupt(Device^.Engines, Device^.MsiAddress, UserBaseData, VectorCount);
 end;
 
+{ ath11k_core_start from HTC's ready message: ath11k_dp_htt_connect,
+  ath11k_wmi_connect, ath11k_htc_start, the service ready wait,
+  ath11k_wmi_cmd_init, the unified ready wait, the DBS hardware mode of
+  single-pdev chips with two RXDMAs, and HTT's version. ath11k_wmi_attach
+  goes here too: it only sets the preferred hardware mode, which HTC's
+  initialization reads as Linux's does (WMI_HOST_HW_MODE_MAX). }
+function StartWmi(Device: PQualcommDevice): Integer;
+var
+  Platform: TAth11kWmiPlatform;
+  Parameters: PAth11kHardwareParameters;
+  Index: Integer;
+begin
+  Parameters := Device^.Parameters;
+  ZeroMemory(@Platform, SizeOf(Platform));
+  Platform.Context := Device;
+  Ath11kWmiAttach(Device^.Wmi, Platform, @Device^.Htc, Parameters^.CreditFlow, Parameters^.SinglePdevOnly,
+    Parameters^.RxdmaPerPdev, Parameters^.MaximumRadios);
+  Result := Ath11kHttConnect(Device^.Htt, @Device^.Htc, Device, nil);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to connect to HTT: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiConnect(Device^.Wmi);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to connect wmi: ', Result);
+    Exit;
+  end;
+  Result := Ath11kHtcStart(Device^.Htc);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to start HTC: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiWaitServiceReady(Device^.Wmi);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to receive wmi service ready event: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiCommandInit(Device^.Wmi, Ath11kOperationsWmiInitConfig[Device^.Tables^.Operations],
+    Parameters^.VdevCount, Parameters^.PeerCount);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to send wmi init cmd: ', Result);
+    Exit;
+  end;
+  Result := Ath11kWmiWaitUnifiedReady(Device^.Wmi);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to receive wmi unified ready event: ', Result);
+    Exit;
+  end;
+  if Parameters^.SinglePdevOnly and (Parameters^.RxdmaPerPdev > 1) then
+  begin
+    Result := Ath11kWmiSetHardwareMode(Device^.Wmi, WmiHostHwModeDbs);
+    if Result <> 0 then
+    begin
+      ReportNumber(Device, 'failed to send dbs mode: ', Result);
+      Exit;
+    end;
+  end;
+  Result := Ath11kHttVersionRequest(Device^.Htt);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to send htt version request message: ', Result);
+    Exit;
+  end;
+  SayDevice(Device, 'wmi ready: ');
+  for Index := 0 to 5 do
+  begin
+    if Index > 0 then
+      DebugWrite(':');
+    DebugWriteHex(Device^.Wmi.MacAddress[Index], 2);
+  end;
+  DebugWrite(', radios ');
+  DebugWriteDecimal(Device^.Wmi.RadioCount);
+  DebugWrite(', rf chains ');
+  DebugWriteDecimal(Device^.Wmi.TargetCapabilities.NumRfChains);
+  DebugWrite(', htt ');
+  DebugWriteDecimal(Device^.Htt.TargetMajor);
+  DebugWrite('.');
+  DebugWriteDecimal(Device^.Htt.TargetMinor);
+  SayEnd;
+end;
+
 { ath11k_core_qmi_firmware_ready up to HTC's ready message:
   ath11k_core_start_firmware, ath11k_ce_init_pipes, ath11k_htc_init,
   ath11k_hif_start, ath11k_htc_wait_target. }
@@ -611,6 +702,7 @@ begin
   DebugWriteDecimal(Device^.Htc.TargetCreditSize);
   DebugWrite(' bytes');
   SayEnd;
+  Result := StartWmi(Device);
 end;
 
 { --- Bring-up ---------------------------------------------------------------------- }
@@ -837,7 +929,8 @@ begin
   SayEnd;
   if StartWlan(Device) <> 0 then
     Exit;
-  Report(Device, 'WMI, the data path and the adapter are not written yet; no adapter');
+  Report(Device, 'the data path (dp.c, dp_rx.c, dp_tx.c) and the adapter (mac.c, reg.c) are not written yet; ' +
+    'no adapter');
 end;
 
 procedure BringUp(Context: Pointer);

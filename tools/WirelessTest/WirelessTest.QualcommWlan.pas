@@ -43,10 +43,12 @@ uses
   QualcommWireless.WmiDefinitions,
   QualcommWireless.Hal,
   QualcommWireless.CopyEngine,
-  QualcommWireless.Htc;
+  QualcommWireless.Htc,
+  QualcommWireless.Wmi;
 
 {$I WirelessTest.QualcommWlanLayouts.inc}
 {$I WirelessTest.QualcommHalTrace.inc}
+{$I WirelessTest.QualcommWmiTrace.inc}
 
 var
   Trace: string;
@@ -388,6 +390,178 @@ begin
   Ath11kHalRelease(ModelHal);
 end;
 
+
+{ --- WMI against Linux's wmi.c ---------------------------------------------------- }
+
+var
+  WmiTrace: string;
+  WmiClock: QWord;
+
+function Hex(Value: LongWord): string;
+begin
+  Result := LowerCase(IntToHex(Value, 1));
+end;
+
+function Hex2(Value: Byte): string;
+begin
+  Result := LowerCase(IntToHex(Value, 2));
+end;
+
+function WmiSendCapture(Context: Pointer; Pipe: Integer; Data: PByte; Length: LongWord; TransferId: Word): Integer;
+var
+  Index: Integer;
+begin
+  { ath11k_htc_send's skb: what follows the HTC header. }
+  WmiTrace := WmiTrace + 'e' + IntToStr(TransferId) + ':';
+  for Index := SizeOf(TAth11kHtcHdr) to Integer(Length) - 1 do
+    WmiTrace := WmiTrace + Hex2(Data[Index]);
+  WmiTrace := WmiTrace + ' ';
+  Result := 0;
+end;
+
+procedure WmiPump(Context: Pointer; Milliseconds: LongWord);
+begin
+  Inc(WmiClock, Milliseconds);
+end;
+
+function WmiMilliseconds(Context: Pointer): QWord;
+begin
+  Result := WmiClock;
+end;
+
+function HexBytes(const Text: string): TBytes;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Text) div 2);
+  for Index := 0 to High(Result) do
+    Result[Index] := StrToInt('$' + Copy(Text, 2 * Index + 1, 2));
+end;
+
+{ The state the C program prints (qualcomm_wmi_trace.py's state()). }
+function WmiState(const Wmi: TAth11kWmi): string;
+var
+  Index, Band, Field: Integer;
+  Words: PLongWord;
+begin
+  Result := 'caps';
+  Words := @Wmi.TargetCapabilities;
+  for Index := 0 to SizeOf(Wmi.TargetCapabilities) div 4 - 1 do
+    Result := Result + ',' + Hex(Words[Index]);
+  Result := Result + ' svc';
+  for Index := 0 to WmiMaxExt2Service div 32 - 1 do
+    Result := Result + ',' + Hex(Wmi.ServiceMap[Index]);
+  Result := Result + ' mode' + IntToStr(Wmi.PreferredHardwareMode) + ' radios' + IntToStr(Wmi.RadioCount);
+  for Index := 0 to MaxRadios - 1 do
+    with Wmi.Pdevs[Index] do
+    begin
+      Result := Result + ' pdev' + IntToStr(PdevId) + ',' + Hex(SupportedBands) + ',' + Hex(AmpduDensity) + ',' +
+        Hex(VhtCapabilities) + ',' + Hex(VhtMcs) + ',' + Hex(HeMcs) + ',' + Hex(TransmitChainMask) + ',' +
+        Hex(ReceiveChainMask) + ',' + Hex(TransmitChainMaskShift) + ',' + Hex(ReceiveChainMaskShift);
+      for Band := 0 to NumNl80211Bands - 1 do
+      begin
+        Result := Result + ';' + Hex(Bands[Band].PhyId) + ',' + Hex(Bands[Band].MaximumBandwidth) + ',' +
+          Hex(Bands[Band].HtCapabilities) + ',' + Hex(Bands[Band].HeCapabilities[0]) + ',' +
+          Hex(Bands[Band].HeCapabilities[1]) + ',' + Hex(Bands[Band].HeMcs);
+        for Field := 0 to PsocHostMaxPhySize - 1 do
+          Result := Result + ',' + Hex(Bands[Band].HePhyCapabilities[Field]);
+        Words := @Bands[Band].HePpeThresholds;
+        for Field := 0 to SizeOf(TAth11kPpeThreshold) div 4 - 1 do
+          Result := Result + ',' + Hex(Words[Field]);
+      end;
+      Result := Result + ';' + IntToStr(Ord(NssRatioEnabled)) + ',' + Hex(NssRatioInfo) + ',';
+      for Field := 0 to 5 do
+        Result := Result + Hex2(MacAddress[Field]);
+    end;
+  Result := Result + ' targets' + IntToStr(Wmi.TargetPdevCount);
+  for Index := 0 to Wmi.TargetPdevCount - 1 do
+    Result := Result + ',' + Hex(Wmi.TargetPdevIds[Index].PdevId) + '/' + Hex(Wmi.TargetPdevIds[Index].SupportedBands);
+  Result := Result + ' reg';
+  for Index := 0 to MaxRadios - 1 do
+  begin
+    Words := @Wmi.HalRegisterCapabilities[Index];
+    for Field := 0 to SizeOf(TAth11kHalRegCapabilitiesExt) div 4 - 1 do
+      Result := Result + ',' + Hex(Words[Field]);
+  end;
+  Result := Result + ' db' + IntToStr(Wmi.DirectBufferCount);
+  for Index := 0 to Wmi.DirectBufferCount - 1 do
+    with Wmi.DirectBuffers[Index] do
+      Result := Result + ',' + Hex(Id) + '/' + Hex(PdevId) + '/' + Hex(MinimumElements) + '/' +
+        Hex(MinimumBufferSize) + '/' + Hex(MinimumBufferAlignment);
+  Result := Result + ' mac';
+  for Field := 0 to 5 do
+    Result := Result + Hex2(Wmi.MacAddress[Field]);
+  Result := Result + ',' + IntToStr(Ord(Wmi.PdevsMacAddressValid)) + ',' + Hex(Wmi.PacketLogChecksum) + ' ready' +
+    IntToStr(Ord(Wmi.ServiceReady)) + ',' + IntToStr(Ord(Wmi.UnifiedReady)) + ' ';
+end;
+
+procedure TestWmiScenario(const Scenario: TAth11kWmiTraceScenario);
+var
+  Htc: ^TAth11kHtc;
+  Wmi: ^TAth11kWmi;
+  Platform: TAth11kWmiPlatform;
+  Index: Integer;
+  Event: TBytes;
+  At: Integer;
+begin
+  New(Htc);
+  New(Wmi);
+  FillChar(Htc^, SizeOf(Htc^), 0);
+  Htc^.Platform.Send := @WmiSendCapture;
+  Htc^.Platform.Pump := @WmiPump;
+  Htc^.Platform.Milliseconds := @WmiMilliseconds;
+  Htc^.CreditFlow := Scenario.CreditFlow;
+  Htc^.Endpoints[1].UplinkPipe := 3;
+  Htc^.WmiEndpointCount := 1;
+  FillChar(Platform, SizeOf(Platform), 0);
+  Ath11kWmiAttach(Wmi^, Platform, Htc, Scenario.CreditFlow, Scenario.SinglePdevOnly, Scenario.RxdmaPerPdev,
+    Scenario.MaximumRadios);
+  Wmi^.Endpoints[0] := 1;
+  for Index := 0 to High(Scenario.Events) do
+  begin
+    Event := HexBytes(Scenario.Events[Index].Data);
+    SetLength(Event, Length(Event) + SizeOf(TWmiCmdHdr));
+    Move(Event[0], Event[SizeOf(TWmiCmdHdr)], Length(Event) - SizeOf(TWmiCmdHdr));
+    PWmiCmdHdr(@Event[0])^.CmdId := Scenario.Events[Index].Id;
+    Ath11kWmiReceive(Wmi^, @Event[0], Length(Event));
+    Check(Wmi^.LastError = 0, 'ath11k wmi ' + Scenario.Name + ': event ' + IntToStr(Scenario.Events[Index].Id) +
+      ' parsed');
+  end;
+  WmiTrace := WmiState(Wmi^);
+  Check(Ath11kWmiCommandInit(Wmi^, Scenario.InitOperation, Scenario.VdevCount, Scenario.PeerCount) = 0,
+    'ath11k wmi ' + Scenario.Name + ': init command sent');
+  Check(Ath11kWmiSetHardwareMode(Wmi^, WmiHostHwModeDbs) = 0, 'ath11k wmi ' + Scenario.Name + ': set hw mode sent');
+  At := 1;
+  while (At <= Length(WmiTrace)) and (At <= Length(Scenario.Trace)) and (WmiTrace[At] = Scenario.Trace[At]) do
+    Inc(At);
+  Check(WmiTrace = Scenario.Trace, 'ath11k wmi ' + Scenario.Name + ': the state and commands are Linux''s' +
+    ' (first difference at ' + IntToStr(At) + ': ' + Copy(WmiTrace, At - 40, 120) + ' / Linux ' +
+    Copy(Scenario.Trace, At - 40, 120) + ')');
+  Dispose(Wmi);
+  Dispose(Htc);
+end;
+
+procedure TestWmiTlv;
+var
+  Data: array[0..15] of LongWord;
+  Table: array[0..WmiTagMax - 1] of Pointer;
+begin
+  FillChar(Data, SizeOf(Data), 0);
+  { A TLV shorter than wmi.c's policy wants for its tag is refused. }
+  Data[0] := Ath11kWmiTlvHeader(WmiTagServiceReadyEvent, 8);
+  Check(Ath11kWmiTlvParse(@Data[0], 12, @Table[0]) = Ath11kWmiErrorInvalid,
+    'ath11k wmi: a service ready TLV shorter than its policy is refused');
+  Data[0] := Ath11kWmiTlvHeader(WmiTagArrayUint32, 8);
+  Data[3] := Ath11kWmiTlvHeader(WmiTagArrayStruct, 0);
+  Check((Ath11kWmiTlvParse(@Data[0], 16, @Table[0]) = 0) and (Table[WmiTagArrayUint32] = @Data[1]) and
+    (Table[WmiTagArrayStruct] = @Data[4]), 'ath11k wmi: the TLVs found by tag');
+  Check(Ath11kWmiTlvParse(@Data[0], 14, @Table[0]) = Ath11kWmiErrorInvalid,
+    'ath11k wmi: a TLV header cut short is refused');
+  Check(Ath11kWmiTlvParse(@Data[0], 10, @Table[0]) = Ath11kWmiErrorInvalid,
+    'ath11k wmi: a TLV longer than the event is refused');
+end;
+
 procedure TestQualcommWlan;
 var
   Index: Integer;
@@ -396,6 +570,9 @@ begin
   for Index := 0 to High(Ath11kHalTraceScenarios) do
     TestHalScenario(Ath11kHalTraceScenarios[Index]);
   TestCopyEnginesAndHtc;
+  TestWmiTlv;
+  for Index := 0 to High(Ath11kWmiTraceScenarios) do
+    TestWmiScenario(Ath11kWmiTraceScenarios[Index]);
 end;
 
 end.
