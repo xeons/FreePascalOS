@@ -95,7 +95,10 @@ const
 
 type
   { The power domains intel_tc.c takes. }
-  TIntelTcPower = (TcPowerDisplayCore, TcPowerPortLanes, TcPowerLegacyAux, TcPowerTcColdOff);
+  TIntelTcPower = (TcPowerDisplayCore, TcPowerPortLanes, TcPowerLegacyAux, TcPowerTcColdOff,
+    { The modeset's: the main link's AUX in TBT-alt (intel_aux_power_domain)
+      and the port's DDI IO (ddi_io_power_domain). }
+    TcPowerTbtAux, TcPowerDdiIo);
 
   TIntelTcAccess = record
     Context: Pointer;
@@ -131,6 +134,16 @@ type
     Name: array[0..15] of Char;
     { What the last connect said, for the log. }
     LastProblem: PChar;
+    { The delayed works the owner runs: disconnect_phy_work (1 s after
+      an unlock with no link) and link_reset_work (2 s after a DP-alt
+      sink left a lit link). }
+    DisconnectPending: Boolean;
+    LinkResetPending: Boolean;
+    { The modeset's references (Drivers.IntelTypecLinks): aux_wakeref
+      on its domain, ddi_io_wakeref. }
+    MainLinkAuxHeld: Boolean;
+    MainLinkAuxDomain: TIntelTcPower;
+    DdiIoHeld: Boolean;
   end;
 
 function TcModeName(Mode: LongWord): PChar;
@@ -172,6 +185,18 @@ procedure IntelTcPortGetLink(Port: PIntelTcPort; RequiredLanes: LongInt);
 procedure IntelTcPortPutLink(Port: PIntelTcPort);
 { The disconnect work: an idle connected PHY handed back. }
 procedure IntelTcPortDisconnectIdle(Port: PIntelTcPort);
+{ intel_tc_port_flush_work: a pending disconnect run now. }
+procedure IntelTcPortFlushWork(Port: PIntelTcPort);
+{ intel_tc_port_link_reset: True (and the reset work pending) when the
+  link needs a reset. The work (IntelTcPortLinkResetWork) answers
+  whether the reset commit is still needed. }
+function IntelTcPortLinkReset(Port: PIntelTcPort): Boolean;
+function IntelTcPortLinkResetWork(Port: PIntelTcPort): Boolean;
+procedure IntelTcPortCancelLinkReset(Port: PIntelTcPort);
+{ intel_tc_port_suspend: the reset work cancelled, the disconnect run. }
+procedure IntelTcPortSuspend(Port: PIntelTcPort);
+function IntelTcPortInTbtAltMode(Port: PIntelTcPort): Boolean;
+function IntelTcPortInLegacyMode(Port: PIntelTcPort): Boolean;
 { intel_tc_port_link_needs_reset: a DP-alt link whose sink left. }
 function IntelTcPortLinkNeedsReset(Port: PIntelTcPort): Boolean;
 function IntelTcPortMaximumLanes(Port: PIntelTcPort): LongWord;
@@ -874,39 +899,86 @@ end;
 
 procedure IntelTcPortLock(Port: PIntelTcPort; RequiredLanes: LongInt);
 begin
+  { __intel_tc_port_lock: the disconnect work cancelled. }
+  Port^.DisconnectPending := False;
   if Port^.LinkReferences = 0 then
     UpdateMode(Port, RequiredLanes, False);
 end;
 
 procedure IntelTcPortUnlock(Port: PIntelTcPort);
 begin
-  { The 1 s disconnect work is the owner's: IntelTcPortDisconnectIdle. }
+  { The disconnect work queued for 1 s (the owner's timer). }
+  if (Port^.LinkReferences = 0) and (Port^.Mode <> TcModeDisconnected) then
+    Port^.DisconnectPending := True;
 end;
 
 procedure IntelTcPortGetLink(Port: PIntelTcPort; RequiredLanes: LongInt);
 begin
   IntelTcPortLock(Port, RequiredLanes);
   Inc(Port^.LinkReferences);
+  IntelTcPortUnlock(Port);
 end;
 
 procedure IntelTcPortPutLink(Port: PIntelTcPort);
 begin
   IntelTcPortLock(Port, 1);
   Dec(Port^.LinkReferences);
+  IntelTcPortUnlock(Port);
   { The firmware updates other ports' HPD only once this one's PHY is
-    disconnected: at once. }
-  IntelTcPortDisconnectIdle(Port);
+    disconnected: the work flushed at once. }
+  IntelTcPortFlushWork(Port);
 end;
 
 procedure IntelTcPortDisconnectIdle(Port: PIntelTcPort);
 begin
+  Port^.DisconnectPending := False;
   if Port^.LinkReferences = 0 then
     UpdateMode(Port, 1, True);
+end;
+
+procedure IntelTcPortFlushWork(Port: PIntelTcPort);
+begin
+  if Port^.DisconnectPending then
+    IntelTcPortDisconnectIdle(Port);
 end;
 
 function IntelTcPortLinkNeedsReset(Port: PIntelTcPort): Boolean;
 begin
   Result := (Port^.LinkReferences <> 0) and (Port^.Mode = TcModeDpAlt) and NeedsReset(Port);
+end;
+
+function IntelTcPortLinkReset(Port: PIntelTcPort): Boolean;
+begin
+  Result := IntelTcPortLinkNeedsReset(Port);
+  if Result then
+    Port^.LinkResetPending := True;
+end;
+
+function IntelTcPortLinkResetWork(Port: PIntelTcPort): Boolean;
+begin
+  Port^.LinkResetPending := False;
+  Result := IntelTcPortLinkNeedsReset(Port);
+end;
+
+procedure IntelTcPortCancelLinkReset(Port: PIntelTcPort);
+begin
+  Port^.LinkResetPending := False;
+end;
+
+procedure IntelTcPortSuspend(Port: PIntelTcPort);
+begin
+  IntelTcPortCancelLinkReset(Port);
+  IntelTcPortFlushWork(Port);
+end;
+
+function IntelTcPortInTbtAltMode(Port: PIntelTcPort): Boolean;
+begin
+  Result := Port^.Mode = TcModeTbtAlt;
+end;
+
+function IntelTcPortInLegacyMode(Port: PIntelTcPort): Boolean;
+begin
+  Result := Port^.Mode = TcModeLegacy;
 end;
 
 procedure IntelTcPortSetFiaLaneCount(Port: PIntelTcPort; RequiredLanes: LongInt);

@@ -52,6 +52,7 @@ uses
   HotplugTests,
   TypecPortTests,
   MstStreamTests,
+  TypecLinkTests,
   UapiTests;
 
 begin
@@ -81,6 +82,7 @@ begin
   RunHotplugTests;
   RunTypecPortTests;
   RunMstStreamTests;
+  RunTypecLinkTests;
   RunUapiTests;
   if Failures > 0 then
   begin
