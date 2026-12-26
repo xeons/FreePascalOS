@@ -80,6 +80,7 @@ uses
   WirelessTest.QualcommQmi,
   WirelessTest.QualcommQrtr,
   WirelessTest.QualcommHardware,
+  WirelessTest.QualcommQmiFlow,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -427,5 +428,6 @@ begin
   TestQualcommQmi;
   TestQualcommQrtr;
   TestQualcommHardware;
+  TestQualcommQmiFlow(FirmwareFolder);
   FinishChecks('WIRELESS TEST');
 end.

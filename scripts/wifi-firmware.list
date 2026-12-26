@@ -55,3 +55,18 @@ mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin      LICENCE.mediatek
 ath10k/QCA9377/hw1.0/*.bin                        LICENSE.QualcommAtheros-ath10k
 ath10k/QCA6174/hw3.0/*.bin                        LICENSE.QualcommAtheros-ath10k
 ath10k/QCA6174/hw2.1/*.bin                        LICENSE.QualcommAtheros-ath10k
+
+# Qualcomm ath11k (Drivers.QualcommWireless): QCA6390 (17cb:1101), WCN6855
+# and its QCA2066 and QCA6698AQ variants (17cb:1103), QCN9074 (17cb:1104).
+# The driver asks for amss.bin (the MHI image), m3.bin, board-2.bin and,
+# for WCN6855, regdb.bin in ath11k/<chip>/<revision>; WCN6855 hw2.1 uses
+# hw2.0's files (WHENCE links, copied under the linked names).
+ath11k/QCA6390/hw2.0/*.bin                        LICENSE.QualcommAtheros-ath10k
+ath11k/WCN6855/hw2.0/*.bin                        LICENSE.QualcommAtheros-ath10k
+ath11k/WCN6855/hw2.1/regdb.bin                    LICENSE.QualcommAtheros-ath10k
+ath11k/WCN6855/hw2.1/board-2.bin                  LICENSE.QualcommAtheros-ath10k
+ath11k/WCN6855/hw2.1/amss.bin                     LICENSE.QualcommAtheros-ath10k
+ath11k/WCN6855/hw2.1/m3.bin                       LICENSE.QualcommAtheros-ath10k
+ath11k/QCA2066/hw2.1/*.bin                        LICENSE.QualcommAtheros-ath10k
+ath11k/QCA6698AQ/hw2.1/*.bin                      LICENSE.QualcommAtheros-ath10k
+ath11k/QCN9074/hw1.0/*.bin                        LICENSE.QualcommAtheros-ath10k
