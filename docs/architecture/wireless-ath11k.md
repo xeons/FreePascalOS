@@ -87,7 +87,19 @@ MHI) are in the generated parameter table but have no bus driver.
   engines' shadow registers), `QualcommWireless.Htc` (`htc.c`),
   `QualcommWireless.Htt` (the HTT service and version exchange of
   `dp.c`, `dp_tx.c`, `dp_rx.c`), `QualcommWireless.Wmi` (`wmi.c` to the
-  unified ready event, with `hw.c`'s resource configurations).
+  unified ready event, with `hw.c`'s resource configurations),
+  `QualcommWireless.DataPath` (the data path's set-up: `dp.c`'s
+  `ath11k_dp_alloc`, `ath11k_dp_pdev_reo_setup` and
+  `ath11k_dp_pdev_alloc`, `dp_rx.c`'s ring and buffer set-up and the
+  monitor attach, `dp_tx.c`'s HTT SRNG set-up and RX filter messages,
+  `hal_tx.c`'s DSCP-TID maps and data ring init, `hal_rx.c`'s REO
+  command ring init, `hw.c`'s three `reo_setup`s; DMA, RX buffers and
+  HTT sends come through a platform record), `QualcommWireless.WmiCommands`
+  (the commands of a station up to scanning: pdev and vdev parameters,
+  vdev create and delete, probe request OUI, DFS phy error offload, LRO
+  seeds, scan channel list, scan start with `ath11k_wmi_start_scan_init`
+  and what `ath11k_mac_op_hw_scan` fills, scan stop, station power save
+  parameters, current country; not called by the driver yet).
 - Kernel: `Drivers.QualcommWireless` (PCI, MSI, DMA, firmware files, the
   thread).
 
@@ -134,8 +146,19 @@ MHI) are in the generated parameter table but have no bus driver.
    (service ready, service available, service ready ext and ext2), the
    init command, the unified ready event, the DBS hardware mode on
    single-pdev chips with two RXDMAs, HTT's version (major 3). The
-   driver says `wmi ready` with the MAC address and stops: the data path
-   and the adapter are not written (below).
+   data path is set up where Linux does it: `ath11k_dp_alloc` after the
+   copy engine pipes (`failed to init DP`; the WBM idle link ring with
+   its 32768 link descriptors in three banks of about 1.3 MiB, the
+   SW2WBM, TCL, REO and WBM rings, the DSCP-TID maps),
+   `ath11k_dp_pdev_reo_setup` after the service ready events (`failed
+   to initialize reo destination rings`), and after the ready event
+   `ath11k_dp_pdev_alloc` per radio (`failed to attach DP pdev`: the
+   RXDMA refill, MAC buffer, error destination and monitor rings, about
+   6100 RX buffers of 2 KiB carved from 64 KiB DMA chunks, the HTT SRNG
+   set-up messages, the monitor descriptor banks on chips with one
+   RXDMA per MAC). The driver says `wmi ready` with the MAC address and
+   stops: the data path's interrupt servicing and the adapter are not
+   written (below).
 
 One thread does all of it. The MSI handler only queues a deferred call;
 the deferred call signals the thread's event; every wait of MHI, the
@@ -214,6 +237,26 @@ the repository.
   their bands, regulatory capabilities, direct buffer rings, addresses)
   and every byte of the init and set hardware mode commands compared
   with `QualcommWireless.Wmi`'s.
+- `WirelessTest.QualcommDataPath`: Linux's `dp.c`, `dp_rx.c`,
+  `dp_tx.c`, `hal_rx.c`, `hal_tx.c` and `hw.c`'s `reo_setup` compiled
+  on the host over `hal.c` (`qualcomm_dp_trace.py`, an aligned DMA
+  allocator model and an RX buffer model the Pascal side copies) for
+  WCN6855 and QCA6390 (shadow registers, one MSI) and QCN9074 (three
+  TX rings, RXDMA per MAC, no MSI): every register access, every HTT
+  message (SRNG set-up, RX filter) and a hash of every ring's memory
+  compared with `QualcommWireless.DataPath`'s through `ath11k_dp_alloc`,
+  the REO set-up, `ath11k_dp_pdev_alloc` and the RX filter.
+- `WirelessTest.QualcommWmiCommands`: Linux's `wmi.c` command builders
+  compiled on the host (`qualcomm_wmi_command_trace.py`), each with the
+  Pascal call of `QualcommWireless.WmiCommands` generated next to the C
+  call with the same arguments: 18 commands (two pdev parameters, a
+  vdev parameter, vdev create and delete, OUI, DFS offload, LRO, three
+  channel lists including one split over two messages with negative
+  powers, three scans: active with elements, passive with an RNR-only
+  6 GHz channel and 11d priority, SSIDs with a random address and a
+  duration, two stops, power save, country) with and without the
+  per-channel scan and passive start time services, every byte and the
+  scan timeout compared.
 
 QEMU has none of these chips; the driver itself is only built and
 loaded by the module tests.
@@ -222,26 +265,38 @@ loaded by the module tests.
 
 In Linux's order after the unified ready event:
 
-- The data path: `ath11k_dp_alloc` (the WBM idle link list, the TCL,
-  REO and WBM rings, the TX completion rings), `ath11k_dp_pdev_reo_setup`
-  and `hw_ops->reo_setup`, `ath11k_core_pdev_create` (the pdev's RXDMA
-  rings and their HTT SRNG set-up messages, the RX filters), the ext IRQ
-  groups of `pcic.c` (on the one MSI, serviced by the thread), RX
-  refill, `dp_rx.c`'s REO destination processing into 802.11 frames,
-  `dp_tx.c`'s TCL enqueue and completions, HTT's other T2H messages
-  (peer map, PPDU stats); `hal_rx.c`, `hal_tx.c`.
-- `mac.c` into `Wireless.Adapters` (vdev create/start/up, scan with the
-  WMI scan commands and the BSS reports, connect with WPA2 and WPA3-SAE,
-  peer assoc, keys, power save, rate reports), `reg.c` with the
-  regulatory channel list events (`WMI_REG_CHAN_LIST_CC_EXT_EVENTID`,
-  handed to the platform's event handler today) and the SMBIOS country
-  (`Qmi.SmbiosAlpha2`, read but not yet applied).
+- The data path at run time: the ext IRQ groups of `pcic.c` on the one
+  MSI serviced by the thread (`ath11k_dp_service_srng`: TX completions,
+  `rx_err`, WBM release, REO destination processing into 802.11 frames
+  with the native Wi-Fi decap, the monitor status reap, RXDMA errors,
+  the refill), `dp_tx.c`'s TCL enqueue, HTT's other T2H messages (peer
+  map and unmap, PPDU stats) and the PPDU stats request, the rest of
+  `hal_rx.c` and `hal_tx.c`, the shadow pointer timers; the scatter
+  WBM idle list (`ath11k_dp_scatter_idle_link_desc_setup`, only for
+  idle lists of 2 MiB and more: none of the PCI chips).
+- `mac.c` into `Wireless.Adapters`: the pdev parameters of
+  `ath11k_mac_op_start` (with the builders of `QualcommWireless.WmiCommands`),
+  `ath11k_reg_update_chan_list` into the scan channel list, vdev
+  create, the scan with its WMI scan events and management RX events
+  as BSS reports, the adapter registration with the capabilities of the
+  pdev and the regulatory rules, a request queue from the wireless
+  layer's thread to the driver's; connect (vdev start, peer create,
+  management TX, peer assoc, vdev up) with WPA2 and WPA3-SAE keys, power
+  save, rate reports.
+- `reg.c`: `WMI_REG_CHAN_LIST_CC(_EXT)_EVENTID` (handed to the
+  platform's event handler today) into the bands' channel flags, and
+  the SMBIOS country (`Qmi.SmbiosAlpha2`, read but not yet applied;
+  `Ath11kWmiSetCurrentCountry` is ready) on `current_cc_support` chips.
 - Multiple MSI vectors for the copy engines and DP groups: the kernel
   connects one plain MSI (multi-vector is MSI-X only), so every chip
   runs on `msi_config_one_msi`; the copy engines' MSI data follow it.
 - Recovery: `reset_work` on MHI_CB_EE_RDDM, the RDDM dump, the restart
   through the recovery ladder; suspend and resume (`ath11k_mhi_suspend`,
-  `mhi_pm_resume_force`).
+  `mhi_pm_resume_force`). The cold boot calibration
+  (`ath11k_core_coldboot_cal_support`, `ath11k_qmi_process_coldboot_calibration`)
+  is not needed: `coldboot_cal_mm` is false in the hw_params of every
+  chip ported (QCA6390, WCN6855 2.0 and 2.1, QCA2066, QCA6698AQ,
+  QCN9074), and `coldboot_cal_ftm` matters only in factory test mode.
 - ath12k (WCN7850, QCN9274): its own MHI configuration, QMI messages
   (`make-qualcomm-qmi.py ath12k` is prepared for it) and everything
   above for its HAL.

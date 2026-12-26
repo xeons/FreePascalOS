@@ -4341,6 +4341,7 @@ type
   TAth11kHalParameters = record
     ReceiveBufferManager: LongWord;
     MapTable: LongInt;
+    TransmitRingCount: LongWord;
   end;
   { The tables an ath11k_hw_params entry names (indexes into the arrays below), with the fields
     QualcommWireless.HardwareTables leaves out. }
@@ -4606,10 +4607,10 @@ const
     0, 0, 1, 2, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0);
   Ath11kHalParameterTables: array[0..3] of TAth11kHalParameters = (
-    (ReceiveBufferManager: 6; MapTable: 0) { ath11k_hw_hal_params_ipq5018 },
-    (ReceiveBufferManager: 6; MapTable: 1) { ath11k_hw_hal_params_ipq8074 },
-    (ReceiveBufferManager: 4; MapTable: 0) { ath11k_hw_hal_params_qca6390 },
-    (ReceiveBufferManager: 4; MapTable: 2) { ath11k_hw_hal_params_wcn6750 });
+    (ReceiveBufferManager: 6; MapTable: 0; TransmitRingCount: 1) { ath11k_hw_hal_params_ipq5018 },
+    (ReceiveBufferManager: 6; MapTable: 1; TransmitRingCount: 3) { ath11k_hw_hal_params_ipq8074 },
+    (ReceiveBufferManager: 4; MapTable: 0; TransmitRingCount: 1) { ath11k_hw_hal_params_qca6390 },
+    (ReceiveBufferManager: 4; MapTable: 2; TransmitRingCount: 3) { ath11k_hw_hal_params_wcn6750 });
   Ath11kSrngRingTypes = 21;
   { hal.c's srng_config for each register table of QualcommWireless.HardwareTables, by ring type. }
   Ath11kSrngConfigurations: array[0..5, 0..20] of TAth11kSrngConfiguration = (

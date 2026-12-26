@@ -88,13 +88,15 @@ uses
   QualcommWireless.CopyEngine,
   QualcommWireless.Htc,
   QualcommWireless.Htt,
-  QualcommWireless.Wmi;
+  QualcommWireless.Wmi,
+  QualcommWireless.DataPath,
+  QualcommWireless.WmiCommands;
 
 const
   StageProbe = 1;
   StageMissionMode = 2;
   StageFull = 9;
-  MaximumDmaBuffers = 400;
+  MaximumDmaBuffers = 640;
   { af_qrtr.c's msecs_to_jiffies(100) for the say_hello work. }
   QrtrHelloRetryMilliseconds = 100;
   ThreadStackBytes = 256 * 1024;
@@ -106,6 +108,10 @@ const
   ErrorNoDevice = -19;
   PciSubsystemVendorOffset = $2C;
   PciSubsystemOffset = $2E;
+  { The RX buffers (DP_RX_BUFFER_SIZE each, 128-byte aligned): carved
+    from DMA chunks of ReceiveChunkBuffers. }
+  ReceiveChunkBuffers = 32;
+  MaximumReceiveChunks = 256;
 
 type
   TFirmwareFetch = record
@@ -115,6 +121,12 @@ type
     Index: LongInt;
   end;
   PFirmwareFetch = ^TFirmwareFetch;
+
+  TReceiveChunk = record
+    Memory: PByte;
+    Bus: QWord;
+    Used: LongWord;
+  end;
 
   TQualcommDevice = record
     Pci: PPciDevice;
@@ -155,6 +167,8 @@ type
     Htc: TAth11kHtc;
     Htt: TAth11kHtt;
     Wmi: TAth11kWmi;
+    DataPath: TAth11kDataPath;
+    ReceiveChunks: array[0..MaximumReceiveChunks - 1] of TReceiveChunk;
   end;
   PQualcommDevice = ^TQualcommDevice;
 
@@ -547,6 +561,103 @@ begin
   Result := UptimeMilliseconds;
 end;
 
+{ --- The data path's platform -------------------------------------------------------- }
+
+function ReceiveBufferAllocate(Context: Pointer; out BusAddress: QWord): PByte;
+var
+  Device: PQualcommDevice;
+  Chunk: ^TReceiveChunk;
+  Index, Slot: Integer;
+begin
+  Device := PQualcommDevice(Context);
+  BusAddress := 0;
+  for Index := 0 to MaximumReceiveChunks - 1 do
+  begin
+    Chunk := @Device^.ReceiveChunks[Index];
+    if Chunk^.Memory = nil then
+    begin
+      Chunk^.Memory := AllocateDma(Device, ReceiveChunkBuffers * DpRxBufferSize, Chunk^.Bus);
+      if Chunk^.Memory = nil then
+        Exit(nil);
+      Chunk^.Used := 0;
+    end;
+    if Chunk^.Used <> High(LongWord) then
+      for Slot := 0 to ReceiveChunkBuffers - 1 do
+        if (Chunk^.Used and (LongWord(1) shl Slot)) = 0 then
+        begin
+          Chunk^.Used := Chunk^.Used or (LongWord(1) shl Slot);
+          BusAddress := Chunk^.Bus + QWord(Slot) * DpRxBufferSize;
+          Exit(Chunk^.Memory + Slot * DpRxBufferSize);
+        end;
+  end;
+  Result := nil;
+end;
+
+procedure ReceiveBufferFree(Context: Pointer; Data: PByte; BusAddress: QWord);
+var
+  Device: PQualcommDevice;
+  Chunk: ^TReceiveChunk;
+  Index: Integer;
+begin
+  Device := PQualcommDevice(Context);
+  for Index := 0 to MaximumReceiveChunks - 1 do
+  begin
+    Chunk := @Device^.ReceiveChunks[Index];
+    if (Chunk^.Memory <> nil) and (Data >= Chunk^.Memory) and
+      (Data < Chunk^.Memory + ReceiveChunkBuffers * DpRxBufferSize) then
+    begin
+      Chunk^.Used := Chunk^.Used and not (LongWord(1) shl ((Data - Chunk^.Memory) div DpRxBufferSize));
+      Exit;
+    end;
+  end;
+end;
+
+procedure ReceiveChunksRelease(Device: PQualcommDevice);
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumReceiveChunks - 1 do
+    if Device^.ReceiveChunks[Index].Memory <> nil then
+    begin
+      FreeDma(Device, Device^.ReceiveChunks[Index].Memory, ReceiveChunkBuffers * DpRxBufferSize,
+        Device^.ReceiveChunks[Index].Bus);
+      Device^.ReceiveChunks[Index].Memory := nil;
+    end;
+end;
+
+function DataPathHttSend(Context: Pointer; Data: PByte; Length: LongWord): Integer;
+var
+  Device: PQualcommDevice;
+begin
+  Device := PQualcommDevice(Context);
+  Result := Ath11kHtcSend(Device^.Htc, Device^.Htt.EndpointId, Data, Length);
+end;
+
+{ ath11k_dp_alloc's ab->dp before the first ring. }
+procedure InitializeDataPath(Device: PQualcommDevice);
+var
+  Platform: TAth11kDpPlatform;
+  VectorCount, UserBaseData, BaseVector: LongWord;
+begin
+  ZeroMemory(@Platform, SizeOf(Platform));
+  Platform.Context := Device;
+  Platform.AllocateDma := @AllocateDma;
+  Platform.FreeDma := @FreeDma;
+  Platform.AllocateMemory := @AllocateMemory;
+  Platform.FreeMemory := @FreeMemory;
+  Platform.AllocateReceiveBuffer := @ReceiveBufferAllocate;
+  Platform.FreeReceiveBuffer := @ReceiveBufferFree;
+  Platform.HttSend := @DataPathHttSend;
+  { ath11k_dp_srng_msi_setup's ath11k_get_user_msi_vector(ab, "DP"). }
+  VectorCount := 0;
+  UserBaseData := 0;
+  if not (Device^.MessageInterrupt and Ath11kUserMsiAssignment(Device^.MsiConfiguration, 'DP', Device^.MsiData,
+    VectorCount, UserBaseData, BaseVector)) then
+    VectorCount := 0;
+  Ath11kDpInitialize(Device^.DataPath, Platform, @Device^.Hal, Device^.Parameters, Device^.Tables^, VectorCount,
+    UserBaseData, Device^.MsiAddress);
+end;
+
 { ath11k_pci_alloc_msi's ab->pci.msi: what the MSI capability holds. }
 procedure ReadMessageAddress(Device: PQualcommDevice);
 var
@@ -645,6 +756,14 @@ begin
     ReportNumber(Device, 'failed to receive wmi service ready event: ', Result);
     Exit;
   end;
+  { ath11k_mac_allocate's pdevs, ath11k_dp_pdev_pre_alloc, then
+    ath11k_dp_pdev_reo_setup. }
+  Result := Ath11kDpPdevReoSetup(Device^.DataPath);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to initialize reo destination rings: ', Result);
+    Exit;
+  end;
   Result := Ath11kWmiCommandInit(Device^.Wmi, Ath11kOperationsWmiInitConfig[Device^.Tables^.Operations],
     Parameters^.VdevCount, Parameters^.PeerCount);
   if Result <> 0 then
@@ -717,6 +836,13 @@ begin
     Exit;
   end;
   Device^.EnginesReady := True;
+  InitializeDataPath(Device);
+  Result := Ath11kDpAllocate(Device^.DataPath);
+  if Result <> 0 then
+  begin
+    ReportNumber(Device, 'failed to init DP: ', Result);
+    Exit;
+  end;
   { ath11k_wmi_attach: the preferred hardware mode HTC's endpoint count
     follows (WMI_HOST_HW_MODE_SINGLE on single-pdev chips with two
     RXDMAs: one WMI endpoint). }
@@ -870,9 +996,14 @@ end;
 { ath11k_pci_power_down. }
 procedure PowerDown(Device: PQualcommDevice);
 begin
+  { ath11k_core_deinit's ath11k_dp_pdev_free, ath11k_dp_pdev_reo_cleanup
+    and ath11k_dp_free, after the copy engines stop below. }
   if Device^.EnginesReady then
     Ath11kCopyEngineCleanupPipes(Device^.Engines);
   Device^.EnginesReady := False;
+  Ath11kDpPdevFree(Device^.DataPath);
+  Ath11kDpPdevReoCleanup(Device^.DataPath);
+  Ath11kDpFree(Device^.DataPath);
   { ath11k_qmi_firmware_stop. }
   if Device^.FirmwareStarted then
     Ath11kQmiFirmwareStop(Device^.Qmi);
@@ -993,6 +1124,13 @@ begin
   SayEnd;
   if StartWlan(Device) <> 0 then
     Exit;
+  { ath11k_core_pdev_create: ath11k_dp_pdev_alloc for every radio. }
+  Status := Ath11kDpPdevAllocate(Device^.DataPath, Device^.Wmi.RadioCount);
+  if Status <> 0 then
+  begin
+    ReportNumber(Device, 'failed to attach DP pdev: ', Status);
+    Exit;
+  end;
   Report(Device, 'the data path (dp.c, dp_rx.c, dp_tx.c) and the adapter (mac.c, reg.c) are not written yet; ' +
     'no adapter');
 end;
@@ -1138,6 +1276,7 @@ begin
     Exit;
   Ath11kQmiRelease(Device^.Qmi);
   Ath11kCopyEngineFreePipes(Device^.Engines);
+  ReceiveChunksRelease(Device);
   if Device^.HalReady then
     Ath11kHalRelease(Device^.Hal);
   Device^.HalReady := False;
