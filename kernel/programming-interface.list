@@ -274,6 +274,7 @@ Graphics.DeviceUnplug
 Graphics.Devices
 Graphics.DisplayAudio
 Graphics.DisplayEmulation
+Graphics.ConnectorHotplug
 Graphics.Eld
 Graphics.Fences
 Graphics.KmsObjects
@@ -319,6 +320,12 @@ Io.RadioSwitches
 Io.TypecConnectors
 Io.TypecStates
 Io.UcsiProtocol
+# The alternate mode bus, the DisplayPort alternate mode driver, UCSI's
+# alternate modes (docs/architecture/usb-typec-displayport.md).
+Io.UsbPdVdo
+Io.TypecAltModes
+Io.TypecDisplayPort
+Io.UcsiAltModes
 Io.EntropySources
 Io.Watchdog
 Io.TimeAlarmDevices
