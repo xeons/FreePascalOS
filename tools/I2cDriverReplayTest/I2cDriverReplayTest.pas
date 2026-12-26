@@ -27,6 +27,8 @@
   (docs/architecture/driver-framework-user-mode-u4.md): SMBus emulation
   over plain I2C transfers (Io.I2cSmbus), the i801 SMBus host's
   transactions on a modelled ICH9 (Drivers.I801SmbusTransactions), the
+  PIIX4 and SB800 hosts' on a modelled host and FCH (semaphore, port
+  selection, IMC; Drivers.Piix4SmbusHost), the
   I2C grant policy (Relay.I2cPolicy), at24 on modelled EEPROMs through
   each access ladder with retries (Linux's at24 and regmap-i2c), the
   manifests' I2C keys, and hid-sensor-hub on the Framework 16's sensor
@@ -49,6 +51,7 @@ uses
   Driver.Manifest,
   Io.I2cSmbus,
   Drivers.I801SmbusTransactions,
+  Drivers.Piix4SmbusHost,
   Relay.I2cPolicy,
   At24.Chips,
   At24.Driver,
@@ -344,6 +347,369 @@ begin
   Check(I801Transaction(Host, $50, DriverSmbusQuick, False, 0, @Data[0], Length) = ErrorNone,
     'i801: a quick command');
   RestoreI801Host(Host);
+end;
+
+{ --- A modelled PIIX4 and SB800 SMBus host -------------------------------------- }
+
+type
+  TModelPiix4 = record
+    Registers: array[0..15] of Byte;
+    Eeprom: array[0..255] of Byte;
+    Block: array[0..32] of Byte;
+    BlockCount: Byte;
+    BlockPointer: Integer;
+    Present: Byte;
+    BlockDevice: Byte;
+    { The status a transaction leaves: 0 done (interrupt bit), else the
+      error bits; BusyForever: the busy bit never clears; Stuck: the
+      status cannot be cleared. }
+    Error: Byte;
+    BusyForever: Boolean;
+    Stuck: Boolean;
+    BusyPolls: Integer;
+    Pauses: Integer;
+    PausedMicroseconds: QWord;
+    { The FCH: its PM registers, the semaphore, the IMC's mailbox. }
+    Pm: array[0..255] of Byte;
+    PortSeen: Byte;
+    SemaphoreRefusals: Integer;
+    SemaphoreTakenWrites: Integer;
+    SemaphoreGivenWrites: Integer;
+    Imc: array[0..255] of Byte;
+    ImcAlive: Boolean;
+    ImcCommands: string;
+    Said: string;
+  end;
+  PModelPiix4 = ^TModelPiix4;
+
+procedure RunPiix4Command(Model: PModelPiix4);
+var
+  Address: Byte;
+  IsRead: Boolean;
+  Command, Protocol: Byte;
+  Index: Integer;
+begin
+  Model^.PortSeen := Model^.Pm[Piix4PortIndexKernCz];
+  Address := Model^.Registers[Piix4HostAddress] shr 1;
+  IsRead := (Model^.Registers[Piix4HostAddress] and 1) <> 0;
+  Command := Model^.Registers[Piix4HostCommand];
+  Protocol := Model^.Registers[Piix4HostControl] and $1C;
+  if Model^.Error <> 0 then
+  begin
+    Model^.Registers[Piix4HostStatus] := Model^.Error;
+    Exit;
+  end;
+  if (Address <> Model^.Present) and (Address <> Model^.BlockDevice) then
+  begin
+    { No answer: DEV_ERR. }
+    Model^.Registers[Piix4HostStatus] := $04;
+    Exit;
+  end;
+  case Protocol of
+    Piix4ProtocolByteData:
+      if IsRead then
+        Model^.Registers[Piix4HostData0] := Model^.Eeprom[Command]
+      else
+        Model^.Eeprom[Command] := Model^.Registers[Piix4HostData0];
+    Piix4ProtocolWordData:
+      if IsRead then
+      begin
+        Model^.Registers[Piix4HostData0] := Model^.Eeprom[Command];
+        Model^.Registers[Piix4HostData1] := Model^.Eeprom[Byte(Command + 1)];
+      end;
+    Piix4ProtocolByte:
+      if IsRead then
+        Model^.Registers[Piix4HostData0] := Model^.Eeprom[0];
+    Piix4ProtocolBlockData:
+      if IsRead then
+      begin
+        Model^.Registers[Piix4HostData0] := Model^.BlockCount;
+        Model^.BlockPointer := 0;
+      end
+      else
+      begin
+        Model^.BlockCount := Model^.Registers[Piix4HostData0];
+        for Index := 0 to Model^.BlockCount - 1 do
+          Model^.Eeprom[Byte(Command + Index)] := Model^.Block[Index];
+      end;
+  end;
+  Model^.BusyPolls := 3;
+  Model^.Registers[Piix4HostStatus] := $01;
+end;
+
+function ModelPiix4Read(Context: Pointer; Offset: Word): Byte;
+var
+  Model: PModelPiix4;
+begin
+  Model := PModelPiix4(Context);
+  case Offset of
+    Piix4HostStatus:
+      begin
+        if ((Model^.Registers[Piix4HostStatus] and $01) <> 0) and not Model^.BusyForever then
+        begin
+          Dec(Model^.BusyPolls);
+          if Model^.BusyPolls <= 0 then
+            Model^.Registers[Piix4HostStatus] := $02;
+        end;
+        Result := Model^.Registers[Piix4HostStatus];
+      end;
+    Piix4HostControl:
+      begin
+        { Reading the control resets the block pointer. }
+        Model^.BlockPointer := 0;
+        Result := Model^.Registers[Piix4HostControl];
+      end;
+    Piix4BlockData:
+      begin
+        Result := Model^.Block[Model^.BlockPointer];
+        Inc(Model^.BlockPointer);
+      end;
+  else
+    Result := Model^.Registers[Offset and 15];
+  end;
+end;
+
+procedure ModelPiix4Write(Context: Pointer; Offset: Word; Value: Byte);
+var
+  Model: PModelPiix4;
+begin
+  Model := PModelPiix4(Context);
+  case Offset of
+    Piix4HostStatus:
+      if not Model^.Stuck then
+        Model^.Registers[Piix4HostStatus] := Model^.Registers[Piix4HostStatus] and not Value;
+    Piix4HostControl:
+      begin
+        Model^.Registers[Piix4HostControl] := Value and not Piix4Start;
+        if (Value and Piix4Start) <> 0 then
+          RunPiix4Command(Model);
+      end;
+    Piix4BlockData:
+      begin
+        Model^.Block[Model^.BlockPointer] := Value;
+        Inc(Model^.BlockPointer);
+      end;
+    Piix4SlaveControl:
+      begin
+        { The give-back writes the taken bit too (smbslvcnt | 20h). }
+        if ((Value and Piix4SemaphoreTaken) <> 0) and ((Value and Piix4SemaphoreGiven) = 0) then
+        begin
+          Inc(Model^.SemaphoreTakenWrites);
+          if Model^.SemaphoreRefusals > 0 then
+            Dec(Model^.SemaphoreRefusals)
+          else
+            Model^.Registers[Piix4SlaveControl] := Model^.Registers[Piix4SlaveControl] or Piix4SemaphoreTaken;
+        end;
+        if (Value and Piix4SemaphoreGiven) <> 0 then
+        begin
+          Inc(Model^.SemaphoreGivenWrites);
+          Model^.Registers[Piix4SlaveControl] := Model^.Registers[Piix4SlaveControl] and not Piix4SemaphoreTaken;
+        end;
+      end;
+  else
+    Model^.Registers[Offset and 15] := Value;
+  end;
+end;
+
+function ModelPmRead(Context: Pointer; Index: Byte): Byte;
+begin
+  Result := PModelPiix4(Context)^.Pm[Index];
+end;
+
+procedure ModelPmWrite(Context: Pointer; Index, Value: Byte);
+begin
+  PModelPiix4(Context)^.Pm[Index] := Value;
+end;
+
+function ModelImcRead(Context: Pointer; Index: Byte): Byte;
+begin
+  Result := PModelPiix4(Context)^.Imc[Index];
+end;
+
+procedure ModelImcWrite(Context: Pointer; Index, Value: Byte);
+var
+  Model: PModelPiix4;
+begin
+  Model := PModelPiix4(Context);
+  Model^.Imc[Index] := Value;
+  if (Index = Piix4ImcCommand) and (Value = Piix4ImcMailboxCommand) then
+  begin
+    Model^.ImcCommands := Model^.ImcCommands + IntToHex(Model^.Imc[Piix4ImcOwnership], 2) + ' ';
+    if Model^.ImcAlive then
+      Model^.Imc[Piix4ImcResponse] := Piix4ImcDone;
+  end;
+end;
+
+procedure ModelPause(Context: Pointer; Microseconds: LongWord);
+begin
+  Inc(PModelPiix4(Context)^.Pauses);
+  Inc(PModelPiix4(Context)^.PausedMicroseconds, Microseconds);
+end;
+
+procedure ModelSay(Context: Pointer; Text: PChar; Value: LongWord; HasValue: Boolean);
+begin
+  PModelPiix4(Context)^.Said := PModelPiix4(Context)^.Said + StrPas(Text) + '; ';
+end;
+
+procedure NewPiix4Model(var Model: TModelPiix4; var Host: TPiix4Host);
+var
+  Index: Integer;
+begin
+  Model := Default(TModelPiix4);
+  for Index := 0 to 255 do
+    Model.Eeprom[Index] := Byte(Index xor $3C);
+  Model.Present := $50;
+  Model.BlockDevice := $51;
+  Host := Default(TPiix4Host);
+  Host.Access.Context := @Model;
+  Host.Access.ReadHost := @ModelPiix4Read;
+  Host.Access.WriteHost := @ModelPiix4Write;
+  Host.Access.ReadPm := @ModelPmRead;
+  Host.Access.WritePm := @ModelPmWrite;
+  Host.Access.ReadImc := @ModelImcRead;
+  Host.Access.WriteImc := @ModelImcWrite;
+  Host.Access.Pause := @ModelPause;
+  Host.Access.Say := @ModelSay;
+end;
+
+procedure TestPiix4Host;
+var
+  Model: TModelPiix4;
+  Host: TPiix4Host;
+  Data: array[0..33] of Byte;
+  Length: LongWord;
+  Status: LongInt;
+  Base: Word;
+  Select, Mask, Shift: Byte;
+  Index: Integer;
+begin
+  NewPiix4Model(Model, Host);
+  Data[0] := $5A;
+  Status := Piix4Access(Host, $50, DriverSmbusByteData, False, $10, @Data[0], Length);
+  Check((Status = 0) and (Model.Eeprom[$10] = $5A), 'piix4: byte data written');
+  Check(Model.Registers[Piix4HostControl] = Piix4ProtocolByteData, 'piix4: the byte data protocol (08h), polled');
+  Check(Model.Registers[Piix4HostStatus] = 0, 'piix4: the status cleared after');
+  Check(Model.PausedMicroseconds >= 250, 'piix4: 250 us after the start');
+  Data[0] := 0;
+  Status := Piix4Access(Host, $50, DriverSmbusByteData, True, $10, @Data[0], Length);
+  Check((Status = 0) and (Length = 1) and (Data[0] = $5A), 'piix4: byte data read back');
+  Status := Piix4Access(Host, $50, DriverSmbusWordData, True, $20, @Data[0], Length);
+  Check((Status = 0) and (Length = 2) and (Data[0] = ($20 xor $3C)) and (Data[1] = ($21 xor $3C)),
+    'piix4: word data, low byte first');
+  Status := Piix4Access(Host, $30, DriverSmbusQuick, False, 0, @Data[0], Length);
+  Check(Status = -ErrorNoSuchAddress, 'piix4: no answer is -ENXIO (status 04h)');
+  Check(Model.Registers[Piix4HostAddress] = $60, 'piix4: the address shifted, write bit 0');
+  Data[0] := 3;
+  Data[1] := $11;
+  Data[2] := $22;
+  Data[3] := $33;
+  Status := Piix4Access(Host, $51, DriverSmbusBlockData, False, $40, @Data[0], Length);
+  Check((Status = 0) and (Model.Eeprom[$40] = $11) and (Model.Eeprom[$42] = $33), 'piix4: block write, count first');
+  Model.BlockCount := 4;
+  for Index := 0 to 3 do
+    Model.Block[Index] := Byte($A0 + Index);
+  Status := Piix4Access(Host, $51, DriverSmbusBlockData, True, $40, @Data[0], Length);
+  Check((Status = 0) and (Length = 5) and (Data[0] = 4) and (Data[1] = $A0) and (Data[4] = $A3),
+    'piix4: block read, count then bytes');
+  Model.BlockCount := 0;
+  Status := Piix4Access(Host, $51, DriverSmbusBlockData, True, $40, @Data[0], Length);
+  Check(Status = -ErrorProtocol, 'piix4: a block read of 0 bytes is -EPROTO');
+  Data[0] := 33;
+  Check(Piix4Access(Host, $51, DriverSmbusBlockData, False, 0, @Data[0], Length) = -ErrorInvalidArgument,
+    'piix4: a block write past 32 bytes is -EINVAL');
+  Check(Piix4Access(Host, $50, DriverSmbusProcessCall, False, 0, @Data[0], Length) = -ErrorUnsupported,
+    'piix4: process call is not supported');
+  Model.Error := $10;
+  Check(Piix4Access(Host, $50, DriverSmbusByteData, True, 0, @Data[0], Length) = -ErrorIo,
+    'piix4: a failed transaction (10h) is -EIO');
+  Model.Error := $08;
+  Check(Piix4Access(Host, $50, DriverSmbusByteData, True, 0, @Data[0], Length) = -ErrorIo,
+    'piix4: a collision (08h) is -EIO');
+  Model.Error := 0;
+  Model.BusyForever := True;
+  Model.Pauses := 0;
+  Model.Said := '';
+  Check(Piix4Access(Host, $50, DriverSmbusByteData, True, 0, @Data[0], Length) = -ErrorTimedOut,
+    'piix4: busy for good is -ETIMEDOUT');
+  Check(Model.Pauses = 1 + 499, 'piix4: 500 waits (250 us after the start, then 499 polls)');
+  Check(Pos('SMBus Timeout!', Model.Said) > 0, 'piix4: "SMBus Timeout!" said');
+  Model.BusyForever := False;
+  Model.Registers[Piix4HostStatus] := $02;
+  Model.Stuck := True;
+  Check(Piix4Access(Host, $50, DriverSmbusByteData, True, 0, @Data[0], Length) = -ErrorBusy,
+    'piix4: a status that does not clear first is -EBUSY');
+  Model.Stuck := False;
+  Model.Registers[Piix4HostStatus] := 0;
+
+  { The SB800: port 2 (index 1, shifted by 3) on Kern's DECODEEN + 2. }
+  NewPiix4Model(Model, Host);
+  Host.PortSelect := Piix4PortIndexKernCz;
+  Host.PortMask := Piix4PortIndexMaskKernCz;
+  Host.Port := 1 shl Piix4PortIndexShiftKernCz;
+  Model.Pm[Piix4PortIndexKernCz] := $81;
+  Status := Piix4AccessSb800(Host, $50, DriverSmbusByteData, True, $10, @Data[0], Length);
+  Check(Status = 0, 'sb800: a transaction on port 2');
+  Check(Model.PortSeen = $89, 'sb800: the port selected during it (bits 4:3), other bits kept');
+  Check(Model.Pm[Piix4PortIndexKernCz] = $81, 'sb800: the previous port put back');
+  Check((Model.SemaphoreTakenWrites = 1) and (Model.SemaphoreGivenWrites = 1),
+    'sb800: the host semaphore taken (10h) and given back (20h)');
+  Model.SemaphoreRefusals := 1000;
+  Model.SemaphoreTakenWrites := 0;
+  Check(Piix4AccessSb800(Host, $50, DriverSmbusByteData, True, $10, @Data[0], Length) = -ErrorBusy,
+    'sb800: the IMC keeping the semaphore is -EBUSY');
+  Check(Model.SemaphoreTakenWrites = 500, 'sb800: after 500 tries');
+  Model.SemaphoreRefusals := 0;
+  Model.Registers[Piix4SlaveControl] := 0;
+  { The IMC told around block transactions only. }
+  Host.NotifyImc := True;
+  Model.ImcAlive := True;
+  Model.BlockCount := 2;
+  Status := Piix4AccessSb800(Host, $51, DriverSmbusBlockData, True, 0, @Data[0], Length);
+  Check((Status = 0) and (Model.ImcCommands = 'B4 B5 '), 'sb800: the IMC asked to sleep (B4h) and woken (B5h)');
+  Model.ImcCommands := '';
+  Piix4AccessSb800(Host, $50, DriverSmbusByteData, True, 0, @Data[0], Length);
+  Check(Model.ImcCommands = '', 'sb800: not for a byte transaction');
+  Model.ImcAlive := False;
+  Model.Imc[Piix4ImcResponse] := 0;
+  Model.Said := '';
+  Status := Piix4AccessSb800(Host, $51, DriverSmbusBlockData, True, 0, @Data[0], Length);
+  Check((Status = 0) and not Host.NotifyImc and (Pos('Continuing without IMC notification.', Model.Said) > 0),
+    'sb800: an IMC that does not answer is not told again, the transaction goes on');
+
+  { The probe's choices. }
+  Check(Piix4Sb800EnableRegister(Piix4VendorAmd, Piix4DeviceAmdKernCz, $61, False) = 0,
+    'sb800: Kern 61h: SMB_EN in DECODEEN');
+  Check(Piix4Sb800EnableRegister(Piix4VendorAmd, Piix4DeviceAmdKernCz, $42, True) = $28,
+    'sb800: Kern 42h: the auxiliary at 28h');
+  Check(Piix4Sb800EnableRegister(Piix4VendorAti, Piix4DeviceAtiSbx00, $42, False) = $2C, 'sb800: SBx00: 2Ch');
+  Check(Piix4Sb800EnableRegister(Piix4VendorAmd, Piix4DeviceAmdHudson2, $41, False) = 0,
+    'sb800: Hudson-2 41h: DECODEEN');
+  Check(Piix4Sb800EnableRegister(Piix4VendorHygon, Piix4DeviceAmdKernCz, $00, False) = 0, 'sb800: Hygon: DECODEEN');
+  Check(Piix4DecodeSb800Base(0, $10, $0B, False, Base) and (Base = $0B00), 'sb800: DECODEEN bit 4, base B00h');
+  Check(Piix4DecodeSb800Base(0, $10, $0B, True, Base) and (Base = $0B20), 'sb800: the auxiliary at B20h');
+  Check(not Piix4DecodeSb800Base(0, $00, $0B, False, Base), 'sb800: DECODEEN bit 4 clear: not enabled');
+  Check(Piix4DecodeSb800Base($2C, $21, $0B, False, Base) and (Base = $0B20), 'sb800: SMB_EN bit 0, base & FFE0h');
+  Check(not Piix4DecodeSb800Base($2C, $20, $0B, False, Base), 'sb800: SMB_EN bit 0 clear: not enabled');
+  Piix4ChoosePortSelection(Piix4VendorAmd, Piix4DeviceAmdKernCz, $61, 0, Select, Mask, Shift);
+  Check((Select = $02) and (Mask = $18) and (Shift = 3), 'sb800: Kern selects by DECODEEN + 2, bits 4:3');
+  Piix4ChoosePortSelection(Piix4VendorAmd, Piix4DeviceAmdHudson2, $14, 0, Select, Mask, Shift);
+  Check((Select = $2E) and (Mask = $06) and (Shift = 1), 'sb800: early Hudson-2 by 2Eh, bits 2:1');
+  Piix4ChoosePortSelection(Piix4VendorAti, Piix4DeviceAtiSbx00, $42, $01, Select, Mask, Shift);
+  Check(Select = $2E, 'sb800: ATI with 2Fh bit 0: 2Eh');
+  Piix4ChoosePortSelection(Piix4VendorAti, Piix4DeviceAtiSbx00, $42, $00, Select, Mask, Shift);
+  Check(Select = $2C, 'sb800: ATI without: 2Ch');
+  Check((Piix4MainPortCount(Piix4DeviceAmdKernCz, $61) = 2) and (Piix4MainPortCount(Piix4DeviceAtiSbx00, $42) = 4) and
+    (Piix4MainPortCount(Piix4DeviceAmdHudson2, $1F) = 2) and (Piix4MainPortCount(Piix4DeviceAmdHudson2, $14) = 4),
+    'sb800: two main ports on Kern and late Hudson-2, four on the rest');
+  Check((Piix4HardwarePort(0) = 0) and (Piix4HardwarePort(1) = 2) and (Piix4HardwarePort(3) = 4),
+    'sb800: the companions by hardware port (0, 2, 3, 4; 1 the auxiliary)');
+  Check(Piix4UsesMmio(Piix4VendorAmd, Piix4DeviceAmdKernCz, $51) and
+    not Piix4UsesMmio(Piix4VendorAmd, Piix4DeviceAmdKernCz, $49), 'sb800: MMIO from Kern revision 51h');
+  Check(not Piix4IsSb800(Piix4VendorIntel, $7113, 2) and not Piix4IsSb800(Piix4VendorAti, Piix4DeviceAtiSbx00, $3C) and
+    Piix4IsSb800(Piix4VendorAti, Piix4DeviceAtiSbx00, $40) and Piix4IsSb800(Piix4VendorHygon, Piix4DeviceAmdKernCz, 0),
+    'piix4: which hosts are SB800s');
+  Check(Piix4HasSp5100Tco(Piix4VendorAmd, Piix4DeviceAmdKernCz) and not Piix4HasSp5100Tco(Piix4VendorIntel, $7113),
+    'piix4: the SP5100 watchdog on the FCHs only');
 end;
 
 { --- The I2C grant policy ------------------------------------------------------ }
@@ -804,6 +1170,7 @@ end;
 begin
   TestSmbusEmulation;
   TestI801Host;
+  TestPiix4Host;
   TestPolicy;
   TestAt24;
   TestManifests;

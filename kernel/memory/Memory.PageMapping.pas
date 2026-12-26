@@ -22,6 +22,7 @@
 unit Memory.PageMapping;
 
 {$mode objfpc}
+{$pointermath on}
 
 interface
 
@@ -38,10 +39,19 @@ function MapNewPages(StartAddress: QWord; PageCount: QWord; Usage: TPageUsage;
   pages behind them. Pages that are not mapped are skipped. }
 procedure UnmapAndFreePages(StartAddress: QWord; PageCount: QWord);
 
+{ Maps the PageCount pages whose physical addresses Pages holds at
+  consecutive kernel addresses, write-back and writable (Linux's vmap):
+  their start, or nil if there was no room. The pages stay the
+  caller's. }
+function MapPhysicalPageList(Pages: PQWord; PageCount: QWord): Pointer;
+{ Undoes MapPhysicalPageList; the pages are not freed. }
+procedure UnmapPhysicalPageList(Address: Pointer; PageCount: QWord);
+
 implementation
 
 uses
   Memory.Layout,
+  Memory.VirtualRanges,
   Memory.Arch.PageTables;
 
 function MapNewPages(StartAddress: QWord; PageCount: QWord; Usage: TPageUsage;
@@ -91,6 +101,55 @@ begin
         FreePhysicalPage(PhysicalPages[RunIndex]);
     PageIndex := PageIndex + RunLength;
   end;
+end;
+
+procedure UnmapPageListRun(StartAddress: QWord; PageCount: QWord);
+var
+  PageIndex: QWord;
+  RunLength: LongWord;
+  PhysicalPages: TPhysicalPageRun;
+begin
+  PageIndex := 0;
+  while PageIndex < PageCount do
+  begin
+    RunLength := MaximumPagesPerRun;
+    if PageCount - PageIndex < RunLength then
+      RunLength := LongWord(PageCount - PageIndex);
+    UnmapKernelPageRun(StartAddress + PageIndex * PageSize, RunLength, PhysicalPages);
+    PageIndex := PageIndex + RunLength;
+  end;
+end;
+
+function MapPhysicalPageList(Pages: PQWord; PageCount: QWord): Pointer;
+var
+  VirtualStart, PageIndex: QWord;
+begin
+  Result := nil;
+  if PageCount = 0 then
+    Exit;
+  VirtualStart := AllocateVirtualRange(PageCount);
+  if VirtualStart = 0 then
+    Exit;
+  PageIndex := 0;
+  while PageIndex < PageCount do
+  begin
+    if not MapKernelPage(VirtualStart + PageIndex * PageSize, Pages[PageIndex], MappingWritable) then
+    begin
+      UnmapPageListRun(VirtualStart, PageIndex);
+      FreeVirtualRange(VirtualStart, PageCount);
+      Exit;
+    end;
+    Inc(PageIndex);
+  end;
+  Result := Pointer(VirtualStart);
+end;
+
+procedure UnmapPhysicalPageList(Address: Pointer; PageCount: QWord);
+begin
+  if (Address = nil) or (PageCount = 0) then
+    Exit;
+  UnmapPageListRun(QWord(Address), PageCount);
+  FreeVirtualRange(QWord(Address), PageCount);
 end;
 
 end.

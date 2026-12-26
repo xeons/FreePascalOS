@@ -1,6 +1,6 @@
 # Firmware variables
 
-<!-- summary: UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries -->
+<!-- summary: UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries, capsules (/dev/efi_capsule_loader) and the ESRT (/dev/esrt) -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -34,7 +34,12 @@ in the lower half, each runtime range at its own address
 executable, data writable and not executable, device ranges uncached;
 write-combining or uncached memory as the descriptor says). On AArch64
 those pages are not global, so they belong to that space's ASID only. It
-logs `[uefi] runtime services at ..., N runtime ranges mapped 1:1`.
+logs `[uefi] runtime services at ..., N runtime ranges mapped 1:1 ...;
+services supported 3FFFh, revision 00020046h` (the mask is the
+firmware's `EFI_RT_PROPERTIES_TABLE`'s, which the loader passes since
+boot information version 10, all fourteen services without one; a
+service outside it is never called, as Linux's
+`efi_rt_services_supported`).
 
 A call (`CallUefiGetVariable`, `CallUefiGetNextVariableName`,
 `CallUefiSetVariable`):
@@ -58,6 +63,75 @@ Without runtime services (a device tree boot, as on the Raspberry Pi's
 native boot, a table that fails its signature, ranges that cannot be
 mapped) `UefiRuntimeIsAvailable` is False and every request fails with
 `ErrorUnsupported`.
+
+## Capsules and the ESRT
+
+Linux 7.3.7's `drivers/firmware/efi/capsule-loader.c`, `capsule.c`,
+`esrt.c`, `reboot.c` (`efi_reboot`) and x86's
+`native_machine_emergency_restart` (a pending capsule forces the EFI
+reset), read before and compared after. Only the kernel's side: the
+updater that would fetch and stage capsules is on hold (the main note,
+question 13).
+
+- **The loader** (`Loader.FirmwareResources`, boot information version
+  10) passes the runtime services' mask and the ESRT
+  (`EFI_SYSTEM_RESOURCE_TABLE_GUID`), checked as `efi_esrt_init` checks
+  it (`Boot.FirmwareResources.CheckEsrtHeader`: its memory map entry
+  must be runtime memory, boot services data, runtime services data,
+  ACPI reclaimable or NVS; version 1; at most 128 entries; header and
+  entries inside the entry) and copied into boot data pages, since boot
+  services data is free memory once the kernel runs (Linux reserves it
+  instead). `Firmware.SystemResources` gives the check's message as
+  Linux words it (`[esrt] Reserving ESRT space from ... to ...`, or why
+  not) and keeps the copy.
+- **`/dev/esrt`** (root's, `r--------`, only with an ESRT): the table as
+  `key=value` lines named like Linux's files under
+  `/sys/firmware/efi/esrt` (`fw_resource_count`, `fw_resource_count_max`,
+  `fw_resource_version`, then `entries/entryN/fw_class` as a lower case
+  GUID, `fw_type`, `fw_version`, `lowest_supported_fw_version`,
+  `capsule_flags` as `0x...`, `last_attempt_version`,
+  `last_attempt_status`).
+- **`/dev/efi_capsule_loader`** (root's, `rw-------`, with runtime
+  services): an open collects one capsule (`TCapsuleInfo`, Linux's
+  `struct capsule_info`) a page at a time. Once its first 28 bytes are
+  there, the header's image size is the capsule's size: 0 is refused
+  ("invalid capsule size"), and `QueryCapsuleCapabilities` is asked about
+  the GUID and flags ("capsule not supported": only
+  `PERSIST_ACROSS_RESET` and `POPULATE_SYSTEM_TABLE` may be set; the
+  firmware gives the reset it needs and the largest size). The last byte
+  sends it (`Firmware.Capsules.UpdateCapsule`): the pages are mapped
+  together (`MapPhysicalPageList`, Linux's `vmap`), the block descriptor
+  lists are built (`Firmware.CapsuleBlocks`: 255 descriptors and a
+  continuation per page, cleaned from the cache on AArch64) and
+  `UpdateCapsule` is called, unless an earlier capsule needs another
+  reset or the shutdown has begun (`StopCapsules`, Linux's reboot
+  notifier). A capsule the firmware takes keeps its pages and lists
+  ("Successfully uploaded capsule file with reboot type 'RESET_COLD'",
+  or "Successfully processed capsule file" for one the firmware ran at
+  once). Bytes past the header's size, a failed update, or closing
+  early free the pages; later writes on that open fail with EIO. Linux
+  takes a page's worth per write; here one write takes all it can.
+  Firmware errors map as `efi_status_to_err`.
+- **The restart**: with a capsule pending, `ResetMachine` says "EFI
+  capsule is pending, forcing EFI reboot." and calls `ResetSystem` with
+  the capsule's reset (cold unless it needs another, which is said)
+  before the FADT's reset register or the HAL's ways.
+
+Differences: `UpdateCapsule` runs, like every runtime call here, with
+interrupts disabled (Linux uses its runtime work queue); a capsule the
+firmware processes at once (no `PERSIST_ACROSS_RESET`) holds the
+processor while it does. Linux's Quark X1000 header quirk is not here.
+
+Tests: `make capsule-test` (host: the block lists across two pages of
+descriptors with a short last page, the ESRT checks' every branch) and
+`make capsule-loader-qemu-test` (`scripts/test-capsule-loader.py`:
+OVMF has the capsule services but accepts no capsule, so every capsule
+that reaches it is refused: the device's mode, no `/dev/esrt` without an
+ESRT, a capsule closed early, an image size of 0, flags the kernel
+refuses, an unknown capsule with and without `PERSIST_ACROSS_RESET`, no
+capsule pending at power off). A capsule the firmware takes, the ESRT's
+text and the forced reset are for real machines (the Framework 16's
+firmware takes capsules; flashing waits for the updater).
 
 ## CallFirmwareVariable
 

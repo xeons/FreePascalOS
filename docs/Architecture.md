@@ -180,6 +180,7 @@ Clock and timers, idle states, power and temperature, multiprocessor bring-up
   - Thermal zones ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - ACPI ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - The Raspberry Pi ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
+  - The time and alarm device ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - Calls and tools ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - Tests ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - Tests ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
@@ -1928,6 +1929,10 @@ DRAFT: which parts of the driver framework are built (phase by phase, with their
     - HDMI and DisplayPort audio on AMD's DCNs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - Descriptions from firmware ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - amdgpu BOCO ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Watchdogs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Clocks and alarms ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - The PIIX4 SMBus ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-balloon ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
 - [Migration plan](architecture/driver-framework-status.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
@@ -2156,9 +2161,10 @@ libformatting and mkfs: ext4, FAT12/16/32 and exFAT made in the system, block ta
 
 ### [Firmware variables](architecture/firmware-variables.md)
 
-UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries
+UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries, capsules (/dev/efi_capsule_loader) and the ESRT (/dev/esrt)
 
 - [Runtime services after boot](architecture/firmware-variables.md#runtime-services-after-boot)
+- [Capsules and the ESRT](architecture/firmware-variables.md#capsules-and-the-esrt)
 - [CallFirmwareVariable](architecture/firmware-variables.md#callfirmwarevariable)
 - [Userland](architecture/firmware-variables.md#userland)
 - [bootentries](architecture/firmware-variables.md#bootentries)

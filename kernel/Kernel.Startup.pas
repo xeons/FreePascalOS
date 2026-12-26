@@ -66,6 +66,9 @@ uses
   Firmware.Acpi,
   Firmware.BootFacts,
   Firmware.UefiRuntime,
+  Firmware.SystemResources,
+  Firmware.Capsules,
+  Drivers.FirmwareUpdateDevices,
   Objects.Events,
   Objects.Semaphores,
   Objects.Timers,
@@ -726,7 +729,11 @@ begin
   { The firmware's runtime services (UEFI variables), mapped 1:1 in an
     address space of their own. }
   InitializeUefiRuntime(BootInformation^);
+  { The ESRT's copy, before the boot data pages are reused; capsules. }
+  InitializeSystemResources(BootInformation^);
+  InitializeCapsules;
   InitializeExecutiveServices;
+  InitializeFirmwareUpdateDevices;
 
   { The HAL looks up its timers in the ACPI tables (the HPET). }
   InitializeAcpi(BootInformation^.AcpiRootPointer);

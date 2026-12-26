@@ -906,6 +906,44 @@ to the watchdog. Drivers:
   QEMU emulates (`-device i6300esb`): two stages at about 1 kHz, each
   given half the timeout, written after an unlock sequence; the reset
   output on, no interrupt. Not armed by default.
+- `Drivers.IntelTcoWatchdog` (module `itco-wdt`, Linux's `iTCO_wdt`):
+  the TCO timer of Intel's chipsets, versions 2 to 6, on a function
+  sub-node whose parent gives the TCO ports, the version and (2 to 5)
+  the NO_REBOOT register as node properties: `Drivers.LpcIch` (module
+  `lpc-ich`, Linux's `lpc_ich`) on the ICH9 family's LPC bridges
+  (version 2, GCS in the RCBA; q35's), itself on the
+  `isa-bridge.lpc-ich` sub-function the ISA bridge driver gives every
+  Intel LPC bridge, and `Drivers.I801Smbus` on the Cannon Lake and later
+  PCHs (version 6, NO_REBOOT in TCO1_CNT) and Sunrise Point to Comet
+  Lake V (version 4, NO_REBOOT in SMBCTRL at the P2SB bridge's BAR plus
+  C6000h-Ch, `Drivers.IntelP2sb`, library `intel-p2sb`: the hidden
+  bridge shown for a moment, as Linux's `p2sb_bar`), and
+  `Drivers.IntelPmcBxt` (module `intel-pmc-bxt`, ACPI INT34D2, Linux's
+  `intel_pmc_bxt`) on Broxton, Apollo Lake and Gemini Lake (version 5,
+  NO_REBOOT as the PMC GCR's PMC_CFG bit 4). 0.6 s ticks, 3 to 613 s;
+  a timer the firmware left running is armed for 30 s and petted
+  (Linux's `WDOG_HW_RUNNING`). None is made when the firmware has a
+  WDAT table (`acpi_has_watchdog`, `Io.Watchdog.AcpiHasWatchdog`).
+- `Drivers.WdatWatchdog` (module `wdat-wdt`, class system; Linux's
+  `acpi_watchdog.c` and `wdat_wdt.c`): the ACPI Watchdog Action Table,
+  parsed and run by `Firmware.WdatTable` (the checks: enabled, no PCI
+  device, no entry at the RTC's ports 70h-73h, memory and I/O only, a
+  period, least count not above most; the actions' read, compare,
+  countdown and preserving writes); boot status, running state,
+  SET_REBOOT, 30 s, `acpi_no_watchdog` honoured. No device node of its
+  own and no stop around system sleep (the table's stopped-in-sleep
+  flag), unlike Linux.
+- `Drivers.Sp5100Tco` (module `sp5100-tco`, Linux's `sp5100_tco`): the
+  watchdog of AMD's fusion controller hubs, on the
+  `i2c-piix4.sp5100-tco` sub-function of `Drivers.Piix4Smbus` (the FCH
+  SMBus function's driver, made whether its SMBus host could be driven
+  or not; the PM registers' turn shared with it, `Drivers.AmdFchPm`,
+  as Linux's muxed regions): the four register layouts by the function's id and revision,
+  the Zen FCHs' through the PM block at FED80300h, the watchdog at
+  FEB00000h (or FED80B00h), seconds up to 65535, reset on expiry.
+
+A watchdog whose module loads after the policy ran (at the watchdog
+stage, before demand modules) gets the policy when it registers.
 
 **Tests.** `scripts/test-qemu.sh` boots with `netlog=10.0.2.2:PORT
 netdhcp=0` (QEMU's user networking hands 10.0.2.2 to the host's
@@ -916,7 +954,14 @@ written after it, with no reboot seen. It also gives the machine an
 seconds and sleeps 9 while the timer pets it (a reset would end QEMU,
 which runs with `-no-reboot`), and checks the pets were counted. It runs
 only under `test-exit` or with the option `watchdogtest` (on a Pi too),
-so ordinary boots do not wait for it.
+so ordinary boots do not wait for it. `make tco-watchdog-qemu-test`
+boots q35 with `watchdog=4`: lpc-ich and itco-wdt load for the ICH9
+LPC bridge, the TCO is armed as it registers, and the machine is still
+up (started once) 25 s later; then again with a WDAT table given with
+QEMU's `-acpitable` that drives the same TCO (TCO_RLD, TCOv2_TMR, the
+halt bit, TCO2_STS, GCS's NO_REBOOT): wdat-wdt arms it, lpc-ich leaves
+the TCO alone (15 checks). `make acpi-table-test` runs the WDAT
+parser's refusals and actions over a simulated register file.
 
 ## The kernel debug shell
 

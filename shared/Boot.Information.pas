@@ -222,6 +222,21 @@ type
     FirmwareRuntimeServices: QWord;
     FirmwareRuntimeRangeCount: QWord;
     FirmwareRuntimeRanges: array[0..MaximumFirmwareRuntimeRanges - 1] of TFirmwareRuntimeRange;
+    { The runtime services the firmware supports (since version 10):
+      its EFI_RT_PROPERTIES_TABLE's mask, RuntimeSupportedAll without
+      one (Boot.FirmwareResources); zero on a native boot. }
+    FirmwareRuntimeSupported: LongWord;
+
+    { The firmware's ESRT (since version 10): EsrtState is what the
+      loader found (an EsrtState of Boot.FirmwareResources), EsrtDetail
+      the value for its message; EsrtOriginal the table's address,
+      EsrtCopy its copy in boot data pages and EsrtSize the copy's size
+      (EsrtStateCopied only). }
+    EsrtState: LongWord;
+    EsrtDetail: QWord;
+    EsrtOriginal: QWord;
+    EsrtCopy: QWord;
+    EsrtSize: QWord;
 
     { The boot set (since version 9): BootSetState says whether the
       loader found \FreePascalOS\boot\boot-set; BootModules holds each

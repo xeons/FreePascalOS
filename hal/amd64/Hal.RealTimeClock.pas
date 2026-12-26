@@ -28,10 +28,18 @@
 
   The alarm (a wake source from suspend to RAM through ACPI's RTC
   event): the seconds, minutes and hours alarm registers, matched every
-  day, so an alarm must be due within 24 hours (no day of month alarm
-  register is assumed). Setting it turns on the alarm interrupt enable
-  (AIE) in status register B; status register C says (and clears) that
-  it fired.
+  day, so an alarm must be due within 24 hours, unless the FADT names a
+  day of month alarm register (then within a month) and a month alarm
+  register (then within a year), as Linux 7.3.7's rtc-cmos.c
+  (cmos_validate_alarm, cmos_set_alarm_callback) uses them; a month
+  register without a day register is ignored, as Linux ignores it
+  ("bogus FADT month_alarm"). The FADT's century register replaces 32h
+  where it names one. Setting the alarm turns on the alarm interrupt
+  enable (AIE) in status register B; status register C says (and
+  clears) that it fired. Where the FADT says the machine has no CMOS
+  clock (IAPC_BOOT_ARCH bit 5), there is no alarm here: Linux registers
+  no rtc-cmos device then (the ACPI time and alarm device, if any, is
+  the clock with the alarm: Io.TimeAlarmDevices).
 }
 unit Hal.RealTimeClock;
 
@@ -52,6 +60,12 @@ procedure WriteRealTimeClock(Time: TUnixTime);
 function SetRealTimeClockAlarm(Time: TUnixTime): Boolean;
 { True if the alarm went off since the last call (reading clears it). }
 function RealTimeClockAlarmFired: Boolean;
+{ From the FADT (Io.AcpiWake): its CENTURY, DAY_ALRM and MON_ALRM
+  registers (0: none) and whether its IAPC_BOOT_ARCH says there is no
+  CMOS clock. }
+procedure ConfigureRealTimeClock(Century, DayAlarm, MonthAlarm: Byte; Absent: Boolean);
+{ What ConfigureRealTimeClock was given: no CMOS clock's alarm. }
+function RealTimeClockAlarmIsAbsent: Boolean;
 
 implementation
 
@@ -89,6 +103,12 @@ const
   HourPmFlag = $80;
 
   MaximumAttempts = 10;
+
+var
+  CenturyRegister: Byte = RegisterCentury;
+  DayAlarmRegister: Byte = 0;
+  MonthAlarmRegister: Byte = 0;
+  ClockAbsent: Boolean = False;
 
 type
   TClockReading = record
@@ -133,7 +153,7 @@ begin
   Reading.Day := ReadCmosRegister(RegisterDayOfMonth);
   Reading.Month := ReadCmosRegister(RegisterMonth);
   Reading.Year := ReadCmosRegister(RegisterYear);
-  Reading.Century := ReadCmosRegister(RegisterCentury);
+  Reading.Century := ReadCmosRegister(CenturyRegister);
 end;
 
 function ReadingsAreEqual(const First, Second: TClockReading): Boolean;
@@ -259,7 +279,7 @@ begin
   WriteCmosRegister(RegisterDayOfMonth, Reading.Day);
   WriteCmosRegister(RegisterMonth, Reading.Month);
   WriteCmosRegister(RegisterYear, Reading.Year);
-  WriteCmosRegister(RegisterCentury, Reading.Century);
+  WriteCmosRegister(CenturyRegister, Reading.Century);
   WriteCmosRegister(RegisterStatusB, StatusB and not StatusBSetClock);
 end;
 
@@ -272,6 +292,62 @@ begin
     Result := Value;
 end;
 
+function DaysInMonth(Year, Month: LongInt): LongInt;
+begin
+  case Month of
+    4, 6, 9, 11: Result := 30;
+    2:
+      if ((Year mod 4 = 0) and (Year mod 100 <> 0)) or (Year mod 400 = 0) then
+        Result := 29
+      else
+        Result := 28;
+  else
+    Result := 31;
+  end;
+end;
+
+{ cmos_validate_alarm: the latest time an alarm may be set for. }
+function LatestAlarm(Now: TUnixTime): TUnixTime;
+var
+  Year, Month, Day, Hour, Minute, Second: LongInt;
+begin
+  if DayAlarmRegister = 0 then
+    Exit(Now + SecondsPerDay - 1);
+  UnixTimeToCalendar(Now, Year, Month, Day, Hour, Minute, Second);
+  if MonthAlarmRegister = 0 then
+  begin
+    if Month = 12 then
+    begin
+      Month := 1;
+      Inc(Year);
+    end
+    else
+      Inc(Month);
+  end
+  else
+    Inc(Year);
+  if Day > DaysInMonth(Year, Month) then
+    Day := DaysInMonth(Year, Month);
+  Result := CalendarToUnixTime(Year, Month, Day, Hour, Minute, Second) - 1;
+end;
+
+procedure ConfigureRealTimeClock(Century, DayAlarm, MonthAlarm: Byte; Absent: Boolean);
+begin
+  if Century <> 0 then
+    CenturyRegister := Century;
+  { "bogus FADT month_alarm" }
+  if DayAlarm = 0 then
+    MonthAlarm := 0;
+  DayAlarmRegister := DayAlarm;
+  MonthAlarmRegister := MonthAlarm;
+  ClockAbsent := Absent;
+end;
+
+function RealTimeClockAlarmIsAbsent: Boolean;
+begin
+  Result := ClockAbsent;
+end;
+
 function SetRealTimeClockAlarm(Time: TUnixTime): Boolean;
 var
   Now: TUnixTime;
@@ -280,6 +356,8 @@ var
   IsPm: Boolean;
   HourValue: Byte;
 begin
+  if ClockAbsent then
+    Exit(False);
   StatusB := ReadCmosRegister(RegisterStatusB);
   if Time = 0 then
   begin
@@ -288,7 +366,7 @@ begin
     Exit(True);
   end;
   Now := ReadRealTimeClock;
-  if (Now = 0) or (Time <= Now) or (Time - Now >= SecondsPerDay) then
+  if (Now = 0) or (Time <= Now) or (Time > LatestAlarm(Now)) then
     Exit(False);
   UnixTimeToCalendar(Time, Year, Month, Day, Hour, Minute, Second);
   IsPm := False;
@@ -306,6 +384,13 @@ begin
   WriteCmosRegister(RegisterSecondsAlarm, ClockFormat(Byte(Second), StatusB));
   WriteCmosRegister(RegisterMinutesAlarm, ClockFormat(Byte(Minute), StatusB));
   WriteCmosRegister(RegisterHoursAlarm, HourValue);
+  { The "enhanced" alarm. }
+  if DayAlarmRegister <> 0 then
+  begin
+    WriteCmosRegister(DayAlarmRegister, ClockFormat(Byte(Day), StatusB));
+    if MonthAlarmRegister <> 0 then
+      WriteCmosRegister(MonthAlarmRegister, ClockFormat(Byte(Month), StatusB));
+  end;
   { A flag left from before would read as this alarm. }
   ReadCmosRegister(RegisterStatusC);
   WriteCmosRegister(RegisterStatusB, StatusB or StatusBAlarmInterrupt);
@@ -314,6 +399,8 @@ end;
 
 function RealTimeClockAlarmFired: Boolean;
 begin
+  if ClockAbsent then
+    Exit(False);
   Result := (ReadCmosRegister(RegisterStatusC) and StatusCAlarmFlag) <> 0;
 end;
 

@@ -47,6 +47,10 @@ type
   read. }
 function VisitRealMemoryRanges(Visitor: TMemoryRangeVisitor; Context: Pointer): Boolean;
 
+{ The current memory map's entry holding Address: its type, attributes
+  and end. False if none does or the map could not be read. }
+function FindFirmwareMemoryEntry(Address: QWord; out MemoryType: LongWord; out Attribute, EntryEnd: QWord): Boolean;
+
 { Captures the final memory map into BootInformation and exits boot
   services. On success the firmware console is no longer usable. }
 function ExitBootServicesAndRecordMemoryMap(var BootInformation: TBootInformation): TEfiStatus;
@@ -152,6 +156,38 @@ begin
     Result := True;
   end;
 
+  FreeTemporaryBuffer(Map.Buffer);
+end;
+
+function FindFirmwareMemoryEntry(Address: QWord; out MemoryType: LongWord; out Attribute, EntryEnd: QWord): Boolean;
+var
+  Map: TFirmwareMemoryMap;
+  DescriptorIndex: QWord;
+  Descriptor: PEfiMemoryDescriptor;
+begin
+  Result := False;
+  MemoryType := 0;
+  Attribute := 0;
+  EntryEnd := 0;
+  if EfiIsError(AllocateMemoryMapBuffer(Map)) then
+    Exit;
+  if not EfiIsError(ReadMemoryMap(Map)) then
+  begin
+    DescriptorIndex := 0;
+    while (DescriptorIndex < DescriptorCount(Map)) and not Result do
+    begin
+      Descriptor := GetDescriptor(Map, DescriptorIndex);
+      Inc(DescriptorIndex);
+      if (Address >= Descriptor^.PhysicalStart) and
+        (Address < Descriptor^.PhysicalStart + Descriptor^.NumberOfPages * LoaderPageSize) then
+      begin
+        MemoryType := Descriptor^.MemoryType;
+        Attribute := Descriptor^.Attribute;
+        EntryEnd := Descriptor^.PhysicalStart + Descriptor^.NumberOfPages * LoaderPageSize;
+        Result := True;
+      end;
+    end;
+  end;
   FreeTemporaryBuffer(Map.Buffer);
 end;
 

@@ -29,8 +29,10 @@
   ISA (LPC) bridges likewise ("isa-bridge"): the ACPI devices the
   namespace puts below one (the embedded controller, the keyboard
   controller, COM ports, the RTC) are nodes below its node
-  (Io.AcpiBus), so it is started for them. Linux binds nothing there
-  (lpc_ich is a multi-function driver of its own).
+  (Io.AcpiBus), so it is started for them. Linux's lpc_ich binds
+  Intel's LPC bridges for their cells (the TCO watchdog, GPIO, SPI);
+  here the bridge stays this driver's and an Intel one gets the
+  "isa-bridge.lpc-ich" sub-function, which Drivers.LpcIch drives.
 
   Stopping (docs/architecture/stop-and-start.md; Linux's
   pcie_portdrv_remove): what is below stops first (the plan's
@@ -58,8 +60,13 @@ procedure RegisterPciBridgeDriver;
 implementation
 
 uses
+  Abi.SystemCalls,
+  Runtime.Memory,
+  Runtime.Text,
   Io.Pci,
   Io.PciBus,
+  Io.SubFunctionMatching,
+  Io.SubFunctions,
   Io.PciPower,
   Io.RuntimePowerEngine,
   Io.DeviceMatching,
@@ -115,6 +122,22 @@ procedure RemoveBridge(Node: PDeviceNode);
 begin
 end;
 
+function StartIsaBridge(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Pci: PPciDevice;
+  Identity: TSubFunctionIdentity;
+begin
+  Result := StartBridge(Node);
+  Pci := PciOfNode(Node);
+  if (Pci = nil) or (Pci^.VendorId <> $8086) then
+    Exit;
+  ZeroMemory(@Identity, SizeOf(Identity));
+  CopyText(@Identity.Name[0], 'isa-bridge.lpc-ich', SizeOf(Identity.Name));
+  Identity.VendorId := Pci^.VendorId;
+  Identity.DeviceId := Pci^.DeviceId;
+  CreateSubFunctionNode(Node, 'lpc', Identity, 'Intel LPC functions', nil);
+end;
+
 procedure RegisterPciBridgeDriver;
 begin
   Matches[0] := PciClassMatch(MatchAny, $060400, $FFFF00, nil);
@@ -127,7 +150,7 @@ begin
   Description.RuntimeResume := @PortResume;
   IsaMatches[0] := PciClassMatch(MatchAny, $060100, $FFFF00, nil);
   IsaMatches[1] := EndOfMatches;
-  RegisterPciDriver(IsaDescription, 'isa-bridge', @IsaMatches[0], DeviceServiceBuses, @StartBridge);
+  RegisterPciDriver(IsaDescription, 'isa-bridge', @IsaMatches[0], DeviceServiceBuses, @StartIsaBridge);
   IsaDescription.StopDevice := @StopBridge;
   IsaDescription.RemoveDevice := @RemoveBridge;
 end;

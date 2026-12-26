@@ -35,6 +35,10 @@ type
   TUefiGetNextVariableName = function(NameSize: PQWord; Name: PWideChar; Vendor: Pointer): TUefiStatus;
   TUefiSetVariable = function(Name: PWideChar; Vendor: Pointer; Attributes: LongWord; DataSize: QWord;
     Data: Pointer): TUefiStatus;
+  TUefiResetSystem = procedure(ResetType: LongWord; Status: TUefiStatus; DataSize: QWord; Data: Pointer);
+  TUefiUpdateCapsule = function(CapsuleHeaders: PPointer; CapsuleCount: QWord; ScatterGatherList: QWord): TUefiStatus;
+  TUefiQueryCapsuleCapabilities = function(CapsuleHeaders: PPointer; CapsuleCount: QWord; MaximumCapsuleSize: PQWord;
+    ResetType: PLongWord): TUefiStatus;
 
 implementation
 

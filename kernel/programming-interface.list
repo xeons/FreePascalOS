@@ -25,6 +25,7 @@
 Runtime.Memory
 Runtime.Text
 Runtime.Atomic
+Runtime.Time
 Io.TextBuffers
 
 [subject definitions]
@@ -39,7 +40,8 @@ SerialLineSettings
 Memory.KernelHeap: AllocateKernelMemory AllocateZeroedKernelMemory FreeKernelMemory SetKernelMemoryOwner KernelHeapArenaOf
 Memory.DeviceMapping: MapDeviceMemory UnmapDeviceMemory
 Memory.Layout: PhysicalToVirtual RoundUpToPage RoundDownToPage PagesForBytes
-Memory.PhysicalPages: AllocateZeroedPhysicalPage AllocateZeroedPhysicalPageBelow AllocateZeroedContiguousPhysicalPages FreePhysicalPage GetPhysicalMemoryStatistics
+Memory.PhysicalPages: AllocatePhysicalPage AllocateZeroedPhysicalPage AllocateZeroedPhysicalPageBelow AllocateZeroedContiguousPhysicalPages FreePhysicalPage GetPhysicalMemoryStatistics MappedFilePageCount
+Memory.Pressure: RegisterOutOfMemoryNotifier UnregisterOutOfMemoryNotifier
 
 [subject synchronization]
 Kernel.SpinLock: InitializeSpinLock AcquireSpinLock ReleaseSpinLock AcquireSpinLockAtLevel AcquireSpinLockAtCurrentLevel ReleaseSpinLockAtCurrentLevel TryAcquireSpinLockAtCurrentLevel
@@ -156,6 +158,7 @@ Io.AcpiEmbeddedController: ReadEmbeddedControllerAddress WriteEmbeddedController
 Io.AcpiVideoKeys: AcpiVideoHandlesBrightnessKeys
 Io.AcpiDevicePower: AcpiDevicePowerManageable AcpiDeviceStateValid AcpiDeviceUsesPowerResources AcpiDevicePowerState SetAcpiDevicePower ChooseAcpiDeviceState AcpiDeviceCanWake AcpiDeviceWakeState SetAcpiDeviceWake AcpiDeviceHasMethod AcpiStateName CountAcpiPowerResources
 Firmware.Acpi
+Firmware.WdatTable
 Firmware.AcpiConnections
 Firmware.AcpiDeviceFunctions
 Firmware.AcpiDeviceWalk
@@ -303,6 +306,7 @@ Io.TypecStates
 Io.UcsiProtocol
 Io.EntropySources
 Io.Watchdog
+Io.TimeAlarmDevices
 Power.ThermalZones
 Power.Cooling
 # A laptop's embedded controller, low-power idle device and USB4
@@ -394,6 +398,17 @@ Drivers.DesignWareI2cWaiting
 # driver share.
 Drivers.HidFieldTable
 Drivers.HidSensors
+
+[library amd-fch-pm]
+# The AMD FCH's power management registers (the CD6h/CD7h index pair and
+# FED80300h), whose turn i2c-piix4 and sp5100-tco share.
+Drivers.AmdFchPm
+
+[library intel-p2sb]
+# Intel's P2SB bridge BAR (Linux's built-in p2sb_bar), which the i801's
+# TCO cell (Sunrise Point's NO_REBOOT) and other PCH drivers reach the
+# sideband registers through.
+Drivers.IntelP2sb
 
 [library sound-machines]
 # The sound machine tables (Linux's snd_soc_acpi_*_machines) and their

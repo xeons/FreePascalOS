@@ -66,11 +66,11 @@ From the rows above (3a, 3b, 4a):
 
 From the survey's per-machine gaps and class entries:
 
-| Item | Machine | Linux 7.3.7 |
-|---|---|---|
-| SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` |
-| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) |
-| PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` |
+| Item | Machine | Linux 7.3.7 | State |
+|---|---|---|---|
+| SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` | built: see "As built" |
+| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) | built: versions 2 (QEMU), 4 (P2SB), 5 (the Broxton PMC: Acer, Asus), 6 (MSI); and WDAT |
+| PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` | built: see "As built" |
 | Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` |
 | AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` |
 | AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` |
@@ -79,17 +79,24 @@ From the survey's per-machine gaps and class entries:
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` |
-| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon built ("virtio-balloon" in "As built"); the rest left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
 | USB audio class 2 | common | `sound/usb/` |
 | DisplayPort alternate mode, MST | where firmware does not | `drivers/usb/typec/altmodes/displayport.c`, `drivers/gpu/drm/display/drm_dp_mst_topology.c` |
-| RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` |
-| Firmware update | all | `drivers/firmware/efi/capsule-loader.c` |
+| RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` | built: see "As built" |
+| Firmware update | all | `drivers/firmware/efi/capsule-loader.c` | built: the kernel's side (firmware-variables.md, "Capsules and the ESRT") |
 
-What of the second table was built, and what is left, is in "As built"
-below.
+Of the second table, the two watchdogs, the clocks' alarms, the PIIX4
+SMBus and the kernel's side of capsule updates are built ("Watchdogs",
+"Clocks and alarms" and "The PIIX4 SMBus" in "As built" below; capsules
+in [firmware-variables.md](firmware-variables.md), "Capsules and the
+ESRT"); the rest of its rows are left, each a driver of its own:
+Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
+keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI, the virtio
+devices listed but the balloon, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
 
@@ -413,6 +420,105 @@ the firmware left the RX 7700S unposted; at the default stage the log
 says `runtime pm: using BOCO (the root port's _PR3), powered off after
 5000 ms idle`, and `devices show` on the GPU then shows
 `power.runtime` suspended.
+
+**Watchdogs.** Linux 7.3.7's `iTCO_wdt.c`, `lpc_ich.c`
+(`lpc_ich_init_wdt`, `lpc_ich_enable_acpi_space`, the ICH9 family's
+`lpc_chipset_info`), `i2c-i801.c` (`i801_add_tco`, `i801_add_tco_cnl`,
+the `FEATURE_TCO_SPT` and `_CNL` ids) and `sp5100_tco.c` and `.h`,
+read before and compared after (the register offsets and bits, the
+tick conversion, the NO_REBOOT bit per version and the read-back
+checks, the probe's status clears and `WDOG_HW_RUNNING`, the 30 and 60
+s heartbeats, the four SP5100 layouts, `sp5100_tco_setupdevice` and
+`_mmio` with their base and alternative addresses): see
+diagnostics.md, "Hardware watchdogs". The cells are function sub-nodes
+with node properties as Linux's platform data; the LPC bridge stays
+the ISA bridge driver's (the ACPI devices below it) and gets an
+`isa-bridge.lpc-ich` sub-function; the FCH SMBus function's driver,
+i2c-piix4 (below), makes the SP5100's sub-function. `Io.Watchdog` now gives a watchdog
+registered after its policy ran (a demand module) the policy then.
+Then `acpi_watchdog.c`, `wdat_wdt.c`, `p2sb.c` and `intel_pmc_bxt.c`
+(read before, compared after: the WDAT header and entry offsets, its
+refusals, the actions' arithmetic, P2SBC's hide bit and the Goldmont
+place, SBREG_SMBCTRL, the PMC's GCR and TCO offsets and
+PMC_CFG_NO_REBOOT_EN): the WDAT watchdog (`wdat-wdt`), the P2SB library
+for Sunrise Point's TCO, the Broxton PMC's TCO cell; the Intel cells
+are not made while the firmware has a WDAT table, as in Linux. Kept
+different: the WDAT watchdog has no node and no sleep stop; the PMC's
+SCU IPC, P-unit and telemetry cells are not built. Tests: `make
+tco-watchdog-qemu-test` (15 checks, with a WDAT table on the second
+boot), `make acpi-table-test` (the WDAT parser).
+On the MSI, the log says `[wdat] ACPI watchdog: ...` if its firmware
+has a WDAT table, else `[watchdog] Found a Intel PCH TCO device
+(Version=6, TCOBASE=0x...)`; on the Acer and Asus (Gemini Lake, Apollo
+Lake) `[intel-pmc-bxt] TCO watchdog at ports 0x...` and `Found a Apollo
+Lake SoC TCO device (Version=5, ...)` (or the WDAT line); on the Framework 16 `[watchdog] Using
+0xFEB00000 for watchdog MMIO address (SB800 TCO timer)`; boot with
+`watchdog=30` to arm either and see `armed for 30 s`.
+
+**Clocks and alarms.** Linux 7.3.7's `rtc-cmos.c` (`cmos_wake_setup`'s
+FADT registers, `cmos_validate_alarm`, `cmos_set_alarm_callback`),
+`arch/x86/kernel/acpi/boot.c`'s `ACPI_FADT_NO_CMOS_RTC` and
+`acpi_tad.c`, read before and compared after (the capability bits, the
+`_GRT`/`_SRT` buffer and its checks, `_STV` on both timers with the AC
+one turned off again when the DC one fails, `_GWS`/`_CWS`, the remove
+path): the CMOS alarm reaches a month or a year where the FADT names
+day and month alarm registers, the FADT's century register is used,
+and `acpi-tad` is the clock with the wake alarm where there is no CMOS
+clock (or with `wake_alarm=tad`), the wall clock set from it and
+written back to it (clock-power-processors.md, "The time and alarm
+device"). Kept different: the sysfs attributes and the separate RTC
+class device are not built (one wake alarm, the kernel's); the HPET
+alarm emulation is not needed (the kernel's alarm is the clock's own).
+Test: `make time-alarm-qemu-test` (16 checks).
+
+**The PIIX4 SMBus.** Linux 7.3.7's `i2c-piix4.c` and `i2c-piix4.h`,
+read before and compared after (the PCI ids, `piix4_setup`,
+`piix4_setup_sb800` and `_smba` with each FCH revision's SMB_EN
+location and port selection register, the auxiliary hosts and ASF, the
+transaction's timing and status bits, the SB800 semaphore, the IMC
+mailbox, the companions by hardware port): `Drivers.Piix4Smbus`
+(module `i2c-piix4`) drives every host in its table, one I2C bus per
+port, and replaces the earlier `amd-fch-smbus` as the FCH SMBus
+function's driver, making the SP5100's sub-function; `Drivers.AmdFchPm`
+(library `amd-fch-pm`) is the CD6h/FED80300h turn i2c-piix4 and
+sp5100-tco share, as Linux's muxed regions; `Io.AcpiNamespace`'s
+`AcpiRegionConflicts` is `acpi_check_region` (operation regions
+overlapping the host's ports, `acpi_enforce_resources=strict` by
+default). Kept different: no `force`/`force_addr`, no SPD EEPROM
+instantiation (as for the i801). The transactions and the SB800's
+choices are `Drivers.Piix4SmbusHost`, pure: `make i2c-driver-replay-test`
+runs them on a modelled host and FCH (each protocol, the status bits'
+errors, the 500 polls, a status that will not clear, the port selected
+and put back, the semaphore and its 500 tries, the IMC told and given
+up on, the SMB_EN locations and decoding, the selection registers, the
+port counts and companions; 157 checks with the rest). QEMU's PIIX4 is
+on its pc machine, which has no ECAM (MCFG), and PCI here is ECAM only,
+so there is no QEMU test. On the Framework 16 the log says
+`SMBus Host Controller at 0xb00, revision 0` and `Using register 0x02
+for SMBus port selection`, then two adapters (port 0 and 2) and the
+auxiliary one (port 1), unless an operation region claims the ports
+(`Resource conflict; ACPI support missing from driver?`).
+
+**virtio-balloon.** Linux 7.3.7's `virtio_balloon.c`,
+`uapi/linux/virtio_balloon.h` and `mm/balloon.c`, read before and
+compared after: `Drivers.VirtioBalloon` (module `virtio-balloon`,
+`pci:v1AF4d1045` and the transitional `d1002`) with MUST_TELL_HOST,
+STATS_VQ and DEFLATE_ON_OOM: inflate and deflate requests of at most
+256 frame numbers, the host's acknowledgement waited for, deflating
+told before the pages are freed, `actual` written after each step
+(towards_target and update_balloon_size_func's loop), "Out of puff!"
+and 200 ms when the allocator has no page; the stats queue primed
+with one buffer and given a fresh one each time the host takes it
+(free, total and available memory and disk caches, as Linux reports
+without VM event counters); 256 pages given back each time memory runs
+out, before a process is ended (`RegisterOutOfMemoryNotifier`, new in
+`Memory.Pressure`, Linux's `register_oom_notifier`); every page given
+back at suspend to RAM and at removal. FREE_PAGE_HINT, PAGE_REPORTING
+and PAGE_POISON are not accepted (the allocator reports no free
+blocks and poisons no pages). Test: `make virtio-balloon-qemu-test`
+(QEMU's monitor: `balloon 600` on a 1 GiB guest reaches actual 600,
+`balloon 1024` gives everything back, the statistics reach the host:
+10 checks).
 
 What phase 6 found:
 

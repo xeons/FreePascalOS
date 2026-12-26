@@ -130,9 +130,16 @@ procedure PetWatchdogNow;
 { Resets the machine through the watchdog, if it can; returns if not. }
 procedure ResetThroughWatchdog;
 
+{ Linux's acpi_has_watchdog: the firmware has a WDAT table that does not
+  use the RTC's ports, and acpi_no_watchdog is not set; the Intel TCO
+  cells are not made then (the WDAT watchdog drives the same timer). }
+function AcpiHasWatchdog: Boolean;
+
 implementation
 
 uses
+  Firmware.Acpi,
+  Firmware.WdatTable,
   Kernel.Options,
   Kernel.Panic,
   Kernel.Timers,
@@ -167,9 +174,13 @@ var
     registered is armed for it. }
   HandedOverSeconds: LongWord;
   Initialized: Boolean;
+  { StartWatchdogPolicy ran: a watchdog registered later (its driver a
+    module loaded on demand) gets the policy when it registers. }
+  PolicyStarted: Boolean;
 
 procedure PetFromTimer(Context: Pointer); forward;
 procedure WriteArmed; forward;
+procedure ApplyArmingPolicy; forward;
 
 procedure RegisterWatchdog(constref NewDevice: TWatchdogDevice);
 var
@@ -188,7 +199,9 @@ begin
   Seconds := HandedOverSeconds;
   HandedOverSeconds := 0;
   if (Seconds > 0) and ArmWatchdog(Seconds) then
-    WriteArmed;
+    WriteArmed
+  else if PolicyStarted then
+    ApplyArmingPolicy;
 end;
 
 function UnregisterWatchdog(constref OldDevice: TWatchdogDevice): Boolean;
@@ -394,13 +407,21 @@ begin
 end;
 
 procedure StartWatchdogPolicy;
-var
-  Seconds: QWord;
-  WatchdogWasAsked: Boolean;
 begin
   PanicResetWasAsked := GetKernelOptionNumber(OptionPanicReset, PanicResetSeconds);
   SetPanicResetRoutines(@AnnouncePanicReset, @PerformPanicReset);
 
+  PolicyStarted := True;
+  ApplyArmingPolicy;
+end;
+
+{ The watchdog option (or the driver's default) for the watchdog in use;
+  StartWatchdogPolicy's, and a late registration's. }
+procedure ApplyArmingPolicy;
+var
+  Seconds: QWord;
+  WatchdogWasAsked: Boolean;
+begin
   WatchdogWasAsked := GetKernelOptionNumber(OptionWatchdog, Seconds);
   { Armed already (a timeout handed over to a driver started again). }
   if Armed then
@@ -409,8 +430,11 @@ begin
   begin
     if WatchdogWasAsked and (Seconds > 0) then
     begin
+      DebugBeginMessage;
       DebugWriteTag('watchdog');
-      DebugWriteLine('the watchdog option is set, but this machine has no watchdog the kernel drives');
+      DebugWriteLine('the watchdog option is set, but no watchdog is registered yet (one whose driver loads later is ' +
+        'armed then)');
+      DebugEndMessage;
     end;
     Exit;
   end;
@@ -430,6 +454,17 @@ begin
     Seconds := $FFFFFFFF;
   if ArmWatchdog(LongWord(Seconds)) then
     WriteArmed;
+end;
+
+function AcpiHasWatchdog: Boolean;
+var
+  Header: PAcpiTableHeader;
+begin
+  Result := False;
+  if KernelOptionIsSet('acpi_no_watchdog') then
+    Exit;
+  Header := FindAcpiTable('WDAT', 0);
+  Result := (Header <> nil) and not WdatUsesRtc(PByte(Header), Header^.Length);
 end;
 
 end.

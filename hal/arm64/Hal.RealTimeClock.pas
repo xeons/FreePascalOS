@@ -57,6 +57,10 @@ function RealTimeClockIsKept: Boolean;
 function SetRealTimeClockAlarm(Time: TUnixTime): Boolean;
 { True if the alarm went off since the last call. }
 function RealTimeClockAlarmFired: Boolean;
+{ For the amd64 HAL's FADT registers: nothing here. }
+procedure ConfigureRealTimeClock(Century, DayAlarm, MonthAlarm: Byte; Absent: Boolean);
+{ No PL031: no alarm of the clock's own. }
+function RealTimeClockAlarmIsAbsent: Boolean;
 
 implementation
 
@@ -121,6 +125,15 @@ end;
 function RealTimeClockAlarmFired: Boolean;
 begin
   Result := FindPl031 and Pl031AlarmFired;
+end;
+
+procedure ConfigureRealTimeClock(Century, DayAlarm, MonthAlarm: Byte; Absent: Boolean);
+begin
+end;
+
+function RealTimeClockAlarmIsAbsent: Boolean;
+begin
+  Result := not FindPl031;
 end;
 
 end.

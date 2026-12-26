@@ -55,6 +55,7 @@ uses
   Loader.Graphics,
   Loader.MemoryMap,
   Loader.Clock,
+  Loader.FirmwareResources,
   Loader.Arch.PageTables,
   Loader.Arch.Handoff,
   Boot.ProgressMarks;
@@ -263,6 +264,7 @@ begin
   BootInformation^.FirmwareTime := ReadFirmwareTime;
   BootInformation^.FirmwareRuntimeServices := QWord(FirmwareSystemTable^.RuntimeServices);
   BootInformation^.FirmwareRuntimeRangeCount := 0;
+  RecordFirmwareResources(BootInformation^);
   LoadLocalOptions(BootInformation^);
   BootingFromNetwork := StartBootFromNetwork(BootInformation^);
   RunBootMenu(BootInformation^);

@@ -633,6 +633,26 @@ firmware's least; the firmware's own 85 C limit stays beneath).
   full speed, which errs on the cool side. `fan=on` keeps it at full
   speed, `fan=off` leaves it alone. It is the cooling device "fan".
 
+**The time and alarm device** (`Drivers.AcpiTimeAlarm`, module
+`acpi-tad`, ACPI000E; `Io.TimeAlarmDevices`). The wake alarm is the
+CMOS clock's (`Hal.RealTimeClock`) unless the FADT says the machine has
+no CMOS clock (IAPC_BOOT_ARCH bit 5, as Linux then registers no
+rtc-cmos) or `wake_alarm=tad` is given: then an ACPI time and alarm
+device with the real time capability takes it, as Linux's acpi-tad
+would be rtc0. Its alarm is `_STV` on the AC timer and, with DC wake,
+the DC timer (seconds from now; FFFFFFFFh turns it off), its wake
+device armed with it whatever its own setting and RTC_EN left off;
+after waking `_GWS` says whether it fired and `_CWS` clears it. The
+wall clock is set from its `_GRT` when it registers and written by
+`_SRT` when the wall clock is set (a wall clock step routine), in the
+hardware clock's offset as the CMOS clock is. The CMOS alarm: within a
+day, or a month with the FADT's day of month alarm register, or a year
+with its month alarm register too (Linux's `cmos_validate_alarm`); the
+FADT's century register replaces 32h where it names one. `make
+time-alarm-qemu-test` boots q35 with an SSDT's time and alarm device:
+the clock read from it, `date -s` written to it, `suspend -t 6` setting
+both timers, the wake read and the timers turned off (16 checks).
+
 **Calls and tools.** `CallGetProcessorPower` (154) gives the clock
 source, whether idle is tickless, the idle states and, per processor,
 clock interrupts, busy and idle time and idle state entries, the clock

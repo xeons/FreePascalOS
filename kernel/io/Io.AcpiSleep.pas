@@ -72,6 +72,7 @@ uses
   Io.AcpiNamespace,
   Io.AcpiWake,
   Io.Watchdog,
+  Firmware.Capsules,
   Debug.Output;
 
 const
@@ -240,6 +241,9 @@ end;
 
 procedure ResetMachine;
 begin
+  { A capsule the firmware took waits for its ResetSystem (x86's
+    native_machine_emergency_restart: BOOT_EFI). }
+  ResetForPendingCapsule;
   if AcpiHardware.CanReset then
   begin
     ResetThroughAcpi;
