@@ -86,7 +86,8 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
-  Io.PciBus;
+  Io.PciBus,
+  Io.SubFunctionMatching;
 
 const
   TransitionalBlockDeviceId = $1001;
@@ -556,7 +557,7 @@ begin
   Node^.DriverContext := nil;
 end;
 
-function StartDisk(Node: PDeviceNode; Pci: PPciDevice): Boolean;
+function StartDisk(Node: PDeviceNode): Boolean;
 var
   Disk: PVirtioDisk;
   Accepted: QWord;
@@ -567,7 +568,7 @@ begin
   Disk := PVirtioDisk(AllocateZeroedKernelMemory(SizeOf(TVirtioDisk)));
   if Disk = nil then
     Exit;
-  if not OpenVirtioDevice(Pci, Disk^.Virtio) then
+  if not OpenVirtioNodeDevice(Node, Disk^.Virtio) then
   begin
     FreeKernelMemory(Disk);
     Exit;
@@ -629,7 +630,9 @@ begin
   DebugBeginMessage;
   DebugWriteTag('virtio');
   DebugWrite(@Name[0]);
-  if Disk^.Virtio.UsesInterrupts then
+  if Disk^.Virtio.UsesInterrupts and (Disk^.Virtio.Transport = VirtioTransportMmio) then
+    DebugWrite(': interrupts by its virtio-mmio line')
+  else if Disk^.Virtio.UsesInterrupts then
     DebugWrite(': interrupts by MSI-X')
   else
     DebugWrite(': polled');
@@ -647,11 +650,13 @@ end;
 var
   VirtioBlockMatches: array[0..2] of TDeviceMatch;
   VirtioBlockDescription: TDriverDescription;
+  MmioMatches: array[0..1] of TDeviceMatch;
+  MmioDescription: TDriverDescription;
 
 function StartVirtioBlockDevice(Node: PDeviceNode): TDeviceStartStatus;
 begin
   CreateVirtioBlockDriver;
-  if StartDisk(Node, PciOfNode(Node)) then
+  if StartDisk(Node) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
@@ -666,6 +671,13 @@ begin
     @StartVirtioBlockDevice);
   VirtioBlockDescription.StopDevice := @StopVirtioBlockDevice;
   VirtioBlockDescription.RemoveDevice := @RemoveVirtioBlockDevice;
+  { The same disks behind virtio-mmio (Drivers.VirtioMmioBus). }
+  MmioMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'virtio-mmio.block', 0, nil);
+  MmioMatches[1] := EndOfMatches;
+  RegisterBusDriver(MmioDescription, DeviceBusSubFunction, 'virtio-blk-mmio', @MmioMatches[0],
+    DeviceServiceIoSystem, @StartVirtioBlockDevice);
+  MmioDescription.StopDevice := @StopVirtioBlockDevice;
+  MmioDescription.RemoveDevice := @RemoveVirtioBlockDevice;
 end;
 
 end.

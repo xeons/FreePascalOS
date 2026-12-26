@@ -58,11 +58,11 @@ uses
   Abi.SystemCalls,
   Relay.Index,
   Relay.PciDevices,
+  Io.SubFunctionMatching,
   Drivers.VirtioPci;
 
 const
   RngDriverName = 'virtio-rng';
-  VirtioDeviceTypeEntropy = 4;
   TransitionalEntropyDeviceId = $1005;
   BufferBytes = 4096;
   ReadTimeoutMilliseconds = 1000;
@@ -80,6 +80,8 @@ type
 var
   Matches: array[0..2] of TDeviceMatch;
   Description: TDriverDescription;
+  MmioMatches: array[0..1] of TDeviceMatch;
+  MmioDescription: TDriverDescription;
   NextNumber: LongWord;
 
 function ReadRandom(Context: Pointer; Buffer: PByte; Capacity: LongWord; Wait: Boolean): LongInt;
@@ -117,7 +119,7 @@ var
   Accepted: QWord;
 begin
   Result := DeviceStartFailed;
-  if DualModeDriverRunsInUserMode(RngDriverName) then
+  if (PciOfNode(Node) <> nil) and DualModeDriverRunsInUserMode(RngDriverName) then
   begin
     if BindPciNodeToRelay(Node, RngDriverName, DriverClassRandom, True) then
       Result := DeviceStartOk;
@@ -126,7 +128,7 @@ begin
   Rng := AllocateZeroedKernelMemory(SizeOf(TVirtioRng));
   if Rng = nil then
     Exit;
-  if not OpenVirtioDevice(PciOfNode(Node), Rng^.Virtio) then
+  if not OpenVirtioNodeDevice(Node, Rng^.Virtio) then
   begin
     FreeKernelMemory(Rng);
     Exit;
@@ -195,6 +197,13 @@ begin
   RegisterPciDriver(Description, RngDriverName, @Matches[0], DeviceServiceIoSystem, @StartRng);
   Description.StopDevice := @StopRng;
   Description.RemoveDevice := @RemoveRng;
+  { The same device behind virtio-mmio (Drivers.VirtioMmioBus). }
+  MmioMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'virtio-mmio.rng', 0, nil);
+  MmioMatches[1] := EndOfMatches;
+  RegisterBusDriver(MmioDescription, DeviceBusSubFunction, 'virtio-rng-mmio', @MmioMatches[0],
+    DeviceServiceIoSystem, @StartRng);
+  MmioDescription.StopDevice := @StopRng;
+  MmioDescription.RemoveDevice := @RemoveRng;
   { Dual mode: the kernel's by default (hardware random numbers stay in
     the kernel), the virtio-rng package with driver.mode=virtio-rng:user. }
   RegisterDualModeDriver(RngDriverName, DriverClassRandom, False);

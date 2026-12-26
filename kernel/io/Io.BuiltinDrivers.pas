@@ -83,6 +83,7 @@ uses
   Drivers.IprocRng200,
 {$endif}
   Io.AcpiCoreDrivers,
+  Drivers.VirtioMmioBus,
 {$ifdef BUILTIN_I8042}
   Drivers.Ps2Nodes,
 {$endif}
@@ -494,6 +495,9 @@ begin
   { ACPI devices, bound as their nodes are made (Io.AcpiBus), after the
     namespace is loaded. }
   RegisterAcpiCoreDrivers;
+  { virtio-mmio transports (ACPI, the device tree, the command line):
+    their devices are sub-nodes the virtio modules drive. }
+  RegisterVirtioMmioDrivers;
 {$ifdef BUILTIN_I8042}
   RegisterPs2NodeHooks;
 {$endif}
