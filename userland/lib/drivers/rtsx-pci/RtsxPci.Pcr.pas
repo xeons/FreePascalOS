@@ -373,6 +373,8 @@ function RtsxRegPair(Register: Word; Value: Byte): LongWord;
 { map_sd_drive (rtsx_pcr.h). }
 function MapSdDrive(Index: LongInt): Byte;
 { The tables' phases (SDR104_PHASE and its kin, SET_CLOCK_PHASE). }
+{ double_ssc_depth (rtsx_pcr.c, and the RTS5228/5261/5264 copies). }
+function DoubleSscDepth(Depth: Byte): Byte;
 function SetClockPhase(Sdr104, Sdr50, Ddr50: LongWord): LongWord;
 function Sdr104Phase(Value: LongWord): Byte;
 function Sdr50Phase(Value: LongWord): Byte;
