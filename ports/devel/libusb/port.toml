@@ -1,16 +1,17 @@
 [port]
 name = "libusb"
 version = "1.0.29"
-revision = 0
+revision = 1
 summary = "C library for USB device access from programs"
 description = """
 libusb lets a program talk to a USB device itself: list the devices and
 their descriptors, claim an interface, and move data by control, bulk
 and interrupt transfers, synchronously or asynchronously, with hotplug
 callbacks. This port installs the static and shared libraries, the
-header and the pkg-config file, and libusbtest, which lists devices,
-sends control transfers, asks an MTP device for its information by bulk
-transfers and watches for a device coming and going.
+header and the pkg-config file, libusb's own examples listdevs and
+testlibusb, and libusbtest, which lists devices, sends control
+transfers, asks an MTP device for its information by bulk transfers and
+watches for a device coming and going.
 """
 homepage = "https://libusb.info"
 license = "LGPL-2.1-or-later"
@@ -53,4 +54,4 @@ build = ["make -j${JOBS} -f ${FILES}/Makefile.freepascalos SOURCE=${SOURCE} FILE
 install = ["make -f ${FILES}/Makefile.freepascalos SOURCE=${SOURCE} FILES=${FILES} PREFIX=${PREFIX} DESTDIR=${STAGE} install"]
 
 [test]
-system = ["libusbtest list"]
+system = ["libusbtest list", "listdevs", "testlibusb"]
