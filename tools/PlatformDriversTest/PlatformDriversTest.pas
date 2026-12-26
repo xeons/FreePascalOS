@@ -18,7 +18,7 @@
 
 {
   Host test of the platform drivers' logic that needs no hardware: the
-  Intel PMC core (IntelPmcTests). Prints each failure and exits 1 if
+  Intel PMC core (IntelPmcTests), AMD PMF (AmdPmfTests). Prints each failure and exits 1 if
   there was one.
 }
 program PlatformDriversTest;
@@ -27,10 +27,12 @@ program PlatformDriversTest;
 
 uses
   PlatformTestChecks,
-  IntelPmcTests;
+  IntelPmcTests,
+  AmdPmfTests;
 
 begin
   RunIntelPmcTests;
+  RunAmdPmfTests;
   WriteLn('platform drivers test: ', Checks, ' checks, ', Failures, ' failures');
   if Failures > 0 then
     Halt(1);

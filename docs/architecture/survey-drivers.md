@@ -83,7 +83,7 @@ generation's file: `spt.c`, `cnp.c`, `icl.c`, `tgl.c`, `adl.c`,
   (`Power.PlatformProviders`, which now keeps up to four, AMD's and
   Intel's registered together, called through one table, the first
   known report given). Going in: Cannon Lake's suspend (C1 auto
-  demotion off on each processor through `Kernel.EachProcessor`, the
+  demotion off on each processor through `Power.EveryProcessor`, the
   GbE's LTR ignored), every LTR ignored, the counters saved. Coming
   out: the generation's D3 fixups again, the C1 auto demotion and the
   LTRs restored, and `[pmc] S0ix reached: SLP_S0 residency N us of M
@@ -124,3 +124,93 @@ generation's file: `spt.c`, `cnp.c`, `icl.c`, `tgl.c`, `adl.c`,
   out of PC10, `substate_residencies` says whether S0i2.0 or S0i3.0
   was reached. The boot log's `[pmc] Intel PMC core (...)` line names
   the base and the substates.
+
+## AMD PMF
+
+Linux 7.3.7's `drivers/platform/x86/amd/pmf/`: `core.c`, `acpi.c`,
+`sps.c`, `auto-mode.c`, `cnqf.c`, `metrics.c`, `pmf.h`; `spc.c` and
+`tee-if.c` read for what Smart PC does before the TEE.
+
+- **The platform profile class** (`Power.PlatformProfiles`, Linux's
+  `platform_profile.c`): handlers register the profiles they offer; the
+  machine's one profile is the power profile (`CallSetPowerProfile`),
+  whose three values are Linux's `low-power`, `balanced` and
+  `performance`. A choice goes to every handler that offers it; a
+  handler registered while the profile is not balanced gets it at once
+  (a module loaded later, a restarted driver), and all get it again
+  after a resume. No ABI change: the power settings already set the
+  power profile. `Io.PowerSupplies` got `RemovePowerSupplyListener`
+  (a module's stop) and calls its listeners outside its lock from a
+  copy.
+- **The logic** (`Drivers.AmdPmfCore`): the mailbox as
+  `amd_pmf_send_cmd` drives it (the response polled 50 us up to 20000
+  times, cleared, the argument and message written, the answer's
+  codes: busy -16, unknown -22, the rest -5; a get waits 2 ms for the
+  data; the V2 mailbox of 1Ah M80h with its two more arguments), the
+  APMF and APTS buffers with the reference's size checks, the static
+  slider (V1: the firmware's table per power source and mode, seven
+  limits; V2: the state index per source and mode, then the APTS
+  state's five), the OS slider's event to the EC, auto mode (the moving
+  average of three samples, the four transitions in priority order, the
+  power thresholds as floor less delta, CQL's on-lap target) and CnQF
+  (the six transitions per source, averaged over each time constant,
+  run only under the balanced profile), the SBIOS requests' AMT and CQL
+  bits, the power source notifier's rule, the metrics table (the
+  socket power from `smu_pmf_metrics`' APU and dGPU power), the
+  heartbeats.
+- **The machine's side** (`Drivers.AmdPmf`, module `amd-pmf`): the ACPI
+  ids of `amd_pmf_acpi_ids` (AMDI0100 only with `amd_pmf.force_load`),
+  the root complex 00:00.0's device id in `pmf_pci_ids`, the PMF base
+  from SMN 0x13B102E8 and 0x13B102EC through the root's index and data
+  registers, the mailbox at base + 0x10000. APMF's verify interface and
+  system parameters (their failure leaves the features off, as in the
+  reference), the static slider when function 9 or 8 is offered, then
+  Smart PC's first steps, then auto mode (function 5) or CnQF (11, 12).
+  One worker thread runs the metrics loop
+  (`amd_pmf.metrics_table_loop_ms`, first after three rounds), the V1
+  heartbeat and the power source changes; the firmware's Notify runs
+  the SBIOS request handler on the ACPI notify thread. The metrics
+  table is a physical page the SMU writes (`virt_to_phys` of a
+  kzalloc in the reference); it is kept after a stop, as the SMU may
+  still write it.
+- **Smart PC is left out**: its policy runs in AMD's trusted
+  application inside the PSP's TEE (`amdtee`, the PSP's TEE ring in
+  `drivers/crypto/ccp`), which this system does not have. What the
+  reference does before the TEE is done (the policy's memory resource,
+  the metrics buffer's address to the SMU, the policy checked) and
+  logged; without the TEE Linux goes on to auto mode or CnQF, as here.
+  Also left: the util interface (`/dev/amdpmf_interface`, its ioctl)
+  and the 1Ah M80h NPU metrics it serves (the M80h table's address and
+  size are read and checked at probe, as the reference does).
+- **Views** (`/dev/amd_pmf`): `current_power_limits` (debugfs, APMF
+  V1: `spl:N fppt:N sppt:N sppt_apu_only:N stt_min:N stt[APU]:N
+  stt[HS2]: N`, read from the SMU) and `cnqf_enable` (the device's
+  sysfs attribute: `on` or `off`; `echo "cnqf_enable 0" > /dev/amd_pmf`).
+- **Comparison after.** Against `core.c`, `acpi.c`, `sps.c`,
+  `auto-mode.c`, `cnqf.c`, `metrics.c`: the command order of each
+  limit set, the Q8.8 temperatures, the source-and-mode table index
+  (`prop[idx]` filled source-major), the OS slider's bits per source,
+  `amd_pmf_hidden_choices` (quiet and balanced-performance accepted,
+  mapped to power saver and performance), the unsigned comparison of
+  the average with the thresholds, CnQF's full set of limits sent every
+  sample under balanced, the power source rule (nothing while auto
+  mode or CnQF holds balanced), the buffer checks (APTS has no
+  two-byte check). Found and fixed in the pass: the Smart PC policy
+  check is "any byte not 0xFF" (`amd_pmf_pb_valid`), not the cookie.
+  Differences, decided: the power source listener runs on notable
+  supply changes (online, status, capacity steps) rather than on every
+  property change; `current_power_limits`' skin temperatures are the
+  low bytes of the SMU's 32-bit answers, which is what the reference's
+  `u8` fields keep.
+- **Tests:** `make platform-drivers-test` (the PMF part: 128 checks:
+  the buffers' packed sizes against `pmf.h`, the mailbox's sequence
+  and every answer, the timeout's length, the interface, the static
+  slider V1 and V2 per profile and source, the OS slider's event, auto
+  mode's moving average, thresholds and transitions with AMT and CQL
+  events, CnQF's priorities and the balanced rule, `cnqf_enable`
+  writes, the heartbeats).
+- **On the Framework 16** (Phoenix, root 0x14E8): the boot log's
+  `[amd-pmf] registered PMF device successfully (root 0x14e8, APMF
+  VN, functions 0x..., ...)` line says what the firmware offers; with
+  the static slider, choosing power saver or performance in the power
+  settings changes the limits (`cat /dev/amd_pmf` shows them on V1).

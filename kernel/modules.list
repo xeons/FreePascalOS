@@ -1257,6 +1257,21 @@ class system
 roots Drivers.AmdPmc
 entry register Drivers.AmdPmc RegisterAmdPmcIdle
 
+module amd-pmf
+description AMD's Platform Management Framework: the static slider, auto mode and CnQF (amd-pmf)
+arch amd64
+class system
+roots Drivers.AmdPmf
+entry register Drivers.AmdPmf RegisterAmdPmfDriver
+rule acpi acpi:AMDI0100
+rule acpi acpi:AMDI0102
+rule acpi acpi:AMDI0103
+rule acpi acpi:AMDI0105
+rule acpi acpi:AMDI0107
+rule acpi acpi:AMDI0108
+rule acpi acpi:AMDI0109
+rule acpi acpi:AMDI0112
+
 module intel-pmc-core
 description Intel's power management controller: S0ix residency, LTRs, substates and their views (intel_pmc_core)
 arch amd64

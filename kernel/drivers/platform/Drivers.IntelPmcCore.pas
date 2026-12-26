@@ -533,13 +533,13 @@ end;
 function TakePmcTigerLakeRequirements(var Device: TPmcDevice; Buffer: PByte; Length: LongWord): Boolean;
 var
   Wanted: LongWord;
-  Index: LongWord;
+  Index: LongInt;
 begin
   Wanted := LpmMaximumModeCount * LongWord(Device.Pmcs[PmcIndexMain].Map^.LpmMapCount) * 4;
   Result := (Buffer <> nil) and (Length = Wanted) and (Wanted div 4 <= PmcRequirementCapacity);
   if not Result then
     Exit;
-  for Index := 0 to Wanted div 4 - 1 do
+  for Index := 0 to LongInt(Wanted div 4) - 1 do
     Device.Pmcs[PmcIndexMain].Requirements[Index] := PLongWord(Buffer)[Index];
   Device.Pmcs[PmcIndexMain].HasRequirements := True;
 end;

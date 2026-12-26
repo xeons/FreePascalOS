@@ -42,6 +42,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Power.PlatformProfiles,
   Runtime.Text,
   Runtime.Memory,
   Hal.Platform,
@@ -72,6 +73,8 @@ begin
   if CurrentProcess^.Credentials.EffectiveUserId <> RootUserId then
     Exit(-Int64(ErrorNotPermitted));
   SetPowerProfile(LongWord(Profile));
+  { The platform's limits follow (AMD's PMF, a vendor's EC modes). }
+  ApplyPlatformProfile;
   Result := 0;
 end;
 

@@ -163,9 +163,11 @@ const
   HexDigits: array[0..15] of Char = '0123456789abcdef';
 var
   Reversed: array[0..23] of Char;
-  Count: LongWord;
-  Index: LongWord;
+  Count: LongInt;
+  Index: LongInt;
 begin
+  if Digits > 16 then
+    Digits := 16;
   Count := 0;
   repeat
     Reversed[Count] := HexDigits[Value and $F];

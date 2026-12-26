@@ -77,7 +77,8 @@ uses
   Kernel.Scheduler,
   Kernel.Mutex,
   Kernel.Options,
-  Kernel.EachProcessor,
+  Power.EveryProcessor,
+  Kernel.Processors,
   Memory.DeviceMapping,
   Io.Pci,
   Io.PciBus,
@@ -768,10 +769,12 @@ end;
 
 { --- Suspend to idle ---------------------------------------------------------------- }
 
-procedure DisableC1AutoDemote(Processor: LongWord; Context: Pointer);
+procedure DisableC1AutoDemote(Context: Pointer);
 var
   Value: QWord;
+  Processor: LongWord;
 begin
+  Processor := CurrentProcessorIndex;
   if (Processor >= MaximumSavedProcessors) or
      not ReadModelSpecificRegisterSafely(MsrPackageCStateConfigurationControl, Value) then
     Exit;
@@ -779,8 +782,11 @@ begin
   WriteModelSpecificRegister(MsrPackageCStateConfigurationControl, Value and not NehalemC1AutoDemote);
 end;
 
-procedure RestoreC1AutoDemote(Processor: LongWord; Context: Pointer);
+procedure RestoreC1AutoDemote(Context: Pointer);
+var
+  Processor: LongWord;
 begin
+  Processor := CurrentProcessorIndex;
   if Processor < MaximumSavedProcessors then
     WriteModelSpecificRegister(MsrPackageCStateConfigurationControl, SavedCStateControl[Processor]);
 end;
@@ -791,7 +797,7 @@ begin
     Exit;
   { s2idle_cpu_quirk: suspend to idle is never through the firmware. }
   if Device.Info^.SuspendCannonLake then
-    RunOnEachProcessor(@DisableC1AutoDemote, nil);
+    RunOnEveryProcessor(@DisableC1AutoDemote, nil);
   AcquireMutex(Lock);
   if not PmcSuspend(Device, False) then
     Say('the package C-state or SLP_S0 counters could not be read');
@@ -806,7 +812,7 @@ begin
     Exit;
   DoD3Fixups(Device.Info);
   if Device.Info^.SuspendCannonLake then
-    RunOnEachProcessor(@RestoreC1AutoDemote, nil);
+    RunOnEveryProcessor(@RestoreC1AutoDemote, nil);
   StartViewText(Log, @LogText[0], SizeOf(LogText));
   AcquireMutex(Lock);
   PmcResume(Device, False, Log);

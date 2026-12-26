@@ -62,7 +62,6 @@ Kernel.LedgerOwners: CurrentLedgerOwner EnterLedgerOwner LeaveLedgerOwner
 
 [subject processors]
 Kernel.Arch.ModelSpecificAccess: ReadModelSpecificRegisterSafely
-Kernel.EachProcessor
 Kernel.Arch.Cpu: CpuRelax SaveAndDisableInterrupts RestoreInterrupts ExecuteCpuid ReadModelSpecificRegister WriteModelSpecificRegister DisableAsynchronousAborts EnableAsynchronousAborts
 Kernel.Processors: CurrentProcessorIndex
 Kernel.ProcessorPerformance: CurrentPowerProfile
@@ -315,6 +314,8 @@ Power.ThermalZones
 Power.Cooling
 # A laptop's embedded controller, low-power idle device and USB4
 # controls, as the platform thread and the power calls use them.
+# Drivers that set the platform's limits per profile (AMD's PMF).
+Power.PlatformProfiles: RegisterPlatformProfileHandler UnregisterPlatformProfileHandler CurrentPlatformProfile PlatformProfileName
 Power.PlatformProviders: RegisterPlatformController UnregisterPlatformController RegisterLowPowerIdleDevice RegisterUsb4Controls
 
 [subject options, the log and device files]

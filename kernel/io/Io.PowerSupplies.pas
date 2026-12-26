@@ -109,6 +109,8 @@ procedure UpdatePowerSupply(Supply: PPowerSupply; constref Values: TPowerSupplyV
 procedure RegisterPowerSupplyExtension(Extension: PPowerSupplyExtension);
 procedure UnregisterPowerSupplyExtension(Extension: PPowerSupplyExtension);
 procedure AddPowerSupplyListener(Listener: TPowerSupplyListener);
+{ After it returns Listener is not called again (a module's stop). }
+procedure RemovePowerSupplyListener(Listener: TPowerSupplyListener);
 { The supplies' readings (extensions applied), at most Capacity. }
 function CopyPowerSupplyReadings(Readings: PPowerSupplyReading; Names: PPowerSupplyText; Capacity: LongInt): LongInt;
 procedure GetSystemPowerSummary(out Summary: TSystemPowerSummary);
@@ -275,10 +277,17 @@ end;
 
 procedure TellListeners(Supply: PPowerSupply);
 var
-  Index: LongInt;
+  Index, Count: LongInt;
+  Copy: array[0..MaximumListeners - 1] of TPowerSupplyListener;
 begin
-  for Index := 0 to ListenerCount - 1 do
-    Listeners[Index](Supply);
+  { Called outside the lock: a listener reads the supplies. }
+  AcquireMutex(Lock);
+  Count := ListenerCount;
+  for Index := 0 to Count - 1 do
+    Copy[Index] := Listeners[Index];
+  ReleaseMutex(Lock);
+  for Index := 0 to Count - 1 do
+    Copy[Index](Supply);
 end;
 
 function RegisterPowerSupply(Node: PDeviceNode; constref Description: TPowerSupplyDescription): PPowerSupply;
@@ -414,6 +423,22 @@ begin
     Listeners[ListenerCount] := Listener;
     Inc(ListenerCount);
   end;
+  ReleaseMutex(Lock);
+end;
+
+procedure RemovePowerSupplyListener(Listener: TPowerSupplyListener);
+var
+  Index, Last: LongInt;
+begin
+  EnsureLock;
+  AcquireMutex(Lock);
+  for Index := ListenerCount - 1 downto 0 do
+    if Listeners[Index] = Listener then
+    begin
+      for Last := Index to ListenerCount - 2 do
+        Listeners[Last] := Listeners[Last + 1];
+      Dec(ListenerCount);
+    end;
   ReleaseMutex(Lock);
 end;
 
