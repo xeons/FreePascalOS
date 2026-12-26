@@ -203,7 +203,7 @@ end;
   wire, the host's order in the structure. }
 function EncodeBasic(Destination: PByte; Source: PByte; Count, Size: LongWord): Integer;
 var
-  Index, Part: LongWord;
+  Index, Part: Integer;
   Value: QWord;
 begin
   Result := 0;
@@ -211,7 +211,7 @@ begin
     Exit;
   if (Size <> 1) and (Size <> 2) and (Size <> 4) and (Size <> 8) then
     Exit(QmiErrorInvalidArgument);
-  for Index := 0 to Count - 1 do
+  for Index := 0 to Integer(Count) - 1 do
   begin
     case Size of
       1: Value := Source^;
@@ -220,7 +220,7 @@ begin
     else
       Value := PQWord(Source)^;
     end;
-    for Part := 0 to Size - 1 do
+    for Part := 0 to Integer(Size) - 1 do
       Destination[Part] := Byte(Value shr (8 * Part));
     Inc(Destination, Size);
     Inc(Source, Size);
@@ -230,7 +230,7 @@ end;
 
 function DecodeBasic(Destination: PByte; Source: PByte; Count, Size: LongWord): Integer;
 var
-  Index, Part: LongWord;
+  Index, Part: Integer;
   Value: QWord;
 begin
   Result := 0;
@@ -238,10 +238,10 @@ begin
     Exit;
   if (Size <> 1) and (Size <> 2) and (Size <> 4) and (Size <> 8) then
     Exit(QmiErrorInvalidArgument);
-  for Index := 0 to Count - 1 do
+  for Index := 0 to Integer(Count) - 1 do
   begin
     Value := 0;
-    for Part := 0 to Size - 1 do
+    for Part := 0 to Integer(Size) - 1 do
       Value := Value or (QWord(Source[Part]) shl (8 * Part));
     case Size of
       1: Destination^ := Byte(Value);

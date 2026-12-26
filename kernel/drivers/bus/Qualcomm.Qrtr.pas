@@ -180,6 +180,7 @@ type
     IndicationBufferSize: LongWord;
     InvalidPackets: LongWord;
     Packet: array[0..QrtrMaximumPacket + QrtrHeaderV1Size - 1] of Byte;
+    Message: array[0..QrtrMaximumPacket - 1] of Byte;
   end;
   PQrtrRouter = ^TQrtrRouter;
 
@@ -586,19 +587,18 @@ end;
 function QmiSendRequest(var Router: TQrtrRouter; Transaction: PQmiTransaction; MessageId, MaximumLength: LongWord;
   Elements: PQmiElementInfo; Structure: Pointer): Integer;
 var
-  Message: array[0..QrtrMaximumPacket - 1] of Byte;
   Length: Integer;
 begin
   if not Router.Connected then
     Exit(QrtrErrorNoDevice);
-  if MaximumLength + QmiHeaderSize > SizeOf(Message) then
+  if MaximumLength + QmiHeaderSize > SizeOf(Router.Message) then
     Exit(QrtrErrorInvalid);
-  Length := QmiEncodeMessage(QmiRequest, MessageId, Transaction^.Id, Elements, Structure, @Message[0],
+  Length := QmiEncodeMessage(QmiRequest, MessageId, Transaction^.Id, Elements, Structure, @Router.Message[0],
     MaximumLength + QmiHeaderSize);
   if Length < 0 then
     Exit(Length);
   Result := Enqueue(Router, QrtrTypeData, QrtrLocalNode, Router.Port, Router.ServerNode, Router.ServerPort,
-    @Message[0], Length);
+    @Router.Message[0], Length);
 end;
 
 end.

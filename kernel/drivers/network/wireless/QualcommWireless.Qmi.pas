@@ -275,7 +275,7 @@ begin
     Magnitude := LongWord(Value);
   Start := Index;
   repeat
-    Text[Index] := Chr(Ord('0') + Magnitude mod 10);
+    Text[Index] := Char(Ord('0') + Magnitude mod 10);
     Magnitude := Magnitude div 10;
     Inc(Index);
   until Magnitude = 0;

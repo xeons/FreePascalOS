@@ -200,6 +200,9 @@ procedure Ath11kPrepareMhiController(var Controller: TMhiController; DmaMask: QW
 
 implementation
 
+uses
+  Runtime.Memory;
+
 function Ath11kIsSupportedDevice(Vendor, Device: Word): Boolean;
 begin
   Result := (Vendor = QualcommVendor) and
@@ -531,7 +534,7 @@ function Ath11kMhiConfiguration(HardwareRevision: LongWord; out Configuration: T
 var
   Elements, Mask: LongWord;
 begin
-  Configuration := Default(TMhiControllerConfiguration);
+  ZeroMemory(@Configuration, SizeOf(Configuration));
   case HardwareRevision of
     Ath11kHardwareQcn9074Hw10:
       begin

@@ -370,6 +370,14 @@ rule pci pci:v168Cd003E
 rule pci pci:v168Cd0041
 rule pci pci:v168Cd0042
 
+module ath11k
+description Qualcomm 802.11ax Wi-Fi (ath11k)
+roots Drivers.QualcommWireless
+entry register Drivers.QualcommWireless RegisterQualcommWirelessDriver
+rule pci pci:v17CBd1101
+rule pci pci:v17CBd1103
+rule pci pci:v17CBd1104
+
 module hd-audio
 description HD Audio controllers and codecs
 roots Drivers.HdAudio Drivers.HdAudio.CodecReport
