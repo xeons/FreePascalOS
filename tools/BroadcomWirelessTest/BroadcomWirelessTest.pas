@@ -49,7 +49,8 @@ uses
   BroadcomWireless.Chip,
   BroadcomWireless.Firmware,
   BroadcomWireless.SdioBus,
-  BroadcomWireless.Protocol;
+  BroadcomWireless.Protocol,
+  BroadcomWireless.Station;
 
 {$i WirelessTest.BroadcomLinux.inc}
 
@@ -276,6 +277,129 @@ begin
 end;
 
 { --- Firmware names and the NVRAM ----------------------------------------------------------------- }
+
+procedure TestStationAudit;
+begin
+  { BroadcomWireless.Station: feature.h, feature.c, brcmu_wifi.h, defs.h, fwil_types.h, cfg80211.h,
+    cfg80211.c, cyw/core.c and cyw/fwil_types.h. }
+  Same(FeatureMbss, BrcmValue_BRCMF_FEAT_MBSS, 'BRCMF_FEAT_MBSS');
+  Same(FeatureMchan, BrcmValue_BRCMF_FEAT_MCHAN, 'BRCMF_FEAT_MCHAN');
+  Same(FeaturePno, BrcmValue_BRCMF_FEAT_PNO, 'BRCMF_FEAT_PNO');
+  Same(FeatureWowl, BrcmValue_BRCMF_FEAT_WOWL, 'BRCMF_FEAT_WOWL');
+  Same(FeatureP2p, BrcmValue_BRCMF_FEAT_P2P, 'BRCMF_FEAT_P2P');
+  Same(FeatureRsdb, BrcmValue_BRCMF_FEAT_RSDB, 'BRCMF_FEAT_RSDB');
+  Same(FeatureTdls, BrcmValue_BRCMF_FEAT_TDLS, 'BRCMF_FEAT_TDLS');
+  Same(FeatureScanRandomMac, BrcmValue_BRCMF_FEAT_SCAN_RANDOM_MAC, 'BRCMF_FEAT_SCAN_RANDOM_MAC');
+  Same(FeatureWowlNd, BrcmValue_BRCMF_FEAT_WOWL_ND, 'BRCMF_FEAT_WOWL_ND');
+  Same(FeatureWowlGtk, BrcmValue_BRCMF_FEAT_WOWL_GTK, 'BRCMF_FEAT_WOWL_GTK');
+  Same(FeatureWowlArpNd, BrcmValue_BRCMF_FEAT_WOWL_ARP_ND, 'BRCMF_FEAT_WOWL_ARP_ND');
+  Same(FeatureMfp, BrcmValue_BRCMF_FEAT_MFP, 'BRCMF_FEAT_MFP');
+  Same(FeatureGscan, BrcmValue_BRCMF_FEAT_GSCAN, 'BRCMF_FEAT_GSCAN');
+  Same(FeatureFirmwareSupplicant, BrcmValue_BRCMF_FEAT_FWSUP, 'BRCMF_FEAT_FWSUP');
+  Same(FeatureMonitor, BrcmValue_BRCMF_FEAT_MONITOR, 'BRCMF_FEAT_MONITOR');
+  Same(FeatureMonitorFlag, BrcmValue_BRCMF_FEAT_MONITOR_FLAG, 'BRCMF_FEAT_MONITOR_FLAG');
+  Same(FeatureMonitorRadiotap, BrcmValue_BRCMF_FEAT_MONITOR_FMT_RADIOTAP, 'BRCMF_FEAT_MONITOR_FMT_RADIOTAP');
+  Same(FeatureMonitorHardwareHeader, BrcmValue_BRCMF_FEAT_MONITOR_FMT_HW_RX_HDR, 'BRCMF_FEAT_MONITOR_FMT_HW_RX_HDR');
+  Same(FeatureDot11h, BrcmValue_BRCMF_FEAT_DOT11H, 'BRCMF_FEAT_DOT11H');
+  Same(FeatureSae, BrcmValue_BRCMF_FEAT_SAE, 'BRCMF_FEAT_SAE');
+  Same(FeatureFirmwareAuthenticator, BrcmValue_BRCMF_FEAT_FWAUTH, 'BRCMF_FEAT_FWAUTH');
+  Same(FeatureDumpObss, BrcmValue_BRCMF_FEAT_DUMP_OBSS, 'BRCMF_FEAT_DUMP_OBSS');
+  Same(FeatureScanV2, BrcmValue_BRCMF_FEAT_SCAN_V2, 'BRCMF_FEAT_SCAN_V2');
+  Same(FeaturePmkidV2, BrcmValue_BRCMF_FEAT_PMKID_V2, 'BRCMF_FEAT_PMKID_V2');
+  Same(FeaturePmkidV3, BrcmValue_BRCMF_FEAT_PMKID_V3, 'BRCMF_FEAT_PMKID_V3');
+  Same(FeatureSaeExternal, BrcmValue_BRCMF_FEAT_SAE_EXT, 'BRCMF_FEAT_SAE_EXT');
+  Same(FeatureCount, BrcmValue_BRCMF_FEAT_LAST, 'BRCMF_FEAT_LAST');
+  Same(QuirkAutoAuthentication, BrcmValue_BRCMF_FEAT_QUIRK_AUTO_AUTH, 'BRCMF_FEAT_QUIRK_AUTO_AUTH');
+  Same(QuirkNeedMpc, BrcmValue_BRCMF_FEAT_QUIRK_NEED_MPC, 'BRCMF_FEAT_QUIRK_NEED_MPC');
+  Same(FirmwareUnsupported, BrcmValue_BRCMF_FW_UNSUPPORTED, 'BRCMF_FW_UNSUPPORTED');
+  Same(MaximumCapabilityBytes, BrcmValue_MAX_CAPS_BUFFER_SIZE, 'MAX_CAPS_BUFFER_SIZE');
+  Same(PfnMacAddressConfigVersion, BrcmValue_BRCMF_PFN_MACADDR_CFG_VER, 'BRCMF_PFN_MACADDR_CFG_VER');
+  Same(WepEnabled, BrcmValue_WEP_ENABLED, 'WEP_ENABLED');
+  Same(TkipEnabled, BrcmValue_TKIP_ENABLED, 'TKIP_ENABLED');
+  Same(AesEnabled, BrcmValue_AES_ENABLED, 'AES_ENABLED');
+  Same(WpaAuthDisabled, BrcmValue_WPA_AUTH_DISABLED, 'WPA_AUTH_DISABLED');
+  Same(WpaAuthUnspecified, BrcmValue_WPA_AUTH_UNSPECIFIED, 'WPA_AUTH_UNSPECIFIED');
+  Same(WpaAuthPsk, BrcmValue_WPA_AUTH_PSK, 'WPA_AUTH_PSK');
+  Same(Wpa2AuthUnspecified, BrcmValue_WPA2_AUTH_UNSPECIFIED, 'WPA2_AUTH_UNSPECIFIED');
+  Same(Wpa2AuthPsk, BrcmValue_WPA2_AUTH_PSK, 'WPA2_AUTH_PSK');
+  Same(Wpa2Auth1XSha256, BrcmValue_WPA2_AUTH_1X_SHA256, 'WPA2_AUTH_1X_SHA256');
+  Same(Wpa2AuthFastTransition, BrcmValue_WPA2_AUTH_FT, 'WPA2_AUTH_FT');
+  Same(Wpa2AuthPskSha256, BrcmValue_WPA2_AUTH_PSK_SHA256, 'WPA2_AUTH_PSK_SHA256');
+  Same(Wpa3AuthSaePsk, BrcmValue_WPA3_AUTH_SAE_PSK, 'WPA3_AUTH_SAE_PSK');
+  Same(WfaAuthDpp, BrcmValue_WFA_AUTH_DPP, 'WFA_AUTH_DPP');
+  Same(CryptoAlgorithmOff, BrcmValue_CRYPTO_ALGO_OFF, 'CRYPTO_ALGO_OFF');
+  Same(CryptoAlgorithmWep1, BrcmValue_CRYPTO_ALGO_WEP1, 'CRYPTO_ALGO_WEP1');
+  Same(CryptoAlgorithmTkip, BrcmValue_CRYPTO_ALGO_TKIP, 'CRYPTO_ALGO_TKIP');
+  Same(CryptoAlgorithmWep128, BrcmValue_CRYPTO_ALGO_WEP128, 'CRYPTO_ALGO_WEP128');
+  Same(CryptoAlgorithmAesCcm, BrcmValue_CRYPTO_ALGO_AES_CCM, 'CRYPTO_ALGO_AES_CCM');
+  Same(BandAuto, BrcmValue_WLC_BAND_AUTO, 'WLC_BAND_AUTO');
+  Same(Channel10MhzApart, BrcmValue_CH_10MHZ_APART, 'CH_10MHZ_APART');
+  Same(Channel30MhzApart, BrcmValue_CH_30MHZ_APART, 'CH_30MHZ_APART');
+  Same(Channel50MhzApart, BrcmValue_CH_50MHZ_APART, 'CH_50MHZ_APART');
+  Same(Channel70MhzApart, BrcmValue_CH_70MHZ_APART, 'CH_70MHZ_APART');
+  Same(MaximumChannel2Gigahertz, BrcmValue_CH_MAX_2G_CHANNEL, 'CH_MAX_2G_CHANNEL');
+  Same(PowerManagementOff, BrcmValue_PM_OFF, 'PM_OFF');
+  Same(PowerManagementFast, BrcmValue_PM_FAST, 'PM_FAST');
+  Same(BandAll, BrcmValue_BRCM_BAND_ALL, 'BRCM_BAND_ALL');
+  Same(PrimaryKey, BrcmValue_BRCMF_PRIMARY_KEY, 'BRCMF_PRIMARY_KEY');
+  Same(MfpNone, BrcmValue_BRCMF_MFP_NONE, 'BRCMF_MFP_NONE');
+  Same(MfpCapable, BrcmValue_BRCMF_MFP_CAPABLE, 'BRCMF_MFP_CAPABLE');
+  Same(MfpRequired, BrcmValue_BRCMF_MFP_REQUIRED, 'BRCMF_MFP_REQUIRED');
+  Same(ArpOffloadAgent, BrcmValue_BRCMF_ARP_OL_AGENT, 'BRCMF_ARP_OL_AGENT');
+  Same(ArpOffloadPeerAutoReply, BrcmValue_BRCMF_ARP_OL_PEER_AUTO_REPLY, 'BRCMF_ARP_OL_PEER_AUTO_REPLY');
+  Same(JoinPreferenceRssi, BrcmValue_BRCMF_JOIN_PREF_RSSI, 'BRCMF_JOIN_PREF_RSSI');
+  Same(JoinPreferenceBand, BrcmValue_BRCMF_JOIN_PREF_BAND, 'BRCMF_JOIN_PREF_BAND');
+  Same(JoinPreferenceRssiDelta, BrcmValue_BRCMF_JOIN_PREF_RSSI_DELTA, 'BRCMF_JOIN_PREF_RSSI_DELTA');
+  Same(ScanParametersFixedBytes, BrcmValue_BRCMF_SCAN_PARAMS_FIXED_SIZE, 'BRCMF_SCAN_PARAMS_FIXED_SIZE');
+  Same(ScanParametersV2FixedBytes, BrcmValue_BRCMF_SCAN_PARAMS_V2_FIXED_SIZE, 'BRCMF_SCAN_PARAMS_V2_FIXED_SIZE');
+  Same(ScanParametersVersionV2, BrcmValue_BRCMF_SCAN_PARAMS_VERSION_V2, 'BRCMF_SCAN_PARAMS_VERSION_V2');
+  Same(ScanParametersCountMask, BrcmValue_BRCMF_SCAN_PARAMS_COUNT_MASK, 'BRCMF_SCAN_PARAMS_COUNT_MASK');
+  Same(ScanParametersSsidShift, BrcmValue_BRCMF_SCAN_PARAMS_NSSID_SHIFT, 'BRCMF_SCAN_PARAMS_NSSID_SHIFT');
+  Same(BroadcomWireless.Station.ScanTypeActive, BrcmValue_BRCMF_SCANTYPE_ACTIVE, 'BRCMF_SCANTYPE_ACTIVE');
+  Same(ScanTypePassive, BrcmValue_BRCMF_SCANTYPE_PASSIVE, 'BRCMF_SCANTYPE_PASSIVE');
+  Same(Dot11BssTypeAny, BrcmValue_DOT11_BSSTYPE_ANY, 'DOT11_BSSTYPE_ANY');
+  Same(BroadcomWireless.Station.EscanRequestVersion, BrcmValue_BRCMF_ESCAN_REQ_VERSION, 'BRCMF_ESCAN_REQ_VERSION');
+  Same(EscanRequestVersionV2, BrcmValue_BRCMF_ESCAN_REQ_VERSION_V2, 'BRCMF_ESCAN_REQ_VERSION_V2');
+  Same(BroadcomWireless.Station.EscanActionStart, BrcmValue_WL_ESCAN_ACTION_START, 'WL_ESCAN_ACTION_START');
+  Same(SsidStructBytes, BrcmSize_brcmf_ssid_le, 'brcmf_ssid_le');
+  Same(WsecKeyBytes, BrcmSize_brcmf_wsec_key_le, 'brcmf_wsec_key_le');
+  Same(ScbValueBytes, BrcmSize_brcmf_scb_val_le, 'brcmf_scb_val_le');
+  Same(RxManagementDataBytes, BrcmSize_brcmf_rx_mgmt_data, 'brcmf_rx_mgmt_data');
+  Same(MaximumDefaultKeys, BrcmValue_BRCMF_MAX_DEFAULT_KEYS, 'BRCMF_MAX_DEFAULT_KEYS');
+  Same(AssociationInformationMaximum, BrcmValue_WL_ASSOC_INFO_MAX, 'WL_ASSOC_INFO_MAX');
+  Same(ExtraBufferMaximum, BrcmValue_WL_EXTRA_BUF_MAX, 'WL_EXTRA_BUF_MAX');
+  Same(RoamTriggerLevel, BrcmValue_WL_ROAM_TRIGGER_LEVEL, 'WL_ROAM_TRIGGER_LEVEL');
+  Same(RoamDelta, BrcmValue_WL_ROAM_DELTA, 'WL_ROAM_DELTA');
+  Same(BeaconTimeoutRoamOn, BrcmValue_BRCMF_DEFAULT_BCN_TIMEOUT_ROAM_ON, 'BRCMF_DEFAULT_BCN_TIMEOUT_ROAM_ON');
+  Same(BeaconTimeoutRoamOff, BrcmValue_BRCMF_DEFAULT_BCN_TIMEOUT_ROAM_OFF, 'BRCMF_DEFAULT_BCN_TIMEOUT_ROAM_OFF');
+  Same(JoinActiveDwellMilliseconds, BrcmValue_BRCMF_SCAN_JOIN_ACTIVE_DWELL_TIME_MS, 'BRCMF_SCAN_JOIN_ACTIVE_DWELL_TIME_MS');
+  Same(JoinPassiveDwellMilliseconds, BrcmValue_BRCMF_SCAN_JOIN_PASSIVE_DWELL_TIME_MS, 'BRCMF_SCAN_JOIN_PASSIVE_DWELL_TIME_MS');
+  Same(JoinProbeIntervalMilliseconds, BrcmValue_BRCMF_SCAN_JOIN_PROBE_INTERVAL_MS, 'BRCMF_SCAN_JOIN_PROBE_INTERVAL_MS');
+  Same(CypressEventExternalAuthenticationRequest, BrcmValue_BRCMF_CYW_E_EXT_AUTH_REQ, 'BRCMF_CYW_E_EXT_AUTH_REQ');
+  Same(CypressEventExternalAuthenticationFrame, BrcmValue_BRCMF_CYW_E_EXT_AUTH_FRAME_RX, 'BRCMF_CYW_E_EXT_AUTH_FRAME_RX');
+  Same(CypressEventManagementFrameStatus, BrcmValue_BRCMF_CYW_E_MGMT_FRAME_TXS, 'BRCMF_CYW_E_MGMT_FRAME_TXS');
+  Same(CypressEventManagementFrameOffChannel, BrcmValue_BRCMF_CYW_E_MGMT_FRAME_TXS_OC, 'BRCMF_CYW_E_MGMT_FRAME_TXS_OC');
+  Same(CypressEventCount, BrcmValue_BRCMF_CYW_E_LAST, 'BRCMF_CYW_E_LAST');
+  Same(ManagementAuthenticationDwellMilliseconds, BrcmValue_MGMT_AUTH_FRAME_DWELL_TIME, 'MGMT_AUTH_FRAME_DWELL_TIME');
+  Same(ExternalAuthenticationFail, BrcmValue_BRCMF_EXTAUTH_FAIL, 'BRCMF_EXTAUTH_FAIL');
+  Same(ExternalAuthenticationSuccess, BrcmValue_BRCMF_EXTAUTH_SUCCESS, 'BRCMF_EXTAUTH_SUCCESS');
+  Same(AuthenticationRequestStatusBytes, BrcmSize_brcmf_auth_req_status_le, 'brcmf_auth_req_status_le');
+  Same(ManagementFrameParametersBytes, BrcmAt_brcmf_mf_params_le_data, 'brcmf_mf_params_le_data');
+  Same(EventMessagesExtendedVersion, BrcmValue_EVENTMSGS_VER, 'EVENTMSGS_VER');
+  Same(EventMessagesExtendedSetMask, BrcmValue_CYW_EVENTMSGS_SET_MASK, 'CYW_EVENTMSGS_SET_MASK');
+  Same(EventAssociationIndication, BrcmValue_BRCMF_E_ASSOC_IND, 'BRCMF_E_ASSOC_IND');
+  Same(EventReassociationIndication, BrcmValue_BRCMF_E_REASSOC_IND, 'BRCMF_E_REASSOC_IND');
+  Same(EventMicError, BrcmValue_BRCMF_E_MIC_ERROR, 'BRCMF_E_MIC_ERROR');
+  Same(EventRoam, BrcmValue_BRCMF_E_ROAM, 'BRCMF_E_ROAM');
+  Same(EventStatusFirmwareSupplicantCompleted, BrcmValue_BRCMF_E_STATUS_FWSUP_COMPLETED, 'BRCMF_E_STATUS_FWSUP_COMPLETED');
+  Same(CommandSetPowerManagement, BrcmValue_BRCMF_C_SET_PM, 'BRCMF_C_SET_PM');
+  Same(CommandDisassociate, BrcmValue_BRCMF_C_DISASSOC, 'BRCMF_C_DISASSOC');
+  Same(CommandSetRoamTrigger, BrcmValue_BRCMF_C_SET_ROAM_TRIGGER, 'BRCMF_C_SET_ROAM_TRIGGER');
+  Same(CommandSetSsid, BrcmValue_BRCMF_C_SET_SSID, 'BRCMF_C_SET_SSID');
+  Same(CommandGetBssid, BrcmValue_BRCMF_C_GET_BSSID, 'BRCMF_C_GET_BSSID');
+  Same(CommandSetInfrastructure, BrcmValue_BRCMF_C_SET_INFRA, 'BRCMF_C_SET_INFRA');
+  Same(CommandGetVersion, BrcmValue_BRCMF_C_GET_VERSION, 'BRCMF_C_GET_VERSION');
+end;
 
 procedure TestFirmwareNames;
 var
@@ -974,6 +1098,7 @@ end;
 
 begin
   TestAudit;
+  TestStationAudit;
   TestFirmwareNames;
   TestModelledChip;
   FinishChecks('brcmfmac');

@@ -319,6 +319,34 @@ type
     GetStatistics: procedure(Context: Pointer; out Counters: TAbiWirelessDriverCounters);
   end;
 
+  { A FullMAC connect (cfg80211's cfg80211_connect_params): what the
+    firmware needs to find, authenticate with and associate to the
+    access point itself. }
+  TWirelessConnectParameters = record
+    SsidLength: Integer;
+    Ssid: array[0..31] of Char;
+    Bssid: TWirelessAddress;
+    { The channel the scan saw it on (MHz; the channel hint). }
+    Frequency: LongWord;
+    Band: LongWord;
+    { WirelessAuthentication* (open or SAE). }
+    Algorithm: LongWord;
+    { The AKM suite type (WirelessKeyManagement*: 00-0F-AC:n), 0 for an
+      open network; the ciphers' suite types (WirelessCipher*). }
+    KeyManagement: LongWord;
+    PairwiseCipher: LongWord;
+    GroupCipher: LongWord;
+    { The access point asks for privacy (its capability). }
+    Privacy: Boolean;
+    { The service's elements for the association request (the RSN
+      element first); valid during the call. }
+    Elements: PByte;
+    ElementsLength: Integer;
+    BssElements: PByte;
+    BssElementsLength: Integer;
+  end;
+  PWirelessConnectParameters = ^TWirelessConnectParameters;
+
   { An access point (or a P2P group owner, or a mesh point) the driver
     beacons for: the beacon frame is a template the driver sends every
     BeaconInterval (it fills the timestamp, and the TIM if it buffers
@@ -385,6 +413,24 @@ type
       flushed). Deauthenticating: the layer sends a deauthentication
       right after; then come RemoveKeys and Leave. Passive level. }
     Disassociating: procedure(Context: Pointer; Deauthenticating: Boolean);
+    { FullMAC (cfg80211's connect, disconnect and external_auth): the
+      firmware authenticates and associates itself. With Connect set the
+      layer sends no authentication, association or deauthentication
+      frame: Connect starts the firmware's join after the access point
+      is chosen, and the driver answers with WirelessConnectDone. For SAE
+      the firmware asks for the service's authentication with
+      WirelessExternalAuthenticationRequested; the service's frames go
+      out by TransmitManagement, the access point's come in by
+      WirelessFrameReceived, and the outcome goes to
+      ExternalAuthenticationDone (Elements: the service's association
+      elements, its PMKID in the RSN element). Disconnect ends the
+      association (the firmware sends the frame); the firmware's own
+      ends come as WirelessDisconnected, its roams as WirelessRoamed.
+      Passive level. }
+    Connect: function(Context: Pointer; const Parameters: TWirelessConnectParameters): Boolean;
+    Disconnect: procedure(Context: Pointer; Reason: Word);
+    ExternalAuthenticationDone: function(Context: Pointer; Status: Word; const Bssid: TWirelessAddress;
+      Elements: PByte; ElementsLength: Integer): Boolean;
   end;
   PWirelessDriverExtensions = ^TWirelessDriverExtensions;
 
