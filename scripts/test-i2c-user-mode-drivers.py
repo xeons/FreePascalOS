@@ -289,7 +289,7 @@ def run_user_mode(table):
     machine.check('drivers index lists at24, user mode only', ok and re.search(r'at24 1\.0\.0  user mode only', text))
     machine.check('and the i2ctest test driver', re.search(r'i2ctest 1\.0\.0  user mode only, test', text))
     machine.check('and hid-sensor-hub, dual mode in user mode',
-                  re.search(r'hid-sensor-hub 1\.1\.0  dual mode, runs in user mode', text))
+                  re.search(r'hid-sensor-hub 1\.1\.1  dual mode, runs in user mode', text))
 
     machine.check('i2ctest runs', machine.wait_for('i2ctest runs in process', 60))
     machine.collect(3)
@@ -446,7 +446,7 @@ def run_kernel_mode(table):
         return machine.report('kernel mode')
     text, ok = machine.run('drivers index', 'INDEX')
     machine.check('driver.mode= puts hid-sensor-hub in kernel mode',
-                  ok and 'hid-sensor-hub 1.1.0  dual mode, runs in kernel mode' in text)
+                  ok and 'hid-sensor-hub 1.1.1  dual mode, runs in kernel mode' in text)
     machine.check('the kernel build turns the light sensor on',
                   re.search(r'\[light\] virtual-sensor-hub: ambient light sensor \(report 3\): on', machine.text()))
     machine.collect(2)

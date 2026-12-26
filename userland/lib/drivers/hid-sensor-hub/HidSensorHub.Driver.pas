@@ -496,9 +496,9 @@ begin
     begin
       if FUsesReportIds and (Id <> FSensors[Index].Light.ReportId) then
         Continue;
+      { Whatever its state says, as Linux's als_capture_sample (AMD's
+        sensor fusion hub's Ready reads as "not available"). }
       if not DecodeIlluminance(FSensors[Index].Light, Data, DataLength, MilliLux, State) then
-        Exit;
-      if (State <> SensorStateReady) and (State <> SensorStateUndefined) then
         Exit;
       if (FSensors[Index].Logged < LoggedReadings) and not Quiet then
         WriteLn(StdErr, 'hid-sensor-hub: ', MilliLux div 1000, ' lux');
