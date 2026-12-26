@@ -97,7 +97,7 @@ unit Drivers.UsbHubs;
 interface
 
 uses
-  Drivers.Xhci;
+  Drivers.UsbCore;
 
 procedure RegisterUsbHubDriver;
 { Looks at the changed ports of Device if it is a hub, and of every hub

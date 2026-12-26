@@ -62,33 +62,10 @@ interface
 uses
   Io.Dma,
   Drivers.XhciTrbs,
+  Drivers.UsbIsochronous,
   Drivers.XhciIsochronousTracking;
 
-const
-  { An audio output's packets in flight (one a millisecond). }
-  PacketsInFlight = 24;
-  MaximumPacketPieces = 2;
-
 type
-  TIsochronousPacket = record
-    PieceCount: Integer;
-    { Each piece's physical address (for the cache maintenance of OUT
-      pieces) and the address the controller is given (from the
-      buffer's DeviceAddress: a device address of its own where the
-      IOMMU translates). }
-    Physical: array[0..MaximumPacketPieces - 1] of QWord;
-    DeviceAddress: array[0..MaximumPacketPieces - 1] of QWord;
-    Length: array[0..MaximumPacketPieces - 1] of LongWord;
-    Tag: QWord;
-  end;
-
-  TIsochronousRoutines = record
-    { Fills Packet with the next one; False if there is none now. }
-    NextPacket: function(Context: Pointer; out Packet: TIsochronousPacket): Boolean;
-    { A packet finished: Length bytes moved (IN: arrived). }
-    PacketDone: procedure(Context: Pointer; Tag: QWord; Status: TIsochronousPacketStatus; Length: LongWord);
-  end;
-
   { What the stream needs of its endpoint. }
   TIsochronousShape = record
     IsInput: Boolean;

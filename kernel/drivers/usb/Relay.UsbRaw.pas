@@ -67,7 +67,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceMatching,
   Io.DeviceManager,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbBus,
   Drivers.UsbInterfaces,

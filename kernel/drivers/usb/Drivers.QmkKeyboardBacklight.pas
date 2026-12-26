@@ -47,7 +47,7 @@ unit Drivers.QmkKeyboardBacklight;
 interface
 
 uses
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors;
 
 { Registers the driver (before the HID driver). }

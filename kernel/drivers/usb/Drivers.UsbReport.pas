@@ -71,7 +71,7 @@ uses
   Memory.KernelHeap,
   Io.Pci,
   Io.DeviceNodes,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Io.HardwareReports;
 
 type

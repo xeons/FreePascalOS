@@ -77,7 +77,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.DeviceStopping,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbBus,
   Drivers.UsbInterfaces,
   Relay.Index,

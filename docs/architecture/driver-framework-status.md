@@ -669,10 +669,12 @@ What phase 4 found:
   replaces: each module's registration routine is what the table calls
   now.
 
-What phase 4 leaves to later phases: the USB bus interface is still
-part of the xHCI driver (`usb-core` exports `Drivers.Xhci`), which a
-second host controller driver would split; the driver groups are
-still directories, which phase 5's manifests make exact.
+What phase 4 left to later phases: the USB bus interface was still
+part of the xHCI driver (`usb-core` exported `Drivers.Xhci`), which a
+second host controller driver would split (split with the class
+survey's EHCI: `Drivers.UsbCore`, "The USB core and EHCI" in "As
+built" below); the driver groups were still directories, which phase
+5's manifests made exact.
 
 What phase 3b found is in [device-classes.md](device-classes.md), "What
 phase 3b found".
@@ -874,6 +876,40 @@ What phase 1's device tree step found:
 - **The GIC's ITS and v2m frames are no devices**, nor are the clock
   outputs or pin configurations below their controllers: links to them
   are links to the controller.
+
+#### The USB core and EHCI
+
+Linux 7.3.7: `drivers/usb/core/hcd.c` (`usb_hcd`, `hc_driver`),
+`urb.c`, `message.c`, `hub.c`'s `hub_port_init`.
+
+- **`Drivers.UsbCore` is the host controller independent core.** A
+  `TUsbHostController` (Linux's `usb_hcd`) carries a table of
+  operations (`hc_driver`: control, bulk and interrupt transfers,
+  endpoints, repeating reads, isochronous streams, bulk streams and
+  queued transfers, hub devices, reset, take away, runtime power, and
+  the controller's own visit, port summary and port watcher). The
+  device record `TUsbDevice` is an object each host controller driver's
+  record inherits (`TXhciDevice = object(TUsbDevice)`), with the fields
+  class drivers and the hub driver read; a queued transfer has 256
+  bytes the host controller driver keeps its own state in. Every class
+  driver's call (`UsbControlTransfer`, `UsbBulkTransfer`,
+  `UsbStartInterruptIn`, ...) keeps its name and signature and goes
+  through the device's controller; an operation a controller lacks
+  fails. The core keeps the controllers' list (`UsbHostControllerCount`,
+  `VisitUsbDevices`, `WriteUsbPortSummary`, `StartUsbPortWatchers`) and
+  what every controller driver needs of hub.c (placing a device in the
+  tree, its descriptors and first configuration, its setup line, telling
+  its class drivers it went).
+- **xHCI is one host controller driver behind it**
+  (`Drivers.Xhci`, interface: its registration only); the
+  isochronous packet types every controller's streams use moved to
+  `Drivers.UsbIsochronous`. The `usb-core` library exports
+  `Drivers.UsbCore` and `Drivers.UsbIsochronous` where it exported
+  `Drivers.Xhci` and its isochronous units. The USB tests run as they
+  did (usb-descriptor, camera, usb-nodes, usb-hub, uas,
+  usb-user-mode-driver, usb-camera, usb-storage-recovery, usb-ledger;
+  usb-u3-driver but its raw libusb programs, which a worktree's image
+  does not have).
 
 ## Migration plan
 

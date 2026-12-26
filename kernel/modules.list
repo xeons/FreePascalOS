@@ -71,9 +71,9 @@ class boot
 # blocks, the relay's USB side and the USB hardware report. The class
 # drivers call its transfers, so it is a library module they depend on.
 module usb-core
-description USB: xHCI host controllers, the hub driver and the USB bus
+description USB: the USB core, xHCI host controllers, the hub driver and the USB bus
 library usb-core usb-relay
-roots Drivers.UsbReport
+roots Drivers.UsbReport Drivers.Xhci
 entry register Drivers.Xhci RegisterXhciDriver
 entry register Drivers.Xhci RegisterDwc3Driver
 entry register Drivers.UsbReport RegisterUsbReports
@@ -81,7 +81,7 @@ entry register Relay.UsbDevices RegisterRelayUsbBackend
 entry usb-drivers Drivers.UsbBus RegisterUsbDeviceDriver
 entry usb-drivers Drivers.UsbHubs RegisterUsbHubDriver
 entry io-system-started Drivers.Xhci StartXhciPlatformControllers
-entry threads Drivers.Xhci StartUsbPortWatchers
+entry threads Drivers.UsbCore StartUsbPortWatchers
 rule pci pci:c0C0330
 rule acpi acpi:PNP0D10
 rule acpi acpi:PNP0D15

@@ -2294,6 +2294,7 @@ $(CAMERA_TEST): tools/CameraTest/CameraTest.pas kernel/drivers/usb/Drivers.UvcDe
 		kernel/drivers/usb/Drivers.UvcModes.pas kernel/drivers/usb/Relay.VirtualCameraModel.pas \
 		kernel/io/Drivers.UsbFunctionInterfaces.pas \
 		kernel/drivers/usb/Drivers.XhciIsochronousTracking.pas kernel/drivers/usb/Drivers.XhciContexts.pas \
+		kernel/drivers/usb/Drivers.UsbIsochronous.pas \
 		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Abi.Drivers.inc shared/Runtime.Memory.pas \
 		$(wildcard tools/CameraTest/*.pas) $(wildcard userland/lib/drivers/usb-video/*.pas) \
 		$(wildcard userland/lib/driver/*.pas)

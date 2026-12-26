@@ -180,8 +180,12 @@ below and collected at the end of the [second half](driver-framework-classes-dev
   only), `drivers/usb/dwc2/core.c` (translate: dual);
   `Documentation/driver-api/usb/` (`usb.rst`, `hotplug.rst`,
   `power-management.rst`, `persist.rst`, `URB.rst`).
-- **Today:** `Drivers.Xhci*` (rings, contexts, transfers including
-  isochronous, root ports), `Drivers.Dwc3`, `Drivers.UsbHubs`,
+- **Today:** `Drivers.UsbCore` (the host controller independent core:
+  `TUsbHostController` with its operations, Linux's `usb_hcd` and
+  `hc_driver`, the device record every host controller driver's
+  inherits, and the class drivers' interface), `Drivers.Xhci*` (one
+  host controller driver behind it: rings, contexts, transfers
+  including isochronous, root ports), `Drivers.Dwc3`, `Drivers.UsbHubs`,
   `Drivers.UsbTopology`, `Drivers.UsbInterfaces`, and since phase 1's
   USB step `Drivers.UsbBus`: a node per device (`usb:vVVVVpPPPPdRRRR`,
   `usb:vVVVVpPPPP`, `usb:dcCCdscSSdpPP`) bound to the generic driver

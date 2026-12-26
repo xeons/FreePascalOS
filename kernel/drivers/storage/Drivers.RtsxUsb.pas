@@ -76,7 +76,7 @@ uses
   Io.MemoryCards,
   Io.TextBuffers,
   Io.Lights,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Drivers.Mmc.Host,

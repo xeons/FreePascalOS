@@ -74,7 +74,7 @@ unit IntelBluetooth.Setup;
 interface
 
 uses
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Bluetooth.Controller;
 
 { Makes the controller's setup Intel's: Flags are btusb's for the

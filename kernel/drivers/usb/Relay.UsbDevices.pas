@@ -66,7 +66,7 @@ interface
 uses
   Abi.SystemCalls,
   Io.DeviceNodes,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Relay.Types,
   Relay.Index;
@@ -122,8 +122,7 @@ uses
   Io.TextBuffers,
   Drivers.UsbInterfaces,
   Drivers.UsbFunctionInterfaces,
-  Drivers.XhciIsochronous,
-  Drivers.XhciIsochronousTracking,
+  Drivers.UsbIsochronous,
   Io.Dma,
   Relay.Devices,
   Relay.Registry,

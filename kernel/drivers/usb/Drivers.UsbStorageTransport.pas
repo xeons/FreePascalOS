@@ -77,7 +77,7 @@ uses
   Kernel.Mutex,
   Io.Manager,
   Io.BlockDevice,
-  Drivers.Xhci;
+  Drivers.UsbCore;
 
 type
   TScsiCommand = array[0..15] of Byte;

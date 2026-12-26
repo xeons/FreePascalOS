@@ -31,7 +31,7 @@ uses
   Io.Dma,
   Io.Cameras,
   Kernel.Mutex,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UvcDescriptors,
   Drivers.UvcControls,
   Drivers.UvcPayload,

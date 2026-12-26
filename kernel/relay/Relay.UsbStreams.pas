@@ -117,7 +117,7 @@ const
   QueueTransfers = 16;
   { A queue an open isochronous endpoint, of either direction: a UVC 1.5
     camera's video and metadata, an audio function's playback and
-    capture, at once. As many as Drivers.Xhci keeps a device. }
+    capture, at once. As many as Drivers.UsbCore lets a device have. }
   MaximumQueues = 4;
   PageBytes = 4096;
   { An IN stream's packets kept on the controller, and how often one

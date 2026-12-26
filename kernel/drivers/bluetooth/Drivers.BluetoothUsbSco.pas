@@ -45,7 +45,7 @@ interface
 uses
   Kernel.SpinLock,
   Io.Dma,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.BluetoothUsbIsochronous,
   Bluetooth.Controller;
 
@@ -100,8 +100,7 @@ implementation
 
 uses
   Kernel.PriorityLevel,
-  Drivers.XhciIsochronous,
-  Drivers.XhciIsochronousTracking,
+  Drivers.UsbIsochronous,
   Bluetooth.Definitions,
   Debug.Output;
 

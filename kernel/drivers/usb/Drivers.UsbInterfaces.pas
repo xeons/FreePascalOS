@@ -63,7 +63,7 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Drivers.UsbDescriptors,
-  Drivers.Xhci;
+  Drivers.UsbCore;
 
 type
   { Offered an interface of Device; True if the driver took it. }

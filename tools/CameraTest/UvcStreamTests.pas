@@ -41,6 +41,7 @@ implementation
 uses
   SysUtils,
   Drivers.UvcPayload,
+  Drivers.UsbIsochronous,
   Drivers.XhciIsochronousTracking,
   CameraTestChecks;
 

@@ -44,7 +44,7 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.UsbMatching,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Drivers.UsbFunctionInterfaces,

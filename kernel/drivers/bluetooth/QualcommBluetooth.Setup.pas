@@ -46,7 +46,7 @@ unit QualcommBluetooth.Setup;
 interface
 
 uses
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Bluetooth.Controller;
 
 { btusb_probe's BTUSB_QCA_ROME part: the setup, shutdown and quirks. }
