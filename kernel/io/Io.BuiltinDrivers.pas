@@ -212,6 +212,9 @@ uses
 {$ifdef BUILTIN_RTL8125}
   Drivers.Rtl8125,
 {$endif}
+{$ifdef BUILTIN_IGC}
+  Drivers.Igc,
+{$endif}
 {$ifdef BUILTIN_IWLWIFI}
   Drivers.IntelWireless,
 {$endif}
@@ -624,6 +627,9 @@ begin
 {$endif}
 {$ifdef BUILTIN_RTL8125}
   RegisterRtl8125Driver;
+{$endif}
+{$ifdef BUILTIN_IGC}
+  RegisterIgcDriver;
 {$endif}
 {$ifdef BUILTIN_IWLWIFI}
   RegisterIntelWirelessDriver;

@@ -92,6 +92,9 @@ function IgcIsKnownDeviceId(DeviceId: Word): Boolean;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 { igc_setup_copper_link_base (mac.ops.setup_physical_interface). }
 function SetupCopperLinkBase(var Hardware: TIgcHardware): LongInt; forward;
 
@@ -485,7 +488,7 @@ var
   Index: LongInt;
 begin
   { Clear the mta_shadow. }
-  FillChar(Hardware.Mac.MtaShadow, SizeOf(Hardware.Mac.MtaShadow), 0);
+  ZeroMemory(@Hardware.Mac.MtaShadow, SizeOf(Hardware.Mac.MtaShadow));
   { Update the mta_shadow. }
   for Index := 0 to LongInt(Count) - 1 do
   begin

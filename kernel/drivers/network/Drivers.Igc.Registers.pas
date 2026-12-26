@@ -715,7 +715,7 @@ const
   IgcLpEee2500btMask = $1;
   IgcLpEee1000btMask = $4;
   IgcLpEee100btMask = $2;
-  IgcN0Queue = $FFFFFFFF;
+  IgcN0Queue = -1;
   IgcMaxMacHdrLen = $7F;
   IgcMaxNetworkHdrLen = $1FF;
   IgcVlanpqfQueueMask = $3;
@@ -804,6 +804,7 @@ const
   MaxStdJumboFrameSize = 9216;
   IgcRetaSize = 128;
   IgcRssKeySize = 40;
+  IgcRssTypeMask = $0F;
   IgcStartItr = 648;
   Igc4kItr = 980;
   Igc20kItr = 196;

@@ -292,6 +292,27 @@ rule pci pci:v10ECd3000
 rule pci pci:v10ECd8126
 rule pci pci:v10ECd5000
 
+module igc
+description Intel I225 and I226 2.5 Gigabit Ethernet
+roots Drivers.Igc
+entry register Drivers.Igc RegisterIgcDriver
+rule pci pci:v8086d15F2
+rule pci pci:v8086d15F3
+rule pci pci:v8086d15F8
+rule pci pci:v8086d15F7
+rule pci pci:v8086d3100
+rule pci pci:v8086d3101
+rule pci pci:v8086d3102
+rule pci pci:v8086d5502
+rule pci pci:v8086d5503
+rule pci pci:v8086d0D9F
+rule pci pci:v8086d125B
+rule pci pci:v8086d125C
+rule pci pci:v8086d125D
+rule pci pci:v8086d125E
+rule pci pci:v8086d125F
+rule pci pci:v8086d15FD
+
 module virtio-net
 description Virtio network adapters
 roots Drivers.VirtioNet
