@@ -48,8 +48,6 @@ uses
   Abi.SystemCalls,
   Driver.Bus;
 
-{$include PendingDriversAbi.inc}
-
 type
   TI2cAddressList = array of Word;
 

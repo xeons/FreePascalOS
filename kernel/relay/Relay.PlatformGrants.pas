@@ -44,7 +44,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingDriversAbi,
   Runtime.Memory,
   Relay.Trace;
 

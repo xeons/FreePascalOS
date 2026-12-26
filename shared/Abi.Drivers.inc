@@ -112,8 +112,14 @@ const
     1.6: an input device's lights (U5): an input class device published
     with DriverInputLights is sent its keyboard's lock lights
     (DriverControlInputLights) when they change, when it is published
-    and after a restart. }
-  DriverProtocolMinor = 6;
+    and after a restart.
+    1.7: I2C chips that take several addresses (U4): an I2C grant claims
+    the chip's other addresses (ControlGrantI2cClaimAddresses, checked
+    free on the bus as Linux's i2c_new_dummy_device checks them), its
+    ring entries name the address by index in Code
+    (DriverI2cAddressIndexMask), and its description says how many it
+    reaches (TAbiGrantI2cDescription.AddressCount). }
+  DriverProtocolMinor = 7;
   DriverProtocolOldestMajor = 1;
 
   DriverNameLength = 32;
@@ -531,9 +537,20 @@ const
   { A HID grant: TAbiGrantUsbConfigurationPiece then the report
     descriptor's bytes from Offset, as ControlGrantUsbReadConfiguration. }
   ControlGrantHidReadDescriptor = 1195;
+  { An I2C grant (1.7), TAbiGrantI2cAddresses in and out: the chip's
+    other addresses (Linux's dummy clients of at24 and of other chips
+    that answer at several addresses), claimed for the grant until it
+    ends. Each must be a 7-bit address (1 to 7Fh, as
+    i2c_check_addr_validity) that no other device on the bus has
+    (i2c_check_addr_busy): ErrorInvalidArgument (a count of 0 or over
+    DriverI2cMaximumAddresses, a shift over 3, an address out of range,
+    a ten-bit grant), ErrorBusy (one is taken: nothing is claimed).
+    Asked again it replaces the claim. }
+  ControlGrantI2cClaimAddresses = 1196;
+  DriverI2cMaximumAddresses = 8;
 
   { The bus ring of an I2C grant: operations. Every transfer goes to
-    the grant's own address. }
+    the grant's own address, or (1.7) to one it claimed, by index. }
   { Value: how many bytes of the buffer are written first; the rest of
     BufferLength is read after a repeated start (a register's address,
     then its contents). Either part may be empty, not both. What is
@@ -552,6 +569,11 @@ const
     have it carried out as I2C transfers (as Linux's
     i2c_smbus_xfer_emulated). }
   DriverI2cSmbus = 49;
+  { DriverI2cTransfer's and DriverI2cSmbus's Code (1.7): the index of
+    the address (0, the grant's own; 1 to AddressCount - 1, the claimed
+    ones) in bits 24-26. }
+  DriverI2cAddressIndexShift = 24;
+  DriverI2cAddressIndexMask = $07000000;
   DriverSmbusQuick = 0;
   DriverSmbusByte = 1;
   DriverSmbusByteData = 2;
@@ -1491,7 +1513,9 @@ type
     { DriverI2c* flags. }
     Flags: LongWord;
     Address: Word;
-    Reserved: Word;
+    { The addresses the grant reaches (1.7): 1, or what
+      ControlGrantI2cClaimAddresses claimed. }
+    AddressCount: Word;
     { Hertz, as the firmware set it; the kernel keeps the bus at it. }
     Speed: LongWord;
     { DriverI2cFunction*: what the controller can carry out. }
@@ -1635,6 +1659,21 @@ type
     Reserved: LongWord;
   end;
   PAbiRelayGpioSimulator = ^TAbiRelayGpioSimulator;
+
+  { TAbiGrantI2cAddresses (1.7). }
+  TAbiGrantI2cAddresses = record
+    Size: LongWord;
+    { In: the addresses in all, the grant's own the first (1 to
+      DriverI2cMaximumAddresses); address N is the grant's own plus
+      (N shl Shift) (at24's bank_addr_shift: 0 for most chips, 2 for a
+      24c1025). }
+    Count: LongWord;
+    Shift: LongWord;
+    Reserved: LongWord;
+    { Out: the addresses, by index. }
+    Addresses: array[0..DriverI2cMaximumAddresses - 1] of Word;
+  end;
+  PAbiGrantI2cAddresses = ^TAbiGrantI2cAddresses;
 
 { --- 1.5: PCI grants (U5) --- }
 

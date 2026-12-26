@@ -284,6 +284,7 @@ end;
 function TModelI2cBus.DescribeI2c(out Description: TAbiGrantI2cDescription): LongInt;
 begin
   Description := I2c;
+  Description.AddressCount := Word(AddressCount);
   Result := ErrorNone;
 end;
 

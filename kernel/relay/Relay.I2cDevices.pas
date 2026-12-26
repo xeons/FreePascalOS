@@ -79,7 +79,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  PendingDriversAbi,
   Runtime.Memory,
   Memory.KernelHeap,
   Runtime.Text,
@@ -427,7 +426,7 @@ begin
   Description.Address := Binding^.Address;
   { The addresses it reaches (AddressCount once Abi.Drivers.inc has
     protocol 1.7). }
-  Description.Reserved := Word(Binding^.Policy.AddressCount);
+  Description.AddressCount := Word(Binding^.Policy.AddressCount);
   if Binding^.TenBit then
     Description.Flags := DriverI2cTenBitAddress;
   Description.Speed := Binding^.Speed;

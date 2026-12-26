@@ -2413,8 +2413,7 @@ I2C_DRIVER_REPLAY_TEST_UNITS := build/tools/i2c-driver-replay-test-units
 I2C_DRIVER_REPLAY_TEST_SOURCES := tools/I2cDriverReplayTest/I2cDriverReplayTest.pas tools/CryptoTest/TestChecks.pas \
 	tools/UsbDriverReplayTest/UsbDriverHarness.pas kernel/io/Io.I2cSmbus.pas kernel/relay/Relay.I2cPolicy.pas \
 	kernel/drivers/i2c/Drivers.I801SmbusTransactions.pas $(wildcard kernel/drivers/hid/Drivers.Hid*.pas) \
-	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard shared/PendingDriversAbi.*) \
-	$(wildcard userland/lib/driver/*.pas) \
+	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
 	$(wildcard userland/lib/drivers/at24/*) $(wildcard userland/lib/drivers/hid-sensor-hub/*) \
 	userland/lib/drivers/i2ctest/driver.toml
 

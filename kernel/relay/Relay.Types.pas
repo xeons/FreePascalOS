@@ -54,7 +54,6 @@ interface
 
 uses
   Abi.SystemCalls,
-  PendingDriversAbi,
   DriverRings,
   Kernel.Events,
   Kernel.SpinLock,

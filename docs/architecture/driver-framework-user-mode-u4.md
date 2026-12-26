@@ -196,8 +196,9 @@ driver design's last framework items.
   sensors off and on as its kernel build's `PowerEvent` does. The log
   says `[relay] system suspend: N of M driver hosts suspended their
   devices`.
-- **Chips of several addresses** (protocol 1.7, interim in
-  `shared/PendingDriversAbi.inc` until the ABI-dependent commit): an
+- **Chips of several addresses** (protocol 1.7, `shared/Abi.Drivers.inc`;
+  built behind an interim `shared/PendingDriversAbi.inc` and moved in
+  by its last commit; the description's `AddressCount`): an
   I2C grant claims the chip's other addresses with
   `ControlGrantI2cClaimAddresses` (`TAbiGrantI2cAddresses`: the count,
   up to 8, and the shift; address N is the grant's own plus N shl the

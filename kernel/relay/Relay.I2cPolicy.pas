@@ -46,8 +46,7 @@ unit Relay.I2cPolicy;
 interface
 
 uses
-  Abi.SystemCalls,
-  PendingDriversAbi;
+  Abi.SystemCalls;
 
 type
   TAcpiMethodName = array[0..3] of Char;
