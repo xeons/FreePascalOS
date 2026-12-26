@@ -34,7 +34,10 @@ has it:
 - tools/WirelessTest/WirelessTest.QualcommWlanLayouts.inc: for the host
   test, every record's size and every field's offset as gcc has them;
 - tools/WirelessTest/WirelessTest.QualcommHalTrace.inc: hal.c itself run
-  on the host (qualcomm_hal_trace.py), its register writes traced.
+  on the host (qualcomm_hal_trace.py), its register writes traced;
+- tools/WirelessTest/WirelessTest.QualcommDpTrace.inc: the data path's
+  set-up functions of dp.c, dp_rx.c, dp_tx.c, hal_tx.c, hal_rx.c and
+  hw.c run on the host over hal.c (qualcomm_dp_trace.py).
 
     make-qualcomm-wlan.py [LINUX_DIRECTORY]
 
@@ -615,7 +618,8 @@ def main():
     rbm_maps = tables.get('ath11k_hw_tcl2wbm_rbm_map', [])
     for name in tables.get('ath11k_hw_hal_params', []):
         which = ' '.join('%s.tcl2wbm_rbm_map == %s ? %d :' % (name, m, i) for i, m in enumerate(rbm_maps))
-        lines.append('printf("HALPARAMS %s %%u %%d\\n", %s.rx_buf_rbm, %s -1);' % (name, name, which))
+        lines.append('printf("HALPARAMS %s %%u %%d %%zu\\n", %s.rx_buf_rbm, %s -1, %s.num_tx_rings);' % (
+            name, name, which, name))
     lines.append('{ struct ath11k_base ab; char memory[4];')
     lines.append('ab.mem = ab.mem_ce = memory;')
     for name in tables['regs']:
@@ -856,6 +860,7 @@ def table_declarations(tables, pipes, services, attrs, masks, rbms, hal_params, 
            '  TAth11kTclToWbmMap = record', '    TclRing, WbmRing, ReturnBufferManager: LongWord;', '  end;',
            '  { struct ath11k_hw_hal_params. }',
            '  TAth11kHalParameters = record', '    ReceiveBufferManager: LongWord;', '    MapTable: LongInt;',
+           '    TransmitRingCount: LongWord;',
            '  end;',
            '  { The tables an ath11k_hw_params entry names (indexes into the arrays below), with the fields',
            '    QualcommWireless.HardwareTables leaves out. }',
@@ -913,7 +918,8 @@ def table_declarations(tables, pipes, services, attrs, masks, rbms, hal_params, 
         out += number_rows(list(data), 16)
     out.append('  Ath11kHalParameterTables: array[0..%d] of TAth11kHalParameters = (' % (
         len(tables['ath11k_hw_hal_params']) - 1))
-    out.append(',\n'.join('    (ReceiveBufferManager: %d; MapTable: %d) { %s }' % (hal_params[n][0], hal_params[n][1], n)
+    out.append(',\n'.join('    (ReceiveBufferManager: %d; MapTable: %d; TransmitRingCount: %d) { %s }' % (
+        hal_params[n][0], hal_params[n][1], hal_params[n][2], n)
                           for n in tables['ath11k_hw_hal_params']) + ');')
     count = len(srngs[tables['regs'][0]])
     out.append('  Ath11kSrngRingTypes = %d;' % count)
@@ -1010,3 +1016,5 @@ if __name__ == '__main__':
     qualcomm_hal_trace.hal_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
     import qualcomm_wmi_trace
     qualcomm_wmi_trace.wmi_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
+    import qualcomm_dp_trace
+    qualcomm_dp_trace.dp_trace(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
