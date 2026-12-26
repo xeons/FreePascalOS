@@ -69,6 +69,12 @@ type
     ThreadName: array[0..31] of Char;
     Value: QWord;
     Kind: TModuleReferenceKind;
+    { Where on its stack (0: its protection key thunks' return list), how
+      far below the stack's top, and a return address into the routine
+      whose frame holds it (the report's). }
+    At: QWord;
+    BelowTop: QWord;
+    FrameOwner: QWord;
     { Threads that kept running through every retry. }
     StillRunning: LongInt;
     RunningThreadId: QWord;
@@ -196,7 +202,8 @@ end;
 { A return address into the copy is real only where a call is still
   under way: on the thread's chain of frames (every routine keeps one,
   the Makefile's -OoNOSTACKFRAME), or as the interrupted address of an
-  interrupt frame (amd64: the word above is the kernel's code selector).
+  interrupt frame (amd64: a trap frame whose DispatchInterrupt frame is
+  on that chain, FindInterruptedStacks).
   Elsewhere in a live frame it is a value left from an earlier call (an
   uninitialized slot), which keeps nothing. }
 function OnFrameChain(Thread: PThreadControlBlock; Value: QWord): Boolean;
@@ -226,45 +233,94 @@ begin
   end;
 end;
 
+{$ifndef CPUX86_64}
+{ The exception frame is not told apart here: every such value counts. }
 function IsInterruptedAddress(Thread: PThreadControlBlock; Address: QWord): Boolean;
 begin
-{$ifdef CPUX86_64}
-  Result := (Address + 24 <= Thread^.StackTop) and (PQWord(Address + 8)^ = KernelCodeSelector) and
-    ((PQWord(Address + 16)^ and RflagsReservedBit) <> 0) and (PQWord(Address + 16)^ < RflagsLimit);
-{$else}
-  { The exception frame is not told apart here: every such value counts. }
   Result := True;
-{$endif}
 end;
+{$endif}
 
 {$ifdef CPUX86_64}
 const
   MaximumInterruptedStacks = 16;
 
+  { Where the interrupt entry's trap frame lies from DispatchInterrupt's
+    frame F (Kernel.Arch.InterruptEntry: two rights quadwords at F + 16,
+    then R15 .. RAX, the vector, the error code, then the processor's
+    RIP, CS, RFLAGS, RSP, SS). DispatchInterrupt's prologue saved RBP at
+    F, and the entry pushed the same RBP at F + 96: that pair, with a
+    kernel CS and RFLAGS' reserved bit, tells a live trap frame from
+    values left on the stack by an earlier one. }
+  TrapFrameRbp = 96;
+  TrapFrameRip = 168;
+  TrapFrameCs = 176;
+  TrapFrameRflags = 184;
+  TrapFrameRsp = 192;
+  TrapFrameEnd = 208;
+
 type
-  { The stack pointers of the contexts interrupted on a thread's stack
-    (each interrupt frame's saved RSP). }
+  { The contexts interrupted on a thread's stack, found on its frame
+    chain: where each trap frame's RIP is, and the interrupted RSP. }
   TInterruptedStacks = record
+    RipAt: array[0..MaximumInterruptedStacks - 1] of QWord;
     Pointers: array[0..MaximumInterruptedStacks - 1] of QWord;
     Count: LongInt;
   end;
 
+function IsTrapFrameAt(Thread: PThreadControlBlock; Frame: QWord): Boolean;
+var
+  Flags: QWord;
+begin
+  Result := False;
+  if Frame + TrapFrameEnd > Thread^.StackTop then
+    Exit;
+  Flags := PQWord(Frame + TrapFrameRflags)^;
+  Result := (PQWord(Frame + TrapFrameCs)^ = KernelCodeSelector) and ((Flags and RflagsReservedBit) <> 0) and
+    (Flags < RflagsLimit) and (PQWord(Frame + TrapFrameRbp)^ = PQWord(Frame)^);
+end;
+
+{ The live trap frames: those whose DispatchInterrupt frame is on the
+  thread's frame chain (an interrupt frame's pattern elsewhere in a
+  live frame is left from an earlier interrupt, in a slot not written
+  since, and keeps nothing). }
 procedure FindInterruptedStacks(Thread: PThreadControlBlock; out Stacks: TInterruptedStacks);
 var
-  Address: QWord;
+  ProgramCounter: QWord;
+  Frame: QWord;
+  Next: QWord;
+  Depth: LongInt;
 begin
   Stacks.Count := 0;
-  Address := Thread^.SavedStackPointer and not QWord(7);
-  while (Address + 40 <= Thread^.StackTop) and (Stacks.Count < MaximumInterruptedStacks) do
+  ArchSwitchFramePointers(Thread^.SavedStackPointer, ProgramCounter, Frame);
+  Depth := 0;
+  while (Depth < MaximumFrames) and ((Frame and 7) = 0) and (Frame >= Thread^.SavedStackPointer) and
+        (Frame >= Thread^.StackBase) and (Frame + 16 <= Thread^.StackTop) and
+        (Stacks.Count < MaximumInterruptedStacks) do
   begin
-    if IsInterruptedAddress(Thread, Address) then
+    if IsTrapFrameAt(Thread, Frame) then
     begin
-      { RIP, CS, RFLAGS, RSP, SS: the interrupted RSP. }
-      Stacks.Pointers[Stacks.Count] := PQWord(Address + 24)^;
+      Stacks.RipAt[Stacks.Count] := Frame + TrapFrameRip;
+      Stacks.Pointers[Stacks.Count] := PQWord(Frame + TrapFrameRsp)^;
       Inc(Stacks.Count);
     end;
-    Inc(Address, 8);
+    Next := PQWord(Frame)^;
+    if Next <= Frame then
+      Exit;
+    Frame := Next;
+    Inc(Depth);
   end;
+end;
+
+{ Address holds a live trap frame's interrupted RIP. }
+function IsLiveInterruptedAddress(constref Stacks: TInterruptedStacks; Address: QWord): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Stacks.Count - 1 do
+    if Address = Stacks.RipAt[Index] then
+      Exit(True);
+  Result := False;
 end;
 
 { A return address at the top of an interrupted context's stack is a
@@ -286,7 +342,7 @@ end;
 
 { A value of the thread's that keeps the copy, False if none. }
 function ReadThread(Thread: PThreadControlBlock; constref Ranges: TModuleRanges; out Value: QWord;
-  out Kind: TModuleReferenceKind): Boolean;
+  out Kind: TModuleReferenceKind; out At: QWord): Boolean;
 var
   Address: QWord;
   Index: QWord;
@@ -296,6 +352,7 @@ var
 begin
   Result := False;
   Value := 0;
+  At := 0;
   Kind := ModuleReferenceNone;
   Index := 0;
   while (Index < Thread^.KernelCalls.Depth) and (Index < KernelCallStackDepth) do
@@ -320,18 +377,45 @@ begin
     Kind := ClassifyModuleReference(Ranges, PQWord(Address)^);
     if StackValueKeepsModule(Kind) and
        ((Kind <> ModuleReferenceCode) or OnFrameChain(Thread, PQWord(Address)^) or
-        IsInterruptedAddress(Thread, Address)
 {$ifdef CPUX86_64}
-        or AtInterruptedStackTop(Interrupted, Address)
+        IsLiveInterruptedAddress(Interrupted, Address) or AtInterruptedStackTop(Interrupted, Address)
+{$else}
+        IsInterruptedAddress(Thread, Address)
 {$endif}
        ) then
     begin
       Value := PQWord(Address)^;
+      At := Address;
       Exit(True);
     end;
     Inc(Address, 8);
   end;
   Kind := ModuleReferenceNone;
+end;
+
+{ A return address into the routine whose frame holds At: the one its
+  callee's frame (the chain's last frame below At) keeps, or where the
+  thread switched if At is in the switching routine's frame. }
+function FrameOwnerOf(Thread: PThreadControlBlock; At: QWord): QWord;
+var
+  ProgramCounter: QWord;
+  Frame: QWord;
+  Next: QWord;
+  Depth: LongInt;
+begin
+  ArchSwitchFramePointers(Thread^.SavedStackPointer, ProgramCounter, Frame);
+  Result := ProgramCounter;
+  Depth := 0;
+  while (Depth < MaximumFrames) and ((Frame and 7) = 0) and (Frame >= Thread^.SavedStackPointer) and
+        (Frame >= Thread^.StackBase) and (Frame + 16 <= Thread^.StackTop) and (Frame < At) do
+  begin
+    Result := PQWord(Frame + 8)^;
+    Next := PQWord(Frame)^;
+    if Next <= Frame then
+      Exit;
+    Frame := Next;
+    Inc(Depth);
+  end;
 end;
 
 { A processor's idle thread runs only the kernel's idle loop (and is
@@ -374,6 +458,7 @@ var
   Value: QWord;
   Kind: TModuleReferenceKind;
   Hit: Boolean;
+  At: QWord;
 begin
   Work := PScanWork(Context);
   Block := @Thread^.ControlBlock;
@@ -389,7 +474,7 @@ begin
     NoteRunning(Work, Thread);
     Exit;
   end;
-  Hit := ReadThread(Block, Work^.Ranges^, Value, Kind);
+  Hit := ReadThread(Block, Work^.Ranges^, Value, Kind, At);
   { It ran meanwhile: what was read may be torn. }
   if (SwitchCount(Block) <> Before) or (Block^.State = ThreadStateRunning) then
   begin
@@ -404,6 +489,12 @@ begin
     Work^.Scan^.ThreadName[High(Work^.Scan^.ThreadName)] := #0;
     Work^.Scan^.Value := Value;
     Work^.Scan^.Kind := Kind;
+    Work^.Scan^.At := At;
+    if At <> 0 then
+    begin
+      Work^.Scan^.BelowTop := Block^.StackTop - At;
+      Work^.Scan^.FrameOwner := FrameOwnerOf(Block, At);
+    end;
   end;
 end;
 
