@@ -2348,9 +2348,11 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
 		kernel/drivers/usb/Drivers.EhciRules.pas kernel/drivers/hid/Drivers.SteelSeriesReports.pas \
 		kernel/drivers/gamepads/Drivers.SteelSeriesWheel.pas kernel/drivers/network/Drivers.UsbNetFraming.pas kernel/drivers/network/Drivers.Ax88179Rules.pas \
+		$(wildcard kernel/drivers/network/Drivers.R8152*.pas) kernel/drivers/usb/Drivers.UsbVendorConfigurations.pas \
+		kernel/cryptography/Cryptography.Sha256.pas $(wildcard tools/UsbDescriptorTest/r8152/*.trace) \
 		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
-	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/drivers/gamepads -Fukernel/drivers/network -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/drivers/gamepads -Fukernel/drivers/network -Fukernel/cryptography -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)

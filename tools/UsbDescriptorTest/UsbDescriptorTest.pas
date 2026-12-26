@@ -64,7 +64,8 @@ uses
   EhciRuleTests,
   SteelSeriesTests,
   UsbNetTests,
-  Ax88179Tests;
+  Ax88179Tests,
+  R8152Tests;
 
 const
   { HID specification, appendix E.6: the boot keyboard (63 bytes). }
@@ -489,6 +490,7 @@ begin
   TestSteelSeries;
   TestUsbNet;
   TestAx88179;
+  TestR8152;
   if Failures > 0 then
   begin
     WriteLn('USB DESCRIPTOR TEST FAILED: ', Failures, ' of ', CheckCount, ' checks');
