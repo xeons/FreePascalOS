@@ -65,10 +65,10 @@ From the rows above (3a, 3b, 4a):
 
 From the survey's per-machine gaps and class entries:
 
-| Item | Machine | Linux 7.3.7 |
-|---|---|---|
-| SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` |
-| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) |
+| Item | Machine | Linux 7.3.7 | State |
+|---|---|---|---|
+| SP5100 TCO watchdog | Framework 16 | `drivers/watchdog/sp5100_tco.c`, `sp5100_tco.h` | built: see "As built" |
+| Intel TCO watchdog | MSI, Acer, Asus | `drivers/watchdog/iTCO_wdt.c`, the i801's TCO cell (`drivers/i2c/busses/i2c-i801.c`) | built for version 6 (MSI) and 2 (QEMU); the Acer's and Asus's Gemini Lake and Apollo Lake have it behind the PMC (`intel_pmc_bxt`), not built |
 | PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` |
 | Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` |
 | AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` |
@@ -87,8 +87,14 @@ From the survey's per-machine gaps and class entries:
 | RTC alarms, ACPI time and alarm device | all | `drivers/rtc/rtc-cmos.c`, `drivers/acpi/acpi_tad.c` |
 | Firmware update | all | `drivers/firmware/efi/capsule-loader.c` |
 
-What of the second table was built, and what is left, is in "As built"
-below.
+Of the second table, the two watchdogs are built ("Watchdogs" in "As
+built" below); the rest of its rows are left, each a driver of its own
+for after the merge: the PIIX4 SMBus host, Intel's PMC counters, AMD's
+PMF and sensor fusion hub, the SteelSeries keyboard light, the Pi 5's
+brcmfmac, VC4/V3D and DWC2, EHCI, the virtio devices listed, igc,
+ath11k and ath12k, USB Ethernet, USB audio class 2, DisplayPort
+alternate mode and MST, RTC alarms and the ACPI time and alarm device,
+and capsule firmware update.
 
 ### As built: the remaining items
 
@@ -412,6 +418,31 @@ the firmware left the RX 7700S unposted; at the default stage the log
 says `runtime pm: using BOCO (the root port's _PR3), powered off after
 5000 ms idle`, and `devices show` on the GPU then shows
 `power.runtime` suspended.
+
+**Watchdogs.** Linux 7.3.7's `iTCO_wdt.c`, `lpc_ich.c`
+(`lpc_ich_init_wdt`, `lpc_ich_enable_acpi_space`, the ICH9 family's
+`lpc_chipset_info`), `i2c-i801.c` (`i801_add_tco`, `i801_add_tco_cnl`,
+the `FEATURE_TCO_SPT` and `_CNL` ids) and `sp5100_tco.c` and `.h`,
+read before and compared after (the register offsets and bits, the
+tick conversion, the NO_REBOOT bit per version and the read-back
+checks, the probe's status clears and `WDOG_HW_RUNNING`, the 30 and 60
+s heartbeats, the four SP5100 layouts, `sp5100_tco_setupdevice` and
+`_mmio` with their base and alternative addresses): see
+diagnostics.md, "Hardware watchdogs". The cells are function sub-nodes
+with node properties as Linux's platform data; the LPC bridge stays
+the ISA bridge driver's (the ACPI devices below it) and gets an
+`isa-bridge.lpc-ich` sub-function; the FCH SMBus function gets
+`amd-fch-smbus` as its driver, which makes the SP5100's sub-function
+(i2c-piix4 not built yet). `Io.Watchdog` now gives a watchdog
+registered after its policy ran (a demand module) the policy then.
+Differences kept: WDAT (`acpi_has_watchdog`, the ACPI watchdog Linux
+prefers when the firmware has one) has no driver, so the TCO is used
+whatever the firmware says; Sunrise Point's TCO (P2SB) and Broxton's
+PMC are not made. Tests: `make tco-watchdog-qemu-test` (8 checks).
+On the MSI, the log says `[watchdog] Found a Intel PCH TCO device
+(Version=6, TCOBASE=0x...)`; on the Framework 16 `[watchdog] Using
+0xFEB00000 for watchdog MMIO address (SB800 TCO timer)`; boot with
+`watchdog=30` to arm either and see `armed for 30 s`.
 
 What phase 6 found:
 

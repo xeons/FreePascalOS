@@ -1926,6 +1926,7 @@ DRAFT: which parts of the driver framework are built (phase by phase, with their
     - HDMI and DisplayPort audio on AMD's DCNs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - Descriptions from firmware ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
     - amdgpu BOCO ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Watchdogs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
 - [Migration plan](architecture/driver-framework-status.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))

@@ -906,6 +906,29 @@ to the watchdog. Drivers:
   QEMU emulates (`-device i6300esb`): two stages at about 1 kHz, each
   given half the timeout, written after an unlock sequence; the reset
   output on, no interrupt. Not armed by default.
+- `Drivers.IntelTcoWatchdog` (module `itco-wdt`, Linux's `iTCO_wdt`):
+  the TCO timer of Intel's chipsets, versions 2 to 6, on a function
+  sub-node whose parent gives the TCO ports, the version and (2 to 5)
+  the NO_REBOOT register as node properties: `Drivers.LpcIch` (module
+  `lpc-ich`, Linux's `lpc_ich`) on the ICH9 family's LPC bridges
+  (version 2, GCS in the RCBA; q35's), itself on the
+  `isa-bridge.lpc-ich` sub-function the ISA bridge driver gives every
+  Intel LPC bridge, and `Drivers.I801Smbus` on the Cannon Lake and later
+  PCHs (version 6, NO_REBOOT in TCO1_CNT). 0.6 s ticks, 3 to 613 s;
+  a timer the firmware left running is armed for 30 s and petted
+  (Linux's `WDOG_HW_RUNNING`). Sunrise Point's (version 4, NO_REBOOT
+  behind the P2SB bridge), Broxton's PMC and the older chips' are not
+  made.
+- `Drivers.Sp5100Tco` (module `sp5100-tco`, Linux's `sp5100_tco`): the
+  watchdog of AMD's fusion controller hubs, on the
+  `amd-fch-smbus.sp5100-tco` sub-function of `Drivers.AmdFchSmbus`
+  (the FCH SMBus function, whose SMBus host, i2c-piix4, is not driven
+  yet): the four register layouts by the function's id and revision,
+  the Zen FCHs' through the PM block at FED80300h, the watchdog at
+  FEB00000h (or FED80B00h), seconds up to 65535, reset on expiry.
+
+A watchdog whose module loads after the policy ran (at the watchdog
+stage, before demand modules) gets the policy when it registers.
 
 **Tests.** `scripts/test-qemu.sh` boots with `netlog=10.0.2.2:PORT
 netdhcp=0` (QEMU's user networking hands 10.0.2.2 to the host's
@@ -916,7 +939,10 @@ written after it, with no reboot seen. It also gives the machine an
 seconds and sleeps 9 while the timer pets it (a reset would end QEMU,
 which runs with `-no-reboot`), and checks the pets were counted. It runs
 only under `test-exit` or with the option `watchdogtest` (on a Pi too),
-so ordinary boots do not wait for it.
+so ordinary boots do not wait for it. `make tco-watchdog-qemu-test`
+boots q35 with `watchdog=4`: lpc-ich and itco-wdt load for the ICH9
+LPC bridge, the TCO is armed as it registers, and the machine is still
+up (started once) 25 s later.
 
 ## The kernel debug shell
 

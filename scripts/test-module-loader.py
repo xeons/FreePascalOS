@@ -257,10 +257,11 @@ check('the loader is up with the export table',
       has(log, r'\[modules\] the kernel exports \d+ symbols, interface [0-9A-F]{16}'))
 check('the index is read', has(log, r'\[modules\] index: \d+ modules, \d+ rules'))
 check('the boot pass ran', has(log, r'\[modules\] boot pass done'))
-check('and loaded the modules of the machine\'s display, network card and SMBus host (coldplug)',
+check('and loaded the modules of the machine\'s display, network card, SMBus host and TCO watchdog (coldplug)',
       has(log, r'\[modules\] bochs for 0000:00:01\.0, VGA compatible controller \(rule pci:v1234d1111\)') and
       has(log, r'\[modules\] linked bochs at ') and has(log, r'\[modules\] e1000 for 0000:\S+, Ethernet controller') and
-      has(log, r'\[modules\] linked e1000 at ') and has(log, r'\[modules\] linked i801 at '))
+      has(log, r'\[modules\] linked e1000 at ') and has(log, r'\[modules\] linked i801 at ') and
+      has(log, r'\[modules\] linked lpc-ich at ') and has(log, r'\[modules\] linked itco-wdt at '))
 check('and the network card works (its address configured)', machine.wait_for('eth0: configured', 60))
 check('and the system class modules (the platform thread\'s providers, which no node names)',
       has(log, r'\[modules\] linked framework-platform at ') and has(log, r'\[modules\] linked msi-ec at ') and
@@ -270,7 +271,8 @@ check('the boot set linked from the loader\'s copies (storage, USB, PS/2)',
       has(log, r'\[modules\] linked usb-core at .*, a library of \d+ symbols, from the boot set') and
       has(log, r'\[bootset\] linked 8 of the 8 modules the loader passed'))
 check('but no module that no device needs',
-      not has(log, r'\[modules\] linked (?!bochs|e1000|i801|framework-platform|msi-ec|amd-pmc|.*from the boot set)'))
+      not has(log, r'\[modules\] linked (?!bochs|e1000|i801|lpc-ich|itco-wdt|framework-platform|msi-ec|amd-pmc|'
+                   r'.*from the boot set)'))
 if shell:
     text, ok = machine.run('drivers modules')
     check('drivers modules lists the index', ok and has(text, r'^available module-test disabled 0 rules') and

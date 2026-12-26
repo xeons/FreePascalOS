@@ -34,9 +34,18 @@
   memory modules' SPD EEPROMs from the DMI tables (i2c_register_spd):
   not done here.
 
+  The TCO watchdog (i801_add_tco): on the PCHs Linux marks
+  FEATURE_TCO_CNL, when TCOCTL (54h) has bit 8, the itco-wdt
+  sub-function with TCOBASE (50h, bit 0 cleared) and iTCO version 6
+  (Drivers.IntelTcoWatchdog). FEATURE_TCO_SPT's (Sunrise Point to Comet
+  Lake V) needs NO_REBOOT through the P2SB bridge, which is not built:
+  said in the log, no sub-function. Linux skips both when the firmware
+  has a WDAT table (acpi_has_watchdog), whose driver is not built here:
+  the TCO is used then too.
+
   Not done (Linux does): the interrupt (completions are polled every
-  quarter millisecond, as Linux without one), PEC, Host Notify, the TCO
-  watchdog and the iTCO and GPIO multiplexer platform devices.
+  quarter millisecond, as Linux without one), PEC, Host Notify and the
+  GPIO multiplexer platform devices.
 
   ACPI's claim (i801_acpi_io_handler): once AML touches the SMBus I/O
   range, the firmware has the host for good: the driver's transactions
@@ -66,6 +75,10 @@ interface
 { The driver of Intel's SMBus host functions (by device ID). }
 procedure RegisterI801SmbusDriver;
 
+{ i801_add_tco's choice by device id: 0 none, 1 FEATURE_TCO_SPT, 2
+  FEATURE_TCO_CNL. }
+function I801TcoKind(DeviceId: Word): LongInt;
+
 implementation
 
 uses
@@ -89,6 +102,8 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.RuntimePower,
+  Io.SubFunctionMatching,
+  Io.SubFunctions,
   Drivers.I801SmbusTransactions,
   Debug.Output;
 
@@ -342,6 +357,63 @@ begin
     HoldDevicePowerAsync(Smbus^.Node);
 end;
 
+const
+  { i801_ids' FEATURE_TCO_SPT and FEATURE_TCO_CNL (Linux 7.3.7). }
+  TcoSptIds: array[0..7] of Word = ($A123, $9D23, $19DF, $A1A3, $A223, $A2A3, $A3A3, $0000);
+  TcoCnlIds: array[0..24] of Word = ($18DF, $1BC9, $A323, $9DA3, $34A3, $38A3, $02A3, $06A3, $4B23, $A0A3,
+    $43A3, $4DA3, $7AA3, $51A3, $54A3, $7A23, $7E22, $AE22, $7F23, $7722, $E322, $E422, $4D22, $6E23, $0000);
+  TcoBaseRegister = $50;
+  TcoControlRegister = $54;
+  TcoControlEnable = $100;
+
+function I801TcoKind(DeviceId: Word): LongInt;
+var
+  Index: LongInt;
+begin
+  Result := 0;
+  if DeviceId = 0 then
+    Exit;
+  for Index := Low(TcoSptIds) to High(TcoSptIds) do
+    if TcoSptIds[Index] = DeviceId then
+      Exit(1);
+  for Index := Low(TcoCnlIds) to High(TcoCnlIds) do
+    if TcoCnlIds[Index] = DeviceId then
+      Exit(2);
+end;
+
+{ i801_add_tco. }
+procedure AddTco(Node: PDeviceNode; Pci: PPciDevice);
+var
+  Kind: LongInt;
+  Base, Control: LongWord;
+  Identity: TSubFunctionIdentity;
+  Cell: PDeviceNode;
+begin
+  Kind := I801TcoKind(Pci^.DeviceId);
+  if Kind = 0 then
+    Exit;
+  Base := PciRead32(Pci, TcoBaseRegister);
+  Control := PciRead32(Pci, TcoControlRegister);
+  if (Control and TcoControlEnable) = 0 then
+    Exit;
+  if Kind = 1 then
+  begin
+    DebugWriteTag('i801');
+    DebugWriteLine('the TCO watchdog''s NO_REBOOT is behind the P2SB bridge, which is not built: not made');
+    Exit;
+  end;
+  ZeroMemory(@Identity, SizeOf(Identity));
+  CopyText(@Identity.Name[0], 'i801-smbus.itco-wdt', SizeOf(Identity.Name));
+  Cell := CreateSubFunctionNode(Node, 'itco', Identity, 'Intel TCO watchdog', nil);
+  if Cell = nil then
+    Exit;
+  LockDeviceTree;
+  SetNodeIntegerProperty(Cell, 'itco.version', 6);
+  SetNodeIntegerProperty(Cell, 'itco.tco-base', Base and not LongWord(1));
+  SetNodeTextProperty(Cell, 'itco.name', 'Intel PCH');
+  UnlockDeviceTree;
+end;
+
 function StartI801Device(Node: PDeviceNode): TDeviceStartStatus;
 var
   Pci: PPciDevice;
@@ -399,6 +471,7 @@ begin
   Node^.DriverContext := Smbus;
   WatchAcpiPorts(Smbus^.Ports, Smbus^.Ports + Smbus^.BarLength - 1, @NoteAcpiAccess, Smbus);
   RegisterI2cBus(@Smbus^.Bus);
+  AddTco(Node, Pci);
   SetDevicePowerDelay(Node, AutosuspendMilliseconds);
   AllowDevicePowerDown(Node);
   DeviceSupportsRuntimePower(Node);
