@@ -487,9 +487,12 @@ qemu-system-aarch64 -M raspi4b -kernel build/arm64/native/fpos.img \
   brcm,bcm2835-usb`, then `... status okay` and `... dr_mode host`.
   The node then shows as `/soc/usb@7e980000 usb (brcm,bcm2835-usb): no
   driver` (interrupt SPI 73, `reg` 7E980000h + 10000h).
-- The console is the PL011 at FE201000h (the first `-serial`); there is
-  no disk, so the boot waits for the system volume (`-device usb-kbd`
-  and `usb-storage` attach to the DWC2's bus).
+- The console is the PL011 at FE201000h (the first `-serial`).
+- With the DWC2 driver (driver-framework-status.md, "DWC2") the USB
+  devices attach to the DWC2's bus: `make dwc2-qemu-test` puts a hub on
+  it (`-device usb-hub,bus=usb-bus.0,port=1`) with `usb-kbd` on port
+  1.1 and a `usb-storage` stick holding the system disk on port 1.2,
+  and the system boots from the stick (2 GiB, the machine's own size).
 
 ### Trying it on a Raspberry Pi 4
 
