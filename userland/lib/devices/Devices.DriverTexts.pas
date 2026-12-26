@@ -114,7 +114,8 @@ implementation
 
 uses
   SysUtils,
-  Devices.ManagerTexts;
+  Devices.ManagerTexts,
+  Devices.HealthDumps;
 
 function Chars(const Field: array of Char): string;
 begin
@@ -165,6 +166,39 @@ begin
     Result := Format('%d.%.3d s after start', [Milliseconds div 1000, Milliseconds mod 1000]);
 end;
 
+{ The dumps the driver service saved of Reporter (Devices.HealthDumps)
+  and the newest's first lines. }
+procedure AddSavedDumpLines(const DeviceId, Reporter: string; Lines: TStrings);
+const
+  ShownLines = 16;
+var
+  Saved: THealthDumpFiles;
+  Text: TStringList;
+  Index: Integer;
+begin
+  Saved := ListHealthDumps(DefaultHealthDumpFolder, DeviceId, Reporter);
+  if Length(Saved) = 0 then
+    Exit;
+  Lines.Add(Format('  Dumps saved: %d (the newest %d are kept), the newest %s:', [Length(Saved), KeptDumpsPerReporter,
+    Saved[0].Path]));
+  Text := TStringList.Create;
+  try
+    Text.Text := ReadHealthDump(Saved[0].Path);
+    for Index := 0 to Text.Count - 1 do
+    begin
+      if Index = ShownLines then
+      begin
+        Lines.Add(Format('    ... %d lines more (devices drivers health DEVICE dumps %s)', [Text.Count - ShownLines,
+          Reporter]));
+        Break;
+      end;
+      Lines.Add('    ' + Text[Index]);
+    end;
+  finally
+    Text.Free;
+  end;
+end;
+
 procedure WriteHealthLines(Reader: TDeviceManagerReader; Node: TDeviceNode; Lines: TStrings);
 var
   Reporters: TDeviceHealthReporters;
@@ -208,6 +242,7 @@ begin
       Abilities := Abilities + ', recovers by itself';
     if Abilities <> '' then
       Lines.Add('  It can' + Copy(Abilities, 2, MaxInt));
+    AddSavedDumpLines(HealthDumpDeviceId(Node), Chars(Reporters[Index].Name), Lines);
   end;
 end;
 

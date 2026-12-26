@@ -206,8 +206,9 @@ const
     '                       driver stopped, a hot plug slot powered off (root)'#10 +
     '  reset DEVICE         restart its driver around a reset of the device'#10 +
     '                       (--kind=flr, port, bus or none; root)'#10 +
-    '  drivers health [DEVICE] [diagnose|dump|recover|clear REPORTER]'#10 +
-    '                       the drivers'' health reporters (all but diagnose: root)'#10 +
+    '  drivers health [DEVICE] [diagnose|dump|recover|clear|dumps REPORTER]'#10 +
+    '                       the drivers'' health reporters (dump, recover, clear: root);'#10 +
+    '                       dumps: the dumps saved in /var/log/devices'#10 +
     '  check DRIVER cycle=N cycle every device DRIVER drives'#10 +
     '  find TEXT            the devices that mention TEXT'#10 +
     '  report               write the hardware report with the devices'#10 +
@@ -909,7 +910,7 @@ begin
       if Operands.Count > 3 then
         FailWithUsageHint(Format('extra operand ''%s''', [Operands[3]]));
       if Operands.Count = 2 then
-        FailWithUsageHint('drivers health DEVICE diagnose|dump|recover|clear needs the REPORTER');
+        FailWithUsageHint('drivers health DEVICE diagnose|dump|recover|clear|dumps needs the REPORTER');
       if Operands.Count = 0 then
         ShowHealthReporters(Source, Tree, nil, AsJson)
       else if Operands.Count = 1 then

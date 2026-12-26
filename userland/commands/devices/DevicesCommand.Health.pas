@@ -22,7 +22,9 @@
   drivers' health reporters, devlink health's counterpart: each one's
   state, errors, recoveries and dump; and, by hand, a reporter's
   diagnose, its dump, its recovery, clearing its dump (as devlink health
-  diagnose, dump show, recover, dump clear).
+  diagnose, dump show, recover, dump clear); and the dumps the driver
+  service saved as files (Devices.HealthDumps: "dumps REPORTER" lists
+  them and shows the newest).
 }
 unit DevicesCommand.Health;
 
@@ -36,7 +38,7 @@ uses
 
 { Node's reporters (nil: every device's). }
 procedure ShowHealthReporters(Source: TDeviceSource; Tree: TDeviceTree; Node: TDeviceNode; AsJson: Boolean);
-{ Verb is diagnose, dump, recover or clear. }
+{ Verb is diagnose, dump, recover, clear or dumps (the saved files). }
 procedure RunHealthAction(Source: TDeviceSource; Node: TDeviceNode; const Verb, Reporter: string; AsJson: Boolean);
 
 implementation
@@ -47,6 +49,7 @@ uses
   Json.Values,
   Util.Messages,
   Devices.ManagerReader,
+  Devices.HealthDumps,
   DevicesCommand.Manager;
 
 function Text(const Chars: array of Char): string;
@@ -101,14 +104,17 @@ var
   Item: TJsonObject;
   Location: string;
   Found: TDeviceNode;
+  Saved: THealthDumpFiles;
+  Paths: TJsonArray;
+  Place: Integer;
 begin
   NeedManager(Source);
   Items := nil;
   if AsJson then
     Items := TJsonArray.Create;
   if not AsJson then
-    WriteLn(Format('%-24s %-10s %-20s %8s %10s %11s  %s', ['DEVICE', 'REPORTER', 'STATE', 'ERRORS',
-      'RECOVERIES', 'ESCALATIONS', 'LAST RECOVERY']));
+    WriteLn(Format('%-24s %-10s %-20s %8s %10s %11s %5s  %s', ['DEVICE', 'REPORTER', 'STATE', 'ERRORS',
+      'RECOVERIES', 'ESCALATIONS', 'DUMPS', 'LAST RECOVERY']));
   FillChar(List, SizeOf(List), 0);
   List.NodeId := NodeIdOf(Node);
   Total := 0;
@@ -121,8 +127,12 @@ begin
       Summary := @List.Reporters[Index];
       Location := Format('node %d', [Summary^.NodeId]);
       Found := Tree.FindKernelNode(Summary^.NodeId);
+      Saved := nil;
       if Found <> nil then
+      begin
         Location := Found.Id;
+        Saved := ListHealthDumps(DefaultHealthDumpFolder, HealthDumpDeviceId(Found), Text(Summary^.Name));
+      end;
       if AsJson then
       begin
         Item := TJsonObject.Create;
@@ -142,12 +152,16 @@ begin
         Item.PutInteger('lastRecoveryMilliseconds', Int64(Summary^.LastRecoveryTime));
         Item.PutInteger('dumpMilliseconds', Int64(Summary^.DumpTime));
         Item.PutInteger('graceMilliseconds', Int64(Summary^.GraceMilliseconds));
+        Paths := TJsonArray.Create;
+        for Place := 0 to High(Saved) do
+          Paths.AddString(Saved[Place].Path);
+        Item.Put('dumps', Paths);
         Items.Add(Item);
       end
       else
-        WriteLn(Format('%-24s %-10s %-20s %8d %10d %11d  %s', [Location, Text(Summary^.Name),
+        WriteLn(Format('%-24s %-10s %-20s %8d %10d %11d %5d  %s', [Location, Text(Summary^.Name),
           FlagsText(Summary^.Flags), Summary^.Errors, Summary^.Recoveries, Summary^.Escalations,
-          SecondsText(Summary^.LastRecoveryTime)]));
+          Length(Saved), SecondsText(Summary^.LastRecoveryTime)]));
       Inc(Total);
     end;
     List.AfterIndex := List.Next;
@@ -161,12 +175,53 @@ begin
     WriteLn('(no health reporters)');
 end;
 
+{ The dumps saved of Node's Reporter, newest first, and the newest's
+  text. }
+procedure ShowSavedDumps(Node: TDeviceNode; const Reporter: string; AsJson: Boolean);
+var
+  Saved: THealthDumpFiles;
+  Index: Integer;
+  Json: TJsonObject;
+  Paths: TJsonArray;
+begin
+  Saved := ListHealthDumps(DefaultHealthDumpFolder, HealthDumpDeviceId(Node), Reporter);
+  if AsJson then
+  begin
+    Json := TJsonObject.Create;
+    Json.PutString('device', Node.Id);
+    Json.PutString('reporter', Reporter);
+    Paths := TJsonArray.Create;
+    for Index := 0 to High(Saved) do
+      Paths.AddString(Saved[Index].Path);
+    Json.Put('dumps', Paths);
+    if Length(Saved) > 0 then
+      Json.PutString('newest', ReadHealthDump(Saved[0].Path));
+    WriteLn(Json.ToPrettyJson);
+    Json.Free;
+    Exit;
+  end;
+  if Length(Saved) = 0 then
+  begin
+    WriteLn(Format('%s %s: no dumps saved in %s', [Node.Id, Reporter, DefaultHealthDumpFolder]));
+    Exit;
+  end;
+  for Index := 0 to High(Saved) do
+    WriteLn(Format('%s  %d bytes', [Saved[Index].Path, Saved[Index].Size]));
+  WriteLn;
+  Write(ReadHealthDump(Saved[0].Path));
+end;
+
 procedure RunHealthAction(Source: TDeviceSource; Node: TDeviceNode; const Verb, Reporter: string; AsJson: Boolean);
 var
   Action: TAbiHealthAction;
   Error: LongInt;
   Json: TJsonObject;
 begin
+  if Verb = 'dumps' then
+  begin
+    ShowSavedDumps(Node, Reporter, AsJson);
+    Exit;
+  end;
   NeedManager(Source);
   FillChar(Action, SizeOf(Action), 0);
   if Verb = 'diagnose' then
@@ -178,7 +233,7 @@ begin
   else if Verb = 'clear' then
     Action.Action := DeviceHealthClearDump
   else
-    Fail(1, Format('''%s'': drivers health takes diagnose, dump, recover or clear', [Verb]));
+    Fail(1, Format('''%s'': drivers health takes diagnose, dump, recover, clear or dumps', [Verb]));
   Action.NodeId := NodeIdOf(Node);
   StrPLCopy(PChar(@Action.Name[0]), Reporter, SizeOf(Action.Name) - 1);
   Error := Source.DeviceManager.Control(ControlDevicesHealthAction, Action, SizeOf(Action));

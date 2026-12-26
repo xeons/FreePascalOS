@@ -258,8 +258,25 @@ if shell:
     check('drivers health: diagnose runs the reporter\'s diagnose', ok and 'on the medium' in text)
     text, ok = run('devices drivers health %s dump firmware' % radio)
     check('drivers health: dump takes and shows its dump', ok and 'no firmware to dump' in text)
+    # The driver service saves a held dump as a file and clears it.
+    saved = False
+    for _ in range(12):
+        text, ok = run('devices drivers health %s dumps firmware' % radio)
+        if ok and re.search(r'/var/log/devices/[^\n]*/firmware-\d{6}\.dump', text) and 'no firmware to dump' in text:
+            saved = True
+            break
+        time.sleep(1)
+    check('health dumps: the driver service saved the dump in /var/log/devices', saved)
+    check('health dumps: the file names its device, driver and reporter',
+          saved and 'reporter firmware' in text and re.search(r'^driver \S+', text, re.M) is not None)
     text, ok = run('devices drivers health %s --json' % radio)
-    check('drivers health: the dump is held', ok and re.search(r'"dumpHeld"\s*:\s*true', text) is not None)
+    check('health dumps: saved, it is no longer held in the kernel (the next failure is dumped too)',
+          ok and re.search(r'"dumpHeld"\s*:\s*false', text) is not None and '.dump"' in text)
+    text, ok = run('devices show %s --tab=health' % radio)
+    check('health dumps: the Health tab lists them with the newest', ok and 'Dumps saved:' in text and
+          'no firmware to dump' in text)
+    text, ok = run('log -s driverservice -g "health dump"')
+    check('health dumps: the service says where it saved it', ok and '/var/log/devices/' in text)
     text, ok = run('devices drivers health %s clear firmware' % radio)
     check('drivers health: clear lets it go', ok and 'clear: done' in text)
     text, ok = run('devices drivers health %s recover firmware' % radio)

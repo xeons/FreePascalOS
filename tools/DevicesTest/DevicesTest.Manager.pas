@@ -57,6 +57,8 @@ uses
   Devices.PowerTexts,
   Devices.Timeline,
   Devices.BootHistory,
+  Devices.HealthDumps,
+
   Devices.DeviceSettings,
   Devices.Parity,
   Devices.DriverTexts,
@@ -460,6 +462,66 @@ begin
   end;
 end;
 
+{ Devices.HealthDumps: files numbered per reporter, the newest kept,
+  a device id made a folder name, a long dump cut, the folder's cap. }
+
+procedure CheckHealthDumps(const Scratch: string);
+var
+  Root, Path, Big: string;
+  Header: THealthDumpHeader;
+  Files: THealthDumpFiles;
+  Index: Integer;
+begin
+  Root := IncludeTrailingPathDelimiter(Scratch) + 'dumps';
+  RemoveTree(Root);
+  Check(HealthDumpFolderName('FPOS0003:00') = 'FPOS0003_00', 'health dumps: a device id as a folder name');
+  Check(HealthDumpFolderName('pci/0000:00:14.0') = 'pci_0000_00_14.0', 'health dumps: slashes and colons made _');
+  Check(HealthDumpFolderName('..') = '_..', 'health dumps: ".." is no folder name');
+  Header := Default(THealthDumpHeader);
+  Header.DeviceId := 'FPOS0003:00';
+  Header.Driver := 'simulated-radio';
+  Header.Reporter := 'firmware';
+  Header.Boot := 3;
+  Header.Taken := '12.500 s after start';
+  Header.Errors := 2;
+  Path := SaveHealthDump(Root, Header, 'no firmware to dump');
+  Check(ExtractFileName(Path) = 'firmware-000001.dump', 'health dumps: the first file is number 1 (' + Path + ')');
+  Check(Pos('device FPOS0003:00' + LineEnding + 'driver simulated-radio' + LineEnding + 'reporter firmware' +
+    LineEnding + 'boot 3' + LineEnding + 'taken 12.500 s after start' + LineEnding + 'errors 2' + LineEnding +
+    'recoveries 0' + LineEnding + LineEnding + 'no firmware to dump' + LineEnding, ReadHealthDump(Path)) = 1,
+    'health dumps: the header lines, an empty line, the text');
+  for Index := 2 to 6 do
+    SaveHealthDump(Root, Header, 'dump ' + IntToStr(Index));
+  Header.Reporter := 'tx-queue';
+  SaveHealthDump(Root, Header, 'a queue');
+  Files := ListHealthDumps(Root, 'FPOS0003:00', 'firmware');
+  Check((Length(Files) = KeptDumpsPerReporter) and (ExtractFileName(Files[0].Path) = 'firmware-000006.dump') and
+    (ExtractFileName(Files[High(Files)].Path) = 'firmware-000003.dump'),
+    Format('health dumps: the newest %d of a reporter kept, newest first', [KeptDumpsPerReporter]));
+  Files := ListHealthDumps(Root, 'FPOS0003:00', 'tx-queue');
+  Check((Length(Files) = 1) and (Files[0].Reporter = 'tx-queue') and (Files[0].Number = 1),
+    'health dumps: a reporter with a dash in its name is its own');
+  Check(Length(ListHealthDumps(Root, 'FPOS0003:00', '')) = KeptDumpsPerReporter + 1,
+    'health dumps: every reporter''s of a device');
+  SetLength(Big, MaxDumpFileBytes * 2);
+  FillChar(Big[1], Length(Big), 'x');
+  Header.DeviceId := 'big';
+  Path := SaveHealthDump(Root, Header, Big);
+  Files := ListHealthDumps(Root, 'big', '');
+  Check((Length(Files) = 1) and (Files[0].Size <= MaxDumpFileBytes) and (Pos('(cut at', ReadHealthDump(Path)) > 0),
+    'health dumps: a dump longer than the limit is cut and says so');
+  for Index := 1 to (MaxDumpFolderBytes div MaxDumpFileBytes) + 8 do
+  begin
+    Header.DeviceId := 'big' + IntToStr(Index);
+    SaveHealthDump(Root, Header, Big);
+  end;
+  Check((HealthDumpFolderBytes(Root) <= MaxDumpFolderBytes) and
+    (HealthDumpFolderBytes(Root) > MaxDumpFolderBytes - 2 * MaxDumpFileBytes),
+    Format('health dumps: the folder stays within %d bytes (%d)', [MaxDumpFolderBytes, HealthDumpFolderBytes(Root)]));
+  Files := ListHealthDumps(Root, 'big' + IntToStr((MaxDumpFolderBytes div MaxDumpFileBytes) + 8), '');
+  Check((Length(Files) > 0) and FileExists(Files[0].Path), 'health dumps: the newest file is kept');
+end;
+
 { Devices.BootHistory and Devices.Timeline: two boots kept, the first
   with the fixture's devices; a tree of the second gets them as
   remembered devices with the first boot's events; forget; ten kept. }
@@ -841,6 +903,7 @@ begin
   end;
   WriteDeviceManagerRecording(Folder);
   CheckBootHistory(Scratch, Folder);
+  CheckHealthDumps(Scratch);
   CheckDeviceSettings(Scratch);
   CheckDriverTools(Scratch);
   CheckShiftingRead(Folder);
