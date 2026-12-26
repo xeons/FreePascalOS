@@ -72,6 +72,7 @@
 #   make virtio-balloon-qemu-test  virtio-balloon inflated and deflated by the monitor, its statistics (QEMU)
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
+#   make virtio-iommu-qemu-test  The same behind QEMU's virtio-iommu-pci (VIOT)
 #   make usb4-test            USB4: control packets, routes, DROM, paths, tunnels on a simulated domain (host)
 #   make intel-idle-test     Intel per-model idle states (intel_idle tables) chosen (host)
 #   make amd-zen-fixes-test  AMD Zen fixes chosen (generations, microcode tables) and the RDRAND check (host)
@@ -1275,6 +1276,23 @@ iommu-qemu-test: esp $(TEST_DISK) $(SYSTEM_DISK)
 		grep -aq 'iommu\] self test: passed' $(BUILD_DIRECTORY)/iommu-qemu-test.log || { echo "TEST FAILED: the IOMMU self test did not pass behind $$iommu"; exit 1; }; \
 		grep -aq 'iommu\] DMA remapping on' $(BUILD_DIRECTORY)/iommu-qemu-test.log || { echo "TEST FAILED: DMA remapping not on behind $$iommu"; exit 1; }; \
 	done; echo "IOMMU QEMU TEST PASSED"
+
+# The same behind QEMU's virtio-iommu-pci (found by the VIOT; no
+# interrupt remapping): translated DMA for the disks and network cards
+# and the edu self test's bad DMA reported through the event queue.
+.PHONY: virtio-iommu-qemu-test
+virtio-iommu-qemu-test: esp $(TEST_DISK) $(SYSTEM_DISK)
+	ACCEL=$${ACCEL:-kvm} TEST_QEMU_MACHINE=q35 \
+	TEST_QEMU_ARGUMENTS="-device virtio-iommu-pci -device edu" \
+	VIRTIO_DEVICE_OPTIONS=",iommu_platform=on,disable-legacy=on" \
+	TEST_KERNEL_OPTIONS="iommu=on iommutest" \
+	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK) > $(BUILD_DIRECTORY)/virtio-iommu-qemu-test.log 2>&1; \
+	status=$$?; tail -3 $(BUILD_DIRECTORY)/virtio-iommu-qemu-test.log; \
+	grep -a '\[iommu\]\|\[virtio-iommu\]' $(BUILD_DIRECTORY)/virtio-iommu-qemu-test.log; \
+	[ $$status -eq 0 ] || { echo "TEST FAILED (log: $(BUILD_DIRECTORY)/virtio-iommu-qemu-test.log)"; exit 1; }; \
+	grep -aq 'iommu\] self test: passed' $(BUILD_DIRECTORY)/virtio-iommu-qemu-test.log || { echo "TEST FAILED: the IOMMU self test did not pass"; exit 1; }; \
+	grep -aq 'iommu\] DMA remapping on (virtio-iommu' $(BUILD_DIRECTORY)/virtio-iommu-qemu-test.log || { echo "TEST FAILED: DMA remapping not on"; exit 1; }; \
+	echo "VIRTIO IOMMU QEMU TEST PASSED"
 
 # Interrupt remapping behind QEMU's Intel and AMD IOMMUs (intremap=on):
 # the console, a level triggered line, messages, and after suspend to RAM;
@@ -2663,7 +2681,8 @@ rtsx-pci-replay-golden:
 IOMMU_TEST := build/tools/IommuTest
 
 $(IOMMU_TEST): tools/IommuTest/IommuTest.pas tools/IommuTest/framework16-ivrs.dat kernel/firmware/Firmware.IvrsTable.pas \
-		kernel/firmware/Firmware.DmarTable.pas kernel/io/Io.IovaAllocator.pas kernel/iommu/Iommu.PageTables.pas shared/Runtime.Memory.pas
+		kernel/firmware/Firmware.DmarTable.pas kernel/io/Io.IovaAllocator.pas kernel/iommu/Iommu.PageTables.pas shared/Runtime.Memory.pas \
+		kernel/firmware/Firmware.ViotTable.pas shared/DeviceTree.Blob.pas
 	@mkdir -p build/tools/iommu-test-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fukernel/io -Fukernel/iommu -Fushared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) \

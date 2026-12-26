@@ -121,7 +121,11 @@ Io.RequestWatchdog: RegisterRequestWatch RequestLimitFor ReportRequestHang
 [subject the DMA service]
 Io.Dma
 Io.NodeDma
-Io.DmaRemapping: RequestDirectDma DmaRemappingIsActive DmaRemappingFlushIsLazy SetDmaRemappingFlushLazy MapDmaPages UnmapDmaPages SetDmaFaultHandler FenceDmaDevice UnfenceDmaDevice
+Io.DmaRemapping: RequestDirectDma DmaRemappingIsActive DmaRemappingFlushIsLazy SetDmaRemappingFlushLazy MapDmaPages UnmapDmaPages SetDmaFaultHandler FenceDmaDevice UnfenceDmaDevice RegisterVirtualIommuStarter StartDmaRemapping CreateDomainPageTable ReserveDmaRange ReportDmaFault
+# The virtio IOMMU's driver: its domains' own page tables, and where the
+# firmware says it is (VIOT, the device tree).
+Iommu.PageTables: DestroyIommuPageTable IommuTableSpan NextIommuMapping
+Firmware.ViotTable
 
 [subject the firmware service]
 Io.Firmware
