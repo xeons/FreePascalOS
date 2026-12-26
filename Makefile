@@ -41,6 +41,8 @@
 #   make i2c-driver-replay-test  SMBus emulation, the i801 host, the I2C grant policy, at24, hid-sensor-hub (host)
 #   make pci-driver-replay-test  the PCI config write policy, PCI manifests, virtio-rng, virtio-input, rtl8139test
 #                         on modelled functions (host)
+#   make rtsx-pci-replay-test  the Realtek PCI card reader against Linux's own accesses, its SD host on a modelled
+#                         card (host)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
 #   make usb-u3-driver-test  U3's drivers in QEMU: USB serial (FTDI), smart cards, printers, raw access (QEMU)
@@ -2433,6 +2435,49 @@ $(PCI_DRIVER_REPLAY_TEST): $(PCI_DRIVER_REPLAY_TEST_SOURCES)
 .PHONY: pci-driver-replay-test
 pci-driver-replay-test: $(PCI_DRIVER_REPLAY_TEST)
 	$(PCI_DRIVER_REPLAY_TEST)
+
+# The Realtek PCI card reader in user mode (userland/lib/drivers/
+# rtsx-pci): the PCR of every device of rtsx_pci_ids, with the model's
+# registers zero and patterned, against Linux 7.3.7's own code's
+# accesses (tools/RtsxPciReplayTest/expected, made by
+# rtsx-pci-replay-golden), and the SD host with the MMC core and the
+# block class on a modelled card.
+RTSX_PCI_REPLAY_TEST := build/tools/RtsxPciReplayTest
+RTSX_PCI_REPLAY_TEST_UNITS := build/tools/rtsx-pci-replay-test-units
+RTSX_PCI_REPLAY_TEST_SOURCES := $(wildcard tools/RtsxPciReplayTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	kernel/relay/Relay.PciPolicy.pas shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) \
+	$(wildcard userland/lib/driver/*.pas) $(wildcard userland/lib/drivers/rtsx-pci/*) \
+	$(wildcard kernel/drivers/mmc/Drivers.Mmc.*.pas) kernel/io/Io.MmcCardRegisters.pas
+
+$(RTSX_PCI_REPLAY_TEST): $(RTSX_PCI_REPLAY_TEST_SOURCES)
+	@mkdir -p $(RTSX_PCI_REPLAY_TEST_UNITS)
+	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -dDRIVER_LIBRARY -Futools/CryptoTest -Futools/RtsxPciReplayTest \
+		-Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fuuserland/lib/driver \
+		-Fukernel/drivers/mmc -Fukernel/io -Fuuserland/lib/drivers/rtsx-pci \
+		-FU$(RTSX_PCI_REPLAY_TEST_UNITS) -o$@ tools/RtsxPciReplayTest/RtsxPciReplayTest.pas
+
+.PHONY: rtsx-pci-replay-test
+rtsx-pci-replay-test: $(RTSX_PCI_REPLAY_TEST)
+	$(RTSX_PCI_REPLAY_TEST)
+
+# The golden logs: Linux 7.3.7's drivers/misc/cardreader built on the
+# build machine over the harness's kernel stubs (LINUX_SOURCE= the
+# unpacked linux-7.3.7 tree) and run through the same scenario.
+HOST_CC ?= cc
+RTSX_PCI_HARNESS := build/tools/rtsx-pci-linux-harness
+RTSX_PCI_CHIPS := rts5209 rts5229 rtl8411 rts5227 rts5249 rts5260 rts5261 rts5228 rts5264
+RTSX_PCI_IDS := 5209 5229 5289 5227 522a 5249 5287 5286 524a 525a 5260 5261 5228 5264
+
+.PHONY: rtsx-pci-replay-golden
+rtsx-pci-replay-golden:
+	@test -n "$(LINUX_SOURCE)" || { echo "LINUX_SOURCE= the linux-7.3.7 tree"; exit 1; }
+	@mkdir -p build/tools
+	$(HOST_CC) -O1 -w -Itools/RtsxPciReplayTest/linux/stubs -idirafter $(LINUX_SOURCE)/include \
+		-I$(LINUX_SOURCE)/drivers/misc/cardreader -o $(RTSX_PCI_HARNESS) tools/RtsxPciReplayTest/linux/harness.c \
+		$(foreach chip,$(RTSX_PCI_CHIPS),$(LINUX_SOURCE)/drivers/misc/cardreader/$(chip).c)
+	for id in $(RTSX_PCI_IDS); do for variant in zero pattern; do \
+		$(RTSX_PCI_HARNESS) $$id $$variant tools/RtsxPciReplayTest/expected/$$id-$$variant.log || exit 1; \
+	done; done
 
 # DMA remapping's pure parts: the IVRS reader on the Framework 16's own
 # table and on made ones, the DMAR reader, the device address allocator

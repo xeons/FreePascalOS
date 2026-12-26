@@ -459,7 +459,7 @@ end;
 
 function Rts5209VendorSetting1Valid(Register: LongWord): Boolean;
 begin
-  Result := ((Register shr 24) and $01) = 0;
+  Result := (Register and $80) = 0;
 end;
 
 function Rts5209VendorSetting2Valid(Register: LongWord): Boolean;
@@ -469,7 +469,9 @@ end;
 
 function RtsxCheckMmcSupport(Register: LongWord): Boolean;
 begin
-  Result := (Register and $10) = 0;
+  { rtsx_check_mmc_support: set means no MMC (the callers set
+    EXTRA_CAPS_NO_MMC on it). }
+  Result := (Register and $10) <> 0;
 end;
 
 function RtsxRegToRtd3(Register: LongWord): Byte;
@@ -524,7 +526,7 @@ end;
 
 function Rts5209RegCheckMsPmos(Register: LongWord): Boolean;
 begin
-  Result := (Register and $08) <> 0;
+  Result := (Register and $08) = 0;
 end;
 
 function Rts5209RegToSd30DriveSel1v8(Register: LongWord): Byte;
