@@ -138,6 +138,54 @@ and up to 8 payloads.
     later payloads' start slots down, as Linux does.
   - `DpMstListSinks` lists the ports with a connected sink.
 
+## The atomic state: `Graphics.DpMstAtomic`
+
+The topology's share of an atomic check, as `drm_dp_mst_helper.c` keeps
+it:
+
+- **The state**: one payload per port with a stream (its PBN, its
+  time slots and its VCPI), the PBN divider and the slot count of the
+  link (`drm_dp_get_vc_payload_bw`; 63 slots on 8b/10b, starting at
+  slot 1).
+- **`drm_dp_atomic_find_time_slots`**: a port's slots are
+  ceil(PBN x 4096 / divider). Asking again for the same port replaces
+  its earlier request.
+- **`drm_dp_atomic_release_time_slots`**: the port's payload freed,
+  its VCPI given back.
+- **`drm_dp_mst_atomic_check_mgr`**:
+  - each path's bandwidth: the PBN of the streams under every branch
+    and port, against each port's full PBN. A port without one gives
+    -EINVAL, a port over its limit -ENOSPC with the failing port named;
+  - the slots: more than the link has gives -ENOSPC;
+  - the payloads: more than `max_payloads` gives -EINVAL (i915 uses
+    the pipe count, four on ADL-P); a new payload's VCPI is the first
+    free one.
+
+## The connectors: `Graphics.DpMstConnectors`
+
+The topology's output ports as connectors, as `drm_dp_mst_port`'s
+`connector` is kept:
+
+- every output port (input ports have none) gets an entry with its
+  place (LCT, RAD and port number) and its PATH property,
+  `mst:<base connector id>-<RAD port numbers>-<port>`;
+- the status is `drm_dp_mst_detect_port`'s: nothing without DDPS; a
+  branch is connected only without MCS; an SST sink is connected; a
+  legacy converter is connected when LDPS is set;
+- a sync after a probe or a CONNECTION_STATUS_NOTIFY reports the
+  entries added and the entries removed with their port. Turning MST
+  off drops them all.
+
+The manager's suspend and resume are `drm_dp_mst_topology_mgr_suspend`
+and `_resume`:
+
+- suspend writes MSTM_CTRL as MST_EN | UPSTREAM_IS_SRC (5) and forgets
+  which branches were sent LINK_ADDRESS;
+- resume reads the DPCD caps, writes MSTM_CTRL 7, reads the GUID at
+  30h, checks it (writing a new one if the hub forgot it) and probes
+  again. A hub that does not answer gives -1, and i915 then turns MST
+  off on the port.
+
 ## Intel: the stream steps: `Drivers.IntelDpMstStreams`
 
 This unit covers display 11 to 13. It holds the register values and the
@@ -184,9 +232,32 @@ enable belong to the modeset, which passes them in as callbacks
     ICL) the port and mode cleared;
   - the PHY powered down and the clock released as in pre-enable.
 
+## Intel: the MST link configuration: `Drivers.IntelDpMstConfig`
+
+`intel_dp_mtp_tu_compute_config` without DSC:
+
+- the bits per pixel from the maximum down in steps of 6;
+- the data and link M/N from the effective data rate (with the SSC
+  overhead) over the link, N starting at 8000000h and 80000h, reduced
+  below FFFFFFh;
+- the TU size is ceil(data M x 64 / data N);
+- the PBN is ceil(rate x 64 / 54000) with the overhead, and the remote
+  TU is aligned to 4 / lanes; the slots then come from the atomic
+  state above. The FEC overhead factor is 1028530.
+
+Examples checked in `MstConfigTests` (each value computed from Linux's
+formulas): 1080p60 on HBR2 x4 is 24 bpp, TU 14, PBN 560; 2160p60 on
+HBR2 x4 is TU 48, PBN 1920; 2160p60 does not fit on HBR x4. Two streams
+of 48 and 14 slots fit on one link; two of 48 slots give -ENOSPC.
+
+The ports the driver keeps for MST are in `usb-typec-displayport.md`
+(Intel: Type-C in the modeset and hotplug): a topology manager per
+Type-C port, two MST connectors per port bound to the topology's
+connectors, the ESI on a short pulse, and suspend and resume.
+
 ## Tests
 
-- `make dp-mst-test` (129 checks):
+- `make dp-mst-test` (195 checks):
   - Linux's kunit cases from `drm_dp_mst_helper_test.c`:
     `drm_dp_calc_pbn_mode`'s and `drm_dp_get_vc_payload_bw`'s tables,
     and the sideband request round trips for every request type;
@@ -198,27 +269,41 @@ enable belong to the modeset, which passes them in as callbacks
     written to a branch that had none), an up request
     (CONNECTION_STATUS_NOTIFY with its ACK), remote DPCD, the EDID over
     REMOTE_I2C_READ in several chunks, and payloads added, ACTed and
-    removed, with the payload table checked.
-- `make intel-gpu-test` (1358 checks), `MstStreamTests`:
+    removed, with the payload table checked;
+  - the atomic state and connectors on the model hub: PATH names, the
+    connectors added and their statuses, slots and VCPIs, the payload
+    limit, a port over its full PBN, slot exhaustion on RBR x1, a
+    port unplugged and a second hub removed through
+    CONNECTION_STATUS_NOTIFY, a port without a full PBN, suspend,
+    resume with a forgotten GUID and with the hub gone, and MST off.
+- `make intel-gpu-test` (1490 checks), `MstStreamTests` and
+  `MstConfigTests`:
   - the function values on ICL, TGL and ADL-P;
   - the step order of pre-enable, enable and post-disable (first and
     later streams), and the registers they leave;
   - ACT_SENT both arriving and timing out;
   - a slave transcoder's function cleared;
-  - CHICKEN_TRANS's FEC stall bit cleared on display 12 and later.
+  - CHICKEN_TRANS's FEC stall bit cleared on display 12 and later;
+  - the MST link configuration examples above.
 
 ## Left
 
-- **KMS.** Nothing wires MST into the modeset yet:
-  - MST connectors are not created for programs;
-  - there is no per-stream atomic check of PBN and slots;
-  - the Intel modeset does not yet call the stream steps or own a
-    manager per DP port. The units are built into the intel-gpu module
-    and wait for that path.
+- **KMS.** The manager, the connectors and the atomic check run in the
+  Intel driver, but no stream is lit: display 12/13's DDI enable (the
+  PHY's PLL, link training at a new rate) does not exist yet, so the
+  driver's atomic check refuses a CRTC on an MST connector. Once it
+  exists, the commit runs `IntelDpMstComputeConfig`, the atomic state,
+  and the stream steps with the Type-C hooks. Only two MST connectors
+  are kept per port (the KMS objects are fixed at registration), so a
+  third monitor on a hub is logged but not shown.
 - **AMD.** DC's MST stream allocation (`DP_MSE_SAT`, the HPO and DIO
   stream encoders' MST mode) is not translated. The AMD driver does not
   yet train links itself.
 - **Not done in the manager:**
-  - DSC over MST (the virtual DPCD of a DSC-capable branch);
-  - HDCP's QUERY_STREAM_ENCRYPTION_STATUS use (the encoding exists);
-  - suspend and resume of a topology (`drm_dp_mst_topology_mgr_resume`).
+  - DSC over MST (the virtual DPCD of a DSC-capable branch). The
+    target laptops do not need it to light up a monitor. It matters
+    for 4K60 or more per stream on a two-lane link (a dock with USB 3
+    alongside), and for three or more 4K monitors on one hub;
+  - HDCP's QUERY_STREAM_ENCRYPTION_STATUS use (the encoding exists).
+    Nothing on the system plays protected content, so HDCP is not
+    needed on the targets.

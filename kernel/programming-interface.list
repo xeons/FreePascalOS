@@ -277,6 +277,8 @@ Graphics.DisplayEmulation
 Graphics.ConnectorHotplug
 Graphics.DpMstMessages
 Graphics.DpMstTopology
+Graphics.DpMstAtomic
+Graphics.DpMstConnectors
 Graphics.Eld
 Graphics.Fences
 Graphics.KmsObjects

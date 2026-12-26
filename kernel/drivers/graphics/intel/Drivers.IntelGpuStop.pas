@@ -77,6 +77,7 @@ procedure RemoveIntelGpu(Node: PDeviceNode);
 implementation
 
 uses
+  Drivers.IntelTypecDisplay,
   Runtime.Atomic,
   Memory.KernelHeap,
   Memory.DeviceMapping,
@@ -165,6 +166,7 @@ begin
     SignalEvent(Gpu^.Gen9.PowerWakeup);
   if Gpu^.WorkerRunning then
     SignalEvent(Gpu^.WorkerWakeup);
+  StopIntelTypec(Gpu);
   WaitForThread(Gpu^.Gen9.HotplugEnded, Gpu^.Gen9.HotplugThreadStarted, 'stop: the hotplug thread did not end');
   WaitForThread(Gpu^.Gen9.PowerEnded, Gpu^.Gen9.PowerThreadStarted, 'stop: the power-well thread did not end');
   WaitForThread(Gpu^.WorkerEnded, Gpu^.WorkerRunning, 'stop: the GT worker did not end');

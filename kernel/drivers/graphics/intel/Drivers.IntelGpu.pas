@@ -78,6 +78,7 @@ procedure RegisterIntelGpuDriver;
 implementation
 
 uses
+  Drivers.IntelTypecDisplay,
   Abi.SystemCalls,
   Abi.Graphics,
   Runtime.Memory,
@@ -498,7 +499,13 @@ begin
   Gpu^.Graphics.Kms.MaximumWidth := MaximumFramebufferWidth;
   Gpu^.Graphics.Kms.MaximumHeight := MaximumFramebufferHeight;
   Gpu^.Graphics.Kms.DumbPitchAlignment := LinearPitchAlignment;
+  { Display 11-13's Type-C ports: read, sanitized against the lit
+    pipes, their connectors after the pipes'. }
+  if not Gpu^.Gen9.Enabled then
+    StartIntelTypecPorts(Gpu);
   Taken := AddIntelKmsObjects(Gpu);
+  if (Taken > 0) and not Gpu^.Gen9.Enabled then
+    AddIntelTypecKmsObjects(Gpu);
   if Taken = 0 then
   begin
     QuietIntelInterrupts(Gpu);
@@ -525,7 +532,10 @@ begin
   if Gpu^.Gen9.Enabled then
     StartGen9Hotplug(Gpu)
   else
+  begin
     ProbeIntelOutputs(Gpu);
+    StartIntelTypecHotplug(Gpu);
+  end;
   if Gpu^.GtIdentified and Gpu^.EnginesAllowed then
     StartIntelGt(Gpu)
   else if Gpu^.GtIdentified then

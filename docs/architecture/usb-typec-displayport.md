@@ -144,6 +144,86 @@ against a model FIA.
   The message has one line per port: its mode, whether it is
   connected, the live status and the pin assignment.
 
+## Intel: Type-C in the modeset and hotplug
+
+Two units take the Type-C ports from the readout into the driver.
+
+`Drivers.IntelTypecLinks` holds the pure steps, checked against model
+registers in `make intel-gpu-test` (`TypecLinkTests`):
+
+- **The encoder hooks** of `intel_ddi.c`, in Linux's order, over a
+  callback record for the steps around them:
+  - `pre_pll_enable`: the link reference (`intel_tc_port_get_link`
+    with the lane count), the active DPLL, the main link AUX domain
+    (TBT AUX in TBT-alt, the legacy AUX otherwise), and the FIA lane
+    count unless the port is in TBT-alt;
+  - `tgl_ddi_pre_enable_dp`: the DDI IO domain unless TBT-alt, and
+    `icl_program_mg_dp_mode` between the clock enable and the
+    transcoder clock;
+  - `post_disable_dp` and `post_pll_disable`: the IO domain, then the
+    AUX domain, then the link reference, given back.
+  - An MST stream calls the primary's `pre_pll_enable` only for the
+    first stream and its `post_pll_disable` only for the last.
+- **The Dekel PHY**: the address is 168000h + 1000h x tc plus the
+  offset's low 12 bits; HIP_INDEX_REG0/1 (1010A0h, 1010A4h) select the
+  bank. `icl_program_mg_dp_mode` writes DKL_DP_MODE's X1 and X2 bits
+  from the pin assignment, lane reversal and lane count, and on
+  display 13 reads the register back and writes it again
+  (WA_14018221282). ICL's MG_DP_MODE registers are covered too.
+- **HPD**: GEN11_DE_HPD's TC bits (16 + tc) and TBT bits (tc), the
+  long and short pulses in TC_HOTPLUG_CTL (44038h) and TBT_HOTPLUG_CTL
+  (44030h), and the PCH's TC bits (24 + tc) with SHOTPLUG_CTL_TC
+  (C4034h). The setup values are `gen11_hpd_irq_setup` and
+  `icp_hpd_irq_setup`'s TC half, with SHPD_FILTER_CNT at F8h (250 us).
+- **`intel_dp_oob_hotplug_event`**: an event raises the pin only when
+  the state changed.
+- **`intel_ddi_hotplug`'s Type-C rules**:
+  - an unchanged detection is retried up to five times, a second
+    apart, unless the port runs MST;
+  - when a DP-alt sink leaves a lit link, the link reset runs two
+    seconds later, and only if the link still needs it.
+
+`Drivers.IntelTypecDisplay` is the kernel side (display 12 and 13 with
+`intel.modeset=on`; Gen9 LP keeps its own hotplug):
+
+- **At bring-up** every Type-C output of the VBT gets its TC port. The
+  AUX wells (ICL_PWR_WELL_CTL_AUX2: TC1 index 3, TBT1 index 9) serve as
+  the TC-cold and AUX power. Each port is sanitized against the pipe
+  the firmware lit on it, and logged with its mode after sanitize.
+- **Connectors**: each dark Type-C port gets a DisplayPort connector,
+  and each port gets a DP MST encoder with two connectors for MST
+  streams. All start disconnected. Programs see them through the KMS
+  device; a connector that becomes connected reaches the display
+  emulation through `ChangeEmulatedConnector`.
+- **The interrupt** takes GEN11_DE_HPD_IIR and SDEIIR and decodes the
+  TC pins into atomic bit sets. The deferred call wakes the
+  `IntelTypec` thread.
+- **The thread** runs `intel_dp_detect` for each port it was woken for,
+  under the TC lock:
+  - live status, then the DPCD over AUX, then MSTM_CAP;
+  - an MST sink gets the topology manager turned on and probed, and its
+    output ports become connectors (`Graphics.DpMstConnectors`) bound
+    to free MST connectors, each with its EDID over REMOTE_I2C_READ;
+  - an SST sink gets its EDID (block 0); the SST connector reads
+    disconnected while the port runs MST, as on Linux;
+  - a short pulse on an MST port is the manager's ESI (with a probe
+    when one is wanted);
+  - the retries, the link reset and the idle disconnect (one second
+    after the last unlock) run as timed work in the same thread.
+- **Out-of-band hotplug**: the GPU's ACPI child devices are paired
+  with the VBT's outputs as `intel_acpi_assign_connector_fwnodes`
+  pairs them, and the Type-C ports' children are registered with
+  `Graphics.ConnectorHotplug`.
+- **Suspend and resume**: the MST managers are suspended and the TC
+  ports' works flushed (`intel_dp_mst_suspend`, `intel_tc_port_suspend`).
+  On resume each manager is resumed, and a hub that is gone turns MST
+  off on its port. Every port is then detected again.
+- **Lighting**: the Gen12 driver changes modes only on pipes the
+  firmware lit. It has no DDI enable yet for a dark port (the Dekel
+  PHY's PLL and signal levels, link training at a new rate). The
+  atomic check therefore refuses a CRTC on a Type-C or MST connector
+  and logs why. The hooks above are what that enable will call.
+
 ## AMD: DCN 3.1's USB-C paths
 
 `AmdGpu.UsbcDpAlt` (pure) and `AmdGpu.UsbcPorts`, from
@@ -218,14 +298,19 @@ The answers come from what Linux does on each machine.
   - UCSI's GET_ALTERNATE_MODES decoding;
   - the DP emulation with and without an active CAM;
   - HPD reaching the hotplug sink with the connector's firmware node.
-- `make intel-gpu-test` (1358 checks), `TypecPortTests`:
+- `make intel-gpu-test` (1490 checks), `TypecPortTests` and
+  `TypecLinkTests`:
   - the FIA addressing;
   - live status on ICL, TGL and ADL-P;
   - the mode readout tables;
   - connect with the fallback, and disconnect;
   - lane counts from DFLEXPA1;
   - DFLEXDPMLE1 with and without lane reversal;
-  - the TC-cold domain per platform, and link references.
+  - the TC-cold domain per platform, and link references;
+  - the DKL addresses and DP mode bits, the SST enable and disable
+    order, the TBT-alt skips, MST's first and last stream;
+  - HPD decoding and setup values, the out-of-band event, the retries,
+    the link reset and the idle disconnect.
 - `make amdgpu-logic-test` (1180 checks), `UsbcTests`:
   - the encoder caps record in v1.4 and its absence in v1.5;
   - the query's bytes and its reply;
@@ -236,11 +321,15 @@ The answers come from what Linux does on each machine.
 ## Left
 
 - Intel:
-  - the TC lock and link references are not yet called from the DDI
-    enable and disable sequences;
-  - the FIA lane count is not yet set at modeset;
-  - the i915 `oob_hotplug_event` handler is not written; the HPD and
-    modeset path for Type-C connectors comes with it.
+  - display 12/13's DDI enable for a dark port: the Dekel PHY's PLL
+    (the TC PLL) and signal levels, and link training at a new rate.
+    Until it exists, a USB-C monitor is detected and listed but not lit
+    unless the firmware lit it;
+  - the SST short pulse runs a full detection instead of
+    `intel_dp_short_pulse`'s link check;
+  - the SST EDID is block 0 only (no CTA extension modes);
+  - the combo PHY ports' HPD on display 12/13 (only the TC pins are
+    taken).
 - AMD: alternate mode and the lane cap are logged but not yet used by
   DC's link setup, since the AMD driver does not yet train links
   itself.

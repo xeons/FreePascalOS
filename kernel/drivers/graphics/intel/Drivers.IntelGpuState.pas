@@ -247,6 +247,15 @@ type
     Topology: TIntelGtTopology;
     TimestampFrequency: LongWord;
     EngineMask: LongWord;
+    { Display 11-13's Type-C ports and MST (Drivers.IntelTypecDisplay),
+      nil if none: its thread's wakeup and end, and the HPD pins the
+      interrupt took (Type-C port bits, atomic). }
+    TypecDisplay: Pointer;
+    TypecWakeup: TEvent;
+    TypecEnded: TEvent;
+    TypecThreadStarted: Boolean;
+    PendingTypecPins: PtrUInt;
+    PendingTypecLong: PtrUInt;
     { The engines (Drivers.IntelEngines), started when the GT is. }
     Engines: array[0..MaximumIntelEngines - 1] of TIntelEngine;
     GtStarted: Boolean;

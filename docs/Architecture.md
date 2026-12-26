@@ -1689,7 +1689,10 @@ DisplayPort multi-stream transport: the sideband messages (CRCs, headers, every 
 
 - [The messages: `Graphics.DpMstMessages`](architecture/displayport-mst.md#the-messages-graphicsdpmstmessages)
 - [The topology manager: `Graphics.DpMstTopology`](architecture/displayport-mst.md#the-topology-manager-graphicsdpmsttopology)
+- [The atomic state: `Graphics.DpMstAtomic`](architecture/displayport-mst.md#the-atomic-state-graphicsdpmstatomic)
+- [The connectors: `Graphics.DpMstConnectors`](architecture/displayport-mst.md#the-connectors-graphicsdpmstconnectors)
 - [Intel: the stream steps: `Drivers.IntelDpMstStreams`](architecture/displayport-mst.md#intel-the-stream-steps-driversinteldpmststreams)
+- [Intel: the MST link configuration: `Drivers.IntelDpMstConfig`](architecture/displayport-mst.md#intel-the-mst-link-configuration-driversinteldpmstconfig)
 - [Tests](architecture/displayport-mst.md#tests)
 - [Left](architecture/displayport-mst.md#left)
 
@@ -2519,6 +2522,7 @@ DisplayPort over USB-C: the Type-C alternate mode bus, the DisplayPort alternate
 
 - [The pieces](architecture/usb-typec-displayport.md#the-pieces)
 - [Intel: the Type-C ports](architecture/usb-typec-displayport.md#intel-the-type-c-ports)
+- [Intel: Type-C in the modeset and hotplug](architecture/usb-typec-displayport.md#intel-type-c-in-the-modeset-and-hotplug)
 - [AMD: DCN 3.1's USB-C paths](architecture/usb-typec-displayport.md#amd-dcn-31s-usb-c-paths)
 - [What each target does](architecture/usb-typec-displayport.md#what-each-target-does)
 - [Tests](architecture/usb-typec-displayport.md#tests)
