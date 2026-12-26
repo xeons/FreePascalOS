@@ -1766,7 +1766,8 @@ laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
 PLATFORM_DRIVERS_TEST := build/tools/PlatformDriversTest
 
 $(PLATFORM_DRIVERS_TEST): $(wildcard tools/PlatformDriversTest/*.pas) $(wildcard kernel/drivers/platform/Drivers.IntelPmc*.pas) $(wildcard kernel/drivers/platform/Drivers.AmdPmf*.pas) \
-		kernel/io/Io.ViewText.pas shared/Runtime.Memory.pas
+		$(wildcard kernel/drivers/hid/Drivers.AmdSfh*.pas) kernel/drivers/hid/Drivers.HidFieldTable.pas \
+		kernel/drivers/hid/Drivers.HidSensors.pas kernel/io/Io.ViewText.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/platform-drivers-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/io -Fushared \
 		-Futools/PlatformDriversTest -FEbuild/tools -FUbuild/tools/platform-drivers-units \

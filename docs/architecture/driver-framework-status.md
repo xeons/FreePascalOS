@@ -73,7 +73,7 @@ From the survey's per-machine gaps and class entries:
 | PIIX4-compatible SMBus | Framework 16 | `drivers/i2c/busses/i2c-piix4.c` | built: see "As built" |
 | Intel PMC residency counters | MSI | `drivers/platform/x86/intel/pmc/core.c`, `adl.c` and every generation's file | built: [survey-drivers.md](survey-drivers.md), "Intel PMC core" (left: the PMT telemetry views) |
 | AMD PMF | Framework 16 | `drivers/platform/x86/amd/pmf/` | built: [survey-drivers.md](survey-drivers.md), "AMD PMF" (left: Smart PC, which needs the PSP's TEE) |
-| AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` |
+| AMD sensor fusion hub | Framework 16, if its sensors are behind it | `drivers/hid/amd-sfh-hid/` | built: [survey-drivers.md](survey-drivers.md), "AMD sensor fusion hub" (left: the tablet mode switch device, the PMF Smart PC export) |
 | SteelSeries per-key keyboard light | MSI | no Linux driver (OpenRGB's protocol notes) |
 | brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |

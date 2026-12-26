@@ -214,3 +214,86 @@ Linux 7.3.7's `drivers/platform/x86/amd/pmf/`: `core.c`, `acpi.c`,
   VN, functions 0x..., ...)` line says what the firmware offers; with
   the static slider, choosing power saver or performance in the power
   settings changes the limits (`cat /dev/amd_pmf` shows them on V1).
+
+## AMD sensor fusion hub
+
+Linux 7.3.7's `drivers/hid/amd-sfh-hid/`: `amd_sfh_pcie.c`,
+`amd_sfh_client.c`, `amd_sfh_hid.c`, `hid_descriptor/amd_sfh_hid_desc.c`
+and `amd_sfh_hid_report_desc.h`, `sfh1_1/amd_sfh_init.c`,
+`amd_sfh_interface.c`, `amd_sfh_desc.c`.
+
+- **What it makes**: module `amd-sfh` (PCI 1022:15E4, the MP2 with its
+  V1 and V2 interfaces, and 1022:164A, SFH 1.1 on Phoenix and later,
+  the Framework 16's) makes one HID device per sensor the firmware
+  reports and turns on, as Linux does: a function sub-node
+  `hid.sensor-hub` (bus 0x20, 1022:0001, "hid-amdsfh 1022:0001 ALS")
+  with the sensor's report descriptor. The HID sensor hub
+  (`Drivers.HidSensorHub` in kernel mode, the `hid-sensor-hub` package
+  in user mode) drives it as it drives an I2C hub's: the light sensor
+  into the sensors class and `Io.AmbientLight`, the accelerometer as
+  IIO. The gyroscope, magnetometer and presence sensor get their
+  devices too (the hub has no consumer for them yet, as before).
+- **The descriptors** are written from the header by
+  `scripts/amd-sfh-descriptors.py` (`Drivers.AmdSfhDescriptors`: 345,
+  345, 414, 364 and 245 bytes, report ids 1 to 5).
+- **The logic** (`Drivers.AmdSfhCore`, no hardware): the command words
+  of each generation (V1's command, sensor and period with its
+  parameter word; V2's with the interrupt-disable bit, length 16 and
+  the light sensor's C2P register memory type; 1.1's sensor, command
+  and sub-command value), the responses each waits for, the sensor
+  lists (the MP2's from its active control status or
+  `amd_sfh.sensor_mask`; 1.1's from its base information),
+  `amd_sfh_float_to_int`, the feature and input reports packed as
+  `amd_sfh_hid_desc.h` lays them out, and the readings (the MP2's
+  integers over 1000 from its DMA buffer, V2's light from C2P_MSG5;
+  1.1's floats from its memory: accelerometer and magnetometer over
+  100, gyroscope over 1000, the color values only with the light
+  sensor's feature bit 1).
+- **The machine's side** (`Drivers.AmdSfh`): BAR 2 (128 KiB at least),
+  the Chromebook check, the HP ProBook x360 435 G7's interrupts and
+  the two HP ENVY sensor masks; on family 1Ah SFH 1.1's other register
+  window. A worker thread starts the firmware (1.1: its memory's base
+  from C2P_MSG22, five seconds' wait, the base information checked,
+  SRA started, each other sensor stopped and started, the presence
+  sensor left off) and then gives each enabled sensor's input report
+  every 200 ms; GET_REPORT is answered at once, SET_REPORT taken. Stop
+  turns the enabled sensors off and then all; suspend and resume do
+  what the reference's do (1.1 leaves the presence sensor alone).
+  `/dev/amd_sfh`'s view `hpd` (1.1) is the sysfs attribute: `enabled`
+  or `disabled`, written with a boolean.
+- **The hub's consumers**: the light sensor's readings are now taken
+  whatever the input's sensor state says, as Linux's
+  `als_capture_sample` takes them and as the accelerometer's already
+  were. AMD sends Ready as 2 with the states counted from 0, which reads
+  as "not available" (hid-sensor-hub 1.1.1).
+- **Left out, decided**: the interrupt (its handler only clears two
+  registers; the worker clears them every round and INTx stays off),
+  the tablet mode switch device (`sfh1_1/amd_sfh_init.c`'s auxiliary
+  device; the convertible's switch comes from the PMF or the EC here),
+  `amd_get_sfh_info` (the PMF's Smart PC inputs, which have no
+  consumer without the TEE). Report ids start at the descriptor's id
+  rather than 0 before the first GET_REPORT (the reference's
+  `report_id[i]` starts at 0, so its first reports go out unnumbered).
+- **Comparison after.** Against every file above: the bitfield
+  packing of the three command unions and the parameter word (checked
+  against the reference's unions compiled on the host), the
+  `amd_mp2_get_sensor_num` order (op before light, light before
+  presence), the V2 stop's zeroed DMA address, the 1.1 response match
+  (response 0, command and sensor id fields), `hpd_status`' two
+  layouts (MP2: bits 24..27; 1.1: bits 24..25), the light sensor's
+  unit exponent of -1 (Linux's scale is 0.1 as well, so a reading of
+  351 is 35.1 lux in both), the suspend's and resume's presence rule
+  per generation. Found and fixed in the pass: the `hpd` view refused
+  when there is no presence sensor (the reference has no attribute
+  then).
+- **Tests:** `make platform-drivers-test` (the SFH part: 101 checks:
+  the command words, the responses, the sensor lists with the mask
+  override, `amd_sfh_float_to_int` on values taken from the reference
+  compiled on the host, every report's size and bytes, the readings of
+  each generation, and the five descriptors read by the sensor hub's
+  own parser with the light and accelerometer reports decoded through
+  it).
+- **On the Framework 16**: the boot log's `[amd-sfh] SFH 1.1,
+  firmware 0x...: ALS (on) ...` line lists the sensors; the light
+  sensor's readings then reach the sensors class (`[light] N lux` in
+  kernel mode).

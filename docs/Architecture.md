@@ -2423,6 +2423,7 @@ As built: the class survey's remaining platform, virtio, network and display-lin
 - [Diagnostic views](architecture/survey-drivers.md#diagnostic-views)
 - [Intel PMC core](architecture/survey-drivers.md#intel-pmc-core)
 - [AMD PMF](architecture/survey-drivers.md#amd-pmf)
+- [AMD sensor fusion hub](architecture/survey-drivers.md#amd-sensor-fusion-hub)
 
 ### [Touchpads](architecture/touchpad.md)
 

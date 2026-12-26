@@ -1257,10 +1257,17 @@ class system
 roots Drivers.AmdPmc
 entry register Drivers.AmdPmc RegisterAmdPmcIdle
 
+module amd-sfh
+description AMD's sensor fusion hub: its sensors as HID sensor hubs (amd_sfh)
+arch amd64
+roots Drivers.AmdSfh
+entry register Drivers.AmdSfh RegisterAmdSfhDriver
+rule pci pci:v1022d15E4
+rule pci pci:v1022d164A
+
 module amd-pmf
 description AMD's Platform Management Framework: the static slider, auto mode and CnQF (amd-pmf)
 arch amd64
-class system
 roots Drivers.AmdPmf
 entry register Drivers.AmdPmf RegisterAmdPmfDriver
 rule acpi acpi:AMDI0100
@@ -1272,6 +1279,8 @@ rule acpi acpi:AMDI0108
 rule acpi acpi:AMDI0109
 rule acpi acpi:AMDI0112
 
+# Found by the processor's model as well as INT33A1 (Linux's
+# pmc_core_ids): no node names it, so it is loaded in every boot pass.
 module intel-pmc-core
 description Intel's power management controller: S0ix residency, LTRs, substates and their views (intel_pmc_core)
 arch amd64
