@@ -78,6 +78,7 @@ uses
   WirelessTest.Atheros,
   WirelessTest.Mhi,
   WirelessTest.QualcommQmi,
+  WirelessTest.QualcommQrtr,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -423,5 +424,6 @@ begin
   TestAtheros(FirmwareFolder);
   TestMhi;
   TestQualcommQmi;
+  TestQualcommQrtr;
   FinishChecks('WIRELESS TEST');
 end.

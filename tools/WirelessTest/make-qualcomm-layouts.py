@@ -105,6 +105,12 @@ EXTRACTS = [
      ['dev_st_transition', 'mhi_er_type']),
     ('include/linux/mhi.h', [], [],
      ['mhi_callback', 'mhi_ee_type', 'mhi_state', 'mhi_ch_type', 'mhi_er_data_type', 'mhi_db_brst_mode']),
+    ('include/uapi/linux/qrtr.h', ['QRTR_NODE_BCAST', 'QRTR_PORT_CTRL'], ['qrtr_ctrl_pkt'], ['qrtr_pkt_type']),
+    ('net/qrtr/af_qrtr.c',
+     ['QRTR_PROTO_VER_1', 'QRTR_PROTO_VER_2', 'QRTR_MIN_EPH_SOCKET', 'QRTR_MAX_EPH_SOCKET', 'QRTR_PORT_CTRL_LEGACY',
+      'QRTR_FLAGS_CONFIRM_RX', 'QRTR_TX_FLOW_HIGH', 'QRTR_TX_FLOW_LOW'],
+     ['qrtr_hdr_v1', 'qrtr_hdr_v2'], []),
+    ('net/qrtr/qrtr.h', ['QRTR_EP_NID_AUTO'], [], []),
 ]
 
 # Sizes and offsets: struct name, fields.
@@ -114,6 +120,9 @@ mhi_chan_ctxt: chcfg chtype erindex rbase rlen rp wp
 mhi_cmd_ctxt: reserved0 reserved1 reserved2 rbase rlen rp wp
 mhi_ring_element: ptr dword
 bhi_vec_entry: dma_addr size
+qrtr_hdr_v1: version type src_node_id src_port_id confirm_rx size dst_node_id dst_port_id
+qrtr_hdr_v2: version type flags optlen size src_node_id src_port_id dst_node_id dst_port_id
+qrtr_ctrl_pkt: cmd server.service server.instance server.node server.port client.node client.port
 '''
 
 # Values: Pascal name suffix = C expression.
