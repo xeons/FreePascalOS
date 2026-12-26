@@ -257,22 +257,17 @@ begin
     Exit(-22);
   if not IsSet and (Buffer <> nil) then
   begin
-    Answer := Answer - BcdcDcmdHeaderBytes;
+    { bcdc.c compares the whole answer's length, header included. }
     if Answer < LongInt(Length) then
-    begin
-      if Answer < 0 then
-        Answer := 0;
       Length := Answer;
-    end;
     MoveMemory(Buffer, @Protocol^.Message[BcdcDcmdHeaderBytes], Length);
   end;
   Result := 0;
   if (Flags and BcdcDcmdError) <> 0 then
-  begin
     Protocol^.FirmwareError := LongInt(GetLe32(@Protocol^.Message[12]));
-    { brcmf_fil_cmd_data: a firmware error is -EBADE to the caller. }
+  { brcmf_fil_cmd_data: a firmware error is -EBADE to the caller. }
+  if Protocol^.FirmwareError < 0 then
     Result := -52;
-  end;
 end;
 
 function RunCommand(Protocol: PBroadcomProtocol; Command: LongWord; Buffer: Pointer; Length: LongWord;
@@ -325,17 +320,12 @@ var
   Request: array[0..DcmdMaximumBytes - 1] of Byte;
   Used: LongWord;
 begin
-  if Length > SizeOf(Request) then
-    Exit(-1);
-  ZeroMemory(@Request[0], SizeOf(Request));
-  Used := BuildIovar(Name, nil, 0, @Request[0], SizeOf(Request));
+  { brcmf_fil_iovar_data_get: the name and the buffer's contents sent,
+    the answer's first Length bytes copied back. }
+  Used := BuildIovar(Name, Buffer, Length, @Request[0], SizeOf(Request));
   if Used = 0 then
     Exit(-1);
-  { The answer comes in the same buffer: as long as the larger of the
-    two (brcmf_fil_iovar_data_get sends buflen). }
-  if Length < Used then
-    Length := Used;
-  Result := QueryCommand(Protocol, CommandGetVariable, @Request[0], Length);
+  Result := QueryCommand(Protocol, CommandGetVariable, @Request[0], Used);
   if Result = 0 then
     MoveMemory(Buffer, @Request[0], Length);
 end;

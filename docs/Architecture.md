@@ -2562,6 +2562,16 @@ the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI h
   - [Tests](architecture/wireless-ath11k.md#tests)
   - [What is left](architecture/wireless-ath11k.md#what-is-left)
 
+### [Broadcom and Cypress FullMAC Wi-Fi (brcmfmac over SDIO)](architecture/wireless-brcmfmac.md)
+
+the brcmfmac port for the Raspberry Pi 4's and 5's CYW43455 over SDIO: the chip, the bus, the firmware files, BCDC, fwil and fweh, the preinit commands and escan, the generated Linux values and the modelled chip test, what each log line on a Pi 5 means, what is left (connect, keys, power save, the data path, the FullMAC connect in the wireless layer, hci_bcm)
+
+- [The port](architecture/wireless-brcmfmac.md#the-port)
+- [Firmware](architecture/wireless-brcmfmac.md#firmware)
+- [Tests](architecture/wireless-brcmfmac.md#tests)
+- [What a Pi 5 logs](architecture/wireless-brcmfmac.md#what-a-pi-5-logs)
+- [What is left](architecture/wireless-brcmfmac.md#what-is-left)
+
 ### [Intel Wi-Fi data path audit](architecture/wireless-intel-audit.md)
 
 the Intel driver's data path and the 802.11 layer's receive checks compared line by line with Linux 7.3's iwlwifi and mac80211, with what was fixed and what is left

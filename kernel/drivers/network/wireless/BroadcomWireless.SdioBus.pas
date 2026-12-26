@@ -1194,12 +1194,14 @@ begin
     if (Bus^.Roundup <> 0) and (Bus^.BlockSize <> 0) and (ReadLength > Bus^.BlockSize) then
     begin
       Pad := Bus^.BlockSize - (ReadLength mod Bus^.BlockSize);
-      if (Pad <= Bus^.Roundup) and (Pad < Bus^.BlockSize) and (Length + Pad < MaximumControlBytes) then
+      if (Pad <= Bus^.Roundup) and (Pad < Bus^.BlockSize) and
+        (Length + Pad < MaximumControlBytes + Bus^.Roundup) then
         Inc(ReadLength, Pad);
     end
     else if (ReadLength mod Bus^.HeadAlign) <> 0 then
       Inc(ReadLength, Bus^.HeadAlign - ReadLength mod Bus^.HeadAlign);
-    if (ReadLength + FirstRead > MaximumControlBytes) or (Length - DataOffset > MaximumControlBytes) then
+    if (ReadLength + FirstRead > MaximumControlBytes + Bus^.Roundup) or
+      (Length - DataOffset > MaximumControlBytes + Bus^.Roundup) then
     begin
       ReceiveFail(Bus, False, False);
       Exit;

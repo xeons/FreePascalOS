@@ -951,6 +951,11 @@ Qualcomm QCA6390/WCN6855/QCN9074 (ath11k, over MHI, QRTR and QMI): see
 [wireless-ath11k.md](wireless-ath11k.md); it reaches firmware ready, no
 adapter yet.
 
+Broadcom and Cypress FullMAC over SDIO (brcmfmac: the Raspberry Pi 4's
+and 5's CYW43455): see [wireless-brcmfmac.md](wireless-brcmfmac.md); the
+firmware runs, answers commands and scans, the adapter registers; the
+connect (and the layer's FullMAC connect it needs) is left.
+
 ### Realtek and MediaTek on real hardware
 
 The Realtek driver registers the RTL8852BE as wlan0 (the RTL8852AE

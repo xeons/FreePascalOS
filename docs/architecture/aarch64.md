@@ -983,10 +983,14 @@ are written from Linux's and **untested on the board**.
 5. **The SD card** (`Drivers.Sdhci.Bcm2712`, then `Drivers.Sdhci`):
    ```
    [sdhci] /soc@107c000000/mmc@fff000: BCM2712 cfg: pin select 0x. -> SD, ctrl 0x........ -> card forced present; tree clock 200 MHz
-   [sdhci] /axi/mmc@1100000: an SDIO device (Wi-Fi) below it, not an SD slot: left alone
+   [sdhci] /axi/mmc@1100000: an SDIO device (Wi-Fi) below it: an SDIO slot
    [sdhci] diskN: SDHC card "...", ... (DT brcm,bcm2712-sdhci) ..., ADMA2, 4-bit high speed at 50 MHz, ...
    ```
-   The card runs at 3.3 V high speed; UHS modes are not used.
+   The card runs at 3.3 V high speed; UHS modes are not used. The
+   second slot holds the CYW43455 Wi-Fi on SDIO, powered by its WL_ON
+   fixed regulator on brcmstb-gpio; its lines (the SDIO card, its
+   functions, then `[brcmfmac]`) and what each failure line means are
+   in [wireless-brcmfmac.md](wireless-brcmfmac.md), "What a Pi 5 logs".
 6. **The watchdog**: `[watchdog] BCM2712 PM watchdog at 107D200000
    (brcm,bcm2712-pm), up to 15 s; reset status ...`, armed by default
    as on the Pi 4 (`watchdog=0` leaves it off); `reboot` resets through

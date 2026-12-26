@@ -90,6 +90,9 @@ const
   JoinPreferenceRssi = 1;
   JoinPreferenceRssiBoost = 8;
   BandFiveGigahertz = 1;
+  { cyw/fwil_types.h. }
+  EventMessagesExtendedVersion = 1;
+  EventMessagesExtendedSetMask = 3;
   EscanRequestVersion = 1;
   EscanActionStart = 1;
   EscanSyncId = $1234;
@@ -150,6 +153,9 @@ type
     FileIndex: LongInt;
     FirmwareVersion: array[0..31] of Char;
     Scanning: Boolean;
+    { bcmsdh.c's fw_vend: the CYW firmware (cyw/core.c's event codes
+      and event_msgs_ext). }
+    CypressFirmware: Boolean;
     { One firmware command at a time (bcdc.c's callers hold the RTNL). }
     CommandLock: TMutex;
     { Whoever holds it runs the bus's DPC: the bus thread, or a command's
@@ -493,6 +499,7 @@ function PreinitializeFirmware(Device: PBroadcomDevice; Clm: PByte; ClmSize: Lon
 var
   Buffer: array[0..DcmdSmallBytes - 1] of Byte;
   Mask: array[0..CypressEventMaskBytes - 1] of Byte;
+  Extended: array[0..4 + CypressEventMaskBytes - 1] of Byte;
   Preference: array[0..7] of Byte;
   Index, Last: Integer;
   Value: LongInt;
@@ -584,16 +591,33 @@ begin
   if GetVariable(@Device^.Protocol, 'event_msgs', @Mask[0], SizeOf(Mask)) <> 0 then
     Exit;
   Mask[EventInterface div 8] := Mask[EventInterface div 8] or (1 shl (EventInterface mod 8));
-  { The station's events (brcmf_fweh_activate_events sets every
-    registered one): escan for now. }
-  Mask[EventEscanResult div 8] := Mask[EventEscanResult div 8] or (1 shl (EventEscanResult mod 8));
   if SetVariable(@Device^.Protocol, 'event_msgs', @Mask[0], SizeOf(Mask)) <> 0 then
+  begin
+    Say('Set event_msgs error');
     Exit;
+  end;
   if SetCommandInteger(@Device^.Protocol, CommandSetScanChannelTime, DefaultScanChannelTime) <> 0 then
     Exit;
   if SetCommandInteger(@Device^.Protocol, CommandSetScanUnassociatedTime, DefaultScanUnassociatedTime) <> 0 then
     Exit;
   SetVariableInteger(@Device^.Protocol, 'txbf', 1);
+  { brcmf_fweh_activate_events: the events handled (escan for now) and
+    IF; the CYW firmware's event_msgs_ext first (cyw/core.c). }
+  ZeroMemory(@Mask, SizeOf(Mask));
+  Mask[EventEscanResult div 8] := Mask[EventEscanResult div 8] or (1 shl (EventEscanResult mod 8));
+  Mask[EventInterface div 8] := Mask[EventInterface div 8] or (1 shl (EventInterface mod 8));
+  Value := -1;
+  if Device^.CypressFirmware then
+  begin
+    Extended[0] := EventMessagesExtendedVersion;
+    Extended[1] := EventMessagesExtendedSetMask;
+    Extended[2] := SizeOf(Mask);
+    Extended[3] := 0;
+    MoveMemory(@Extended[4], @Mask[0], SizeOf(Mask));
+    Value := SetVariable(@Device^.Protocol, 'event_msgs_ext', @Extended[0], SizeOf(Extended));
+  end;
+  if (Value <> 0) and (SetVariable(@Device^.Protocol, 'event_msgs', @Mask[0], SizeOf(Mask)) <> 0) then
+    Say('Set event_msgs error');
   { brcmf_config_dongle: infrastructure mode, the interface up. }
   SetCommandInteger(@Device^.Protocol, CommandSetInfrastructure, 1);
   Value := 0;
@@ -881,6 +905,7 @@ begin
   if Device = nil then
     Exit;
   Device^.Function2 := Func;
+  Device^.CypressFirmware := Id^.DriverData = 1;
   { The DT node is function 1's (wifi@1). }
   Device^.TreeNode := Func^.Card^.Functions[1].TreeNode;
   Device^.Bus.Receive := @ReceiveFromBus;
