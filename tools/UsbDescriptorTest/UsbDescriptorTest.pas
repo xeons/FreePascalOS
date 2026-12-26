@@ -62,6 +62,7 @@ uses
   UsbStorageStatusTests,
   UasTests,
   EhciRuleTests,
+  EhciIsochronousTests,
   SteelSeriesTests,
   UsbNetTests,
   Ax88179Tests,
@@ -487,6 +488,7 @@ begin
   TestUsbStorageStatus;
   TestUas;
   TestEhciRules;
+  TestEhciIsochronous;
   TestSteelSeries;
   TestUsbNet;
   TestAx88179;

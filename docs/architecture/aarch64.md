@@ -462,6 +462,35 @@ any other platform device's.
   around user copies, LSE atomics); a battery-backed real-time clock. The
   core code (GIC, generic timer, PSCI, translation tables) carries over.
 
+### QEMU's raspi4b (a machine for the BCM2711's own blocks)
+
+QEMU 11's `raspi4b` (GIC-400, the BCM2711's peripherals at FE000000h,
+`dwc2-usb` at 7E980000h on its USB bus) boots the native image
+(`make ARCH=arm64 native`) with a Pi 4 device tree; `raspi3b` has no
+GIC (the BCM2836 local controller only), which the kernel does not
+drive. Checked 2026-12-26:
+
+```
+qemu-system-aarch64 -M raspi4b -kernel build/arm64/native/fpos.img \
+    -dtb dwc2-test.dtb -append "mode=text watchdog=0" -display none \
+    -serial file:uart0.log -serial null -monitor none -device usb-kbd
+```
+
+- `watchdog=0` is needed: QEMU's `bcm2835-powermgt` resets the machine
+  at once when the PM watchdog is armed (RSTC written), so with the
+  default 15 s arming the kernel restarts in a loop right after
+  `[watchdog] BCM2835 PM watchdog ... (from the mailbox)`.
+- The device tree is the Pi 4 UEFI firmware's `bcm2711-rpi-4-b.dtb`
+  (RPi4_UEFI_Firmware_v1.53.zip). Its USB node is the downstream one
+  (`brcm,bcm2708-usb`, status disabled); for DWC2 it is made mainline's
+  with `fdtput -t s dwc2-test.dtb /soc/usb@7e980000 compatible
+  brcm,bcm2835-usb`, then `... status okay` and `... dr_mode host`.
+  The node then shows as `/soc/usb@7e980000 usb (brcm,bcm2835-usb): no
+  driver` (interrupt SPI 73, `reg` 7E980000h + 10000h).
+- The console is the PL011 at FE201000h (the first `-serial`); there is
+  no disk, so the boot waits for the system volume (`-device usb-kbd`
+  and `usb-storage` attach to the DWC2's bus).
+
 ### Trying it on a Raspberry Pi 4
 
 What can be tried, and what to look for. Untested on hardware so far:

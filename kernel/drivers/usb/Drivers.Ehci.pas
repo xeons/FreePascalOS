@@ -20,7 +20,8 @@
   USB 2.0 host controllers (EHCI), a host controller driver behind the
   USB core (Drivers.UsbCore), as Linux 7.3.7's drivers/usb/host/
   ehci-hcd.c, ehci-q.c, ehci-sched.c, ehci-hub.c, ehci-pci.c and
-  pci-quirks.c's quirk_usb_disable_ehci. The rules that need no
+  pci-quirks.c's quirk_usb_disable_ehci (its AMD chipset quirks in
+  Drivers.UsbAmdChipset). The rules that need no
   hardware are Drivers.EhciRules'.
 
   Starting a controller (PCI class 0Ch, subclass 03h, interface 20h):
@@ -80,10 +81,22 @@
   interrupt IN reads go to the class driver's handler at dispatch
   level from the deferred call that scans the schedules.
 
-  Isochronous transfers (iTDs, siTDs), runtime power and system sleep
-  are not done yet: a class driver's isochronous open fails, the
-  controller stays in D0, and after a system sleep its devices are set
-  up again from scratch.
+  Isochronous streams (ehci-sched.c; the schedule's rules in
+  Drivers.EhciIsochronous): iTDs at high speed, siTDs through a TT, the
+  stream's slot and bandwidth chosen when it is opened (refused if
+  there is no room), its packets pulled from the class driver as the
+  scan finishes the last ones; per-stream start and stop. A split
+  control or bulk transaction that failed has its TT's buffer cleared
+  (Clear-TT-Buffer) before the queue head goes back.
+
+  Power (ehci-hub.c, ehci-hcd.c): root ports suspended and resumed for
+  USB selective suspend, a remote wakeup (PORT_RESUME) asking its
+  device's resume; the controller's runtime suspend and resume
+  (ehci_bus_suspend with ehci_suspend, ehci_resume with
+  ehci_bus_resume; a controller that cannot wake at runtime is kept up,
+  as Linux keeps it) and the same around system sleep; after a power
+  loss the controller is set up again on its schedules and its devices
+  again in place.
 }
 unit Drivers.Ehci;
 
@@ -115,6 +128,7 @@ uses
   Kernel.Scheduler,
   Kernel.Clock,
   Kernel.LedgerOwners,
+  Memory.Layout,
   Io.Dma,
   Io.Pci,
   Io.PciBus,
@@ -125,7 +139,11 @@ uses
   Io.DeviceManager,
   Io.NodeDma,
   Io.RuntimePower,
+  Io.RuntimePowerEngine,
+  Io.PciPower,
+  Io.PowerManagement,
   Processes.Thread,
+  Drivers.UsbPowerRules,
   Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbTopology,
@@ -135,6 +153,8 @@ uses
   Drivers.UsbHubs,
   Drivers.XhciContexts,
   Drivers.EhciRules,
+  Drivers.EhciIsochronous,
+  Drivers.UsbAmdChipset,
   Debug.Output;
 
 const
@@ -249,9 +269,22 @@ type
     Failures: LongWord;
   end;
 
+  { An isochronous stream on one of a device's endpoints: its
+    descriptors' memory, its TT's budget record (-1: high speed). }
+  PEhciIsoRecord = ^TEhciIsoRecord;
+  TEhciIsoRecord = record
+    Address: Byte;
+    Translator: Integer;
+    Dma: TDmaBuffer;
+    Stream: TEhciIsoStream;
+  end;
+
   { A device as this driver keeps it. }
   TEhciDevice = object(TUsbDevice)
     Endpoints: array[0..MaximumEndpoints] of PEhciEndpoint;
+    Isochronous: array[0..MaximumIsochronousStreams - 1] of PEhciIsoRecord;
+    { Remote wakeup set for suspend to idle (cleared on waking). }
+    SleepWakeArmed: Boolean;
     { The setup packet's page and the bounce pages. }
     SetupDma: TDmaBuffer;
     BounceDma: array[0..BouncePages - 1] of TDmaBuffer;
@@ -292,6 +325,20 @@ type
     FrameList: PLongWord;
     FrameListSize: LongWord;
     Shadow: ^PEhciEndpoint;
+    { The iTDs and siTDs at the front of each frame. }
+    Iso: TEhciIsoSchedule;
+    IsoShadow: PPEhciIsoDescriptor;
+    { ehci-pci.c's: MosChip's frame index read twice where its
+      microframe is 0 (frame_index_bug); the AMD PLL held while
+      isochronous transfers run (amd_pll_fix); the async list pointer
+      given again after each IAA (has_synopsys_hc_bug); Zhaoxin's wakeup
+      cleared on resume (zx_wakeup_clear_needed); no selective suspend
+      (NVIDIA's early NForce2). }
+    FrameIndexBug: Boolean;
+    AmdPllFix: Boolean;
+    HasSynopsysBug: Boolean;
+    ZhaoxinWakeupClear: Boolean;
+    NoSelectiveSuspend: Boolean;
     { The async ring's head (with its halted dummy, which short reads
       stop at), and the AMD dummy queue head. }
     AsyncHead: TEhciEndpoint;
@@ -326,6 +373,21 @@ type
     IsDead: Boolean;
     IsDeathHandled: Boolean;
     IsStopped: Boolean;
+    { Its root hub suspended (ehci_bus_suspend: halted, the ports
+      suspended) and the controller's interrupts off (ehci_suspend). }
+    IsSuspended: Boolean;
+    { Asleep (system sleep): the port watcher leaves the ports alone;
+      SleepSuspended if its root hub was suspended for it. }
+    IsAsleep: Boolean;
+    SleepSuspended: Boolean;
+    { The ports the bus suspend suspended (bus_suspended), when the next
+      state change may come (next_statechange). }
+    BusSuspended: LongWord;
+    NextStateChange: QWord;
+    PowerHandlerRegistered: Boolean;
+    { Its runtime power held for good: its function cannot wake at
+      runtime (usb_hcd_pci_probe's pci_dev_run_wake). }
+    HeldUp: Boolean;
   end;
 
 var
@@ -347,6 +409,16 @@ end;
 function ReadStatus(Controller: PEhciController): LongWord;
 begin
   Result := Read32(Controller^.Operational, EhciStatus);
+end;
+
+{ ehci_read_frame_index: FRINDEX, read again where its microframe is 0
+  on a MosChip MCS9990 (it updates the microframe counter a little
+  before the frame counter). }
+function ReadFrameIndex(Controller: PEhciController): LongWord;
+begin
+  Result := Read32(Controller^.Operational, EhciFrameIndex);
+  if Controller^.FrameIndexBug and ((Result and 7) = 0) then
+    Result := Read32(Controller^.Operational, EhciFrameIndex);
 end;
 
 function PortRegister(PortNumber: LongWord): LongWord;
@@ -510,6 +582,7 @@ procedure RingAsyncAdvance(Controller: PEhciController);
 var
   Deadline: QWord;
   Status: LongWord;
+  Advanced: Boolean;
 begin
   if Controller^.IsDead or Controller^.IsStopped then
     Exit;
@@ -519,22 +592,30 @@ begin
   Controller^.Command := Controller^.Command and not CmdAsyncAdvanceDoorbell;
   Read32(Controller^.Operational, EhciCommand);
   Deadline := ClockTickCount + MillisecondsToTicks(AsyncAdvanceMilliseconds);
+  Advanced := False;
   repeat
     if WaitForEventWithOptions(Controller^.AsyncAdvanced, 1, False) = WaitSignaled then
-      Exit;
-    { Polled, or the interrupt lost (ehci's lost IAA). }
-    Status := ReadStatus(Controller);
-    if Status = ControllerGoneValue then
+      Advanced := True
+    else
     begin
-      Controller^.IsDead := True;
-      Exit;
+      { Polled, or the interrupt lost (ehci's lost IAA). }
+      Status := ReadStatus(Controller);
+      if Status = ControllerGoneValue then
+      begin
+        Controller^.IsDead := True;
+        Exit;
+      end;
+      if (Status and StsAsyncAdvance) <> 0 then
+      begin
+        Write32(Controller^.Operational, EhciStatus, StsAsyncAdvance);
+        Advanced := True;
+      end;
     end;
-    if (Status and StsAsyncAdvance) <> 0 then
-    begin
-      Write32(Controller^.Operational, EhciStatus, StsAsyncAdvance);
-      Exit;
-    end;
-  until ClockTickCount > Deadline;
+  until Advanced or (ClockTickCount > Deadline);
+  { end_iaa_cycle: a Synopsys controller (Kunpeng920) loses its place
+    in the async list; it is given the head again. }
+  if Controller^.HasSynopsysBug then
+    Write32(Controller^.Operational, EhciAsyncNext, Controller^.AsyncHead.QueueHeadBus);
 end;
 
 { start_unlink_async + end_unlink_async: off the ring and the doorbell
@@ -609,7 +690,7 @@ begin
       if Previous = nil then
       begin
         Controller^.Shadow[Frame] := Endpoint;
-        Controller^.FrameList[Frame] := Endpoint^.QueueHeadBus or EhciTypeQh;
+        EhciSetFrameTree(Controller^.Iso, Frame, Endpoint^.QueueHeadBus or EhciTypeQh);
       end
       else
       begin
@@ -655,9 +736,9 @@ begin
         begin
           Controller^.Shadow[Frame] := Endpoint^.NextPeriodic;
           if Endpoint^.NextPeriodic <> nil then
-            Controller^.FrameList[Frame] := Endpoint^.NextPeriodic^.QueueHeadBus or EhciTypeQh
+            EhciSetFrameTree(Controller^.Iso, Frame, Endpoint^.NextPeriodic^.QueueHeadBus or EhciTypeQh)
           else
-            Controller^.FrameList[Frame] := EmptyFrameEntry(Controller);
+            EhciSetFrameTree(Controller^.Iso, Frame, EmptyFrameEntry(Controller));
         end
         else
         begin
@@ -741,6 +822,10 @@ begin
       if (Device^.Endpoints[Index] <> nil) and (Device^.Endpoints[Index]^.Kind = EhciInterrupt) and
          (Device^.Endpoints[Index]^.Translator = Translator) and Device^.Endpoints[Index]^.Linked then
         AddToTranslatorBudget(Budget, Device^.Endpoints[Index]^.Shape);
+    { The TT's isochronous streams (its ps_list holds both). }
+    for Index := 0 to MaximumIsochronousStreams - 1 do
+      if (Device^.Isochronous[Index] <> nil) and (Device^.Isochronous[Index]^.Translator = Translator) then
+        AddToTranslatorBudget(Budget, Device^.Isochronous[Index]^.Stream.Shape.Periodic);
   end;
 end;
 
@@ -928,10 +1013,57 @@ begin
   Endpoint^.Busy := False;
 end;
 
+{ Running: neither dead, stopped nor suspended. }
+function ControllerIsLive(Controller: PEhciController): Boolean;
+begin
+  Result := not Controller^.IsDead and not Controller^.IsStopped and not Controller^.IsSuspended;
+end;
+
+function EhciControlTransfer(Device: PEhciDevice; RequestType, Request: Byte; Value, Index: Word;
+  Buffer: Pointer; Length: Word): Boolean; forward;
+
+{ ehci_clear_tt_buffer with hub.c's hub_clear_tt_buffer: a split
+  control or bulk transaction that failed (not a stall: some hubs'
+  TTs stop sending isochronous packets after a clear that follows one)
+  or was given up may have left the TT's buffer busy, so the hub is
+  told to clear it (CLEAR_TT_BUFFER; a control endpoint's both
+  directions) before the queue head goes back on the ring
+  (qh_link_async waits for clearing_tt). Passive level. }
+procedure ClearTranslatorBuffer(Controller: PEhciController; Endpoint: PEhciEndpoint);
+const
+  RequestTypeClassOther = $23;
+  RequestClearTranslatorBuffer = 8;
+var
+  Device: PEhciDevice;
+  Hub: PEhciDevice;
+  Info: Word;
+  Translator: Word;
+  IsControl: Boolean;
+begin
+  Device := Endpoint^.Device;
+  if (Device^.Speed = UsbSpeedHigh) or (Device^.Translator.HubSlot = 0) or (Endpoint^.Kind = EhciInterrupt) or
+     (Device^.Translator.HubSlot > MaximumAddresses) then
+    Exit;
+  Hub := Controller^.Devices[Device^.Translator.HubSlot];
+  if (Hub = nil) or Hub^.IsGone then
+    Exit;
+  IsControl := Endpoint^.Kind = EhciControl;
+  Info := EhciClearTranslatorInfo(Device^.SlotId, Endpoint^.Address and $0F, IsControl, Endpoint^.IsInput);
+  if Device^.Translator.IsMultiple then
+    Translator := Device^.Translator.PortNumber
+  else
+    Translator := 1;
+  if IsControl then
+    EhciControlTransfer(Hub, RequestTypeClassOther, RequestClearTranslatorBuffer, Info xor $8000, Translator, nil, 0);
+  EhciControlTransfer(Hub, RequestTypeClassOther, RequestClearTranslatorBuffer, Info, Translator, nil, 0);
+end;
+
 { A transfer that ended early or was given up: the queue head off the
   schedule, its qTDs made inactive, its overlay at the dummy again
-  (qh_refresh), back on the schedule. Passive level. }
-procedure RecoverEndpoint(Controller: PEhciController; Endpoint: PEhciEndpoint; ResetToggle: Boolean);
+  (qh_refresh), the TT's buffer cleared if ClearTranslator, back on the
+  schedule. Passive level. }
+procedure RecoverEndpoint(Controller: PEhciController; Endpoint: PEhciEndpoint; ResetToggle: Boolean;
+  ClearTranslator: Boolean = False);
 var
   Index: Integer;
   PreviousLevel: TPriorityLevel;
@@ -943,6 +1075,8 @@ begin
   PointOverlayAtDummy(Endpoint, ResetToggle);
   FreeChain(Endpoint);
   ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+  if ClearTranslator and not PEhciDevice(Endpoint^.Device)^.IsGone and ControllerIsLive(Controller) then
+    ClearTranslatorBuffer(Controller, Endpoint);
   if not PEhciDevice(Endpoint^.Device)^.IsGone then
     Relink(Controller, Endpoint);
 end;
@@ -986,8 +1120,10 @@ begin
     EhciPending:
       begin
         Result := EhciGivenUp;
-        RecoverEndpoint(Controller, Endpoint, False);
+        RecoverEndpoint(Controller, Endpoint, False, True);
       end;
+    EhciHalted:
+      RecoverEndpoint(Controller, Endpoint, False, not EhciHaltIsStall(Endpoint^.HaltToken));
   else
     RecoverEndpoint(Controller, Endpoint, False);
   end;
@@ -1399,6 +1535,328 @@ begin
   ReleaseMutex(Device^.TransferLock);
 end;
 
+{ --- Isochronous streams ------------------------------------------------------------- }
+
+procedure IsoBarrier;
+begin
+  FullMemoryBarrier;
+end;
+
+{ The AMD PLL quirk around the controller's isochronous transfers
+  (itd_link_urb's and itd_complete's usb_amd_quirk_pll_disable and
+  _enable as bandwidth_isoc_reqs leaves and reaches 0). }
+procedure IsoBusyChanged(Context: Pointer; Busy: Boolean);
+begin
+  if Busy then
+    UsbAmdQuirkPllDisable
+  else
+    UsbAmdQuirkPllEnable;
+end;
+
+procedure PrepareIsoOut(Context: Pointer; Physical: QWord; Length: LongWord);
+begin
+  PrepareDmaToDevice(PDmaAttributes(Context)^, PhysicalToVirtual(Physical), Length);
+end;
+
+{ The controller's isochronous part over its frame list (after
+  MakeSchedules). }
+procedure SetUpIsoSchedule(Controller: PEhciController);
+begin
+  InitializeEhciIsoSchedule(Controller^.Iso, Controller^.FrameList, Controller^.FrameListSize, Controller^.IsoShadow,
+    EhciIsoThreshold(Controller^.CapabilityParameters), Controller^.UsesDummyQueueHead, EmptyFrameEntry(Controller));
+  Controller^.Iso.Barrier := @IsoBarrier;
+  if Controller^.AmdPllFix then
+    Controller^.Iso.BusyChanged := @IsoBusyChanged;
+end;
+
+function IsoSlotOf(Device: PEhciDevice; Address: Byte): Integer;
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    if (Device^.Isochronous[Slot] <> nil) and (Device^.Isochronous[Slot]^.Address = Address) then
+      Exit(Slot);
+  Result := -1;
+end;
+
+{ Every streaming stream filled again (the scan finished packets).
+  Caller holds the lock. }
+procedure FillIsoStreamsLocked(Controller: PEhciController);
+var
+  Address: Integer;
+  Slot: Integer;
+  Device: PEhciDevice;
+  Now: LongWord;
+begin
+  if not ControllerIsLive(Controller) then
+    Exit;
+  Now := ReadFrameIndex(Controller);
+  for Address := 1 to MaximumAddresses do
+  begin
+    Device := Controller^.Devices[Address];
+    if (Device = nil) or Device^.IsGone then
+      Continue;
+    for Slot := 0 to MaximumIsochronousStreams - 1 do
+      if (Device^.Isochronous[Slot] <> nil) and Device^.Isochronous[Slot]^.Stream.Streaming then
+        FillEhciIsoStream(Controller^.Iso, Device^.Isochronous[Slot]^.Stream, Now);
+  end;
+end;
+
+{ scan_isoc, then the streams fed again. Caller holds the lock. }
+procedure ScanIsochronousLocked(Controller: PEhciController);
+begin
+  if Controller^.Iso.LinkedCount > 0 then
+    ScanEhciIsochronous(Controller^.Iso, ReadFrameIndex(Controller), ControllerIsLive(Controller));
+  FillIsoStreamsLocked(Controller);
+end;
+
+{ An isochronous stream opened on endpoint Address (iso_stream_find
+  with iso_stream_init, then iso_stream_schedule's search for the
+  stream's slot and its bandwidth reserved: here when it is opened, so
+  that a stream with no room is refused at once). }
+function OpenIsochronousStream(Device: PEhciDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+var
+  Controller: PEhciController;
+  Shape: TEhciIsoShape;
+  TranslatorHub: LongWord;
+  TranslatorPort: LongWord;
+  Slot: Integer;
+  Index: Integer;
+  Iso: PEhciIsoRecord;
+  Count: Integer;
+  Budget: TEhciBudget;
+  Empty: TEhciTranslatorBandwidth;
+  Scheduled: Boolean;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := False;
+  Controller := PEhciController(Device^.Controller);
+  if Device^.IsGone or ((Address and $0F) = 0) or ((Address and $70) <> 0) or (EndpointOf(Device, Address) <> nil) or
+     (IsoSlotOf(Device, Address) >= 0) or (Routines.NextPacket = nil) then
+    Exit;
+  Slot := -1;
+  for Index := MaximumIsochronousStreams - 1 downto 0 do
+    if Device^.Isochronous[Index] = nil then
+      Slot := Index;
+  if Slot < 0 then
+    Exit;
+  TranslatorHub := 0;
+  TranslatorPort := 0;
+  if Device^.Speed <> UsbSpeedHigh then
+  begin
+    { A full speed stream needs its hub's TT (one on a root port went to
+      the companion). }
+    if Device^.Translator.HubSlot = 0 then
+      Exit;
+    TranslatorHub := Device^.Translator.HubSlot;
+    TranslatorPort := Device^.Translator.PortNumber;
+  end;
+  if not EhciIsoStreamShape(Device^.Speed, (Address and $80) <> 0, Address and $0F, Device^.SlotId, RawMaximumPacket,
+     Interval, TranslatorHub, TranslatorPort, TranslatorThinkTime(Device), Controller^.FrameListSize, Shape) then
+    Exit;
+  Iso := PEhciIsoRecord(AllocateZeroedKernelMemory(SizeOf(TEhciIsoRecord)));
+  if Iso = nil then
+    Exit;
+  if Limit < 1 then
+    Limit := 1;
+  if Limit > MaximumIsochronousPackets then
+    Limit := MaximumIsochronousPackets;
+  Count := 2 * Limit + 16;
+  if Count > MaximumEhciIsoDescriptors then
+    Count := MaximumEhciIsoDescriptors;
+  if not AllocateDmaBuffer(Controller^.Host.Dma, (QWord(Count) * EhciIsoDescriptorBytes + 4095) and not QWord(4095),
+     DmaShared, Iso^.Dma) then
+  begin
+    FreeKernelMemory(Iso);
+    Exit;
+  end;
+  ZeroMemory(Iso^.Dma.Address, (QWord(Count) * EhciIsoDescriptorBytes + 4095) and not QWord(4095));
+  Iso^.Address := Address;
+  Iso^.Translator := -1;
+  FillMemory(@Empty[0], SizeOf(Empty), 0);
+  FillMemory(@Budget[0], SizeOf(Budget), 0);
+  AcquireMutex(Controller^.Host.PortLock);
+  if not Shape.IsHighSpeed then
+  begin
+    Iso^.Translator := TranslatorOf(Controller, Device);
+    if Iso^.Translator >= 0 then
+    begin
+      ComputeTranslatorBudget(Controller, Iso^.Translator, Budget);
+      Scheduled := EhciScheduleIsoStream(Shape, Controller^.Bandwidth,
+        Controller^.Translators[Iso^.Translator].Bandwidth, Budget, Controller^.RandomFrame);
+      if Scheduled then
+        EhciReserveIso(Shape, Controller^.Bandwidth, Controller^.Translators[Iso^.Translator].Bandwidth, 1);
+    end
+    else
+      Scheduled := False;
+  end
+  else
+  begin
+    Scheduled := EhciScheduleIsoStream(Shape, Controller^.Bandwidth, Empty, Budget, Controller^.RandomFrame);
+    if Scheduled then
+      EhciReserveIso(Shape, Controller^.Bandwidth, Empty, 1);
+  end;
+  if Scheduled then
+  begin
+    InitializeEhciIsoStream(Iso^.Stream, Shape, Limit, InterruptEvery, Routines, Context, Iso^.Dma.Address,
+      LongWord(Iso^.Dma.DeviceAddress), Count);
+    Iso^.Stream.PrepareOut := @PrepareIsoOut;
+    Iso^.Stream.PrepareContext := @Controller^.Host.Dma;
+    PreviousLevel := AcquireSpinLock(Controller^.Lock);
+    Device^.Isochronous[Slot] := Iso;
+    ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+  end;
+  ReleaseMutex(Controller^.Host.PortLock);
+  if not Scheduled then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('usb');
+    WriteUsbDeviceLocation(Device);
+    DebugWrite(': isochronous endpoint ');
+    DebugWriteHex(Address, 2);
+    DebugWriteLine(': no room in the periodic schedule');
+    DebugEndMessage;
+    FreeDmaBuffer(Iso^.Dma);
+    FreeKernelMemory(Iso);
+    Exit;
+  end;
+  EnablePeriodicSchedule(Controller);
+  Result := True;
+end;
+
+{ A stream closed: its descriptors out of the schedule, its packets in
+  flight finished as stopped, a frame or two for the controller to let
+  go of them, its bandwidth given back (ehci_endpoint_disable's
+  reserve_release_iso_bandwidth), its memory freed. Passive level. }
+procedure CloseIsochronousStream(Device: PEhciDevice; Slot: Integer);
+var
+  Controller: PEhciController;
+  Iso: PEhciIsoRecord;
+  PreviousLevel: TPriorityLevel;
+  Empty: TEhciTranslatorBandwidth;
+begin
+  Controller := PEhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.Lock);
+  Iso := Device^.Isochronous[Slot];
+  if Iso <> nil then
+  begin
+    FinishStoppedEhciIsoStream(Controller^.Iso, Iso^.Stream);
+    ReleaseEhciIsoStream(Iso^.Stream);
+    Device^.Isochronous[Slot] := nil;
+  end;
+  ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+  if Iso = nil then
+    Exit;
+  if ControllerIsLive(Controller) then
+    SleepMilliseconds(2);
+  AcquireMutex(Controller^.Host.PortLock);
+  FillMemory(@Empty[0], SizeOf(Empty), 0);
+  if Iso^.Translator >= 0 then
+    EhciReserveIso(Iso^.Stream.Shape, Controller^.Bandwidth, Controller^.Translators[Iso^.Translator].Bandwidth, -1)
+  else
+    EhciReserveIso(Iso^.Stream.Shape, Controller^.Bandwidth, Empty, -1);
+  ReleaseMutex(Controller^.Host.PortLock);
+  FreeDmaBuffer(Iso^.Dma);
+  FreeKernelMemory(Iso);
+end;
+
+procedure CloseIsochronousStreams(Device: PEhciDevice);
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    CloseIsochronousStream(Device, Slot);
+end;
+
+{ A stream's queueing started (its packets fed from the first slot of
+  its phase after the threshold) or stopped (what is queued still
+  completes). Any level. }
+procedure SetIsochronousStreaming(Device: PEhciDevice; Slot: Integer; Streaming: Boolean);
+var
+  Controller: PEhciController;
+  PreviousLevel: TPriorityLevel;
+  Iso: PEhciIsoRecord;
+begin
+  Controller := PEhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.Lock);
+  Iso := Device^.Isochronous[Slot];
+  if Iso <> nil then
+  begin
+    Iso^.Stream.Streaming := Streaming and not Device^.IsGone;
+    if Iso^.Stream.Streaming and ControllerIsLive(Controller) then
+      FillEhciIsoStream(Controller^.Iso, Iso^.Stream, ReadFrameIndex(Controller));
+  end;
+  ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+end;
+
+function EhciOpenIsochronousOut(Device: PEhciDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+begin
+  Result := ((Address and $80) = 0) and ((MaximumPacket and $7FF) <> 0) and
+    OpenIsochronousStream(Device, Address, MaximumPacket, Interval, Limit, InterruptEvery, Routines, Context);
+end;
+
+function EhciOpenIsochronousIn(Device: PEhciDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+begin
+  Result := ((Address and $80) <> 0) and ((RawMaximumPacket and $7FF) <> 0) and
+    OpenIsochronousStream(Device, Address, RawMaximumPacket, Interval, Limit, InterruptEvery, Routines, Context);
+end;
+
+procedure EhciCloseIsochronousEndpoint(Device: PEhciDevice; Address: Byte);
+var
+  Slot: Integer;
+begin
+  Slot := IsoSlotOf(Device, Address);
+  if Slot >= 0 then
+    CloseIsochronousStream(Device, Slot);
+end;
+
+procedure EhciStartIsochronous(Device: PEhciDevice);
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    SetIsochronousStreaming(Device, Slot, True);
+end;
+
+procedure EhciStopIsochronous(Device: PEhciDevice);
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    SetIsochronousStreaming(Device, Slot, False);
+end;
+
+procedure EhciStartIsochronousEndpoint(Device: PEhciDevice; Address: Byte);
+var
+  Slot: Integer;
+begin
+  Slot := IsoSlotOf(Device, Address);
+  if Slot >= 0 then
+    SetIsochronousStreaming(Device, Slot, True);
+end;
+
+procedure EhciStopIsochronousEndpoint(Device: PEhciDevice; Address: Byte);
+var
+  Slot: Integer;
+begin
+  Slot := IsoSlotOf(Device, Address);
+  if Slot >= 0 then
+    SetIsochronousStreaming(Device, Slot, False);
+end;
+
+function EhciDeviceStreamsOpen(Device: PEhciDevice): Boolean;
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.Isochronous[Slot] <> nil then
+      Exit(True);
+  Result := False;
+end;
+
 { --- Repeating reads ---------------------------------------------------------------- }
 
 { The next read of a pipe on its endpoint. Caller holds the lock. }
@@ -1505,6 +1963,7 @@ begin
   { A device being set up has no address yet. }
   if Controller^.SettingUp <> nil then
     SignalEvent(Controller^.SettingUp^.TransferDone);
+  ScanIsochronousLocked(Controller);
   ReleaseSpinLock(Controller^.Lock, PreviousLevel);
 end;
 
@@ -1517,7 +1976,9 @@ var
   Status: LongWord;
 begin
   Controller := PEhciController(Context);
-  if Controller^.IsStopped then
+  { Stopped, or suspended at runtime (maybe in D3hot: its registers
+    would read as all ones, a dead controller). }
+  if Controller^.IsStopped or Controller^.IsSuspended then
     Exit;
   Status := Read32(Controller^.Operational, EhciStatus);
   if Status = ControllerGoneValue then
@@ -1647,6 +2108,10 @@ begin
        UsbInterface^, Endpoint^.Address) then
       CloseEndpoint(Device, Index);
   end;
+  for Index := 0 to MaximumIsochronousStreams - 1 do
+    if (Device^.Isochronous[Index] <> nil) and UsbInterfaceHasEndpoint(Device^.Configuration,
+       Device^.ConfigurationLength, UsbInterface^, Device^.Isochronous[Index]^.Address) then
+      CloseIsochronousStream(Device, Index);
   ReleaseMutex(Device^.TransferLock);
 end;
 
@@ -1886,6 +2351,7 @@ procedure ReleaseDevice(Controller: PEhciController; Device: PEhciDevice);
 var
   Index: Integer;
 begin
+  CloseIsochronousStreams(Device);
   for Index := MaximumEndpoints downto 0 do
     if Device^.Endpoints[Index] <> nil then
       CloseEndpoint(Device, Index);
@@ -2233,6 +2699,9 @@ begin
       Device^.Endpoints[Index]^.Handler := nil;
       Device^.Endpoints[Index]^.IsPipe := False;
     end;
+  for Index := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.Isochronous[Index] <> nil then
+      Device^.Isochronous[Index]^.Stream.Streaming := False;
   SignalEvent(Device^.TransferDone);
   ReleaseSpinLock(Controller^.Lock, PreviousLevel);
 end;
@@ -2391,6 +2860,17 @@ begin
       TakePortDeviceAway(Controller, PortNumber, ': device unplugged');
     Exit;
   end;
+  { A suspended device's remote wakeup: the controller drives resume
+    signaling on its port (PORT_RESUME). Its resume is asked
+    (usb_remote_wakeup); the runtime power thread finishes the port's
+    resume. }
+  if (Device <> nil) and Device^.PortSuspended and ((Status and PortResume) <> 0) and not Device^.IsGone and
+     (Device^.Node <> nil) then
+  begin
+    ReportPort(Controller, PortNumber, ': remote wakeup');
+    RequestDevicePowerResume(Device^.Node);
+    Exit;
+  end;
   if Device <> nil then
   begin
     if Device^.EnumerateAgain and not Device^.IsGone then
@@ -2435,11 +2915,25 @@ end;
 procedure CheckPorts(Controller: PEhciController);
 var
   PortNumber: LongWord;
+  Held: Boolean;
 begin
+  { Suspended at runtime: its registers are left alone; a change on a
+    port wakes it through its PCI function's PME, which resumes it. }
+  if Controller^.IsSuspended then
+    Exit;
+  { Kept up while its ports are looked at (hub_event's hold on the root
+    hub), if it is up now. }
+  Held := False;
+  if Controller^.Host.Node <> nil then
+  begin
+    if not HoldDevicePowerIfActive(Controller^.Host.Node) then
+      Exit;
+    Held := True;
+  end;
   AcquireMutex(Controller^.Host.PortLock);
   if Controller^.IsDead then
     HandleDeadController(Controller)
-  else if not Controller^.IsStopped then
+  else if not Controller^.IsStopped and not Controller^.IsAsleep and not Controller^.IsSuspended then
   begin
     RecoverPipes(Controller);
     for PortNumber := 1 to Controller^.PortCount do
@@ -2450,6 +2944,8 @@ begin
     RemoveDetachedUsbNodes(Controller^.Host.Node);
   end;
   ReleaseMutex(Controller^.Host.PortLock);
+  if Held then
+    ReleaseDevicePowerIdle(Controller^.Host.Node);
 end;
 
 procedure RunPortWatcher(Context: Pointer);
@@ -2473,7 +2969,7 @@ begin
       Inc(Waited, Interval);
     if Controller^.WatcherStopping then
       Break;
-    if not Controller^.UsesInterrupts then
+    if not Controller^.UsesInterrupts and not Controller^.IsSuspended and not Controller^.IsAsleep then
     begin
       AtomicOr(Controller^.PendingStatus, ReadStatus(Controller) and EhciInterruptMask);
       Write32(Controller^.Operational, EhciStatus, LongWord(Controller^.PendingStatus) and EhciInterruptMask);
@@ -2619,6 +3115,9 @@ begin
   Controller^.Shadow := AllocateZeroedKernelMemory(Controller^.FrameListSize * SizeOf(Pointer));
   if Controller^.Shadow = nil then
     Exit;
+  Controller^.IsoShadow := AllocateZeroedKernelMemory(Controller^.FrameListSize * SizeOf(Pointer));
+  if Controller^.IsoShadow = nil then
+    Exit;
   { The async ring's head: linked to itself, H set, halted, its dummy
     the stop for short reads (hw_alt_next of their qTDs). }
   Head := @Controller^.AsyncHead;
@@ -2641,6 +3140,7 @@ begin
   end;
   for Frame := 0 to Controller^.FrameListSize - 1 do { unsigned-loop: the frame list has 256, 512 or 1024 entries }
     Controller^.FrameList[Frame] := EmptyFrameEntry(Controller);
+  SetUpIsoSchedule(Controller);
   Result := True;
 end;
 
@@ -2651,6 +3151,9 @@ begin
   if Controller^.Shadow <> nil then
     FreeKernelMemory(Controller^.Shadow);
   Controller^.Shadow := nil;
+  if Controller^.IsoShadow <> nil then
+    FreeKernelMemory(Controller^.IsoShadow);
+  Controller^.IsoShadow := nil;
   FreeDmaBuffer(Controller^.AsyncHead.PageDma);
   FreeDmaBuffer(Controller^.DummyQueueHead.PageDma);
 end;
@@ -2712,6 +3215,13 @@ const
   VendorStMicro = $104A;
   VendorHuawei = $19E5;
   VendorAspeed = $1A03;
+  VendorIntel = $8086;
+  VendorNetmos = $9710;
+  VendorZhaoxin = $1D17;
+  { Intel Quark X1000's I/O threshold, at HOSTPC (operational 84h). }
+  QuarkX1000 = $0939;
+  QuarkThresholdRegister = $84;
+  QuarkMaximumThreshold = $007F007F;
 var
   Pci: PPciDevice;
   Value: Byte;
@@ -2729,9 +3239,16 @@ begin
         { MCP89: no per-port change events. }
         $0D9D:
           AllowPerPortChange := False;
+        { NForce2 before revision A4: no selective suspend. }
+        $0068:
+          if Pci^.Revision < $A4 then
+            Controller^.NoSelectiveSuspend := True;
       end;
     VendorAmd:
       begin
+        { The PLL held while isochronous transfers run. }
+        if UsbAmdQuirkPllCheck then
+          Controller^.AmdPllFix := True;
         if Pci^.DeviceId = $7463 then
         begin
           ReportController(Controller, 'an AMD8111, which does not work (AMD errata): not used');
@@ -2741,8 +3258,34 @@ begin
           Controller^.UsesDummyQueueHead := True;
       end;
     VendorAti:
-      if Pci^.DeviceId = $4396 then
-        Controller^.UsesDummyQueueHead := True;
+      begin
+        if UsbAmdQuirkPllCheck then
+          Controller^.AmdPllFix := True;
+        if Pci^.DeviceId = $4396 then
+          Controller^.UsesDummyQueueHead := True;
+        { SB600 and early SB700: devices stop answering unless bit 3 of
+          53h is set (the USB freeze workaround). }
+        if ((Pci^.DeviceId = $4386) or (Pci^.DeviceId = $4396)) and UsbAmdHangSymptomQuirk then
+        begin
+          ReportController(Controller, 'applying the AMD SB600/SB700 USB freeze workaround');
+          PciWrite8(Pci, $53, PciRead8(Pci, $53) or (1 shl 3));
+        end;
+      end;
+    VendorNetmos:
+      { MosChip's frame index. }
+      Controller^.FrameIndexBug := True;
+    VendorHuawei:
+      { Kunpeng920's Synopsys controller: the async list pointer given
+        again after each async advance. }
+      if Pci^.DeviceId = $A239 then
+        Controller^.HasSynopsysBug := True;
+    VendorZhaoxin:
+      if (Pci^.DeviceId = $3104) and ((Pci^.Revision and $F0) = $90) then
+        Controller^.ZhaoxinWakeupClear := True;
+    VendorIntel:
+      { ehci_pci_reinit: Quark X1000's I/O threshold at its most. }
+      if Pci^.DeviceId = QuarkX1000 then
+        Write32(Controller^.Operational, QuarkThresholdRegister, QuarkMaximumThreshold);
     VendorAspeed:
       if Pci^.DeviceId = $2603 then
         Controller^.IsAspeed := True;
@@ -2845,6 +3388,9 @@ begin
   SleepMilliseconds(PortPowerMilliseconds);
 end;
 
+procedure SuspendEhciForSleep(Context: Pointer); forward;
+procedure ResumeEhciAfterSleep(Context: Pointer); forward;
+
 function StartController(Controller: PEhciController): Boolean;
 var
   AllowPerPortChange: Boolean;
@@ -2897,6 +3443,13 @@ begin
   Write32(Controller^.Operational, EhciInterruptEnable, EhciInterruptMask);
   Controller^.Host.IsRunning := True;
   Controller^.IsStopped := False;
+  Controller^.IsSuspended := False;
+  Controller^.IsAsleep := False;
+  if not Controller^.PowerHandlerRegistered then
+  begin
+    RegisterPowerHandler('EHCI', PowerStageBuses, @SuspendEhciForSleep, @ResumeEhciAfterSleep, Controller);
+    Controller^.PowerHandlerRegistered := True;
+  end;
   WriteStartLine(Controller);
   PowerPorts(Controller);
   SleepMilliseconds(PortSettleMilliseconds);
@@ -2937,6 +3490,598 @@ begin
   end;
   DisconnectControllerInterrupt(Controller);
   Result := True;
+end;
+
+{ --- Power ------------------------------------------------------------------------------ }
+
+const
+  PortWakeBits = PortWakeConnect or PortWakeDisconnect or PortWakeOverCurrent;
+  { ehci_hub_control's resume end (PORT_RESUME cleared within 2 ms), a
+    remote wakeup's resume signaling (20 ms), Bugzilla #8190's wait for
+    a port status that is wrong right after the run (8 ms). }
+  ResumeEndMilliseconds = 2;
+  RemoteWakeResumeMilliseconds = 20;
+  WrongPortStatusMilliseconds = 8;
+  { next_statechange: 10 ms after a bus suspend, 5 ms after a resume;
+    the waits before the next (msleep(5) in bus suspend and resume,
+    msleep(100) in ehci_resume). }
+  SuspendStateChangeMilliseconds = 10;
+  ResumeStateChangeMilliseconds = 5;
+  StateChangeWaitMilliseconds = 5;
+  ControllerResumeWaitMilliseconds = 100;
+  { usleep_range(5000, 5500): the bus to full speed idle before the
+    halt, with wake on disconnect. }
+  FullSpeedIdleMilliseconds = 5;
+  { The quiesced schedules' status bits (16 microframes). }
+  QuiesceMilliseconds = 2;
+  PowerPortLockMilliseconds = 2000;
+  { Root port link states in xHCI's numbers (UsbRootPortLinkState). }
+  LinkStateU0 = 0;
+  LinkStateU3 = 3;
+  LinkStateResume = 15;
+  RequestSetFeature = 3;
+  RequestClearFeature = 1;
+  FeatureDeviceRemoteWakeup = 1;
+  AttributeRemoteWakeup = $20;
+
+procedure ReportControllerPower(Controller: PEhciController; What: PChar);
+begin
+  ReportController(Controller, What);
+end;
+
+{ ehci_hub_control's SetPortFeature(USB_PORT_FEAT_SUSPEND) on a root
+  port: wake on disconnect and over-current, not on connect. Refused
+  (busy) where Linux's no_selective_suspend answers without suspending. }
+function EhciSuspendRootPort(Device: PEhciDevice): Boolean;
+var
+  Controller: PEhciController;
+  PortNumber: LongWord;
+  Status: LongWord;
+begin
+  Controller := PEhciController(Device^.Controller);
+  PortNumber := Device^.PortNumber;
+  if Controller^.IsDead or Controller^.IsSuspended or Device^.IsGone or (Device^.Parent <> nil) or
+     Controller^.NoSelectiveSuspend then
+    Exit(False);
+  Status := ReadPort(Controller, PortNumber);
+  if (Status = ControllerGoneValue) or ((Status and PortOwner) <> 0) then
+    Exit(False);
+  Status := Status and not PortWriteClearBits;
+  if ((Status and PortEnable) = 0) or ((Status and PortReset) <> 0) then
+    Exit(False);
+  Status := (Status and not PortWakeConnect) or PortWakeDisconnect or PortWakeOverCurrent;
+  WritePort(Controller, PortNumber, Status or PortSuspend);
+  Result := True;
+end;
+
+{ ClearPortFeature(USB_PORT_FEAT_SUSPEND) and the GetPortStatus that
+  ends the resume: resume signaling for USB_RESUME_TIMEOUT (a remote
+  wakeup's, the controller's own, 20 ms), PORT_SUSPEND and PORT_RESUME
+  cleared, then TRSMRCY. True with the port enabled, connected and not
+  suspended. }
+function EhciResumeRootPort(Device: PEhciDevice): Boolean;
+var
+  Controller: PEhciController;
+  PortNumber: LongWord;
+  Status: LongWord;
+begin
+  Controller := PEhciController(Device^.Controller);
+  PortNumber := Device^.PortNumber;
+  if Controller^.IsDead or Controller^.IsSuspended or Device^.IsGone or (Device^.Parent <> nil) then
+    Exit(False);
+  Status := ReadPort(Controller, PortNumber);
+  if (Status = ControllerGoneValue) or ((Status and PortReset) <> 0) then
+    Exit(False);
+  Status := Status and not PortWriteClearBits;
+  if (Status and PortSuspend) <> 0 then
+  begin
+    if (Status and PortResume) = 0 then
+    begin
+      if (Status and PortEnable) = 0 then
+        Exit(False);
+      WritePort(Controller, PortNumber, (Status and not PortWakeBits) or PortResume);
+      SleepMilliseconds(UsbResumeTimeoutMilliseconds);
+    end
+    else
+      SleepMilliseconds(RemoteWakeResumeMilliseconds);
+    Status := ReadPort(Controller, PortNumber) and not PortWriteClearBits;
+    WritePort(Controller, PortNumber, Status and not (PortSuspend or PortResume));
+    if not Handshake(Controller, PortRegister(PortNumber), PortResume, 0, ResumeEndMilliseconds) then
+    begin
+      ReportPort(Controller, PortNumber, ': the port resume did not end');
+      Exit(False);
+    end;
+  end;
+  SleepMilliseconds(UsbResumeRecoveryMilliseconds);
+  Status := ReadPort(Controller, PortNumber);
+  Result := (Status <> ControllerGoneValue) and ((Status and PortConnect) <> 0) and ((Status and PortEnable) <> 0) and
+    ((Status and PortSuspend) = 0);
+end;
+
+function EhciRootPortLinkState(Device: PEhciDevice): LongWord;
+var
+  Controller: PEhciController;
+  Status: LongWord;
+begin
+  Controller := PEhciController(Device^.Controller);
+  if (Device^.Parent <> nil) or Controller^.IsSuspended or Controller^.IsDead then
+    Exit($FF);
+  Status := ReadPort(Controller, Device^.PortNumber);
+  if Status = ControllerGoneValue then
+    Exit($FF);
+  if (Status and PortSuspend) = 0 then
+    Result := LinkStateU0
+  else if (Status and PortResume) <> 0 then
+    Result := LinkStateResume
+  else
+    Result := LinkStateU3;
+end;
+
+{ ehci_quiesce: the schedules' enables taken effect, then both off. }
+procedure QuiesceSchedules(Controller: PEhciController);
+var
+  Expected: LongWord;
+begin
+  Expected := (Controller^.Command shl 10) and (StsAsyncStatus or StsPeriodicStatus);
+  Handshake(Controller, EhciStatus, StsAsyncStatus or StsPeriodicStatus, Expected, QuiesceMilliseconds);
+  Controller^.Command := Controller^.Command and not (CmdAsyncEnable or CmdPeriodicEnable);
+  Write32(Controller^.Operational, EhciCommand, Controller^.Command);
+  Handshake(Controller, EhciStatus, StsAsyncStatus or StsPeriodicStatus, 0, QuiesceMilliseconds);
+end;
+
+procedure WaitForStateChange(Controller: PEhciController; Milliseconds: LongWord);
+begin
+  if ClockTickCount < Controller^.NextStateChange then
+    SleepMilliseconds(Milliseconds);
+end;
+
+{ ehci_bus_suspend: the schedules stopped, every enabled port the
+  controller owns suspended (EHCI has no bus-wide suspend), each port's
+  wake bits set for remote wakeup (connect where empty, disconnect
+  where connected, over-current), the controller halted, its interrupts
+  left for remote wakeup. False (busy) if a port is in the middle of a
+  resume. Caller holds the port lock. }
+function SuspendRootHub(Controller: PEhciController; RemoteWakeup: Boolean): Boolean;
+var
+  PortNumber: LongWord;
+  Before: LongWord;
+  After: LongWord;
+  IdleDelay: Boolean;
+  Mask: LongWord;
+begin
+  WaitForStateChange(Controller, StateChangeWaitMilliseconds);
+  if RemoteWakeup then
+    for PortNumber := 1 to Controller^.PortCount do
+      if (ReadPort(Controller, PortNumber) and (PortResume or PortOwner)) = PortResume then
+        Exit(False);
+  QuiesceSchedules(Controller);
+  Controller^.BusSuspended := 0;
+  IdleDelay := False;
+  for PortNumber := Controller^.PortCount downto 1 do
+  begin
+    Before := ReadPort(Controller, PortNumber) and not PortWriteClearBits;
+    After := Before and not PortWakeBits;
+    if (Before and PortOwner) = 0 then
+      if ((Before and PortEnable) <> 0) and ((Before and PortSuspend) = 0) then
+      begin
+        After := After or PortSuspend;
+        Controller^.BusSuspended := Controller^.BusSuspended or (LongWord(1) shl (PortNumber - 1));
+      end;
+    if RemoteWakeup then
+    begin
+      if (Before and PortConnect) <> 0 then
+        After := After or PortWakeOverCurrent or PortWakeDisconnect
+      else
+        After := After or PortWakeOverCurrent or PortWakeConnect;
+    end;
+    if Before <> After then
+    begin
+      { Wake on disconnect may wake falsely until the bus is in full
+        speed idle (every EHCI port is high speed to ehci_port_speed). }
+      if (After and PortWakeDisconnect) <> 0 then
+        IdleDelay := True;
+      WritePort(Controller, PortNumber, After);
+    end;
+  end;
+  if IdleDelay then
+    SleepMilliseconds(FullSpeedIdleMilliseconds);
+  { Some devices need a microframe or more (udelay(150)). }
+  if Controller^.BusSuspended <> 0 then
+    SleepMilliseconds(1);
+  HaltController(Controller);
+  { Some Synopsys controllers leave IAA on. }
+  Write32(Controller^.Operational, EhciStatus, StsAsyncAdvance);
+  Mask := EhciInterruptMask;
+  if not RemoteWakeup then
+    Mask := Mask and not StsPortChange;
+  Write32(Controller^.Operational, EhciInterruptEnable, Mask);
+  Read32(Controller^.Operational, EhciInterruptEnable);
+  Controller^.NextStateChange := ClockTickCount + MillisecondsToTicks(SuspendStateChangeMilliseconds);
+  Result := True;
+end;
+
+{ ehci_zx_wakeup_clear: Zhaoxin's wakeup signal latched on port 5 when a
+  device is plugged in, cleared with a force enable test mode. }
+procedure ClearZhaoxinWakeup(Controller: PEhciController);
+const
+  PortTestMask = LongWord($F) shl 16;
+  PortTestForceEnable = LongWord($5) shl 16;
+var
+  Register: LongWord;
+  Value: LongWord;
+begin
+  if Controller^.PortCount < 5 then
+    Exit;
+  Register := PortRegister(5);
+  Value := Read32(Controller^.Operational, Register);
+  Value := (Value and not PortTestMask) or PortTestForceEnable;
+  Write32(Controller^.Operational, Register, Value);
+  Value := Read32(Controller^.Operational, Register);
+  SleepMilliseconds(1);
+  Value := Value and not PortTestMask;
+  Write32(Controller^.Operational, Register, Value);
+  Read32(Controller^.Operational, Register);
+  SleepMilliseconds(1);
+  Value := Read32(Controller^.Operational, Register);
+  Write32(Controller^.Operational, Register, Value or PortConnectChange);
+  Read32(Controller^.Operational, Register);
+end;
+
+{ ehci_resume with its power kept (CONFIGFLAG still set), then
+  ehci_bus_resume: the operational registers given again, run, the
+  ports suspended by the bus suspend resumed (USB_RESUME_TIMEOUT), the
+  interrupts on. False if the power was lost (CONFIGFLAG clear): the
+  caller sets the controller up afresh. Caller holds the port lock. }
+function ResumeRootHub(Controller: PEhciController): Boolean;
+var
+  PortNumber: LongWord;
+  Status: LongWord;
+  ResumeNeeded: LongWord;
+begin
+  WaitForStateChange(Controller, ControllerResumeWaitMilliseconds);
+  if Controller^.ZhaoxinWakeupClear then
+    ClearZhaoxinWakeup(Controller);
+  Status := Read32(Controller^.Operational, EhciConfiguredFlag);
+  if (Status = ControllerGoneValue) or (Status <> FlagConfigured) then
+    Exit(False);
+  Write32(Controller^.Operational, EhciInterruptEnable, 0);
+  if (Controller^.CapabilityParameters and Hcc64BitAddress) <> 0 then
+    Write32(Controller^.Operational, EhciSegment, 0);
+  Write32(Controller^.Operational, EhciFrameList, LongWord(Controller^.FrameListDma.DeviceAddress));
+  Write32(Controller^.Operational, EhciAsyncNext, Controller^.AsyncHead.QueueHeadBus);
+  Controller^.Command := Controller^.Command or CmdRun;
+  Write32(Controller^.Operational, EhciCommand, Controller^.Command);
+  { Bugzilla #8190: a port enabled, neither suspended nor resuming, is
+    a status read too early. }
+  for PortNumber := Controller^.PortCount downto 1 do
+  begin
+    Status := ReadPort(Controller, PortNumber);
+    if ((Status and PortEnable) <> 0) and ((Status and (PortSuspend or PortResume)) = 0) then
+    begin
+      SleepMilliseconds(WrongPortStatusMilliseconds);
+      Break;
+    end;
+  end;
+  ResumeNeeded := 0;
+  for PortNumber := Controller^.PortCount downto 1 do
+  begin
+    Status := ReadPort(Controller, PortNumber) and not (PortWriteClearBits or PortWakeBits);
+    if ((Controller^.BusSuspended and (LongWord(1) shl (PortNumber - 1))) <> 0) and
+       ((Status and PortSuspend) <> 0) then
+    begin
+      Status := Status or PortResume;
+      ResumeNeeded := ResumeNeeded or (LongWord(1) shl (PortNumber - 1));
+    end;
+    WritePort(Controller, PortNumber, Status);
+  end;
+  if ResumeNeeded <> 0 then
+    SleepMilliseconds(UsbResumeTimeoutMilliseconds);
+  for PortNumber := Controller^.PortCount downto 1 do
+    if (ResumeNeeded and (LongWord(1) shl (PortNumber - 1))) <> 0 then
+    begin
+      Status := ReadPort(Controller, PortNumber) and not (PortWriteClearBits or PortSuspend or PortResume);
+      WritePort(Controller, PortNumber, Status);
+    end;
+  Controller^.BusSuspended := 0;
+  Controller^.NextStateChange := ClockTickCount + MillisecondsToTicks(ResumeStateChangeMilliseconds);
+  { The schedules on again (Linux's come on with their next queue head;
+    here they are always on). }
+  Controller^.Command := Controller^.Command or CmdAsyncEnable;
+  Write32(Controller^.Operational, EhciCommand, Controller^.Command);
+  EnablePeriodicSchedule(Controller);
+  Write32(Controller^.Operational, EhciInterruptEnable, EhciInterruptMask);
+  Read32(Controller^.Operational, EhciInterruptEnable);
+  Result := True;
+end;
+
+{ usb_reset_and_verify_device for a device whose port lost power: its
+  port reset, its address and configuration given again, its endpoints'
+  data toggles reset and its pipes' reads queued again, its class
+  drivers' resume handlers run if RunResumeHandlers. Caller holds the
+  port lock. }
+function SetDeviceUpAgain(Controller: PEhciController; Device: PEhciDevice; RunResumeHandlers: Boolean): Boolean;
+const
+  RequestSetAddress = 5;
+  RequestSetConfiguration = 9;
+var
+  Speed: LongWord;
+  Index: Integer;
+  Endpoint: PEhciEndpoint;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := False;
+  if Device^.IsGone or Device^.IsTakenAway or Controller^.IsDead then
+    Exit;
+  if not ResetPortAgain(Controller, PEhciDevice(Device^.Parent), DevicePortOf(Device), Speed) or
+     (Speed <> Device^.Speed) then
+    Exit;
+  ReinitializeControlEndpointAt(Controller, Device, 0);
+  if not EhciControlTransfer(Device, 0, RequestSetAddress, Device^.SlotId, 0, nil, 0) then
+  begin
+    ReinitializeControlEndpoint(Controller, Device);
+    Exit;
+  end;
+  ReinitializeControlEndpoint(Controller, Device);
+  SleepMilliseconds(SetAddressRecoveryMilliseconds);
+  AcquireMutex(Device^.TransferLock);
+  for Index := 1 to MaximumEndpoints do
+  begin
+    Endpoint := Device^.Endpoints[Index];
+    if Endpoint = nil then
+      Continue;
+    if Endpoint^.Busy then
+      RecoverEndpoint(Controller, Endpoint, True)
+    else
+    begin
+      Unlink(Controller, Endpoint);
+      PointOverlayAtDummy(Endpoint, True);
+      Relink(Controller, Endpoint);
+    end;
+    Endpoint^.NeedsRecovery := False;
+    Endpoint^.Failures := 0;
+  end;
+  ReleaseMutex(Device^.TransferLock);
+  if not EhciControlTransfer(Device, 0, RequestSetConfiguration, Device^.ConfigurationValue, 0, nil, 0) then
+    Exit;
+  if RunResumeHandlers then
+    for Index := 0 to Device^.ResumeHandlerCount - 1 do
+      Device^.ResumeHandlers[Index].Handler(Device, Device^.ResumeHandlers[Index].Context);
+  PreviousLevel := AcquireSpinLock(Controller^.Lock);
+  for Index := 1 to MaximumEndpoints do
+  begin
+    Endpoint := Device^.Endpoints[Index];
+    if (Endpoint <> nil) and Endpoint^.IsPipe and not Endpoint^.HoldAsked then
+      QueuePipeReadLocked(Controller, Endpoint);
+  end;
+  ReleaseSpinLock(Controller^.Lock, PreviousLevel);
+  Result := True;
+end;
+
+{ ehci_resume after a power loss with hub_activate's reset-resume: the
+  controller halted, reset and run on its schedules (in the same
+  pages), its ports powered, then each device set up again in place
+  (hubs before the devices behind them); one that does not come back is
+  taken away, as if unplugged, and the port watcher enumerates what is
+  there afresh. Caller holds the port lock. }
+function SetControllerUpAgain(Controller: PEhciController): Boolean;
+var
+  Known: array[1..MaximumAddresses] of PEhciDevice;
+  Address: Integer;
+  Depth: LongWord;
+begin
+  Result := False;
+  HaltController(Controller);
+  if not ResetController(Controller) then
+    Exit;
+  if not RunController(Controller) then
+    Exit;
+  EnablePeriodicSchedule(Controller);
+  Write32(Controller^.Operational, EhciInterruptEnable, EhciInterruptMask);
+  Controller^.BusSuspended := 0;
+  PowerPorts(Controller);
+  SleepMilliseconds(PortSettleMilliseconds);
+  for Address := 1 to MaximumAddresses do
+  begin
+    Known[Address] := Controller^.Devices[Address];
+    if Known[Address] <> nil then
+    begin
+      Known[Address]^.PipesPaused := False;
+      if Known[Address]^.PortSuspended then
+      begin
+        Known[Address]^.PortSuspended := False;
+        Known[Address]^.DoRemoteWakeup := False;
+        Known[Address]^.ResetResumed := True;
+      end;
+    end;
+  end;
+  for Depth := 0 to MaximumHubDepth do
+    for Address := 1 to MaximumAddresses do
+      if (Known[Address] <> nil) and (Known[Address]^.Depth = Depth) and not Known[Address]^.IsGone and
+         not Known[Address]^.IsTakenAway and not SetDeviceUpAgain(Controller, Known[Address], True) then
+      begin
+        Known[Address]^.IsGone := True;
+        if Known[Address]^.Parent = nil then
+          TakePortDeviceAway(Controller, Known[Address]^.PortNumber,
+            ': device taken away (not set up again after its controller lost power)');
+      end;
+  NoteUsbControllerLostState;
+  for Address := 1 to MaximumAddresses do
+    if (Known[Address] <> nil) and not Known[Address]^.IsGone and (Known[Address]^.Node <> nil) and
+       Known[Address]^.ResetResumed then
+      RequestDevicePowerResume(Known[Address]^.Node);
+  SignalEvent(Controller^.PortsChanged);
+  Result := True;
+end;
+
+{ Suspend to idle: each device that may wake the machine (its
+  configuration's remote wakeup attribute: a keyboard, a hub) told it
+  may (usb_port_suspend's usb_enable_remote_wakeup). }
+procedure AllowRemoteWakeup(Controller: PEhciController);
+var
+  Address: Integer;
+  Device: PEhciDevice;
+  Allowed: LongWord;
+begin
+  Allowed := 0;
+  for Address := 1 to MaximumAddresses do
+  begin
+    Device := Controller^.Devices[Address];
+    if (Device = nil) or Device^.IsGone or (Device^.Configuration = nil) or (Device^.ConfigurationLength < 8) or
+       ((Device^.Configuration[7] and AttributeRemoteWakeup) = 0) or Device^.PortSuspended then
+      Continue;
+    if EhciControlTransfer(Device, 0, RequestSetFeature, FeatureDeviceRemoteWakeup, 0, nil, 0) then
+    begin
+      Device^.SleepWakeArmed := True;
+      Inc(Allowed);
+    end;
+  end;
+  if Allowed > 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('ehci');
+    DebugWriteDecimal(Allowed);
+    DebugWriteLine(' devices may wake the machine (remote wakeup)');
+    DebugEndMessage;
+  end;
+end;
+
+{ finish_port_resume's usb_disable_remote_wakeup after waking. }
+procedure DisarmRemoteWakeup(Controller: PEhciController);
+var
+  Address: Integer;
+  Device: PEhciDevice;
+begin
+  for Address := 1 to MaximumAddresses do
+  begin
+    Device := Controller^.Devices[Address];
+    if (Device = nil) or not Device^.SleepWakeArmed then
+      Continue;
+    Device^.SleepWakeArmed := False;
+    if not Device^.IsGone then
+      EhciControlTransfer(Device, 0, RequestClearFeature, FeatureDeviceRemoteWakeup, 0, nil, 0);
+  end;
+end;
+
+function ControllerRemoved(Controller: PEhciController): Boolean;
+begin
+  Result := (Controller^.Host.Pci <> nil) and Controller^.Host.Pci^.Removed;
+end;
+
+{ System sleep (the buses' stage): hcd_bus_suspend of the root hub
+  (with remote wakeup) and ehci_suspend (interrupts off). A controller
+  already suspended at runtime stays as it is. }
+procedure SuspendEhciForSleep(Context: Pointer);
+var
+  Controller: PEhciController;
+begin
+  Controller := PEhciController(Context);
+  if ControllerRemoved(Controller) or Controller^.IsStopped then
+    Exit;
+  if SuspendingToIdle and not Controller^.IsDead and not Controller^.IsSuspended then
+    AllowRemoteWakeup(Controller);
+  AcquireMutex(Controller^.Host.PortLock);
+  Controller^.IsAsleep := True;
+  if not Controller^.IsDead and not Controller^.IsSuspended then
+  begin
+    if not SuspendRootHub(Controller, True) then
+    begin
+      { A port resuming: halted all the same (Linux fails the suspend
+        and tries again; here the sleep goes on). }
+      HaltController(Controller);
+    end;
+    Write32(Controller^.Operational, EhciInterruptEnable, 0);
+    Read32(Controller^.Operational, EhciInterruptEnable);
+    Controller^.SleepSuspended := True;
+  end;
+  ReleaseMutex(Controller^.Host.PortLock);
+end;
+
+{ Waking: ehci_resume and ehci_bus_resume with the power kept (suspend
+  to idle; the devices go on where they were), else the controller set
+  up afresh and its devices set up again in place (suspend to RAM: the
+  firmware reset it). }
+procedure ResumeEhciAfterSleep(Context: Pointer);
+var
+  Controller: PEhciController;
+  Kept: Boolean;
+begin
+  Controller := PEhciController(Context);
+  if ControllerRemoved(Controller) or Controller^.IsStopped then
+    Exit;
+  AcquireMutex(Controller^.Host.PortLock);
+  Controller^.IsAsleep := False;
+  Kept := True;
+  if Controller^.SleepSuspended and not Controller^.IsDead then
+  begin
+    Controller^.SleepSuspended := False;
+    Kept := ResumeRootHub(Controller);
+    if not Kept then
+    begin
+      ReportControllerPower(Controller, 'lost its state while asleep: set up again');
+      if not SetControllerUpAgain(Controller) then
+        ReportControllerPower(Controller, 'could not be set up again after waking');
+    end;
+  end;
+  ReleaseMutex(Controller^.Host.PortLock);
+  if Kept then
+    DisarmRemoteWakeup(Controller);
+  SignalEvent(Controller^.PortsChanged);
+end;
+
+{ hcd_pci_runtime_suspend: ehci_bus_suspend of the root hub (every
+  device below is already suspended: their nodes are its children,
+  with remote wakeup), then ehci_suspend. Busy if a port is resuming,
+  the port watcher has the ports, or isochronous transfers run. }
+function SuspendEhciControllerAtRuntime(Controller: PEhciController): TRuntimePowerAnswer;
+begin
+  if Controller^.IsStopped or Controller^.IsDead or Controller^.IsSuspended or ControllerRemoved(Controller) then
+    Exit(RuntimePowerDone);
+  if not TryAcquireMutex(Controller^.Host.PortLock) then
+    Exit(RuntimePowerBusy);
+  if (Controller^.Iso.LinkedCount > 0) or not SuspendRootHub(Controller, True) then
+  begin
+    ReleaseMutex(Controller^.Host.PortLock);
+    Exit(RuntimePowerBusy);
+  end;
+  Write32(Controller^.Operational, EhciInterruptEnable, 0);
+  Read32(Controller^.Operational, EhciInterruptEnable);
+  { From here its registers are not looked at by others. }
+  Controller^.IsSuspended := True;
+  ReleaseMutex(Controller^.Host.PortLock);
+  Result := RuntimePowerDone;
+end;
+
+{ hcd_pci_runtime_resume: ehci_resume, ehci_bus_resume; after a power
+  loss the controller set up afresh with its devices set up again. }
+function ResumeEhciControllerAtRuntime(Controller: PEhciController): TRuntimePowerAnswer;
+var
+  Waited: LongWord;
+begin
+  if not Controller^.IsSuspended then
+    Exit(RuntimePowerDone);
+  { Who holds the port lock may be waiting for this resume (a transfer
+    of its): waited for a while, not for ever. }
+  Waited := 0;
+  while not TryAcquireMutex(Controller^.Host.PortLock) do
+  begin
+    if Waited >= PowerPortLockMilliseconds then
+    begin
+      ReportControllerPower(Controller, 'its port lock stays taken: not resumed');
+      Exit(RuntimePowerFailed);
+    end;
+    SleepMilliseconds(10);
+    Inc(Waited, 10);
+  end;
+  Controller^.IsSuspended := False;
+  Result := RuntimePowerDone;
+  if not ResumeRootHub(Controller) then
+  begin
+    ReportControllerPower(Controller, 'lost its state in its runtime suspend: set up again');
+    if not SetControllerUpAgain(Controller) then
+      Result := RuntimePowerFailed;
+  end;
+  ReleaseMutex(Controller^.Host.PortLock);
+  SignalEvent(Controller^.PortsChanged);
 end;
 
 { --- The core's operations (Drivers.UsbCore) ----------------------------------------- }
@@ -3012,22 +4157,53 @@ begin
   EhciReleaseReports(PEhciDevice(Device), Address);
 end;
 
-{ Isochronous transfers are not done yet: refused. }
 function OperationOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 begin
-  Result := False;
+  Result := EhciOpenIsochronousOut(PEhciDevice(Device), Address, MaximumPacket, Interval, Limit, InterruptEvery,
+    Routines, Context);
 end;
 
 function OperationOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
   Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 begin
-  Result := False;
+  Result := EhciOpenIsochronousIn(PEhciDevice(Device), Address, RawMaximumPacket, Interval, Limit, InterruptEvery,
+    Routines, Context);
+end;
+
+procedure OperationCloseIsochronous(Device: PUsbDevice);
+begin
+  CloseIsochronousStreams(PEhciDevice(Device));
+end;
+
+procedure OperationCloseIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  EhciCloseIsochronousEndpoint(PEhciDevice(Device), Address);
+end;
+
+procedure OperationStartIsochronous(Device: PUsbDevice);
+begin
+  EhciStartIsochronous(PEhciDevice(Device));
+end;
+
+procedure OperationStopIsochronous(Device: PUsbDevice);
+begin
+  EhciStopIsochronous(PEhciDevice(Device));
+end;
+
+procedure OperationStartIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  EhciStartIsochronousEndpoint(PEhciDevice(Device), Address);
+end;
+
+procedure OperationStopIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+begin
+  EhciStopIsochronousEndpoint(PEhciDevice(Device), Address);
 end;
 
 function OperationDeviceStreamsOpen(Device: PUsbDevice): Boolean;
 begin
-  Result := False;
+  Result := EhciDeviceStreamsOpen(PEhciDevice(Device));
 end;
 
 { ehci_get_frame: FRINDEX in frames. }
@@ -3036,7 +4212,7 @@ var
   Controller: PEhciController;
 begin
   Controller := PEhciController(Device^.Controller);
-  Result := (Read32(Controller^.Operational, EhciFrameIndex) shr 3) and $7FF;
+  Result := (ReadFrameIndex(Controller) shr 3) and $7FF;
 end;
 
 function OperationDeviceCanDoStreams(Device: PUsbDevice): Boolean;
@@ -3088,14 +4264,24 @@ begin
   EhciResumeDevicePipes(PEhciDevice(Device));
 end;
 
+function OperationSuspendRootPort(Device: PUsbDevice): Boolean;
+begin
+  Result := EhciSuspendRootPort(PEhciDevice(Device));
+end;
+
+function OperationResumeRootPort(Device: PUsbDevice): Boolean;
+begin
+  Result := EhciResumeRootPort(PEhciDevice(Device));
+end;
+
 function OperationRootPortLinkState(Device: PUsbDevice): LongWord;
 begin
-  Result := $FF;
+  Result := EhciRootPortLinkState(PEhciDevice(Device));
 end;
 
 function OperationControllerSuspendedAtRuntime(Device: PUsbDevice): Boolean;
 begin
-  Result := False;
+  Result := PEhciController(Device^.Controller)^.IsSuspended;
 end;
 
 function OperationVisitDevices(Host: PUsbHostController; Visit: TUsbDeviceVisitor; Context: Pointer): Boolean;
@@ -3195,12 +4381,12 @@ const
     ReleaseReports: @OperationReleaseReports;
     OpenIsochronousOut: @OperationOpenIsochronousOut;
     OpenIsochronousIn: @OperationOpenIsochronousIn;
-    CloseIsochronous: nil;
-    CloseIsochronousEndpoint: nil;
-    StartIsochronous: nil;
-    StopIsochronous: nil;
-    StartIsochronousEndpoint: nil;
-    StopIsochronousEndpoint: nil;
+    CloseIsochronous: @OperationCloseIsochronous;
+    CloseIsochronousEndpoint: @OperationCloseIsochronousEndpoint;
+    StartIsochronous: @OperationStartIsochronous;
+    StopIsochronous: @OperationStopIsochronous;
+    StartIsochronousEndpoint: @OperationStartIsochronousEndpoint;
+    StopIsochronousEndpoint: @OperationStopIsochronousEndpoint;
     DeviceStreamsOpen: @OperationDeviceStreamsOpen;
     CurrentFrame: @OperationCurrentFrame;
     DeviceCanDoStreams: @OperationDeviceCanDoStreams;
@@ -3217,8 +4403,8 @@ const
     WakePortWatcher: @OperationWakePortWatcher;
     PauseDevicePipes: @OperationPauseDevicePipes;
     ResumeDevicePipes: @OperationResumeDevicePipes;
-    SuspendRootPort: nil;
-    ResumeRootPort: nil;
+    SuspendRootPort: @OperationSuspendRootPort;
+    ResumeRootPort: @OperationResumeRootPort;
     RootPortLinkState: @OperationRootPortLinkState;
     ControllerSuspendedAtRuntime: @OperationControllerSuspendedAtRuntime;
     VisitDevices: @OperationVisitDevices;
@@ -3298,6 +4484,23 @@ begin
   Controller^.Host.Node := nil;
 end;
 
+{ usb_hcd_pci_probe's end: the controller takes part in runtime power;
+  its usage stays held (pm_runtime_put_noidle only if pci_dev_run_wake)
+  unless its function can wake at runtime and leave D0. Linux leaves
+  power/control "on" by default for it. }
+procedure SetUpEhciRuntimePower(Controller: PEhciController; Node: PDeviceNode);
+begin
+  DeviceSupportsRuntimePower(Node);
+  if Controller^.HeldUp then
+    Exit;
+  Controller^.HeldUp := not PciFunctionRunWake(Node) or (PciFunctionSuspendState(Node) = PciStateD0);
+  if Controller^.HeldUp then
+  begin
+    HoldDevicePowerNoResume(Node);
+    ReportController(Controller, 'kept up at runtime: its function cannot wake (no PME)');
+  end;
+end;
+
 function StartEhciDevice(Node: PDeviceNode): TDeviceStartStatus;
 var
   Pci: PPciDevice;
@@ -3322,7 +4525,10 @@ begin
   Controller^.Capabilities := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   Controller^.RegistersBytes := Bar.SizeInBytes;
   if (Controller^.Capabilities <> nil) and StartController(Controller) then
+  begin
+    SetUpEhciRuntimePower(Controller, Node);
     Exit(DeviceStartOk);
+  end;
   RemoveController(Controller);
   SetNodeReason(Node, 'the controller could not be reset or run');
 end;
@@ -3341,12 +4547,37 @@ var
 begin
   Controller := ControllerOfNode(Node);
   if Controller <> nil then
+  begin
+    if Controller^.HeldUp then
+      ReleaseDevicePowerNoIdle(Node);
+    Controller^.HeldUp := False;
     RemoveController(Controller);
+  end;
 end;
 
 var
   EhciMatches: array[0..1] of TDeviceMatch;
   EhciDescription: TDriverDescription;
+
+function SuspendEhciAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Controller: PEhciController;
+begin
+  Controller := ControllerOfNode(Node);
+  if Controller = nil then
+    Exit(RuntimePowerDone);
+  Result := SuspendEhciControllerAtRuntime(Controller);
+end;
+
+function ResumeEhciAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Controller: PEhciController;
+begin
+  Controller := ControllerOfNode(Node);
+  if Controller = nil then
+    Exit(RuntimePowerDone);
+  Result := ResumeEhciControllerAtRuntime(Controller);
+end;
 
 procedure RegisterEhciDriver;
 begin
@@ -3356,6 +4587,9 @@ begin
   RegisterPciDriver(EhciDescription, 'ehci', @EhciMatches[0], DeviceServiceIoSystem, @StartEhciDevice);
   EhciDescription.StopDevice := @StopEhciNode;
   EhciDescription.RemoveDevice := @RemoveEhciNode;
+  { usb_hcd_pci_pm_ops' runtime routines. }
+  EhciDescription.RuntimeSuspend := @SuspendEhciAtRuntime;
+  EhciDescription.RuntimeResume := @ResumeEhciAtRuntime;
 end;
 
 function EhciControllerCount: Integer;
