@@ -63,6 +63,7 @@ uses
   UasTests,
   EhciRuleTests,
   EhciIsochronousTests,
+  Dwc2Tests,
   SteelSeriesTests,
   UsbNetTests,
   Ax88179Tests,
@@ -489,6 +490,7 @@ begin
   TestUas;
   TestEhciRules;
   TestEhciIsochronous;
+  TestDwc2;
   TestSteelSeries;
   TestUsbNet;
   TestAx88179;

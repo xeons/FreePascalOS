@@ -77,7 +77,7 @@ From the survey's per-machine gaps and class entries:
 | SteelSeries per-key keyboard light | MSI | `drivers/hid/hid-steelseries.c`, `hid-steelseries-arctis.c` (Linux 7.3.7 has one now) | built: the MSI RGB keyboard and light bar (Linux's DMI table only), the Arctis headsets' battery, the SRW-S1 wheel ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "SteelSeries") |
 | brcmfmac Wi-Fi over SDIO, Bluetooth over the UART | Pi 5 | `drivers/net/wireless/broadcom/brcm80211/brcmfmac/`, `drivers/bluetooth/hci_bcm.c` |
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
-| DWC2 | Pi 5 | `drivers/usb/dwc2/` | not built; QEMU's raspi4b is its test machine (aarch64.md, "QEMU's raspi4b") |
+| DWC2 | Pi 4, Pi 5's USB-C port, other SoCs | `drivers/usb/dwc2/` (`core.c`, `params.c`, `hcd.c`, `hcd_intr.c`, `hcd_queue.c`, `platform.c`) | built, host mode: "DWC2" in "As built" (left: FIFO (slave) mode, descriptor DMA, partial power down and hibernation, device and OTG modes) |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-q.c`, `ehci-sched.c`, `ehci-hub.c`, `ehci-pci.c`, `pci-quirks.c` | built: "The USB core and EHCI" in "As built" (isochronous, Clear-TT-Buffer, runtime power, system sleep and ehci-pci's quirks included) |
 | virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | all built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound", "virtio-9p", "virtio-fs" and "virtio-iommu" in "As built") |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` | built: every device of `igc_pci_tbl`, MSI-X/MSI/line, EEE, LEDs, suspend, runtime power, PCI error recovery, a reset health reporter; replayed against Linux's own hardware layer ([network-drivers.md](network-drivers.md), "Intel I225 and I226"); PTP/TSN not built, real-card checks left |
@@ -98,7 +98,7 @@ class 2 and 3 and igc (each in "As built" below), and DisplayPort
 alternate mode and MST up to the modeset
 ([usb-typec-displayport.md](usb-typec-displayport.md),
 [displayport-mst.md](displayport-mst.md)). The rest of its rows are
-left, each a driver of its own: the Pi 5's brcmfmac, VC4/V3D and DWC2,
+left, each a driver of its own: the Pi 5's brcmfmac and VC4/V3D,
 and ath11k and ath12k. For
 DisplayPort alternate mode and MST, the modeset's use of them (MST
 connectors, the TC link references at DDI enable, Intel's out-of-band
@@ -1230,6 +1230,105 @@ Linux 7.3.7: `drivers/usb/core/hcd.c` (`usb_hcd`, `hc_driver`),
   PME, so the controller's own runtime suspend runs only on hardware
   that can wake (its bus suspend and resume are the ones suspend to
   idle runs).
+
+#### DWC2
+
+Linux 7.3.7 `drivers/usb/dwc2/`: `hw.h`, `params.c`, `core.c`,
+`hcd.c`, `hcd_intr.c`, `hcd_queue.c`, `platform.c`; host mode only
+(an OTG core is forced to host as `dwc2_force_mode`, a device-only
+core is refused), no FIQ.
+
+- **`Drivers.Dwc2Registers`** is `hw.h`'s host side: the global,
+  host, port and channel registers and their fields.
+- **`Drivers.Dwc2Params`** is `params.c`: the platform of each
+  compatible (`brcm,bcm2835-usb`, the HiSilicon, Ingenic, Rockchip,
+  Lantiq, Samsung, Amlogic, AMCC, Sophgo, STM32, Agilex and Loongson
+  ones, `snps,dwc2`) and the ACPI id BCM2848, each with Linux's values
+  (bcm2835: `host_rx_fifo_size` 774, `max_transfer_size` 65535,
+  `max_packet_count` 511, `ahbcfg` 10h); the GHWCFG1..4 reads
+  (`dwc2_get_hwparams`), the defaults, the `maximum-speed`,
+  `disable-over-current` and `usb-role-switch` properties, the checks
+  against the hardware (`dwc2_check_params`), the dynamic FIFO sizes
+  (`dwc2_calculate_dynamic_fifo` with its fallback), HFIR's frame
+  interval, the FS/LS clock and GLPMCFG's clock switch timer. The core
+  must be known (GSNPSID 4F54xxxx, or the FS/HS IOT ids); big-endian
+  registers are found from GSNPSID read byte swapped.
+- **`Drivers.Dwc2Schedule`** is `hcd_queue.c`'s bandwidth part: the
+  high speed microframe map (8 microframes of 100 us, in 25 us slices)
+  and the low speed (split) map of each TT (36 slices a frame),
+  `dwc2_ls_pmap_schedule`, `dwc2_uframe_schedule_split` with the 188
+  byte start splits and the think time, `dwc2_uframe_schedule_hs`,
+  `dwc2_pick_first_frame`, `dwc2_next_periodic_start` and
+  `dwc2_next_for_periodic_split`. One deviation: when a split cannot be
+  placed, only the pieces already placed are taken back (Linux's loop
+  also clears the failed index's bits, which it never set). Checked in
+  `usb-descriptor-test` (the Pi's parameters and FIFOs, the fallbacks,
+  frame numbers, interrupt and isochronous splits through a TT, a full
+  TT, high speed placement).
+- **`Drivers.Dwc2`** is the controller. The probe maps the registers,
+  refuses an external DMA core and a slave-only one (FIFO mode is not
+  built), does `dwc2_core_reset` (the AHB idle wait, CSFTRST or
+  CSFTRST_DONE from 4.20a), reads the hardware, forces host mode,
+  `dwc2_core_init` (PHY selection and reset, GAHBCFG with the
+  platform's burst, GUSBCFG's HNP/SRP bits) and
+  `dwc2_core_host_init` (HCFG's FS/LS clock, the FIFOs, the flushes,
+  the channels disabled one by one, the port powered). DMA is limited
+  to 32-bit bus addresses. Its start line gives the platform, the core
+  release, channels, FIFO sizes and the PHY.
+- **Transfers** are Linux's queue heads and qtds as endpoint records,
+  each with one transfer at a time: the non-periodic inactive, waiting
+  and active lists and the periodic inactive, ready, assigned and queued
+  ones, `dwc2_hcd_select_transactions` (periodic first, one channel kept
+  back for non-periodic), `dwc2_hc_init`, `dwc2_hc_start_transfer`
+  in buffer DMA (PING for high speed OUT, the packet count and length
+  limits, split lengths, the iso PID, the even/odd frame), and the
+  channel interrupts as `dwc2_hc_n_intr` does in DMA mode (only CHHLTD
+  and AHBERR unmasked, ACK/NAK/DATATGLERR while an error is counted;
+  `dwc2_hc_chhltd_intr_dma` decides, the error count reaches 3 then the
+  transfer fails, NYET and NAK retries, the 1 ms NAK wait for
+  non-periodic splits, babble, frame overrun, the data toggle saved at
+  each halt). Splits: SSPLIT/CSPLIT with the hub address and port, the
+  complete split's frame check, iso OUT start splits in 188 byte pieces
+  (BEGIN/MID/END/ALL), and the split order (`split_order`) handled first.
+  Control transfers go setup, data, status; bulk, interrupt OUT and
+  control use a 64 KiB bounce buffer per device; interrupt IN and bulk
+  IN pipes re-arm after each report; isochronous streams pull packets
+  from the class driver and start and stop per endpoint. A periodic
+  endpoint's bandwidth is reserved at its first transfer and given back
+  5 ms after it goes idle (`dwc2_qh_unreserve` timer), as Linux.
+- **Timers.** Linux's hrtimer for the NAK wait and the unreserve timer
+  are SOF work here: the SOF interrupt is on while any periodic
+  endpoint or waiting endpoint exists, and its deferred call moves
+  waiting endpoints and expired reservations (the port watcher does too).
+- **Interrupts.** The handler masks GINTMSK (kept in the record) and
+  queues a deferred call, which handles GINTSTS (the common ones,
+  SOF, the port, the channels, disconnect) and restores the mask. GINTMSK
+  rather than GAHBCFG's global enable: QEMU's DWC2 keeps its line up
+  when only that bit is cleared (an interrupt storm at boot).
+- **The root port** (`dwc2_hcd_hub_control`): power, reset (50 ms,
+  then the enable waited for and HFIR set as `dwc2_hprt0_enable`),
+  connect, enable and over-current changes for the port watcher;
+  suspend (PRTSUSP, then PCGCTL's STOPPCLK and GATEHCLK as
+  `dwc2_host_enter_clock_gating`), resume (the clocks back, PRTRES for
+  40 ms, L0). Devices are set up through the USB core as on EHCI
+  (addresses, the control packet size, hubs and their TTs).
+- **System sleep** stops the controller (devices' nodes kept) and starts
+  it again after: the devices are set up afresh rather than kept with
+  `dwc2_backup_host_registers`.
+- **Left:** FIFO (slave) mode (`dwc2_hc_write_packet`, RXFLVL), the
+  descriptor DMA mode (`hcd_ddma.c`; the start line says when the core
+  has it), partial power down and hibernation, the `change_speed`
+  quirk, the aligned bounce for split IN to an unaligned buffer
+  (`dwc2_alloc_split_dma_aligned_buf`: buffers are aligned here),
+  device and OTG modes, and hardware runs (Pi 4, Pi 5's USB-C port).
+- **Test:** `make dwc2-qemu-test` boots QEMU's raspi4b with the Pi 4
+  device tree (aarch64.md, "QEMU's raspi4b"), a hub on the root port
+  and behind it a keyboard and a USB stick holding the system disk: the
+  system comes up from the stick, a file is written, synced and read
+  back (and found on the image after), the stick is read whole with dd,
+  and keys typed on the USB keyboard reach a shell. QEMU's hub is full
+  speed, so the root port runs at full speed (no splits there); splits
+  are checked in the host test.
 
 ## Migration plan
 

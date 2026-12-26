@@ -240,6 +240,7 @@ uses
 {$ifdef BUILTIN_USB_CORE}
   Drivers.Xhci,
   Drivers.Ehci,
+  Drivers.Dwc2,
   Drivers.UsbCore,
 {$endif}
 {$ifdef BUILTIN_USB4}
@@ -684,6 +685,7 @@ begin
 {$endif}
 {$ifdef BUILTIN_USB_CORE}
   RegisterDwc3Driver;
+  RegisterDwc2Driver;
 {$endif}
 {$ifdef BUILTIN_SDHCI}
   RegisterDeviceTreeSdhciDriver;

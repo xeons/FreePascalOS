@@ -68,6 +68,7 @@
 #                   symbol, outside the KPI), usb-video by name, usb-audio on hot plug and at boot
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make ehci-qemu-test       EHCI in QEMU: usb-ehci and ICH9's with UHCI companions, a disk and a keyboard hot plugged
+#   make dwc2-qemu-test       DWC2 on QEMU's raspi4b (AArch64): a hub, a keyboard and a USB stick the system boots from
 #   make usb-net-qemu-test    QEMU's usb-net as CDC Ethernet and RNDIS on xHCI: DHCP and pings
 #   make audio-registration-qemu-test  Sound inputs and outputs registered from three threads at once (QEMU)
 #   make tco-watchdog-qemu-test        Intel TCO watchdog through lpc-ich and itco-wdt, armed and petted (QEMU)
@@ -1497,6 +1498,17 @@ usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 usb-net-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-net.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+.PHONY: dwc2-qemu-test
+# DWC2 on QEMU's raspi4b (docs/architecture/driver-framework-status.md,
+# "DWC2"): the native AArch64 image with the Pi 4 device tree, a hub, a
+# keyboard and a USB stick holding the system disk; the boot from the
+# stick, a file written and read, keys typed. PI4_FIRMWARE_ZIP is the Pi
+# 4 UEFI firmware zip the device tree comes from.
+PI4_FIRMWARE_ZIP ?= $(HOME)/Downloads/RPi4_UEFI_Firmware_v1.53.zip
+dwc2-qemu-test:
+	$(MAKE) ARCH=arm64 native system-disk
+	scripts/test-dwc2.py build/arm64/native/fpos.img build/arm64/system-disk.img $(PI4_FIRMWARE_ZIP)
+
 .PHONY: ehci-qemu-test
 # EHCI in QEMU (docs/architecture/driver-framework-status.md, "The USB
 # core and EHCI"): usb-ehci with a keyboard, a tablet and a USB disk, and
@@ -2398,6 +2410,7 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/hid/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
 		kernel/drivers/usb/Drivers.XhciStreams.pas kernel/drivers/usb/Drivers.UasProtocol.pas \
 		kernel/drivers/usb/Drivers.EhciRules.pas kernel/drivers/usb/Drivers.EhciIsochronous.pas kernel/drivers/hid/Drivers.SteelSeriesReports.pas \
+		$(wildcard kernel/drivers/usb/Drivers.Dwc2*.pas) \
 		kernel/drivers/gamepads/Drivers.SteelSeriesWheel.pas kernel/drivers/network/Drivers.UsbNetFraming.pas kernel/drivers/network/Drivers.Ax88179Rules.pas \
 		$(wildcard kernel/drivers/network/Drivers.R8152*.pas) kernel/drivers/usb/Drivers.UsbVendorConfigurations.pas \
 		kernel/cryptography/Cryptography.Sha256.pas $(wildcard tools/UsbDescriptorTest/r8152/*.trace) \
