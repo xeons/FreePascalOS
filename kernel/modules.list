@@ -403,6 +403,12 @@ rule pci pci:v168Cd003E
 rule pci pci:v168Cd0041
 rule pci pci:v168Cd0042
 
+module brcmfmac
+description Broadcom and Cypress FullMAC Wi-Fi over SDIO (brcmfmac: the Raspberry Pi 4's and 5's CYW43455)
+roots Drivers.BroadcomWireless
+entry register Drivers.BroadcomWireless RegisterBroadcomWirelessDriver
+class system
+
 module ath11k
 description Qualcomm 802.11ax Wi-Fi (ath11k)
 roots Drivers.QualcommWireless

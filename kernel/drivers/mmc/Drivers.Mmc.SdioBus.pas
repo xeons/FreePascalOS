@@ -61,7 +61,11 @@ type
     Remove: procedure(Func: PSdioFunction);
   end;
 
+{ A driver's functions offered to it, those of cards already present
+  too. }
 procedure RegisterSdioDriver(Driver: PSdioDriver);
+{ The functions it took removed from it, and the driver forgotten. }
+procedure UnregisterSdioDriver(Driver: PSdioDriver);
 { The card's functions offered to the drivers (the host released);
   HostTreeNode the host's node (-1: none). How many were taken. }
 function AddSdioCard(Card: PSdioCard; HostTreeNode: LongInt): Integer;
@@ -77,17 +81,69 @@ uses
   Firmware.DeviceTree,
   Debug.Output;
 
+const
+  MaximumSdioCards = 4;
+
 var
   Drivers: array[0..MaximumSdioDrivers - 1] of PSdioDriver;
   DriverCount: Integer;
+  { The cards present, for a driver that registers after them (a module
+    loaded later: the bus's driver_register probes the devices there). }
+  Cards: array[0..MaximumSdioCards - 1] of PSdioCard;
+
+function ProbeFunction(Func: PSdioFunction; Driver: PSdioDriver): Boolean;
+var
+  Id: PSdioDeviceId;
+begin
+  Result := False;
+  if Func^.Driver <> nil then
+    Exit;
+  Id := MatchSdioFunction(Func, Driver^.Ids);
+  if (Id <> nil) and Driver^.Probe(Func, Id) then
+  begin
+    Func^.Driver := Driver;
+    Result := True;
+  end;
+end;
 
 procedure RegisterSdioDriver(Driver: PSdioDriver);
+var
+  CardIndex, Index: Integer;
 begin
-  if DriverCount < MaximumSdioDrivers then
-  begin
-    Drivers[DriverCount] := Driver;
-    Inc(DriverCount);
-  end;
+  if DriverCount >= MaximumSdioDrivers then
+    Exit;
+  Drivers[DriverCount] := Driver;
+  Inc(DriverCount);
+  for CardIndex := 0 to MaximumSdioCards - 1 do
+    if Cards[CardIndex] <> nil then
+      for Index := 1 to Cards[CardIndex]^.FunctionCount do
+        ProbeFunction(@Cards[CardIndex]^.Functions[Index], Driver);
+end;
+
+procedure UnregisterSdioDriver(Driver: PSdioDriver);
+var
+  CardIndex, Index, Slot: Integer;
+  Func: PSdioFunction;
+begin
+  for CardIndex := 0 to MaximumSdioCards - 1 do
+    if Cards[CardIndex] <> nil then
+      for Index := Cards[CardIndex]^.FunctionCount downto 1 do
+      begin
+        Func := @Cards[CardIndex]^.Functions[Index];
+        if Func^.Driver = Driver then
+        begin
+          if Assigned(Driver^.Remove) then
+            Driver^.Remove(Func);
+          Func^.Driver := nil;
+        end;
+      end;
+  for Slot := 0 to DriverCount - 1 do
+    if Drivers[Slot] = Driver then
+    begin
+      Drivers[Slot] := Drivers[DriverCount - 1];
+      Dec(DriverCount);
+      Break;
+    end;
 end;
 
 function MatchSdioFunction(Func: PSdioFunction; Ids: PSdioDeviceId): PSdioDeviceId;
@@ -130,7 +186,6 @@ var
   Index: Integer;
   DriverIndex: Integer;
   Func: PSdioFunction;
-  Id: PSdioDeviceId;
 begin
   Result := 0;
   for Index := 1 to Card^.FunctionCount do
@@ -153,16 +208,18 @@ begin
     DebugWriteLine(' at most');
     DebugEndMessage;
     for DriverIndex := 0 to DriverCount - 1 do
-    begin
-      Id := MatchSdioFunction(Func, Drivers[DriverIndex]^.Ids);
-      if (Id <> nil) and Drivers[DriverIndex]^.Probe(Func, Id) then
+      if ProbeFunction(Func, Drivers[DriverIndex]) then
       begin
-        Func^.Driver := Drivers[DriverIndex];
         Inc(Result);
         Break;
       end;
-    end;
   end;
+  for Index := 0 to MaximumSdioCards - 1 do
+    if Cards[Index] = nil then
+    begin
+      Cards[Index] := Card;
+      Break;
+    end;
 end;
 
 procedure RemoveSdioCard(Card: PSdioCard);
@@ -170,6 +227,9 @@ var
   Index: Integer;
   Func: PSdioFunction;
 begin
+  for Index := 0 to MaximumSdioCards - 1 do
+    if Cards[Index] = Card then
+      Cards[Index] := nil;
   for Index := Card^.FunctionCount downto 1 do
   begin
     Func := @Card^.Functions[Index];

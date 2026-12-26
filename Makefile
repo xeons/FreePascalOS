@@ -2716,6 +2716,28 @@ $(SDIO_TEST): $(SDIO_TEST_SOURCES)
 sdio-test: $(SDIO_TEST)
 	$(SDIO_TEST)
 
+# brcmfmac's host test (tools/BroadcomWirelessTest): the port's constants
+# against Linux 7.3.7's (WirelessTest.BroadcomLinux.inc, written by
+# tools/WirelessTest/make-brcmfmac-layouts.py), the firmware names and
+# NVRAM, and a modelled CYW43455 behind the SDIO test's card: probe,
+# download, start, BCDC commands and escan events.
+BRCMFMAC_TEST := build/tools/BroadcomWirelessTest
+BRCMFMAC_TEST_UNITS := build/tools/brcmfmac-test-units
+BRCMFMAC_TEST_SOURCES := $(wildcard tools/BroadcomWirelessTest/*.pas) tools/SdioTest/SdioCardModel.pas \
+	tools/WirelessTest/WirelessTest.BroadcomLinux.inc $(wildcard kernel/drivers/network/wireless/BroadcomWireless.*.pas) \
+	$(SDIO_TEST_SOURCES)
+
+$(BRCMFMAC_TEST): $(BRCMFMAC_TEST_SOURCES)
+	@mkdir -p $(BRCMFMAC_TEST_UNITS)
+	$(HOST_FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -dDRIVER_LIBRARY -Futools/CryptoTest -Futools/SdioTest \
+		-Fitools/WirelessTest -Fukernel/drivers/network/wireless -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+		-Fuuserland/lib/driver -Fukernel/drivers/mmc -Fukernel/io -FU$(BRCMFMAC_TEST_UNITS) -o$@ \
+		tools/BroadcomWirelessTest/BroadcomWirelessTest.pas
+
+.PHONY: brcmfmac-test
+brcmfmac-test: $(BRCMFMAC_TEST)
+	$(BRCMFMAC_TEST)
+
 # The golden logs: Linux 7.3.7's drivers/misc/cardreader built on the
 # build machine over the harness's kernel stubs (LINUX_SOURCE= the
 # unpacked linux-7.3.7 tree) and run through the same scenario, and

@@ -251,6 +251,8 @@ type
     Tuples: TSdioTuples;
     { In high speed (mmc_card_hs). }
     InHighSpeed: Boolean;
+    { MMC_QUIRK_LENIENT_FN0 (a driver's): function 0 writes anywhere. }
+    LenientFunction0: Boolean;
     FourBitBus: Boolean;
     ClockHertz: LongWord;
     FunctionCount: Integer;
@@ -1313,8 +1315,8 @@ begin
     Exit;
   end;
   { Writes to the vendor area (0xF0-0xFF) only, as sdio_f0_writeb
-    allows (MMC_QUIRK_LENIENT_FN0 aside). }
-  if (Address < $F0) or (Address > $FF) then
+    allows, unless the card has MMC_QUIRK_LENIENT_FN0. }
+  if ((Address < $F0) or (Address > $FF)) and not Func^.Card^.LenientFunction0 then
   begin
     Error := SdioErrorInvalid;
     Exit;

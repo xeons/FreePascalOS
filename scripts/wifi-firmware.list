@@ -70,3 +70,17 @@ ath11k/WCN6855/hw2.1/m3.bin                       LICENSE.QualcommAtheros-ath10k
 ath11k/QCA2066/hw2.1/*.bin                        LICENSE.QualcommAtheros-ath10k
 ath11k/QCA6698AQ/hw2.1/*.bin                      LICENSE.QualcommAtheros-ath10k
 ath11k/QCN9074/hw1.0/*.bin                        LICENSE.QualcommAtheros-ath10k
+
+# Broadcom and Cypress FullMAC over SDIO (Drivers.BroadcomWireless): the
+# Raspberry Pi 4's and 5's CYW43455 (02d0:a9bf). The driver asks for
+# brcm/brcmfmac43455-sdio.<board>.bin, .txt and .clm_blob, then the
+# names without the board ("raspberrypi,5-model-b" on the Pi 5: the
+# device tree's first root compatible). The .bin and .clm_blob are
+# WHENCE links to the cypress files, the Pi 5's NVRAM a link to the
+# Pi 4's.
+cypress/cyfmac43455-sdio.bin                      LICENCE.cypress
+cypress/cyfmac43455-sdio.clm_blob                 LICENCE.cypress
+brcm/brcmfmac43455-sdio.bin                       LICENCE.cypress
+brcm/brcmfmac43455-sdio.clm_blob                  LICENCE.cypress
+brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt GPL-2.0
+brcm/brcmfmac43455-sdio.raspberrypi,5-model-b.txt GPL-2.0

@@ -143,24 +143,25 @@ var
   Index: LongWord;
   Where: LongWord;
 begin
-  for Index := 0 to Count - 1 do
-  begin
-    if Increment then
-      Where := Address + Index
-    else
-      Where := Address;
-    if Fn = 0 then
+  if Count > 0 then
+    for Index := 0 to Count - 1 do
     begin
-      if Write then
-        Function0[Where and $1FFFF] := Buffer[Index]
+      if Increment then
+        Where := Address + Index
       else
-        Buffer[Index] := Function0[Where and $1FFFF];
-    end
-    else if Write then
-      WriteFunction(Fn, Where, Buffer[Index])
-    else
-      Buffer[Index] := ReadFunction(Fn, Where);
-  end;
+        Where := Address;
+      if Fn = 0 then
+      begin
+        if Write then
+          Function0[Where and $1FFFF] := Buffer[Index]
+        else
+          Buffer[Index] := Function0[Where and $1FFFF];
+      end
+      else if Write then
+        WriteFunction(Fn, Where, Buffer[Index])
+      else
+        Buffer[Index] := ReadFunction(Fn, Where);
+    end;
 end;
 
 procedure TSdioCardModel.WriteCis(Address: LongWord; const Bytes: array of Byte);
