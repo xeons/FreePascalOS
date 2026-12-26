@@ -1,6 +1,6 @@
 # Driver framework: user-mode drivers, U6 as built
 
-<!-- summary: user-mode drivers stage U6 as built: the "later" rows measured in QEMU under KVM in both modes (USB audio periods through usbisotest in user mode against the kernel's usb-audio, bulk reads through libusb in user mode against the kernel's usb-storage), the figures, and the decision per row (USB audio, USB network dongles, Bluetooth profiles, HD Audio all stay in the kernel, with why); the read-ahead's stall recovery found in QEMU; the measurement script -->
+<!-- summary: user-mode drivers stage U6 as built: the "later" rows measured in QEMU under KVM in both modes (USB audio periods through usbisotest in user mode against the kernel's usb-audio, bulk reads through libusb in user mode against the kernel's usb-storage), the figures, and the decision per row (USB audio, USB network dongles, Bluetooth profiles, HD Audio all stay in the kernel, with why; the Bluetooth profiles later moved to the service); the read-ahead's stall recovery found in QEMU; the measurement script -->
 
 Status: **built** (stage U6 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
@@ -106,10 +106,14 @@ What they say:
 |---|---|---|
 | **USB audio** | **kernel** | The budget fits (above), so the dual-mode path stays available and tested (`usbisotest`), but the move buys little and costs a crossing each way: the period data comes from the kernel's mixer and goes to the kernel's xHCI driver, so a host would sit between two kernel parts for every period, as the design's Ethernet row argues for the receive path. The parsing a user-mode driver would contain (the class descriptors) is read once at bind, from Linux's `sound/usb` tables, and is covered by the camera and audio QEMU tests. A vendor USB audio device with a protocol of its own (a DSP headset's controls) can still be a user-mode driver: the isochronous path and the period figures above are what it would have. |
 | **USB network dongles, tethering** (CDC ECM/NCM, RNDIS) | **kernel** | The user-mode bulk path moves 27 to 29 MB/s (about 230 Mb/s) through the read-ahead's 1024-byte reads in QEMU, below a USB 3 gigabit dongle (RTL8153: 1 Gb/s, RTL8156: 2.5 Gb/s) and below the kernel's 40 to 47 MB/s on the same device; and every received frame would cross twice, into the host and back into the kernel's network stack, the reason the design keeps Ethernet in the kernel. Network boot over a dongle (the design's other condition) also needs it there. No dongle driver exists in either mode yet; when one is written it is a kernel module. |
-| **Bluetooth profiles** (SDP, RFCOMM, HFP, A2DP and SBC, GATT, HOGP; open question 7) | **kernel**, the stack whole | Not measurable here: QEMU has no Bluetooth controller and the host's must not be passed in. Decided on the paths: A2DP and the hands-free audio are periods from and to the kernel's mixer (USB audio's double crossing, with SBC and mSBC coding in between), and HID and HID over GATT keyboards and mice must work at the login screen with the driver service down, as the boot keyboard and the touchpad do. The profiles parse bytes a remote device chose: they keep the kernel's bounds checks and the Bluetooth tests. |
+| **Bluetooth profiles** (SDP, RFCOMM, HFP, A2DP and SBC, GATT, HOGP; open question 7) | **kernel**, the stack whole (reversed 2026-12-26: the profiles moved to the Bluetooth service with Linux's split, the media stream, voice links, RFCOMM and classic HID staying kernel; see the design's "Bluetooth profiles") | Not measurable here: QEMU has no Bluetooth controller and the host's must not be passed in. Decided on the paths: A2DP and the hands-free audio are periods from and to the kernel's mixer (USB audio's double crossing, with SBC and mSBC coding in between), and HID and HID over GATT keyboards and mice must work at the login screen with the driver service down, as the boot keyboard and the touchpad do. The profiles parse bytes a remote device chose: they keep the kernel's bounds checks and the Bluetooth tests. |
 | **HD Audio, ACP** (and HDMI audio) | **kernel** | The design put it after USB audio, which stays; one interrupt a period moves the same period data between the mixer and the controller, and HDMI audio is tied to the display drivers (ELD, the audio component) that are kernel by the design. No dual-mode HD Audio driver exists to measure; the user-mode figures above bound what the hop would add. |
 
-The design's tables say these rows are "kernel (decided at U6)" now.
+The design's tables say these rows are "kernel (decided at U6)" now,
+but for the Bluetooth profiles, moved to the service afterwards: the
+two reasons above are met by keeping the media stream, the voice links
+and classic HID in the kernel (no period crosses into a process, a
+bonded keyboard works without the service), as Linux does.
 
 ## What building U6 changed
 

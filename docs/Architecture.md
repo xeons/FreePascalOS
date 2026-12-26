@@ -1525,7 +1525,7 @@ The USB image, boot options and logs for real machines
 
 ### [Bluetooth](architecture/bluetooth.md)
 
-USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID, HOGP, A2DP, the Bluetooth service, tests, limits
+USB transport, Intel firmware setup, HCI, L2CAP (LE credit channels), pairing (SSP, LE SC), the profiles in the Bluetooth service as BlueZ has them (SDP, AVDTP, AVRCP, the HFP AT layer, GATT, HOGP over /dev/uhid) on /dev/l2cap and /dev/rfcomm, the kernel's A2DP media stream, voice links and classic HID, restart recovery, tests, limits
 
 - [Bluetooth](architecture/bluetooth.md#bluetooth-1)
 - [Bluetooth transport over USB](architecture/bluetooth.md#bluetooth-transport-over-usb)
@@ -1539,6 +1539,16 @@ USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID,
 - [SDP](architecture/bluetooth.md#sdp)
 - [HID over BR/EDR and HOGP](architecture/bluetooth.md#hid-over-bredr-and-hogp)
 - [A2DP source](architecture/bluetooth.md#a2dp-source)
+- [Profiles in the service](architecture/bluetooth.md#profiles-in-the-service)
+  - The channel devices ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Kept channels ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - A2DP ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - AVRCP ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Hands-free ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - GATT and HOGP ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Classic HID's descriptor ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Start order ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Units ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
 - [The Bluetooth service and its clients](architecture/bluetooth.md#the-bluetooth-service-and-its-clients)
 - [Bluetooth tests and what is not done](architecture/bluetooth.md#bluetooth-tests-and-what-is-not-done)
 
@@ -2045,7 +2055,7 @@ user-mode drivers stage U5 as built: protocol 1.5 and 1.6, PCI function grants (
 
 ### [Driver framework: user-mode drivers, U6 as built](architecture/driver-framework-user-mode-u6.md)
 
-user-mode drivers stage U6 as built: the "later" rows measured in QEMU under KVM in both modes (USB audio periods through usbisotest in user mode against the kernel's usb-audio, bulk reads through libusb in user mode against the kernel's usb-storage), the figures, and the decision per row (USB audio, USB network dongles, Bluetooth profiles, HD Audio all stay in the kernel, with why); the read-ahead's stall recovery found in QEMU; the measurement script
+user-mode drivers stage U6 as built: the "later" rows measured in QEMU under KVM in both modes (USB audio periods through usbisotest in user mode against the kernel's usb-audio, bulk reads through libusb in user mode against the kernel's usb-storage), the figures, and the decision per row (USB audio, USB network dongles, Bluetooth profiles, HD Audio all stay in the kernel, with why; the Bluetooth profiles later moved to the service); the read-ahead's stall recovery found in QEMU; the measurement script
 
 - [What was measured, and how](architecture/driver-framework-user-mode-u6.md#what-was-measured-and-how)
 - [The figures](architecture/driver-framework-user-mode-u6.md#the-figures)
