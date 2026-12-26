@@ -158,6 +158,7 @@ uses
   DevicesCommand.Health,
   DevicesCommand.Power,
   DevicesCommand.Persistent,
+  DevicesCommand.Drivers,
   Devices.Timeline,
   Devices.BootHistory,
   Devices.DeviceSettings,
@@ -228,7 +229,11 @@ const
     '      --always               bind: keep it as an override for every boot'#10 +
     '      --keep                 keep a provisional action without waiting for Enter'#10 +
     '      --kind=KIND            reset: flr (the default), port, bus or none'#10 +
-    '      --tab=TAB              show: power or performance'#10 +
+    '      --tab=TAB              show: a page of the device''s pane (overview, identifiers,'#10 +
+    '                             resources, driver, power, performance, health, history, log,'#10 +
+    '                             firmware, dependencies, parity, details; all: every one,'#10 +
+    '                             as show --all)'#10 +
+    '      --installed            drivers list: every module and driver package, loaded or not'#10 +
     '      --kind=KINDS           timeline: hotplug, binding, waits, power, failures, firmware,'#10 +
     '                             drivers, configuration, classes, other (commas between)'#10 +
     '      --severity=LEVEL       timeline: info, notice, warning or error and worse'#10 +
@@ -253,6 +258,7 @@ const
   OptionBoot = 16;
   OptionAlways = 17;
   OptionKeep = 18;
+  OptionInstalled = 19;
 
 type
   PDeviceSource = ^TDeviceSource;
@@ -275,6 +281,7 @@ var
   SeverityText: string;
   SinceText: string;
   BootText: string;
+  Installed: Boolean;
 
 procedure ReadArguments;
 var
@@ -302,11 +309,13 @@ begin
     CommandOption(#0, 'since', True, OptionSince),
     CommandOption(#0, 'boot', True, OptionBoot),
     CommandOption(#0, 'always', False, OptionAlways),
-    CommandOption(#0, 'keep', False, OptionKeep)], Usage);
+    CommandOption(#0, 'keep', False, OptionKeep),
+    CommandOption(#0, 'installed', False, OptionInstalled)], Usage);
   Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionJson: AsJson := True;
+      OptionInstalled: Installed := True;
       OptionProblems: ProblemsOnly := True;
       OptionAll: ShowAll := True;
       OptionDetails: WithDetails := True;
@@ -767,26 +776,34 @@ begin
       NeedOperands(0);
       ShowView(Tree, ViewByPower, Filter);
     end
-    else if (Command = 'show') and (Tab = 'power') then
+    else if (Command = 'show') and (Tab = 'power') and AsJson then
     begin
       NeedOperands(1);
-      ShowDevicePower(OperandDevice(Tree));
+      ShowDevicePowerJson(OperandDevice(Tree));
     end
     else if (Command = 'show') and (Tab = 'performance') then
     begin
       NeedOperands(1);
       ShowDevicePerformance(Source, OperandDevice(Tree));
     end
+    else if (Command = 'show') and ((Tab <> '') or ShowAll) then
+    begin
+      NeedOperands(1);
+      { --all: every page. }
+      if Tab = '' then
+        Tab := 'all';
+      ShowDevicePages(Source, Tree, OperandDevice(Tree), Tab, AsJson);
+    end
     else if Command = 'show' then
     begin
       NeedOperands(1);
-      if Tab <> '' then
-        FailWithUsageHint(Format('''%s'': --tab takes power or performance', [Tab]));
       ShowDevice(Tree, Operands[0]);
     end
     else if Command = 'power' then
     begin
-      if Operands.Count = 1 then
+      if (Operands.Count = 1) and AsJson then
+        ShowDevicePowerJson(OperandDevice(Tree))
+      else if Operands.Count = 1 then
         ShowDevicePower(OperandDevice(Tree))
       else
       begin
@@ -900,6 +917,12 @@ begin
       else
         RunHealthAction(Source, OperandDevice(Tree), Operands[1], Operands[2], AsJson);
     end
+    else if (Command = 'drivers') and RunDriversSubcommand(Source, Tree, Operands, AsJson, Installed,
+            ActionOptions.Yes) then
+    else if (Command = 'drivers') and (Operands.Count > 0) then
+      { The drivers program's own (index, latency, copies, a relay's
+        restart, mode). }
+      HandToDriversProgram(Operands)
     else if Command = 'drivers' then
     begin
       NeedOperands(0);

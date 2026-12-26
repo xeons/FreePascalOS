@@ -74,6 +74,11 @@
                                    replacing, kept, hung), copy number,
                                    image hash, devices, references
 
+  The Device Manager's drivers subcommands (show, resources, check,
+  install, swap, disable, health, list --installed, and trace, inject
+  and restart of a kernel driver, not a relay's) are run by devices
+  drivers, as devices drivers runs this one's.
+
   Exit status 1 on an error. The subcommands are those of the Device
   Manager design's drivers command (driver-framework-device-manager.md,
   "The command line"), which takes this one's place with /dev/devices.
@@ -86,7 +91,8 @@ uses
   SysUtils,
   Classes,
   Abi.SystemCalls,
-  Sys.Kernel;
+  Sys.Kernel,
+  Sys.Processes;
 
 const
   RelaysPath = '/dev/relays';
@@ -399,6 +405,49 @@ begin
   Result := 0;
 end;
 
+{ The relay Position names exists (a number, a device's or a driver's
+  name), without failing. }
+function IsRelay(Position: LongInt): Boolean;
+var
+  Value: LongInt;
+  Name: string;
+  Relay: TAbiRelayList;
+  Index: LongInt;
+begin
+  Result := False;
+  Name := ParamStr(Position);
+  if TryStrToInt(Name, Value) then
+    Exit(Value > 0);
+  if Copy(Name, 1, 5) = '/dev/' then
+    Delete(Name, 1, 5);
+  Relay := Default(TAbiRelayList);
+  if Call(ControlRelayList, @Relay, SizeOf(Relay), ControlDataOut) < 0 then
+    Exit;
+  for Index := 0 to LongInt(Relay.Count) - 1 do
+    if (Relay.Relays[Index].State <> RelayStateRemoved) and
+       ((StrPas(@Relay.Relays[Index].DeviceName[0]) = Name) or (StrPas(@Relay.Relays[Index].DriverName[0]) = Name)) then
+      Exit(True);
+end;
+
+{ devices drivers ARGUMENTS: the Device Manager's own subcommands. }
+procedure HandToDevices;
+var
+  Arguments: array of PChar;
+  Texts: array of string;
+  Index: Integer;
+begin
+  SetLength(Texts, ParamCount + 2);
+  Texts[0] := '/bin/devices';
+  Texts[1] := 'drivers';
+  for Index := 1 to ParamCount do
+    Texts[Index + 1] := ParamStr(Index);
+  SetLength(Arguments, Length(Texts) + 1);
+  for Index := 0 to High(Texts) do
+    Arguments[Index] := PChar(Texts[Index]);
+  Arguments[High(Arguments)] := nil;
+  Halt(RunProgram(PChar(Texts[0]), @Arguments[0]));
+end;
+
 procedure ShowModules;
 var
   Handle: Int64;
@@ -543,6 +592,9 @@ var
 
 begin
   Verb := ParamStr(1);
+  if (Verb = 'show') or (Verb = 'resources') or (Verb = 'check') or (Verb = 'install') or (Verb = 'swap') or
+     (Verb = 'disable') or (Verb = 'health') or ((Verb = 'list') and (ParamCount > 1)) then
+    HandToDevices;
   if (Verb = 'modules') and (ParamCount = 1) then
   begin
     ShowModules;
@@ -591,6 +643,11 @@ begin
   Relays := KernelOpen(RelaysPath, OpenRead or OpenWrite);
   if Relays < 0 then
     Fail(Format('cannot open %s (error %d)', [RelaysPath, -Relays]));
+  { A kernel driver's trace ring, fault injection or restart: devices
+    drivers. }
+  if (((Verb = 'trace') or (Verb = 'inject')) and (ParamCount >= 3) or (Verb = 'restart') and (ParamCount = 2)) and
+     not IsRelay(2) then
+    HandToDevices;
   if (Verb = '') or (Verb = 'list') then
     List
   else if (Verb = 'trace') and (ParamCount = 3) and (ParamStr(3) = 'show') then

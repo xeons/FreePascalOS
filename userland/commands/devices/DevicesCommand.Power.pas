@@ -41,6 +41,13 @@ uses
   Devices.Source;
 
 procedure ShowDevicePower(Node: TDeviceNode);
+{ devices power DEVICE --json (and show --tab=power --json): the power
+  record's fields by name. }
+procedure ShowDevicePowerJson(Node: TDeviceNode);
+{ devices show DEVICE --tab=KEY (or all): the device pane's pages as
+  text, the window's own texts (Devices.DevicePages). }
+procedure ShowDevicePages(Source: TDeviceSource; Tree: TDeviceTree; Node: TDeviceNode; const Key: string;
+  AsJson: Boolean);
 procedure SetDeviceIdlePolicy(Source: TDeviceSource; Node: TDeviceNode; const Value: string);
 procedure ShowDevicePerformance(Source: TDeviceSource; Node: TDeviceNode);
 procedure ShowTop(Source: TDeviceSource; Tree: TDeviceTree; Seconds: Integer);
@@ -56,6 +63,12 @@ uses
   Devices.ManagerReader,
   Devices.PowerTexts,
   Devices.Views,
+  Devices.DevicePages,
+  Devices.DriverTexts,
+  Devices.PersistentActions,
+  Devices.KernelLog,
+  HardwareReport.System,
+  Json.Values,
   DevicesCommand.Manager;
 
 const
@@ -86,6 +99,122 @@ begin
     PrintLines(Lines);
   finally
     Lines.Free;
+  end;
+end;
+
+function PowerStatusKey(Status: LongWord): string;
+begin
+  case Status of
+    DevicePowerActive: Result := 'active';
+    DevicePowerResuming: Result := 'resuming';
+    DevicePowerSuspended: Result := 'suspended';
+    DevicePowerSuspending: Result := 'suspending';
+  else
+    Result := 'unknown';
+  end;
+end;
+
+procedure ShowDevicePowerJson(Node: TDeviceNode);
+var
+  Item, Flags: TJsonObject;
+  Power: TDevicePower;
+
+  procedure Flag(const Key: string; Bit: LongWord);
+  begin
+    Flags.PutBoolean(Key, (Power.Flags and Bit) <> 0);
+  end;
+
+begin
+  Power := Node.Power;
+  Item := TJsonObject.Create;
+  try
+    Item.PutString('id', Node.Id);
+    Item.PutString('name', Node.Name);
+    Item.PutBoolean('known', Power.Known);
+    if Power.Known then
+    begin
+      Item.PutString('status', PowerStatusKey(Power.Status));
+      Item.PutString('state', PowerStateText(Node));
+      Item.PutString('group', PowerGroupKey(PowerGroupOf(Node)));
+      Item.PutInteger('usage_count', Power.UsageCount);
+      Item.PutInteger('active_children', Power.ActiveChildren);
+      Item.PutInteger('autosuspend_delay_ms', Power.DelayMilliseconds);
+      Item.PutInteger('resume_latency_us', Power.ResumeLatencyMicroseconds);
+      Item.PutInteger('suspends', Power.SuspendCount);
+      Item.PutInteger('resumes', Power.ResumeCount);
+      Item.PutInteger('failures', Power.FailureCount);
+      Item.PutInteger('status_since_ms', Power.StatusSince);
+      Item.PutInteger('suspended_ms', Power.SuspendedMilliseconds);
+      Item.PutInteger('active_ms', Power.ActiveMilliseconds);
+      Item.PutString('bus_state', Power.BusState);
+      Item.PutString('holders', Power.Holders);
+      Item.PutString('wake', Power.Wake);
+      Item.PutInteger('constraint_state', Power.ConstraintState);
+      Flags := TJsonObject.Create;
+      Flag('listed', DevicePowerListed);
+      Flag('driver_takes_part', DevicePowerDriverTakesPart);
+      Flag('enabled', DevicePowerEnabled);
+      Flag('idle_allowed', DevicePowerAllowed);
+      Flag('uses_delay', DevicePowerUsesDelay);
+      Flag('failed', DevicePowerFailed);
+      Flag('ignores_children', DevicePowerIgnoresChildren);
+      Flag('wake_capable', DevicePowerWakeCapable);
+      Flag('wake_armed', DevicePowerWakeArmed);
+      Flag('has_constraint', DevicePowerHasConstraint);
+      Flag('constraint_checked', DevicePowerConstraintChecked);
+      Flag('constraint_met', DevicePowerConstraintMet);
+      Flag('kept_up_by_option', DevicePowerKeptUpByOption);
+      Item.Put('flags', Flags);
+    end;
+    WriteLn(Item.ToPrettyJson);
+  finally
+    Item.Free;
+  end;
+end;
+
+procedure ShowDevicePages(Source: TDeviceSource; Tree: TDeviceTree; Node: TDeviceNode; const Key: string;
+  AsJson: Boolean);
+var
+  Page, Chosen: TDevicePage;
+  Log, NodeLog: TStringList;
+  Item: TJsonObject;
+  Text: string;
+begin
+  if (Key <> 'all') and not DevicePageOfKey(Key, Chosen) then
+    FailWithUsageHint(Format('''%s'': --tab takes overview, identifiers, resources, driver, power, ' +
+      'performance, health, history, firmware, dependencies, log, parity, details or all', [Key]));
+  if (Source <> nil) and (Source.DeviceManager <> nil) then
+  begin
+    CountersReader := Source.DeviceManager;
+    ModulesText := ReadModulesFile;
+  end;
+  Log := ReadKernelLogLines;
+  NodeLog := nil;
+  Item := TJsonObject.Create;
+  try
+    if Log <> nil then
+      NodeLog := LogLinesFor(Node, Log);
+    for Page := Low(TDevicePage) to High(TDevicePage) do
+      if (Key = 'all') or (Page = Chosen) then
+      begin
+        Text := DevicePageText(Node, Page, Tree, NodeLog, nil);
+        if AsJson then
+          Item.PutString(DevicePageKeys[Page], Text)
+        else
+        begin
+          if Key = 'all' then
+            WriteLn('== ', DevicePageCaptions[Page]);
+          Write(Text);
+          if (Text <> '') and (Text[Length(Text)] <> #10) then
+            WriteLn;
+        end;
+      end;
+    if AsJson then
+      WriteLn(Item.ToPrettyJson);
+  finally
+    Item.Free;
+    NodeLog.Free;
+    Log.Free;
   end;
 end;
 

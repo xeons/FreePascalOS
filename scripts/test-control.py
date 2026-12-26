@@ -57,6 +57,17 @@ q35, driven over the serial console.
   USB keyboard the console reads is provisional: undone by itself
   without Enter within 15 s, kept with it; drivers disable and enable
   virtio-net unbind and bind its card again.
+- The drivers command line (an NVMe disk and the network card):
+  drivers show (module, signature, Linux reference, devices, faults,
+  checking, rules) from devices and /bin/drivers, drivers resources,
+  drivers list --installed (and --json), drivers check on and off
+  (/dev/modules' checking line), drivers inject (armed, logged, a rule
+  it does not know refused, cleared through /bin/drivers), the trace
+  ring on, shown with a read's requests, captured and off, swap,
+  rollback and restart of virtio-net, load and unload, install of a
+  package that is not there, devices drivers handing the drivers
+  program's own subcommands over, devices power --json and devices show
+  --tab (parity, driver, all, and as JSON).
 
     test-control.py <esp-directory> <system-disk-image>
 
@@ -465,6 +476,104 @@ if shell:
     check('drivers enable: on again, its card bound again', has(output, r'enabled, 1 devices bound again'))
     output = machine.run('devices show 1af4:1000')
     check('drivers enable: the card has virtio-net again', not has(output, r'DEVICE-NO-DRIVER'))
+machine.stop()
+
+# --- the drivers command line ------------------------------------------------------
+
+TOOLS = NETWORK + ['-drive', 'if=none,id=card,format=raw,file=' + fat_image('tools.img', 'TOOLSNVM'),
+                   '-device', 'nvme,serial=tools1,drive=card']
+machine = Machine('driver-tools', '', system_disk_arguments(system_disk), TOOLS)
+shell = machine.wait_for(SHELL, 240)
+check('drivers: the machine starts', shell)
+if shell:
+    machine.collect(5)
+    tree = machine.run('devices tree')
+    found = re.search(r'\[(pci/[^\]]+)\] #\d+\s+driver nvme', tree)
+    check('drivers: the NVMe disk\'s node (%s)' % (found.group(1) if found else 'none'), found)
+    nvme_node = found.group(1) if found else 'none'
+    output = machine.run('devices drivers show nvme')
+    check('drivers show: the module, its signature and its Linux reference',
+          has(output, r'^\s+Module:\s+nvme, copy \d+') and has(output, r'^\s+Signature:\s+signed') and
+          has(output, r'^\s+Follows:\s+Linux 7\.3\.7 drivers/nvme/host'))
+    check('drivers show: its devices, faults, checking and rules', has(output, r'^Devices') and
+          has(output, r'^Faults and restarts') and has(output, r'Checking mode: off') and has(output, r'^Rules'))
+    output = machine.run('drivers show nvme')
+    check('drivers show: the same through /bin/drivers', has(output, r'^\s+Signature:\s+signed'))
+    output = machine.run('devices drivers resources nvme')
+    check('drivers resources: the ledger of its device', has(output, r'^' + re.escape(nvme_node)) and
+          has(output, r'^\s+\S+\s+\d+'))
+    output = machine.run('devices drivers list --installed')
+    check('drivers list --installed: loaded and available modules',
+          has(output, r'^virtio-net\s+module\s+loaded') and has(output, r'^e1000\s+module\s+available'))
+    output = machine.run('devices drivers list --installed --json')
+    check('drivers list --installed --json', has(output, r'"name": "virtio-net"') and has(output, r'"kind": "module"'))
+    output = machine.run('devices drivers check nvme on')
+    check('drivers check: on', has(output, r'drivers check nvme on: done'))
+    output = machine.run('cat /dev/modules')
+    check('drivers check: /dev/modules lists it', has(output, r'^checking .*nvme'))
+    output = machine.run('devices drivers show nvme')
+    check('drivers check: drivers show says so', has(output, r'Checking mode: on'))
+    output = machine.run('devices drivers check nvme off')
+    check('drivers check: off', has(output, r'drivers check nvme off: done'))
+    output = machine.run('devices drivers inject nvme fault-after=1000000')
+    check('drivers inject: armed', has(output, r'drivers inject nvme: done'))
+    output = machine.run('cat /dev/modules')
+    check('drivers inject: /dev/modules lists the rules', has(output, r'^inject nvme: fault-after=1000000'))
+    check('drivers inject: the kernel log says so', machine.wait_for(r'\[inject\] armed for nvme at run time', 10))
+    output = machine.run('devices drivers inject nvme bogus=1')
+    check('drivers inject: a rule it does not know is refused', has(output, r'not done'))
+    output = machine.run('drivers inject nvme clear')
+    output = machine.run('cat /dev/modules')
+    check('drivers inject: cleared through /bin/drivers', not has(output, r'^inject nvme:'))
+    output = machine.run('devices drivers trace %s on' % nvme_node)
+    check('drivers trace: on', has(output, r'trace .* on: its trace ring is on'))
+    machine.run('cat /volumes/$(volumes | grep TOOLSNVM | cut -d" " -f1)/* > /dev/null 2>&1; '
+                'dd if=/dev/$(ls /dev | grep -E "^disk[0-9]+$" | tail -n 1) of=/dev/null bs=4096 count=32')
+    output = machine.run('devices drivers trace %s show' % nvme_node)
+    check('drivers trace show: the read\'s requests', has(output, r'^trace ring of') and has(output, r'(->|<-) '))
+    output = machine.run('devices drivers trace %s capture /tmp/trace.txt; cat /tmp/trace.txt | head -n 3' % nvme_node)
+    check('drivers trace capture: written to a file', has(output, r'capture: \d+ entries in /tmp/trace.txt') and
+          has(output, r'^trace ring of'))
+    output = machine.run('devices drivers trace %s off' % nvme_node)
+    check('drivers trace: off', has(output, r'its trace ring is off'))
+    output = machine.run('devices drivers swap virtio-net', 120)
+    check('drivers swap: the installed file replaces the running copy', has(output, r'drivers swap virtio-net: done'))
+    output = machine.run('cp /lib/modules/$(uname -r)/virtio-net.fmod /tmp/virtio-net.fmod; '
+                         'devices drivers swap virtio-net /tmp/virtio-net.fmod', 120)
+    check('drivers swap NAME FILE: the file installed and swapped in',
+          has(output, r'drivers swap virtio-net: done: /tmp/virtio-net.fmod installed and running'))
+    output = machine.run('devices drivers rollback virtio-net', 120)
+    check('drivers rollback: the copy before is back', has(output, r'drivers rollback virtio-net: done'))
+    output = machine.run('drivers restart virtio-net', 120)
+    check('drivers restart: a fresh copy, through /bin/drivers', has(output, r'drivers restart virtio-net: done'))
+    output = machine.run('devices show 1af4:1000')
+    check('drivers restart: the card has virtio-net', has(output, r'virtio-net') and
+          has(output, r'Status:\s+\[ok\] Started'))
+    output = machine.run('devices drivers load e1000')
+    check('drivers load: done', has(output, r'drivers load e1000: done'))
+    output = machine.run('devices drivers unload e1000')
+    check('drivers unload: done', has(output, r'drivers unload e1000: done'))
+    output = machine.run('devices drivers install /nonexistent.pkg')
+    check('drivers install: a package that is not there is not installed', has(output, r'did not go through'))
+    output = machine.run('devices drivers index')
+    check('devices drivers: the drivers program\'s own subcommands are run by it', has(output, r'\S') and
+          not has(output, r'usage: devices'))
+    output = machine.run('devices power 1b36:000d --json')
+    check('devices power --json: the power record by name', has(output, r'"status": "') and
+          has(output, r'"idle_allowed": (true|false)') and has(output, r'"suspends": \d+'))
+    output = machine.run('devices show %s --tab=parity' % nvme_node)
+    check('devices show --tab=parity: its Linux reference', has(output, r'^Follows:\s+Linux 7\.3\.7'))
+    output = machine.run('devices show %s --tab=driver' % nvme_node)
+    check('devices show --tab=driver: module and signature', has(output, r'^Signature:\s+signed'))
+    output = machine.run('devices show %s --tab=all' % nvme_node)
+    check('devices show --tab=all: every page', has(output, r'^== Overview') and has(output, r'^== History') and
+          has(output, r'^== Parity') and has(output, r'^States:'))
+    output = machine.run('devices show %s --all' % nvme_node)
+    check('devices show --all: every page', has(output, r'^== Firmware') and has(output, r'^== Dependencies'))
+    output = machine.run('devices show %s --tab=dependencies' % nvme_node)
+    check('devices show --tab=dependencies', has(output, r'^Needs \(suppliers\):'))
+    output = machine.run('devices show %s --tab=history --json' % nvme_node)
+    check('devices show --tab --json: the page as JSON', has(output, r'"history": "'))
 machine.stop()
 
 failed = False
