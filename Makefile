@@ -67,6 +67,7 @@
 #   make time-alarm-qemu-test  The ACPI time and alarm device as the clock and wake alarm (QEMU)
 #   make capsule-loader-qemu-test  /dev/efi_capsule_loader's checks against OVMF's capsule services (QEMU)
 #   make capsule-test         Capsule block descriptor lists and the ESRT's checks (host)
+#   make virtio-balloon-qemu-test  virtio-balloon inflated and deflated by the monitor, its statistics (QEMU)
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
 #   make usb4-test            USB4: control packets, routes, DROM, paths, tunnels on a simulated domain (host)
@@ -1486,6 +1487,10 @@ time-alarm-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: capsule-loader-qemu-test
 capsule-loader-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-capsule-loader.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+.PHONY: virtio-balloon-qemu-test
+virtio-balloon-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-virtio-balloon.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The device classes in QEMU (docs/architecture/device-classes.md): the
 # ACPI batteries and thermal zones, a USB stick and an AHCI CD drive

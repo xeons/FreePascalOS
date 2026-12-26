@@ -41,6 +41,9 @@
   allocations keep failing with nothing left to reclaim. The pressure
   thread runs in the real-time class (Kernel.Startup), so no busy
   program, boosted or not, keeps it from relieving the pressure.
+  Before the handler the out-of-memory notifiers are asked (Linux's
+  register_oom_notifier: a balloon that deflates); when they freed
+  anything, the handler is not called that time.
 
   Commit pressure (Memory.CommitPressure) counts as memory short too:
   when a commitment leaves less than the low watermark of headroom under
@@ -76,6 +79,9 @@ type
     reclaimed: frees memory somehow (ends a process). True if it did
     something worth waiting for. }
   TOutOfMemoryHandler = function: Boolean;
+  { Asked before the out-of-memory handler: the pages it freed. Passive
+    level, on the pressure thread. }
+  TOutOfMemoryNotifier = function(Context: Pointer): QWord;
 
   TMemoryPressureStatistics = record
     { Times the allocator found memory short. }
@@ -92,6 +98,10 @@ procedure InitializeMemoryPressure;
 { Adds a shrinker; they are asked in the order registered. }
 procedure RegisterShrinker(Name: PChar; Routine: TShrinkRoutine);
 procedure SetOutOfMemoryHandler(Handler: TOutOfMemoryHandler);
+{ Adds a notifier (False if the table is full) and takes it off again;
+  taking it off waits for a call of it running now. }
+function RegisterOutOfMemoryNotifier(Notifier: TOutOfMemoryNotifier; Context: Pointer): Boolean;
+procedure UnregisterOutOfMemoryNotifier(Notifier: TOutOfMemoryNotifier; Context: Pointer);
 
 { Asks the shrinkers for PagesWanted pages; returns how many they freed.
   Does nothing (0) where CanReclaimMemoryHere is False. }
@@ -129,6 +139,7 @@ uses
 
 const
   MaximumShrinkers = 8;
+  MaximumOutOfMemoryNotifiers = 8;
   WatcherIntervalMilliseconds = 1000;
 
 type
@@ -141,6 +152,11 @@ var
   Shrinkers: array[0..MaximumShrinkers - 1] of TShrinker;
   ShrinkerCount: Integer;
   OutOfMemoryHandler: TOutOfMemoryHandler;
+  Notifiers: array[0..MaximumOutOfMemoryNotifiers - 1] of record
+    Routine: TOutOfMemoryNotifier;
+    Context: Pointer;
+  end;
+  NotifierLock: TMutex;
   ReclaimLock: TMutex;
   PressureEvent: TEvent;
   WakeWatcherCall: TDeferredCall;
@@ -195,6 +211,7 @@ end;
 procedure InitializeMemoryPressure;
 begin
   InitializeMutex(ReclaimLock);
+  InitializeMutex(NotifierLock);
   InitializeEvent(PressureEvent, EventKindSynchronization, False);
   InitializeDeferredCall(WakeWatcherCall, @WakeWatcher, nil);
   IsInitialized := True;
@@ -211,6 +228,49 @@ begin
   Shrinkers[ShrinkerCount].Name := Name;
   Shrinkers[ShrinkerCount].Routine := Routine;
   Inc(ShrinkerCount);
+end;
+
+function RegisterOutOfMemoryNotifier(Notifier: TOutOfMemoryNotifier; Context: Pointer): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  AcquireMutex(NotifierLock);
+  for Index := 0 to MaximumOutOfMemoryNotifiers - 1 do
+    if not Result and not Assigned(Notifiers[Index].Routine) then
+    begin
+      Notifiers[Index].Routine := Notifier;
+      Notifiers[Index].Context := Context;
+      Result := True;
+    end;
+  ReleaseMutex(NotifierLock);
+end;
+
+procedure UnregisterOutOfMemoryNotifier(Notifier: TOutOfMemoryNotifier; Context: Pointer);
+var
+  Index: Integer;
+begin
+  AcquireMutex(NotifierLock);
+  for Index := 0 to MaximumOutOfMemoryNotifiers - 1 do
+    if (Notifiers[Index].Routine = Notifier) and (Notifiers[Index].Context = Context) then
+    begin
+      Notifiers[Index].Routine := nil;
+      Notifiers[Index].Context := nil;
+    end;
+  ReleaseMutex(NotifierLock);
+end;
+
+{ out_of_memory's blocking_notifier_call_chain(&oom_notify_list). }
+function AskOutOfMemoryNotifiers: QWord;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  AcquireMutex(NotifierLock);
+  for Index := 0 to MaximumOutOfMemoryNotifiers - 1 do
+    if Assigned(Notifiers[Index].Routine) then
+      Result := Result + Notifiers[Index].Routine(Notifiers[Index].Context);
+  ReleaseMutex(NotifierLock);
 end;
 
 procedure SetOutOfMemoryHandler(Handler: TOutOfMemoryHandler);
@@ -308,7 +368,7 @@ begin
   until Freed = 0;
   Failures := FailedPageAllocationCount;
   if (CurrentMemoryPressure = MemoryPressureCritical) and (Failures <> FailuresSeen) and
-     Assigned(OutOfMemoryHandler) then
+     (AskOutOfMemoryNotifiers = 0) and Assigned(OutOfMemoryHandler) then
     OutOfMemoryHandler();
   FailuresSeen := Failures;
   AcknowledgeMemoryPressure;

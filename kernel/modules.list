@@ -1196,6 +1196,13 @@ roots Drivers.HidSensorHub
 entry register Drivers.HidSensorHub RegisterHidSensorHubDriver
 rule sub sub:hid.sensor-hub
 
+module virtio-balloon
+description Virtio memory balloon (virtio-balloon)
+roots Drivers.VirtioBalloon
+entry register Drivers.VirtioBalloon RegisterVirtioBalloonDriver
+rule pci pci:v1AF4d1045
+rule pci pci:v1AF4d1002
+
 module virtio-rng
 description Virtio entropy sources (virtio-rng)
 roots Drivers.VirtioRng

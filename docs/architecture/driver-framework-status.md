@@ -78,7 +78,7 @@ From the survey's per-machine gaps and class entries:
 | VC4 display, V3D | Pi 5 | `drivers/gpu/drm/vc4/`, `drivers/gpu/drm/v3d/` |
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` |
-| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` |
+| virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | balloon built ("virtio-balloon" in "As built"); the rest left |
 | Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` |
@@ -94,7 +94,7 @@ in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"); the rest of its rows are left, each a driver of its own:
 Intel's PMC counters, AMD's PMF and sensor fusion hub, the SteelSeries
 keyboard light, the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI, the virtio
-devices listed, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
+devices listed but the balloon, igc, ath11k and ath12k, USB Ethernet, USB audio class 2,
 and DisplayPort alternate mode and MST.
 
 ### As built: the remaining items
@@ -497,6 +497,27 @@ so there is no QEMU test. On the Framework 16 the log says
 for SMBus port selection`, then two adapters (port 0 and 2) and the
 auxiliary one (port 1), unless an operation region claims the ports
 (`Resource conflict; ACPI support missing from driver?`).
+
+**virtio-balloon.** Linux 7.3.7's `virtio_balloon.c`,
+`uapi/linux/virtio_balloon.h` and `mm/balloon.c`, read before and
+compared after: `Drivers.VirtioBalloon` (module `virtio-balloon`,
+`pci:v1AF4d1045` and the transitional `d1002`) with MUST_TELL_HOST,
+STATS_VQ and DEFLATE_ON_OOM: inflate and deflate requests of at most
+256 frame numbers, the host's acknowledgement waited for, deflating
+told before the pages are freed, `actual` written after each step
+(towards_target and update_balloon_size_func's loop), "Out of puff!"
+and 200 ms when the allocator has no page; the stats queue primed
+with one buffer and given a fresh one each time the host takes it
+(free, total and available memory and disk caches, as Linux reports
+without VM event counters); 256 pages given back each time memory runs
+out, before a process is ended (`RegisterOutOfMemoryNotifier`, new in
+`Memory.Pressure`, Linux's `register_oom_notifier`); every page given
+back at suspend to RAM and at removal. FREE_PAGE_HINT, PAGE_REPORTING
+and PAGE_POISON are not accepted (the allocator reports no free
+blocks and poisons no pages). Test: `make virtio-balloon-qemu-test`
+(QEMU's monitor: `balloon 600` on a 1 GiB guest reaches actual 600,
+`balloon 1024` gives everything back, the statistics reach the host:
+10 checks).
 
 What phase 6 found:
 
