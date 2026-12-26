@@ -850,7 +850,7 @@ The TCP/IP stack, the network service, interface state files, the resolver
 
 ### [Network drivers](architecture/network-drivers.md)
 
-e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
+e1000/e1000e, RTL8139, RTL8168/8125, Intel I225/I226 (igc), GENET, Cadence GEM
 
 - [Network drivers](architecture/network-drivers.md#network-drivers-1)
   - Probing ([in Network drivers](architecture/network-drivers.md#network-drivers-1))
@@ -862,6 +862,7 @@ e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
   - [Realtek RTL8139](architecture/network-drivers.md#realtek-rtl8139)
   - [Realtek RTL8168/8111 and RTL8125/8126](architecture/network-drivers.md#realtek-rtl81688111-and-rtl81258126)
     - Firmware patches ([in Realtek RTL8168/8111 and RTL8125/8126](architecture/network-drivers.md#realtek-rtl81688111-and-rtl81258126))
+  - [Intel I225 and I226 (igc; untested on hardware)](architecture/network-drivers.md#intel-i225-and-i226-igc-untested-on-hardware)
   - [Broadcom GENET v5 (untested)](architecture/network-drivers.md#broadcom-genet-v5-untested)
   - [Cadence GEM, the Raspberry Pi 5's Ethernet (untested)](architecture/network-drivers.md#cadence-gem-the-raspberry-pi-5s-ethernet-untested)
 

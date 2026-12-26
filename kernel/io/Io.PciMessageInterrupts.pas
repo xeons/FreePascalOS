@@ -91,6 +91,24 @@ function ConnectPciMessageInterrupt(Device: PPciDevice; Handler: TInterruptHandl
 function ConnectPciExtendedMessageInterrupt(Device: PPciDevice; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
 
+const
+  { The most MSI-X entries ConnectPciExtendedMessageVectors programs. }
+  MaximumExtendedMessageVectors = 16;
+
+{ Connects Handlers[i] with Contexts[i] to entry i of Device's MSI-X
+  table for i below Count (every other entry stays masked) and turns
+  MSI-X on: Linux's pci_enable_msix_range with entries 0..Count-1. False
+  (nothing connected, MSI-X off) if the device has no MSI-X capability,
+  its table has fewer than Count entries, Count is 0 or above
+  MaximumExtendedMessageVectors, or the vectors ran out. Passive level. }
+function ConnectPciExtendedMessageVectors(Device: PPciDevice; Count: LongWord;
+  const Handlers: array of TInterruptHandler; const Contexts: array of Pointer): Boolean;
+{ Takes the vectors ConnectPciExtendedMessageVectors connected away:
+  MSI-X masked and off, the table forgotten, each vector parked for the
+  device's next connection; returns once a handler still running has
+  finished. Passive level. False if Device had none. }
+function DisconnectPciExtendedMessageVectors(Device: PPciDevice): Boolean;
+
 { MSI-X if the device has it, else MSI. }
 function ConnectPciInterrupt(Device: PPciDevice; Handler: TInterruptHandler;
   Context: Pointer): TPciInterruptKind;
@@ -111,6 +129,7 @@ procedure RegisterMessageInterruptPowerHandler;
 implementation
 
 uses
+  Runtime.Memory,
   Memory.DeviceMapping,
   Io.PowerManagement;
 
@@ -240,13 +259,18 @@ begin
 end;
 
 type
-  { An MSI-X table this unit programmed. }
+  { An MSI-X table this unit programmed: entries 0..VectorCount-1 send
+    Messages (one vector, Messages[0], for
+    ConnectPciExtendedMessageInterrupt). }
   TProgrammedTable = record
     Device: PPciDevice;
     Capability: Word;
     Table: PByte;
     EntryCount: LongWord;
-    Message: TInterruptMessage;
+    VectorCount: LongWord;
+    Messages: array[0..MaximumExtendedMessageVectors - 1] of TInterruptMessage;
+    Handlers: array[0..MaximumExtendedMessageVectors - 1] of TInterruptHandler;
+    Contexts: array[0..MaximumExtendedMessageVectors - 1] of Pointer;
     { The mapping the table is in (its page). }
     MapBase: Pointer;
     MapBytes: QWord;
@@ -259,12 +283,13 @@ var
   ProgrammedTables: array[0..MaximumProgrammedTables - 1] of TProgrammedTable;
   ProgrammedTableCount: Integer;
 
-{ Fills Table: every entry masked but the first, which sends Message;
-  then MSI-X on (the legacy line off). }
+{ Fills Table: every entry masked but the first VectorCount, which send
+  Messages; then MSI-X on (the legacy line off). }
 procedure ProgramExtendedTable(const Programmed: TProgrammedTable);
 var
   Control: Word;
   Entry: Integer;
+  EntryAddress: PByte;
 begin
   Control := PciRead16(Programmed.Device, Programmed.Capability + MessageControlOffset);
   { Masked as a whole while the table is filled in. }
@@ -272,10 +297,14 @@ begin
     Control or ExtendedControlFunctionMask or ExtendedControlEnable);
   for Entry := 0 to Programmed.EntryCount - 1 do
     PLongWord(Programmed.Table + Entry * ExtendedEntrySize + ExtendedEntryVectorControl)^ := ExtendedEntryMasked;
-  PLongWord(Programmed.Table + ExtendedEntryAddressLow)^ := LongWord(Programmed.Message.Address);
-  PLongWord(Programmed.Table + ExtendedEntryAddressHigh)^ := LongWord(Programmed.Message.Address shr 32);
-  PLongWord(Programmed.Table + ExtendedEntryData)^ := Programmed.Message.Data;
-  PLongWord(Programmed.Table + ExtendedEntryVectorControl)^ := 0;
+  for Entry := 0 to Integer(Programmed.VectorCount) - 1 do
+  begin
+    EntryAddress := Programmed.Table + Entry * ExtendedEntrySize;
+    PLongWord(EntryAddress + ExtendedEntryAddressLow)^ := LongWord(Programmed.Messages[Entry].Address);
+    PLongWord(EntryAddress + ExtendedEntryAddressHigh)^ := LongWord(Programmed.Messages[Entry].Address shr 32);
+    PLongWord(EntryAddress + ExtendedEntryData)^ := Programmed.Messages[Entry].Data;
+    PLongWord(EntryAddress + ExtendedEntryVectorControl)^ := 0;
+  end;
   PciWrite16(Programmed.Device, PciConfigurationCommand,
     PciRead16(Programmed.Device, PciConfigurationCommand) or PciCommandInterruptDisable);
   PciWrite16(Programmed.Device, Programmed.Capability + MessageControlOffset,
@@ -340,7 +369,10 @@ begin
   Programmed.Capability := Capability;
   Programmed.Table := Table;
   Programmed.EntryCount := EntryCount;
-  Programmed.Message := Message;
+  Programmed.VectorCount := 1;
+  Programmed.Messages[0] := Message;
+  Programmed.Handlers[0] := Handler;
+  Programmed.Contexts[0] := Context;
   ProgramExtendedTable(Programmed);
   if ProgrammedTableCount < MaximumProgrammedTables then
   begin
@@ -394,6 +426,119 @@ begin
   if MapBase <> nil then
     UnmapDeviceMemory(MapBase, MapBytes);
   Result := Result or (Found >= 0);
+end;
+
+{ Maps Device's MSI-X table (its page on): False if it has none. }
+function MapExtendedTable(Device: PPciDevice; out Programmed: TProgrammedTable): Boolean;
+var
+  Capability: Word;
+  Control: Word;
+  TableLocation: LongWord;
+  Bar: TPciBar;
+  TableBytes: QWord;
+  MapStart: QWord;
+  MapOffset: QWord;
+  Table: PByte;
+begin
+  Result := False;
+  ZeroMemory(@Programmed, SizeOf(Programmed));
+  Capability := FindPciCapability(Device, PciCapabilityExtendedMessageInterrupts);
+  if Capability = 0 then
+    Exit;
+  Control := PciRead16(Device, Capability + MessageControlOffset);
+  TableLocation := PciRead32(Device, Capability + ExtendedTableOffset);
+  if not PciReadBar(Device, Integer(TableLocation and ExtendedTableBarMask), Bar) or Bar.IsIoPort then
+    Exit;
+  Programmed.EntryCount := (Control and ExtendedControlTableSizeMask) + 1;
+  TableBytes := QWord(Programmed.EntryCount) * ExtendedEntrySize;
+  MapStart := (Bar.PhysicalAddress + (TableLocation and not ExtendedTableBarMask)) and not QWord($FFF);
+  MapOffset := (Bar.PhysicalAddress + (TableLocation and not ExtendedTableBarMask)) and QWord($FFF);
+  Table := PByte(MapDeviceMemory(MapStart, MapOffset + TableBytes));
+  if Table = nil then
+    Exit;
+  Programmed.MapBase := Table;
+  Programmed.MapBytes := MapOffset + TableBytes;
+  Programmed.Table := Table + MapOffset;
+  Programmed.Device := Device;
+  Programmed.Capability := Capability;
+  Result := True;
+end;
+
+function ConnectPciExtendedMessageVectors(Device: PPciDevice; Count: LongWord;
+  const Handlers: array of TInterruptHandler; const Contexts: array of Pointer): Boolean;
+var
+  Programmed: TProgrammedTable;
+  Index: Integer;
+  Connected: Integer;
+begin
+  Result := False;
+  if (Count = 0) or (Count > MaximumExtendedMessageVectors) or (LongWord(Length(Handlers)) < Count) or
+    (LongWord(Length(Contexts)) < Count) then
+    Exit;
+  if ProgrammedTableCount >= MaximumProgrammedTables then
+    Exit;
+  if not MapExtendedTable(Device, Programmed) then
+    Exit;
+  if Programmed.EntryCount < Count then
+  begin
+    UnmapDeviceMemory(Programmed.MapBase, Programmed.MapBytes);
+    Exit;
+  end;
+  Connected := 0;
+  for Index := 0 to Integer(Count) - 1 do
+  begin
+    if not ConnectPciMessageVector(Device, Handlers[Index], Contexts[Index], Programmed.Messages[Index]) then
+      Break;
+    Programmed.Handlers[Index] := Handlers[Index];
+    Programmed.Contexts[Index] := Contexts[Index];
+    Inc(Connected);
+  end;
+  if Connected < Integer(Count) then
+  begin
+    { The vectors ran out: the ones taken go back. }
+    for Index := 0 to Connected - 1 do
+      DisconnectPciMessageVector(Device, Programmed.Handlers[Index], Programmed.Contexts[Index],
+        Programmed.Messages[Index]);
+    UnmapDeviceMemory(Programmed.MapBase, Programmed.MapBytes);
+    Exit;
+  end;
+  Programmed.VectorCount := Count;
+  ProgramExtendedTable(Programmed);
+  ProgrammedTables[ProgrammedTableCount] := Programmed;
+  Inc(ProgrammedTableCount);
+  Result := True;
+end;
+
+function DisconnectPciExtendedMessageVectors(Device: PPciDevice): Boolean;
+var
+  Index: Integer;
+  Found: Integer;
+  Programmed: TProgrammedTable;
+begin
+  Result := False;
+  Found := -1;
+  for Index := 0 to ProgrammedTableCount - 1 do
+    if ProgrammedTables[Index].Device = Device then
+    begin
+      Found := Index;
+      Break;
+    end;
+  if Found < 0 then
+    Exit;
+  Programmed := ProgrammedTables[Found];
+  for Index := Found to ProgrammedTableCount - 2 do
+    ProgrammedTables[Index] := ProgrammedTables[Index + 1];
+  Dec(ProgrammedTableCount);
+  { Masked as a whole and off. }
+  PciWrite16(Device, Programmed.Capability + MessageControlOffset,
+    (PciRead16(Device, Programmed.Capability + MessageControlOffset) or ExtendedControlFunctionMask) and
+    not ExtendedControlEnable);
+  for Index := 0 to Integer(Programmed.VectorCount) - 1 do
+    DisconnectPciMessageVector(Device, Programmed.Handlers[Index], Programmed.Contexts[Index],
+      Programmed.Messages[Index]);
+  { After the waits: no handler reads the table any more. }
+  UnmapDeviceMemory(Programmed.MapBase, Programmed.MapBytes);
+  Result := True;
 end;
 
 function ConnectPciInterrupt(Device: PPciDevice; Handler: TInterruptHandler;

@@ -82,6 +82,7 @@ Kernel.Interrupts:
 Io.InterruptRouting
 Io.PciMessageInterrupts
 Io.PciLineInterrupts
+Io.PciLinkStates
 
 [subject the device manager]
 Io.DeviceNodes

@@ -80,7 +80,7 @@ From the survey's per-machine gaps and class entries:
 | DWC2 | Pi 5 | `drivers/usb/dwc2/` |
 | EHCI | QEMU, older machines | `drivers/usb/host/ehci-hcd.c`, `ehci-pci.c` | built: "The USB core and EHCI" in "As built"; isochronous, runtime power and sleep left |
 | virtio-mmio, console, balloon, sound, fs/9p, iommu | QEMU | `drivers/virtio/virtio_mmio.c`, `virtio_balloon.c`, `drivers/char/virtio_console.c`, `sound/virtio/`, `fs/fuse/virtio_fs.c`, `drivers/iommu/virtio-iommu.c` | all built ("virtio-balloon", "virtio-mmio", "virtio-console", "virtio-sound", "virtio-9p", "virtio-fs" and "virtio-iommu" in "As built") |
-| Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` |
+| Intel I225/I226 Ethernet | common | `drivers/net/ethernet/intel/igc/` | built: every device of `igc_pci_tbl`, MSI-X/MSI/line, EEE, LEDs, suspend, runtime power, PCI error recovery, a reset health reporter; replayed against Linux's own hardware layer ([network-drivers.md](network-drivers.md), "Intel I225 and I226"); PTP/TSN not built, real-card checks left |
 | Qualcomm Wi-Fi beyond ath10k | common | `drivers/net/wireless/ath/ath11k/`, `ath12k/` |
 | USB Ethernet | common | `drivers/net/usb/cdc_ether.c`, `cdc_ncm.c`, `r8152.c`, `ax88179_178a.c` | usbnet, cdc_ether, rndis_host, cdc_ncm, ax88179_178a and r8152 (RTL8152 to RTL8159, firmware, the configuration choice) built ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB Ethernet"); real-adapter checks left |
 | USB audio class 2 | common | `sound/usb/` | UAC1, UAC2 and UAC3 (BADD too) built: formats, clocks, rates, explicit and implicit feedback, the mixer's volume and gain, quirks ([driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md), "USB audio class 2 and 3"); untested on a real UAC2 device |
@@ -93,10 +93,10 @@ SMBus and the kernel's side of capsule updates are built ("Watchdogs",
 "Clocks and alarms" and "The PIIX4 SMBus" in "As built" below; capsules
 in [firmware-variables.md](firmware-variables.md), "Capsules and the
 ESRT"), and since then Intel's PMC core, AMD's PMF and sensor fusion
-hub, SteelSeries, the virtio devices, EHCI, USB Ethernet and USB audio
-class 2 and 3 (each in "As built" below); the rest of its rows are left,
+hub, SteelSeries, the virtio devices, EHCI, USB Ethernet, USB audio
+class 2 and 3 and igc (each in "As built" below); the rest of its rows are left,
 each a driver of its own: the Pi 5's brcmfmac, VC4/V3D and DWC2, EHCI's
-isochronous transfers and sleep, igc, ath11k and ath12k, and DisplayPort
+isochronous transfers and sleep, ath11k and ath12k, and DisplayPort
 alternate mode and MST.
 
 ### As built: the remaining items
