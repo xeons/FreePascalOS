@@ -563,6 +563,10 @@ begin
   Data[3] := Ath11kWmiTlvHeader(WmiTagArrayStruct, 0);
   Check((Ath11kWmiTlvParse(@Data[0], 16, @Table[0]) = 0) and (Table[WmiTagArrayUint32] = @Data[1]) and
     (Table[WmiTagArrayStruct] = @Data[4]), 'ath11k wmi: the TLVs found by tag');
+  { ath11k_wmi_tlv_iter_parse overwrites: the last TLV of a tag is kept. }
+  Data[3] := Ath11kWmiTlvHeader(WmiTagArrayUint32, 0);
+  Check((Ath11kWmiTlvParse(@Data[0], 16, @Table[0]) = 0) and (Table[WmiTagArrayUint32] = @Data[4]),
+    'ath11k wmi: the last TLV of a tag is the one kept, as Linux''s tb[tag] = ptr');
   Check(Ath11kWmiTlvParse(@Data[0], 14, @Table[0]) = Ath11kWmiErrorInvalid,
     'ath11k wmi: a TLV header cut short is refused');
   Check(Ath11kWmiTlvParse(@Data[0], 10, @Table[0]) = Ath11kWmiErrorInvalid,

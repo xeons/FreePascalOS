@@ -157,7 +157,7 @@ function Ath11kWmiConnect(var Wmi: TAth11kWmi): Integer;
 procedure Ath11kWmiReceive(var Wmi: TAth11kWmi; Data: PByte; Length: LongWord);
 { ath11k_wmi_tlv_iter with wmi.c's minimum lengths. }
 function Ath11kWmiTlvWalk(Data: PByte; Length: LongWord; Visit: TAth11kWmiTlvVisit; Context: Pointer): Integer;
-{ ath11k_wmi_tlv_parse: the first TLV of each tag (below WMI_TAG_MAX)
+{ ath11k_wmi_tlv_parse: the last TLV of each tag (below WMI_TAG_MAX)
   into Table, nil where none. }
 function Ath11kWmiTlvParse(Data: PByte; Length: LongWord; Table: PPointer): Integer;
 { ath11k_wmi_cmd_send: Payload (Length bytes, TLVs) as CommandId on the
@@ -260,7 +260,8 @@ end;
 
 function ParseVisit(Context: Pointer; Tag, Length: Word; Data: PByte): Integer;
 begin
-  if (Tag < WmiTagMax) and (PPointer(Context)[Tag] = nil) then
+  { ath11k_wmi_tlv_iter_parse: tb[tag] = ptr, the last of a tag kept. }
+  if Tag < WmiTagMax then
     PPointer(Context)[Tag] := Data;
   Result := 0;
 end;

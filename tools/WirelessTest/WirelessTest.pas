@@ -84,6 +84,9 @@ uses
   WirelessTest.QualcommWlan,
   WirelessTest.QualcommDataPath,
   WirelessTest.QualcommWmiCommands,
+  WirelessTest.QualcommWmiEvents,
+  WirelessTest.QualcommRxDescriptors,
+  WirelessTest.QualcommMac,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -435,5 +438,8 @@ begin
   TestQualcommWlan;
   TestQualcommDataPath;
   TestQualcommWmiCommands;
+  TestQualcommWmiEvents;
+  TestQualcommRxDescriptors;
+  TestQualcommMac;
   FinishChecks('WIRELESS TEST');
 end.

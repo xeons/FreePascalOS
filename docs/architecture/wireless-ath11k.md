@@ -73,6 +73,17 @@ MHI) are in the generated parameter table but have no bus driver.
     host test's includes `WirelessTest.QualcommWlanLayouts.inc` (every
     record's size and offsets), `WirelessTest.QualcommHalTrace.inc` and
     `WirelessTest.QualcommWmiTrace.inc` (below).
+  - `QualcommWireless.RxDescriptors` by the same run
+    (`qualcomm_rx_descriptors.py`): `hw.c`'s RX descriptor accessors
+    (every `rx_desc_*` member of `struct ath11k_hw_ops`,
+    `mpdu_info_get_peerid`, `tx_mesh_enable`) for the IPQ8074 (QCA6390),
+    QCN9074 and WCN6855 layouts, each body matched to one of the shapes
+    `hw.c` uses and stopped on any other, the offsets and masks as gcc
+    has them, and each operations table's functions
+    (`Ath11kRxDescriptorOperations(Ath11kOperations*)`).
+  - `QualcommWireless.MacTables.inc` (`qualcomm_mac_tables.py`):
+    `mac.c`'s three channel tables with `CHAN2G`/`5G`/`6G`'s power and
+    antenna gain, and `ath11k_legacy_rates`.
 - Pure, host-tested: `QualcommWireless.Hardware` (the device table, the
   revision read, the MSI users of `pcic.c`, the windowed register
   access, `ath11k_pci_sw_reset`, the MHI configurations),
@@ -99,7 +110,24 @@ MHI) are in the generated parameter table but have no bus driver.
   vdev create and delete, probe request OUI, DFS phy error offload, LRO
   seeds, scan channel list, scan start with `ath11k_wmi_start_scan_init`
   and what `ath11k_mac_op_hw_scan` fills, scan stop, station power save
-  parameters, current country; not called by the driver yet).
+  parameters, current country), `QualcommWireless.WmiPeerCommands` (the
+  commands of a connection: vdev start and restart, up, down, stop; peer
+  create, delete, parameters, TID flush, RX reorder queue, association;
+  key installation; management frames by reference; power save mode,
+  keep-alive, WMM; not called by the driver yet),
+  `QualcommWireless.WmiEvents` (`wmi.c`'s `ath11k_pull_*` functions of a
+  station's events: scan, management RX with the frame's place,
+  management TX completion, vdev start response, stopped and deleted,
+  peer deleted, key installed, peer association confirmed, roam,
+  kick-out, both regulatory channel lists with their 2.4, 5 and 6 GHz AP
+  and client rules), `QualcommWireless.Mac` (a radio as `mac.c` and
+  `reg.c` drive it up to scanning: `ath11k_mac_setup_channels_rates`'
+  channels in the phy's range, the regulatory rules applied as cfg80211
+  does to a 20 MHz channel, `ath11k_mac_op_start`, `ath11k_reg_update_chan_list`,
+  `ath11k_mac_op_add_interface` for a station, `ath11k_mac_op_hw_scan`
+  with `ath11k_start_scan`, the stop, abort and timeout, `ath11k_scan_event`'s
+  state machine, `ath11k_mgmt_rx_event` into frames for the wireless
+  layer; waits, frames and the scan's end through a platform record).
 - Kernel: `Drivers.QualcommWireless` (PCI, MSI, DMA, firmware files, the
   thread).
 
@@ -156,9 +184,26 @@ MHI) are in the generated parameter table but have no bus driver.
    RXDMA refill, MAC buffer, error destination and monitor rings, about
    6100 RX buffers of 2 KiB carved from 64 KiB DMA chunks, the HTT SRNG
    set-up messages, the monitor descriptor banks on chips with one
-   RXDMA per MAC). The driver says `wmi ready` with the MAC address and
-   stops: the data path's interrupt servicing and the adapter are not
-   written (below).
+   RXDMA per MAC). The driver says `wmi ready` with the MAC address.
+9. The radio (`ath11k_mac_register`, then what mac80211 asks first):
+   the regulatory channel list the firmware sent during WMI's start
+   (kept until the radio exists, `ab->reg_info_store`) applied to the
+   channels; on `current_cc_support` chips (WCN6855) the SMBIOS country
+   sent with `WMI_SET_CURRENT_COUNTRY_CMDID` (`failed set cc code for
+   mac register`), whose answer is a new channel list; `ath11k_mac_op_start`
+   (PMF QoS, dynamic bandwidth, the probe OUI with the spoofing service,
+   ARP AC override, DFS offload, mesh multicast, the chain masks, the
+   scan channel list, LRO seeds from the kernel's random numbers, idle
+   power save; `the radio did not start`); the station's vdev 0 with
+   native Wi-Fi encap and decap, NSS, the three station power save
+   parameters, power save off and the RTS threshold (`the station
+   interface was not created`). The adapter is registered (`adapter
+   registered: N + N + N channels; scanning only`) and the thread loops:
+   the interrupt's work every 100 ms or on the MSI, the wireless layer's
+   requests (its routines wait on the thread: scan, cancel), the scan's
+   timeout. Joining, keys and frames to send are refused with the
+   reason (`join refused: connecting ... is not written yet`) until the
+   data path at run time and the connection are written (below).
 
 One thread does all of it. The MSI handler only queues a deferred call;
 the deferred call signals the thread's event; every wait of MHI, the
@@ -175,7 +220,10 @@ ath11k 03:00.0 17cb:1103: ath11k: board_id 0xff
 ath11k 03:00.0 17cb:1103: firmware ready: wcn6855 hw2.1, chip_id 0x2, board_id 0xff, fw_version 0x110cffff
 ath11k 03:00.0 17cb:1103: htc ready: 1 credits of 1792 bytes
 ath11k 03:00.0 17cb:1103: wmi ready: xx:xx:xx:xx:xx:xx, radios 1, rf chains 2, htt 3.N
-ath11k 03:00.0 17cb:1103: the data path (dp.c, dp_rx.c, dp_tx.c) and the adapter (mac.c, reg.c) are not written yet; no adapter
+ath11k 03:00.0 17cb:1103: the data path at run time (dp_rx.c, dp_tx.c) is not written yet: scanning only
+ath11k 03:00.0 17cb:1103: the PPDU stats request waits for the data path at run time: 0
+ath11k 03:00.0 17cb:1103: the monitor status ring's default filter waits for the data path at run time: 0
+ath11k 03:00.0 17cb:1103: adapter registered: N + N + N channels; scanning only (connecting is not written yet)
 ```
 
 `could not load ath11k/.../amss.bin (make wifi-firmware, then make
@@ -256,7 +304,35 @@ the repository.
   6 GHz channel and 11d priority, SSIDs with a random address and a
   duration, two stops, power save, country) with and without the
   per-channel scan and passive start time services, every byte and the
-  scan timeout compared.
+  scan timeout compared; 29 more for a connection (vdev start and
+  restart with HE160 and 80+80 centres, up with a transmitting BSSID,
+  down, stop, the peer commands, association with and without hardware
+  crypto and the legacy, HT, VHT and HE rate sets, keys, management
+  frames by reference with and without off-channel TX, power save, WMM,
+  keep-alive).
+- `WirelessTest.QualcommWmiEvents`: Linux's `ath11k_pull_*` functions
+  compiled on the host over `ath11k_wmi_tlv_iter` and its policy
+  (`qualcomm_wmi_event_trace.py`) on 21 events built with `wmi.h`'s
+  structures (a scan event, two in one message where the last is the one
+  kept, one too short, one missing; a beacon with a second byte array,
+  no frame, a frame longer than the event; every connection event; both
+  regulatory lists with 2.4, 5 and 6 GHz rules including a 6 GHz rule in
+  the 5 GHz list, none, too many), the result and its bytes compared.
+- `WirelessTest.QualcommRxDescriptors`: the 91 accessors of `hw.c`
+  compiled on the host on four pseudo-random descriptors, each through
+  the operations table that names it, compared with
+  `QualcommWireless.RxDescriptors` (values, pointers as offsets, the
+  end-TLV copy, length store and mesh enable as hashes).
+- `WirelessTest.QualcommMac`: a modelled WCN6855 (one pdev, two chains,
+  2.4 to 7.1 GHz): every channel of the three tables, the regulatory
+  rules (a channel outside every rule disabled, powers, DFS, bandwidth
+  limits, the 6 GHz indoor client's rules), the capabilities handed to
+  the wireless layer, `ath11k_mac_op_start`'s and
+  `ath11k_mac_op_add_interface`'s commands in Linux's order, a scan the
+  firmware starts with a foreign channel and a beacon (2437 MHz, -55
+  dBm, 1 Mbit/s) and completes, a second refused while it runs, a
+  cancelled one, one past its time that the firmware never answers, one
+  never started.
 
 QEMU has none of these chips; the driver itself is only built and
 loaded by the module tests.
@@ -274,19 +350,28 @@ In Linux's order after the unified ready event:
   `hal_rx.c` and `hal_tx.c`, the shadow pointer timers; the scatter
   WBM idle list (`ath11k_dp_scatter_idle_link_desc_setup`, only for
   idle lists of 2 MiB and more: none of the PCI chips).
-- `mac.c` into `Wireless.Adapters`: the pdev parameters of
-  `ath11k_mac_op_start` (with the builders of `QualcommWireless.WmiCommands`),
-  `ath11k_reg_update_chan_list` into the scan channel list, vdev
-  create, the scan with its WMI scan events and management RX events
-  as BSS reports, the adapter registration with the capabilities of the
-  pdev and the regulatory rules, a request queue from the wireless
-  layer's thread to the driver's; connect (vdev start, peer create,
-  management TX, peer assoc, vdev up) with WPA2 and WPA3-SAE keys, power
-  save, rate reports.
-- `reg.c`: `WMI_REG_CHAN_LIST_CC(_EXT)_EVENTID` (handed to the
-  platform's event handler today) into the bands' channel flags, and
-  the SMBIOS country (`Qmi.SmbiosAlpha2`, read but not yet applied;
-  `Ath11kWmiSetCurrentCountry` is ready) on `current_cc_support` chips.
+  The RX descriptor accessors are done (`QualcommWireless.RxDescriptors`);
+  `dp_rx.c`'s processing over them is not.
+- `mac.c`, the connection: the builders and the events' readers are
+  written and compared with Linux (`WmiPeerCommands`, `WmiEvents`); left
+  is `ath11k_mac_op_sta_state` and `bss_info_changed` driving them
+  (vdev start on the BSS channel, peer create and the peer map from HTT,
+  management TX by reference with its DMA mapping held until the TX
+  completion event, peer assoc from the association response's
+  elements, vdev up, `ath11k_mac_op_set_key` for WPA2 and WPA3-SAE with
+  PMF, the REO queue set-up per TID, power save, rate reports from the
+  PPDU stats, disconnect through vdev down, peer delete, vdev stop), and
+  the routines of `Wireless.Adapters` that now refuse with the reason
+  (`Join`, `Associated`, `TransmitManagement`, `TransmitData`, `SetKey`,
+  `SetRadio` off: `ath11k_mac_op_stop`).
+- `mac.c` and `reg.c`, smaller pieces: the HT, VHT and HE capability
+  elements of `ath11k_mac_setup_ht_vht_cap` and `ath11k_mac_setup_he_cap`
+  (the adapter is registered without them, so probe requests carry
+  none), the 11d scan of `WMI_TLV_SERVICE_11D_OFFLOAD` chips, cfg80211's
+  automatic bandwidth across neighbouring rules (a rule's own maximum
+  bandwidth is taken), the ETSI weather radar split and channels that
+  fit only 10 or 5 MHz (disabled here), radios after the first (QCN9074
+  DBS).
 - Multiple MSI vectors for the copy engines and DP groups: the kernel
   connects one plain MSI (multi-vector is MSI-X only), so every chip
   runs on `msi_config_one_msi`; the copy engines' MSI data follow it.
