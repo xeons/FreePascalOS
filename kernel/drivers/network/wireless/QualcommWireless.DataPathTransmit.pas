@@ -90,6 +90,20 @@ const
   Ieee80211QosControlTidMask = $0F;
 
 type
+  { struct dp_rx_tid: a TID's REO queue descriptor. }
+  TAth11kReceiveTid = record
+    Active: Boolean;
+    Tid: Byte;
+    BaWindowSize: LongWord;
+    { The allocation and the descriptor in it (HAL_LINK_DESC_ALIGN). }
+    Unaligned: PByte;
+    UnalignedBus: QWord;
+    UnalignedSize: LongWord;
+    Descriptor: PByte;
+    Bus: QWord;
+    Size: LongWord;
+  end;
+
   { struct ath11k_peer, with what the station uses of it. }
   TAth11kPeer = record
     Used: Boolean;
@@ -111,9 +125,8 @@ type
     KeyInstalled: array[0..3] of Boolean;
     KeyPairwise: array[0..3] of Boolean;
     KeyCipher: array[0..3] of LongWord;
-    { The REO queues of the TIDs (struct dp_rx_tid; set up by the
-      data path's receive side). }
-    TidsReady: Boolean;
+    { The REO queues of the TIDs 0 to IEEE80211_NUM_TIDS (rx_tid[]). }
+    Tids: array[0..16] of TAth11kReceiveTid;
   end;
   PAth11kPeer = ^TAth11kPeer;
 
@@ -285,6 +298,8 @@ function Ath11kDpHttPeerMessage(var Transmit: TAth11kDpTransmit; MessageType: Lo
 function Ath11kPeerFind(var Transmit: TAth11kDpTransmit; VdevId: LongInt; const Address: array of Byte): PAth11kPeer;
 function Ath11kPeerFindByAddress(var Transmit: TAth11kDpTransmit; const Address: array of Byte): PAth11kPeer;
 function Ath11kPeerFindById(var Transmit: TAth11kDpTransmit; PeerId: LongWord): PAth11kPeer;
+{ The REO queues of Peer freed (ath11k_dp_rx_tid_mem_free per TID). }
+procedure Ath11kPeerFreeTids(var Transmit: TAth11kDpTransmit; var Peer: TAth11kPeer);
 { ath11k_dp_get_mac_addr. }
 procedure Ath11kDpMacAddress(Low32, High16: LongWord; out Address: array of Byte);
 
@@ -874,6 +889,22 @@ begin
   Report(Transmit, 'peer map: no room in the peer list for peer id ', PeerId);
 end;
 
+{ ath11k_dp_rx_tid_mem_free of every TID still set up: once the peer is
+  gone the firmware no longer reaches its REO queues. }
+procedure Ath11kPeerFreeTids(var Transmit: TAth11kDpTransmit; var Peer: TAth11kPeer);
+var
+  Tid: Integer;
+begin
+  for Tid := 0 to High(Peer.Tids) do
+    if Peer.Tids[Tid].Active then
+    begin
+      Transmit.Dp^.Platform.FreeDma(Transmit.Dp^.Platform.Context, Peer.Tids[Tid].Unaligned,
+        Peer.Tids[Tid].UnalignedSize, Peer.Tids[Tid].UnalignedBus);
+      Peer.Tids[Tid].Unaligned := nil;
+      Peer.Tids[Tid].Active := False;
+    end;
+end;
+
 procedure PeerUnmapEvent(var Transmit: TAth11kDpTransmit; PeerId: LongWord);
 var
   Peer: PAth11kPeer;
@@ -884,6 +915,7 @@ begin
     Report(Transmit, 'peer-unmap-event: unknown peer id ', PeerId);
     Exit;
   end;
+  Ath11kPeerFreeTids(Transmit, Peer^);
   ZeroMemory(Peer, SizeOf(TAth11kPeer));
   Peer^.VdevId := -1;
   if Assigned(Transmit.Platform.PeersChanged) then

@@ -209,7 +209,8 @@ DP_RX_C = ['ath11k_dp_rxbufs_replenish', 'ath11k_dp_rxdma_ring_buf_setup', 'ath1
            'ath11k_dp_rx_pdev_alloc', 'ath11k_dp_rx_pdev_mon_attach']
 DP_TX_C = ['ath11k_dp_tx_get_ring_id_type', 'ath11k_dp_tx_htt_srng_setup', 'ath11k_dp_tx_htt_rx_filter_setup',
            'ath11k_dp_tx_status_parse', 'ath11k_dp_tx_htt_h2t_ppdu_stats_req']
-HAL_RX_C = ['ath11k_hal_reo_init_cmd_ring', 'ath11k_hal_rx_buf_addr_info_set']
+HAL_RX_C = ['ath11k_hal_reo_init_cmd_ring', 'ath11k_hal_rx_buf_addr_info_set', 'ath11k_hal_reo_set_desc_hdr',
+            'ath11k_hal_reo_qdesc_size', 'ath11k_hal_reo_qdesc_setup']
 HAL_TX_C = ['ath11k_hal_tx_set_dscp_tid_map', 'ath11k_hal_tx_init_data_ring', 'ath11k_hal_tx_cmd_desc_setup']
 HW_C = ['ath11k_hw_ipq8074_reo_setup', 'ath11k_hw_wcn6855_reo_setup', 'ath11k_hw_ipq5018_reo_setup']
 
@@ -280,12 +281,20 @@ TX_STATUSES = [
 ]
 PEER_MAPS = [(0x01020304, 0x0506), (0xaabbccdd, 0xeeff)]
 PPDU_REQUESTS = [(0, 1, 0xe67), (1, 2, 0xffff)]
+# tid, ba_window_size, start_seq, pn type (ath11k_hal_reo_qdesc_setup), the size from qdesc_size.
+QUEUES = [(0, 1, 0, 0), (16, 1, 0, 0), (5, 256, 0x123, 1), (7, 64, 0x1000, 0), (16, 0, 0xfff, 1), (3, 210, 5, 1)]
 
 RUNTIME_HELPERS = r"""
 static void runtime_dump(const char *name, const void *p, int n)
 {
 	const u8 *b = p; int i;
 	printf("RUNTIME %s ", name);
+	for (i = 0; i < n; i++) printf("%02x", b[i]);
+	printf("\n");
+}
+static void runtime_hex(const void *p, int n)
+{
+	const u8 *b = p; int i;
 	for (i = 0; i < n; i++) printf("%02x", b[i]);
 	printf("\n");
 }
@@ -318,6 +327,11 @@ def runtime_main():
         lines.append('trace_at = 0; trace[0] = 0; arv.pdev_idx = %d; ab->hw_params.num_rxdma_per_pdev = %d; '
                      'printf("RUNTIME ppdu%d %%d ", ath11k_dp_tx_htt_h2t_ppdu_stats_req(&arv, 0x%x)); '
                      'printf("%%s\\n", trace);' % (pdev, per_pdev, index, mask))
+    for index, (tid, ba, ssn, pn) in enumerate(QUEUES):
+        size = 'ath11k_hal_reo_qdesc_size(%s, %d)' % ('DP_BA_WIN_SZ_MAX' if tid != 16 else str(ba), tid)
+        lines.append('{ u8 q[1024]; u32 n = %s; memset(q, 0xcc, sizeof(q)); '
+                     'ath11k_hal_reo_qdesc_setup(q, %d, %d, %d, %d); printf("RUNTIME queue%d %%u ", n); '
+                     'runtime_hex(q, n); }' % (size, tid, ba, ssn, pn, index))
     lines.append('}')
     return '\n'.join(lines)
 
@@ -338,8 +352,14 @@ def write_runtime(generator, runtime):
     out.append(',\n'.join('    ($%X, $%X)' % pair for pair in PEER_MAPS) + ');')
     out.append('  Ath11kRuntimePpduRequests: array[0..%d, 0..2] of LongWord = (' % (len(PPDU_REQUESTS) - 1))
     out.append(',\n'.join('    (%d, %d, $%X)' % row for row in PPDU_REQUESTS) + ');')
+    out.append('  Ath11kRuntimeQueues: array[0..%d, 0..3] of LongWord = (' % (len(QUEUES) - 1))
+    out.append(',\n'.join('    (%d, %d, $%X, %d)' % row for row in QUEUES) + ');')
     out.append('  Ath11kRuntimeResults: array[0..%d] of string = (' % (len(runtime) - 1))
-    out.append(',\n'.join("    '%s'" % line.rstrip() for line in runtime) + ');')
+    rows = []
+    for line in runtime:
+        line = line.rstrip()
+        rows.append("    '" + "' +\n      '".join(line[i:i + 100] for i in range(0, len(line), 100)) + "'")
+    out.append(',\n'.join(rows) + ');')
     generator.write(os.path.join(generator.HERE, 'WirelessTest.QualcommDpRuntimeTrace.inc'), out)
 
 
@@ -363,6 +383,8 @@ def dp_trace(generator, linux):
     core_h = generator.strip_comments(open(os.path.join(base, 'core.h')).read())
     for define in re.findall(r'^#define (?:MAX_RADIOS)\b.*$', core_h, re.M):
         program.add(None, define)
+    program.add(None, 'enum wme_ac { WME_AC_BE, WME_AC_BK, WME_AC_VI, WME_AC_VO, WME_NUM_AC };')
+    program.add(None, qualcomm_wmi_trace.function_text(core_h, 'ath11k_tid_to_ac'))
     dp_h = generator.strip_comments(open(os.path.join(base, 'dp.h')).read())
     for item in generator.parse_file(os.path.join(base, 'dp.h'), 'dp.h'):
         if item.kind in ('define', 'enum'):

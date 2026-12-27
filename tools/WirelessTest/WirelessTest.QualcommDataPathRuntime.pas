@@ -45,7 +45,8 @@ uses
   QualcommWireless.Hal,
   QualcommWireless.DataPath,
   QualcommWireless.DataPathTransmit,
-  QualcommWireless.DataPathReceive;
+  QualcommWireless.DataPathReceive,
+  QualcommWireless.ReceiveQueues;
 
 {$I WirelessTest.QualcommDpRuntimeTrace.inc}
 
@@ -482,9 +483,35 @@ begin
     'ath11k dp rx: a middle subframe with a rebuilt QoS header');
 end;
 
+{ ath11k_hal_reo_qdesc_size and ath11k_hal_reo_qdesc_setup against
+  Linux's compiled ones. }
+procedure CompareQueues;
+var
+  Index: Integer;
+  Queue: array[0..1023] of Byte;
+  Size: LongWord;
+  Tid: Byte;
+begin
+  for Index := 0 to High(Ath11kRuntimeQueues) do
+  begin
+    Tid := Ath11kRuntimeQueues[Index, 0];
+    if Tid = HalDescReoNonQosTid then
+      Size := Ath11kHalReoQueueDescriptorSize(Ath11kRuntimeQueues[Index, 1], Tid)
+    else
+      Size := Ath11kHalReoQueueDescriptorSize(DpBaWinSzMax, Tid);
+    FillChar(Queue, SizeOf(Queue), $CC);
+    Ath11kHalReoQueueDescriptorSetup(@Queue[0], Tid, Ath11kRuntimeQueues[Index, 1], Ath11kRuntimeQueues[Index, 2],
+      Ath11kRuntimeQueues[Index, 3]);
+    Check(IntToStr(Size) + ' ' + Hex(@Queue[0], Size) = LinuxResult('queue' + IntToStr(Index)),
+      'ath11k dp rx: REO queue descriptor ' + IntToStr(Index) + ' (TID ' + IntToStr(Tid) + ') as ' +
+      'ath11k_hal_reo_qdesc_setup writes it');
+  end;
+end;
+
 procedure TestQualcommDataPathRuntime;
 begin
   CompareLinux;
+  CompareQueues;
   ModelledTransmit;
   Undecap;
 end;
