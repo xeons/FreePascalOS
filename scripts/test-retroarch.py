@@ -359,7 +359,8 @@ def test_fresh():
 BROKEN_GPU = 'FPOS_EGL_TEST_GPU_DROPS_DRAWS=1'
 BROKEN_GPU_REFUSED = (r'MESA-EGL: warning: freepascalos: the test GPU \(FPOS_EGL_TEST_GPU_DROPS_DRAWS\) does not draw: '
                       r'a clear to 0x3399CC read back 0x123456 at \(0, 0\), the image\'s earlier contents: '
-                      r'nothing was drawn; falling back to software')
+                      r'nothing was drawn; a linear image: a clear to 0x3399CC read back 0x123456 at \(0, 0\), '
+                      r'the image\'s earlier contents: nothing was drawn; falling back to software')
 
 
 def test_broken_gpu():
@@ -374,6 +375,8 @@ def test_broken_gpu():
     expect_in_log(BROKEN_GPU_REFUSED, 'broken GPU: EGL refuses the GPU that does not draw', 40)
     expect_in_log(r'\[FreePascalOS\] Mesa\'s driver: swrast; video driver "freepascalos" by default',
                   'broken GPU: Mesa falls back to software, so "freepascalos" is the default video driver', 40)
+    expect_in_log(r'retroarch: Mesa\'s driver swrast, video driver "freepascalos" by default',
+                  'broken GPU: the choice on the standard error (the session\'s log keeps it)', 20)
     expect_in_log(r'\[FreePascalOS\] Software video: the display server scales the frames',
                   'broken GPU: the freepascalos video driver runs', 20)
     time.sleep(8)
@@ -390,6 +393,8 @@ def test_broken_gpu():
     start_retroarch({'video_driver': 'gl', 'menu_driver': 'ozone'}, environment=BROKEN_GPU)
     expect_in_log(BROKEN_GPU_REFUSED, 'broken GPU, gl: EGL refuses the GPU that does not draw', 40)
     expect_in_log(r'\[GL\] Found GL context: "freepascalos"', 'broken GPU, gl: its context driver', 40)
+    expect_in_log(r'retroarch: OpenGL through EGL on Mesa\'s swrast, \d+x\d+',
+                  'broken GPU, gl: Mesa\'s driver drawing on the standard error', 20)
     expect_in_log(r'\[testcore\] frame 120', 'broken GPU, gl: the core runs frames', 40)
     time.sleep(1)
     shown, counts = colour_bars_shown(screenshot('broken-gpu-gl'))

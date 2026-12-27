@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/gfx/drivers/fpos_gfx.c
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,692 @@
 +/*  RetroArch - A frontend for libretro.
 + *  Copyright (C) 2026 - Brandon Scott
 + *
@@ -32,6 +32,7 @@
 + * Vulkan switch to those themselves. */
 +
 +#include <stdint.h>
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
 +#include <time.h>
@@ -651,8 +652,15 @@
 +         chosen = "gl";
 +      RARCH_LOG("[FreePascalOS] Mesa's driver: %s; video driver \"%s\" by default.\n",
 +            driver ? driver : "unknown", chosen);
++      /* Also on the standard error, which the session's log keeps
++       * without --verbose */
++      fprintf(stderr, "retroarch: Mesa's driver %s, video driver \"%s\" by default\n",
++            driver ? driver : "unknown", chosen);
 +      eglTerminate(egl_display);
 +   }
++   else
++      fprintf(stderr, "retroarch: EGL did not start (0x%x), video driver \"%s\" by default\n",
++            (unsigned)eglGetError(), chosen);
 +   fpos_display_disconnect(&display);
 +#else
 +   chosen = "freepascalos";

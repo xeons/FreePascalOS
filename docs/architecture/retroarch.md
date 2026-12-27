@@ -94,7 +94,10 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   `eglGetDisplayDriverName` ("swrast": `freepascalos`, else `gl`; EGL
   says "swrast" too for a GPU whose screen fails Mesa's draw check,
   intel-graphics.md "Presenting GPU frames", so a GPU that draws nothing
-  gets the software driver, not a blank `gl` window); a
+  gets the software driver, not a blank `gl` window). The choice, and
+  which of Mesa's drivers an OpenGL context draws with (`retroarch:
+  OpenGL through EGL on Mesa's iris, 960x720`), are also printed on the
+  standard error, which the session's log keeps without `--verbose`; a
   configuration that names a driver keeps it (a `retroarch.cfg` saved
   before this driver says `gl`: change Settings > Drivers > Video or
   delete the line). Cores that render with OpenGL or Vulkan switch to
