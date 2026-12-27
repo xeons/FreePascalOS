@@ -1008,7 +1008,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: module-loader-host-test touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test fuse-client-test scheduler-policy-test responsiveness-policy-test clock-page-test capsule-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test firmware-description-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test audio-equalizer-test usb-descriptor-test igc-test usb-audio-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test typec-dp-test dp-mst-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
+test: module-loader-host-test touchpad-test intel-touchpad-test amd-zen-fixes-test touchpad-gesture-test docs-check interrupt-handler-check kpi-check unsigned-loop-check result-name-check incremental-inline-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test fuse-client-test scheduler-policy-test responsiveness-policy-test clock-page-test capsule-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test firmware-description-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test vc4-test audio-resampler-test audio-equalizer-test usb-descriptor-test igc-test usb-audio-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test typec-dp-test dp-mst-test rtsx-usb-test memstick-legacy-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test i2c-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -2355,6 +2355,22 @@ $(DISPLAY_AUDIO_TEST): tools/DisplayAudioTest/DisplayAudioTest.pas kernel/driver
 
 display-audio-test: $(DISPLAY_AUDIO_TEST)
 	$(DISPLAY_AUDIO_TEST)
+
+# The Raspberry Pi 5's display (Drivers.Vc4Registers, Drivers.Vc4Program)
+# against Linux's vc4 driver compiled on the host: every register value,
+# and the writes of the PHY, HDMI timings, pixel valve, HVS start,
+# channels and filter kernel next to Linux's own functions' in the same
+# scenarios (tools/Vc4Test/make-vc4-values.py writes the expected side).
+VC4_TEST := build/tools/Vc4Test
+$(VC4_TEST): tools/Vc4Test/Vc4Test.pas tools/Vc4Test/Vc4Test.Linux.inc kernel/drivers/graphics/vc4/Drivers.Vc4Registers.pas \
+		kernel/drivers/graphics/vc4/Drivers.Vc4Program.pas kernel/drivers/graphics/vc4/Drivers.Vc4Tables.inc
+	@mkdir -p build/tools/vc4-test-units
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/graphics/vc4 -Fikernel/drivers/graphics/vc4 -Fushared -Fishared \
+		-Futools/Vc4Test -Fitools/Vc4Test -FEbuild/tools -FUbuild/tools/vc4-test-units $<
+
+.PHONY: vc4-test
+vc4-test: $(VC4_TEST)
+	$(VC4_TEST)
 
 # The mixer's sample rate converter (band-limited interpolation) and the
 # output volume curve (Io.AudioResampler, Io.AudioVolume): bit-exact at

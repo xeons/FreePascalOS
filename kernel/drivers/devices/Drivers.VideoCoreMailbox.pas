@@ -66,6 +66,14 @@ const
   FirmwareTagMaximumClockRate = $00030004;
   FirmwareTagMinimumClockRate = $00030007;
   FirmwareTagSetClockRate = $00038002;
+  { A clock's state (bit 0: on), and setting it (clk-raspberrypi's
+    prepare and unprepare). }
+  FirmwareTagClockState = $00030001;
+  FirmwareTagSetClockState = $00038001;
+  FirmwareClockStateEnabled = $00000001;
+  { The kernel's display driver has taken the display over (vc4_drv's
+    bind): the firmware lets go of the HVS and the HDMI ports. }
+  FirmwareTagNotifyDisplayDone = $00030066;
   { Under-voltage, frequency capping and throttling, now and since
     start (bits 0-3 and 16-19). }
   FirmwareTagThrottledState = $00030046;
@@ -78,12 +86,15 @@ const
   FirmwareClockUart = 2;
   FirmwareClockArm = 3;
   FirmwareClockCore = 4;
+  FirmwareClockV3d = 5;
   FirmwareClockPixel = 9;
   FirmwareClockEmmc2 = 12;
   { The HDMI state machine clock (M2MC) and the pixel valves' clock: the
     Pi 4/5 trees' "hdmi" and "bvb" clocks of their HDMI nodes. }
   FirmwareClockHdmiStateMachine = 13;
   FirmwareClockPixelBvb = 14;
+  { The display (HVS) clock of the BCM2712. }
+  FirmwareClockDisplay = 16;
 
   { Power domain ids. }
   FirmwarePowerSdCard = 0;
@@ -119,6 +130,17 @@ function QueryMinimumClockRate(ClockId: LongWord; out Hertz: LongWord): Boolean;
 { Asks the firmware to run clock ClockId at Hertz (it picks the nearest
   rate it can, and the voltage for it); Actual is the rate it set. }
 function SetClockRate(ClockId: LongWord; Hertz: LongWord; out Actual: LongWord): Boolean;
+{ A clock on or off (SET_CLOCK_STATE), and whether it is on. }
+function SetClockState(ClockId: LongWord; TurnOn: Boolean): Boolean;
+function QueryClockIsOn(ClockId: LongWord; out IsOn: Boolean): Boolean;
+{ clk-raspberrypi's prepare: the clock on, and for a clock Linux marks
+  "maximize" (the V3D's) its rate set to the firmware's maximum. }
+function PrepareFirmwareClock(ClockId: LongWord; Maximize: Boolean): Boolean;
+{ clk-raspberrypi's unprepare: the rate set to the firmware's minimum
+  (the state alone does not stop it on current firmware), then off. }
+procedure UnprepareFirmwareClock(ClockId: LongWord);
+{ The display driver has the display (RPI_FIRMWARE_NOTIFY_DISPLAY_DONE). }
+function NotifyFirmwareDisplayDone: Boolean;
 { Thousandths of a degree Celsius. }
 function QueryTemperature(out MilliCelsius: LongWord): Boolean;
 function QueryBoardSerial(out Serial: QWord): Boolean;
@@ -381,6 +403,58 @@ begin
   Result := QueryFirmwareTag(FirmwareTagSetClockRate, @Words[0], 3, 3, AnswerBytes) and (AnswerBytes >= 8) and
     (Words[0] = ClockId) and (Words[1] <> 0);
   Actual := Words[1];
+end;
+
+function SetClockState(ClockId: LongWord; TurnOn: Boolean): Boolean;
+var
+  Words: array[0..2] of LongWord;
+  AnswerBytes: LongWord;
+begin
+  Words[0] := ClockId;
+  Words[1] := 0;
+  if TurnOn then
+    Words[1] := FirmwareClockStateEnabled;
+  Words[2] := 0;
+  Result := QueryFirmwareTag(FirmwareTagSetClockState, @Words[0], 3, 3, AnswerBytes) and (AnswerBytes >= 8) and
+    (Words[0] = ClockId);
+end;
+
+function QueryClockIsOn(ClockId: LongWord; out IsOn: Boolean): Boolean;
+var
+  State: LongWord;
+begin
+  Result := QueryIdAndValue(FirmwareTagClockState, ClockId, State);
+  IsOn := Result and ((State and FirmwareClockStateEnabled) <> 0);
+end;
+
+function PrepareFirmwareClock(ClockId: LongWord; Maximize: Boolean): Boolean;
+var
+  Maximum: LongWord;
+  Actual: LongWord;
+begin
+  Result := SetClockState(ClockId, True);
+  if Result and Maximize then
+    Result := QueryMaximumClockRate(ClockId, Maximum) and SetClockRate(ClockId, Maximum, Actual);
+end;
+
+procedure UnprepareFirmwareClock(ClockId: LongWord);
+var
+  Minimum: LongWord;
+  Actual: LongWord;
+begin
+  if QueryMinimumClockRate(ClockId, Minimum) then
+    SetClockRate(ClockId, Minimum, Actual);
+  SetClockState(ClockId, False);
+end;
+
+function NotifyFirmwareDisplayDone: Boolean;
+var
+  Words: array[0..0] of LongWord;
+  AnswerBytes: LongWord;
+begin
+  Words[0] := 0;
+  { No value, as rpi_firmware_property(..., NULL, 0) sends it. }
+  Result := QueryFirmwareTag(FirmwareTagNotifyDisplayDone, @Words[0], 0, 0, AnswerBytes);
 end;
 
 function QueryTemperature(out MilliCelsius: LongWord): Boolean;
