@@ -66,6 +66,11 @@ procedure FreeModuleBlock(Address, PageCount: QWord);
 { True if Address is inside a block of the area. }
 function AddressIsInModuleArea(Address: QWord): Boolean;
 function ModuleAreaPagesInUse: QWord;
+{ Where the area's table of free ranges is: it names addresses of the
+  area (the start of a free range may be the end of a copy's block, or
+  a stale entry past the count the base of a live one), never routines,
+  so the reference scan skips it (Modules.References). }
+procedure ModuleAreaTableBounds(out First, Limit: QWord);
 
 implementation
 
@@ -233,6 +238,12 @@ end;
 function ModuleAreaPagesInUse: QWord;
 begin
   Result := PagesInUse;
+end;
+
+procedure ModuleAreaTableBounds(out First, Limit: QWord);
+begin
+  First := QWord(@FreeRanges[0]);
+  Limit := First + SizeOf(FreeRanges);
 end;
 
 end.
