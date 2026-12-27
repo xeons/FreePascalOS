@@ -157,8 +157,9 @@ const
   StatusNotSupported = $8002;
   StatusIoError = $8003;
 
-  PcmFeatureMessagePolling = 2;
-  PcmFeatureEventXruns = 4;
+  { Bit numbers (VIRTIO_SND_PCM_F_MSG_POLLING, _EVT_XRUNS). }
+  PcmFeatureMessagePolling = 1;
+  PcmFeatureEventXruns = 2;
   FormatS16 = 5;
   Rate48000 = 7;
   { VIRTIO_SND_PCM_FMT_IMA_ADPCM to _IEC958_SUBFRAME. }
