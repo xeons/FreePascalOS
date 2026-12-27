@@ -119,7 +119,8 @@ implementation
 
 uses
   Runtime.Memory,
-  Memory.Layout;
+  Memory.Layout,
+  Drivers.XhciTransfers;
 
 const
   { Start the transfer descriptor as soon as possible. }
@@ -162,9 +163,16 @@ var
   Total: LongWord;
   BurstCount: LongWord;
   LastBurstPacketCount: LongWord;
+  Before: LongWord;
+  InterfaceVersion: Word;
 begin
   Result := 0;
   Total := 0;
+  Before := 0;
+  if Stream.Shape.IsVersionOneOrLater then
+    InterfaceVersion := $100
+  else
+    InterfaceVersion := $96;
   for Piece := 0 to Packet.PieceCount - 1 do
     Total := Total + Packet.Length[Piece];
   IsochronousBurstFields(Stream.Shape.IsSuperSpeed, Stream.Shape.IsVersionOneOrLater, Stream.Shape.MaximumPacket,
@@ -186,10 +194,13 @@ begin
       if ((Stream.Queued + 1) mod QWord(Stream.Shape.InterruptEvery)) <> 0 then
         Control := Control or TrbBlockEventInterrupt;
     end;
-    { TD Size 0: no packets follow this TRB's in the descriptor beyond
-      what its own length says (the last TRB's is always 0). }
+    { TD Size: the packets still to come after this TRB's bytes
+      (xhci_td_remainder; a packet split over two pieces has one left
+      after the first, and a 0.96 controller counts bytes over 1 KiB). }
     Result := EnqueueTrb(Stream.Ring^, PreparePiece(Stream, Packet.Physical[Piece], Packet.DeviceAddress[Piece], Packet.Length[Piece]),
-      Packet.Length[Piece], Control);
+      Packet.Length[Piece] or XhciTdSizeField(InterfaceVersion, Total, Before, Packet.Length[Piece],
+      Stream.Shape.MaximumPacket, Piece = Packet.PieceCount - 1), Control);
+    Before := Before + Packet.Length[Piece];
   end;
   Inc(Stream.Queued);
 end;
