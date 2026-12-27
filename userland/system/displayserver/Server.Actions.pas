@@ -288,8 +288,8 @@ var
 begin
   Screen := WindowScreen(Window);
   Message := NewMessage(EventScaleChanged, Window.Id);
-  Message.Width := Screen^.Device.Width;
-  Message.Height := Screen^.Device.Height;
+  Message.Width := ScreenWidth(Screen);
+  Message.Height := ScreenHeight(Screen);
   Message.Value := Screen^.Dpi;
   Message.Code := Screen^.ScalePercent;
   SendToProgram(Window, Message);

@@ -120,6 +120,7 @@ uses
   Desktop.Programs,
   Desktop.Locking,
   Desktop.EndTask,
+  Desktop.CrashDialogs,
   Desktop.ShowDesktop,
   Desktop.TaskbarOptions,
   Desktop.TaskbarSettings,
@@ -154,6 +155,8 @@ begin
   FTaskbar.OnPlaced := @TaskbarPlaced;
   TaskbarPlaced;
   FSystemKeys := TSystemKeyActions.Create(FTaskbar);
+  { Programs that stop working (Desktop.CrashDialogs). }
+  StartCrashMonitor(FWindowList);
 end;
 
 destructor TShell.Destroy;
@@ -162,6 +165,7 @@ var
 begin
   OnShellEvent := nil;
   OnEndRequested := nil;
+  StopCrashMonitor;
   FSystemKeys.Free;
   FSwitcher.Free;
   FTaskView.Free;

@@ -186,9 +186,11 @@ end;
 
 procedure InitializeThisSecondaryProcessor(Processor: PProcessor);
 begin
+  { Before any spin lock: the raising forms count the running thread's
+    (Kernel.SpinLock). }
+  ArchSetProcessorBlock(Processor);
   { The priority level (a spin lock raises it) needs it on a GICv3. }
   HalOpenInterruptInterface;
-  ArchSetProcessorBlock(Processor);
   InitializeDescriptorTables(Processor^.DescriptorTables, Processor^.InterruptStackArea);
   { Off the start-up identity mapping, onto an empty user half. }
   ActivateAddressSpace(0);
@@ -236,8 +238,8 @@ end;
 
 procedure ReinitializeThisProcessor(Processor: PProcessor);
 begin
-  HalOpenInterruptInterface;
   ArchSetProcessorBlock(Processor);
+  HalOpenInterruptInterface;
   ReloadDescriptorTables(Processor^.DescriptorTables);
   ActivateAddressSpace(Processor^.ActiveAddressSpace);
   EnableProcessorProtectionOnThisProcessor;

@@ -369,8 +369,8 @@ end;
 
 { amdgpu_device_need_post through amdgpu_atombios_scratch_need_asic_init:
   whether the firmware ran the video BIOS's ASIC init. A laptop's
-  firmware may leave a GPU that drives no display unposted, and this
-  driver has no ATOM interpreter to post it. }
+  firmware may leave a GPU that drives no display unposted; stage 4
+  posts it (AmdGpu.AsicInit). }
 procedure LogAsicInit(Gpu: PAmdGpu);
 var
   Scratch: LongWord;
@@ -391,7 +391,7 @@ begin
     DebugWrite('done by the firmware');
   end
   else
-    DebugWrite('NOT done by the firmware (Linux would post the card; this driver cannot)');
+    DebugWrite('NOT done by the firmware (the card is posted at stage 4, as Linux posts it)');
   DebugWrite(' (BIOS_SCRATCH_7 at dword 0x');
   DebugWriteHex(Gpu^.Atom.BiosScratchStart + 7, 1);
   DebugWrite(' = 0x');

@@ -57,6 +57,8 @@ procedure ApplyRememberedSettings;
 { Keeps the screen's present scale, or mode, for the next start. }
 procedure RememberScreenScale(Screen: PScreen);
 procedure RememberScreenMode(Screen: PScreen);
+{ Keeps the rotation lock (Display/RotationLock) for the next start. }
+procedure RememberRotationLock;
 { Gives Screen the mode and scale Store keeps for it (what it has
   already is left as it is). }
 procedure ApplyScreenSettings(Store: TSettings; Screen: PScreen);
@@ -75,8 +77,12 @@ uses
   Sys.Keyboard,
   Server.Modes,
   Server.Scale,
+  Server.AutoRotation,
   Server.MouseSettings,
   Server.KeyboardSettings;
+
+const
+  RotationLockPath = 'Display/RotationLock';
 
 function ScreenPath(Screen: PScreen; const Key: string): string;
 begin
@@ -131,6 +137,7 @@ begin
   Store := OpenSystemSettings;
   for Index := 0 to ScreenCount - 1 do
     ApplyScreenSettings(Store, @Screens[Index]);
+  SetRotationLock(Store.ReadBoolean(RotationLockPath, False));
   Mouse := RememberedMouseSettings(Store);
   { The server's own (Windowing.MouseSettings has one that asks it). }
   Server.MouseSettings.ChangeMouseSettings(Mouse.Speed, Mouse.Acceleration, Mouse.LeftHanded);
@@ -158,6 +165,16 @@ begin
   Store := OpenSystemSettings;
   Store.WriteInteger(ScreenPath(Screen, 'Scale'), Screen^.ScalePercent, ScopeSystem);
   FlushAndSay(Store, Format('display %d: scale %d%%', [Screen^.Number, Screen^.ScalePercent]));
+  Store.Free;
+end;
+
+procedure RememberRotationLock;
+var
+  Store: TSettings;
+begin
+  Store := OpenSystemSettings;
+  Store.WriteBoolean(RotationLockPath, RotationLocked, ScopeSystem);
+  FlushAndSay(Store, Format('rotation lock %s', [BoolToStr(RotationLocked, 'on', 'off')]));
   Store.Free;
 end;
 

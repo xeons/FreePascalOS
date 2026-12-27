@@ -37,7 +37,8 @@
 
   Last, a small table of its own (hand assembled) runs operators the
   QEMU tables do not reach at boot: string concatenation, a buffer in
-  hexadecimal, a store to the Debug object.
+  hexadecimal, a store to the Debug object, a field longer than 4 KiB
+  written and read (Acer's WMI mailbox is 4132 bytes).
 
   The output is compared with the expected one by "make aml-test".
 
@@ -325,14 +326,23 @@ end;
 const
   (* An SSDT: Method (TST1) { Return (Concatenate ("ab", ToHexString
     (Buffer (2) {1, 2}))) } and Method (TST2) { Store ("hi", Debug)
-    Return (One) }. Integers are 64-bit (revision 2). *)
-  OperatorTable: array[0..36 + 22 + 16 - 1] of Byte = (
-    Ord('S'), Ord('S'), Ord('D'), Ord('T'), 74, 0, 0, 0, 2, 0,
+    Return (One) }; then a field longer than 4 KiB, as Acer's WMI mailbox
+    (WMIB, 33056 bits): OperationRegion (R003, SystemMemory, 0, 0x1100),
+    Field (R003, AnyAcc, NoLock, Preserve) { F003, 33056 } and
+    Method (TST3) { Store (Buffer (2) {1, 2}, F003) Store (F003, Local0)
+    Return (SizeOf (Local0)) }. Integers are 64-bit (revision 2). *)
+  OperatorTable: array[0..36 + 22 + 16 + 11 + 15 + 27 - 1] of Byte = (
+    Ord('S'), Ord('S'), Ord('D'), Ord('T'), 127, 0, 0, 0, 2, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     $14, $15, Ord('T'), Ord('S'), Ord('T'), Ord('1'), $00,
     $A4, $73, $0D, Ord('a'), Ord('b'), $00, $98, $11, $05, $0A, $02, $01, $02, $00, $00,
     $14, $0F, Ord('T'), Ord('S'), Ord('T'), Ord('2'), $00,
-    $70, $0D, Ord('h'), Ord('i'), $00, $5B, $31, $A4, $01);
+    $70, $0D, Ord('h'), Ord('i'), $00, $5B, $31, $A4, $01,
+    $5B, $80, Ord('R'), Ord('0'), Ord('0'), Ord('3'), $00, $00, $0B, $00, $11,
+    $5B, $81, $0D, Ord('R'), Ord('0'), Ord('0'), Ord('3'), $00, Ord('F'), Ord('0'), Ord('0'), Ord('3'), $80, $12, $08,
+    $14, $1A, Ord('T'), Ord('S'), Ord('T'), Ord('3'), $00,
+    $70, $11, $05, $0A, $02, $01, $02, Ord('F'), Ord('0'), Ord('0'), Ord('3'),
+    $70, Ord('F'), Ord('0'), Ord('0'), Ord('3'), $60, $A4, $87, $60);
 
 procedure RunOperatorTable;
 var
@@ -349,6 +359,11 @@ begin
     WriteLn('operators: TST2 ', Value.Integer)
   else
     WriteLn('operators: TST2 failed');
+  ReleaseValue(Value);
+  if EvaluatePath(nil, '\TST3', nil, 0, Value) and (Value.Kind = AmlInteger) then
+    WriteLn('operators: TST3 ', Value.Integer)
+  else
+    WriteLn('operators: TST3 failed');
   ReleaseValue(Value);
 end;
 

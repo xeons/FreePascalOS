@@ -51,18 +51,31 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
   Kernel.Mutex,
   Io.Cameras,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.UsbTopology,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UvcDescriptors,
   Drivers.UvcControls,
   Drivers.UsbVideoDevice,
   Drivers.UsbVideoStream,
   Drivers.UsbVideoControls,
+  Drivers.UvcModes,
+  Io.EventLatency,
+  Relay.Index,
+  Relay.UsbDevices,
   Debug.Output;
+
+const
+  { Dual mode (docs/architecture/driver-framework-user-mode-u2.md): its
+    user-mode build is the usb-video package, run by default. }
+  UsbVideoDriverName: PChar = 'usb-video';
 
 { --- The camera framework's routines ----------------------------------------- }
 
@@ -147,6 +160,27 @@ begin
   AcquireMutex(Camera^.Lock);
   StopUsbVideoStream(Camera);
   ReleaseMutex(Camera^.Lock);
+  { The record stays (the camera's device file, which a program may
+    still have open, points into it): the kernel's from now on. }
+  SetKernelMemoryOwner(Camera, LedgerOwnerKernel);
+end;
+
+{ The driver stops (docs/architecture/stop-and-start.md): as an unplug
+  (the camera leaves /dev, a program streaming from it gets its error;
+  the next start makes the camera again). The streaming interface's
+  endpoint was closed already (Drivers.UsbInterfaces). }
+function StopCamera(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+begin
+  if IsUsbRelayBinding(Context) then
+    Exit(UsbRelayStop(Device, UsbInterface, Context, Reason));
+  CameraRemoved(Device, Context);
+  Result := True;
+end;
+
+{ The record was handed to the kernel at the stop. }
+procedure ForgetCamera(Device: PUsbDevice; Context: Pointer);
+begin
 end;
 
 procedure CameraResumed(Device: PUsbDevice; Context: Pointer);
@@ -163,45 +197,9 @@ end;
 
 { The camera's modes: every frame of the formats it can be read in. }
 procedure ListModes(Camera: PUsbVideo);
-var
-  FormatIndex: Integer;
-  FrameIndex: Integer;
-  Format: ^TUvcFormat;
-  Frame: ^TUvcFrame;
-  Mode: ^TAbiCameraMode;
-  Count: Integer;
-  Index: Integer;
 begin
-  Camera^.Camera.ModeCount := 0;
-  for FormatIndex := 0 to Camera^.Video.FormatCount - 1 do
-  begin
-    Format := @Camera^.Video.Formats[FormatIndex];
-    if (Format^.Kind = UvcFormatFrameBased) or (Format^.FourCc = 0) then
-      Continue;
-    for FrameIndex := Format^.FirstFrame to Format^.FirstFrame + Format^.FrameCount - 1 do
-    begin
-      if Camera^.Camera.ModeCount = MaximumCameraModes then
-        Exit;
-      Frame := @Camera^.Video.Frames[FrameIndex];
-      Mode := @Camera^.Camera.Modes[Camera^.Camera.ModeCount];
-      ZeroMemory(Mode, SizeOf(Mode^));
-      Mode^.Index := LongWord(Camera^.Camera.ModeCount);
-      Mode^.Format := Format^.FourCc;
-      Mode^.Width := Frame^.Width;
-      Mode^.Height := Frame^.Height;
-      Mode^.MaximumFrameBytes := Frame^.MaximumFrameBytes;
-      Mode^.DefaultInterval := Frame^.DefaultInterval;
-      Mode^.IntervalsAreRange := Ord(Frame^.IsContinuous);
-      Count := Frame^.IntervalCount;
-      if Count > CameraMaximumIntervals then
-        Count := CameraMaximumIntervals;
-      Mode^.IntervalCount := LongWord(Count);
-      for Index := 0 to Count - 1 do
-        Mode^.Intervals[Index] := Frame^.Intervals[Index];
-      Camera^.ModeFrames[Camera^.Camera.ModeCount] := FrameIndex;
-      Inc(Camera^.Camera.ModeCount);
-    end;
-  end;
+  Camera^.Camera.ModeCount := ListUvcModes(Camera^.Video, @Camera^.Camera.Modes[0], MaximumCameraModes,
+    Camera^.ModeFrames);
 end;
 
 procedure Describe(Camera: PUsbVideo);
@@ -308,6 +306,12 @@ begin
     FreeKernelMemory(Camera);
     Exit;
   end;
+  if DualModeDriverRunsInUserMode(UsbVideoDriverName) then
+  begin
+    { The relay claims the streaming interface with the function. }
+    FreeKernelMemory(Camera);
+    Exit(BindUsbInterfaceToRelay(Device, UsbInterface, UsbVideoDriverName, DriverClassCamera, True));
+  end;
   if not UsbClaimInterface(Device, Camera^.Video.StreamingInterface) then
   begin
     ReportNotTaken(Device, UsbInterface^.Number, 'its streaming interface is taken');
@@ -328,6 +332,7 @@ begin
   Camera^.Camera.Context := Camera;
   UsbAddRemovalHandler(Device, @CameraRemoved, Camera);
   UsbAddResumeHandler(Device, @CameraResumed, Camera);
+  UsbSetInterfaceContext(Device, Camera);
   { Taken even if the device file could not be made: the interfaces
     are the driver's, and the log says why there is no camera. }
   if not RegisterCamera(@Camera^.Camera) then
@@ -335,9 +340,22 @@ begin
   Result := True;
 end;
 
+var
+  VideoMatches: array[0..1] of TDeviceMatch;
+  VideoDriver: TDriverDescription;
+
+{ uvcvideo's generic entries: a video control interface (Linux names
+  protocols 0 and 1, UVC 1.0 to 1.5; any is taken here, the probe
+  reads what the function says). Its streaming interface is claimed
+  with it. }
 procedure RegisterUsbVideoDriver;
 begin
-  RegisterUsbClassDriver('video', @ProbeUsbVideo);
+  VideoMatches[0] := UsbInterfaceClassMatch(UvcClassVideo, UvcSubclassControl, MatchAny, nil);
+  VideoMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(VideoDriver, UsbVideoDriverName, @VideoMatches[0], @ProbeUsbVideo);
+  SetUsbInterfaceDriverStop(VideoDriver, @StopCamera, @ForgetCamera);
+  RegisterDualModeDriver(UsbVideoDriverName, DriverClassCamera, True);
+  UsbVideoLatencyPath := FindLatencyPath(UsbVideoDriverName, EventLatencyKernelMode);
 end;
 
 end.

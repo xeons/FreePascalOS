@@ -21,8 +21,8 @@
 
   An AHCI controller is a PCI device whose registers (the "HBA memory")
   live behind BAR 5. It has up to 32 ports, each of which may have a SATA
-  disk attached (ATAPI optical drives are not supported). For each disk
-  the driver sets up the port (Drivers.AhciPort), identifies the disk,
+  disk or an ATAPI optical drive (read only, Drivers.AhciAtapi) attached.
+  For each disk the driver sets up the port (Drivers.AhciPort), identifies the disk,
   creates its device object (Drivers.AhciRequests) and a block device
   "diskN" on top of it.
 
@@ -37,14 +37,16 @@ unit Drivers.Ahci;
 
 interface
 
-{ Finds every AHCI controller and registers a block device per disk.
-  Returns the number of disks found. }
-function InitializeAhciControllers: Integer;
+{ The driver of AHCI controllers (class 01:06:01): the device manager
+  starts each, and a block device is registered per disk. }
+procedure RegisterAhciDriver;
 
 implementation
 
 uses
   Io.PowerManagement,
+  Io.DriverRecords,
+  Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
   Memory.Layout,
@@ -54,9 +56,17 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.BlockDevice,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
   Drivers.AhciPort,
   Drivers.AhciRequests,
+  Drivers.AhciAtapi,
+  Objects.Manager,
+  Kernel.DeferredCalls,
   Debug.Output;
 
 const
@@ -191,6 +201,7 @@ begin
     Exit;
 
   Identify := PWord(BounceBufferStart(Port));
+  AddNodeRecord(DriverRecordAtaIdentify, Port^.Node, 'port', Port^.PortNumber, Identify, 512);
 
   if (Identify[WordCommandSetsSupported] and CommandSetLba48) = 0 then
     Exit; { only LBA48 capable disks are supported }
@@ -264,17 +275,17 @@ begin
   if not ExecuteCommand(Port, AtaCommandIdentifyPacketDevice, 0, 0, 512, False) then
     Exit;
   Identify := PWord(BounceBufferStart(Port));
+  AddNodeRecord(DriverRecordAtapiIdentify, Port^.Node, 'port', Port^.PortNumber, Identify, 512);
   DecodeAtaString(Identify, 27, 20, @Device^.Model[0], BlockDeviceModelLength);
 
+  { The drive in the SCSI class (its INQUIRY), then the medium's size:
+    a drive just started reports a unit attention first, which the
+    midlayer's rules send again (Drivers.AhciAtapi). }
+  RegisterAtapiDevice(Port);
   FillMemory(@Packet[0], PacketSize, 0);
   Packet[0] := ScsiReadCapacity10;
-  { A drive just started reports a unit attention first; ask again. }
-  if not ExecutePacketCommand(Port, Packet, 8) then
-  begin
-    RecoverPort(Port);
-    if not ExecutePacketCommand(Port, Packet, 8) then
-      Exit;
-  end;
+  if not RunAtapiCommand(Port, Packet, 8) then
+    Exit;
   Capacity := BounceBufferStart(Port);
   LastBlock := (LongWord(Capacity[0]) shl 24) or (LongWord(Capacity[1]) shl 16) or
     (LongWord(Capacity[2]) shl 8) or Capacity[3];
@@ -291,6 +302,7 @@ procedure FreePortMemory(Port: PAhciPort);
 var
   PageIndex: Integer;
 begin
+  UnregisterAtapiDevice(Port);
   FreeDmaBuffer(Port^.ControlPageBuffer);
   for PageIndex := 0 to BounceBufferPages - 1 do
     FreeDmaBuffer(Port^.BouncePageBuffers[PageIndex]);
@@ -299,9 +311,53 @@ begin
   FreeKernelMemory(Port);
 end;
 
-{ Sets up the disk on port PortNumber (Dma: the controller's DMA
-  attributes); returns its port, or nil. }
-function SetUpDisk(Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
+{ A port SetUpDisk gives up on after its device object: its engine
+  stopped (it points at the port's memory), the disk that was never
+  registered and the device object let go, its memory (and an ATAPI
+  device's SCSI registration) freed. Without this every start leaked
+  them (the ledger's check found them after each removal: an empty
+  ATAPI drive's port, the CD drive QEMU's q35 has). }
+procedure AbandonPort(Port: PAhciPort; Disk: PBlockDevice);
+begin
+  StopPort(Port);
+  { A parked disk this start claimed back stays parked: the start's
+    settling fails it. }
+  if (Disk <> nil) and Disk^.Parked then
+    Disk^.Claimed := False
+  else if Disk <> nil then
+    DereferenceObject(Disk);
+  if Port^.Device <> nil then
+  begin
+    Port^.Device^.Extension := nil;
+    DereferenceObject(Port^.Device);
+    Port^.Device := nil;
+  end;
+  FreePortMemory(Port);
+end;
+
+{ An ATAPI drive with no readable medium (an empty tray) stays a port
+  of the controller, as Linux keeps an empty drive as its sr device:
+  in the SCSI class (its INQUIRY, sense and counts), its engine running
+  for the class's commands, stopped and freed with the controller's
+  other ports. It has no disk: the block device and its device object
+  are let go (a parked one this start claimed back stays parked, for
+  the start's settling to fail it). }
+procedure KeepEmptyPacketPort(Port: PAhciPort; Disk: PBlockDevice);
+begin
+  Port^.IsPacketDevice := True;
+  Port^.QueueDepth := 0;
+  if Disk^.Parked then
+    Disk^.Claimed := False
+  else
+    DereferenceObject(Disk);
+  Port^.Device^.Extension := nil;
+  DereferenceObject(Port^.Device);
+  Port^.Device := nil;
+end;
+
+{ Sets up the disk on port PortNumber of Node's controller (Dma: the
+  controller's DMA attributes); returns its port, or nil. }
+function SetUpDisk(Node: PDeviceNode; Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
 var
   Port: PAhciPort;
   Disk: PBlockDevice;
@@ -314,6 +370,7 @@ begin
     Exit;
   Port^.Registers := Registers + PortRegisterBase + PortNumber * PortRegisterStride;
   Port^.PortNumber := PortNumber;
+  Port^.Node := Node;
   Port^.Dma := Dma;
   Port^.SlotCount := ((ReadRegister(Registers, RegisterCapabilities) shr CapabilityCommandSlotsShift) and
     CapabilityCommandSlotsMask) + 1;
@@ -330,12 +387,18 @@ begin
     Exit;
   end;
   if not CreateAhciDevice(Port) then
+  begin
+    AbandonPort(Port, nil);
     Exit;
+  end;
 
   GenerateDiskName(@Name[0]);
   Disk := CreateBlockDevice(@Name[0]);
   if Disk = nil then
+  begin
+    AbandonPort(Port, nil);
     Exit;
+  end;
   { Nothing else uses the port yet, so no lock is needed. }
   if IsPacket then
   begin
@@ -345,14 +408,18 @@ begin
       DebugWriteTag('ahci');
       DebugWrite('Port ');
       DebugWriteDecimal(PortNumber);
-      DebugWriteLine(': ATAPI device without a readable medium, left alone');
+      DebugWriteLine(': ATAPI device without a readable medium: in the SCSI class, no disk');
       DebugEndMessage;
-      Exit;
+      KeepEmptyPacketPort(Port, Disk);
+      Exit(Port);
     end;
   end
   else if not IdentifyDisk(Port, Disk,
     (ReadRegister(Registers, RegisterCapabilities) and CapabilityNativeCommandQueuing) <> 0) then
+  begin
+    AbandonPort(Port, Disk);
     Exit;
+  end;
   Port^.BlockSize := Disk^.BlockSize;
   Port^.BlockCount := Disk^.BlockCount;
   Port^.Device^.SizeInBytes := BlockDeviceSizeInBytes(Disk);
@@ -481,7 +548,74 @@ begin
   end;
 end;
 
-function InitializeController(PciDevice: PPciDevice): Integer;
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+const
+  QuietMilliseconds = 5000;
+
+function StopAhciController(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Controller: PAhciController;
+  PortNumber: LongWord;
+  Port: PAhciPort;
+begin
+  Controller := PAhciController(Node^.DriverContext);
+  Result := True;
+  for PortNumber := 0 to MaximumPorts - 1 do
+  begin
+    Port := Controller^.Ports[PortNumber];
+    if (Port <> nil) and not QuiescePort(Port, QuietMilliseconds) then
+      Result := False;
+  end;
+  if not Result then
+    Exit;
+  { The controller's interrupt off, then each port's command engine. }
+  WriteRegister(Controller^.Registers, RegisterGlobalControl,
+    ReadRegister(Controller^.Registers, RegisterGlobalControl) and not GlobalControlInterruptEnable);
+  for PortNumber := 0 to MaximumPorts - 1 do
+  begin
+    Port := Controller^.Ports[PortNumber];
+    if Port = nil then
+      Continue;
+    WriteRegister(Port^.Registers, PortInterruptEnable, 0);
+    StopPort(Port);
+    WriteRegister(Port^.Registers, PortInterruptStatus, $FFFFFFFF);
+  end;
+  if Controller^.UsesInterrupts then
+    DisconnectPciMessageInterrupt(PciOfNode(Node), @HandleAhciInterrupt, Controller);
+  Controller^.UsesInterrupts := False;
+  { A deferred call the interrupt queued last. }
+  for PortNumber := 0 to MaximumPorts - 1 do
+    if Controller^.Ports[PortNumber] <> nil then
+      CancelDeferredCall(Controller^.Ports[PortNumber]^.FinishCommand);
+end;
+
+procedure RemoveAhciController(Node: PDeviceNode);
+var
+  Controller: PAhciController;
+  PortNumber: LongWord;
+  Port: PAhciPort;
+begin
+  Controller := PAhciController(Node^.DriverContext);
+  for PortNumber := 0 to MaximumPorts - 1 do
+  begin
+    Port := Controller^.Ports[PortNumber];
+    if Port = nil then
+      Continue;
+    { Its block device is the block class's (held for the next driver). }
+    if Port^.Device <> nil then
+    begin
+      Port^.Device^.Extension := nil;
+      DereferenceObject(Port^.Device);
+    end;
+    FreePortMemory(Port);
+  end;
+  UnmapDeviceMemory(Controller^.Registers, Controller^.RegistersBytes);
+  FreeKernelMemory(Controller);
+  Node^.DriverContext := nil;
+end;
+
+function InitializeController(Node: PDeviceNode; PciDevice: PPciDevice; out Started: Boolean): Integer;
 var
   Bar: TPciBar;
   Registers: PByte;
@@ -492,6 +626,7 @@ var
   Dma: TDmaAttributes;
 begin
   Result := 0;
+  Started := False;
   if (not PciReadBar(PciDevice, AhciBarIndex, Bar)) or Bar.IsIoPort then
     Exit;
   Controller := PAhciController(AllocateZeroedKernelMemory(SizeOf(TAhciController)));
@@ -503,6 +638,9 @@ begin
   if Registers = nil then
     Exit;
   Controller^.Registers := Registers;
+  Controller^.RegistersBytes := Bar.SizeInBytes;
+  Started := True;
+  Node^.DriverContext := Controller;
 
   TakeOwnershipFromFirmware(Registers);
   WriteRegister(Registers, RegisterGlobalControl,
@@ -510,7 +648,7 @@ begin
   PortsImplemented := ReadRegister(Registers, RegisterPortsImplemented);
   { Where its DMA reaches (behind the Pi 5's PCIe bridge bus addresses
     are not physical ones); without 64-bit addressing, the low 4 GiB. }
-  GetPciDmaAttributes(PciDevice, Dma);
+  GetPciFunctionDmaAttributes(PciDevice, Dma);
   if (ReadRegister(Registers, RegisterCapabilities) and CapabilityAddresses64) = 0 then
     LimitDmaBusAddresses(Dma, QWord(1) shl 32);
   WriteControllerDescription(PciDevice, ReadRegister(Registers, RegisterVersion), PortsImplemented);
@@ -522,7 +660,7 @@ begin
     PortRegisters := Registers + PortRegisterBase + PortNumber * PortRegisterStride;
     if not PortHasLink(PortRegisters) then
       Continue;
-    Controller^.Ports[PortNumber] := SetUpDisk(Registers, PortNumber, Dma);
+    Controller^.Ports[PortNumber] := SetUpDisk(Node, Registers, PortNumber, Dma);
     if Controller^.Ports[PortNumber] <> nil then
       Inc(Result);
   end;
@@ -535,19 +673,29 @@ begin
   end;
 end;
 
-function InitializeAhciControllers: Integer;
 var
-  DeviceIndex: Integer;
+  AhciMatches: array[0..1] of TDeviceMatch;
+  AhciDescription: TDriverDescription;
+
+function StartAhciController(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Started: Boolean;
 begin
-  Result := 0;
+  InitializeController(Node, PciOfNode(Node), Started);
+  if Started then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'no memory BAR 5 (the HBA registers)');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterAhciDriver;
+begin
   CreateAhciDriver;
-  DeviceIndex := FindPciDeviceByClass(PciClassMassStorage, PciSubclassSata, PciInterfaceAhci, 0);
-  while DeviceIndex >= 0 do
-  begin
-    Result := Result + InitializeController(PciDeviceAt(DeviceIndex));
-    DeviceIndex := FindPciDeviceByClass(PciClassMassStorage, PciSubclassSata, PciInterfaceAhci,
-      DeviceIndex + 1);
-  end;
+  AhciMatches[0] := PciClassMatch(MatchAny, $010601, $FFFFFF, nil);
+  AhciMatches[1] := EndOfMatches;
+  RegisterPciDriver(AhciDescription, 'ahci', @AhciMatches[0], DeviceServiceIoSystem, @StartAhciController);
+  AhciDescription.StopDevice := @StopAhciController;
+  AhciDescription.RemoveDevice := @RemoveAhciController;
 end;
 
 end.

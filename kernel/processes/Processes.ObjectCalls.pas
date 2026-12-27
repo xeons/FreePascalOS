@@ -61,6 +61,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Relay.Grants,
   Kernel.Events,
   Kernel.Mutex,
   Objects.Manager,
@@ -133,12 +134,18 @@ end;
 function PerformSetEvent(Handle: Int64; Signal: Boolean): Int64;
 var
   EventObject: PEventObject;
+  Routine: TEventSetRoutine;
 begin
   EventObject := PEventObject(ReferenceHandleOfKind(Handle, Processes.Handles.HandleKindEvent));
   if EventObject = nil then
     Exit(Failure(ErrorBadHandle));
   if Signal then
-    SignalEvent(EventObject^.Event)
+  begin
+    Routine := EventObject^.SetRoutine;
+    if Assigned(Routine) then
+      Routine(EventObject^.SetContext);
+    SignalEvent(EventObject^.Event);
+  end
   else
     ResetEvent(EventObject^.Event);
   DereferenceObject(EventObject);
@@ -441,8 +448,9 @@ begin
       if Body = nil then
         Error := ErrorBadHandle
       { A thread handle stands for a thread of the sender: it means
-        nothing to another process (as for fork and passed handles). }
-      else if Message^.Kinds[Taken] = Processes.Handles.HandleKindThread then
+        nothing to another process (as for fork and passed handles); a
+        device grant and an interrupt object are bound to the sender. }
+      else if HandleKindStaysWithProcess(Message^.Kinds[Taken]) then
       begin
         DereferenceObject(Body);
         Error := ErrorInvalidArgument;
@@ -511,7 +519,14 @@ begin
   Process := CurrentProcess;
   AcquireMutex(Process^.Lock);
   for Index := 1 to Message^.HandleCount do
-    Handles[Index - 1] := InsertHandle(Process^.Handles, Message^.Kinds[Index - 1], Message^.Bodies[Index - 1], 0);
+    { A grant (only the kernel sends them) binds to the process it was
+      made for; any other gets nothing. }
+    if BindReceivedHandle(Message^.Kinds[Index - 1] = Processes.Handles.HandleKindDeviceGrant,
+       Message^.Kinds[Index - 1] = Processes.Handles.HandleKindInterrupt, Message^.Bodies[Index - 1],
+       Process^.ProcessId) then
+      Handles[Index - 1] := InsertHandle(Process^.Handles, Message^.Kinds[Index - 1], Message^.Bodies[Index - 1], 0)
+    else
+      Handles[Index - 1] := -1;
   ReleaseMutex(Process^.Lock);
   for Index := 1 to Message^.HandleCount do
     DropHandleReference(Message^.Kinds[Index - 1], Message^.Bodies[Index - 1]);

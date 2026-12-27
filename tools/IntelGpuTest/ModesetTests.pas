@@ -223,6 +223,7 @@ begin
   Callbacks.WriteDpcd := @SinkWrite;
   Callbacks.ReadDpcd := @SinkRead;
   Callbacks.Delay := @SinkDelay;
+  FillChar(Capabilities, SizeOf(Capabilities), 0);
   Capabilities.MaximumLinkRate := 540000;
   Capabilities.MaximumLanes := 4;
   Capabilities.EnhancedFraming := True;

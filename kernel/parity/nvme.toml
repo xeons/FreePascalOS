@@ -1,0 +1,57 @@
+# The Parity tab's file of the NVMe driver. Its Linux notes are in
+# docs/architecture/driver-framework-recovery.md (the block retry and
+# the controller reset) and module-loader.md (unloading).
+driver = "nvme"
+module = "nvme"
+reference = "Linux 7.3.7 drivers/nvme/host (core.c, pci.c)"
+license = "GPL-2.0, written from the specification and Linux's rules"
+audit = "docs/architecture/driver-framework-recovery.md"
+checked = "2026-12"
+
+[[feature]]
+name = "Controller start: admin queue, identify, namespaces as disks"
+state = "implemented"
+
+[[feature]]
+name = "Retries: nvme_decide_disposition, at most nvme_max_retries (5)"
+note = "the block layer's requeue, with the same rule"
+state = "implemented"
+
+[[feature]]
+name = "Controller reset after a command time-out"
+state = "implemented"
+note = "as nvme_reset_ctrl: disabled, queues emptied and given again"
+
+[[feature]]
+name = "Autonomous power state transitions (APST)"
+state = "implemented"
+note = "nvme_configure_apst, set again after each reset"
+
+[[feature]]
+name = "Discard as Dataset Management (deallocate)"
+state = "implemented"
+note = "one range a command"
+
+[[feature]]
+name = "Flush, shutdown notification, temperatures and SMART health"
+state = "implemented"
+
+[[feature]]
+name = "I/O queues"
+state = "partial"
+note = "one I/O queue pair and one command in flight; Linux has a queue a processor"
+
+[[feature]]
+name = "Zero-copy data transfers"
+state = "partial"
+note = "data goes through the controller's bounce pages"
+
+[[feature]]
+name = "Host memory buffer"
+state = "missing"
+note = "drives that ask for one run without it"
+
+[[feature]]
+name = "Runtime suspend"
+state = "not-applicable"
+note = "Linux has none for NVMe either"

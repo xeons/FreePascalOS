@@ -51,6 +51,19 @@
   powers the device on and gives a touchpad its mode again. A thread
   that does not answer within a second is not waited for.
 
+  Stopping (docs/architecture/stop-and-start.md; Linux's
+  i2c_hid_core_remove): the input class hold first lets go of what the
+  touchpad or pointer held (every finger lifted, so a gesture in
+  progress ends; buttons up), then the thread is told to end: it parks
+  the touchpad (the kernel's, taken back with its input source by the
+  next driver of the same device, its frames started over), gives the
+  pointer and light sensor back, puts the device to sleep, disconnects
+  its attention line from the GPIO controller and says it ended. The
+  removal frees the device's record. Its node is below its I2C
+  controller's and its interrupt link to the GPIO controller is in use
+  while the line is connected, so either of those stopping stops it
+  first.
+
   How the thread keeps up (polls and reports a second, the longest gap
   between its turns, the slowest read) is logged every ten seconds
   while the device sends reports (Drivers.I2cHidStatistics).
@@ -65,8 +78,12 @@ unit Drivers.I2cHid;
 
 interface
 
-{ Binds every PNP0C50 device and starts its thread; returns how many. }
-function InitializeI2cHidDevices: Integer;
+{ The driver of I2C devices with PNP0C50 or ACPI0C50 (Linux's
+  i2c_hid_acpi_match), less Linux's i2c_hid_acpi_blacklist (CHPN0001,
+  whose _CID is PNP0C50 but which is no HID device; IDEA5002, whose
+  interrupts storm): its start finds the bus and starts the device's
+  thread. }
+procedure RegisterI2cHidDriver;
 
 implementation
 
@@ -88,15 +105,26 @@ uses
   Io.PlatformConnections,
   Io.I2cBuses,
   Io.GpioControllers,
+  Abi.SystemCalls,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.AcpiMatching,
+  Io.AcpiPlatformDrivers,
   Drivers.I2cHidProtocol,
   Drivers.I2cHidDevice,
   Drivers.I2cHidSetup,
   Drivers.I2cHidStatistics,
   Kernel.Clock,
+  Kernel.LedgerOwners,
   Io.PowerManagement,
+  Io.InputClassHolds,
   Debug.Output;
 
 const
+  { How long a stop waits for the thread to let go of the device (a
+    bring-up still running takes up to about a second and a half). }
+  EndMilliseconds = 4000;
   ThreadStackSize = 256 * 1024;
   ThreadPriority = 16;
   PollMilliseconds = 10;
@@ -229,6 +257,45 @@ begin
   SignalEvent(Hid^.PowerDone);
 end;
 
+{ The input class hold's release routine (Io.InputClassHolds): the
+  thread lets go of the keys and buttons at its next turn (it alone
+  touches the touchpad's assembler). }
+procedure ReleaseHidInputsSoon(Context: Pointer);
+var
+  Hid: PI2cHidDevice;
+begin
+  Hid := PI2cHidDevice(Context);
+  Hid^.ReleaseWanted := True;
+  SignalEvent(Hid^.Attended);
+end;
+
+{ The touchpad or pointer as an input class device of the node. }
+procedure RegisterInputs(Hid: PI2cHidDevice; constref Consumers: THidConsumers);
+var
+  Name: PChar;
+begin
+  if Hid^.Node = nil then
+    Exit;
+  if Consumers.Touchpad <> nil then
+    Name := 'touchpad'
+  else if Consumers.Pointer <> nil then
+    Name := 'I2C HID pointer'
+  else
+    Exit;
+  RegisterInputClassDevice(LongWord(PDeviceNode(Hid^.Node)^.Id), Name, nil, @ReleaseHidInputsSoon, Hid);
+end;
+
+{ The device let go of; the thread is the kernel's from here, so the
+  check after the removal does not find it ending. }
+procedure EndDeviceThread(Hid: PI2cHidDevice; var Consumers: THidConsumers; BroughtUp: Boolean);
+begin
+  if BroughtUp then
+    ShutDownHidDevice(Hid, Consumers);
+  DisconnectHidAttention(Hid);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Hid^.Ended);
+end;
+
 procedure RunI2cHidDevice(Context: Pointer);
 var
   Hid: PI2cHidDevice;
@@ -240,22 +307,35 @@ begin
   Hid := PI2cHidDevice(Context);
   FillMemory(@Consumers, SizeOf(Consumers), 0);
   if not BringUpHidDevice(Hid, Consumers) then
+  begin
+    EndDeviceThread(Hid, Consumers, False);
     Exit;
+  end;
   Failures := 0;
   ResetI2cHidStatistics(Statistics);
+  RegisterInputs(Hid, Consumers);
   RegisterPowerHandler(@Hid^.Device^.Path[0], PowerStageDevices, @SuspendHidDevice, @ResumeHidDevice, Hid);
-  repeat
+  while not Hid^.Stopping do
+  begin
     if Hid^.Attention = AttentionPolled then
       Wait := PollMilliseconds
     else
       Wait := LineCheckMilliseconds;
     WaitForEventWithOptions(Hid^.Attended, Wait, False);
     ResetEvent(Hid^.Attended);
+    if Hid^.Stopping then
+      Break;
+    if Hid^.ReleaseWanted then
+    begin
+      Hid^.ReleaseWanted := False;
+      ReleaseHidInputs(Consumers);
+    end;
     if Hid^.Sleeping then
       SleepThroughSuspend(Hid, Consumers)
     else
       ServeInputs(Hid, Consumers, Failures, Statistics);
-  until False;
+  end;
+  EndDeviceThread(Hid, Consumers, True);
 end;
 
 { --- Binding --------------------------------------------------------------------- }
@@ -290,7 +370,7 @@ begin
   DebugEndMessage;
 end;
 
-function ProbeI2cHid(Device: PPlatformDevice): Boolean;
+function ProbeI2cHid(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
 var
   Hid: PI2cHidDevice;
   Connection: PAcpiSerialBusConnection;
@@ -303,6 +383,7 @@ begin
   if Hid = nil then
     Exit;
   Hid^.Device := Device;
+  Hid^.Node := Node;
   Hid^.Address := Connection^.Address;
   Hid^.Speed := Connection^.Speed;
   if Hid^.Speed = 0 then
@@ -321,22 +402,82 @@ begin
     FreeKernelMemory(Hid);
     Exit;
   end;
+  Node^.DriverContext := Hid;
   if CreateSystemThread(@RunI2cHidDevice, Hid, ThreadPriority, 'I2cHid', False, ThreadStackSize) = nil then
   begin
     Say(Hid, 'FAILED: no thread');
+    Node^.DriverContext := nil;
     FreeKernelMemory(Hid);
     Exit;
   end;
   Result := True;
 end;
 
-const
-  I2cHidIds: array[0..2] of PChar = ('PNP0C50', 'ACPI0C50', nil);
-  I2cHidDriver: TPlatformDriver = (Name: 'i2c-hid'; Ids: @I2cHidIds[0]; Probe: @ProbeI2cHid);
+var
+  Matches: array[0..2] of TDeviceMatch;
+  Description: TDriverDescription;
 
-function InitializeI2cHidDevices: Integer;
+function StartI2cHidNode(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Device: PPlatformDevice;
 begin
-  Result := BindPlatformDriver(I2cHidDriver);
+  Device := PlatformDeviceOfNode(Node);
+  if Device = nil then
+    Exit(DeviceStartDeclined);
+  if AcpiIdentityHasId(Node^.Acpi, 'CHPN0001') or AcpiIdentityHasId(Node^.Acpi, 'IDEA5002') then
+  begin
+    SetNodeReason(Node, 'listed by Linux as no HID device (or one whose interrupts storm)');
+    Exit(DeviceStartDeclined);
+  end;
+  if not ProbeI2cHid(Device, Node) then
+  begin
+    SetNodeReason(Node, 'its bus or its thread could not be had (the log says which)');
+    Exit(DeviceStartFailed);
+  end;
+  Device^.DriverName := 'i2c-hid';
+  Result := DeviceStartOk;
+end;
+
+function StopI2cHidNode(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Hid: PI2cHidDevice;
+begin
+  Hid := PI2cHidDevice(Node^.DriverContext);
+  if Hid = nil then
+    Exit(True);
+  Hid^.Stopping := True;
+  { A suspend's handshake waiting for the thread is let go too. }
+  SignalEvent(Hid^.Woken);
+  SignalEvent(Hid^.Attended);
+  Result := WaitForEventWithOptions(Hid^.Ended, EndMilliseconds, False) = WaitSignaled;
+  if Result then
+    UnregisterPowerHandlersOf(LongWord(Node^.Id));
+end;
+
+procedure RemoveI2cHidNode(Node: PDeviceNode);
+var
+  Hid: PI2cHidDevice;
+  Device: PPlatformDevice;
+begin
+  Hid := PI2cHidDevice(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  UnregisterInputClassDevices(LongWord(Node^.Id));
+  Device := PlatformDeviceOfNode(Node);
+  if Device <> nil then
+    Device^.DriverName := nil;
+  if Hid <> nil then
+    FreeKernelMemory(Hid);
+end;
+
+procedure RegisterI2cHidDriver;
+begin
+  Matches[0] := AcpiIdMatch(DeviceBusI2c, 'ACPI0C50', nil);
+  Matches[1] := AcpiIdMatch(DeviceBusI2c, 'PNP0C50', nil);
+  Matches[2] := EndOfMatches;
+  RegisterBusDriver(Description, DeviceBusI2c, 'i2c-hid', @Matches[0], DeviceServiceIoSystem, @StartI2cHidNode);
+  { docs/architecture/stop-and-start.md }
+  Description.StopDevice := @StopI2cHidNode;
+  Description.RemoveDevice := @RemoveI2cHidNode;
 end;
 
 end.

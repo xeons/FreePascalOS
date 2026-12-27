@@ -41,15 +41,24 @@
      plug (on the laptops: 194 MiB and 448 MiB). I/O BARs are left
      unassigned (no hot plugged device here needs them).
   3. The bridges get their windows and memory decoding and bus
-     mastering on; every other function is offered to the arrival
-     handlers the drivers registered (NVMe, xHCI), in order, until one
-     takes it.
+     mastering on; every function found gets a device node (Io.PciBus)
+     and the device manager binds drivers to them as at boot
+     (Io.DeviceManager: NVMe, xHCI, a dock's network card...).
 
   When the firmware left the port no windows, or not enough, nothing
   below it is given memory and the log says so.
 
-  Removal only marks the functions gone (Io.Pci no longer finds them);
-  drivers that took one see its registers read as all ones.
+  Removal (a link down, or the slot's attention button, after which the
+  slot is powered off as Linux's pciehp does) stops the drivers of the
+  functions below first,
+  children first, with what depends on them (Io.DeviceStopping's
+  StopNodesGoingAway, Linux's pci_stop_and_remove_bus_device); then the
+  functions are marked gone (Io.Pci no longer finds them) and their
+  nodes removed. A driver that cannot stop is left with registers that
+  read as all ones.
+
+  Rescans are serialized (a mutex): the USB4 connection manager's
+  threads and /dev/devices's rescan may ask at once.
 }
 unit Io.PciHotplug;
 
@@ -61,14 +70,7 @@ interface
 uses
   Io.Pci;
 
-const
-  MaximumPciArrivalHandlers = 8;
-
-type
-  { True if the driver took the function. }
-  TPciArrivalHandler = function(Pci: PPciDevice): Boolean;
-
-procedure RegisterPciArrivalHandler(Handler: TPciArrivalHandler);
+procedure InitializePciHotplug;
 { Ports whose link is up but nothing is known below: rescanned. Ports
   whose link went down with functions below: those marked removed.
   Returns how many functions arrived. }
@@ -82,12 +84,36 @@ function PciHotplugLinkWaiting: Boolean;
   power until the USB4 connection manager makes it again) leave them
   alone. Returns how many ports had functions below. }
 function ForgetPciHotplugFunctionsWithoutLink: Integer;
+{ A secondary bus reset (Io.PciReset) begins and ends: a port's link
+  seen down meanwhile is the reset's, not a removal (Linux's
+  pciehp_reset_slot keeps the slot's link events from pciehp for the
+  same reason), and the functions below are left as they are. Passive
+  level. }
+procedure BeginPciLinkReset;
+procedure EndPciLinkReset;
+{ The hot plug capable port whose slot Pci is behind (nil if none): a
+  function there is removable (eject). }
+function HotplugPortAbove(Pci: PPciDevice): PPciDevice;
+{ Eject's last step, its drivers already stopped (Linux's
+  pciehp_disable_slot after the stop): the slot below Port powered off
+  with its power indicator out when it has a power controller, and the
+  functions below gone. True if the slot was powered off. Passive
+  level; no device action may be running (it takes the rescan lock). }
+function PowerOffHotplugSlot(Port: PPciDevice): Boolean;
 
 implementation
 
 uses
   Runtime.Memory,
+  Runtime.Atomic,
+  Abi.SystemCalls,
   Io.DmaRemapping,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Io.DeviceStopping,
+  Kernel.Mutex,
+  Kernel.Scheduler,
   Debug.Output;
 
 const
@@ -114,6 +140,21 @@ const
   ExpressLinkActive = $2000;
   ExpressSlotCapabilities = $14;
   ExpressSlotHotPlugCapable = $00000040;
+  ExpressSlotPowerControllerPresent = $00000002;
+  ExpressSlotControl = $18;
+  { Power controller control: set is off. }
+  ExpressSlotPowerOff = $0400;
+  ExpressSlotPowerIndicatorMask = $0300;
+  ExpressSlotPowerIndicatorOn = $0100;
+  ExpressSlotPowerIndicatorOff = $0300;
+  ExpressSlotStatus = $1A;
+  ExpressSlotAttentionPressed = $0001;
+  ExpressSlotPresenceDetected = $0040;
+  { As Linux's pciehp: up to a second for the link after power on, then
+    100 ms before the functions are read. }
+  LinkWaitMilliseconds = 1000;
+  LinkPollMilliseconds = 20;
+  LinkSettleMilliseconds = 100;
 
   BarIo = $1;
   Bar64Bit = $4;
@@ -153,17 +194,30 @@ type
   PRescan = ^TRescan;
 
 var
-  Handlers: array[0..MaximumPciArrivalHandlers - 1] of TPciArrivalHandler;
-  HandlerCount: Integer;
   Scratch: TRescan;
+  RescanLock: TMutex;
+  { Secondary bus resets begun and ended this boot. }
+  LinkResetsBegun: Int64;
+  LinkResetsEnded: Int64;
 
-procedure RegisterPciArrivalHandler(Handler: TPciArrivalHandler);
+procedure BeginPciLinkReset;
 begin
-  if HandlerCount < MaximumPciArrivalHandlers then
-  begin
-    Handlers[HandlerCount] := Handler;
-    Inc(HandlerCount);
-  end;
+  AtomicIncrement(LinkResetsBegun);
+end;
+
+procedure EndPciLinkReset;
+begin
+  AtomicIncrement(LinkResetsEnded);
+end;
+
+function LinkResetCount(var Counter: Int64): Int64;
+begin
+  Result := AtomicFetchAndAdd(Counter, 0);
+end;
+
+procedure InitializePciHotplug;
+begin
+  InitializeMutex(RescanLock);
 end;
 
 procedure SayDevice(Pci: PPciDevice; Text: PChar);
@@ -667,14 +721,30 @@ begin
   DebugEndMessage;
 end;
 
-function OfferToDrivers(Pci: PPciDevice): Boolean;
+{ Nodes for what arrived; those left without memory are held (not
+  started), then the device manager binds the rest. }
+procedure BindArrivedFunctions(MemoryOk: Boolean);
 var
   Index: Integer;
+  Node: PDeviceNode;
 begin
-  for Index := 0 to HandlerCount - 1 do
-    if Handlers[Index](Pci) then
-      Exit(True);
-  Result := False;
+  CreatePciDeviceNodes(True);
+  if not MemoryOk then
+    for Index := 0 to Scratch.Count - 1 do
+    begin
+      Node := FindPciNode(Scratch.Nodes[Index].Pci);
+      if (Node <> nil) and not Scratch.Nodes[Index].IsBridge then
+        HoldDeviceNode(Node, DeviceStatusStartFailedResources, 'hot plugged, left without memory');
+    end;
+  BindDevices;
+end;
+
+function DriverStarted(Pci: PPciDevice): Boolean;
+var
+  Node: PDeviceNode;
+begin
+  Node := FindPciNode(Pci);
+  Result := (Node <> nil) and (Node^.State = DeviceStateStarted);
 end;
 
 procedure AddHotplugFunctionsToDmaRemapping;
@@ -733,14 +803,15 @@ begin
     domains of their own whatever the mode, before any driver starts
     them. }
   AddHotplugFunctionsToDmaRemapping;
+  BindArrivedFunctions(MemoryOk);
   for Index := 0 to Scratch.Count - 1 do
   begin
     if Scratch.Nodes[Index].IsBridge then
       Continue;
     if MemoryOk then
-      WriteArrival(Scratch.Nodes[Index].Pci, OfferToDrivers(Scratch.Nodes[Index].Pci))
+      WriteArrival(Scratch.Nodes[Index].Pci, DriverStarted(Scratch.Nodes[Index].Pci))
     else
-      SayDevice(Scratch.Nodes[Index].Pci, 'hot plugged, left without memory: not offered to drivers');
+      SayDevice(Scratch.Nodes[Index].Pci, 'hot plugged, left without memory: not started');
   end;
   Result := Scratch.Count;
 end;
@@ -762,14 +833,157 @@ begin
   end;
 end;
 
+{ A slot with a power controller (QEMU's root ports, a PC's hot plug
+  slots; a USB4 tunnel's downstream ports have none) leaves a card in it
+  unpowered until told: as Linux's pciehp does, the slot is powered and
+  its power indicator lit, then the link waited for. True if it was
+  powered and the link is up. }
+function PowerOnOccupiedSlot(Port: PPciDevice): Boolean;
+var
+  Capability: Word;
+  Control: Word;
+  Waited: LongWord;
+begin
+  Result := False;
+  Capability := FindPciCapability(Port, PciCapabilityExpress);
+  if (Capability = 0) or
+     ((PciRead32(Port, Capability + ExpressSlotCapabilities) and ExpressSlotPowerControllerPresent) = 0) or
+     ((PciRead16(Port, Capability + ExpressSlotStatus) and ExpressSlotPresenceDetected) = 0) then
+    Exit;
+  Control := PciRead16(Port, Capability + ExpressSlotControl);
+  if (Control and ExpressSlotPowerOff) = 0 then
+    Exit;
+  Control := (Control and not (ExpressSlotPowerOff or ExpressSlotPowerIndicatorMask)) or ExpressSlotPowerIndicatorOn;
+  PciWrite16(Port, Capability + ExpressSlotControl, Control);
+  SayDevice(Port, 'hot plug: a card in the slot, power on');
+  Waited := 0;
+  while not LinkIsActive(Port) and (Waited < LinkWaitMilliseconds) do
+  begin
+    SleepMilliseconds(LinkPollMilliseconds);
+    Inc(Waited, LinkPollMilliseconds);
+  end;
+  if not LinkIsActive(Port) then
+  begin
+    SayDevice(Port, 'hot plug: no link after power on');
+    Exit;
+  end;
+  SleepMilliseconds(LinkSettleMilliseconds);
+  Result := True;
+end;
+
+{ The drivers of the functions below Port stop, the topmost first (the
+  plan of each takes what is below it). }
+procedure StopFunctionsBelow(Port: PPciDevice);
+var
+  Index: LongInt;
+  Node: PDeviceNode;
+  Pci: PPciDevice;
+  Parent: PPciDevice;
+  First: Byte;
+  Last: Byte;
+begin
+  First := SecondaryBus(Port);
+  Last := SubordinateBus(Port);
+  if First = 0 then
+    Exit;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    Pci := PciOfNode(Node);
+    if (Pci = nil) or (Node^.State <> DeviceStateStarted) or (Pci^.Segment <> Port^.Segment) or
+       (Pci^.Bus < First) or (Pci^.Bus > Last) then
+      Continue;
+    Parent := PciOfNode(Node^.Parent);
+    if (Parent <> nil) and (Parent^.Segment = Port^.Segment) and (Parent^.Bus >= First) and
+       (Parent^.Bus <= Last) then
+      Continue;
+    StopNodesGoingAway(Node);
+  end;
+end;
+
+{ The slot's attention button was pressed (QEMU's device_del, a button
+  by the slot): as Linux's pciehp_disable_slot, the drivers of what is
+  below stop, then the slot is powered off and its power indicator put
+  out (the card may be pulled), and the functions are gone. True if it
+  was pressed. }
+function RemoveOnAttention(Port: PPciDevice; Below: Boolean): Boolean;
+var
+  Capability: Word;
+  Control: Word;
+begin
+  Result := False;
+  Capability := FindPciCapability(Port, PciCapabilityExpress);
+  if (Capability = 0) or ((PciRead16(Port, Capability + ExpressSlotStatus) and ExpressSlotAttentionPressed) = 0) then
+    Exit;
+  { Write one to clear. }
+  PciWrite16(Port, Capability + ExpressSlotStatus, ExpressSlotAttentionPressed);
+  if not Below then
+    Exit;
+  Result := True;
+  SayDevice(Port, 'hot plug: the attention button, the functions below stop and the slot is powered off');
+  StopFunctionsBelow(Port);
+  if (PciRead32(Port, Capability + ExpressSlotCapabilities) and ExpressSlotPowerControllerPresent) <> 0 then
+  begin
+    Control := PciRead16(Port, Capability + ExpressSlotControl);
+    Control := (Control and not ExpressSlotPowerIndicatorMask) or ExpressSlotPowerOff or ExpressSlotPowerIndicatorOff;
+    PciWrite16(Port, Capability + ExpressSlotControl, Control);
+  end;
+  MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
+end;
+
+function HotplugPortAbove(Pci: PPciDevice): PPciDevice;
+var
+  Index: LongInt;
+  Port: PPciDevice;
+begin
+  Result := nil;
+  if Pci = nil then
+    Exit;
+  for Index := 0 to PciDeviceCount - 1 do
+  begin
+    Port := PciDeviceAt(Index);
+    if (Port <> Pci) and (Port^.Segment = Pci^.Segment) and IsHotplugPort(Port) and (SecondaryBus(Port) <> 0) and
+       (Pci^.Bus >= SecondaryBus(Port)) and (Pci^.Bus <= SubordinateBus(Port)) then
+      { The innermost: the port nearest to Pci. }
+      if (Result = nil) or (SecondaryBus(Port) > SecondaryBus(Result)) then
+        Result := Port;
+  end;
+end;
+
+function PowerOffHotplugSlot(Port: PPciDevice): Boolean;
+var
+  Capability: Word;
+  Control: Word;
+begin
+  Result := False;
+  if Port = nil then
+    Exit;
+  AcquireMutex(RescanLock);
+  Capability := FindPciCapability(Port, PciCapabilityExpress);
+  if (Capability <> 0) and
+     ((PciRead32(Port, Capability + ExpressSlotCapabilities) and ExpressSlotPowerControllerPresent) <> 0) then
+  begin
+    Control := PciRead16(Port, Capability + ExpressSlotControl);
+    Control := (Control and not ExpressSlotPowerIndicatorMask) or ExpressSlotPowerOff or ExpressSlotPowerIndicatorOff;
+    PciWrite16(Port, Capability + ExpressSlotControl, Control);
+    SayDevice(Port, 'hot plug: ejected, the slot is powered off (the card may be pulled)');
+    MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
+    Result := True;
+  end;
+  ReleaseMutex(RescanLock);
+end;
+
 function RescanPciHotplugPorts: Integer;
 var
   Index: Integer;
   Port: PPciDevice;
   Up: Boolean;
   Below: Boolean;
+  ResetsBegun: Int64;
+  ResetsEnded: Int64;
 begin
   Result := 0;
+  AcquireMutex(RescanLock);
   Index := 0;
   { The list grows while scanning; ports found below are looked at too. }
   while Index < PciDeviceCount do
@@ -778,16 +992,34 @@ begin
     Inc(Index);
     if not IsHotplugPort(Port) then
       Continue;
-    Up := LinkIsActive(Port);
     Below := AnythingBelow(Port);
+    if RemoveOnAttention(Port, Below) then
+      Continue;
+    { QEMU's root ports have the link up with the slot's power off,
+      the card hidden until it is powered. }
+    if not Below then
+      PowerOnOccupiedSlot(Port);
+    { A link down while a bus reset runs (one running when the link was
+      read, or begun since) is the reset's. }
+    ResetsBegun := LinkResetCount(LinkResetsBegun);
+    ResetsEnded := LinkResetCount(LinkResetsEnded);
+    Up := LinkIsActive(Port);
     if Up and not Below then
       Inc(Result, RescanPort(Port))
+    else if not Up and Below and
+            ((ResetsBegun <> ResetsEnded) or (LinkResetCount(LinkResetsBegun) <> ResetsBegun)) then
+      SayDevice(Port, 'hot plug: link down during a bus reset, the functions below are kept')
     else if not Up and Below then
     begin
+      { Gone already (a surprise removal, a tunnel taken down): marked
+        first, so their drivers stop without waiting on the hardware. }
       MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
       SayDevice(Port, 'hot plug: link down, the functions below are gone');
+      StopFunctionsBelow(Port);
     end;
   end;
+  MarkRemovedPciNodes;
+  ReleaseMutex(RescanLock);
 end;
 
 end.

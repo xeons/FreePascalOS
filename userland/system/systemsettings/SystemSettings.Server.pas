@@ -51,6 +51,7 @@ uses
   SystemSettings.Requests,
   SystemSettings.Report,
   SystemSettings.Clock,
+  SystemSettings.Equalizers,
   Sys.LogRecords,
   Sys.Logging;
 
@@ -154,6 +155,8 @@ var
   Handles: array of Int64;
   Index: Integer;
   Ready: Int64;
+  Wait, ClockWait: Int64;
+  ClockDue: Boolean;
 begin
   repeat
     SetLength(Handles, Length(Connections) + 1);
@@ -161,10 +164,20 @@ begin
     for Index := 0 to High(Connections) do
       Handles[Index + 1] := Connections[Index];
     { Woken at the latest when the battery backed clock's offset may
-      have to follow the zone's (SystemSettings.Clock). }
-    Ready := WaitForHandles(Handles, HardwareClockWaitMilliseconds);
+      have to follow the zone's (SystemSettings.Clock), and every few
+      seconds for sound outputs that came (their equalizers). }
+    ClockWait := HardwareClockWaitMilliseconds;
+    Wait := OutputCheckMilliseconds;
+    ClockDue := (ClockWait <> InfiniteWait) and (ClockWait <= Wait);
+    if ClockDue then
+      Wait := ClockWait;
+    Ready := WaitForHandles(Handles, Wait);
     if Ready = -ErrorTimedOut then
-      FollowHardwareClock
+    begin
+      FollowAudioOutputs;
+      if ClockDue then
+        FollowHardwareClock;
+    end
     else if Ready = 0 then
       AcceptWaitingConnections
     else if (Ready > 0) and (Ready <= Length(Connections)) then

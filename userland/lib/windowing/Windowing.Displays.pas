@@ -53,6 +53,11 @@ type
     Top: LongInt;
     LogicalWidth: LongInt;
     LogicalHeight: LongInt;
+    { It turns by itself in tablet mode (it has an accelerometer); its
+      rotation is locked; how it is turned (DisplayRotation*). }
+    CanRotate: Boolean;
+    RotationLocked: Boolean;
+    Rotation: LongWord;
   end;
 
 { What the display numbered Number (0, the first) is like; False if
@@ -69,6 +74,10 @@ function SetDisplayScale(Number: LongInt; Percent: LongWord; out Information: TD
   (the size it had if the mode was refused). Remember: as for the scale. }
 function SetDisplayMode(Number: LongInt; Width, Height: LongInt; out Information: TDisplayInformation;
   Remember: Boolean = False): Boolean;
+{ Locks the first display's rotation (it stays as it is turned) or lets
+  it follow the device again, and gives what it is like then.
+  Remember: as for the scale. }
+function SetRotationLock(Locked: Boolean; out Information: TDisplayInformation; Remember: Boolean = False): Boolean;
 { The display's mode numbered Index (from 0, smallest first); False past
   the end. Current: the display has it now. }
 function DescribeDisplayMode(Number, Index: LongInt; out Width, Height: LongInt; out Current: Boolean): Boolean;
@@ -132,6 +141,9 @@ begin
   Information.Top := Reply.Top;
   Information.LogicalWidth := Reply.SurfaceWidth;
   Information.LogicalHeight := Reply.SurfaceHeight;
+  Information.CanRotate := (Reply.Flags and DisplayCanRotate) <> 0;
+  Information.RotationLocked := (Reply.Flags and DisplayRotationLocked) <> 0;
+  Information.Rotation := Reply.Flags and DisplayRotationMask;
   { The first display's scale is what a new window starts at: taken at
     once, so a window made right after a change (a dialog asking to keep
     it) starts at the new scale, before the server's own word of the
@@ -153,6 +165,17 @@ begin
   Request := NewMessage(RequestDescribeDisplay, 0);
   Request.Code := LongWord(Number);
   Result := AskForDescription(Request, Number, Information);
+end;
+
+function SetRotationLock(Locked: Boolean; out Information: TDisplayInformation; Remember: Boolean): Boolean;
+var
+  Request: TWindowMessage;
+begin
+  Request := NewMessage(RequestSetRotationLock, 0);
+  Request.Value := Ord(Locked);
+  if Remember then
+    Request.Flags := DisplayRemember;
+  Result := AskForDescription(Request, 0, Information);
 end;
 
 function DescribeWorkArea(Number: LongInt; out Left, Top, Width, Height: LongInt): Boolean;

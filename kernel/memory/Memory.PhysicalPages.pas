@@ -107,8 +107,30 @@ type
     PageUsageBlockCache,
     { Freed, filled, and held back from reuse for a while
       (Memory.PageQuarantine, with "heapchecks"). }
-    PageUsageQuarantined
+    PageUsageQuarantined,
+    { Taken out of use for good: the memory reported an uncorrected
+      error in it (RetirePhysicalPage; docs/architecture/hardware-errors.md). }
+    PageUsageRetired,
+    { The kernel heap's large blocks (their own pages, mapped in the
+      dynamic region): kernel heap memory as PageUsageKernelHeap, which
+      is the small blocks' pages, kept apart so that the module
+      unloader's reference scan (Modules.References) knows a page holds
+      one block's data rather than blocks of a size class. }
+    PageUsageKernelHeapLarge,
+    { The modules' heap arenas (Memory.KernelHeap, "separated
+      allocations"): their slabs and large blocks, given back with the
+      arena when the module is unloaded. Kernel heap memory too. }
+    PageUsageModuleHeap
   );
+
+  TPageRetirement = (
+    { Was free: never handed out again. }
+    PageRetiredNow,
+    { In use: retired when its last holder frees it. }
+    PageRetiredWhenFreed,
+    PageAlreadyRetired,
+    { Not RAM the allocator owns (firmware, the kernel image, a device). }
+    PageNotRetirable);
 
   { How many pages each use has, for the system's memory figures. }
   TPageUsageCounts = array[TPageUsage] of QWord;
@@ -208,6 +230,21 @@ function PhysicalPageHolderCount(PhysicalAddress: TPhysicalAddress): QWord;
 function MappedFilePageCount: QWord;
 
 function PageUsageOf(PhysicalAddress: TPhysicalAddress): TPageUsage;
+
+type
+  TPhysicalFrameVisitor = procedure(PhysicalAddress: TPhysicalAddress; Context: Pointer);
+
+{ Calls Visit for every page whose use is Usage now. No lock: a page may
+  change its use while the walk goes (the module unloader's reference
+  scan reads what it finds through the physical memory window and
+  copes). Passive level. }
+procedure VisitPhysicalPagesOfUsage(Usage: TPageUsage; Visit: TPhysicalFrameVisitor; Context: Pointer);
+
+{ Takes the page holding PhysicalAddress out of use for good (a memory
+  error: Linux's memory_failure keeps the page off its free lists the
+  same way). Any level up to DispatchLevel. }
+function RetirePhysicalPage(PhysicalAddress: TPhysicalAddress): TPageRetirement;
+function RetiredPageCount: QWord;
 
 { Takes PageCount consecutive pages of RAM below 1 MiB (never handed out
   otherwise; secondary processors start in such a page). Returns the
@@ -309,6 +346,10 @@ var
   { Pages of mapped files (PageUsageProgramImage) with a holder besides
     their file: mapped by a process (under the database lock). }
   HeldFilePages: QWord = 0;
+  { Pages to retire when they are freed (in use when their memory
+    failed), under the database lock. }
+  RetireOnFree: array[0..63] of QWord;
+  RetireOnFreeCount: Integer = 0;
 
 { Counts every page's use once the database is built; from then on the
   counts follow each change. }
@@ -342,7 +383,8 @@ begin
     MemoryRegionKernelImage,
     MemoryRegionBootData,
     MemoryRegionBootPageTables,
-    MemoryRegionRamDisk:
+    MemoryRegionRamDisk,
+    MemoryRegionBootModules:
       Result := True;
   else
     Result := False;
@@ -358,6 +400,8 @@ begin
     MemoryRegionBootPageTables: Result := PageUsagePageTable;
     { The RAM disk's storage, a driver's for good (Drivers.RamDisk). }
     MemoryRegionRamDisk: Result := PageUsageGeneral;
+    { The boot set's files, until Modules.BootSet has linked them. }
+    MemoryRegionBootModules: Result := PageUsageGeneral;
   else
     Result := PageUsageReserved;
   end;
@@ -453,6 +497,22 @@ begin
   FrameDatabase[Frame].PreviousFreeFrame := LongWord(NoNextFrame);
   MarkFrameUsed(FreeFrames, Frame);
   Dec(FreePageCount);
+end;
+
+{ True if Frame was to be retired when freed (and is no longer listed);
+  database lock held. }
+function TakeRetireOnFreeLocked(Frame: QWord): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to RetireOnFreeCount - 1 do
+    if RetireOnFree[Index] = Frame then
+    begin
+      RetireOnFree[Index] := RetireOnFree[RetireOnFreeCount - 1];
+      Dec(RetireOnFreeCount);
+      Exit(True);
+    end;
+  Result := False;
 end;
 
 var
@@ -570,8 +630,13 @@ begin
   Damage := FindFreedPageDamage(PhysicalToVirtual(Frame shl PageShift));
   if Damage <> NoDamage then
     ReportFreedPageDamage(Frame shl PageShift, Damage);
-  ChangeFrameUsage(Frame, PageUsageFree);
   Dec(FreePageCount);
+  if (RetireOnFreeCount > 0) and TakeRetireOnFreeLocked(Frame) then
+  begin
+    ChangeFrameUsage(Frame, PageUsageRetired);
+    Exit;
+  end;
+  ChangeFrameUsage(Frame, PageUsageFree);
   PushFreeFrame(Frame);
 end;
 
@@ -903,7 +968,7 @@ begin
   PreviousLevel := AcquireSpinLock(DatabaseLock);
 
   case FrameDatabase[Frame].Usage of
-    PageUsageFree, PageUsageQuarantined:
+    PageUsageFree, PageUsageQuarantined, PageUsageRetired:
       begin
         ReleaseSpinLock(DatabaseLock, PreviousLevel);
         KernelPanicWithCode(PanicOutOfPhysicalMemory,
@@ -931,6 +996,8 @@ begin
     ChangeFrameUsage(Frame, PageUsageQuarantined);
     MustQuarantine := True;
   end
+  else if (RetireOnFreeCount > 0) and TakeRetireOnFreeLocked(Frame) then
+    ChangeFrameUsage(Frame, PageUsageRetired)
   else
   begin
     ChangeFrameUsage(Frame, PageUsageFree);
@@ -939,6 +1006,51 @@ begin
   ReleaseSpinLock(DatabaseLock, PreviousLevel);
   if MustQuarantine then
     QuarantineFreedFrame(Frame);
+end;
+
+function RetirePhysicalPage(PhysicalAddress: TPhysicalAddress): TPageRetirement;
+var
+  PreviousLevel: TPriorityLevel;
+  Frame: QWord;
+  Index: Integer;
+begin
+  Frame := PhysicalAddress shr PageShift;
+  if Frame >= FrameCount then
+    Exit(PageNotRetirable);
+  PreviousLevel := AcquireSpinLock(DatabaseLock);
+  case FrameDatabase[Frame].Usage of
+    PageUsageRetired:
+      Result := PageAlreadyRetired;
+    PageUsageReserved, PageUsageKernelImage, PageUsageFrameDatabase, PageUsageBootData:
+      Result := PageNotRetirable;
+    PageUsageFree:
+      begin
+        UnlinkFreeFrame(Frame);
+        ChangeFrameUsage(Frame, PageUsageRetired);
+        Result := PageRetiredNow;
+      end;
+  else
+    begin
+      Result := PageRetiredWhenFreed;
+      for Index := 0 to RetireOnFreeCount - 1 do
+        if RetireOnFree[Index] = Frame then
+          Result := PageAlreadyRetired;
+      if Result = PageRetiredWhenFreed then
+        if RetireOnFreeCount <= High(RetireOnFree) then
+        begin
+          RetireOnFree[RetireOnFreeCount] := Frame;
+          Inc(RetireOnFreeCount);
+        end
+        else
+          Result := PageNotRetirable;
+    end;
+  end;
+  ReleaseSpinLock(DatabaseLock, PreviousLevel);
+end;
+
+function RetiredPageCount: QWord;
+begin
+  Result := UsageCounts[PageUsageRetired];
 end;
 
 function CheckedFrame(PhysicalAddress: TPhysicalAddress): QWord;
@@ -1028,6 +1140,19 @@ begin
     Result := PageUsageReserved
   else
     Result := FrameDatabase[Frame].Usage;
+end;
+
+procedure VisitPhysicalPagesOfUsage(Usage: TPageUsage; Visit: TPhysicalFrameVisitor; Context: Pointer);
+var
+  Frame: QWord;
+begin
+  Frame := 0;
+  while Frame < FrameCount do
+  begin
+    if FrameDatabase[Frame].Usage = Usage then
+      Visit(Frame shl PageShift, Context);
+    Inc(Frame);
+  end;
 end;
 
 procedure GetPhysicalMemoryStatistics(out Statistics: TPhysicalMemoryStatistics);

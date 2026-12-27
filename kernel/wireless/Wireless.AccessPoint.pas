@@ -46,7 +46,9 @@ interface
 uses
   Abi.SystemCalls,
   Wireless.Definitions,
-  Wireless.Devices;
+  Wireless.Devices,
+  Wireless.DeviceTransmit,
+  Wireless.DeviceProtection;
 
 function StartDeviceAccessPoint(Device: PWirelessDevice; const Settings: TAbiWirelessAccessPoint): LongInt;
 procedure StopDeviceAccessPoint(Device: PWirelessDevice);

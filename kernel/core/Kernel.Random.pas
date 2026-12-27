@@ -44,6 +44,14 @@
 
   It is usable from any context (the lock is taken at HighLevel) and
   seeds itself on first use if nothing called InitializeRandom yet.
+
+  Entropy is counted as Linux's random.c counts its input pool's
+  (POOL_BITS, 256): the processor's generator and the firmware's seed
+  are trusted for a full pool at boot (random.trust_cpu and
+  trust_bootloader), a hardware generator of the entropy source class
+  (Io.EntropySources) credits what its quality says
+  (add_hwgenerator_randomness), and the generator is "ready"
+  (crng_init) once a pool's worth came in.
 }
 unit Kernel.Random;
 
@@ -71,6 +79,16 @@ procedure AddRandomEntropy(Value: QWord);
 { True if the processor's generator took part in the seed. }
 function RandomHasHardwareSource: Boolean;
 
+const
+  RandomPoolBits = 256;
+
+{ A hardware generator's bytes, credited with EntropyBits. }
+procedure AddHardwareRandomness(Data: PByte; Length: QWord; EntropyBits: LongWord);
+{ The pool's entropy count in bits (entropy_avail, at most 256). }
+function RandomEntropyAvailable: LongWord;
+{ crng_ready: a pool's worth of entropy came in. }
+function RandomIsReady: Boolean;
+
 implementation
 
 uses
@@ -97,6 +115,19 @@ var
   OutputUsed: Integer = OutputWords;
   IsSeeded: Boolean = False;
   HasHardwareGenerator: Boolean = False;
+  EntropyBits: LongWord = 0;
+  IsReady: Boolean = False;
+
+{ Lock held. }
+procedure CreditEntropy(Bits: LongWord);
+begin
+  if Bits >= RandomPoolBits - EntropyBits then
+    EntropyBits := RandomPoolBits
+  else
+    EntropyBits := EntropyBits + Bits;
+  if EntropyBits >= RandomPoolBits then
+    IsReady := True;
+end;
 
 { --- Mixing ------------------------------------------------------------- }
 
@@ -179,7 +210,11 @@ begin
     end;
   end;
   if HasHardwareGenerator then
+  begin
     RefillOutput;
+    { random.trust_cpu. }
+    CreditEntropy(RandomPoolBits);
+  end;
 end;
 
 { The low bits of the time taken by a little work that varies with
@@ -226,7 +261,14 @@ begin
   if Chosen < 0 then
     Exit;
   if FindProperty(Tree, Chosen, 'rng-seed', Prop) then
+  begin
     MixBytes(Prop.Value, Prop.Length);
+    { add_bootloader_randomness with random.trust_bootloader. }
+    if Prop.Length <= RandomPoolBits div 8 then
+      CreditEntropy(Prop.Length * 8)
+    else
+      CreditEntropy(RandomPoolBits);
+  end;
   if FindProperty(Tree, Chosen, 'kaslr-seed', Prop) then
     MixBytes(Prop.Value, Prop.Length);
 end;
@@ -331,6 +373,28 @@ end;
 function RandomHasHardwareSource: Boolean;
 begin
   Result := HasHardwareGenerator;
+end;
+
+procedure AddHardwareRandomness(Data: PByte; Length: QWord; EntropyBits: LongWord);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLockAtLevel(GeneratorLock, HighLevel);
+  if not IsSeeded then
+    SeedGenerator(nil);
+  MixBytes(Data, Length);
+  CreditEntropy(EntropyBits);
+  ReleaseSpinLock(GeneratorLock, PreviousLevel);
+end;
+
+function RandomEntropyAvailable: LongWord;
+begin
+  Result := EntropyBits;
+end;
+
+function RandomIsReady: Boolean;
+begin
+  Result := IsReady;
 end;
 
 end.

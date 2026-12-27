@@ -637,6 +637,134 @@ kernel's report of `coretest --crash-without-dispatcher` from the test
 run's serial log, and again with every module moved elsewhere in both
 report forms; a coretest line checks the runtime's report format.
 
+## Crash records
+
+The reports above are text for a person reading a log. Programs that
+want to say something about a crash - the desktop's crash dialog, the
+log service keeping a history - get a **crash record** instead: one
+structured record per program that ended badly, read from the device
+`/dev/crashes` (`Processes.CrashRecords`, `Processes.CrashDevice`; no
+new system call and no Abi change: it is an ordinary device, opened,
+read, written and waited on).
+
+**What makes a record.**
+
+| How it ended | Where the record is made | Kind |
+| --- | --- | --- |
+| a processor exception with no dispatcher, or the dispatcher failed | `HandleUserException`, after interrupts are enabled again, where the kernel report used to be written | `fault` |
+| a fatal signal it sent itself (C `abort()`: SIGABRT; SIGSEGV, SIGILL, SIGBUS, SIGFPE, SIGTRAP) | noted in `TerminateBySignalLocked` (`NotePendingCrashLocked`), made at the next safe point (`CheckTerminationOnReturn`, `ExitCurrentProcess`) | `signal` |
+| the out-of-memory killer chose it | noted in `EndChosenProcessLocked` with its footprint, made as it ends | `out-of-memory` |
+| a Free Pascal program's unhandled exception or runtime error | the runtime writes its own report to `/dev/crashes` as it ends (`WriteCrashReport` in `rtl/fpc/syscrash.inc`, the exception's class and message noted by SysUtils' `ExceptProc`) | `exception`, `runtime-error` |
+| the user ended it from the desktop's "not responding" question | `Desktop.EndTask` writes a report about it (`Subject: PID`) before ending it | `not-responding` |
+
+A Pascal program's faults reach its own dispatcher and become
+exceptions, so most crashes of the system's programs come through the
+runtime; the kernel's own record is for C programs and programs
+without a dispatcher. Each process gets one record at most
+(`CrashRecordMade`, taken with a compare-and-swap: the runtime's report
+and a later signal or fault do not make two). Nothing is made in an
+interrupt or exception handler that runs with interrupts off: the
+fault path makes its record after `HandleUserException` enables
+interrupts, the signal and memory paths only note the kind under the
+process lock and leave the record to the ending thread at passive
+level.
+
+**The record** is "Key: value" lines, at most 12 KiB:
+
+```
+Sequence: 12
+CrashRecord: 1
+Kind: fault
+Time: 1798157175            (wall clock seconds)
+Uptime: 48123               (milliseconds)
+ProcessId: 164
+ThreadId: 165
+Name: crashtest
+Program: /bin/crashtest     (the first module's path, as the process sees it)
+CommandLine: crashtest --after 1500
+WorkingDirectory: /home/user
+ParentProcessId: 150
+ParentName: sh
+UserId: 1000
+SessionId: 3
+GroupId: 7
+Exception: page fault
+Vector: 14
+ErrorCode: 0x4
+InstructionAddress: 0x1938271D264
+FaultAddress: 0x0
+StackOverflow: no
+ExitStatus: 139
+Register: rax 0x0           (one line each: rax..r15, rip, rflags, cs, ss;
+                             x0..x30, sp, pc, pstate, esr, far on AArch64)
+Frame: 0 0x1938271D264 crashtest 0x4264 CRASHTEST.CRASHTESTREADNULLPOINTER 0x4
+Module: 0x19382719000 0x19382721000 crashtest /bin/crashtest
+```
+
+`Frame:` lines are the kernel's back trace (`WriteUserBackTrace` hands
+its frames to a sink as well as to the log: index, address, module,
+offset, routine, offset in it; `-` for what is in no module).
+`Module:` lines come from `VisitProcessModules`. A signal record has
+`Signal: 6 abort`, a memory record `FootprintBytes:`. The runtime's
+report carries `Message:` (`EAccessViolation: Access violation`),
+`RuntimeError:` and `Address:` lines (the back trace it would print):
+the kernel names those addresses as `Frame:` lines
+(`NameUserAddresses`) and adds the identity, the registers and the
+exception of the thread's last processor exception if it came in the
+last ten seconds (`TThread.LastFault`, noted by `DispatchUserException`
+before it passes the exception on), so an access violation's record
+has the same `FaultAddress:` and `Exception:` as the kernel's own.
+
+**Writing.** A program may report about itself (`Kind: exception`,
+`runtime-error`, `abort`, `assertion`, `reported`; its own lines pass
+through, the kernel's keys are its own) or about another process it may
+control (`Subject: PID`: only `not-responding`, and the record says
+`Reporter: PID NAME`). A self report takes the process's one record.
+
+**Reading.** Every open of `/dev/crashes` is a reader with its own
+place: it gets the records made after it opened, one per read (an
+empty read is `EAGAIN`; the handle is waitable, ready while a record
+waits). The kernel keeps the last 16, preallocated, so a crash under
+memory pressure still has room. Root reads everything; anyone else
+reads their own records whole and other users' with only Sequence,
+Kind, Time, Uptime, ProcessId, Name, ParentProcessId, ParentName,
+UserId, SessionId, ExitStatus and `Restricted: yes`: enough to know a
+service stopped, not its registers or memory addresses. Each record is
+also one "[crash] record of NAME (PID): kind" line in the kernel log.
+
+**Userland.** `Sys.CrashReports` (libsystem) parses a record
+(`TCrashReport`: the values, frames, modules, registers), puts the
+reason in one plain sentence (`ReasonText`: "It tried to read memory at
+0x0 (a null pointer).", "The system ran out of memory, and it was
+ended to free 1900 MiB.", "It stopped itself because something went
+wrong inside it (it called abort)."), formats the parts and the whole
+text report (`FormatCrashReport`, what Save report writes: the
+heading, the reason, the exception, the back trace, the registers, the
+modules, the program's log lines and the raw record), and writes
+reports (`SubmitCrashReport`). `Sys.SourceLines` finds a frame's source
+file and line in the module file's DWARF `.debug_line` (versions 2 to
+5), where the program has one.
+
+**The history.** The log service reads `/dev/crashes` as root with the
+kernel log (every half second) and keeps each record as
+`/var/crash/SEQUENCE-NAME-PID.crash` (the raw record; mode 600, owned
+by the record's user, so a user reads their own), the newest 50
+(`LogService.CrashReports`), and logs one record "NAME (PID) stopped
+working: REASON" (event 7 of the System channel; error, or warning for
+a program the user ended) with the program, the process, the kind and
+the report's path as fields. The Control Panel's Problem Reports page
+lists them, newest first, and shows one as the report text
+(`ControlPanel.ProblemReportsPage`). The desktop's crash dialog is in
+desktop-shell.md.
+
+**Testing it:** `make crash-dialog-test` (`scripts/test-crash-dialog.py`)
+boots the graphical system and makes `crashtest` (userland/tests) go
+wrong: a null pointer read through the runtime, the same with no
+dispatcher (the kernel's own record), a service crashing under a second
+service manager, and out of memory; it checks the dialog, the reasons,
+the back trace naming `CrashTestReadNullPointer`, Save report, Restart
+and `/var/crash`.
+
 ## Diagnosing hangs
 
 With the kernel option `hangdump=SECONDS`, a system thread
@@ -778,6 +906,44 @@ to the watchdog. Drivers:
   QEMU emulates (`-device i6300esb`): two stages at about 1 kHz, each
   given half the timeout, written after an unlock sequence; the reset
   output on, no interrupt. Not armed by default.
+- `Drivers.IntelTcoWatchdog` (module `itco-wdt`, Linux's `iTCO_wdt`):
+  the TCO timer of Intel's chipsets, versions 2 to 6, on a function
+  sub-node whose parent gives the TCO ports, the version and (2 to 5)
+  the NO_REBOOT register as node properties: `Drivers.LpcIch` (module
+  `lpc-ich`, Linux's `lpc_ich`) on the ICH9 family's LPC bridges
+  (version 2, GCS in the RCBA; q35's), itself on the
+  `isa-bridge.lpc-ich` sub-function the ISA bridge driver gives every
+  Intel LPC bridge, and `Drivers.I801Smbus` on the Cannon Lake and later
+  PCHs (version 6, NO_REBOOT in TCO1_CNT) and Sunrise Point to Comet
+  Lake V (version 4, NO_REBOOT in SMBCTRL at the P2SB bridge's BAR plus
+  C6000h-Ch, `Drivers.IntelP2sb`, library `intel-p2sb`: the hidden
+  bridge shown for a moment, as Linux's `p2sb_bar`), and
+  `Drivers.IntelPmcBxt` (module `intel-pmc-bxt`, ACPI INT34D2, Linux's
+  `intel_pmc_bxt`) on Broxton, Apollo Lake and Gemini Lake (version 5,
+  NO_REBOOT as the PMC GCR's PMC_CFG bit 4). 0.6 s ticks, 3 to 613 s;
+  a timer the firmware left running is armed for 30 s and petted
+  (Linux's `WDOG_HW_RUNNING`). None is made when the firmware has a
+  WDAT table (`acpi_has_watchdog`, `Io.Watchdog.AcpiHasWatchdog`).
+- `Drivers.WdatWatchdog` (module `wdat-wdt`, class system; Linux's
+  `acpi_watchdog.c` and `wdat_wdt.c`): the ACPI Watchdog Action Table,
+  parsed and run by `Firmware.WdatTable` (the checks: enabled, no PCI
+  device, no entry at the RTC's ports 70h-73h, memory and I/O only, a
+  period, least count not above most; the actions' read, compare,
+  countdown and preserving writes); boot status, running state,
+  SET_REBOOT, 30 s, `acpi_no_watchdog` honoured. No device node of its
+  own and no stop around system sleep (the table's stopped-in-sleep
+  flag), unlike Linux.
+- `Drivers.Sp5100Tco` (module `sp5100-tco`, Linux's `sp5100_tco`): the
+  watchdog of AMD's fusion controller hubs, on the
+  `i2c-piix4.sp5100-tco` sub-function of `Drivers.Piix4Smbus` (the FCH
+  SMBus function's driver, made whether its SMBus host could be driven
+  or not; the PM registers' turn shared with it, `Drivers.AmdFchPm`,
+  as Linux's muxed regions): the four register layouts by the function's id and revision,
+  the Zen FCHs' through the PM block at FED80300h, the watchdog at
+  FEB00000h (or FED80B00h), seconds up to 65535, reset on expiry.
+
+A watchdog whose module loads after the policy ran (at the watchdog
+stage, before demand modules) gets the policy when it registers.
 
 **Tests.** `scripts/test-qemu.sh` boots with `netlog=10.0.2.2:PORT
 netdhcp=0` (QEMU's user networking hands 10.0.2.2 to the host's
@@ -788,7 +954,14 @@ written after it, with no reboot seen. It also gives the machine an
 seconds and sleeps 9 while the timer pets it (a reset would end QEMU,
 which runs with `-no-reboot`), and checks the pets were counted. It runs
 only under `test-exit` or with the option `watchdogtest` (on a Pi too),
-so ordinary boots do not wait for it.
+so ordinary boots do not wait for it. `make tco-watchdog-qemu-test`
+boots q35 with `watchdog=4`: lpc-ich and itco-wdt load for the ICH9
+LPC bridge, the TCO is armed as it registers, and the machine is still
+up (started once) 25 s later; then again with a WDAT table given with
+QEMU's `-acpitable` that drives the same TCO (TCO_RLD, TCOv2_TMR, the
+halt bit, TCO2_STS, GCS's NO_REBOOT): wdat-wdt arms it, lpc-ich leaves
+the TCO alone (15 checks). `make acpi-table-test` runs the WDAT
+parser's refusals and actions over a simulated register file.
 
 ## The kernel debug shell
 

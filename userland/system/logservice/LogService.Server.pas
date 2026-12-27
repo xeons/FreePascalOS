@@ -55,7 +55,9 @@ uses
   LogService.Callers,
   LogService.Settings,
   LogService.Store,
-  LogService.Queries;
+  LogService.Queries,
+  Sys.CrashReports,
+  LogService.CrashReports;
 
 type
   TLogConnection = class
@@ -83,6 +85,7 @@ type
     FSeenSources: TStringList;
     FSelf: TLogCaller;
     FTakingWaiting: Boolean;
+    FCrashKeeper: TCrashKeeper;
     procedure AcceptWaiting;
     procedure TakeWaitingRecords(Asking: TLogConnection);
     procedure SweepConnections;
@@ -107,6 +110,7 @@ type
     procedure Refused(const Caller: TLogCaller; const What: string);
     procedure SendToFollowers;
     procedure ReadKernel;
+    procedure KeptCrash(Report: TCrashReport; const Path: string);
     procedure ActOnNotifications;
     function NextTimeout: Int64;
   public
@@ -130,6 +134,8 @@ const
   LogEventLimitsChanged = 4;
   LogEventSourceRegistered = 5;
   LogEventStopped = 6;
+  { A program crashed: its crash record was kept (LogService.CrashReports). }
+  LogEventProgramCrashed = 7;
 
 implementation
 
@@ -181,6 +187,9 @@ begin
   FSelf.Executable := 'logservice';
   FSelf.UserName := UserNameOf(0);
   FSelf.Privileged := True;
+  { The system's own service keeps the crash reports. }
+  if FReadsKernel then
+    FCrashKeeper := TCrashKeeper.Create(DefaultCrashDirectory);
 end;
 
 destructor TLogServer.Destroy;
@@ -189,6 +198,7 @@ begin
     Drop(TLogConnection(FConnections[0]));
   FConnections.Free;
   FSeenSources.Free;
+  FCrashKeeper.Free;
   if FPort >= 0 then
     CloseHandle(FPort);
   inherited Destroy;
@@ -305,6 +315,20 @@ begin
     FStore.SetKernelSequence(Sequence);
     FStore.SaveState;
   end;
+  if FCrashKeeper <> nil then
+    FCrashKeeper.Take(@KeptCrash);
+end;
+
+procedure TLogServer.KeptCrash(Report: TCrashReport; const Path: string);
+var
+  Severity: TLogSeverity;
+begin
+  Severity := SeverityError;
+  if Report.Kind = CrashKindNotResponding then
+    Severity := SeverityWarning;
+  Say(Severity, ChannelSystem, LogEventProgramCrashed, Format('%s (%d) stopped working: %s', [Report.ProgramName,
+    Report.ProcessId, ReasonText(Report)]), ['Program', Report.ProgramPath, 'ProcessId', IntToStr(Report.ProcessId),
+    'Kind', Report.Kind, 'Report', Path]);
 end;
 
 { --- Connections ---------------------------------------------------------------- }

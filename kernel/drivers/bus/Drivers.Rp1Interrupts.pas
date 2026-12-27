@@ -38,6 +38,10 @@
 
   Each source has one handler; RP1's few shared sources (the display
   outputs) are left to whoever comes first.
+
+  A source's vector is kept across its peripheral's stop and start, and
+  given back to the message controller when RP1 itself stops
+  (StopRp1Interrupts, as Linux's rp1_remove frees its MSI-X vectors).
 }
 unit Drivers.Rp1Interrupts;
 
@@ -48,6 +52,7 @@ interface
 
 uses
   Kernel.Interrupts,
+  Io.InterruptRouting,
   Io.Pci,
   Io.PlatformDevices,
   Firmware.DeviceTreeRp1;
@@ -61,6 +66,13 @@ type
     Number: LongWord;
     LevelTriggered: Boolean;
     Connected: Boolean;
+    { Its message vector, kept once taken: a peripheral's driver that
+      stops and starts again gets the same one; given back when RP1
+      stops. }
+    VectorTaken: Boolean;
+    Message: TInterruptMessage;
+    { Handlers running now (a disconnect waits for them). }
+    Calling: Int64;
     Handler: TInterruptHandler;
     Context: Pointer;
     Fired: QWord;
@@ -79,10 +91,18 @@ type
 { Finds the MSI-X table, masks every entry, turns MSI-X on. False (with
   a line saying why) if the device has none or it cannot be mapped. }
 function StartRp1Interrupts(Interrupts: PRp1Interrupts): Boolean;
+{ RP1 stops (its peripherals stopped first): every source off, every
+  vector given back, MSI-X off, the table unmapped. Passive level. }
+procedure StopRp1Interrupts(Interrupts: PRp1Interrupts);
 
 { The TPlatformInterruptConnect of RP1's peripherals (Controller: the
   PRp1Interrupts). }
 function ConnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
+  Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ Its TPlatformInterruptDisconnect: the source masked and off, its
+  handler gone once a call running now returns; its vector kept for the
+  next connection. }
+function DisconnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
   Handler: TInterruptHandler; Context: Pointer): Boolean;
 
 implementation
@@ -90,8 +110,8 @@ implementation
 uses
   Runtime.Atomic,
   Kernel.Arch.TrapFrame,
+  Kernel.Arch.Cpu,
   Memory.DeviceMapping,
-  Io.InterruptRouting,
   Io.PciMessageInterrupts,
   Debug.Output;
 
@@ -213,14 +233,46 @@ begin
   Result := True;
 end;
 
+procedure HandleRp1Vector(Frame: PTrapFrame; Context: Pointer); forward;
+
+procedure StopRp1Interrupts(Interrupts: PRp1Interrupts);
+var
+  Number: LongWord;
+  Source: PRp1Source;
+  Control: Word;
+begin
+  if Interrupts^.Table = nil then
+    Exit;
+  for Number := 0 to Rp1InterruptCount - 1 do
+  begin
+    Source := @Interrupts^.Sources[Number];
+    WriteMsixConfig(Interrupts, RegisterClearAlias, Number, MsixConfigEnable);
+    if Number < Interrupts^.TableEntries then
+      WriteTable(Interrupts, Number, ExtendedEntryVectorControl, ExtendedEntryMasked);
+    Source^.Handler := nil;
+    Source^.Connected := False;
+    if Source^.VectorTaken and
+       not DisconnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Source^.Message) then
+      ReportInterrupts('its vector could not be given back, interrupt', Number);
+    Source^.VectorTaken := False;
+  end;
+  Control := PciRead16(Interrupts^.Pci, Interrupts^.Capability + MessageControlOffset);
+  PciWrite16(Interrupts^.Pci, Interrupts^.Capability + MessageControlOffset,
+    Control and not (ExtendedControlEnable or ExtendedControlFunctionMask));
+  UnmapDeviceMemory(Interrupts^.Table, QWord(Interrupts^.TableEntries) * ExtendedEntrySize);
+  Interrupts^.Table := nil;
+end;
+
 procedure HandleRp1Vector(Frame: PTrapFrame; Context: Pointer);
 var
   Source: PRp1Source;
 begin
   Source := PRp1Source(Context);
   Inc(Source^.Fired);
+  AtomicIncrement(Source^.Calling);
   if Assigned(Source^.Handler) then
     Source^.Handler(Frame, Source^.Context);
+  AtomicDecrement(Source^.Calling);
   if Source^.LevelTriggered then
     WriteMsixConfig(Source^.Owner, RegisterSetAlias, Source^.Number, MsixConfigAcknowledge);
 end;
@@ -270,12 +322,20 @@ begin
     Exit;
   end;
   Source^.LevelTriggered := Device^.Resources.Interrupts[Index].LevelTriggered;
-  Source^.Handler := Handler;
   Source^.Context := Context;
-  if not ConnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Message) then
+  Source^.Handler := Handler;
+  if Source^.VectorTaken then
+    Message := Source^.Message
+  else
   begin
-    ReportInterrupts('FAILED: no message vector left for interrupt', Number);
-    Exit;
+    if not ConnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Message) then
+    begin
+      Source^.Handler := nil;
+      ReportInterrupts('FAILED: no message vector left for interrupt', Number);
+      Exit;
+    end;
+    Source^.Message := Message;
+    Source^.VectorTaken := True;
   end;
   Source^.Connected := True;
   WriteTable(Interrupts, Number, 0, LongWord(Message.Address));
@@ -288,6 +348,40 @@ begin
     WriteMsixConfig(Interrupts, RegisterClearAlias, Number, MsixConfigAcknowledgeEnable);
   WriteMsixConfig(Interrupts, RegisterSetAlias, Number, MsixConfigEnable);
   ReportConnection(Device, Source, Message);
+  Result := True;
+end;
+
+function DisconnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
+  Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  Interrupts: PRp1Interrupts;
+  Number: LongWord;
+  Source: PRp1Source;
+  Spins: LongWord;
+begin
+  Result := False;
+  Interrupts := PRp1Interrupts(Controller);
+  if (Interrupts = nil) or (Interrupts^.Table = nil) or (Index < 0) or
+     (Index >= Device^.Resources.InterruptCount) then
+    Exit;
+  Number := Device^.Resources.Interrupts[Index].Number;
+  if (Number >= Rp1InterruptCount) or (Number >= Interrupts^.TableEntries) then
+    Exit;
+  Source := @Interrupts^.Sources[Number];
+  if not Source^.Connected or (Pointer(Source^.Handler) <> Pointer(Handler)) or (Source^.Context <> Context) then
+    Exit;
+  WriteMsixConfig(Interrupts, RegisterClearAlias, Number, MsixConfigEnable);
+  WriteTable(Interrupts, Number, ExtendedEntryVectorControl, ExtendedEntryMasked);
+  Source^.Handler := nil;
+  { A call already in the handler finishes first. }
+  Spins := 0;
+  while (AtomicFetchAndAdd(Source^.Calling, 0) <> 0) and (Spins < 100000000) do
+  begin
+    CpuRelax;
+    Inc(Spins);
+  end;
+  Source^.Context := nil;
+  Source^.Connected := False;
   Result := True;
 end;
 

@@ -45,12 +45,14 @@ type
   TRequesterCopyTo = function(UserAddress: QWord; Source: Pointer; Length: QWord): LongInt;
   TRequesterInsertDeviceFile = function(OpenFile: PDeviceFile): Int64;
   TRequesterReferenceDeviceFile = function(Handle: Int64): PDeviceFile;
+  TRequesterIsAdministrator = function: Boolean;
 
   TRequesterServices = record
     CopyFrom: TRequesterCopyFrom;
     CopyTo: TRequesterCopyTo;
     InsertDeviceFile: TRequesterInsertDeviceFile;
     ReferenceDeviceFile: TRequesterReferenceDeviceFile;
+    IsAdministrator: TRequesterIsAdministrator;
   end;
 
 { Processes gives its routines at start. }
@@ -66,6 +68,9 @@ function OpenRequesterHandle(OpenFile: PDeviceFile): Int64;
 { The device file the requesting process's Handle names, referenced (the
   caller dereferences it); nil if it names none. }
 function ReferenceRequesterDeviceFile(Handle: Int64): PDeviceFile;
+{ True if the requesting process acts as root (for requests only an
+  administrator may send through a device anyone may open). }
+function RequesterIsAdministrator: Boolean;
 
 implementation
 
@@ -110,6 +115,11 @@ begin
   if not Assigned(Requester.ReferenceDeviceFile) then
     Exit(nil);
   Result := Requester.ReferenceDeviceFile(Handle);
+end;
+
+function RequesterIsAdministrator: Boolean;
+begin
+  Result := Assigned(Requester.IsAdministrator) and Requester.IsAdministrator();
 end;
 
 end.

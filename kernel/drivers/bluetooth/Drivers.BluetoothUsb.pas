@@ -38,12 +38,19 @@
   (IntelBluetooth.Rules): those of the Bluetooth class (the device's or
   the interface's), with the Intel ids and their quirk flags taken to
   IntelBluetooth.Setup; any other Intel device with a Bluetooth
-  interface is left alone.
+  interface is left alone. btusb's Qualcomm ROME ids (BTUSB_QCA_ROME:
+  QCA6174 and QCA9377 cards, e.g. 04CA:3015) get the rampatch and NVM
+  download of QualcommBluetooth.Setup.
 
   A command not answered in time has the controller reset (hdev->reset
   of btusb's Intel devices): the platform's ACPI reset method if the
   setup set one, otherwise a reset of the USB device, after which the
   whole setup runs again.
+
+  The driver stops (docs/architecture/stop-and-start.md) as the device
+  goes: the transport sends nothing more, the controller's thread ends
+  (its connections dropped) and is waited for; the controller record is
+  taken again by the next start (CreateBluetoothController).
 
   The log says what was found:
 
@@ -63,9 +70,14 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
-  Drivers.Xhci,
+  Kernel.Events,
+  Kernel.LedgerOwners,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.BluetoothUsbFrames,
   Drivers.BluetoothUsbSco,
   Bluetooth.Packets,
@@ -74,6 +86,8 @@ uses
   Bluetooth.Thread,
   IntelBluetooth.Rules,
   IntelBluetooth.Setup,
+  QualcommBluetooth.Rules,
+  QualcommBluetooth.Setup,
   Debug.Output;
 
 const
@@ -85,6 +99,12 @@ const
   IntelResetOpcode = $FC01;
   { HCI_MAX_FRAME_SIZE. }
   BulkReadLength = 1028;
+  { How long a stop waits for the controller's thread to end: every
+    wait of the thread ends on Gone (its command and setup waits, the
+    firmware file's), and the transport sends nothing once stopped, so
+    it ends at once unless it is inside an ACPI reset method or a
+    firmware load answering within its second. }
+  ThreadEndMilliseconds = 8000;
 
 type
   PUsbBluetooth = ^TUsbBluetooth;
@@ -108,6 +128,8 @@ type
       controller's, but the transfer may not use it directly). }
     OutBuffer: array[0..1031] of Byte;
     Sco: TUsbSco;
+    { The driver stopped: nothing is sent. }
+    Stopped: Boolean;
   end;
 
 function IntelProductName(Product: Word): PChar;
@@ -186,7 +208,7 @@ var
   Transport: PUsbBluetooth;
 begin
   Transport := PUsbBluetooth(Context);
-  if Transport^.Usb^.IsGone then
+  if Transport^.Usb^.IsGone or Transport^.Stopped then
     Exit(False);
   if Transport^.Bootloader and (Length >= 2) then
   begin
@@ -204,12 +226,12 @@ var
   Transport: PUsbBluetooth;
 begin
   Transport := PUsbBluetooth(Context);
-  Result := not Transport^.Usb^.IsGone and SendBulk(Transport, Packet, Length);
+  Result := not Transport^.Usb^.IsGone and not Transport^.Stopped and SendBulk(Transport, Packet, Length);
 end;
 
 function SendSco(Context: Pointer; Packet: PByte; Length: LongWord): Boolean;
 begin
-  Result := UsbSendSco(PUsbBluetooth(Context)^.Sco, Packet, Length);
+  Result := not PUsbBluetooth(Context)^.Stopped and UsbSendSco(PUsbBluetooth(Context)^.Sco, Packet, Length);
 end;
 
 procedure ScoLinksChanged(Context: Pointer; Count: Integer; AirMode: Byte; VoiceSetting: Word; Handles: PWord);
@@ -279,6 +301,32 @@ begin
   Transport := PUsbBluetooth(Context);
   Transport^.Controller^.Gone := True;
   WakeController(Transport^.Controller);
+end;
+
+{ The driver stops: as an unplug, and the thread waited for (it calls
+  the transport until it ends). }
+function StopBluetooth(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Transport: PUsbBluetooth;
+begin
+  Transport := PUsbBluetooth(Context);
+  Transport^.Stopped := True;
+  RemoveBluetooth(Usb, Transport);
+  WaitForEventWithOptions(Transport^.Controller^.Ended, ThreadEndMilliseconds, False);
+  Result := True;
+end;
+
+{ Freed once the thread ended; else (stuck) it stays, the kernel's. }
+procedure FreeBluetooth(Usb: PUsbDevice; Context: Pointer);
+var
+  Transport: PUsbBluetooth;
+begin
+  Transport := PUsbBluetooth(Context);
+  if Transport^.Controller^.ThreadDone then
+    FreeKernelMemory(Transport)
+  else
+    SetKernelMemoryOwner(Transport, LedgerOwnerKernel);
 end;
 
 procedure WriteFound(Usb: PUsbDevice; Transport: PUsbBluetooth; Name: PChar; Vendor, Product: Word);
@@ -382,8 +430,12 @@ begin
     Exit;
   end;
   Transport^.Controller := Controller;
+  { The interface being probed: its radio switch's node. }
+  Controller^.Node := Usb^.ProbingNode;
   if Transport^.IsIntel then
-    UseIntelSetup(Controller, Flags, Usb);
+    UseIntelSetup(Controller, Flags, Usb)
+  else if IsQcaRomeDevice(Vendor, Product) then
+    UseQualcommSetup(Controller, Usb);
   if not UsbOpenBulkOut(Usb, BulkOut.Address, BulkOut.MaximumPacket) then
   begin
     WriteProblem(Usb, 'the ACL OUT endpoint could not be opened');
@@ -399,13 +451,26 @@ begin
   WriteFound(Usb, Transport, Name, Vendor, Product);
   UsbAddResumeHandler(Usb, @ResumeBluetooth, Transport);
   UsbAddRemovalHandler(Usb, @RemoveBluetooth, Transport);
+  UsbSetInterfaceContext(Usb, Transport);
   StartEndpoints(Transport);
   StartBluetoothThread(Controller);
 end;
 
+var
+  BluetoothMatches: array[0..3] of TDeviceMatch;
+  BluetoothDriver: TDriverDescription;
+
+{ btusb's: Intel's RAM bootloader by its id (left alone by the probe),
+  a Bluetooth device by its class, a Bluetooth interface (the Intel
+  ids' quirks are the probe's, IntelBluetooth.Rules). }
 procedure RegisterUsbBluetoothDriver;
 begin
-  RegisterUsbClassDriver('bluetooth', @ProbeUsbBluetooth);
+  BluetoothMatches[0] := UsbDeviceMatch(IntelVendorId, $0A5A, nil);
+  BluetoothMatches[1] := UsbDeviceClassMatch($E0, $01, $01, nil);
+  BluetoothMatches[2] := UsbInterfaceClassMatch($E0, $01, $01, nil);
+  BluetoothMatches[3] := EndOfMatches;
+  RegisterUsbInterfaceDriver(BluetoothDriver, 'bluetooth', @BluetoothMatches[0], @ProbeUsbBluetooth);
+  SetUsbInterfaceDriverStop(BluetoothDriver, @StopBluetooth, @FreeBluetooth);
 end;
 
 end.

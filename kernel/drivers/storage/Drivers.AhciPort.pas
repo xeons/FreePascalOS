@@ -201,6 +201,10 @@ type
     QueueDepth: LongWord;
     { An ATAPI device (an optical drive): SCSI commands in packets. }
     IsPacketDevice: Boolean;
+    { Its SCSI class device (Drivers.AhciAtapi, a PScsiDevice), under
+      the controller's device node (a PDeviceNode). }
+    Scsi: Pointer;
+    Node: Pointer;
     { The disk takes DATA SET MANAGEMENT with TRIM (IDENTIFY word 169). }
     SupportsTrim: Boolean;
     BlockSize: LongWord;
@@ -251,11 +255,16 @@ type
     Recovering: Boolean;
     IsDead: Boolean;
     RecoveryNeeded: TEvent;
+    { A driver's stop: the recovery thread ends and says so. }
+    HasRecoveryThread: Boolean;
+    Stopping: Boolean;
+    RecoveryEnded: TEvent;
   end;
 
   PAhciController = ^TAhciController;
   TAhciController = record
     Registers: PByte;
+    RegistersBytes: QWord;
     Ports: array[0..MaximumPorts - 1] of PAhciPort;
     UsesInterrupts: Boolean;
   end;

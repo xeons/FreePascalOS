@@ -48,18 +48,27 @@ implementation
 uses
   {$ifdef CPUX86_64}
   Iommu.Startup,
+  Kernel.Arch.MachineChecks,
   {$endif}
   Kernel.RuntimeChecks,
+  Io.DeviceManager,
+  Modules.Loader,
+  Modules.Requests,
+  Abi.SystemCalls,
   Kernel.IdleStates,
   Io.AcpiPower,
   Power.PerformanceStates,
   Power.Platform,
   Kernel.BroadcastSelfTest,
+  Kernel.AudioRegistrationTest,
   Kernel.BroadcastTimer,
   Kernel.ClockWatchdog,
   Firmware.Acpi,
   Firmware.BootFacts,
   Firmware.UefiRuntime,
+  Firmware.SystemResources,
+  Firmware.Capsules,
+  Drivers.FirmwareUpdateDevices,
   Objects.Events,
   Objects.Semaphores,
   Objects.Timers,
@@ -68,6 +77,7 @@ uses
   Processes.LocalSockets,
   Drivers.Displays,
   Memory.Layout,
+  Boot.ProgressMarks,
   Memory.PhysicalPages,
   Memory.Arch.PageTables,
   Memory.VirtualRanges,
@@ -108,6 +118,7 @@ uses
   Kernel.SecondaryProcessors,
   Kernel.FileSystemTest,
   Kernel.FileSystemWriteTest,
+  Kernel.SharedFolderSelfTest,
   Runtime.Checksums,
   Objects.Manager,
   Objects.Mutexes,
@@ -124,14 +135,13 @@ uses
   Io.AudioOutput,
   Io.AudioInput,
   Io.AcpiNamespace,
+  Io.AcpiBus,
   Io.AcpiEvents,
   Processes.Shutdown,
-  Drivers.Ps2Keyboard,
-  Drivers.UsbKeyboard,
   Kernel.DebugShell,
   FileSystem.Files,
   FileSystem.Watches,
-  Drivers.Xhci,
+  Io.DriverStartup,
   Processes.Process,
   Processes.Thread,
   Processes.ThreadReaper,
@@ -167,10 +177,21 @@ uses
   Drivers.PseudoTerminalDevices,
   Drivers.DiskStatistics,
   Drivers.RamDisk,
+  Modules.BootSet,
   Io.Pipes,
+  Io.HardwareErrorRecords,
+  Io.HardwareErrorService,
+  Io.GenericErrorSources,
+  Io.ErrorRecordStore,
+  Io.ErrorInjection,
+  Io.PciErrorReporting,
   Debug.Output,
   Debug.FramebufferConsole,
-  SystemVersion;
+  SystemVersion,
+  Relay.Devices,
+  Relay.TestDevice,
+  Relay.VirtualHidSensor,
+  Modules.ProtectionKeys;
 
 const
   KernelName = 'FreePascalOS';
@@ -297,11 +318,17 @@ begin
   InitializeTerminalSignals;
   InitializeConsole;
   InitializeIoManager;
+  { Before any driver starts (or Bluetooth's thread) registers sound. }
+  InitializeAudioRegistration;
   InitializeBoundedRequests;
   InitializeDeviceFiles;
   InitializeMemoryDevices;
   InitializeUserLogDevice;
   InitializeConsoleDevice;
+  { The module loader and /dev/modules; modules load once the system
+    volume is there (Processes.Init). }
+  InitializeModuleLoader;
+  InitializeModuleRequests;
   InitializePseudoTerminalDevices;
   InitializePipes;
   InitializeEventObjects;
@@ -332,13 +359,28 @@ begin
   end;
 end;
 
+var
+  { Set as the first program starts. A press before that is one the
+    embedded controller kept from switching the machine on (the
+    Framework's sends it as a query once ACPI events are on); on Linux it
+    becomes a key press nobody reads yet, so it is dropped. }
+  PowerButtonArmed: Boolean = False;
+
 { The power policy: the power button powers off. Only S5 can be
   entered, so the sleep button only says so. }
 procedure HandlePowerEvent(Event: TPowerEvent);
 begin
   case Event of
     PowerEventPowerButton:
-      RequestShutdown(PowerActionOff);
+      if PowerButtonArmed then
+        RequestShutdown(PowerActionOff)
+      else
+      begin
+        DebugBeginMessage;
+        DebugWriteTag('power');
+        DebugWriteLine('the power button was pressed before start-up ended: left alone');
+        DebugEndMessage;
+      end;
     PowerEventSleepButton:
       begin
         DebugBeginMessage;
@@ -374,6 +416,30 @@ begin
   DereferenceObject(Thread);
 end;
 
+procedure RunCreateAcpiDeviceNodes(Context: Pointer);
+begin
+  CreateAcpiDeviceNodes;
+end;
+
+{ The ACPI devices as device nodes (Io.AcpiBus), on a large stack too:
+  root bridges' _BBN and companions' _DEP may be methods, and the
+  drivers of the buses' service bind as the nodes are offered. }
+procedure CreateAcpiDeviceNodesOnLargeStack;
+const
+  NodeStackSize = 256 * 1024;
+var
+  Thread: PThread;
+begin
+  if not AcpiNamespaceIsLoaded then
+    Exit;
+  Thread := CreateSystemThread(@RunCreateAcpiDeviceNodes, nil, PhaseOneThreadPriority, 'AcpiDevices', True,
+    NodeStackSize);
+  if Thread = nil then
+    Exit;
+  WaitForEvent(Thread^.ExitEvent);
+  DereferenceObject(Thread);
+end;
+
 { The mixer and the capture thread, only where there are outputs and
   inputs: a thread that ended at once would free its stack under the
   self tests' feet. }
@@ -394,12 +460,18 @@ begin
   DereferenceObject(Thread);
 end;
 
+procedure StartAudioThread(Kind: TAudioThreadKind);
+begin
+  case Kind of
+    AudioThreadMixer: StartRealTimeAudioThread(@RunAudioMixer, 'AudioMixer');
+    AudioThreadCapture: StartRealTimeAudioThread(@RunAudioCapture, 'AudioCapture');
+  end;
+end;
+
+{ Now for the outputs and inputs there are, later as more register. }
 procedure StartAudioThreads;
 begin
-  if AudioOutputCount > 0 then
-    StartRealTimeAudioThread(@RunAudioMixer, 'AudioMixer');
-  if AudioInputCount > 0 then
-    StartRealTimeAudioThread(@RunAudioCapture, 'AudioCapture');
+  SetAudioThreadStarter(@StartAudioThread);
 end;
 
 procedure SystemInitializationPhaseOne(Context: Pointer);
@@ -411,6 +483,19 @@ begin
   DebugWriteLine('Phase 1 started');
 
   StartThreadReaper;
+  { The thread that turns what the machine check handler and the
+    interrupts queued into records. }
+  StartHardwareErrorService;
+  {$ifdef CPUX86_64}
+  StartMachineCheckService;
+  {$endif}
+  { The firmware's error interfaces (APEI): its error sources, the
+    previous boot's errors (the boot error region and the kernel's own
+    records in the error record store), error injection (einj=on). }
+  StartGenericErrorSources;
+  ReadBootErrorRegion;
+  StartErrorRecordStore;
+  StartErrorInjection;
   InitializePlatformTables(PBootInformation(Context)^);
   { The platform's timer (the HPET's comparator), now that its interrupt
     can be routed: the broadcast timer of deep idle states, before the
@@ -425,6 +510,8 @@ begin
   InitializeProcessorTopology;
   InitializeProcessorIsolation;
   DescribeThisProcessor(0);
+  { pks=on: what a switch costs here, before the others start. }
+  MeasureProtectionKeySwitches;
   StartSecondaryProcessors(@RunIdleLoop);
   WriteProcessorTopology;
   RunEarlyKernelSelfTests;
@@ -434,7 +521,17 @@ begin
     gives a device an address (Io.DmaRemapping). }
   StartIommu;
   {$endif}
+  { Bridges, a PCI watchdog, RP1: what needs only the buses (and, for
+    DMA, the IOMMU above). }
+  StartBusDrivers;
   LoadAcpiNamespaceOnLargeStack;
+  { PCI Express error reporting and containment, where the host
+    bridges' _OSC lets the kernel have them. }
+  StartPciErrorReporting;
+  { The namespace's devices as device nodes, bound by the drivers that
+    need only the buses (the embedded controller, batteries, buttons,
+    thermal zones...) before the threads that use them start. }
+  CreateAcpiDeviceNodesOnLargeStack;
   { Hardware P-states where the processor has them (before ACPI's
     performance states are looked at). }
   StartHardwarePStates;
@@ -443,6 +540,11 @@ begin
   { Thermal zones, batteries and _CST's idle states, read on a thread of
     their own. }
   StartAcpiPower;
+  { User-mode drivers before the buses: the driver index (dual-mode
+    drivers' modes), the driver service's port and /dev/relays, so a USB
+    interface found at boot can be bound to a relay that waits for its
+    driver. }
+  InitializeUserModeDrivers;
   InitializeIoSystem;
   { The kernel log in a file on the system volume, once the disks have
     it (bootlog=). }
@@ -454,6 +556,14 @@ begin
   StartNetworkShell;
   StartFallbackAddressing(NetworkLogIsWanted or NetworkShellIsWanted);
   InitializeDisplays(PBootInformation(Context)^.Framebuffer);
+  { Every device tree node, PCI function, USB device and interface with
+    its driver, or why it has none. }
+  WriteDeviceList(DeviceBusDeviceTree);
+  WriteDeviceList(DeviceBusPci);
+  WriteDeviceList(DeviceBusUsb);
+  WriteDeviceList(DeviceBusAcpi);
+  WriteDeviceList(DeviceBusI2c);
+  WriteDeviceList(DeviceBusSubFunction);
   StartAcpiEvents;
   { The lid, the AC adapter, ACPI's backlight and a Framework laptop's
     embedded controller (Power.Platform). }
@@ -462,10 +572,11 @@ begin
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the cache writer', 0, 0, 0, 0);
   if CreateSystemThread(@RunMemoryPressureWatcher, nil, MemoryPressureThreadPriority, 'MemoryPressure', False) = nil then
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the memory pressure thread', 0, 0, 0, 0);
-  if (XhciControllerCount > 0) and
-     (CreateSystemThread(@RunUsbPortWatcher, nil, PhaseOneThreadPriority, 'UsbPorts', False) = nil) then
-    KernelPanicWithCode(PanicInitializationFailed, 'could not create the USB port watcher', 0, 0, 0, 0);
+  { Drivers' own threads: one per xHCI controller (each ends with its
+    driver's stop). }
+  RunDriverStartup(DriverStageThreads);
   StartAudioThreads;
+  RunAudioRegistrationTestIfAsked;
   StartTerminalSignalHandler;
   StartHangWatch;
   RunPanicTestIfAsked;
@@ -499,6 +610,16 @@ begin
     journaled ones with a simulated crash that leaves them read-only. }
   if KernelOptionIsSet(OptionFileSystemWriteTests) then
     RunFileSystemWriteTests;
+  { sharedfolder.selftest=TAG: the 9P share's extended attributes and
+    cache modes, in a thread of its own (its transport is a module
+    loaded later). }
+  StartSharedFolderSelfTestIfAsked;
+  { The relay test device when asked (driver.test=on), the virtual USB
+    devices of the user-mode USB drivers' tests (driver.test=usb-virtual),
+    the virtual HID sensor hub (driver.test=hid-virtual). }
+  StartRelayTestDeviceIfAsked;
+  RunDriverStartup(DriverStageTestDevices);
+  StartVirtualHidSensorIfAsked;
   { Start-up is done with the boot information (Context): its pages go
     back to the allocator. }
   ReclaimBootData(PBootInformation(Context));
@@ -518,6 +639,7 @@ begin
   DebugWriteLine(' context switches so far');
   DebugEndMessage;
 
+  PowerButtonArmed := True;
   if KernelOptionIsSet(OptionKernelShell) then
     RunDebugShell;
 
@@ -563,6 +685,14 @@ begin
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the phase 1 thread', 0, 0, 0, 0);
 end;
 
+{ A boot progress mark (Boot.ProgressMarks): what shows where a machine
+  stopped before the console's first line. }
+procedure MarkBootProgress(BootInformation: PBootInformation; Mark: LongWord);
+begin
+  DrawBootMark(BootInformation^.Framebuffer,
+    PByte(PhysicalToVirtual(BootInformation^.Framebuffer.PhysicalBase)), Mark);
+end;
+
 procedure KernelEntryPoint(BootInformation: PBootInformation); [public, alias: 'KernelEntry'];
 var
   BootStackBase: QWord;
@@ -571,13 +701,16 @@ begin
   { The loader left interrupts disabled, and they stay disabled for all of
     phase 0. The priority level starts at PassiveLevel so that ordinary
     spin locks (which raise to DispatchLevel) work as usual. }
+  MarkBootProgress(BootInformation, BootMarkKernelEntry);
   ArchSetPriorityLevel(PassiveLevel);
   { The checked build's failed range and overflow checks panic. }
   InstallRuntimeCheckPanic;
 
   InitializeDebugOutput;
+  MarkBootProgress(BootInformation, BootMarkDebugOutput);
   ValidateBootInformation(BootInformation);
   ApplyKernelOptions(BootInformation);
+  MarkBootProgress(BootInformation, BootMarkOptionsRead);
   AttachFramebufferConsole(BootInformation^.Framebuffer,
     PhysicalToVirtual(BootInformation^.Framebuffer.PhysicalBase));
 
@@ -594,13 +727,19 @@ begin
     boot processor's settings. }
   EnableProcessorProtection;
   RecordBootRamDisk(BootInformation^);
+  { The boot set's modules the loader read (linked in InitializeBuses). }
+  RecordBootSet(BootInformation^);
   { The memory map, the firmware's framebuffer and SMBIOS, for the
     hardware report once the boot data is gone. }
   KeepBootFacts(BootInformation^);
   { The firmware's runtime services (UEFI variables), mapped 1:1 in an
     address space of their own. }
   InitializeUefiRuntime(BootInformation^);
+  { The ESRT's copy, before the boot data pages are reused; capsules. }
+  InitializeSystemResources(BootInformation^);
+  InitializeCapsules;
   InitializeExecutiveServices;
+  InitializeFirmwareUpdateDevices;
 
   { The HAL looks up its timers in the ACPI tables (the HPET). }
   InitializeAcpi(BootInformation^.AcpiRootPointer);
@@ -614,6 +753,13 @@ begin
     BootStackBase + BootInformation^.BootStackSizeInBytes);
   InitializeDeferredCalls;
   InitializeTimers;
+  { Hardware error records (docs/architecture/hardware-errors.md): the
+    ring, then the boot processor's machine check banks, with what they
+    held from before the reset (the others' as they start). }
+  InitializeHardwareErrorRecords;
+  {$ifdef CPUX86_64}
+  InitializeMachineChecks;
+  {$endif}
   InitializeScheduler(@IdleThread^.ControlBlock);
   { Caches shrink when memory runs short (deferred calls are ready). }
   InitializeMemoryPressure;

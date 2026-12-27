@@ -21,7 +21,7 @@
   of Alder Lake-P and its relatives, and Tiger Lake. Linux's driver name,
   i915, so libdrm and Mesa know the device.
 
-  RegisterIntelConsoleDisplay brings the GPU up in the order the design
+  Its start (StartIntelGpu, in the console step) brings the GPU up in the order the design
   gives - probe, identity, stolen memory and GGTT, the VBT, the power
   wells, the interrupt, the firmware's display read back - and takes the
   firmware's pipes over: the graphics device /dev/dri/card0 with a CRTC,
@@ -67,16 +67,18 @@ unit Drivers.IntelGpu;
 
 interface
 
-uses
-  Boot.Information;
-
-{ Takes over the firmware's display on an Intel GPU; True if the console
-  now runs on it (the firmware framebuffer must then not be registered). }
-function RegisterIntelConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+{ The driver of Intel GPUs (display class, a platform it knows): it only
+  takes over the firmware's display, in Drivers.Displays's console step
+  (then the firmware framebuffer is not registered) or, loaded as a
+  module after it, from the firmware's display registered then
+  (Drivers.DisplayHolds.RemoveConflictingFirmwareDisplay); otherwise it
+  declines. }
+procedure RegisterIntelGpuDriver;
 
 implementation
 
 uses
+  Drivers.IntelTypecDisplay,
   Abi.SystemCalls,
   Abi.Graphics,
   Runtime.Memory,
@@ -87,12 +89,14 @@ uses
   Kernel.Options,
   Io.Pci,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.GraphicsOpRegion,
   Io.BootLogFile,
   Debug.Output,
   Drivers.GraphicsOptions,
   Graphics.Types,
   Graphics.Devices,
+  Drivers.IntelAudioPorts,
   Graphics.DisplayEmulation,
   Drivers.IntelPlatforms,
   Drivers.IntelRegisters,
@@ -108,6 +112,9 @@ uses
   Drivers.IntelDisplayReadout,
   Drivers.IntelKms,
   Drivers.IntelBuffers,
+  Drivers.IntelGemDomains,
+  Drivers.IntelCacheRules,
+  Drivers.IntelTypecPortSetup,
   Drivers.IntelDiagnostics,
   Drivers.IntelForcewake,
   Drivers.IntelGtIdentity,
@@ -119,7 +126,29 @@ uses
   Drivers.IntelVmBindings,
   Drivers.IntelModeset,
   Drivers.IntelSuspend,
-  Drivers.IntelDmc;
+  Drivers.IntelDmc,
+  Drivers.IntelPipeUnscale,
+  Drivers.IntelGen8Interrupts,
+  Drivers.IntelBroxtonPhy,
+  Drivers.IntelPanelPower,
+  Drivers.IntelGen9Backlight,
+  Drivers.IntelGen9Modeset,
+  Drivers.IntelGen9Outputs,
+  Drivers.IntelGen9Hotplug,
+  Drivers.IntelGen9Power,
+  Boot.Information,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.DisplayDevice,
+  Drivers.DisplayHolds,
+  Drivers.IntelGpuStop,
+  Drivers.FirmwareConsole;
+
+var
+  { The last take over found intel.display=off. }
+  DisplayLeftAlone: Boolean;
 
 const
   IntelVendorId = $8086;
@@ -185,28 +214,15 @@ begin
   Gpu^.RpsAllowed := OptionIsOn('intel.rps', True);
   Gpu^.ForcewakeHeldForGood := OptionIs('intel.forcewake', 'hold');
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
+  Gpu^.BacklightAllowed := OptionIsOn('intel.backlight', True);
+  { intel.modeset=on: display 12/13's mode changes are
+    Drivers.IntelModeset's, Gen9 LP's (DPIO PHYs, port PLLs, any pipe)
+    Drivers.IntelGen9Modeset's (docs/architecture/intel-graphics-gen9.md).
+    intel.modeset=off (the default) keeps the firmware's modes;
+    intel.display=off leaves the display to the firmware altogether. }
 end;
 
 { The Intel display controller the driver knows, and its index. }
-function FindIntelGpu(out Index: LongInt; out Facts: TIntelPlatformFacts): PPciDevice;
-var
-  Device: PPciDevice;
-  Candidate: LongInt;
-begin
-  for Candidate := 0 to PciDeviceCount - 1 do
-  begin
-    Device := PciDeviceAt(Candidate);
-    if (Device^.VendorId = IntelVendorId) and (Device^.ClassCode = PciClassDisplay) and
-       FindIntelPlatform(Device^.DeviceId, Facts) then
-    begin
-      Index := Candidate;
-      Exit(Device);
-    end;
-  end;
-  Index := -1;
-  Result := nil;
-end;
-
 function MapRegisters(Gpu: PIntelGpu; out GgttPhysical: QWord): Boolean;
 var
   Bar: TPciBar;
@@ -234,8 +250,12 @@ end;
 
 procedure ReadStolenMemory(Gpu: PIntelGpu);
 begin
-  DecodeIntelStolenMemory(PciRead16(Gpu^.Pci, IntelConfigGraphicsControl),
-    PciRead32(Gpu^.Pci, IntelConfigStolenBaseLow), PciRead32(Gpu^.Pci, IntelConfigStolenBaseHigh), Gpu^.Stolen);
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    DecodeIntelStolenMemory(PciRead16(Gpu^.Pci, IntelConfigGraphicsControl),
+      PciRead32(Gpu^.Pci, IntelConfigGen9StolenBase), 0, Gpu^.Stolen)
+  else
+    DecodeIntelStolenMemory(PciRead16(Gpu^.Pci, IntelConfigGraphicsControl),
+      PciRead32(Gpu^.Pci, IntelConfigStolenBaseLow), PciRead32(Gpu^.Pci, IntelConfigStolenBaseHigh), Gpu^.Stolen);
 end;
 
 procedure ReadVbt(Gpu: PIntelGpu);
@@ -307,6 +327,7 @@ begin
   Graphics^.BusIdentity.SubvendorId := PciRead16(Gpu^.Pci, PciSubsystemVendorOffset);
   Graphics^.BusIdentity.SubdeviceId := PciRead16(Gpu^.Pci, PciSubsystemOffset);
   Graphics^.Dma := Gpu^.Dma;
+  Graphics^.MapOffsetKinds := IntelMapOffsetKinds;
   Graphics^.Operations := @Operations;
   Graphics^.Context := Gpu;
 end;
@@ -315,6 +336,7 @@ procedure SetOperations(InterruptsConnected: Boolean);
 begin
   ZeroMemory(@Operations, SizeOf(Operations));
   Operations.DestroyBuffer := @DestroyIntelBuffer;
+  Operations.MapBuffer := @MapIntelBuffer;
   Operations.AtomicCheck := @IntelAtomicCheck;
   Operations.AtomicCommit := @IntelAtomicCommit;
   Operations.DirtyFramebuffer := @IntelDirtyFramebuffer;
@@ -334,6 +356,33 @@ begin
   end;
 end;
 
+function HasEdpChild(Gpu: PIntelGpu): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := False;
+  for Index := 0 to Gpu^.Vbt.ChildCount - 1 do
+    if Gpu^.Vbt.Children[Index].IsEdp and (Gpu^.Vbt.Children[Index].Port = 0) then
+      Exit(True);
+end;
+
+{ Gen9 LP's eDP panel: its power sequencer's delays (intel_pps_init) and
+  its PWM backlight (intel_backlight_setup), whatever drives the
+  modes. }
+procedure StartGen9Panel(Gpu: PIntelGpu);
+begin
+  InitializeMutex(Gpu^.Gen9.Lock);
+  Gpu^.Gen9.Panel.Sequencer := -1;
+  Gpu^.Gen9.Backlight.Pipe := -1;
+  if not HasEdpChild(Gpu) then
+    Exit;
+  InitIntelPanelPower(Gpu);
+  if Gpu^.BacklightAllowed then
+    SetupIntelGen9Backlight(Gpu)
+  else
+    Log('intel.backlight=off: the firmware''s (ACPI) backlight control stays');
+end;
+
 { Up to the readout; False (logged) if the GPU is not as expected. }
 function BringUp(Gpu: PIntelGpu): Boolean;
 var
@@ -341,8 +390,10 @@ var
   Pipe: LongInt;
 begin
   Result := False;
-  GetPciDmaAttributes(Gpu^.Pci, Gpu^.Dma);
+  GetPciFunctionDmaAttributes(Gpu^.Pci, Gpu^.Dma);
   InitializeMutex(Gpu^.ForcewakeLock);
+  InitializeMutex(Gpu^.GmbusLock);
+  InitializeMutex(Gpu^.AuxLock);
   InitializeIntelVmBindings;
   ReadStolenMemory(Gpu);
   DetectIntelSouthBridge(Gpu);
@@ -354,44 +405,65 @@ begin
     Exit;
   ReadVbt(Gpu);
   LogIntelVbt(Gpu);
+  LogIntelTypecPorts(Gpu);
   DumpIntelDisplayRegisters(Gpu, 'as the firmware left them');
-  if not KeepFirmwarePowerWells(Gpu) then
+  { Gen9 LP's wells are managed by reference (Drivers.IntelGen9Power):
+    every INIT well on until the first commit; the others' requests the
+    firmware made are kept. }
+  if Gpu^.Facts.IsGen9LowPower then
+  begin
+    if not StartGen9DisplayPower(Gpu) then
+      Exit;
+  end
+  else if not KeepFirmwarePowerWells(Gpu) then
     Exit;
   if Gpu^.DmcAllowed then
     LoadIntelDmc(Gpu);
+  if Gpu^.Facts.IsGen9LowPower then
+  begin
+    EnableGen9HotplugDetection(Gpu);
+    StartGen9Panel(Gpu);
+  end;
   if ReadFirmwareDisplay(Gpu) = 0 then
   begin
     Log('the firmware lit no pipe: the display is left to it');
     Exit;
   end;
   for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
+    { What the stop shows the firmware's framebuffer at again. }
+    Gpu^.Pipes[Pipe].FirmwarePlaneWidth := Gpu^.Pipes[Pipe].Readout.PlaneWidth;
+    Gpu^.Pipes[Pipe].FirmwarePlaneHeight := Gpu^.Pipes[Pipe].Readout.PlaneHeight;
     LogPipeReadout(Gpu, Pipe);
+    if Gpu^.Facts.IsGen9LowPower and Gpu^.Pipes[Pipe].Readout.Lit and (Gpu^.Pipes[Pipe].Readout.Port >= 0) then
+      LogBroxtonPort(Gpu, Gpu^.Pipes[Pipe].Readout.Port);
+    PrepareIntelPipeUnscale(Gpu, Pipe);
+  end;
+  if Gpu^.Facts.IsGen9LowPower then
+    StartGen9Modeset(Gpu);
   KeepFirmwareFramebuffer(Gpu);
   Result := True;
 end;
 
-function RegisterIntelConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+function TakeConsole(Node: PDeviceNode; Pci: PPciDevice; const Facts: TIntelPlatformFacts;
+  const Framebuffer: TFramebufferInformation): Boolean;
 var
   Gpu: PIntelGpu;
-  Pci: PPciDevice;
-  Index: LongInt;
-  Facts: TIntelPlatformFacts;
   Taken: LongInt;
 begin
   Result := False;
-  Pci := FindIntelGpu(Index, Facts);
-  if (Pci = nil) or not GraphicsDriverMayStart(GraphicsDriverIntel, Pci) then
-    Exit;
   Gpu := AllocateZeroedKernelMemory(SizeOf(TIntelGpu));
   if Gpu = nil then
     Exit;
   Gpu^.Pci := Pci;
-  Gpu^.PciIndex := Index;
+  Gpu^.PciIndex := PciDeviceIndexOf(Pci);
   Gpu^.Facts := Facts;
+  Gpu^.CachePlatform := IntelCachePlatformOf(Facts.GraphicsVersion, Facts.HasLlc);
   ReadOptions(Gpu);
   if not Gpu^.DisplayAllowed then
   begin
     Log('intel.display=off: the display is left to the firmware');
+    DisplayLeftAlone := True;
     Exit;
   end;
   Gpu^.FirmwareFramebufferPhysical := Framebuffer.PhysicalBase;
@@ -411,12 +483,29 @@ begin
   else
     Log('intel.gt=off: no render node');
   SetOperations(Gpu^.InterruptsConnected);
+  { Drivers.IntelSuspend replays display 12/13's PLLs and combo PHYs;
+    Gen9 LP goes through its power wells, DC9 and the mode set
+    (Drivers.IntelGen9Suspend), which needs intel.modeset=on to light
+    the panel again. }
+  if (Gpu^.Facts.DisplayVersion < 11) and not (Gpu^.Facts.IsGen9LowPower and Gpu^.ModesetAllowed) then
+  begin
+    Operations.Suspend := nil;
+    Operations.Resume := nil;
+    if Gpu^.Facts.IsGen9LowPower then
+      Log('intel.modeset=off: no driver suspend (nothing could light the panel after it)');
+  end;
   DescribeDevice(Gpu);
   PrepareGraphicsDevice(@Gpu^.Graphics);
   Gpu^.Graphics.Kms.MaximumWidth := MaximumFramebufferWidth;
   Gpu^.Graphics.Kms.MaximumHeight := MaximumFramebufferHeight;
   Gpu^.Graphics.Kms.DumbPitchAlignment := LinearPitchAlignment;
+  { Display 11-13's Type-C ports: read, sanitized against the lit
+    pipes, their connectors after the pipes'. }
+  if not Gpu^.Gen9.Enabled then
+    StartIntelTypecPorts(Gpu);
   Taken := AddIntelKmsObjects(Gpu);
+  if (Taken > 0) and not Gpu^.Gen9.Enabled then
+    AddIntelTypecKmsObjects(Gpu);
   if Taken = 0 then
   begin
     QuietIntelInterrupts(Gpu);
@@ -429,15 +518,33 @@ begin
     Log('the graphics device could not be registered; the firmware''s framebuffer stays');
     Exit;
   end;
+  { From here the stop (Drivers.IntelGpuStop) undoes it. }
+  Node^.DriverContext := Gpu;
+  { The display codec's audio ports (its composite,
+    Drivers.HdAudio.HdmiCodec): monitors' ELDs, the AUD_* sequence. }
+  StartIntelDisplayAudio(Gpu);
+  if Gpu^.Facts.IsGen9LowPower then
+    RegisterIntelGen9Backlight(Gpu);
   { The first commit moves the plane: the log on the disk first. }
   FlushBootLogFile(BootLogFlushMilliseconds);
   Result := StartDisplayEmulation(@Gpu^.Graphics) > 0;
   DumpIntelDisplayRegisters(Gpu, 'after the first commit');
-  ProbeIntelOutputs(Gpu);
+  if Gpu^.Gen9.Enabled then
+    StartGen9Hotplug(Gpu)
+  else
+  begin
+    ProbeIntelOutputs(Gpu);
+    StartIntelTypecHotplug(Gpu);
+  end;
   if Gpu^.GtIdentified and Gpu^.EnginesAllowed then
     StartIntelGt(Gpu)
   else if Gpu^.GtIdentified then
     Log('intel.engines=off: the engines are not started');
+  { intel_display_power_enable: the lit pipes hold their wells now; the
+    rest go off. Without mode setting the firmware's pipes hold none,
+    so every well stays on. }
+  if Gpu^.Gen9.Enabled then
+    FinishGen9PowerInit(Gpu, 'boot: INIT given back, unused wells off');
   DebugBeginMessage;
   DebugWriteTag('intel');
   if Result then
@@ -452,6 +559,81 @@ begin
   else
     DebugWriteLine('the display emulation did not start; the firmware''s framebuffer is the console');
   DebugEndMessage;
+end;
+
+var
+  IntelGpuMatches: array[0..1] of TDeviceMatch;
+  IntelGpuDescription: TDriverDescription;
+
+function StartIntelGpu(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Pci: PPciDevice;
+  Facts: TIntelPlatformFacts;
+  Again: Boolean;
+  Late: Boolean;
+begin
+  Pci := PciOfNode(Node);
+  if not FindIntelPlatform(Pci^.DeviceId, Facts) then
+  begin
+    SetNodeReason(Node, 'not a platform this driver knows');
+    Exit(DeviceStartDeclined);
+  end;
+  { Started again after its stop: the console's display waits for it,
+    and the pipes show the firmware's framebuffer as at boot. }
+  Again := ConsoleDisplayAwaitsDriver;
+  { Loaded after the console step (a module): the firmware's display is
+    still the console's, on the pipes as the firmware set them. }
+  Late := not Again and not ConsoleTakeoverIsOpen and FirmwareDisplayIsUntaken;
+  if not Again and not Late and (not ConsoleTakeoverIsOpen or ConsoleIsTaken) then
+  begin
+    SetNodeReason(Node, 'only takes the firmware''s console over');
+    Exit(DeviceStartDeclined);
+  end;
+  if not GraphicsDriverMayStart(GraphicsDriverIntel, Pci) then
+  begin
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
+  end;
+  { i915_driver_probe's aperture_remove_conflicting_pci_devices: the
+    firmware's display is held for this node, so the display emulation's
+    registration takes /dev/display over (ConsoleDisplayAwaitsDriver),
+    as after a restart. Then the takeover reads the pipes back as the
+    firmware left them (intel_modeset_setup_hw_state) and moves the
+    console onto them (the initial plane's framebuffer). }
+  if Late and not RemoveConflictingFirmwareDisplay(Node) then
+  begin
+    SetNodeReason(Node, 'the firmware''s framebuffer is not in this GPU''s memory: left to the firmware');
+    Exit(DeviceStartDeclined);
+  end;
+  DisplayLeftAlone := False;
+  if TakeConsole(Node, Pci, Facts, FirmwareFramebuffer) then
+  begin
+    MarkConsoleTaken;
+    Exit(DeviceStartOk);
+  end;
+  { What did not take the pipes left them as the firmware set them: its
+    framebuffer is the console's display again. }
+  if Late then
+    GiveFirmwareDisplayBack(Node);
+  if DisplayLeftAlone then
+  begin
+    SetNodeReason(Node, 'left alone (intel.display=off)');
+    Exit(DeviceStartDeclined);
+  end;
+  SetNodeReason(Node, 'the display was not taken over; the firmware''s framebuffer stays');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterIntelGpuDriver;
+begin
+  IntelGpuMatches[0] := PciClassMatch(IntelVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
+  IntelGpuMatches[1] := EndOfMatches;
+  RegisterPciDriver(IntelGpuDescription, 'intel-gpu', @IntelGpuMatches[0], DeviceServiceDisplays, @StartIntelGpu);
+  { i915_pci_remove (Drivers.IntelGpuStop). }
+  IntelGpuDescription.NodeStopRefusal := @RefuseIntelGpuStop;
+  IntelGpuDescription.StopDevice := @StopIntelGpu;
+  IntelGpuDescription.RemoveDevice := @RemoveIntelGpu;
+  IntelGpuDescription.Flags := DriverFlagConsoleOnly or DriverFlagScansOutAfterStop;
 end;
 
 end.

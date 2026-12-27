@@ -36,6 +36,10 @@
     -f USER     log USER in without a password
     -e PROGRAM  run PROGRAM instead of the user's shell
 
+  Before asking, it says how this boot chose its drivers when that is not
+  the ordinary way (Sys.DriverBootState): safe mode, a driver left out by
+  last known good, drivers disabled for this boot.
+
   Exits with the status of the user's program, or 1 when nobody logged
   in (end of input, or three wrong tries).
 }
@@ -51,6 +55,7 @@ uses
   Sys.Streams,
   Sys.FirstBoot,
   Sys.KernelOptions,
+  Sys.DriverBootState,
   Util.Accounts,
   Util.CommandLine,
   Util.Commands,
@@ -58,6 +63,7 @@ uses
   Util.Logins,
   Util.Messages,
   Util.Passwords,
+  Fingerprint.Client,
   Sys.LogRecords,
   Sys.Logging;
 
@@ -78,6 +84,7 @@ const
   OptionProgram = 3;
   MaximumTries = 3;
   PauseAfterWrongMilliseconds = 1000;
+  FingerprintMilliseconds = 15000;
   StatusNobodyLoggedIn = 1;
 
 var
@@ -132,6 +139,25 @@ begin
   Result := ReadTextLine(StandardInput, Name, HadLineEnd);
 end;
 
+{ True if Name has fingers enrolled and touched the reader with one of
+  them within FingerprintMilliseconds (docs/architecture/
+  driver-framework-user-mode-u3.md, "Fingerprints"). }
+function AskForFingerprint(const Name: string): Boolean;
+begin
+  Result := False;
+  if not HasFingerprints(Name) then
+    Exit;
+  PrintStringLine(Format('Touch the fingerprint reader (or wait %d s for the password prompt)',
+    [FingerprintMilliseconds div 1000]));
+  FlushStream(StandardOutput);
+  Result := VerifyFingerprint(Name, FingerprintMilliseconds);
+  if not Result then
+  begin
+    PrintStringLine('Fingerprint not recognized');
+    FlushStream(StandardOutput);
+  end;
+end;
+
 { Asks until someone gives a right name and password. False at the end
   of input or after MaximumTries. }
 function AskForAccount(out Account: TLoginAccount): Boolean;
@@ -153,6 +179,9 @@ begin
     Known := FindLoginAccount(Name, Account);
     { An account without a password (the live system's) is not asked one. }
     if Known and HasEmptyPassword(Name) then
+      Exit(True);
+    { A user with fingers enrolled may touch the reader instead. }
+    if Known and AskForFingerprint(Name) then
       Exit(True);
     Password := ReadPassword('Password: ');
     if Password = nil then
@@ -236,6 +265,19 @@ begin
   RunProgram(FirstBootProgram, @Arguments[0]);
 end;
 
+{ Safe mode and the like, once before the first prompt. }
+procedure SayDriverBootNotice;
+var
+  Notice: string;
+begin
+  Notice := DriverBootNotice(ReadDriverBootState);
+  if Notice <> '' then
+  begin
+    PrintString(Notice);
+    FlushStream(StandardOutput);
+  end;
+end;
+
 var
   Account: TLoginAccount;
 begin
@@ -243,6 +285,8 @@ begin
   if CurrentUserId <> RootId then
     Fail(StatusNobodyLoggedIn, 'only root may log users in');
   RunFirstBootSetup;
+  if not HasGivenUser then
+    SayDriverBootNotice;
   if not ChooseAccount(Account) then
     Halt(StatusNobodyLoggedIn);
   LogToChannel(ChannelSecurity, 'login', SeverityNotice, LoginEventLoggedOn, Account.Name + ' logged on',

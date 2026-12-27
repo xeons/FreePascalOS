@@ -42,6 +42,10 @@
                       the disks' statistics
     uptime            time since boot
     watchdog          the hardware watchdog: which, armed, timeout, pets
+    device ACTION NODE
+                      restart, unbind, bind, rebind, cycle or check (a dry
+                      run) a device node, by id or location
+                      (Kernel.DebugShellDevices)
     suspend [ram|idle [MS]]
                       suspends until woken: the machine's preferred way, to
                       RAM (ACPI S3) or to idle (s2idle; MS: a timer wakes it)
@@ -62,6 +66,13 @@ procedure RunDebugShell;
 { Carries out one command line (for the network debug shell,
   Kernel.NetworkShell); False for "exit", "poweroff" and "reboot". }
 function RunDebugShellCommand(Line: PChar): Boolean;
+
+type
+  TDebugShellCommandRoutine = procedure;
+
+{ A driver's command with no arguments ("netcards", "board"), at its
+  registration; the help names it with the others. }
+procedure RegisterDebugShellCommand(Name: PChar; Routine: TDebugShellCommandRoutine);
 
 implementation
 
@@ -87,13 +98,12 @@ uses
   Processes.Shutdown,
   Processes.Suspend,
   Drivers.DiskStatistics,
-  Drivers.NetworkCards,
   Io.InterruptRouting,
   Io.PlatformDevices,
-  Drivers.RaspberryPiBoard,
   Power.Summary,
   Io.Watchdog,
   Processes.ThreadTraces,
+  Kernel.DebugShellDevices,
   Debug.Output;
 
 const
@@ -145,8 +155,8 @@ end;
 procedure ShowHelp;
 begin
   WriteLine('Commands: help, echo TEXT, ls [PATH], cat PATH, volumes, disks, ps, threads, modules ID,');
-  WriteLine('trace [THREAD], mem, cache, netcards, interrupts, devices, board, power, uptime, watchdog, suspend,');
-  WriteLine('poweroff, reboot, exit');
+  WriteLine('trace [THREAD], mem, cache, netcards, interrupts, devices, device ACTION NODE, board, power, uptime,');
+  WriteLine('watchdog, suspend, poweroff, reboot, exit');
 end;
 
 procedure ListDirectory(Path: PChar);
@@ -445,6 +455,42 @@ begin
 end;
 
 { Carries out one line; returns False for "exit". }
+const
+  MaximumDriverCommands = 8;
+
+type
+  TDriverCommand = record
+    Name: PChar;
+    Routine: TDebugShellCommandRoutine;
+  end;
+
+var
+  DriverCommands: array[0..MaximumDriverCommands - 1] of TDriverCommand;
+  DriverCommandCount: Integer;
+
+procedure RegisterDebugShellCommand(Name: PChar; Routine: TDebugShellCommandRoutine);
+begin
+  if DriverCommandCount >= MaximumDriverCommands then
+    Exit;
+  DriverCommands[DriverCommandCount].Name := Name;
+  DriverCommands[DriverCommandCount].Routine := Routine;
+  Inc(DriverCommandCount);
+end;
+
+{ True when Command is a driver's (and it ran). }
+function RunDriverCommand(Command: PChar): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 0 to DriverCommandCount - 1 do
+    if TextIsEqual(Command, DriverCommands[Index].Name) then
+    begin
+      DriverCommands[Index].Routine();
+      Exit(True);
+    end;
+end;
+
 function RunCommand(Line: PChar): Boolean;
 var
   Command: array[0..31] of Char;
@@ -487,14 +533,12 @@ begin
     WriteMemoryPressureSummary;
     WriteDiskStatistics;
   end
-  else if TextIsEqual(@Command[0], 'netcards') then
-    WriteNetworkCardSummary
   else if TextIsEqual(@Command[0], 'interrupts') then
     WriteSharedLineSummary
   else if TextIsEqual(@Command[0], 'devices') then
     WritePlatformDeviceSummary
-  else if TextIsEqual(@Command[0], 'board') then
-    WriteBoardInformation
+  else if TextIsEqual(@Command[0], 'device') then
+    RunDeviceCommand(Arguments)
   else if TextIsEqual(@Command[0], 'power') then
     WritePowerSummary
   else if TextIsEqual(@Command[0], 'uptime') then
@@ -515,7 +559,7 @@ begin
   end
   else if TextIsEqual(@Command[0], 'exit') then
     Result := False
-  else
+  else if not RunDriverCommand(@Command[0]) then
   begin
     DebugBeginMessage;
     DebugWrite(@Command[0]);

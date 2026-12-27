@@ -98,10 +98,16 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    into its interfaces (`Drivers.UsbDescriptors`: one entry per
    interface number with setting 0's class, subclass, protocol and
    endpoints, its HID report descriptor length, how many alternate
-   settings it has and where its descriptors are), and each interface
-   is offered to the class drivers (`RegisterUsbClassDriver(Name,
-   Probe)`, in registration order: storage, HID, audio) until one takes
-   it. A composite device thus gets a driver per interface: a wireless
+   settings it has and where its descriptors are), the device and each
+   interface get a device node (`Drivers.UsbBus`,
+   [device-nodes.md](device-nodes.md) "USB"), and the device manager
+   matches them against the drivers' tables (Linux's `usb_device_id`
+   rules, `Io.UsbMatching`): the generic driver `usb` binds the device,
+   interface drivers (`RegisterUsbInterfaceDriver(Driver, Name, Matches,
+   Probe)`: hub, usb-storage, gamepad, qmk-backlight, hid, audio,
+   bluetooth, video) its interfaces, best rank first and registration
+   order among equals, a driver's probe declining passing the interface
+   on. A composite device thus gets a driver per interface: a wireless
    keyboard and mouse receiver's boot keyboard and mouse interfaces are
    two HID interfaces. A driver may claim more interfaces of the
    function it drives from its probe (`UsbClaimInterface`: the audio
@@ -129,11 +135,13 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    describing neither a keyboard nor a pointer.) Devices come and go
    while the system
    runs: a port whose connection changes raises a port status change
-   event, which wakes the `UsbPorts` thread (`RunUsbPortWatcher`; it also
-   looks at every port once a second, for polled controllers). A port
+   event, which wakes its controller's `UsbPorts` thread (`RunPortWatcher`,
+   one per controller; it also looks at every port once a second, for
+   polled controllers). A port
    that lost its connection has its device taken away: marked gone (its
-   transfers fail, the one being waited for at once), its slot disabled
-   and its class drivers told. A port that gained
+   transfers fail, the one being waited for at once), its slot disabled,
+   its class drivers told and its nodes removed (its interfaces' first).
+   A port that gained
    one is enumerated as at startup once the connection has settled
    (100 ms). The record of a device taken away is kept, since its class
    drivers may still hold it. Transfers
@@ -213,7 +221,7 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    after resets. The capacity must give a power of two block size from
    512 to 4096 bytes; a last block of FFFFFFFFh has READ CAPACITY(16)
    asked, and blocks past 2^32 are read and written with the 16-byte commands. Only logical
-   unit 0 is used, and UAS sticks through their Bulk-Only setting 0. The tests attach a USB stick holding a copy of the
+   unit 0 is used. A UAS disk is driven by the uas driver (its UAS setting, streams on SuperSpeed: `make uas-qemu-test`) and usb-storage leaves it alone. The tests attach a USB stick holding a copy of the
    exFAT test partition, and the input test plugs a second one in and
    out while the system runs. `make usb-storage-recovery-test`
    (`scripts/test-usb-storage-recovery.py`) starts from a system stick
@@ -282,7 +290,24 @@ statistics count discards and their bytes.
 - A **driver** has a name and a dispatch table, one routine per request
   kind: open, close, read, write, control. A missing open or close means
   nothing to do; any other missing routine makes that request
-  unsupported.
+  unsupported. Driver objects are in a list; each device holds a
+  reference on its driver. `DeleteDriver` is a driver object's
+  unregistration: its routines are cleared (a device that outlives it,
+  held open by a handle, fails requests as unsupported instead of calling
+  into a module that is gone), it leaves the list, and it is freed with
+  its last device. When the last of a module's drivers is unregistered
+  (its module goes, `UnregisterModuleDrivers`), the device manager calls
+  `DeleteModuleDriverObjects`: every driver object whose routines are
+  all that module's is deleted. Before that a driver object was kept for
+  good, and its dispatch table, in the kernel's heap, named the module's
+  routines: every old copy of `nvme` and `virtio-blk` was kept at a
+  recovery's swap ("kept by ... (a routine) ... +192 in a heap block of
+  240 bytes": the object header is 144 bytes, the name 32, so read,
+  write, flush and discard are at +192, +200, +216 and +232, all
+  `TransferNvme` or `TransferVirtioBlock`). Every module whose drivers
+  make a driver object (the storage drivers, usb-storage, mmc and
+  memstick block, TPM, MEI, the serial ports, keyboards) is covered
+  without a change of its own.
 - A **device** belongs to a driver and has a name, a kind (character or
   block), an owner, a group and permission bits like a file, a size (block
   devices), and an extension: memory for the driver's state of that device.
@@ -380,7 +405,7 @@ polls) for devices whose opens each have their own input.
 
 `Drivers.Sdhci` drives SD host controllers (the SD Host Controller
 Simplified Specification, versions 2.00 and 3.00) and makes the SD
-memory card in a slot a disk of 512-byte blocks.
+memory card, MMC or eMMC in a slot a disk of 512-byte blocks.
 
 - **Finding them.** On PCI, class 08h subclass 05h (QEMU's
   `sdhci-pci`): the first slot, whose BAR the slot information register
@@ -388,16 +413,68 @@ memory card in a slot a disk of 512-byte blocks.
   Raspberry Pi 4's EMMC2 (`BRCME88C`, its SD card slot) and its Arasan
   controller (`BCM2847`; usually wired to the Wi-Fi chip, but the
   firmware can route the SD card to it), interrupts from `_CRS`.
-- **The host** (`Drivers.Sdhci.Host`): reset, 3.3 V bus power (the card
+- **Intel's functions** (`Drivers.Sdhci.PciSlots`, sdhci-pci-core.c's
+  `pci_ids[]` and the byt/glk `sdhci_pci_fixes`): Bay Trail, Braswell,
+  Sunrise Point, Denverton, Cedar Fork, Broxton, Apollo Lake, Gemini
+  Lake, Cannon Point, Ice Lake, Elkhart Lake, Comet Lake, Jasper Lake,
+  Lakefield and Alder Lake. Each function is wired to one thing: an
+  eMMC function (e.g. 31CC Gemini Lake, 5ACC Apollo Lake;
+  `byt_emmc_probe_slot`) is non-removable, 8-bit, with a reset line
+  (`sdhci_pci_int_hw_reset`: bit 4 of power control, 9 us, then 1 ms);
+  an SDIO one (31D0, 5AD0) non-removable; an SD one (31CA, 5ACA) a card
+  slot (`byt_sd_probe_slot`; the controller's own card detect: the
+  ACPI GpioInt Linux prefers is not taken). All take Intel's
+  `sdhci_ops`: the card clock stopped alone before the divider changes,
+  bus power written again for up to 2 ms until it reads on, high speed
+  as SDR25 in host control 2; Apollo Lake's and Bay Trail's SD slots
+  wait 15 ms after power off. The slot names its kind in the log
+  (`Slot on 8086:31CC (Gemini Lake eMMC)`). Intel's `_DSM`
+  (`Drivers.Sdhci.IntelDsm`, intel_dsm: F6C13EA5-...-29F7E8D5BD61,
+  revision 0, function 0's mask) is called after each signal voltage
+  switch (function 3 for 1.8 V, 4 for 3.3 V), as
+  `intel_start_signal_voltage_switch`; the result is ignored. The function's ACPI companion's `_PS0` is not run at start: as Linux's
+  `acpi_device_init_power`, a companion without `_PSC` or power
+  resources is taken to be in D0 as the firmware left it (Apollo Lake's
+  `\_SB.PCI0.SDHA` keeps its power gating enables then, and its eMMC
+  works). Not done: LTR, drive strength selection, presets,
+  CQHCI, HS200/HS400.
+- **The host** (`Drivers.Sdhci.Host`: registers, status, reset and buffers;
+  `Drivers.Sdhci.CardPower`: power, clock, bus width, switches;
+  `Drivers.Sdhci.Commands`: commands and data): reset, bus power at the
+  supply voltage the mmc core chose (`ios.vdd`, the highest window of
+  ocr_avail: `sdhci_get_vdd_value`, then `sdhci_set_power_noreg`'s
+  clear and one write of voltage and power; a controller asked for a
+  voltage its capabilities do not name may leave bus power off, and
+  then not even CMD0 completes - Apollo Lake's and Gemini Lake's eMMC
+  hosts name 1.8 V only, and were given 3.3 V until December 2026;
+  the card
   is powered off a moment first, so a card left at 1.8 V by whoever ran
-  before comes back to 3.3 V signalling; 1.8 V UHS-I modes are not
-  used), the card clock from the base clock (the 10-bit divider of
+  before comes back to 3.3 V signalling; host control 2's UHS mode,
+  driver type, tuning bits and 1.8 V enable are cleared), the card clock from the base clock (the 10-bit divider of
   version 3, powers of two before), commands that wait for "command
   complete" (and "transfer complete" for busy signalling and data) by
   interrupt - the handler takes and clears the status bits, a deferred
   call wakes the waiter - or by polling. An error resets the command
   line, and the data line for data errors (a failed multiple-block
   transfer is ended with CMD12).
+- **UHS-I** (`Drivers.Sdhci.Uhs`, sdhci.c): on a version 3.00
+  controller the capabilities' second word gives SDR50, SDR104 and
+  DDR50 (any of them adds SDR12 and SDR25; SDR104 adds SDR50), driver
+  types A/C/D, SDR50 tuning and the retuning timer (mode 1 only:
+  `1 << (count - 1)` seconds); the maximum current register (48h,
+  4 mA units) the 3.3 V and 1.8 V limits. The signal voltage switch
+  (`sdhci_start_signal_voltage_switch`: 1.8 V enable in host control 2,
+  checked; back to 3.3 V with 5 ms), card busy (DAT0 low in the present
+  state), the UHS mode in host control 2 with the card clock stopped
+  around it (`sdhci_set_uhs_signaling`; high speed enable for SDR25 and
+  up) and tuning (`__sdhci_execute_tuning`: execute tuning set, CMD19 of
+  64 bytes up to 40 times, buffer read ready within 50 ms, 1 ms apart;
+  done when the bit clears with the tuned clock selected, else the
+  tuning circuit is reset and the fixed clock used; SDR104, DDR50, and
+  SDR50 where the controller asks). The Pi's slots
+  (`QuirkNoOneEightVolt`: 1.8 V needs a regulator we do not drive) and
+  version 2 controllers stay at 3.3 V; QEMU's `sdhci-pci` reports no
+  UHS-I and takes the high speed path.
 - **Data** moves by ADMA2 (32-bit descriptors, up to 32 KiB each)
   through the slot's bounce buffer: 128 KiB, physically contiguous, a
   streaming DMA buffer (`Io.Dma`) below the controller's limits, cleaned
@@ -405,20 +482,77 @@ memory card in a slot a disk of 512-byte blocks.
   controller without ADMA2 (or with `QuirkNoDma`, or the kernel option
   `sdhcipio`) moves data through the buffer data port, a block at a time
   as "buffer read/write ready" says.
-- **The card** (`Drivers.Sdhci.Card`): CMD0, CMD8 (a version 2 card
-  answers), ACMD41 until ready (offering high capacity; CCS says SDHC/SDXC
-  addressed by block, or SDSC by byte), CMD2 (CID: the product name for
-  the model), CMD3 (relative address), CMD9 (CSD: the capacity, version
-  1 or 2), CMD7, CMD16, ACMD51 (SCR: bus widths, specification version),
-  ACMD6 to a 4-bit bus, CMD6 to high speed and 50 MHz where card and host
-  can (else 25 MHz). Blocks move by CMD17/18 and CMD24/25 (multiple
-  blocks with auto CMD12), at most 128 KiB a command; a failed piece is
-  tried once more. Flushes have nothing to do.
-- **Card detect.** Where the slot has it, insertion and removal
-  interrupts (or a look every second) wake the slot's `SdCards` thread:
-  a removed card's disk fails its requests and goes away, an inserted
-  one is brought up and arrives (`Io.DiskArrival`). The Pi's slots have
-  no usable card detect: a card is assumed present.
+- **The mmc core** (`kernel/drivers/mmc`, Linux's drivers/mmc/core):
+  each slot is an mmc host (`Drivers.Mmc.Host`: `mmc_host_ops` Request,
+  SetIos, CardDetect, ReadOnly; the bus set through `mmc_ios`, power,
+  clock clamped to the host's f_max, width, timing; the host claimed by
+  one user at a time). `Drivers.Sdhci.MmcOperations` is SDHCI's
+  `sdhci_ops` (4-bit data, SD and MMC high speed where the controller
+  has it, non-removable without card detect, f_min the base clock over
+  the largest divider, ocr_avail the windows of every voltage the
+  capabilities name (3.3 V, 3.0 V, 1.8 V; 3.3 V when they name none or
+  `QuirkVoltage33Only`), the bounce buffer as
+  the largest request; 8-bit data and the reset line where the slot's
+  kind says; the UHS-I operations `SwitchSignalVoltage`, `CardBusy`,
+  `ExecuteTuning` where the host has them). The core's power cycle,
+  signal voltage, retune (`mmc_retune`: before a request when a CRC
+  error set the need, or the host's retuning period ran out) and the
+  voltage choice (`mmc_select_voltage`; a full power cycle host takes
+  the lowest window and is power cycled) are in `Drivers.Mmc.Host`. Finding the card (`Drivers.Mmc.Rescan`, core.c's
+  `mmc_rescan_try_freq`): powered up at 400 kHz, the reset line pulsed,
+  an SD card tried, then an MMC; if neither answers, powered off and
+  tried again at 300, 200 and 100 kHz (never below f_min). The MMC or
+  eMMC (`Drivers.Mmc.MmcCard`, mmc.c): CMD1 until ready (the highest
+  shared voltage window, sector mode offered), CMD0, CMD1 again, CMD2,
+  CMD3 (address 1), CMD9, CMD7, CMD8 (the extended CSD: revision, card
+  type, sector count), CMD6 switches checked by CMD13 - ERASE_GROUP_DEF,
+  the user area if a boot partition was left selected, HS_TIMING to
+  high speed (52 or 26 MHz), then the bus width 8, 4 or 1, the first
+  whose extended CSD read again matches (`mmc_compare_ext_csds`) -
+  and CMD16 for a byte addressed card; DDR, HS200/HS400, the cache and
+  power-off notification are not used. Its class device is of type
+  `MMC` with MMC's CID fields (`prv`; the year from 1997). The SD card (`Drivers.Mmc.SdCard`, sd.c and sd_ops.c): CMD0,
+  CMD8 (a version 2 card answers), ACMD41 at the host's voltage window,
+  then `mmc_sd_get_cid`'s loop: CMD0, CMD8, ACMD41 until ready offering
+  high capacity (CCS, HO2T), 1.8 V (S18R, where the host has a UHS-I
+  mode) and XPC (more than 150 mA); a card accepting 1.8 V (S18A) gets
+  CMD11 and the switch (`mmc_set_uhs_voltage`: card busy, clock off,
+  1.8 V, 10 ms, clock back, DAT0 released; a failure power cycles and
+  tries again, ten times, then without S18R). CMD2 (CID), CMD3, CMD9
+  (CSD: capacity, command classes, TRAN_SPEED), CMD7, CMD16, ACMD51
+  (SCR, `mmc_decode_scr`), CMD6 mode 0 (`mmc_read_switch`:
+  `Drivers.Mmc.SdSwitch`, the bus modes, driver types and current
+  limits of a 3.0 card). A UHS-I card (`mmc_sd_init_uhs_card`,
+  `Drivers.Mmc.SdUhs`): ACMD6 to 4 bits, the fastest shared of SDR104,
+  DDR50, SDR50, SDR25, SDR12, the current limit for SDR50 and faster
+  (400/600/800 mA from the host's 1.8 V maximum), CMD6 group 1, the
+  timing and clock (208/100/50/50/25 MHz), CMD19 tuning for SDR50 and
+  SDR104 (DDR50's failure forgiven); a card already at 1.8 V from
+  before (`mmc_sd_card_using_v18`) has the host switched to match, or
+  is power cycled and brought up at 3.3 V. Otherwise CMD6 to high speed
+  and 50 MHz where card and host can (else the CSD's speed), then ACMD6
+  to 4 bits. The card line and the card host page say the timing
+  (`UHS-I SDR50`) and `1.8 V`. The block
+  driver (`Drivers.Mmc.Block`, block.c; driver object `mmcblk`): blocks
+  move by CMD17/18 and CMD24/25 (multiple blocks with auto CMD12), at
+  most the host's largest request a command; a failed piece is tried
+  once more. Flushes have nothing to do. It also puts the card in the
+  mmc classes (`Io.MemoryCards`).
+- **When the card is looked for** (`mmc_rescan`). A non-removable slot
+  (an eMMC or SDIO function, or no card detect) once, as the host
+  starts: if nothing answers, one line - `Slot on 8086:31CC (Gemini
+  Lake eMMC): no card came up (SD: ...; MMC: ...); a non-removable slot
+  is not looked at again` - and nothing more (it has no `SdCards`
+  thread). Laptops that store to NVMe have such an empty eMMC function;
+  before this the slot was retried every two seconds for the whole
+  boot (an Asus E210MA, a Pentium N4200 laptop). A removable slot then
+  and on each change of its card detect: insertion and removal
+  interrupts (or a quiet look every second) wake the slot's `SdCards`
+  thread, which acts only when the detect changed: a removed card's
+  disk fails its requests and goes away, an inserted one is brought up
+  and arrives (`Io.DiskArrival`); one that does not come up is reported
+  once and left until it is taken out and put in again. The Pi's slots
+  have no usable card detect: a card is assumed present.
 - **Quirks** (`TSdhciQuirks`): `QuirkRegisters32Bit` (narrow writes
   become read-modify-writes of the 32-bit word; block size with count,
   transfer mode with command and the status word are always written
@@ -438,7 +572,168 @@ the FAT16 test partition on an `sdhci-pci` controller (SDHCI 3.00); its
 volume goes through the file system tests and is checked on the host.
 `make arm64-test` does the same with a 64 MiB SDSC card holding the
 ext4 partition (dirty journal and orphan included), once with
-`noncoherentdma`.
+`noncoherentdma`. `make device-classes-qemu-test` adds QEMU's `emmc` on
+a second `sdhci-pci`: it must come up as an MMC card of 64 MiB, of
+class type `MMC`, and its disk must read.
+
+### Realtek USB card readers
+
+`Drivers.RtsxUsb` drives Realtek's USB card readers as Linux's
+rtsx_usb, rtsx_usb_sdmmc and rtsx_usb_ms do: RTS5129 (0BDA:0129, the
+Acer's internal reader on port 1-8), RTS5139 (0139) and RTS5140 (0140),
+matched by vendor and product (`rtsx_usb_usb_ids`). The interface is
+vendor specific (FF/06/50): bulk OUT 01, bulk IN 82, interrupt IN 83
+(not used, as in Linux).
+
+- **Transport** (`Drivers.RtsxUsb.Chip`, `.Commands`, `.Registers`): a
+  batch of register commands ("RTCR", packet type, big-endian count,
+  stage flag, then kind/address/mask/value per command, at most 254)
+  goes on bulk OUT; the bytes of its read and check commands (and the
+  data of a DI stage) come on bulk IN. Sequential reads and writes of
+  the ping-pong buffer (FA00h) carry short data; single registers also
+  go by vendor request 0 on endpoint 0 (the address with the operation
+  in bits 14-15, byte swapped). Every bulk transfer gets at least
+  600 ms (`UsbBulkTransfer` takes a timeout for it); a failed batch
+  clears the state machine errors (SFSM_ED).
+- **Start** (`rtsx_usb_init_chip`, `rtsx_usb_reset_chip`): SSC powered,
+  IC version, package (LQFP48 or QFN24), RTS5179, then the LQFP48 LDO
+  and pulls, NYET, card detect deglitch, drive strengths, DMA1, the
+  over-current protection, the PHY's C2h for a crystal-free chip. The
+  three chips differ only by what the chip reports (package, RTS5179):
+  Linux has no per-product table.
+- **SD host** (`Drivers.RtsxUsb.SdHost`, `.SdCommands`): an mmc host for
+  the card layer (`Drivers.Mmc.*`): card host `rtsx_usb_sdmmc`, 250 kHz
+  to 208 MHz, 4-bit, SD and MMC high speed, UHS-I SDR12/25/50, a full
+  power cycle host (400 mA at 3.3 V, 800 mA at 1.8 V), requests up to 512 KiB
+  (bulk transfers of 64 KiB). Commands through SD_CMD0-4 and SD_TRANSFER
+  (R2 from the ping-pong buffer); blocks by the chip's DMA on the bulk
+  pipe, CMD18/25 ended with CMD12; CMD6/ACMD51/extended CSD through the
+  ping-pong buffer. The clock is the SSC's (`rtsx_usb_switch_clock`:
+  n, divider, MCU count, SSC depth; 30 MHz / 128 at 1 MHz or less).
+  Power up and off as `sd_power_on`/`sd_power_off` with the package's
+  pull tables. Voltage switching, card busy and RX tuning
+  (`sd_tuning_rx`, not in DDR mode) are the UHS-I host operations the
+  core uses. R1b commands wait the command's busy timeout (3 s without
+  one). Errors carry their kind to the core: a USB timeout is a time
+  out, a CRC7 or start bit error an illegal sequence (which asks for a
+  retune), others I/O. A request timing out with no card in use stops
+  card detect from saying present until the chip loses the card
+  (`suppress_cd`). Where Linux gives up the end status of a DMA read
+  (`sd_rw_multi`'s result is ignored) we check it: a failed transfer is
+  an error, not silent data.
+- **Card detect**: polled, as Linux (MMC_CAP_NEEDS_POLL): the reader's
+  `SdCards` thread reads CARD_EXIST and OCPSTAT once a second; a card
+  put in comes up and arrives, one taken out has its disk go (its
+  record kept until the driver's removal). The kernel option
+  `rtsx_usb.polling_pipe=0` reads the status word by endpoint 0
+  (vendor request 2, `rtsx_usb_get_card_status`'s other path) instead
+  of a command batch.
+- **Light**: `mmcN::` with trigger `mmcN`, lit while a request runs
+  (the core sets the host's trigger around each request, as
+  `mmc_request`'s `led_trigger_event`); CARD_GPIO by endpoint 0, not
+  while the card is off.
+- **Memory Stick** (`Drivers.RtsxUsb.MsHost`, `.MsSlot`): the host side
+  of rtsx_usb_ms (power, serial/4-bit interface and clock, short TPCs
+  through the ping-pong buffer, long ones by DMA, the INT register,
+  CARD_INT_PEND polling; long data in 4-bit mode reports INT 0 where
+  Linux ORs an unset value). The slot is checked in the same round as
+  the SD card: a change powers it and runs the Memory Stick core.
+- **Memory Stick core** (`kernel/drivers/mmc/Drivers.Memstick.*`,
+  Linux's drivers/memstick): `.Host` (`memstick_host`: the host
+  operations, capabilities, error codes), `.Protocol` (pure: TPCs,
+  registers, the identity match, the parameter register, the attribute
+  table, system and device information), `.Core` (memstick.c: requests
+  with two tries, INT after SET_CMD, the register window, power, the
+  identity read and `memstick_check`: same card, new card or none),
+  `.ProBlock` (mspro_block.c: wait for CED, the 4-bit switch with a
+  serial fallback, auto GET_INT, the write protect bit, the attribute
+  table read page by page, capacity as user blocks x block size x
+  unit size / 512, transfers of SET_CMD, INT, BREQ and long data per
+  page) and `.Disk` (driver `mspblk`: a Memory Stick PRO or PRO Duo is
+  a disk of 512-byte sectors, at most 256 pages a request, read only
+  where the stick says). Deliberate differences: a CMDNAK or ERR stops
+  the command and fails the request (Linux reports success); CED and
+  BREQ waits are bounded (10 s).
+- **Legacy Memory Stick** (ms_block.c, for type FFh category FFh class
+  FFh/01h/02h/03h and the Duo 00h/00h/00h): `.LegacyFormat` (pure: the
+  register layout, MS_CMD values, INT, status 1, overwrite and
+  management flags, the boot page, zones of 512 blocks with 494 logical
+  in the first and 496 after, the CHS table), `.LegacyState`
+  (`msb_data`: used and erased bitmaps, free counts per zone, the map,
+  the one-block cache), `.LegacyCommands` (the state machines as
+  straight TPC sequences: the register window set only when it
+  changes and dropped on any error, the INT poll with GET_INT or the
+  host's INT in 4-bit mode and a 500 ms limit that reads as CMDNAK,
+  page read with ECC (corrected = success, uncorrectable = EBADMSG and
+  the page's PGST0 cleared), block write with BREQ per page and a
+  verify when the block was not erased by us (or `VerifyWrites`),
+  erase with two tries and a full reset between, else BKST cleared,
+  reset and the 4-bit switch) and `.LegacyBlock` (`msb_init_card`: the
+  first two of blocks 0-11 with the boot id and no system flag, the
+  disabled-block table from the first boot block or the second, the
+  scan of every block's extra data: BKST clear or management not normal
+  = used, ATFLG clear or lba of another zone = erased, collisions won by
+  the block whose UDST is clear, else the later; reads and writes
+  through the cache: pages go to the cached block, another block or
+  the due time (1000 ms after the cache began) writes it whole to a
+  free block picked at random in the zone, the old block flagged UDST
+  first and erased after; a whole-block request is written straight;
+  no free block or three failed blocks = read-only). The ROM class and
+  boot `device_type & 3` are read only; a stick of under 512 blocks
+  (no whole zone) is not taken (Linux's table allocation of -2 entries
+  fails). The disk's size is pages per block x logical blocks x page
+  size. A check that keeps the stick runs `msb_start` (the register
+  window dropped, the cache written back). Differences: the flush
+  timer is a due time checked before each request and by the slot's
+  watcher (Linux's timer queues the work); it fires once per cached
+  block, as Linux's, so a flush that fails is not retried until the
+  next block, start or flush request; a flush request writes the cache
+  back (Linux declares no cache); the driver's stop writes the cache
+  back while the stick is in (Linux's `msb_stop` only stops the timer,
+  losing up to a second of writes on a rebind or shutdown); a write
+  retried after an erase keeps its block marked used (Linux's erase
+  leaves the new block free while it is mapped, so the next update can
+  take it and overwrite live data, and its later erase hits the "already
+  unused" check and makes the stick read-only); an update with no old
+  block erases nothing (Linux erases MS_BLOCK_INVALID); the scan drops
+  a logical address past the table like one of another zone (Linux
+  indexes past it when the block count is not a multiple of 512); the
+  debug-only bitmap validation is left out. `make memstick-legacy-test`
+  (181 checks) runs the driver over a simulated stick: canned boot page and
+  register bytes, every scan case, ECC reads, writes and the cache,
+  write and erase failures, read-only sticks, the INT timeout, and a
+  power cut at each of the 34 flash operations of an update and of a
+  cache flush, after which every block reads old or new, whole, with
+  the free counts matching the bitmap; the one-shot flush timer, the
+  start's write-back and a stick of under one zone.
+- **Power**: after waking the chip is reset (`rtsx_usb_reset_resume`)
+  and the card brought up again; the same card (CID) keeps its disk;
+  the Memory Stick slot is checked again (a stick's disk stays if
+  `memstick_check` finds the same one). USB runtime autosuspend is not
+  used: the USB stack has no runtime power management yet.
+- **Stop and rebind**: the thread ends, the card is powered off, the
+  disk fails from then on; the removal gives back the light, card host,
+  disks and record. Unplugged, the removal handler does the same and
+  hands the records to the kernel.
+
+Its lines (the Acer):
+
+    [rtsx_usb] Port 1-8: Realtek RTS5129 card reader (0BDA:0129), IC version N, QFN24, bulk 01/82, SD host mmc0, Memory Stick host
+    [rtsx_usb] Port 1-8: disk7: SDHC card "SD16G", 15193 MiB, on mmc0, 4-bit high speed at 50 MHz
+
+with a UHS-I card the second line says e.g. `4-bit UHS-I SDR50 at
+100 MHz, 1.8 V`, a Memory Stick PRO gives
+`disk8: Memory Stick PRO "...", N MiB, 4-bit parallel at 40 MHz`,
+and a legacy stick `disk8: Memory Stick (legacy), 15 MiB, 4-bit
+parallel at 40 MHz` (ms_block's notices come as `[ms_block] text
+(number, number)`).
+
+QEMU has no rtsx_usb device; `make rtsx-usb-test` checks the pure parts
+(command encoding, endpoint 0 values, card status, SSC clock settings,
+pull tables, SD responses, tuning phases) against rtsx_usb's values,
+and the core's CMD6 argument and status, bus speed and current limit
+choice, SCR decoding, and the Memory Stick register window, identity,
+parameter register, attribute table and system information.
 
 ### Platform devices
 
@@ -466,11 +761,14 @@ described only by the ACPI namespace.
   (a buffer, or a package of integers: `local-mac-address`).
 - **The list** (`Io.PlatformDevices`, filled by `Io.AcpiDevices` while
   the namespace loads) keeps each device with its DMA attributes (below)
-  and its `_DSD`. Drivers bind by id: a `TPlatformDriver` names its ids
-  and a probe routine, and `BindPlatformDriver` offers it every free,
-  present and working device whose `_HID` or a `_CID` is one of them;
-  each driver binds from its own start routine, so start order and
-  device names stay as `Io.Startup` has them. Helpers map a memory
+  and its `_DSD`. An ACPI device is a device node bound by the device
+  manager ([device-nodes.md](device-nodes.md), "ACPI": a
+  `TPlatformDriver` registers as a description, `Io.AcpiPlatformDrivers`);
+  a device tree's are still bound by id: `BindPlatformDriver` offers a
+  `TPlatformDriver` every free, present and working device whose
+  compatible string is one of its ids, from the driver's own start
+  routine, so start order and device names stay as `Io.Startup` has
+  them. Helpers map a memory
   range, connect an interrupt (a GSI is a GIC INTID on AArch64) and give
   a PCI device the DMA attributes of its segment's root bridge. The
   kernel debug shell's `devices` lists them all.
@@ -479,7 +777,10 @@ After a native boot the device tree's nodes are the platform devices
 instead (`Io.DeviceTreeDevices`, see "Native boot (device tree)"), with
 the same driver-facing shape: ids (the compatible strings), memory
 ranges, interrupts as GSIs, DMA attributes; `Io.PlatformProperties`
-reads a property from either `_DSD` or the node.
+reads a property from either `_DSD` or the node. Those are device nodes
+too, bound by the device manager ([device-nodes.md](device-nodes.md),
+"The device tree"); `BindPlatformDriver` passes over a device with a
+node, so it binds only the ACPI namespace's.
 
 The drivers that bind: `xhci` (`PNP0D10`, `PNP0D15`), `sdhci`
 (`BRCME88C`, `BCM2847`), `videocore-mailbox` (`BCM2849`) and `genet`

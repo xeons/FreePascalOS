@@ -88,7 +88,8 @@ uses
   Processes.OutOfMemoryScores,
   Processes.Termination,
   Processes.UserProcess,
-  Debug.Output;
+  Debug.Output,
+  Processes.CrashRecords;
 
 const
   PendingVictimMilliseconds = 5000;
@@ -213,6 +214,8 @@ begin
   if Result <> nil then
   begin
     ReferenceObject(Result);
+    { It makes a crash record as it ends (Processes.CrashRecords). }
+    NotePendingCrashLocked(Result, CrashKindOutOfMemory, 0, nil, Search.BestFootprint);
     RequestProcessTerminationLocked(Result, ExitStatusOutOfMemory);
     VictimId := Result^.ProcessId;
     VisitRunningProcessesLocked(@NotifyIfSelected, @VictimId);

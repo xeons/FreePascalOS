@@ -35,8 +35,11 @@
 #   \_SB_.EC0_  an embedded controller (ports 62h and 66h, GPE 17h): _REG
 #               (ECAV), a region with TMP0 at 10h, FANS at 20h, FSPD (16
 #               bits) at 21h, and a query method _Q42 (QHIT);
-#   \_SB_.FAN0  a fan with _FSL (writes FANS in the controller);
+#   \_SB_.FAN0  an ACPI 4.0 fan: _FIF, _FPS of three states (given out of
+#               order), _FST from the controller, _FSL writing FANS;
 #   \_SB_.FAN1  a fan switched by its power resource PRF1 (_PR0);
+#   \_SB_.IETM  a DPTF manager: IDSP (the active policy and an unknown
+#               UUID), _TRT (one entry and a bad one), _ART, PPCC;
 #   \_TZ_.TZ02  a zone reading TMP0 from the controller, _AC0 60 C (FAN0)
 #               and _AC1 45 C (FAN1);
 #   \_SB_.PCI0  a root bridge with XHC_ (_PRW GPE 6Dh, S3, power resource
@@ -50,12 +53,14 @@
 #               argument in BCMV, _BQC returns it, 60 at first);
 #   \_SB_.CREC  the Framework embedded controller's id (FRMWC004).
 #
-#   make-table.py <output.aml> [--ssdt]
+#   make-table.py <output.aml> [--ssdt [--buttons]]
 #
 # With --ssdt the same thermal zones, batteries and laptop devices (the AC
 # adapter, the backlight output, the controller's id) come as an SSDT for
 # QEMU's -acpitable (QEMU has none of its own), without the processor
-# (QEMU's are devices of its own DSDT).
+# (QEMU's are devices of its own DSDT). --buttons adds a control method
+# power button and a lid (\_SB_.PWBT, \_SB_.LIDB, the lid open) to it,
+# for the driver stop and start test.
 
 import struct
 import sys
@@ -325,12 +330,41 @@ controller = scope(
     device(
         "FAN0",
         name("_HID", eisa_id("PNP0C0B")),
+        method_returning("_FIF", package(integer(0), integer(0), integer(0), integer(0))),
+        method_returning("_FPS", package(
+            integer(0),
+            package(integer(100), integer(0xFFFFFFFF), integer(5000), integer(500), integer(3000)),
+            package(integer(0), integer(0xFFFFFFFF), integer(0), integer(0), integer(0xFFFFFFFF)),
+            package(integer(50), integer(0xFFFFFFFF), integer(2500), integer(300), integer(1200)))),
+        name("TFST", package(integer(0), integer(0), integer(0))),
+        method("_FST", 0,
+               store(path_string("\\_SB_.EC0_.FANS"), b"\x88" + name_segment("TFST") + integer(1) + b"\x00"),
+               store(path_string("\\_SB_.EC0_.FSPD"), b"\x88" + name_segment("TFST") + integer(2) + b"\x00"),
+               return_value(name_segment("TFST"))),
         method("_FSL", 1, store(argument(0), path_string("\\_SB_.EC0_.FANS"))),
     ),
     device(
         "FAN1",
         name("_HID", eisa_id("PNP0C0B")),
         name("_PR0", package(path_string("\\_SB_.PRF1"))),
+    ),
+    device(
+        "IETM",
+        name("_HID", eisa_id("INT3400")),
+        name("IDSP", package(buffer(b'\x89\xc3\x95:\xb8\xe4)F\xa5&\xc5,\x88bk\xae'), buffer(bytes(16)))),
+        name("_TRT", package(
+            package(path_string("\\_SB_.FAN0"), path_string("\\_SB_.FAN1"), integer(10), integer(50),
+                    integer(0), integer(0), integer(0), integer(0)),
+            package(path_string("\\_SB_.FAN0"), integer(1)))),
+        name("_ART", package(
+            integer(0),
+            package(path_string("\\_SB_.FAN0"), path_string("\\_SB_.FAN1"), integer(100), integer(100),
+                    integer(80), integer(60), integer(40), integer(20), integer(0xFFFFFFFF), integer(0xFFFFFFFF),
+                    integer(0xFFFFFFFF), integer(0xFFFFFFFF), integer(0xFFFFFFFF)))),
+        name("PPCC", package(
+            integer(2),
+            package(integer(0), integer(2500), integer(6000), integer(28000), integer(32000), integer(250)),
+            package(integer(1), integer(6000), integer(10000), integer(28000), integer(32000), integer(250)))),
     ),
     switched_resource("PRF1"),
     switched_resource("PRW0"),
@@ -427,9 +461,25 @@ control_processors = scope(
     ),
 )
 
+buttons = scope(
+    "\\_SB_",
+    device(
+        "PWBT",
+        name("_HID", eisa_id("PNP0C0C")),
+    ),
+    device(
+        "LIDB",
+        name("_HID", eisa_id("PNP0C0D")),
+        name("LIDS", integer(1)),
+        method("_LID", 0, return_value(path_string("LIDS"))),
+    ),
+)
+
 as_ssdt = len(sys.argv) > 2 and sys.argv[2] == "--ssdt"
 if as_ssdt:
     signature, body, table_id = b"SSDT", thermal + batteries + laptop, b"PWRTEST "
+    if "--buttons" in sys.argv[3:]:
+        body += buttons
 else:
     signature, body, table_id = b"DSDT", (thermal + batteries + processors + controller + cooled_zone +
                                           control_processors + laptop), b"PWRTEST "

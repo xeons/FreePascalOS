@@ -196,6 +196,13 @@ type
     WorkEvent: TEvent;
     WorkPending: PtrUInt;
     WorkerStarted: Boolean;
+    { The 'firmware' health reporter (Io.HealthReporters): a firmware
+      error is reported to it, its recovery the restart. }
+    FirmwareReporter: Pointer;
+    { A driver's stop: the worker ends at WorkerStopping and says so
+      with WorkerEnded, as the kernel's. }
+    WorkerStopping: Boolean;
+    WorkerEnded: TEvent;
     NotifiedCountry: array[0..1] of Char;
     NotifiedSource: Byte;
     { The platform's country (ACPI WRDD), #0 when it names none. }

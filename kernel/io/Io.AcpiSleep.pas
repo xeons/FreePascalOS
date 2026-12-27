@@ -72,6 +72,7 @@ uses
   Io.AcpiNamespace,
   Io.AcpiWake,
   Io.Watchdog,
+  Firmware.Capsules,
   Debug.Output;
 
 const
@@ -130,10 +131,29 @@ begin
     Report('only S5 (soft off) can be entered');
     Exit;
   end;
-  { Without ACPI's fixed hardware (hardware-reduced ACPI, as on AArch64)
-    the firmware powers off (PSCI). }
+  { Without ACPI's fixed hardware (hardware-reduced ACPI) the FADT's
+  sleep control register, if it has one (QEMU's microvm), else the
+  firmware (PSCI, as on AArch64). }
   if not AcpiNamespaceIsLoaded or not AcpiHardware.Present then
   begin
+    if AcpiNamespaceIsLoaded then
+    begin
+      LockAmlInterpreter;
+      if SleepTypeOf(State, TypeA, TypeB) then
+      begin
+        PrepareToSleep(State);
+        UnlockAmlInterpreter;
+        Report('entering S5 (soft off) by the sleep control register');
+        DisableInterrupts;
+        WriteExtendedSleepControl(TypeA);
+        EnableInterrupts;
+        Deadline := ClockTickCount + MillisecondsToTicks(WaitForPowerOffMilliseconds);
+        while ClockTickCount < Deadline do
+          CpuRelax;
+      end
+      else
+        UnlockAmlInterpreter;
+    end;
     HalPowerOff;
     Exit;
   end;
@@ -240,6 +260,9 @@ end;
 
 procedure ResetMachine;
 begin
+  { A capsule the firmware took waits for its ResetSystem (x86's
+    native_machine_emergency_restart: BOOT_EFI). }
+  ResetForPendingCapsule;
   if AcpiHardware.CanReset then
   begin
     ResetThroughAcpi;

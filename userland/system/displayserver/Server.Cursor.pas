@@ -82,6 +82,7 @@ uses
   Image.Surfaces,
   Server.PointerShapes,
   Server.PointerPictures,
+  Server.Rotation,
   Server.Screen,
   Server.CustomPointers,
   Server.Desktop;
@@ -132,11 +133,22 @@ begin
 end;
 
 procedure MovePointerToPosition(X, Y: LongInt);
+var
+  Area: TRectangle;
 begin
+  { A turned first screen (a convertible's panel held as a tablet): the
+    absolute device is its touchscreen, which turned with it; across
+    that screen, the position turned as its picture is. }
+  Area := DesktopBounds;
+  if (ScreenCount > 0) and (Screens[0].Rotation <> RotationNormal) then
+  begin
+    Area := Screens[0].Bounds;
+    TurnPanelPosition(Screens[0].Rotation, InputPositionMaximum, X, Y);
+  end;
   { Rounded to the nearest pixel. }
-  PointerX := DesktopBounds.Left + LongInt((Int64(X) * (RectangleWidth(DesktopBounds) - 1) + InputPositionMaximum div 2) div
+  PointerX := Area.Left + LongInt((Int64(X) * (RectangleWidth(Area) - 1) + InputPositionMaximum div 2) div
     InputPositionMaximum);
-  PointerY := DesktopBounds.Top + LongInt((Int64(Y) * (RectangleHeight(DesktopBounds) - 1) + InputPositionMaximum div 2) div
+  PointerY := Area.Top + LongInt((Int64(Y) * (RectangleHeight(Area) - 1) + InputPositionMaximum div 2) div
     InputPositionMaximum);
   FollowPointerScreen;
 end;

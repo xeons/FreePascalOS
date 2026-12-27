@@ -48,6 +48,11 @@
   DisplayCursorSize pixels square): SetDisplayCursorImage copies an image
   there and gives it to the device, MoveDisplayCursor and
   ShowDisplayCursor move and show it.
+
+  A display's driver may stop and start again (a restart or a rebind in
+  the device manager): the display stays open, but what is drawn shows
+  nowhere until DisplayIsPresent says it is back, and ReconnectDisplay
+  maps it again (through the card again if it was driven through one).
 }
 unit Sys.Display;
 
@@ -109,6 +114,13 @@ function ShowDisplayCursor(const Display: TDisplay; Visible: Boolean): LongInt;
 { Whether the display is a graphics card's output this program drives
   through KMS (its own framebuffer on the card, docs/Graphics.md). }
 function DisplayUsesGraphicsCard(const Display: TDisplay): Boolean;
+{ The display has its driver and what the program mapped still shows on
+  it; False from its driver's stop until ReconnectDisplay. }
+function DisplayIsPresent(const Display: TDisplay): Boolean;
+{ Maps the display again after its driver came back (what DisplayIsPresent
+  said was gone): its size, format and framebuffer read anew. An error
+  while there is still no driver. }
+function ReconnectDisplay(var Display: TDisplay): LongInt;
 
 implementation
 
@@ -151,14 +163,16 @@ begin
   Value := KernelControlHandle(Display.Handle, ControlDisplayGetPhysicalSize, 0);
   Display.WidthMillimetres := LongWord(QWord(Value) and $FFFFFFFF);
   Display.HeightMillimetres := LongWord(QWord(Value) shr 32);
-  Value := KernelControlHandle(Display.Handle, ControlDisplayGetCapabilities, 0);
-  if Value < 0 then
-    Value := 0;
-  Display.Capabilities := LongWord(Value);
   Address := KernelMapHandle(Display.Handle, 0, QWord(Display.Pitch) * Display.Height);
   if Address < 0 then
     Exit(ErrorCodeOf(Address));
   Display.Pixels := PLongWord(Address);
+  { After the mapping: a display whose driver came back answers only once
+    its framebuffer is mapped again. }
+  Value := KernelControlHandle(Display.Handle, ControlDisplayGetCapabilities, 0);
+  if Value < 0 then
+    Value := 0;
+  Display.Capabilities := LongWord(Value);
   Result := ErrorNone;
 end;
 
@@ -296,6 +310,51 @@ begin
   Display.Pixels := nil;
   Result := ReadAndMap(Display);
   MapCursorImage(Display);
+end;
+
+function DisplayIsPresent(const Display: TDisplay): Boolean;
+begin
+  Result := KernelControlHandle(Display.Handle, ControlDisplayGetCapabilities, 0) >= 0;
+end;
+
+{ What the program mapped of the display (or of its card) goes. }
+procedure ForgetMappings(var Display: TDisplay);
+var
+  Kms: PKmsDisplay;
+begin
+  if Display.Kms <> nil then
+  begin
+    Kms := PKmsDisplay(Display.Kms);
+    StopKmsDisplay(Kms);
+    Display.Kms := nil;
+    Display.Pixels := nil;
+    Display.CursorPixels := nil;
+  end;
+  if Display.Pixels <> nil then
+    KernelFreeMemory(Display.Pixels);
+  if Display.CursorPixels <> nil then
+    KernelFreeMemory(Display.CursorPixels);
+  Display.Pixels := nil;
+  Display.CursorPixels := nil;
+end;
+
+function ReconnectDisplay(var Display: TDisplay): LongInt;
+var
+  Fresh: TDisplay;
+begin
+  { The new framebuffer first: until it is mapped the old mappings stay
+    (the program goes on drawing into what they show). }
+  Fresh := Display;
+  Fresh.Pixels := nil;
+  Fresh.CursorPixels := nil;
+  Fresh.Kms := nil;
+  Result := ReadAndMap(Fresh);
+  if Result <> ErrorNone then
+    Exit;
+  ForgetMappings(Display);
+  Display := Fresh;
+  MapCursorImage(Display);
+  DriveThroughCard(Display);
 end;
 
 procedure CloseDisplay(var Display: TDisplay);

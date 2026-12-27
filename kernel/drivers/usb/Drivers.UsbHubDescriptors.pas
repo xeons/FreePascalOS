@@ -85,10 +85,25 @@ const
   PortFeatureConfigErrorChange = 26;
   PortFeatureWarmReset = 28;
   PortFeatureWarmResetChange = 29;
+  { ch11.h: USB_PORT_FEAT_SUSPEND (a USB 2 port), USB_PORT_FEAT_LINK_STATE
+    (a USB 3 port's link state, the state in wIndex's high byte:
+    USB_SS_PORT_LS_U0, U3 shifted by 3), USB_PORT_FEAT_REMOTE_WAKE_MASK
+    with its connect, disconnect and over-current wake bits (wIndex's
+    high byte). }
+  PortFeatureSuspend = 2;
+  PortFeatureLinkState = 5;
+  PortFeatureRemoteWakeMask = 27;
+  PortRemoteWakeOnConnect = $0100;
+  PortRemoteWakeOnDisconnect = $0200;
+  PortRemoteWakeOnOverCurrent = $0400;
+  SuperSpeedLinkStateU0Index = $0000;
+  SuperSpeedLinkStateU3Index = $0060 shl 3;
 
   { Port status bits (wPortStatus). }
   HubPortConnection = $0001;
   HubPortEnable = $0002;
+  { USB_PORT_STAT_SUSPEND (a USB 2 port). }
+  HubPortSuspend = $0004;
   HubPortOverCurrent = $0008;
   HubPortReset = $0010;
   HubPortPower = $0100;
@@ -109,6 +124,8 @@ const
   SuperSpeedHubPortConfigErrorChange = $0080;
 
   { USB 3 link states a port is stuck in until a warm reset. }
+  SuperSpeedLinkU0 = 0;
+  SuperSpeedLinkU3 = 3;
   SuperSpeedLinkInactive = 6;
   SuperSpeedLinkCompliance = 10;
 

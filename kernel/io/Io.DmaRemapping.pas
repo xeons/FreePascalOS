@@ -139,6 +139,11 @@ type
     SuppressedLines: QWord;
     FaultHandler: TDmaFaultHandler;
     FaultContext: Pointer;
+    { A user-mode driver's DMA (EnterGrantDmaDomain): the translated
+      domain of the function's own it has while a host drives it (kept
+      for the function's next grant), and the domain it had before. }
+    GrantDomain: PDmaDomain;
+    DomainBeforeGrant: PDmaDomain;
   end;
 
   TDmaRemapOperations = record
@@ -162,14 +167,33 @@ type
     { After a mapping, where the IOMMU caches absent entries (Intel
       caching mode, AMD NpCache); nil if never. }
     FlushAfterMap: procedure(Domain: PDmaDomain; Iova, Bytes: QWord);
+    { Told of every unmap of a translated domain at once, before any
+      invalidation (the virtio IOMMU's UNMAP request: it keeps its own
+      mappings, not the table); nil if the IOMMU reads the table. }
+    UnmapRange: procedure(Domain: PDmaDomain; Iova, Bytes: QWord);
     { Maps the firmware's reserved regions for requester Id into a new
-      translated domain (MapDmaIdentityRange). }
+      translated domain (MapDmaIdentityRange, ReserveDmaRange). }
     AddReservedRegions: procedure(Domain: PDmaDomain; Segment, RequesterId: Word);
     { Reads the fault logs; ReportDmaFault for each. On the fault
       thread. }
     PollFaults: procedure;
+    { Interrupt remapping is on through these IOMMUs (a DMA write to
+      the interrupt window cannot forge an interrupt). }
+    RemapsInterrupts: Boolean;
   end;
   PDmaRemapOperations = ^TDmaRemapOperations;
+
+  { A built-in IOMMU driver the firmware tables of Iommu.Startup do not
+    name (the virtio IOMMU, found by VIOT or the device tree): starts
+    DMA remapping in Mode if it finds its IOMMU. }
+  TDmaRemapStarter = function(Mode: TDmaRemappingMode): Boolean;
+
+{ The virtio IOMMU's driver registers its start (Io.BuiltinDrivers,
+  before Iommu.Startup runs). }
+procedure RegisterVirtualIommuStarter(Starter: TDmaRemapStarter);
+{ Iommu.Startup: no IVRS and no DMAR; the registered starter's answer,
+  False if none. }
+function StartVirtualIommu(Mode: TDmaRemappingMode): Boolean;
 
 { The mode the options ask for, DefaultMode if they do not. }
 function DmaRemappingModeFromOptions(DefaultMode: TDmaRemappingMode): TDmaRemappingMode;
@@ -190,11 +214,30 @@ function DmaRemapDeviceOf(Pci: PPciDevice): PDmaRemapDevice;
 function FindDmaRemapDevice(Segment, RequesterId: Word): PDmaRemapDevice;
 { True if Device's mappings get device addresses of their own. }
 function DmaRemapDeviceIsTranslated(Device: PDmaRemapDevice): Boolean;
+{ The group Device is in (its first member's index; the device manager
+  shows it), -1 for nil. }
+function DmaRemapGroupOf(Device: PDmaRemapDevice): Integer;
 
 { A graphics or other driver that hands the device physical addresses
   asks for the identity domain (its group's), with a log line naming
   Reason; False once a translated mapping was made. }
 function RequestDirectDma(Pci: PPciDevice; Reason: PChar): Boolean;
+
+{ A user-mode driver's DMA (U5, Relay.PciDevices;
+  docs/architecture/driver-framework-user-mode.md, "DMA"): Pci, alone in
+  its group, is put in a translated domain of its own, empty but for
+  the firmware's reserved regions (the same domain for the function's
+  every grant: what one host mapped is unmapped before the next). nil
+  and Refusal (GrantDmaRefused*) when that cannot be: no translation
+  (DmaRemappingOff, pass-through, a function whose group sees physical
+  memory), no interrupt remapping, a group of several functions, no
+  memory for the domain. Passive level; bus mastering off. }
+function EnterGrantDmaDomain(Pci: PPciDevice; out Refusal: LongWord): PDmaRemapDevice;
+{ The grant ended (its buffers unmapped): Pci back in the domain it had
+  before. }
+procedure LeaveGrantDmaDomain(Pci: PPciDevice);
+{ Whether the IOMMUs remap interrupts too. }
+function DmaRemappingCoversInterrupts: Boolean;
 
 { Maps [Physical, Physical + Bytes) for Device: DeviceAddress the
   first byte's device address (offset kept). AlignmentBytes,
@@ -216,6 +259,11 @@ function CreateDomainPageTable(Domain: PDmaDomain; Format: TIommuTableFormat; Le
 { For the IOMMU driver: [Start, Start + Bytes) reachable one to one in
   translated Domain (reserved, never given out). }
 function MapDmaIdentityRange(Domain: PDmaDomain; Start, Bytes: QWord; Access: Byte): Boolean;
+
+{ For the IOMMU driver: device addresses [Start, Start + Bytes) of
+  translated Domain are never given out (and not mapped: the virtio
+  IOMMU's reserved and MSI regions). }
+procedure ReserveDmaRange(Domain: PDmaDomain; Start, Bytes: QWord);
 
 { For the IOMMU driver's fault reading: a fault of requester Id. }
 procedure ReportDmaFault(Segment, RequesterId: Word; Address: QWord; IsWrite: Boolean; Reason: LongWord;
@@ -247,6 +295,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Runtime.Atomic,
+  Abi.SystemCalls,
   Memory.Layout,
   Memory.PhysicalPages,
   Kernel.PriorityLevel,
@@ -299,6 +348,19 @@ var
   WindowCount: Integer = 0;
 
 { --- Options ---------------------------------------------------------------------- }
+
+var
+  VirtualIommuStarter: TDmaRemapStarter = nil;
+
+procedure RegisterVirtualIommuStarter(Starter: TDmaRemapStarter);
+begin
+  VirtualIommuStarter := Starter;
+end;
+
+function StartVirtualIommu(Mode: TDmaRemappingMode): Boolean;
+begin
+  Result := Assigned(VirtualIommuStarter) and VirtualIommuStarter(Mode);
+end;
 
 function DmaRemappingModeFromOptions(DefaultMode: TDmaRemappingMode): TDmaRemappingMode;
 var
@@ -584,6 +646,27 @@ begin
         Result := False;
     Inc(Page);
   end;
+  ReleaseSpinLock(Domain^.Lock, PreviousLevel);
+end;
+
+procedure ReserveDmaRange(Domain: PDmaDomain; Start, Bytes: QWord);
+var
+  First: QWord;
+  Last: QWord;
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Domain = nil) or (Domain^.Kind <> DmaDomainTranslated) or (Bytes = 0) then
+    Exit;
+  First := Start div IommuPageSize;
+  Last := (Start + Bytes - 1) div IommuPageSize;
+  if Last < Start div IommuPageSize then
+    Last := High(QWord) div IommuPageSize;
+  if First > Domain^.Space.HighestPage then
+    Exit;
+  if Last > Domain^.Space.HighestPage then
+    Last := Domain^.Space.HighestPage;
+  PreviousLevel := AcquireSpinLock(Domain^.Lock);
+  ReserveIovaPages(Domain^.Space, First, Last);
   ReleaseSpinLock(Domain^.Lock, PreviousLevel);
 end;
 
@@ -1020,6 +1103,17 @@ begin
   Result := nil;
 end;
 
+function DmaRemapGroupOf(Device: PDmaRemapDevice): Integer;
+var
+  Index: Integer;
+begin
+  Result := -1;
+  if Device = nil then
+    Exit;
+  Index := (PtrUInt(Device) - PtrUInt(@Devices[0])) div SizeOf(TDmaRemapDevice);
+  Result := GroupRoot(Integer(Index));
+end;
+
 function DmaRemapDeviceIsTranslated(Device: PDmaRemapDevice): Boolean;
 begin
   Result := (Device <> nil) and (Device^.Domain <> nil) and (Device^.Domain^.Kind = DmaDomainTranslated);
@@ -1054,6 +1148,101 @@ begin
   DebugWrite('sees physical memory: ');
   DebugWriteLine(Reason);
   DebugEndMessage;
+end;
+
+{ --- User-mode drivers' domains ---------------------------------------------------------- }
+
+function DmaRemappingCoversInterrupts: Boolean;
+begin
+  Result := Active and Driver.RemapsInterrupts;
+end;
+
+function GroupMemberCount(Index: Integer): Integer;
+var
+  Root: Integer;
+  Member: Integer;
+begin
+  Root := GroupRoot(Index);
+  Result := 0;
+  for Member := 0 to DeviceCount - 1 do
+    if GroupRoot(Member) = Root then
+      Inc(Result);
+end;
+
+function EnterGrantDmaDomain(Pci: PPciDevice; out Refusal: LongWord): PDmaRemapDevice;
+var
+  Index: Integer;
+  Device: PDmaRemapDevice;
+begin
+  Result := nil;
+  Refusal := GrantDmaRefusedNoIommu;
+  if not Active or (CurrentMode <> DmaRemappingTranslated) then
+    Exit;
+  Index := IndexOfPci(Pci);
+  if Index < 0 then
+    Exit;
+  Device := @Devices[Index];
+  if Device^.Domain = nil then
+    Exit;
+  if (Device^.Domain <> Device^.GrantDomain) and (Device^.Domain^.Kind <> DmaDomainTranslated) then
+    Exit;
+  if not Driver.RemapsInterrupts then
+  begin
+    Refusal := GrantDmaRefusedNoInterruptRemapping;
+    Exit;
+  end;
+  if GroupMemberCount(Index) <> 1 then
+  begin
+    Refusal := GrantDmaRefusedSharedGroup;
+    Exit;
+  end;
+  if Device^.Domain = Device^.GrantDomain then
+  begin
+    Refusal := 0;
+    Exit(Device);
+  end;
+  if Device^.GrantDomain = nil then
+    Device^.GrantDomain := NewTranslatedDomain(Device^.Segment, Device^.RequesterId);
+  if Device^.GrantDomain = nil then
+  begin
+    Refusal := GrantDmaRefusedNoDomain;
+    Exit;
+  end;
+  Device^.GrantDomain^.AlwaysStrict := True;
+  Device^.DomainBeforeGrant := Device^.Domain;
+  Dec(Device^.Domain^.DeviceCount);
+  Device^.Domain := Device^.GrantDomain;
+  Inc(Device^.Domain^.DeviceCount);
+  if not Device^.Fenced then
+    AttachRequesters(Index, Device^.Domain);
+  { What the earlier domain's mappings left in the caches. }
+  Driver.FlushRange(Device^.Domain, 0, 0);
+  WriteDevicePrefix(Device^);
+  DebugWriteLine('in a translated domain of its own for a user-mode driver');
+  DebugEndMessage;
+  Refusal := 0;
+  Result := Device;
+end;
+
+procedure LeaveGrantDmaDomain(Pci: PPciDevice);
+var
+  Index: Integer;
+  Device: PDmaRemapDevice;
+begin
+  Index := IndexOfPci(Pci);
+  if Index < 0 then
+    Exit;
+  Device := @Devices[Index];
+  if (Device^.GrantDomain = nil) or (Device^.Domain <> Device^.GrantDomain) or
+     (Device^.DomainBeforeGrant = nil) then
+    Exit;
+  Dec(Device^.Domain^.DeviceCount);
+  Device^.Domain := Device^.DomainBeforeGrant;
+  Device^.DomainBeforeGrant := nil;
+  Inc(Device^.Domain^.DeviceCount);
+  if not Device^.Fenced then
+    AttachRequesters(Index, Device^.Domain);
+  Driver.FlushRange(Device^.GrantDomain, 0, 0);
 end;
 
 { --- Mapping ----------------------------------------------------------------------------- }
@@ -1226,6 +1415,8 @@ begin
     Exit;
   end;
   UnmapIommuRange(Domain^.Table, First * IommuPageSize, PageCount * IommuPageSize);
+  if Assigned(Driver.UnmapRange) then
+    Driver.UnmapRange(Domain, First * IommuPageSize, PageCount * IommuPageSize);
   Inc(Domain^.UnmapCount);
   if FlushLazy and not Domain^.AlwaysStrict then
   begin

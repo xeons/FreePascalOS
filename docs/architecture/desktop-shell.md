@@ -513,3 +513,53 @@ small with View > Small icons, kept in the settings, and makes a folder
 in `~/Desktop` with New > Folder; that F2 renames it in place, Delete
 moves it to the recycle bin and Ctrl+Z brings it back; and that small
 taskbar buttons make the work area 770 high, large ones 760.
+
+## The crash dialog
+
+When a program on the desktop stops working, the desktop says so
+(`Desktop.CrashDialogs`): "Notepad has stopped working", with the
+program's icon (its entry among the installed programs, else the
+generic one) and the reason in one plain sentence. The buttons: Close;
+Restart (the program again with the arguments and working folder it
+had, in a new process group); Copy details (the whole report as text
+on the clipboard); Save report... (a save dialog in Documents, or the
+home folder, offering `NAME-DATE-TIME.txt`). Details opens a part
+under them with tabs: Exception (the reason and the record's values),
+Back trace (frames with module and offset, routine, and the source
+file and line where the module has DWARF line information), Registers,
+Modules and Log (the program's last 20 records from the log service,
+asked for by process id when the part opens).
+
+The desktop reads `/dev/crashes` itself (watched in its message loop,
+`Windowing.HandleWatches`; the records are described in
+diagnostics.md, "Crash records") and decides who hears of each:
+
+| The process | What the user sees |
+| --- | --- |
+| had a window (`TWindowList.ProcessHadWindow`: open now or closed in the last two minutes, since the window may go before the record comes), or the desktop started it | the dialog |
+| a child of the service manager (a system service) | a notification, "A system service stopped", with the service's name and the reason |
+| a driver host (`driverhost`, or a child of `driverservice`) | nothing: the log and `/var/crash` keep it |
+| another user's, a command line program, the desktop itself | nothing |
+| ended by the user from the not-responding question | nothing (the user chose it; the record is still kept) |
+
+It never takes the screen from a game: while a full-screen window has
+the keyboard (`ShellWindowFullScreen`, a new flag of
+`EventShellWindowChanged`), a crash is a notification instead, and
+clicking it opens the dialog. The dialog itself is modeless and
+shown without being given the keyboard when it is already open.
+
+Crashes in a row go into the one dialog, a list at the top choosing
+which is shown (the latest first). A program that stopped three times
+in five minutes, or again within a minute of the dialog restarting it,
+"keeps stopping": the heading says so with how many times, and
+Close becomes the default button with "Restart anyway" beside it.
+
+Settings: the Control Panel's Problem Reports page turns the dialogs
+off (`Desktop/CrashDialogs`, on at first): crashes are then only
+recorded. The same page lists the reports kept in `/var/crash`.
+
+For the tests the desktop says what it shows: `crash-dialog NAME pid
+PID: HEADING`, `crash-reason TEXT`, `crash-backtrace N frames: ROUTINES`,
+`crash-saved PATH`, `crash-restart NAME pid PID: COMMAND LINE`,
+`crash-notification ...`, and the places of its buttons
+(`place crash-close X Y`...), in the session log.

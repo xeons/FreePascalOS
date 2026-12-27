@@ -39,6 +39,10 @@
   queue can no longer be trusted, so nothing more is sent until waking
   from suspend resets it.
 
+  The driver's stop releases the queues first (virtio_gpu_release_vqs):
+  from then on commands are dropped, as if carried out, and a wait for
+  answers ends; the queues are freed after the device is reset.
+
   The caller holds the device's lock around a batch or a cursor command.
 }
 unit Drivers.VirtioGpuQueues;
@@ -94,6 +98,8 @@ type
     { A batch was not answered in time: the queue cannot be trusted, so
       nothing more is sent (until waking resets the device). }
     Failed: Boolean;
+    { The driver stops: commands are dropped (vqs_released). }
+    Released: Boolean;
   end;
 
 { Sets up both queues of a device that is open with its features
@@ -116,6 +122,14 @@ function RunGpuCommands(Device: PGpuDevice): Boolean;
 function GpuAnswer(Device: PGpuDevice; Index: LongInt): Pointer;
 { Sends a cursor command (not waited for). }
 function SendGpuCursorCommand(Device: PGpuDevice; const Command: TGpuUpdateCursor): Boolean;
+{ virtio_gpu_release_vqs: commands are dropped from now on, a waiter
+  wakes. }
+procedure ReleaseGpuQueues(Device: PGpuDevice);
+{ The driver's stop, after the graphics device is unplugged: the device
+  reset and its interrupt disconnected (virtio_reset_device). }
+procedure StopGpuQueues(Device: PGpuDevice);
+{ Its removal: the queues' and the slots' memory (del_vqs). }
+procedure FreeGpuQueues(Device: PGpuDevice);
 
 implementation
 
@@ -272,6 +286,9 @@ begin
   Deadline := ClockTickCount + MillisecondsToTicks(AnswerTimeoutMilliseconds);
   while Taken < Count do
   begin
+    { Released while waiting: nothing more is waited for. }
+    if Device^.Released then
+      Exit(True);
     if TakeVirtqueueUsedChain(Device^.ControlQueue, Head, Length) then
     begin
       Slot := Head div DescriptorsPerSlot;
@@ -300,6 +317,9 @@ var
 begin
   Count := Device^.BatchCount;
   Device^.BatchCount := 0;
+  { Dropped, as virtio_gpu_queue_ctrl_sgs does once the queues are released. }
+  if Device^.Released then
+    Exit(True);
   if Device^.Failed then
     Exit(False);
   if Count = 0 then
@@ -308,6 +328,8 @@ begin
     OfferVirtqueueChain(Device^.ControlQueue, Word(Index * DescriptorsPerSlot));
   NotifyVirtqueue(Device^.ControlQueue);
   Result := WaitForAnswers(Device, Count);
+  if Device^.Released then
+    Exit(True);
   if not Result then
   begin
     Device^.Failed := True;
@@ -347,6 +369,8 @@ var
   Deadline: QWord;
   Descriptor: PVirtqueueDescriptor;
 begin
+  if Device^.Released then
+    Exit(True);
   if Device^.Failed then
     Exit(False);
   ReclaimCursorSlots(Device);
@@ -373,6 +397,38 @@ begin
   OfferVirtqueueChain(Device^.CursorQueue, Word(Slot));
   NotifyVirtqueue(Device^.CursorQueue);
   Result := True;
+end;
+
+procedure ReleaseGpuQueues(Device: PGpuDevice);
+begin
+  Device^.Released := True;
+  SignalEvent(Device^.Answered);
+end;
+
+procedure StopGpuQueues(Device: PGpuDevice);
+begin
+  StopVirtioDevice(Device^.Virtio, @HandleGpuInterrupt, Device);
+  { After the interrupt is gone: nothing queues it again. }
+  CancelDeferredCall(Device^.Completion);
+end;
+
+procedure FreeGpuQueues(Device: PGpuDevice);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to GpuCommandSlots - 1 do
+    if Device^.SlotPages[Index] <> nil then
+    begin
+      FreeDmaBuffer(Device^.SlotMemory[Index]);
+      Device^.SlotPages[Index] := nil;
+    end;
+  if Device^.CursorPage <> nil then
+  begin
+    FreeDmaBuffer(Device^.CursorPageMemory);
+    Device^.CursorPage := nil;
+  end;
+  FreeVirtqueue(Device^.ControlQueue);
+  FreeVirtqueue(Device^.CursorQueue);
 end;
 
 end.

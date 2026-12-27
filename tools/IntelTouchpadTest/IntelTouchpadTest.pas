@@ -26,7 +26,9 @@
   (Drivers.IntelGpioLayout); an interrupt pad's PADCFG0
   (Drivers.IntelGpioPads); the ACPI companion's _ADR
   (Firmware.AcpiPciAddress); ELAN's HID over I2C quirk
-  (Drivers.I2cHidProtocol).
+  (Drivers.I2cHidProtocol). And the Broxton class SoCs' LPSS functions
+  and GPIO communities (Broxton, Apollo Lake, Gemini Lake: the ASUS
+  VivoBook E210MA's 31B4 and INT3453, the Acer's 5AB4 and INT3452).
 
   The expectations are the MSI Raider GE76 12UE's: an ELAN 04F3:30AA
   touchpad on \_SB.PC00.I2C0 (PCI 00:15.0, 8086:51E8), its line ACPI
@@ -115,6 +117,16 @@ begin
   CheckEqual(Timing.LowCount, 93, 'fast plus LCNT at 133 MHz');
   ComputeTimingWithFalls(I2cModeFast, 150000, 0, 0, Timing);
   CheckEqual(Timing.HighCount, 132, 'no falls given: 300 ns (as ComputeTiming)');
+  { Gemini Lake: 171 / 290 ns (the E210MA's FMCN of two, 0x6B / 0xD2,
+    is ignored as Linux ignores it: these are what Linux computes). }
+  ComputeTimingWithFalls(I2cModeFast, 133000, 171, 290, Timing);
+  CheckEqual(Timing.HighCount, 100, 'Gemini Lake fast HCNT');
+  CheckEqual(Timing.LowCount, 210, 'Gemini Lake fast LCNT');
+  ComputeTimingWithFalls(I2cModeStandard, 133000, 171, 290, Timing);
+  CheckEqual(Timing.HighCount, 552, 'Gemini Lake standard HCNT');
+  CheckEqual(Timing.LowCount, 663, 'Gemini Lake standard LCNT');
+  CheckEqual(SdaHoldCounts(133000, 313), 42, 'Gemini Lake SDA hold 313 ns at 133 MHz');
+  CheckEqual(SdaHoldCounts(133000, 207), 28, 'Apollo Lake SDA hold 207 ns at 133 MHz');
   CheckEqual(SdaHoldCounts(133000, 42), 6, 'SDA hold 42 ns at 133 MHz');
   CheckEqual(SdaHoldCounts(120000, 230), 28, 'SDA hold 230 ns at 120 MHz');
   { The firmware's FMCN: HCNT, LCNT, SDA hold. }
@@ -127,7 +139,8 @@ begin
   CheckEqual(Timing.LowCount, $C8, 'FMCN LCNT');
   CheckEqual(Timing.SdaHold, $1E, 'FMCN SDA hold');
   Timing.SdaHold := 0;
-  Check(TimingFromFirmwareValues(Values, 2, Timing) and (Timing.SdaHold = 0), 'a package without a hold');
+  Check(not TimingFromFirmwareValues(Values, 2, Timing) and (Timing.SdaHold = 0),
+    'a package of two (the VivoBook E210MA''s FMCN) is ignored, as Linux ignores it');
   Values[0] := 0;
   Check(not TimingFromFirmwareValues(Values, 3, Timing), 'a zero HCNT is refused');
   Values[0] := $10000;
@@ -140,7 +153,136 @@ begin
   CheckEqual(SdaHoldRegister($00030009, $1E, 133000), $0003001E, 'the firmware''s over the controller''s');
 end;
 
+{ --- Broxton class LPSS: Broxton, Apollo Lake, Gemini Lake --------------------------- }
+
+procedure TestBroxtonClassLpss;
+var
+  Platform: TLpssI2cPlatform;
+  Other: TLpssOtherFunction;
+  Id: Word;
+  Index: Integer;
+  AllI2c: Boolean;
+begin
+  { The VivoBook E210MA's touchpad bus: 00:17.0, I2C 4. }
+  Check(FindLpssI2cPlatform($31B4, Platform), 'Gemini Lake I2C 4 (31B4) is known');
+  Check(StrComp(Platform.Name, 'Gemini Lake') = 0, '31B4 is Gemini Lake');
+  CheckEqual(Platform.ClockKilohertz, 133000, 'Gemini Lake clock');
+  CheckEqual(Platform.SdaHoldNanoseconds, 313, 'Gemini Lake SDA hold');
+  CheckEqual(Platform.SdaFallNanoseconds, 171, 'Gemini Lake SDA fall');
+  CheckEqual(Platform.SclFallNanoseconds, 290, 'Gemini Lake SCL fall');
+  { The Acer's: 00:17.0 and 00:17.1 (5AB4, 5AB6). }
+  Check(FindLpssI2cPlatform($5AB4, Platform) and (StrComp(Platform.Name, 'Apollo Lake') = 0),
+    'Apollo Lake I2C 4 (5AB4)');
+  CheckEqual(Platform.ClockKilohertz, 133000, 'Apollo Lake clock');
+  CheckEqual(Platform.SdaHoldNanoseconds, 207, 'Apollo Lake SDA hold');
+  CheckEqual(Platform.SdaFallNanoseconds, 171, 'Apollo Lake SDA fall');
+  CheckEqual(Platform.SclFallNanoseconds, 208, 'Apollo Lake SCL fall');
+  Check(FindLpssI2cPlatform($0AAC, Platform) and (Platform.Family = LpssBroxtonClass) and
+    (Platform.SdaHoldNanoseconds = 42), 'Broxton A I2C 0: the Broxton values');
+  Check(FindLpssI2cPlatform($1ABA, Platform) and (Platform.Family = LpssBroxtonClass), 'Broxton B I2C 7');
+  { Eight I2C functions each, the even ids from the base. }
+  AllI2c := True;
+  for Index := 0 to 7 do
+    AllI2c := AllI2c and FindLpssI2cPlatform($31AC + 2 * Index, Platform) and
+      FindLpssI2cPlatform($5AAC + 2 * Index, Platform) and FindLpssI2cPlatform($0AAC + 2 * Index, Platform) and
+      FindLpssI2cPlatform($1AAC + 2 * Index, Platform);
+  Check(AllI2c, 'I2C 0-7 of every Broxton class SoC');
+  Check(not FindLpssI2cPlatform($31AD, Platform), 'an odd id between them is none');
+  Check(not FindLpssI2cPlatform($31BC, Platform), 'Gemini Lake HS-UART 0 is no I2C function');
+  { Their HS-UART and SPI functions, by name only. }
+  Check(FindLpssOtherFunction($31BC, Other) and (Other.FunctionType = LpssTypeUart) and (Other.Number = 0),
+    '31BC: HS-UART 0');
+  Check(StrComp(Other.Name, 'Gemini Lake') = 0, '31BC is Gemini Lake''s');
+  CheckEqual(Other.ClockKilohertz, 100000, 'LPSS UART clock (bxt_uart_info)');
+  Check(FindLpssOtherFunction($31EE, Other) and (Other.FunctionType = LpssTypeUart) and (Other.Number = 3),
+    '31EE: HS-UART 3');
+  Check(FindLpssOtherFunction($31C2, Other) and (Other.FunctionType = LpssTypeSpi) and (Other.Number = 0),
+    '31C2: SPI 0');
+  Check(FindLpssOtherFunction($31C6, Other) and (Other.FunctionType = LpssTypeSpi) and (Other.Number = 2),
+    '31C6: SPI 2');
+  Check(FindLpssOtherFunction($5AC0, Other) and (Other.Number = 2) and (StrComp(Other.Name, 'Apollo Lake') = 0),
+    '5AC0: Apollo Lake HS-UART 2');
+  Check(FindLpssOtherFunction($1AEE, Other) and (StrComp(Other.Name, 'Broxton') = 0), '1AEE: Broxton HS-UART 3');
+  Check(not FindLpssOtherFunction($31B4, Other), 'an I2C function is not among them');
+  Check(not FindLpssOtherFunction($318C, Other), 'the processor thermal device (00:00.1) is not');
+  CheckEqual(LpssOtherIdCount, 28, 'four SoCs of seven UART and SPI functions');
+  Check(LpssI2cIdCount + LpssOtherIdCount <= 192, 'the driver''s match table holds them');
+  AllI2c := True;
+  for Index := 0 to LpssOtherIdCount - 1 do
+  begin
+    Id := LpssOtherIdAt(Index);
+    AllI2c := AllI2c and FindLpssOtherFunction(Id, Other) and not FindLpssI2cPlatform(Id, Platform);
+  end;
+  Check(AllI2c, 'every UART and SPI id is found and is no I2C one');
+end;
+
 { --- Intel GPIO -------------------------------------------------------------------- }
+
+procedure TestBroxtonClassGpio;
+var
+  Soc: PIntelGpioSoc;
+  Location: TIntelPadLocation;
+begin
+  Check(FindIntelGpioSoc('INT3453') = nil, 'INT3453 without a _UID: no layout');
+  Check(FindIntelGpioSocOfUnique('INT3453', 0) = nil, 'INT3453 _UID 0: none');
+  Check(FindIntelGpioSocOfUnique('INT3453', 5) = nil, 'INT3453 _UID 5: none');
+  Check(FindIntelGpioSocOfUnique('INTC1055', 7) = FindIntelGpioSoc('INTC1055'), 'Alder Lake-P whatever its _UID');
+  { Gemini Lake: GPO1 (_UID 1) is the northwest community, GPO0 (2) the north one. }
+  Soc := FindIntelGpioSocOfUnique('INT3453', 1);
+  Check((Soc <> nil) and (StrComp(Soc^.Name, 'Gemini Lake northwest community') = 0), 'INT3453 _UID 1: northwest');
+  if Soc <> nil then
+  begin
+    CheckEqual(Soc^.CommunityCount, 1, 'one community a device');
+    CheckEqual(Soc^.GroupCount, 3, 'northwest: 80 pads in groups of 32');
+    CheckEqual(IntelGpioNumberLimit(Soc), 80, 'northwest GPIO numbers: its pads');
+    Check(LocateIntelGpio(Soc, 79, Location), 'GPIO 79 (GPIO_214)');
+    CheckEqual(Location.Pad, 79, 'pad 79');
+    CheckEqual(Location.Group, 2, 'the third group');
+    CheckEqual(Location.BitInGroup, 15, 'its bit 15');
+    CheckEqual(Location.PadOwnershipOffset, $20 + (8 + 1) * 4, 'PAD_OWN: four a group before it, then 15 div 8');
+    CheckEqual(Location.PadOwnershipShift, 28, 'PAD_OWN nibble');
+    CheckEqual(Location.HostOwnershipOffset, $B0 + 8, 'HOSTSW_OWN at 0xB0 (Gemini Lake)');
+    CheckEqual(Location.LockOffset, $80 + 16, 'PADCFGLOCK at 0x80');
+    CheckEqual(Location.TransmitLockOffset, $80 + 20, 'PADCFGLOCKTX');
+    CheckEqual(Location.InterruptStatusOffset, $108, 'GPI_IS at 0x100');
+    CheckEqual(Location.InterruptEnableOffset, $118, 'GPI_IE at 0x110');
+    CheckEqual(IntelPadConfigOffset(Location, $500, IntelPadConfigStride($00900000)), $500 + 79 * 8,
+      'PADCFG0 two registers a pad');
+    Check(not LocateIntelGpio(Soc, 80, Location), 'GPIO 80: past the community');
+  end;
+  Soc := FindIntelGpioSocOfUnique('INT3453', 4);
+  Check((Soc <> nil) and (IntelGpioNumberLimit(Soc) = 35) and (Soc^.GroupCount = 2), 'Gemini Lake SCC: 35 pads');
+  Soc := FindIntelGpioSocOfUnique('INT3453', 3);
+  Check((Soc <> nil) and (IntelGpioNumberLimit(Soc) = 20) and (Soc^.GroupCount = 1), 'Gemini Lake audio: 20 pads');
+  Check(FindIntelGpioSocOfUnique('INT3453', 2) <> nil, 'Gemini Lake north');
+  { Apollo Lake: its own register offsets. }
+  Soc := FindIntelGpioSocOfUnique('INT3452', 1);
+  Check((Soc <> nil) and (IntelGpioNumberLimit(Soc) = 78), 'Apollo Lake north: 78 pads');
+  if Soc <> nil then
+  begin
+    Check(LocateIntelGpio(Soc, 40, Location), 'Apollo Lake north GPIO 40');
+    CheckEqual(Location.Group, 1, 'in the second group');
+    CheckEqual(Location.BitInGroup, 8, 'its bit 8');
+    CheckEqual(Location.PadOwnershipOffset, $20 + (4 + 1) * 4, 'PAD_OWN');
+    CheckEqual(Location.HostOwnershipOffset, $84, 'HOSTSW_OWN at 0x80 (Apollo Lake)');
+    CheckEqual(Location.LockOffset, $68, 'PADCFGLOCK at 0x60');
+    CheckEqual(Location.InterruptStatusOffset, $104, 'GPI_IS');
+    CheckEqual(Location.InterruptEnableOffset, $114, 'GPI_IE');
+  end;
+  Check((FindIntelGpioSocOfUnique('INT3452', 2) <> nil) and
+    (IntelGpioNumberLimit(FindIntelGpioSocOfUnique('INT3452', 2)) = 77), 'Apollo Lake northwest: 77');
+  Check((FindIntelGpioSocOfUnique('INT3452', 3) <> nil) and
+    (IntelGpioNumberLimit(FindIntelGpioSocOfUnique('INT3452', 3)) = 47), 'Apollo Lake west: 47');
+  Check((FindIntelGpioSocOfUnique('INT3452', 4) <> nil) and
+    (IntelGpioNumberLimit(FindIntelGpioSocOfUnique('INT3452', 4)) = 43), 'Apollo Lake southwest: 43');
+  Check(FindIntelGpioSocOfUnique('INT3452', 5) = nil, 'Apollo Lake has no fifth community');
+  { Broxton: five. }
+  Check((FindIntelGpioSocOfUnique('INT34D1', 1) <> nil) and
+    (IntelGpioNumberLimit(FindIntelGpioSocOfUnique('INT34D1', 1)) = 83), 'Broxton north: 83');
+  Check((FindIntelGpioSocOfUnique('INT34D1', 5) <> nil) and
+    (IntelGpioNumberLimit(FindIntelGpioSocOfUnique('INT34D1', 5)) = 20), 'Broxton south: 20');
+end;
+
 
 procedure TestAlderLakeLayout;
 var
@@ -263,7 +405,9 @@ end;
 begin
   TestLpssPlatforms;
   TestLpssTiming;
+  TestBroxtonClassLpss;
   TestAlderLakeLayout;
+  TestBroxtonClassGpio;
   TestMeteorLakeLayout;
   TestInterruptPad;
   TestCompanionAndQuirks;

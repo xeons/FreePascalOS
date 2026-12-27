@@ -65,6 +65,8 @@ uses
   WirelessTest.RealtekDescriptors,
   WirelessTest.RealtekPhy,
   WirelessTest.RealtekCommands,
+  WirelessTest.RealtekAc,
+  WirelessTest.RealtekAcLink,
   WirelessTest.Mediatek,
   WirelessTest.MediatekCommands,
   WirelessTest.MediatekHighEfficiency,
@@ -73,6 +75,19 @@ uses
   WirelessTest.MediatekSuspend,
   WirelessTest.MediatekAccessPoint,
   WirelessTest.MediatekConnac3,
+  WirelessTest.Atheros,
+  WirelessTest.Mhi,
+  WirelessTest.QualcommQmi,
+  WirelessTest.QualcommQrtr,
+  WirelessTest.QualcommHardware,
+  WirelessTest.QualcommQmiFlow,
+  WirelessTest.QualcommWlan,
+  WirelessTest.QualcommDataPath,
+  WirelessTest.QualcommDataPathRuntime,
+  WirelessTest.QualcommWmiCommands,
+  WirelessTest.QualcommWmiEvents,
+  WirelessTest.QualcommRxDescriptors,
+  WirelessTest.QualcommMac,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -405,6 +420,8 @@ begin
   TestRealtekDescriptors(FirmwareFolder);
   TestRealtekPhy(FirmwareFolder);
   TestRealtekCommands;
+  TestRealtekAc(FirmwareFolder);
+  TestRealtekAcLink;
   TestMediatek(FirmwareFolder);
   TestMediatekCommands(FirmwareFolder);
   TestMediatekHighEfficiency;
@@ -413,5 +430,18 @@ begin
   TestMediatekSuspend;
   TestMediatekAccessPoint;
   TestMediatekConnac3;
+  TestAtheros(FirmwareFolder);
+  TestMhi;
+  TestQualcommQmi;
+  TestQualcommQrtr;
+  TestQualcommHardware;
+  TestQualcommQmiFlow(FirmwareFolder);
+  TestQualcommWlan;
+  TestQualcommDataPath;
+  TestQualcommDataPathRuntime;
+  TestQualcommWmiCommands;
+  TestQualcommWmiEvents;
+  TestQualcommRxDescriptors;
+  TestQualcommMac;
   FinishChecks('WIRELESS TEST');
 end.

@@ -24,13 +24,15 @@
 
   Turning it on (as Linux's hid-sensor-hub does when the sensor is
   opened): GET_REPORT of the feature report (the hub's own values kept),
-  power state D0, reporting state "all events", the interval 250 ms,
+  power state D0, reporting state "all events" (each its index plus 1,
+  as _hid_sensor_power_state writes them: 2 and 2 on the Framework's
+  hub), the interval 250 ms,
   SET_REPORT; read back and logged:
     [light] \_SB_.I2CA.ECSH: ambient light sensor (report 3): on, every
     250 ms, state ready
   Each input report with its id is a reading; the first few and every
   change of a tenth or more are logged ("[light] 312 lux"), the rest
-  only kept. Suspending turns it off (power D4, no events).
+  only kept. Suspending turns it off (power D4 6, no events 1).
 
   Runs on the I2C-HID device's thread (every transfer waits).
 }
@@ -44,7 +46,7 @@ interface
 uses
   Drivers.HidFieldTable,
   Drivers.HidSensors,
-  Drivers.I2cHidDevice;
+  Io.HidFunctions;
 
 type
   PHidLightSensor = ^THidLightSensor;
@@ -58,20 +60,21 @@ type
 
 { The sensor in Table, made and registered (Io.AmbientLight); nil if
   there is none. }
-function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar): PHidLightSensor;
+function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar; Node: Pointer): PHidLightSensor;
 { Power state and reporting on or off; logged. False if the feature
   report could not be read or written. }
-function SetHidLightSensorPower(Hid: PI2cHidDevice; Light: PHidLightSensor; TurnOn: Boolean): Boolean;
+function SetHidLightSensorPower(Fn: PHidFunction; Light: PHidLightSensor; TurnOn: Boolean): Boolean;
 { Whether an input (its id first) is the sensor's. }
 function IsHidLightReport(Light: PHidLightSensor; Payload: PByte; Length: LongWord): Boolean;
 procedure HandleHidLightReport(Light: PHidLightSensor; Payload: PByte; Length: LongWord);
+{ Its driver stops: unregistered, freed. }
+procedure FreeHidLightSensor(Light: PHidLightSensor);
 
 implementation
 
 uses
   Memory.KernelHeap,
   Io.AmbientLight,
-  Drivers.I2cHidProtocol,
   Debug.Output;
 
 const
@@ -79,7 +82,7 @@ const
   FeatureCapacity = 64;
   LoggedFirstReadings = 3;
 
-function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar): PHidLightSensor;
+function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar; Node: Pointer): PHidLightSensor;
 var
   Sensor: TAmbientLightSensor;
 begin
@@ -91,7 +94,7 @@ begin
     Exit;
   Result^.Sensor := Sensor;
   Result^.Path := Path;
-  if not RegisterAmbientLightSensor(Path) then
+  if not RegisterAmbientLightSensor(Path, Node) then
   begin
     FreeKernelMemory(Result);
     Result := nil;
@@ -100,7 +103,7 @@ end;
 
 { The feature report into Report (its bytes after the id); its length,
   0 if it could not be read. }
-function ReadFeature(Hid: PI2cHidDevice; Light: PHidLightSensor; Report: PByte): LongWord;
+function ReadFeature(Fn: PHidFunction; Light: PHidLightSensor; Report: PByte): LongWord;
 var
   Raw: array[0..FeatureCapacity] of Byte;
   Length: LongWord;
@@ -108,7 +111,7 @@ var
   Index: Integer;
 begin
   Result := 0;
-  Length := GetHidReport(Hid, HidI2cReportFeature, Light^.Sensor.ReportId, @Raw[0], SizeOf(Raw));
+  Length := Fn^.GetReport(Fn^.Context, HidFunctionReportFeature, Light^.Sensor.ReportId, @Raw[0], SizeOf(Raw));
   Start := 0;
   if Light^.Sensor.UsesReportIds then
     Start := 1;
@@ -122,7 +125,7 @@ begin
   Result := Length;
 end;
 
-function WriteFeature(Hid: PI2cHidDevice; Light: PHidLightSensor; Report: PByte; Length: LongWord): Boolean;
+function WriteFeature(Fn: PHidFunction; Light: PHidLightSensor; Report: PByte; Length: LongWord): Boolean;
 var
   Raw: array[0..FeatureCapacity] of Byte;
   Start: LongWord;
@@ -136,10 +139,10 @@ begin
   end;
   for Index := 0 to Length - 1 do
     Raw[Start + Index] := Report[Index];
-  Result := SetHidReport(Hid, HidI2cReportFeature, Light^.Sensor.ReportId, @Raw[0], Start + Length);
+  Result := Fn^.SetReport(Fn^.Context, HidFunctionReportFeature, Light^.Sensor.ReportId, @Raw[0], Start + Length);
 end;
 
-function SetHidLightSensorPower(Hid: PI2cHidDevice; Light: PHidLightSensor; TurnOn: Boolean): Boolean;
+function SetHidLightSensorPower(Fn: PHidFunction; Light: PHidLightSensor; TurnOn: Boolean): Boolean;
 var
   Report: array[0..FeatureCapacity - 1] of Byte;
   Length: LongWord;
@@ -148,7 +151,7 @@ var
   Interval: LongInt;
   State: Word;
 begin
-  Length := ReadFeature(Hid, Light, @Report[0]);
+  Length := ReadFeature(Fn, Light, @Report[0]);
   if Length = 0 then
   begin
     { The hub would not say: built from nothing. }
@@ -159,11 +162,11 @@ begin
       Report[Index] := 0;
   end;
   Written := PrepareSensorFeature(Light^.Sensor, @Report[0], Length, TurnOn, ReportIntervalMilliseconds) and
-    WriteFeature(Hid, Light, @Report[0], Length);
+    WriteFeature(Fn, Light, @Report[0], Length);
   { Read back: what the hub took. }
   Interval := -1;
   State := 0;
-  if Written and (ReadFeature(Hid, Light, @Report[0]) > 0) then
+  if Written and (ReadFeature(Fn, Light, @Report[0]) > 0) then
   begin
     if Light^.Sensor.ReportInterval.Present then
       Interval := ReadFieldValue(Light^.Sensor.ReportInterval.Field, @Report[0], Length);
@@ -224,9 +227,11 @@ begin
     Data := Payload + 1;
     DataLength := Length - 1;
   end;
+  { Every reading, whatever the sensor's state says: Linux's
+    als_capture_sample takes the illuminance without looking at it (AMD's
+    sensor fusion hub sends Ready as 2 with its states counted from 0,
+    which reads as "not available"). }
   if not DecodeIlluminance(Light^.Sensor, Data, DataLength, MilliLux, State) then
-    Exit;
-  if (State <> SensorStateReady) and (State <> SensorStateUndefined) then
     Exit;
   Inc(Light^.Readings);
   ReportAmbientLight(MilliLux);
@@ -244,6 +249,14 @@ begin
   DebugWriteDecimal(MilliLux div 1000);
   DebugWriteLine(' lux');
   DebugEndMessage;
+end;
+
+procedure FreeHidLightSensor(Light: PHidLightSensor);
+begin
+  if Light = nil then
+    Exit;
+  UnregisterAmbientLightSensor(Light^.Path);
+  FreeKernelMemory(Light);
 end;
 
 end.

@@ -46,8 +46,10 @@ unit Power.ThermalZones;
 interface
 
 const
-  MaximumThermalZones = 8;
+  MaximumThermalZones = 16;
   MaximumActiveTrips = 10;
+  { An INT340x zone's PATx trip points (PAT0..PAT9). }
+  MaximumAuxiliaryTrips = 10;
   ThermalZoneNameCapacity = 32;
   { A trip point that is not there (Abi's ThermalTripNone). }
   NoTripPoint = Low(LongInt);
@@ -61,6 +63,9 @@ type
   TActiveCoolingRoutine = procedure(Zone: PThermalZone; Level: LongWord);
   { Reads the trip points again into Zone (a copy). }
   TTripPointReader = procedure(Zone: PThermalZone);
+  { Writes auxiliary trip point Index (a copy of the zone; passive
+    level): 0 or an Error* code. }
+  TAuxiliaryTripWriter = function(Zone: PThermalZone; Index: Integer; MilliCelsius: LongInt): LongInt;
 
   TThermalZone = record
     Name: array[0..ThermalZoneNameCapacity - 1] of Char;
@@ -87,12 +92,39 @@ type
     LimitPercent: LongWord;
     CriticalReadings: LongWord;
     NextReadTime: QWord;
+    { Its driver stopped (DetachThermalZone): not read, asking for no
+      limit, its fans let go; listed by nobody until it is registered
+      again. }
+    Detached: Boolean;
+    { The node of the driver that described it (a PDeviceNode; nil for
+      none): its thermal_zoneN class device's (Io.ThermalClass). }
+    Node: Pointer;
+    { Read and shown, its trip points acted on by nothing here: Linux's
+      INT340x zones, which bind no cooling and only log a critical
+      temperature (the thermal daemon in user space acts on them). }
+    ShowOnly: Boolean;
+    { Shown with the others, acted on by nothing (Linux's INT340x zones):
+      the hot trip point, the auxiliary ones (passive, writable, listed
+      first: invalid until written), and one hysteresis for every trip
+      point (HasHysteresis; else the class's default). }
+    HasHot: Boolean;
+    HotMilliCelsius: LongInt;
+    AuxiliaryCount: Integer;
+    AuxiliaryMilliCelsius: array[0..MaximumAuxiliaryTrips - 1] of LongInt;
+    WriteAuxiliary: TAuxiliaryTripWriter;
+    HasHysteresis: Boolean;
+    HysteresisMilliCelsius: LongInt;
   end;
 
 { Adds a zone (its name, kind, reader, context, trip points and poll
   period filled in) and starts the policy thread if it does not run
   yet. False if there are too many. Passive level. }
 function RegisterThermalZone(constref Zone: TThermalZone): Boolean;
+{ The zone whose context is Context leaves the policy (its driver
+  stopped, docs/architecture/stop-and-start.md): its fans are let go by
+  the policy's thread, its limit lifted. RegisterThermalZone with the
+  same context takes its place again. }
+procedure DetachThermalZone(Context: Pointer);
 function ThermalZoneCount: Integer;
 { A copy of zone Index; False past the last. }
 function GetThermalZone(Index: Integer; out Zone: TThermalZone): Boolean;
@@ -100,12 +132,18 @@ procedure WriteThermalSummary;
 { The firmware's Notify on a zone (any level, AML's lock may be held):
   the zone whose context is Context is read soon. }
 procedure NotifyThermalZone(Context: Pointer; Value: QWord);
-{ The number of the zone whose context is Context, or -1. }
+{ The number of the zone whose context is Context, or -1 (a detached
+  zone is none). }
 function FindThermalZone(Context: Pointer): Integer;
+{ Linux's trip_point_N_temp store for zone Index's auxiliary trip point
+  Trip (its driver's writer, then the value kept): 0 or an Error* code.
+  Passive level. }
+function SetThermalZoneAuxiliaryTrip(Index, Trip: Integer; MilliCelsius: LongInt): LongInt;
 
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Text,
   Runtime.Memory,
   Kernel.SpinLock,
@@ -117,6 +155,7 @@ uses
   Processes.Thread,
   Processes.Shutdown,
   Power.Performance,
+  Io.ThermalClass,
   Debug.Output;
 
 const
@@ -228,6 +267,9 @@ begin
   Zones[Index].CriticalMilliCelsius := Zone.CriticalMilliCelsius;
   Zones[Index].ActiveCount := Zone.ActiveCount;
   Zones[Index].ActiveMilliCelsius := Zone.ActiveMilliCelsius;
+  Zones[Index].HasHot := Zone.HasHot;
+  Zones[Index].HotMilliCelsius := Zone.HotMilliCelsius;
+  Zones[Index].AuxiliaryMilliCelsius := Zone.AuxiliaryMilliCelsius;
   { The fans are set again by the next reading. }
   Zones[Index].ActiveDriven := False;
   ReleaseSpinLock(Lock, PreviousLevel);
@@ -245,6 +287,18 @@ var
   Active: LongWord;
   ActiveChanged: Boolean;
 begin
+  PreviousLevel := AcquireSpinLock(Lock);
+  Zone := Zones[Index];
+  if Zone.Detached then
+    Zones[Index].ActiveDriven := False;
+  ReleaseSpinLock(Lock, PreviousLevel);
+  if Zone.Detached then
+  begin
+    { Its fans: set again by what the other zones ask. }
+    if Zone.ActiveDriven and Assigned(Zone.SetActive) and not MonitorOnly then
+      Zone.SetActive(@Zones[Index], LongWord(Zone.ActiveCount));
+    Exit;
+  end;
   if Zones[Index].TripsChanged then
     RefreshTrips(Index);
   PreviousLevel := AcquireSpinLock(Lock);
@@ -261,9 +315,9 @@ begin
       Inc(Zone.CriticalReadings)
     else
       Zone.CriticalReadings := 0;
-    Critical := Zone.CriticalReadings >= CriticalReadingsToShutDown;
+    Critical := (Zone.CriticalReadings >= CriticalReadingsToShutDown) and not Zone.ShowOnly;
     Zone.TemperatureMilliCelsius := Temperature;
-    if MonitorOnly then
+    if MonitorOnly or Zone.ShowOnly then
       Limit := 100;
     Active := NextActiveLevel(Zone, Temperature);
     ActiveChanged := Assigned(Zone.SetActive) and not MonitorOnly and (Zone.ActiveCount > 0) and
@@ -314,6 +368,8 @@ begin
   PreviousLevel := AcquireSpinLock(Lock);
   for Index := 0 to ZoneCount - 1 do
   begin
+    if Zones[Index].Detached then
+      Continue;
     if Zones[Index].LimitPercent < Limit then
       Limit := Zones[Index].LimitPercent;
     if Zones[Index].NextReadTime < NextDue then
@@ -360,28 +416,46 @@ begin
   Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and TextIsEqual(@Value[0], 'off');
 end;
 
-function RegisterThermalZone(constref Zone: TThermalZone): Boolean;
+function AddThermalZone(constref Zone: TThermalZone): Boolean;
 var
   PreviousLevel: TPriorityLevel;
   StartPolicy: Boolean;
+  Slot: Integer;
+  Index: Integer;
 begin
   PreviousLevel := AcquireSpinLock(Lock);
-  Result := ZoneCount < MaximumThermalZones;
+  { A zone detached when its driver stopped takes its place again. }
+  Slot := -1;
+  for Index := 0 to ZoneCount - 1 do
+    if Zones[Index].Detached and (Zones[Index].Context = Zone.Context) then
+      Slot := Index;
+  if (Slot < 0) and (ZoneCount < MaximumThermalZones) then
+  begin
+    Slot := ZoneCount;
+    Inc(ZoneCount);
+  end;
+  Result := Slot >= 0;
   if Result then
   begin
-    Zones[ZoneCount] := Zone;
-    Zones[ZoneCount].TemperatureMilliCelsius := NoTripPoint;
-    Zones[ZoneCount].LimitPercent := 100;
-    Zones[ZoneCount].CriticalReadings := 0;
-    Zones[ZoneCount].NextReadTime := 0;
-    Zones[ZoneCount].ActiveLevel := LongWord(Zones[ZoneCount].ActiveCount);
-    Zones[ZoneCount].ActiveDriven := False;
-    Zones[ZoneCount].TripsChanged := False;
-    if Zones[ZoneCount].PollMilliseconds = 0 then
-      Zones[ZoneCount].PollMilliseconds := DefaultPollMilliseconds;
-    if Zones[ZoneCount].PollMilliseconds < ShortestPollMilliseconds then
-      Zones[ZoneCount].PollMilliseconds := ShortestPollMilliseconds;
-    Inc(ZoneCount);
+    Zones[Slot] := Zone;
+    Zones[Slot].TemperatureMilliCelsius := NoTripPoint;
+    Zones[Slot].LimitPercent := 100;
+    Zones[Slot].CriticalReadings := 0;
+    Zones[Slot].NextReadTime := 0;
+    Zones[Slot].ActiveLevel := LongWord(Zones[Slot].ActiveCount);
+    Zones[Slot].ActiveDriven := False;
+    Zones[Slot].TripsChanged := False;
+    Zones[Slot].Detached := False;
+    if Zones[Slot].PollMilliseconds = 0 then
+      Zones[Slot].PollMilliseconds := DefaultPollMilliseconds;
+    if Zones[Slot].PollMilliseconds < ShortestPollMilliseconds then
+      Zones[Slot].PollMilliseconds := ShortestPollMilliseconds;
+  end;
+  if Result and PolicyStarted then
+  begin
+    ReleaseSpinLock(Lock, PreviousLevel);
+    SignalEvent(PolicyWake);
+    Exit;
   end;
   StartPolicy := Result and not PolicyStarted;
   if StartPolicy then
@@ -396,6 +470,36 @@ begin
   if CreateSystemThread(@RunThermalPolicy, nil, ThermalThreadPriority, 'Thermal', False,
      ThermalThreadStackSize) = nil then
     PolicyStarted := False;
+end;
+
+function RegisterThermalZone(constref Zone: TThermalZone): Boolean;
+begin
+  Result := AddThermalZone(Zone);
+  if Result then
+    PublishThermalZone(Zone.Context, Zone.Node, Zone.Kind);
+end;
+
+procedure DetachThermalZone(Context: Pointer);
+var
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+  Found: Boolean;
+begin
+  Found := False;
+  PreviousLevel := AcquireSpinLock(Lock);
+  for Index := 0 to ZoneCount - 1 do
+    if not Zones[Index].Detached and (Zones[Index].Context = Context) then
+    begin
+      Zones[Index].Detached := True;
+      Zones[Index].LimitPercent := 100;
+      Zones[Index].CriticalReadings := 0;
+      Found := True;
+    end;
+  ReleaseSpinLock(Lock, PreviousLevel);
+  if Found and PolicyStarted then
+    SignalEvent(PolicyWake);
+  if Found then
+    WithdrawThermalZone(Context);
 end;
 
 function ThermalZoneCount: Integer;
@@ -433,6 +537,8 @@ begin
   begin
     if not GetThermalZone(Index, Zone) then
       Break;
+    if Zone.Detached then
+      Continue;
     DebugBeginMessage;
     DebugWriteTag('thermal');
     DebugWrite(@Zone.Name[0]);
@@ -465,9 +571,27 @@ var
   Index: Integer;
 begin
   for Index := 0 to ZoneCount - 1 do
-    if Zones[Index].Context = Context then
+    if (Zones[Index].Context = Context) and not Zones[Index].Detached then
       Exit(Index);
   Result := -1;
+end;
+
+function SetThermalZoneAuxiliaryTrip(Index, Trip: Integer; MilliCelsius: LongInt): LongInt;
+var
+  Zone: TThermalZone;
+  PreviousLevel: TPriorityLevel;
+begin
+  if not GetThermalZone(Index, Zone) or Zone.Detached then
+    Exit(ErrorNotFound);
+  if (Trip < 0) or (Trip >= Zone.AuxiliaryCount) or not Assigned(Zone.WriteAuxiliary) then
+    Exit(ErrorNotPermitted);
+  Result := Zone.WriteAuxiliary(@Zone, Trip, MilliCelsius);
+  if Result <> 0 then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Lock);
+  if (Index < ZoneCount) and (Zones[Index].Context = Zone.Context) then
+    Zones[Index].AuxiliaryMilliCelsius[Trip] := MilliCelsius;
+  ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
 procedure NotifyThermalZone(Context: Pointer; Value: QWord);

@@ -111,6 +111,7 @@ type
   PTrb = ^TTrb;
 
   { A ring the driver produces TRBs on. }
+  PProducerRing = ^TProducerRing;
   TProducerRing = record
     Trbs: PTrb;
     { Where the controller finds the ring (Io.Dma), and its page as
@@ -130,6 +131,11 @@ type
     SegmentTableBusAddress: QWord;
     Dequeue: LongWord;
     Cycle: LongWord;
+    { What giving the two pages back needs (Drivers.XhciRings). }
+    TrbsPhysical: QWord;
+    SegmentTablePhysical: QWord;
+    TrbsUncached: Boolean;
+    SegmentTableUncached: Boolean;
   end;
 
 { Empties a ring in its page (as a controller that was reset expects it). }

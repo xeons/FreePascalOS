@@ -56,6 +56,12 @@
   A command that takes longer than a second is written to the log with
   its time.
 
+  A disk driven by USB Attached SCSI (the uas driver: Drivers.UasTransport)
+  goes the same way, with its own transport underneath: a try is a
+  COMMAND IU and its SENSE IU, the sense data comes with the status (no
+  REQUEST SENSE), and the recovery is uas's host reset alone (the device
+  reset on its port, its UAS setting and streams set up again).
+
   The kernel option usbstoragefaults=N (for the tests) drops the status
   of the first N tries of READ commands without reading it, as if it
   had not come, so the recovery runs against a real device.
@@ -71,7 +77,7 @@ uses
   Kernel.Mutex,
   Io.Manager,
   Io.BlockDevice,
-  Drivers.Xhci;
+  Drivers.UsbCore;
 
 type
   TScsiCommand = array[0..15] of Byte;
@@ -102,6 +108,23 @@ type
     SenseKey: Byte;
     SenseCode: Byte;
     SenseQualifier: Byte;
+    { Its logical unit in the SCSI class (Io.ScsiDevices, a
+      PScsiDevice), once INQUIRY answered. }
+    Scsi: Pointer;
+    { USB Attached SCSI (Drivers.UasTransport, a PUasLink): its pipes,
+      streams and buffers; nil for Bulk-Only Transport. }
+    Uas: Pointer;
+    { What the transport's quirks tell the disk (uas_sdev_configure; all
+      zero for Bulk-Only): the blocks a command at most (0: no limit of
+      its own), no READ CAPACITY(16), a capacity one block too large
+      (or, guessing, an odd one), no MODE SENSE for the write
+      protection, a READ of block 0 before MODE SENSE. }
+    MaximumBlocksPerCommand: LongWord;
+    NoReadCapacity16: Boolean;
+    FixCapacity: Boolean;
+    GuessCapacity: Boolean;
+    SkipWriteProtect: Boolean;
+    ReadBeforeModeSense: Boolean;
   end;
 
 procedure ClearCommand(out Command: TScsiCommand);
@@ -130,7 +153,12 @@ uses
   Runtime.Memory,
   Kernel.Clock,
   Kernel.Options,
+  Kernel.Scheduler,
+  Io.ScsiSense,
+  Io.ScsiDevices,
   Drivers.UsbStorageStatus,
+  Drivers.UasProtocol,
+  Drivers.UasTransport,
   Debug.Output;
 
 const
@@ -138,6 +166,8 @@ const
   CommandBlockSize = 31;
   DirectionIn = $80;
   SlowCommandMilliseconds = 1000;
+  { ACTION_DELAYED_RETRY's wait ("not ready, in progress"). }
+  DelayedRetryMilliseconds = 100;
 
 type
   TCommandBlock = packed record
@@ -293,6 +323,17 @@ function Recover(Disk: PUsbDisk; Step: TRecoveryStep): Boolean;
 begin
   if Disk^.IsGone or Disk^.Usb^.IsGone then
     Exit(False);
+  if Disk^.Uas <> nil then
+  begin
+    { uas has one error handler, the host reset: the device reset and
+      its UAS setting and streams set up again. }
+    if Step = RecoveryGiveUp then
+      Exit(False);
+    Result := ResetUasLink(PUasLink(Disk^.Uas));
+    if not Result then
+      ReportDisk(Disk, 'the device could not be reset; its commands fail');
+    Exit;
+  end;
   if Step = RecoveryBulkOnlyReset then
   begin
     if ResetRecovery(Disk) then
@@ -330,6 +371,56 @@ begin
     Received := 0;
 end;
 
+{ One try over USB Attached SCSI: the SENSE IU's status is the answer
+  (its sense data kept in the link for ReadSense). }
+procedure TryUasCommand(Disk: PUsbDisk; const Command: TScsiCommand; CommandLength: Byte; Data: Pointer;
+  DataLength: LongWord; IsIn: Boolean; out Outcome: TTryOutcome);
+var
+  Link: PUasLink;
+  Answer: TUasResult;
+begin
+  FillMemory(@Outcome, SizeOf(Outcome), 0);
+  Link := PUasLink(Disk^.Uas);
+  Outcome.Tag := 1;
+  if ((Link^.Flags and UsFlagNoAta1x) <> 0) and ((Command[0] = ScsiAta12) or (Command[0] = ScsiAta16)) then
+  begin
+    { uas_queuecommand: the device's ATA pass-through is broken; the
+      command fails as an invalid field in the CDB without being sent. }
+    FillInvalidCdbSense(@Link^.Sense[0]);
+    Link^.SenseLength := 18;
+    Outcome.Answered := True;
+    Outcome.Verdict := StatusFailed;
+    Outcome.Residue := DataLength;
+    Exit;
+  end;
+  RunUasCommand(Link, @Command[0], CommandLength, Data, DataLength, IsIn, Answer);
+  Outcome.Stage := StageStatus;
+  case Answer.Outcome of
+    UasAnswered:
+      begin
+        Outcome.Answered := True;
+        Outcome.Transfer := UsbTransferDone;
+        if Answer.Status = 0 then
+          Outcome.Verdict := StatusPassed
+        else
+          Outcome.Verdict := StatusFailed;
+        Outcome.Residue := Answer.Residue;
+      end;
+    UasTimedOut:
+      Outcome.Transfer := UsbTransferTimedOut;
+  else
+    Outcome.Transfer := UsbTransferFailed;
+  end;
+  if not Outcome.Answered then
+  begin
+    DebugBeginMessage;
+    WriteCommand(Disk, Command[0], DataLength, IsIn);
+    DebugWrite(' over UAS: ');
+    DebugWriteLine(Answer.What);
+    DebugEndMessage;
+  end;
+end;
+
 procedure TryCommand(Disk: PUsbDisk; const Command: TScsiCommand; CommandLength: Byte; Data: Pointer;
   DataLength: LongWord; IsIn: Boolean; out Outcome: TTryOutcome);
 var
@@ -340,6 +431,11 @@ var
   Endpoint: Byte;
   Transfer: TUsbTransferStatus;
 begin
+  if Disk^.Uas <> nil then
+  begin
+    TryUasCommand(Disk, Command, CommandLength, Data, DataLength, IsIn, Outcome);
+    Exit;
+  end;
   FillMemory(@Outcome, SizeOf(Outcome), 0);
   FillMemory(@Block, SizeOf(Block), 0);
   Inc(Disk^.NextTag);
@@ -430,25 +526,39 @@ end;
 
 { After a command the device failed: its sense data, kept in the disk
   record (zeros if it could not be read). }
-procedure ReadSense(Disk: PUsbDisk);
+procedure ReadSense(Disk: PUsbDisk; out Decoded: TScsiSense);
 var
   Command: TScsiCommand;
   Sense: array[0..17] of Byte;
   Outcome: TTryOutcome;
 begin
+  DecodeScsiSense(nil, 0, Decoded);
   Disk^.SenseKey := 0;
   Disk^.SenseCode := 0;
   Disk^.SenseQualifier := 0;
+  if Disk^.Uas <> nil then
+  begin
+    { The SENSE IU brought it (uas_sense). }
+    if not DecodeScsiSense(@PUasLink(Disk^.Uas)^.Sense[0], PUasLink(Disk^.Uas)^.SenseLength, Decoded) then
+      Exit;
+    Disk^.SenseKey := Decoded.Key;
+    Disk^.SenseCode := Decoded.Code;
+    Disk^.SenseQualifier := Decoded.Qualifier;
+    Exit;
+  end;
   ClearCommand(Command);
   Command[0] := ScsiRequestSense;
   Command[4] := SizeOf(Sense);
   FillMemory(@Sense[0], SizeOf(Sense), 0);
   if not SendCommand(Disk, Command, 6, @Sense[0], SizeOf(Sense), True, Outcome) or
-     (Outcome.Verdict <> StatusPassed) or (SizeOf(Sense) - Outcome.Residue < 14) then
+     (Outcome.Verdict <> StatusPassed) then
     Exit;
-  Disk^.SenseKey := Sense[2] and $0F;
-  Disk^.SenseCode := Sense[12];
-  Disk^.SenseQualifier := Sense[13];
+  { Fixed or descriptor format (scsi_normalize_sense). }
+  if not DecodeScsiSense(@Sense[0], SizeOf(Sense) - Outcome.Residue, Decoded) then
+    Exit;
+  Disk^.SenseKey := Decoded.Key;
+  Disk^.SenseCode := Decoded.Code;
+  Disk^.SenseQualifier := Decoded.Qualifier;
 end;
 
 function RunScsiCommandWithResidue(Disk: PUsbDisk; const Command: TScsiCommand; CommandLength: Byte;
@@ -456,6 +566,8 @@ function RunScsiCommandWithResidue(Disk: PUsbDisk; const Command: TScsiCommand; 
 var
   Outcome: TTryOutcome;
   Retried: Integer;
+  Sense: TScsiSense;
+  Action: TScsiAction;
 begin
   Residue := DataLength;
   Disk^.TransportGaveUp := False;
@@ -473,18 +585,45 @@ begin
         Disk^.IsGivenUp := True;
         ReportDisk(Disk, 'it fails its commands even after resets: given up until it is plugged in again');
       end;
+      NoteScsiCommand(PScsiDevice(Disk^.Scsi), True);
       Exit(False);
     end;
     Disk^.FailedInARow := 0;
     Residue := Outcome.Residue;
     if Outcome.Verdict = StatusPassed then
+    begin
+      NoteScsiCommand(PScsiDevice(Disk^.Scsi), False);
       Exit(True);
-    { Failed by the device: its sense, and maybe once more. }
+    end;
+    { Failed by the device: its sense, and what the midlayer's rules
+      make of it (Io.ScsiSense). }
     if Command[0] = ScsiRequestSense then
       Exit(False);
-    ReadSense(Disk);
-    if (Command[0] = ScsiTestUnitReady) or not SenseCallsForRetry(Disk^.SenseKey, Retried) then
+    ReadSense(Disk, Sense);
+    Action := NoteScsiSense(PScsiDevice(Disk^.Scsi), Sense);
+    { scsi_check_sense: a TEST UNIT READY's answer is its caller's. }
+    if Command[0] = ScsiTestUnitReady then
       Exit(False);
+    case Action of
+      ScsiActionSucceed:
+        begin
+          NoteScsiCommand(PScsiDevice(Disk^.Scsi), False);
+          Exit(True);
+        end;
+      ScsiActionRetry, ScsiActionDelayedRetry:
+        if Retried >= SenseRetries then
+        begin
+          NoteScsiCommand(PScsiDevice(Disk^.Scsi), True);
+          Exit(False);
+        end;
+    else
+      begin
+        NoteScsiCommand(PScsiDevice(Disk^.Scsi), True);
+        Exit(False);
+      end;
+    end;
+    if Action = ScsiActionDelayedRetry then
+      SleepMilliseconds(DelayedRetryMilliseconds);
     Inc(Retried);
   end;
 end;

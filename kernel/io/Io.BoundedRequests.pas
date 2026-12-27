@@ -314,6 +314,7 @@ begin
   Request.Information := Bounded^.Request.Information;
   Request.MapPhysical := Bounded^.Request.MapPhysical;
   Request.MapWriteCombining := Bounded^.Request.MapWriteCombining;
+  Request.MapUncached := Bounded^.Request.MapUncached;
   Request.MapPages := Bounded^.Request.MapPages;
   if Bounded^.Bounce = nil then
     Exit;

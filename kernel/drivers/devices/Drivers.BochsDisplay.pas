@@ -43,6 +43,16 @@
   a program set is kept), with the memory kept; a VGA device's attribute
   controller is told to show the picture again; the console draws its
   screen again from its copy.
+
+  Stopping (Linux's bochs_pci_remove: drm_dev_unplug, then
+  drm_atomic_helper_shutdown, whose CRTC disable is bochs_hw_blank):
+  the display layer has already held the display (Drivers.DisplayHolds),
+  so nothing calls in; the picture is blanked through the VGA attribute
+  controller, the mode registers left as they are. The removal unmaps
+  the registers and frees the device's slot and power handler. Started
+  again on a node whose display was the console's, the driver takes the
+  console's display back in the mode the device has; any other display
+  is taken back in the mode it had (the display layer sets it again).
 }
 unit Drivers.BochsDisplay;
 
@@ -53,11 +63,12 @@ interface
 uses
   Boot.Information;
 
-{ Registers the Bochs device the firmware's framebuffer is in as the
-  first display (the console's); False if there is none. }
-function RegisterBochsConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
-{ Registers every other Bochs device as a display, each set to a mode. }
-procedure RegisterOtherBochsDisplays;
+{ The driver of Bochs display devices (1234:1111: QEMU's -vga std and
+  bochs-display). Started in the console step (Drivers.Displays), the
+  device the firmware's framebuffer is in becomes the first display (the
+  console's) in the firmware's mode; every other is a display of its
+  own, set to a mode. }
+procedure RegisterBochsDisplayDriver;
 
 implementation
 
@@ -71,7 +82,12 @@ uses
   Debug.FramebufferConsole,
   Drivers.Edid,
   Drivers.GraphicsOptions,
-  Drivers.DisplayDevice;
+  Drivers.DisplayDevice,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.FirmwareConsole;
 
 const
   BochsVendor = $1234;
@@ -105,6 +121,10 @@ const
   { The VGA registers in BAR 2 are the ports from 0x3C0. }
   InputStatusPort = $03DA;
   AttributePort = $03C0;
+  { VGA_MIS_W and VGA_MIS_COLOR: the colour bit, so the status register
+    is read at VGA_IS1_RC (0x3DA). }
+  MiscellaneousOutputPort = $03C2;
+  MiscellaneousColour = $01;
   FirstVgaPort = $03C0;
   AttributePaletteSource = $20;
   VgaClass = $03;
@@ -120,12 +140,13 @@ type
     Registers: PByte;
     HasVgaRegisters: Boolean;
     Saved: array[FirstSavedRegister..LastSavedRegister] of Word;
+    InUse: Boolean;
+    { It shows the console (the firmware's framebuffer is in it). }
+    IsConsole: Boolean;
   end;
 
 var
   BochsDisplays: array[0..MaximumBochsDisplays - 1] of TBochsDisplay;
-  BochsDisplayCount: LongInt;
-  PowerHandlerRegistered: Boolean;
 
 { --- Registers ---------------------------------------------------------------- }
 
@@ -158,6 +179,17 @@ begin
     Exit;
   ReadVgaPort(Display, InputStatusPort);
   WriteVgaPort(Display, AttributePort, AttributePaletteSource);
+end;
+
+{ bochs_hw_blank(bochs, true): the attribute controller's palette
+  address source bit cleared (index 0). }
+procedure BlankVga(Display: PBochsDisplay);
+begin
+  if not Display^.HasVgaRegisters then
+    Exit;
+  WriteVgaPort(Display, MiscellaneousOutputPort, MiscellaneousColour);
+  ReadVgaPort(Display, InputStatusPort);
+  WriteVgaPort(Display, AttributePort, 0);
 end;
 
 procedure ReadLargestMode(Display: PBochsDisplay; out Width, Height: LongWord);
@@ -195,20 +227,22 @@ end;
 
 { --- Suspend to RAM ------------------------------------------------------------ }
 
-procedure SaveModes(Context: Pointer);
+procedure SaveMode(Context: Pointer);
 var
-  Index: LongInt;
+  Display: PBochsDisplay;
   Register: Word;
 begin
-  for Index := 0 to BochsDisplayCount - 1 do
-    for Register := FirstSavedRegister to LastSavedRegister do
-      BochsDisplays[Index].Saved[Register] := ReadDispi(@BochsDisplays[Index], Register);
+  Display := PBochsDisplay(Context);
+  for Register := FirstSavedRegister to LastSavedRegister do
+    Display^.Saved[Register] := ReadDispi(Display, Register);
 end;
 
-procedure RestoreMode(Display: PBochsDisplay);
+procedure RestoreMode(Context: Pointer);
 var
+  Display: PBochsDisplay;
   Register: Word;
 begin
+  Display := PBochsDisplay(Context);
   if (Display^.Saved[DispiEnable] and EnableDisplay) = 0 then
     Exit;
   WriteDispi(Display, DispiEnable, 0);
@@ -217,34 +251,34 @@ begin
       WriteDispi(Display, Register, Display^.Saved[Register]);
   WriteDispi(Display, DispiEnable, Display^.Saved[DispiEnable] or EnableKeepMemory);
   UnblankVga(Display);
-end;
-
-procedure RestoreModes(Context: Pointer);
-var
-  Index: LongInt;
-begin
-  for Index := 0 to BochsDisplayCount - 1 do
-    RestoreMode(@BochsDisplays[Index]);
-  DebugBeginMessage;
-  ConsoleRedraw;
-  DebugEndMessage;
+  if Display^.IsConsole then
+  begin
+    DebugBeginMessage;
+    ConsoleRedraw;
+    DebugEndMessage;
+  end;
 end;
 
 { --- Finding and registering ---------------------------------------------------- }
-
-function IsBochsDevice(Device: PPciDevice): Boolean;
-begin
-  Result := (Device^.VendorId = BochsVendor) and (Device^.DeviceId = BochsDevice);
-end;
 
 function IsTaken(Device: PPciDevice): Boolean;
 var
   Index: LongInt;
 begin
-  for Index := 0 to BochsDisplayCount - 1 do
-    if BochsDisplays[Index].Pci = Device then
+  for Index := 0 to MaximumBochsDisplays - 1 do
+    if BochsDisplays[Index].InUse and (BochsDisplays[Index].Pci = Device) then
       Exit(True);
   Result := False;
+end;
+
+function FreeSlot: PBochsDisplay;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to MaximumBochsDisplays - 1 do
+    if not BochsDisplays[Index].InUse then
+      Exit(@BochsDisplays[Index]);
+  Result := nil;
 end;
 
 { Sets up the record for Device and fills what the adapter has from the
@@ -255,22 +289,24 @@ var
   Registers: TPciBar;
   Index: LongInt;
   Size: TEdidSize;
+  Slot: PBochsDisplay;
 begin
   Result := nil;
   ZeroMemory(@Adapter, SizeOf(Adapter));
-  if (BochsDisplayCount = MaximumBochsDisplays) or not PciReadBar(Device, FramebufferBar, Framebuffer) or
+  Slot := FreeSlot;
+  if (Slot = nil) or not PciReadBar(Device, FramebufferBar, Framebuffer) or
      Framebuffer.IsIoPort or (Framebuffer.PhysicalAddress = 0) or not PciReadBar(Device, RegisterBar, Registers) or
      Registers.IsIoPort or (Registers.PhysicalAddress = 0) or (Registers.SizeInBytes < RegisterBytes) then
     Exit;
   PciEnableDevice(Device, False);
-  Result := @BochsDisplays[BochsDisplayCount];
+  Result := Slot;
   ZeroMemory(Result, SizeOf(Result^));
   Result^.Registers := PByte(MapDeviceMemory(Registers.PhysicalAddress, RegisterBytes));
   if Result^.Registers = nil then
     Exit(nil);
   Result^.Pci := Device;
   Result^.HasVgaRegisters := (Device^.ClassCode = VgaClass) and (Device^.Subclass = VgaCompatibleSubclass);
-  Inc(BochsDisplayCount);
+  Result^.InUse := True;
   Adapter.FramebufferPhysical := Framebuffer.PhysicalAddress;
   Adapter.FramebufferBytes := Framebuffer.SizeInBytes;
   Adapter.PixelFormat := DisplayFormatBlueGreenRed;
@@ -282,11 +318,15 @@ begin
   for Index := 0 to EdidBlockSize - 1 do
     Adapter.Edid[Index] := PByte(Result^.Registers + EdidOffset + Index)^;
   Adapter.HasEdid := ParseEdid(@Adapter.Edid[0], Size);
-  if not PowerHandlerRegistered then
-  begin
-    RegisterPowerHandler('Bochs display', PowerStageDevices, @SaveModes, @RestoreModes, nil);
-    PowerHandlerRegistered := True;
-  end;
+  RegisterPowerHandler('Bochs display', PowerStageDevices, @SaveMode, @RestoreMode, Result);
+end;
+
+procedure ReleaseDevice(Display: PBochsDisplay);
+begin
+  UnregisterPowerHandlersWith(Display);
+  if Display^.Registers <> nil then
+    UnmapDeviceMemory(Display^.Registers, RegisterBytes);
+  ZeroMemory(Display, SizeOf(Display^));
 end;
 
 function HoldsFramebuffer(Device: PPciDevice; Physical: QWord): Boolean;
@@ -297,37 +337,46 @@ begin
     (Physical < Bar.PhysicalAddress + Bar.SizeInBytes);
 end;
 
-function RegisterBochsConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+{ Again is a start after a stop: the console's display is held and the
+  device has the mode it had then (a program may have set one), blanked. }
+function TakeConsole(Node: PDeviceNode; Device: PPciDevice; const Framebuffer: TFramebufferInformation;
+  Again: Boolean): Boolean;
 var
-  Index: LongInt;
-  Device: PPciDevice;
   Adapter: TDisplayAdapter;
+  Display: PBochsDisplay;
 begin
   Result := False;
-  if (Framebuffer.PhysicalBase = 0) or (Framebuffer.Width = 0) then
+  Display := TakeDevice(Device, Adapter);
+  if Display = nil then
     Exit;
-  for Index := 0 to PciDeviceCount - 1 do
+  Display^.IsConsole := True;
+  { The firmware's mode, where it put it. }
+  Adapter.FramebufferBytes := Adapter.FramebufferBytes - (Framebuffer.PhysicalBase - Adapter.FramebufferPhysical);
+  Adapter.FramebufferPhysical := Framebuffer.PhysicalBase;
+  Adapter.Width := Framebuffer.Width;
+  Adapter.Height := Framebuffer.Height;
+  Adapter.Pitch := QWord(Framebuffer.PixelsPerScanLine) * BytesPerPixel;
+  if Again then
   begin
-    Device := PciDeviceAt(Index);
-    if not IsBochsDevice(Device) or not HoldsFramebuffer(Device, Framebuffer.PhysicalBase) then
-      Continue;
-    if not GraphicsDriverMayStart(GraphicsDriverBochs, Device) or (TakeDevice(Device, Adapter) = nil) then
-      Exit;
-    { The firmware's mode, where it put it. }
-    Adapter.FramebufferBytes := Adapter.FramebufferBytes - (Framebuffer.PhysicalBase - Adapter.FramebufferPhysical);
-    Adapter.FramebufferPhysical := Framebuffer.PhysicalBase;
-    Adapter.Width := Framebuffer.Width;
-    Adapter.Height := Framebuffer.Height;
-    Adapter.Pitch := QWord(Framebuffer.PixelsPerScanLine) * BytesPerPixel;
-    if Framebuffer.PixelFormat = PixelFormatRedGreenBlue then
-      Adapter.PixelFormat := DisplayFormatRedGreenBlue;
-    if not Adapter.HasEdid and (Framebuffer.HasEdid <> 0) then
-    begin
-      CopyMemory(@Adapter.Edid[0], @Framebuffer.Edid[0], EdidBlockSize);
-      Adapter.HasEdid := True;
-    end;
-    Exit(RegisterDisplay(Adapter));
+    { The mode the device has now (the display layer sets the held one
+      again if it differs), shown again. }
+    Adapter.Width := ReadDispi(Display, DispiXResolution);
+    Adapter.Height := ReadDispi(Display, DispiYResolution);
+    Adapter.Pitch := QWord(ReadDispi(Display, DispiVirtualWidth)) * BytesPerPixel;
+    UnblankVga(Display);
   end;
+  if Framebuffer.PixelFormat = PixelFormatRedGreenBlue then
+    Adapter.PixelFormat := DisplayFormatRedGreenBlue;
+  if not Adapter.HasEdid and (Framebuffer.HasEdid <> 0) then
+  begin
+    CopyMemory(@Adapter.Edid[0], @Framebuffer.Edid[0], EdidBlockSize);
+    Adapter.HasEdid := True;
+  end;
+  Result := RegisterDisplay(Adapter);
+  if Result then
+    Node^.DriverContext := Display
+  else
+    ReleaseDevice(Display);
 end;
 
 { The mode a display without a picture starts in: what its EDID prefers. }
@@ -347,30 +396,105 @@ begin
   end;
 end;
 
-procedure RegisterOtherBochsDisplays;
+function TakeOtherDisplay(Node: PDeviceNode; Device: PPciDevice): Boolean;
 var
-  Index: LongInt;
-  Device: PPciDevice;
   Adapter: TDisplayAdapter;
+  Display: PBochsDisplay;
   Width: LongWord;
   Height: LongWord;
   Pitch: QWord;
 begin
-  for Index := 0 to PciDeviceCount - 1 do
+  Result := False;
+  Display := TakeDevice(Device, Adapter);
+  if Display = nil then
+    Exit;
+  ChooseFirstMode(Adapter, Width, Height);
+  if not SetBochsMode(@Adapter, Width, Height, Pitch) then
   begin
-    Device := PciDeviceAt(Index);
-    if not IsBochsDevice(Device) or IsTaken(Device) or not GraphicsDriverMayStart(GraphicsDriverBochs, Device) then
-      Continue;
-    if TakeDevice(Device, Adapter) = nil then
-      Continue;
-    ChooseFirstMode(Adapter, Width, Height);
-    if not SetBochsMode(@Adapter, Width, Height, Pitch) then
-      Continue;
-    Adapter.Width := Width;
-    Adapter.Height := Height;
-    Adapter.Pitch := Pitch;
-    RegisterDisplay(Adapter);
+    ReleaseDevice(Display);
+    Exit;
   end;
+  Adapter.Width := Width;
+  Adapter.Height := Height;
+  Adapter.Pitch := Pitch;
+  if not RegisterDisplay(Adapter) then
+  begin
+    ReleaseDevice(Display);
+    Exit;
+  end;
+  Node^.DriverContext := Display;
+  Result := True;
+end;
+
+var
+  BochsMatches: array[0..1] of TDeviceMatch;
+  BochsDescription: TDriverDescription;
+
+function StartBochsDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Device: PPciDevice;
+  Framebuffer: TFramebufferInformation;
+  Again: Boolean;
+begin
+  Device := PciOfNode(Node);
+  if IsTaken(Device) then
+    Exit(DeviceStartFailed);
+  if not GraphicsDriverMayStart(GraphicsDriverBochs, Device) then
+  begin
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
+  end;
+  Framebuffer := FirmwareFramebuffer;
+  Again := ConsoleDisplayAwaitsDriver;
+  { In the console step, or later when its module loads and the console
+    is still the firmware's framebuffer, or started again. }
+  if (ConsoleTakeoverIsOpen or Again or FirmwareDisplayIsUntaken) and (Framebuffer.PhysicalBase <> 0) and
+     (Framebuffer.Width <> 0) and
+     HoldsFramebuffer(Device, Framebuffer.PhysicalBase) then
+  begin
+    if not TakeConsole(Node, Device, Framebuffer, Again) then
+      Exit(DeviceStartFailed);
+    if not Again then
+      MarkConsoleTaken;
+    Exit(DeviceStartOk);
+  end;
+  if TakeOtherDisplay(Node, Device) then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'unusable BARs, or no mode could be set');
+  Result := DeviceStartFailed;
+end;
+
+{ bochs_pci_remove's drm_atomic_helper_shutdown: the CRTC disabled,
+  which blanks the picture (the display layer held the display first,
+  so no call is in the driver). }
+function StopBochsDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Display: PBochsDisplay;
+begin
+  Display := PBochsDisplay(Node^.DriverContext);
+  if Display <> nil then
+    BlankVga(Display);
+  Result := True;
+end;
+
+procedure RemoveBochsDevice(Node: PDeviceNode);
+var
+  Display: PBochsDisplay;
+begin
+  Display := PBochsDisplay(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  if Display <> nil then
+    ReleaseDevice(Display);
+end;
+
+procedure RegisterBochsDisplayDriver;
+begin
+  BochsMatches[0] := PciDeviceMatch(BochsVendor, BochsDevice, nil);
+  BochsMatches[1] := EndOfMatches;
+  RegisterPciDriver(BochsDescription, 'bochs', @BochsMatches[0], DeviceServiceDisplays, @StartBochsDevice);
+  BochsDescription.StopDevice := @StopBochsDevice;
+  BochsDescription.RemoveDevice := @RemoveBochsDevice;
+  BochsDescription.Flags := DriverFlagFirmwareConsole;
 end;
 
 end.

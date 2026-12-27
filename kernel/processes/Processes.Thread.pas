@@ -47,9 +47,18 @@ uses
   Objects.Manager,
   Processes.Process,
   Processes.PosixState,
-  Processes.DebugState;
+  Processes.DebugState,
+  Kernel.Arch.TrapFrame;
 
 type
+  TDispatchedFault = record
+    Frame: TTrapFrame;
+    { Abi Exception*, and the address a page fault was at (0 for others). }
+    Code: LongWord;
+    FaultAddress: QWord;
+    At: QWord;
+  end;
+
   PThread = ^TThread;
   TThread = record
     ControlBlock: TThreadControlBlock;
@@ -105,6 +114,11 @@ type
     { The frame of the system call the thread is in (its user registers),
       nil outside system calls. }
     SystemCallFrame: Pointer;
+    { The last processor exception handed to the program's dispatcher
+      (Processes.UserExceptions): its registers, code and address, and
+      when (uptime milliseconds; 0: none). A crash report the runtime
+      writes after it (Processes.CrashRecords) names them. }
+    LastFault: TDispatchedFault;
     { Its signal mask and the signals sent to it (Processes.Signals). }
     Posix: TThreadPosixState;
     { Where a debugger finds its registers (Processes.DebugEvents). }
@@ -186,6 +200,8 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Scheduler,
+  Kernel.LedgerOwners,
+  Kernel.RecoveryPoints,
   Kernel.Panic;
 
 function ThreadFromProcessLink(Entry: PListEntry): PThread;
@@ -298,7 +314,18 @@ var
   Thread: PThread;
 begin
   Thread := PThread(Context);
-  Thread^.SystemStartRoutine(Thread^.SystemStartContext);
+  { A driver's thread (its creator a device node's driver) runs under a
+    recovery point (Kernel.RecoveryPoints): a fault in it ends the
+    thread and reports its node, instead of a panic. }
+  if CurrentLedgerOwner = LedgerOwnerKernel then
+    Thread^.SystemStartRoutine(Thread^.SystemStartContext)
+  else
+    CallRecoverable(TRecoverableRoutine(Thread^.SystemStartRoutine), Thread^.SystemStartContext, 0, 'thread');
+  { The object may outlive the routine (a handle to it still open): it
+    names no routine of a module that may be unloaded meanwhile
+    (Modules.References would keep the module for it). }
+  Thread^.SystemStartRoutine := nil;
+  Thread^.SystemStartContext := nil;
   SignalEvent(Thread^.ExitEvent);
 end;
 
@@ -307,8 +334,16 @@ function CreateThreadInProcess(Process: PProcess; StartRoutine: TThreadStartRout
   Prepare: TThreadPreparation; PrepareContext: Pointer): PThread;
 var
   Thread: PThread;
+  Creator: TLedgerOwner;
+  Previous: TLedgerOwner;
 begin
+  { The thread object is the kernel's: it outlives the thread's routine
+    until the reaper drops it, which may be after a driver's removal is
+    checked (the thread itself is its creator's, below). }
+  Creator := CurrentLedgerOwner;
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   Thread := PThread(CreateObject(ThreadObjectType, nil));
+  LeaveLedgerOwner(Previous);
   if Thread = nil then
     Exit(nil);
   InitializeEvent(Thread^.ExitEvent, EventKindNotification, False);
@@ -333,6 +368,9 @@ begin
     InitializeThreadControlBlock(@Thread^.ControlBlock, Thread^.KernelStack.Base,
       Thread^.KernelStack.Top, StartRoutine, StartContext, Priority, Name);
   Thread^.ControlBlock.ThreadId := AllocateProcessOrThreadId;
+  { A kernel thread works for the device its creator works for. }
+  if Process = SystemProcess then
+    Thread^.ControlBlock.LedgerOwner := Creator;
   Thread^.ControlBlock.Owner := Thread;
   Thread^.ControlBlock.AddressSpaceRoot := Process^.PageTableRoot;
   { Set before it starts: once started it may run (and end) at once. }

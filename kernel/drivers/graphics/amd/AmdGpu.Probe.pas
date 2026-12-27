@@ -52,14 +52,11 @@ unit AmdGpu.Probe;
 
 interface
 
-uses
-  Boot.Information;
-
-{ Starts the driver on every AMD GPU it knows that the graphics options
-  allow. Returns at once: each GPU's bring-up runs on its own thread.
-  Framebuffer is the firmware's (the console), to tell whether a GPU
-  shows it. }
-procedure StartAmdGpus(const Framebuffer: TFramebufferInformation);
+{ The driver of AMD GPUs (1002, display class): started on every one it
+  knows that the graphics options allow; each GPU's bring-up runs on its
+  own thread. The firmware's framebuffer (Drivers.FirmwareConsole) tells
+  whether a GPU shows the console. }
+procedure RegisterAmdGpuDriver;
 
 implementation
 
@@ -71,6 +68,8 @@ uses
   Kernel.Options,
   Kernel.SpinLock,
   Kernel.Threads,
+  Kernel.LedgerOwners,
+  Runtime.Atomic,
   Processes.Thread,
   Io.Pci,
   Io.PciSizes,
@@ -88,8 +87,16 @@ uses
   AmdGpu.Identify,
   AmdGpu.Common,
   AmdGpu.Psp,
+  AmdGpu.AsicInit,
+  AmdGpu.RuntimePowerMode,
   AmdGpu.VramWindow,
-  AmdGpu.Kms;
+  AmdGpu.Kms,
+  AmdGpu.Removal,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.FirmwareConsole;
 
 const
   PciClassDisplay = $03;
@@ -313,12 +320,17 @@ begin
   if not GoesOnAfter(Gpu, AmdStageInterrupts) then
     Exit;
   { The PSP's bootloader and the SMU's firmware expect the state the
-    video BIOS's ASIC init leaves; on a card the firmware did not post
-    (a laptop's discrete GPU may be left so) the driver, which has no
-    ATOM interpreter, stays away from them. }
+    video BIOS's ASIC init leaves; a card the firmware did not post (a
+    laptop's discrete GPU may be left so) is posted first, as
+    amdgpu_device_init does when amdgpu_device_need_post says so. }
+  if not Gpu^.AsicInitDone and not Gpu^.Integrated then
+  begin
+    AmdAnnounceStep(Gpu, 'posting the card: the video BIOS''s ASIC init through the AtomBIOS interpreter');
+    PostAmdGpu(Gpu);
+  end;
   if not Gpu^.AsicInitDone then
   begin
-    AmdLog(Gpu, 'stage 4 (PSP) not run: the firmware did not run ASIC init (or it cannot be told), and the PSP and ' +
+    AmdLog(Gpu, 'stage 4 (PSP) not run: ASIC init did not complete (or it cannot be told), and the PSP and ' +
       'the SMU are not given firmware on a card in an unknown state');
     SayFailed(Gpu, AmdStagePsp);
     PspUp := False;
@@ -380,12 +392,10 @@ begin
 end;
 
 { The bring-up's stages, in order; each says what it does first. }
-procedure RunBringUp(Context: Pointer);
+procedure RunStages(Gpu: PAmdGpu);
 var
-  Gpu: PAmdGpu;
   Verdict: TAmdPathVerdict;
 begin
-  Gpu := PAmdGpu(Context);
   if not IdentifyFromConfiguration(Gpu, Verdict) or not GoesOnAfter(Gpu, AmdStageIdentify) then
     Exit;
   WaitForTheBootLog(Gpu);
@@ -415,7 +425,21 @@ begin
   RunDisplayStage(Gpu);
 end;
 
-procedure StartGpu(Pci: PPciDevice; PciIndex: LongInt; FramebufferPhysical: QWord);
+{ The bring-up's thread; once it is done the driver may be stopped
+  (AmdGpu.Removal). Its end is the kernel's, not the node's. }
+procedure RunBringUp(Context: Pointer);
+var
+  Gpu: PAmdGpu;
+begin
+  Gpu := PAmdGpu(Context);
+  RunStages(Gpu);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  FullMemoryBarrier;
+  Gpu^.BringUpRunning := False;
+  EnableAmdRuntimePower(Gpu);
+end;
+
+procedure StartGpu(Node: PDeviceNode; Pci: PPciDevice; PciIndex: LongInt; FramebufferPhysical: QWord);
 var
   Gpu: PAmdGpu;
 begin
@@ -423,6 +447,7 @@ begin
   if Gpu = nil then
     Exit;
   Gpu^.Pci := Pci;
+  Gpu^.Node := Node;
   Gpu^.PciIndex := PciIndex;
   Gpu^.FirmwareFramebufferPhysical := FramebufferPhysical;
   Gpu^.MemoryIndexHigh := -1;
@@ -449,8 +474,14 @@ begin
     DebugWrite(', engines off');
   DebugWriteLine('');
   AmdLogEnd;
+  Node^.DriverContext := Gpu;
+  Gpu^.BringUpRunning := True;
+  FullMemoryBarrier;
   if CreateSystemThread(@RunBringUp, Gpu, DefaultThreadPriority, 'AmdGpu', False, BringUpStackBytes) = nil then
+  begin
+    Gpu^.BringUpRunning := False;
     AmdLog(Gpu, 'no thread for the bring-up');
+  end;
 end;
 
 { "[amdgpu] AMD display device 1002:1681 on 0000:c4:00.0 is not a Navi
@@ -475,25 +506,42 @@ begin
   AmdLogEnd;
 end;
 
-procedure StartAmdGpus(const Framebuffer: TFramebufferInformation);
 var
-  Index: LongInt;
+  AmdGpuMatches: array[0..1] of TDeviceMatch;
+  AmdGpuDescription: TDriverDescription;
+
+function StartAmdGpu(Node: PDeviceNode): TDeviceStartStatus;
+var
   Pci: PPciDevice;
 begin
-  for Index := 0 to PciDeviceCount - 1 do
+  Pci := PciOfNode(Node);
+  if AmdGenerationOfDeviceId(Pci^.DeviceId) = AmdGenerationUnknown then
   begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> AmdVendorId) or (Pci^.ClassCode <> PciClassDisplay) then
-      Continue;
-    if AmdGenerationOfDeviceId(Pci^.DeviceId) = AmdGenerationUnknown then
-    begin
-      SayUnknownDevice(Pci);
-      Continue;
-    end;
-    if not GraphicsDriverMayStart(GraphicsDriverAmd, Pci) then
-      Continue;
-    StartGpu(Pci, Index, Framebuffer.PhysicalBase);
+    SayUnknownDevice(Pci);
+    SetNodeReason(Node, 'a GPU generation this driver does not know');
+    Exit(DeviceStartDeclined);
   end;
+  if not GraphicsDriverMayStart(GraphicsDriverAmd, Pci) then
+  begin
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
+  end;
+  StartGpu(Node, Pci, PciDeviceIndexOf(Pci), FirmwareFramebuffer.PhysicalBase);
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterAmdGpuDriver;
+begin
+  AmdGpuMatches[0] := PciClassMatch(AmdVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
+  AmdGpuMatches[1] := EndOfMatches;
+  RegisterPciDriver(AmdGpuDescription, 'amdgpu', @AmdGpuMatches[0], DeviceServiceDisplays, @StartAmdGpu);
+  { amdgpu_pci_remove (AmdGpu.Removal). }
+  AmdGpuDescription.NodeStopRefusal := @RefuseAmdGpuStop;
+  AmdGpuDescription.StopDevice := @StopAmdGpu;
+  AmdGpuDescription.RuntimeIdle := @AmdGpuRuntimeIdle;
+  AmdGpuDescription.RuntimeSuspend := @AmdGpuRuntimeSuspend;
+  AmdGpuDescription.RuntimeResume := @AmdGpuRuntimeResume;
+  AmdGpuDescription.RemoveDevice := @RemoveAmdGpu;
 end;
 
 end.

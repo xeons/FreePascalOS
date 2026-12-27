@@ -58,6 +58,7 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Sys.Power,
+  Sys.PowerSupplies,
   Sys.Platform,
   Windowing.Protocol,
   Windowing.Notifications,
@@ -97,7 +98,7 @@ var
   Tooltip: string;
   Picture: LongWord;
 begin
-  Summary := SummarizeBatteries(ListBatteries, 0);
+  Summary := SummarizeBatteries(ListClassBatteries, 0);
   if Summary.Count = 0 then
   begin
     if FShown then
@@ -106,7 +107,7 @@ begin
     Exit;
   end;
   if Summary.Charging then
-    Summary := SummarizeBatteries(ListBatteries, CurrentChargeLimit);
+    Summary := SummarizeBatteries(ListClassBatteries, CurrentChargeLimit);
   Tooltip := 'Battery: ' + BatteryTooltipText(Summary);
   Picture := BatteryPictureOf(Summary);
   if FShown and (Tooltip = FShownTooltip) and (Picture = FShownPicture) then

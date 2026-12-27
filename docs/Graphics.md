@@ -39,7 +39,7 @@ user mode (libdrm, Mesa); tests; the order of work; and what is done.
 | `shared/Abi.Graphics.pas` | The unit that includes the four |
 | `shared/Abi.SystemCalls.inc` | `CallControlHandleWithData` (the ioctl path with a record), `ControlDisplayGetGraphicsOutput` |
 | `kernel/io/Io.Requester.pas` | A dispatch routine's access to its caller's memory and handles |
-| `kernel/drivers/graphics/Graphics.*` | The framework |
+| `kernel/graphics/Graphics.*` | The framework |
 | `kernel/drivers/virtio/Drivers.VirtioGpu*` | The virtio-gpu driver |
 | `kernel/drivers/graphics/intel/Drivers.Intel*` | The Intel driver (Iris Xe, Gen12; docs/architecture/intel-graphics.md) |
 | `shared/Abi.GraphicsIntel.inc` | The i915 ioctls (Linux's `i915_drm.h` subset), C header `<freepascalos/drm/i915_drm.h>` |
@@ -757,6 +757,16 @@ laptop side in [docs/architecture/amd-laptop-graphics.md](architecture/amd-lapto
 the Intel driver (Iris Xe, Gen12) in
 [docs/architecture/intel-graphics.md](architecture/intel-graphics.md).
 
+## The Raspberry Pi 5's vc4
+
+The BCM2712's display (the HVS, two pixel valves, two HDMI ports) is
+the `vc4` driver, KMS only (V3D is to come):
+[docs/architecture/vc4.md](architecture/vc4.md). Its scanout reads one
+physically contiguous run, so it sets `TKmsDevice.ScanoutContiguous`
+and the framework makes its dumb buffers contiguous; it is a device
+tree display, so the console step also tries device tree nodes, and
+the firmware's display is held for it whatever its address.
+
 ## virtio-gpu, the first driver
 
 `Drivers.VirtioGpu*` is a KMS and GEM driver on the framework (written
@@ -814,7 +824,11 @@ and EGL's platform gains GPU buffers (below).
   the PCI information) asks `DRM_IOCTL_FPOS_GET_NODE` (from
   `<freepascalos/drm/fpos_drm.h>`, installed with the C library) and
   tries the card nodes `/dev/dri/card0` and up instead of reading
-  sysfs; ioctls go through mlibc's `ioctl`, `mmap` maps buffers. Built
+  sysfs, a device whose card node it may not open (rw-rw----, the
+  `video` group's) by its render node `renderD(128+N)` (so EGL finds the
+  EGLDevice of the render node it draws on for any user; before, a user
+  outside the group got `freepascalos: no EGLDevice for
+  /dev/dri/renderD128`); ioctls go through mlibc's `ioctl`, `mmap` maps buffers. Built
   static, as the ports are; `drmtest` (`ports/graphics/drmtest`, on the
   system disk) checks it on a device.
 - **Mesa**: iris and ANV on an i915 render node, presenting by copying

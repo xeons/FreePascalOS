@@ -264,12 +264,15 @@
  }
  
  /**
-@@ -4843,6 +4982,32 @@
+@@ -4843,6 +4982,40 @@
  drm_public int drmGetDevices2(uint32_t flags, drmDevicePtr devices[],
                                int max_devices)
  {
 +#ifdef __freepascalos__
-+    /* Every device has a card node: they are tried in turn. */
++    /* Every device has a card node: they are tried in turn. A card node
++     * is its group's only (rw-rw----), so a device whose card node cannot
++     * be opened is found by its render node (renderD(128+N), rw-rw-rw-)
++     * when it has one, as Linux's sysfs walk finds it without opening. */
 +    drmDevicePtr found;
 +    char path[DRM_NODE_NAME_MAX];
 +    int minor, fd, count = 0;
@@ -279,6 +282,11 @@
 +    for (minor = 0; minor < DRM_MAX_MINOR; minor++) {
 +        snprintf(path, sizeof(path), DRM_DEV_NAME, DRM_DIR_NAME, minor);
 +        fd = open(path, O_RDWR | O_CLOEXEC);
++        if (fd < 0) {
++            snprintf(path, sizeof(path), DRM_RENDER_DEV_NAME, DRM_DIR_NAME,
++                     minor + 128);
++            fd = open(path, O_RDWR | O_CLOEXEC);
++        }
 +        if (fd < 0)
 +            continue;
 +        if (fpos_make_device(fd, &found) == 0) {
@@ -297,7 +305,7 @@
      drmDevicePtr local_devices[MAX_DRM_NODES];
      drmDevicePtr device;
      DIR *sysdir;
-@@ -4894,6 +5059,7 @@
+@@ -4894,6 +5067,7 @@
          return MIN2(device_count, max_devices);
  
      return device_count;
@@ -305,7 +313,7 @@
  }
  
  /**
-@@ -4915,7 +5081,9 @@
+@@ -4915,7 +5089,9 @@
  
  drm_public char *drmGetDeviceNameFromFd2(int fd)
  {

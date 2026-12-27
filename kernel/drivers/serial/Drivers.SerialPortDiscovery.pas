@@ -19,13 +19,17 @@
 {
   Finding the serial ports.
 
-  - Platform devices (Io.PlatformDevices): the ACPI namespace's 16550s
-    (PNP0500, PNP0501: a PC's COM ports, with their I/O ports and IRQ)
-    and PL011s (ARMH0011; ARMHB000, the SBSA generic UART), and a
-    device tree's (arm,pl011, arm,pl011-axi: the Raspberry Pi 5's RP1
-    UARTs, arm,sbsa-uart, ns16550a, ns16550, ns8250 and
-    snps,dw-apb-uart, with reg-shift, reg-io-width and the clock from
-    clock-frequency or the fixed clock "clocks" names).
+  - A device tree's UARTs, device nodes with two drivers: uart-pl011
+    (arm,pl011, arm,pl011-axi: the Raspberry Pi 5's, arm,sbsa-uart) and
+    serial-8250 (ns16550a, ns16550, ns8250, snps,dw-apb-uart, with
+    reg-shift, reg-io-width and the clock from clock-frequency or the
+    fixed clock "clocks" names). Their starts, with the platform's
+    devices, detect the UART and keep it for DiscoverSerialPorts; the
+    console's node is started too, kept by the kernel.
+  - ACPI device nodes (Io.AcpiBus) with two drivers: serial8250, the
+    16550s (PNP0500, PNP0501: a PC's COM ports, with their I/O ports and
+    IRQ), and pl011 (ARMH0011; ARMHB000, the SBSA generic UART). They
+    bind as the nodes are made; each UART is a candidate at once.
   - Where I/O ports are real (x86-64), the four standard COM ports
     (3F8h, 2F8h, 3E8h, 2E8h on IRQ 4, 3, 4, 3) that no ACPI device
     described, if a UART answers there.
@@ -73,6 +77,25 @@ type
 { Calls Found for every port, by number, with its registers mapped and a
   UART detected there. Returns how many there were. }
 function DiscoverSerialPorts(Found: TSerialPortFoundRoutine): Integer;
+{ The drivers of a device tree's UARTs (uart-pl011, serial-8250). }
+procedure RegisterDeviceTreeSerialDrivers;
+{ The drivers of the ACPI namespace's UARTs: serial8250 (PNP0500,
+  PNP0501: Linux's 8250_pnp has these among many) and pl011 (ARMH0011,
+  ARMHB000: Linux's sbsa-uart and amba-pl011's ACPI ids), binding as the
+  nodes are made: each node bound is a candidate DiscoverSerialPorts
+  numbers. Io.BuiltinDrivers. }
+procedure RegisterSerialPortDrivers;
+
+type
+  { Drivers.SerialPorts' side of a stop (docs/architecture/stop-and-start.md):
+    the port found as Device lets its UART go, or (Returning, from the
+    probe of a driver started again) takes it back; False: no port of
+    that device. }
+  TSerialPortStopRoutine = function(Device: PPlatformDevice): Boolean;
+
+var
+  SerialPortStopping: TSerialPortStopRoutine;
+  SerialPortReturning: TSerialPortStopRoutine;
 
 implementation
 
@@ -84,6 +107,12 @@ uses
   Hal.PortIo,
   Hal.SerialPort,
   Io.PlatformProperties,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeBus,
+  Io.DeviceTreeDrivers,
+  Io.AcpiPlatformDrivers,
   Drivers.UartFormats;
 
 const
@@ -91,19 +120,42 @@ const
   StandardComBases: array[0..StandardComPortCount - 1] of Word = ($3F8, $2F8, $3E8, $2E8);
   StandardComIrqs: array[0..StandardComPortCount - 1] of Integer = (4, 3, 4, 3);
 
-  Uart16550Ids: array[0..6] of PChar = ('PNP0500', 'PNP0501', 'ns16550a', 'ns16550', 'ns8250',
-    'snps,dw-apb-uart', nil);
-  Pl011Ids: array[0..5] of PChar = ('ARMH0011', 'ARMHB000', 'arm,pl011', 'arm,pl011-axi', 'arm,sbsa-uart', nil);
+  Uart16550Ids: array[0..2] of PChar = ('PNP0500', 'PNP0501', nil);
+  Pl011Ids: array[0..2] of PChar = ('ARMH0011', 'ARMHB000', nil);
+  { Linux's 8250_of and amba-pl011 match tables (the PL011's is AMBA's
+    primecell id there; arm,pl011-axi and arm,sbsa-uart its platform
+    drivers'). }
+  DeviceTree16550Ids: array[0..3] of PChar = ('ns16550a', 'ns16550', 'ns8250', 'snps,dw-apb-uart');
+  DeviceTreePl011Ids: array[0..2] of PChar = ('arm,pl011', 'arm,pl011-axi', 'arm,sbsa-uart');
 
 var
   Candidates: array[0..MaximumSerialPorts - 1] of TSerialPortFound;
   CandidateCount: Integer;
+  { The device tree's, kept from their nodes' starts. }
+  DeviceTreeCandidates: array[0..MaximumSerialPorts - 1] of TSerialPortFound;
+  DeviceTreeCandidateCount: Integer;
+  { AddCandidate adds to DeviceTreeCandidates. }
+  AddingDeviceTreeCandidate: Boolean;
   ConsoleIsPortIo: Boolean;
   ConsoleAddress: QWord;
   HasConsole: Boolean;
 
+var
+  ConsoleKnown: Boolean;
+
+{ Where the console's UART is, asked once (the drivers probe before
+  DiscoverSerialPorts runs). }
+procedure KnowConsole;
+begin
+  if ConsoleKnown then
+    Exit;
+  HasConsole := SerialConsoleLocation(ConsoleIsPortIo, ConsoleAddress);
+  ConsoleKnown := True;
+end;
+
 function IsConsoleUart(IsPortIo: Boolean; Address: QWord): Boolean;
 begin
+  KnowConsole;
   Result := HasConsole and (IsPortIo = ConsoleIsPortIo) and (Address = ConsoleAddress);
 end;
 
@@ -119,6 +171,15 @@ end;
 
 procedure AddCandidate(constref Found: TSerialPortFound);
 begin
+  if AddingDeviceTreeCandidate then
+  begin
+    if DeviceTreeCandidateCount < MaximumSerialPorts then
+    begin
+      DeviceTreeCandidates[DeviceTreeCandidateCount] := Found;
+      Inc(DeviceTreeCandidateCount);
+    end;
+    Exit;
+  end;
   if CandidateCount = MaximumSerialPorts then
     Exit;
   Candidates[CandidateCount] := Found;
@@ -184,6 +245,18 @@ begin
   Result := True;
 end;
 
+{ The device is the console's UART: the driver has it (as Linux's 8250
+  driver has the console's port), but it is no candidate: the kernel
+  keeps it for its log and /dev/serial0. }
+function IsConsoleDevice(Device: PPlatformDevice): Boolean;
+var
+  Start, Length: QWord;
+begin
+  if Device^.Resources.IoCount > 0 then
+    Exit(IsConsoleUart(True, Device^.Resources.Io[0].Start));
+  Result := PlatformMemoryRange(Device, 0, Start, Length) and IsConsoleUart(False, Start);
+end;
+
 procedure StartCandidate(Device: PPlatformDevice; Kind: TSerialHardwareKind; out Found: TSerialPortFound);
 begin
   FillMemory(@Found, SizeOf(Found), 0);
@@ -193,10 +266,18 @@ begin
   Found.LegacyIrq := NoLegacyIrq;
 end;
 
+{ Its driver started again: the port it was is taken back. }
+function PortReturned(Device: PPlatformDevice): Boolean;
+begin
+  Result := Assigned(SerialPortReturning) and SerialPortReturning(Device);
+end;
+
 function Probe16550(Device: PPlatformDevice): Boolean;
 var
   Found: TSerialPortFound;
 begin
+  if IsConsoleDevice(Device) or PortReturned(Device) then
+    Exit(True);
   StartCandidate(Device, SerialHardware16550, Found);
   if not LocateRegisters(Device, Found) then
     Exit(False);
@@ -225,6 +306,8 @@ function ProbePl011(Device: PPlatformDevice): Boolean;
 var
   Found: TSerialPortFound;
 begin
+  if IsConsoleDevice(Device) or PortReturned(Device) then
+    Exit(True);
   StartCandidate(Device, SerialHardwarePl011, Found);
   if not LocateRegisters(Device, Found) or Found.Hardware.IsPortIo then
     Exit(False);
@@ -246,6 +329,120 @@ const
     Name: 'serial';
     Ids: @Pl011Ids[0];
     Probe: @ProbePl011);
+
+var
+  Pl011Matches: array[0..3] of TDeviceMatch;
+  Uart16550Matches: array[0..4] of TDeviceMatch;
+  Pl011Description: TDriverDescription;
+  Uart16550Description: TDriverDescription;
+
+{ The node's UART is the console's: the kernel keeps it. }
+function IsConsoleNode(Node: PDeviceNode): Boolean;
+var
+  Device: PPlatformDevice;
+  Start, Length: QWord;
+begin
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
+  Result := (Device <> nil) and PlatformMemoryRange(Device, 0, Start, Length) and IsConsoleUart(False, Start);
+end;
+
+function StartUart(Node: PDeviceNode; Probe: TPlatformProbe): TDeviceStartStatus;
+begin
+  if IsConsoleNode(Node) then
+  begin
+    NoteDeviceTaken(Node);
+    SetNodeReason(Node, 'the console (serial0), kept by the kernel');
+    Exit(DeviceStartOk);
+  end;
+  AddingDeviceTreeCandidate := True;
+  Result := StartWithPlatformProbe(Node, Probe, 'no UART answers at its registers');
+  AddingDeviceTreeCandidate := False;
+end;
+
+function StartPl011(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  Result := StartUart(Node, @ProbePl011);
+end;
+
+function Start16550(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  Result := StartUart(Node, @Probe16550);
+end;
+
+const
+  ConsoleRefusal = 'the console''s UART: the kernel keeps it for its log and /dev/serial0';
+  GpioLineRefusal = 'its interrupt comes through a controller that cannot give it back';
+
+function RefuseUart(Device: PPlatformDevice): PChar;
+begin
+  Result := nil;
+  if IsConsoleDevice(Device) then
+    Result := ConsoleRefusal
+  else if Assigned(Device^.InterruptConnect) and not Assigned(Device^.InterruptDisconnect) then
+    Result := GpioLineRefusal;
+end;
+
+function StopUart(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  { No port of it (not numbered yet): nothing to let go. }
+  if Assigned(SerialPortStopping) then
+    SerialPortStopping(Device);
+  Result := True;
+end;
+
+{ A device tree's UART: as the ACPI ones (the serial hold: /dev/serialN
+  and its opener stay, the UART is let go and taken back by the next
+  start, PortReturned); the console's node is refused. }
+function RefuseDeviceTreeUart(Node: PDeviceNode): PChar;
+var
+  Device: PPlatformDevice;
+begin
+  if IsConsoleNode(Node) then
+    Exit(ConsoleRefusal);
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
+  if Device = nil then
+    Exit(nil);
+  Result := RefuseUart(Device);
+end;
+
+function StopDeviceTreeUart(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Device: PPlatformDevice;
+begin
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
+  Result := (Device = nil) or StopUart(Device, Node, Reason);
+end;
+
+procedure RemoveDeviceTreeUart(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+end;
+
+procedure RegisterDeviceTreeSerialDrivers;
+begin
+  FillCompatibleMatches(Pl011Matches, DeviceTreePl011Ids);
+  RegisterDeviceTreeDriver(Pl011Description, 'uart-pl011', @Pl011Matches[0], DeviceServicePlatform, @StartPl011);
+  FillCompatibleMatches(Uart16550Matches, DeviceTree16550Ids);
+  RegisterDeviceTreeDriver(Uart16550Description, 'serial-8250', @Uart16550Matches[0], DeviceServicePlatform,
+    @Start16550);
+  { docs/architecture/stop-and-start.md }
+  Pl011Description.StopDevice := @StopDeviceTreeUart;
+  Pl011Description.RemoveDevice := @RemoveDeviceTreeUart;
+  Pl011Description.NodeStopRefusal := @RefuseDeviceTreeUart;
+  Uart16550Description.StopDevice := @StopDeviceTreeUart;
+  Uart16550Description.RemoveDevice := @RemoveDeviceTreeUart;
+  Uart16550Description.NodeStopRefusal := @RefuseDeviceTreeUart;
+end;
+
+procedure RegisterSerialPortDrivers;
+begin
+  RegisterAcpiPlatformDriver(Uart16550Driver, 'serial8250', DeviceBusAcpi, DeviceServiceBuses);
+  RegisterAcpiPlatformDriver(Pl011Driver, 'pl011', DeviceBusAcpi, DeviceServiceBuses);
+  { /dev/serialN stays (the port is the kernel's); its UART is let go
+    and taken back. }
+  SetAcpiPlatformDriverStop(Uart16550Driver, @StopUart, nil, @RefuseUart, nil);
+  SetAcpiPlatformDriverStop(Pl011Driver, @StopUart, nil, @RefuseUart, nil);
+end;
 
 { The standard COM ports nothing described, where a UART answers. }
 procedure ProbeStandardComPorts;
@@ -315,8 +512,11 @@ var
   Number: Integer;
   Index: Integer;
 begin
-  CandidateCount := 0;
-  HasConsole := SerialConsoleLocation(ConsoleIsPortIo, ConsoleAddress);
+  { The ACPI namespace's UARTs are candidates already (their drivers
+    bound their nodes); the device tree's were kept apart. }
+  KnowConsole;
+  for Index := 0 to DeviceTreeCandidateCount - 1 do
+    AddCandidate(DeviceTreeCandidates[Index]);
   BindPlatformDriver(Uart16550Driver);
   BindPlatformDriver(Pl011Driver);
   ProbeStandardComPorts;

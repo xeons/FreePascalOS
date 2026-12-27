@@ -53,6 +53,11 @@ function DevicePropertyBytes(constref Dsd: TAmlValue; Name: PChar; Data: PByte; 
   out Length: LongWord): Boolean;
 { A string property, zero terminated, cut to Capacity - 1 characters. }
 function DevicePropertyText(constref Dsd: TAmlValue; Name: PChar; Text: PChar; Capacity: LongWord): Boolean;
+{ The Index-th device property (from 0, in the order _DSD lists them):
+  its name, cut to Capacity - 1 characters, and its value (a view into
+  Dsd). False past the last. }
+function DevicePropertyAt(constref Dsd: TAmlValue; Index: LongWord; Name: PChar; Capacity: LongWord;
+  out Value: TAmlValue): Boolean;
 
 implementation
 
@@ -122,6 +127,51 @@ begin
       Value := Pair.Package^.Elements[1];
       Exit(True);
     end;
+  end;
+end;
+
+function DevicePropertyAt(constref Dsd: TAmlValue; Index: LongWord; Name: PChar; Capacity: LongWord;
+  out Value: TAmlValue): Boolean;
+var
+  ListIndex: LongWord;
+  Seen: LongWord;
+  Element: LongWord;
+  List: TAmlValue;
+  Pair: TAmlValue;
+  Length: LongWord;
+  Character: LongWord;
+begin
+  Result := False;
+  ZeroMemory(@Value, SizeOf(Value));
+  Name[0] := #0;
+  if Dsd.Kind <> AmlPackage then
+    Exit;
+  Seen := 0;
+  ListIndex := 0;
+  while ListIndex + 1 < Dsd.Package^.Count do
+  begin
+    List := Dsd.Package^.Elements[ListIndex + 1];
+    if IsDevicePropertiesUuid(Dsd.Package^.Elements[ListIndex]) and (List.Kind = AmlPackage) then
+      for Element := 1 to List.Package^.Count do
+      begin
+        Pair := List.Package^.Elements[Element - 1];
+        if (Pair.Kind <> AmlPackage) or (Pair.Package^.Count < 2) or
+           (Pair.Package^.Elements[0].Kind <> AmlString) then
+          Continue;
+        if Seen = Index then
+        begin
+          Length := ValueLength(Pair.Package^.Elements[0]);
+          if Length > Capacity - 1 then
+            Length := Capacity - 1;
+          for Character := 1 to Length do
+            Name[Character - 1] := Char(ValueData(Pair.Package^.Elements[0])[Character - 1]);
+          Name[Length] := #0;
+          Value := Pair.Package^.Elements[1];
+          Exit(True);
+        end;
+        Inc(Seen);
+      end;
+    ListIndex := ListIndex + 2;
   end;
 end;
 

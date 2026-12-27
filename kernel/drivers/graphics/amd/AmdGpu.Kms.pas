@@ -87,6 +87,16 @@ type
   whatever it returns; everything is logged. }
 function StartAmdKms(Gpu: PAmdGpu): TAmdKmsStart;
 
+{ amdgpu_pci_remove's drm_dev_unplug and drm_atomic_helper_shutdown for
+  the KMS device (Graphics.DeviceUnplug): the commit that turns every
+  CRTC off shows the GOP's framebuffer again on each pipe (this
+  driver's way to turn a pipe "off" without DC), so the console is
+  back on the firmware's framebuffer. The display audio goes first. }
+procedure StopAmdKms(Gpu: PAmdGpu);
+{ The KMS record freed (drm_dev_put), or kept as the kernel's while a
+  shared buffer still names it. }
+procedure RemoveAmdKms(Gpu: PAmdGpu);
+
 implementation
 
 uses
@@ -108,17 +118,21 @@ uses
   Graphics.KmsObjects,
   Graphics.Types,
   Graphics.Devices,
+  Graphics.DeviceUnplug,
+  Kernel.LedgerOwners,
   AmdGpu.Discovery,
   AmdGpu.RegisterTypes,
   AmdGpu.Registers,
   AmdGpu.Log,
-  AmdGpu.DisplayRegisters;
+  AmdGpu.DisplayRegisters,
+  AmdGpu.AudioPorts;
 
 const
   BytesPerPixel = 4;
   { Linear surfaces: lines of whole 256-byte blocks. }
   PitchAlignment = 256;
   SurfaceAlignment = 64 * 1024;
+  UnplugWaitMilliseconds = 5000;
   PciSubsystemVendorOffset = $2C;
   PciSubsystemOffset = $2E;
   RefreshSampleMilliseconds = 250;
@@ -131,6 +145,9 @@ type
     Crtc: LongInt;
     PrimaryPlane: LongInt;
     Mode: TDrmModeModeinfo;
+    Connector: LongInt;
+    { AmdGpu.Panel's sink on the pipe, -1 if none. }
+    Sink: LongInt;
     { What the HUBP was given last. }
     ShownAddress: QWord;
     ShownPitchPixels: LongWord;
@@ -451,6 +468,8 @@ begin
     SetKmsConnectorModes(Graphics, Connector, DrmConnectionConnected, Modes, Size.WidthMillimetres,
       Size.HeightMillimetres, @Kms^.Gpu^.Sinks[Sink].Edid[0], Length(Kms^.Gpu^.Sinks[Sink].Edid));
   end;
+  Entry^.Connector := Connector;
+  Entry^.Sink := Sink;
   Entry^.ShownAddress := Kms^.Gpu^.Pipes[Pipe].SurfaceAddress;
   Entry^.ShownPitchPixels := Kms^.Gpu^.Pipes[Pipe].Pitch;
   Inc(Kms^.PipeCount);
@@ -510,6 +529,21 @@ begin
   Result := False;
 end;
 
+procedure StartAudio(Kms: PAmdKms);
+var
+  Pipes: array[0..MaximumAmdDisplayPipes - 1] of TAmdAudioPipe;
+  Index: LongInt;
+begin
+  for Index := 0 to Kms^.PipeCount - 1 do
+  begin
+    Pipes[Index].Pipe := Kms^.Pipes[Index].Pipe;
+    Pipes[Index].Connector := Kms^.Pipes[Index].Connector;
+    Pipes[Index].Sink := Kms^.Pipes[Index].Sink;
+    Pipes[Index].Mode := Kms^.Pipes[Index].Mode;
+  end;
+  StartAmdDisplayAudio(Kms^.Gpu, @Kms^.Graphics, Pipes[0..Kms^.PipeCount - 1]);
+end;
+
 function StartAmdKms(Gpu: PAmdGpu): TAmdKmsStart;
 var
   Kms: PAmdKms;
@@ -550,6 +584,7 @@ begin
   if Start >= Gpu^.VramWindowBytes then
   begin
     AmdLog(Gpu, 'KMS: no VRAM left in the window for framebuffers');
+    FreeKernelMemory(Kms);
     Exit;
   end;
   InitializeRangeAllocator(Kms^.Vram, Start, Gpu^.VramWindowBytes - Start);
@@ -560,12 +595,17 @@ begin
   Kms^.Graphics.Kms.DumbPitchAlignment := PitchAlignment;
   Kms^.Graphics.Kms.MaximumWidth := 16384;
   Kms^.Graphics.Kms.MaximumHeight := 16384;
+  { Programs map dumb buffers in the window; the unplug points those
+    mappings at a stand-in page. }
+  Kms^.Graphics.ApertureBase := Gpu^.VramCpuPhysical;
+  Kms^.Graphics.ApertureBytes := Gpu^.VramWindowBytes;
   for Pipe := 0 to Gpu^.PipeCount - 1 do
     if PipeIsTakeable(Gpu, Pipe) then
       AddPipe(Kms, Pipe);
   if Kms^.PipeCount = 0 then
   begin
     AmdLog(Gpu, 'KMS: no CRTC could be added for the lit pipes; no KMS device');
+    FreeKernelMemory(Kms);
     Exit;
   end;
   if RegisterGraphicsDevice(@Kms^.Graphics) <> ErrorNone then
@@ -573,6 +613,10 @@ begin
     AmdLog(Gpu, 'KMS: the graphics device could not be registered');
     Exit;
   end;
+  Gpu^.Kms := Kms;
+  { The ports for the GPU's HDMI/DP audio function (its composite,
+    Drivers.HdAudio.HdmiCodec): monitors' ELDs, the azalia endpoints. }
+  StartAudio(Kms);
   AmdLogBegin(Gpu);
   DebugWrite('KMS: /dev/dri/card');
   DebugWriteDecimal(Kms^.Graphics.Minor);
@@ -583,6 +627,43 @@ begin
   DebugWriteLine(' MiB of VRAM for framebuffers; the firmware''s display stays the console''s');
   AmdLogEnd;
   Result := AmdKmsStarted;
+end;
+
+procedure StopAmdKms(Gpu: PAmdGpu);
+var
+  Kms: PAmdKms;
+begin
+  StopAmdDisplayAudio(Gpu);
+  Kms := PAmdKms(Gpu^.Kms);
+  if Kms = nil then
+    Exit;
+  if not UnplugGraphicsDevice(@Kms^.Graphics, UnplugWaitMilliseconds) then
+    AmdLog(Gpu, 'KMS: calls through the device did not end in time; unplugged anyway');
+end;
+
+procedure RemoveAmdKms(Gpu: PAmdGpu);
+var
+  Kms: PAmdKms;
+  Node: PRangeNode;
+begin
+  Kms := PAmdKms(Gpu^.Kms);
+  Gpu^.Kms := nil;
+  if Kms = nil then
+    Exit;
+  if GraphicsDeviceIsIdle(@Kms^.Graphics) then
+    FreeKernelMemory(Kms)
+  else
+  begin
+    { Its buffers' VRAM ranges go with it, as the kernel's. }
+    Node := Kms^.Vram.First;
+    while Node <> nil do
+    begin
+      SetKernelMemoryOwner(Node, LedgerOwnerKernel);
+      Node := Node^.Next;
+    end;
+    SetKernelMemoryOwner(Kms, LedgerOwnerKernel);
+    AmdLog(Gpu, 'KMS: a shared buffer outlives the device: its record is kept as the kernel''s');
+  end;
 end;
 
 end.

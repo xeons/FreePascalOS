@@ -63,6 +63,7 @@ uses
   Processes.UserProcess,
   Processes.PriorityClassCalls,
   Processes.Security,
+  Modules.Requests,
   Debug.Output;
 
 const
@@ -128,6 +129,9 @@ begin
     Exit;
   end;
   Report('System volume: /', SystemVolumeName);
+  { The modules: those loaded at boot, then those the devices found
+    need (udev's coldplug), before the first program. }
+  RunModuleBootPass;
 
   if not GetKernelOptionValue('init', @ProgramPath[0], ProgramPathCapacity) then
   begin

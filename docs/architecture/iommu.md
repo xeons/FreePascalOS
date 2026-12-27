@@ -29,6 +29,8 @@ vendors' specifications.
 | `Io.DmaAliases` | the requester ids a function's DMA may come with, and its ACS isolation |
 | `Io.DmaRemapping` | domains, groups, mapping, lazy invalidation, faults, fencing |
 | `Iommu.AmdDomains`, `Iommu.IntelDomains` | the hardware side of domains |
+| `Firmware.ViotTable` | where virtio IOMMUs are and which endpoints they translate: the ACPI VIOT, the device tree's `iommu-map` and `iommus` (pure, host tested) |
+| `Iommu.VirtioDomains` | the virtio IOMMU (`kernel/drivers/iommu`, built in): domains as the device's, MAP and UNMAP requests, the event queue's faults |
 | `Iommu.Startup` | the mode and which IOMMU; started after the PCI buses are known and before any driver |
 | `Iommu.EduSelfTest` | the self test on QEMU's `edu` device |
 
@@ -162,6 +164,60 @@ whose DMA faults 32 times in a second fenced. **Fencing**
 its mappings stay in its own domain, so `UnfenceDmaDevice` (after a
 reset) gives it back what it had.
 
+## The virtio IOMMU
+
+QEMU's `virtio-iommu-pci` (and any other virtio IOMMU) is driven as
+Linux 7.3.7's `drivers/iommu/virtio-iommu.c` and `drivers/acpi/viot.c`
+do it (GPL-2.0-only, read for behaviour and written here from them and
+the virtio specification). With no IVRS and no DMAR, `StartIommu` asks
+the driver `Iommu.VirtioDomains` registered (`RegisterVirtualIommuStarter`),
+which reads where the IOMMU is:
+
+- the **VIOT**: its PCI range nodes map segments and requester ids to
+  endpoint ids (`((segment - start) << 16) + id - bdf_start +
+  endpoint_start`), MMIO nodes a register base to one; a node past the
+  table, an empty one or a PCI or MMIO node too short ends the reading,
+  an unknown type or a range naming no IOMMU is skipped (all as
+  `acpi_viot_init`, with its messages);
+- else the **device tree**: a PCI host's `iommu-map` (with
+  `iommu-map-mask`, `of_map_id`'s arithmetic) pointing at a
+  `pci1af4,1057` node under it (its `reg` gives the function), and a
+  platform node's `iommus`.
+
+The IOMMU does not translate itself. The device must offer VERSION_1
+and MAP_UNMAP; INPUT_RANGE, DOMAIN_RANGE, PROBE, MMIO and
+BYPASS_CONFIG are taken; a page_size_mask of 0 or a granule above 4 KiB
+stops it. Requests go one at a time on the request queue, polled under
+a spin lock, each status mapped as `viommu_get_req_errno` (a used
+length of 0 is S_IOERR). Each endpoint is probed once: its RESV_MEM
+regions (reserved and MSI) are never given out as device addresses,
+and an endpoint the device answers NOENT is left out of DMA
+remapping.
+
+Domains get ids from the domain range (its first is the bypass domain
+when BYPASS_CONFIG is offered). A translated domain keeps its mappings
+in a page table of its own, which only the driver reads (Linux keeps
+an interval tree), so the rest of `Io.DmaRemapping` is unchanged: a
+mapping sends MAP with the table's access, an unmap sends UNMAP at
+once (the new `UnmapRange` operation; invalidation has nothing left to
+do, so lazy and strict differ only in when device addresses come
+back). The identity domain is ATTACH with
+`VIRTIO_IOMMU_ATTACH_F_BYPASS`, or without BYPASS_CONFIG a domain
+mapping the input range one to one around the endpoint's reserved
+regions; the blocking domain is a domain with no mappings (fencing
+works as on the others). The device forgets a domain's mappings when
+its last endpoint leaves, so the first endpoint attached again gets
+them sent again, one MAP a page (a run sent as one could be split by a
+later UNMAP, which the device refuses).
+
+Faults come on the event queue, filled at the start and read by the
+fault thread every 100 ms like the other IOMMUs' logs: a fault's
+endpoint goes back to its requester id for `ReportDmaFault`, the
+reason named as Linux names it (domain, page, unknown) with the
+address when the device gives one. The virtio IOMMU does not remap
+interrupts, so user-mode drivers' DMA grants (which need interrupt
+remapping) are refused behind it.
+
 ## Starting, options and the default
 
 `StartIommu` runs after `InitializeBuses`: an IVRS means AMD-Vi, a
@@ -215,6 +271,10 @@ so DMA remapping is exercised there too, through suspend to RAM.
   already exist.
 - Fault interrupts (polling instead); the IOMMUs' performance
   counters.
+- The virtio IOMMU: one only (the first PCI one the firmware names), no
+  virtio-mmio IOMMU and no platform endpoints (DMA remapping covers PCI
+  functions), and the device tree's bindings are read but only the
+  x86-64 kernel starts DMA remapping.
 
 ## Tests
 
@@ -224,6 +284,14 @@ so DMA remapping is exercised there too, through suspend to RAM.
   DMAR reader on a made Alder Lake shaped table (the MSI's DMAR is
   readable by root only), the device address allocator, both page
   table formats.
+- `make iommu-test` also reads a VIOT made as QEMU's (with an MMIO
+  endpoint, a node of an unknown type, a range naming no IOMMU and
+  broken ones) and a device tree written in the test (two host
+  bridges' `iommu-map`, a mask, a broken map, a platform node's
+  `iommus`), and walks a table's mappings in runs.
+- `make virtio-iommu-qemu-test`: the core boot test and the `edu` self
+  test behind `virtio-iommu-pci` (q35, its VIOT), virtio devices with
+  `iommu_platform=on`.
 - `make iommu-qemu-test`: the core boot test (`scripts/test-qemu.sh`,
   every disk and network driver, xHCI, HD Audio, AC'97, USB audio)
   behind `intel-iommu,intremap=on,caching-mode=on` and behind

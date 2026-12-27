@@ -32,7 +32,7 @@ uses
   Graphics.Types;
 
 var
-  IntelIoctlTable: array[0..21] of TGraphicsIoctl;
+  IntelIoctlTable: array[0..22] of TGraphicsIoctl;
 
 { Fills the table (before the device is registered). }
 procedure PrepareIntelIoctls;
@@ -43,6 +43,7 @@ uses
   Abi.Graphics,
   Drivers.IntelExecbuffer,
   Drivers.IntelGemIoctls,
+  Drivers.IntelGemDomains,
   Drivers.IntelContextIoctls,
   Drivers.IntelQueryIoctls;
 
@@ -77,6 +78,7 @@ begin
   Put(19, DrmIoctlI915GemCreateExt, @HandleGemCreateExt);
   Put(20, DrmIoctlI915GemVmCreate, @HandleVmCreate);
   Put(21, DrmIoctlI915GemVmDestroy, @HandleVmDestroy);
+  Put(22, DrmIoctlI915GemSwFinish, @HandleGemSwFinish);
 end;
 
 end.

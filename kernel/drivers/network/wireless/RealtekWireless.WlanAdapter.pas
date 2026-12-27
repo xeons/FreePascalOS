@@ -76,6 +76,11 @@ uses
 { Creates the station role and registers the wlan adapter (passive
   level, after the PHY is up); False on failure. }
 function RegisterRealtekAdapter(Device: PRealtekDevice; Description: PChar): Boolean;
+{ rtw89_core_unregister_hw (a driver's stop): the adapter leaves the
+  802.11 layer and the worker ends; False if it did not. }
+function StopRealtekLink(Device: PRealtekDevice): Boolean;
+{ The link's memory freed (after StopRealtekLink). }
+procedure FreeRealtekLink(Device: PRealtekDevice);
 
 implementation
 
@@ -88,6 +93,9 @@ uses
   Kernel.Events,
   Kernel.Mutex,
   Kernel.Clock,
+  Kernel.Threads,
+  Kernel.LedgerOwners,
+  Wireless.AdapterRemoval,
   Processes.Thread,
   IntelWireless.Bytes,
   Wireless.Definitions,
@@ -158,6 +166,11 @@ type
     LastSignal: LongInt;
     LastReceiveRate: LongWord;
     Associated: Boolean;
+    { The driver's stop: the worker ends at Stopping, as the kernel's,
+      and says so with WorkerEnded. }
+    Stopping: Boolean;
+    WorkerRunning: Boolean;
+    WorkerEnded: TEvent;
   end;
 
 var
@@ -652,6 +665,8 @@ begin
   LastTrack := ClockNanoseconds;
   repeat
     WaitForEventWithOptions(Link^.WorkEvent, 20, False);
+    if Link^.Stopping then
+      Break;
     FlushStalePending(Link);
     if ClockNanoseconds - LastTrack >= TrackNanoseconds then
     begin
@@ -672,7 +687,9 @@ begin
       if Link^.Associated and not Link^.Device^.Scanning then
         TrackCalibration(Link^.Device);
     ReleaseMutex(WirelessLock);
-  until False;
+  until Link^.Stopping;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Link^.WorkerEnded);
 end;
 
 { --- Registering ------------------------------------------------------------- }
@@ -783,8 +800,12 @@ begin
   InitializeSpinLock(Link^.TransmitLock);
   InitializeSpinLock(Link^.ReceiveLock);
   InitializeEvent(Link^.WorkEvent, EventKindSynchronization, False);
+  InitializeEvent(Link^.WorkerEnded, EventKindNotification, False);
   if not CreateStationRole(Device) then
+  begin
+    FreeKernelMemory(Link);
     Exit;
+  end;
   Links[LinkCount] := Link;
   Inc(LinkCount);
   SetC2hForward(@ForwardC2h);
@@ -813,9 +834,57 @@ begin
     SayLine(Device, 'the 802.11 layer took no more adapters');
     Exit;
   end;
-  if CreateSystemThread(@RunWorker, Link, WorkerPriority, 'rtw89-work', False, WorkerStackBytes) = nil then
+  Link^.WorkerRunning := CreateSystemThread(@RunWorker, Link, WorkerPriority, 'rtw89-work', False,
+    WorkerStackBytes) <> nil;
+  if not Link^.WorkerRunning then
     SayLine(Device, 'no worker thread: scans will not end');
   Result := True;
+end;
+
+const
+  WorkerEndMilliseconds = 5000;
+
+function StopRealtekLink(Device: PRealtekDevice): Boolean;
+var
+  Link: PRealtekLink;
+begin
+  Result := True;
+  Link := LinkOf(Device);
+  if Link = nil then
+    Exit;
+  { ieee80211_unregister_hw. }
+  if Link^.Wireless <> nil then
+    UnregisterWirelessAdapter(Link^.Wireless);
+  Link^.Stopping := True;
+  SignalEvent(Link^.WorkEvent);
+  if Link^.WorkerRunning then
+    Result := WaitForEventWithOptions(Link^.WorkerEnded, WorkerEndMilliseconds, False) = WaitSignaled;
+  if Result then
+    Link^.WorkerRunning := False;
+end;
+
+procedure FreeRealtekLink(Device: PRealtekDevice);
+var
+  Link: PRealtekLink;
+  Index, Position: Integer;
+begin
+  Link := LinkOf(Device);
+  if Link = nil then
+    Exit;
+  Position := 0;
+  for Index := 0 to LinkCount - 1 do
+    if Links[Index] <> Link then
+    begin
+      Links[Position] := Links[Index];
+      Inc(Position);
+    end;
+  LinkCount := Position;
+  Links[LinkCount] := nil;
+  if LinkCount = 0 then
+    SetC2hForward(nil);
+  Device^.FrameHandler := nil;
+  Device^.TransmitReadyHandler := nil;
+  FreeKernelMemory(Link);
 end;
 
 end.

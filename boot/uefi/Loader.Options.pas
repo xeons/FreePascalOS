@@ -48,6 +48,12 @@ function FindOptionValue(CommandLine: PChar; Name: PChar; Value: PChar;
   it has room). }
 procedure AppendOptions(var BootInformation: TBootInformation; Options: PChar);
 
+{ Adds Items (comma separated) to the list option Name: an existing
+  "Name=A,B" word becomes "Name=A,B,Items" at the end; without one,
+  "Name=Items" is added (the boot menu's "Disable a driver...", whose
+  names join those options.txt disables already). }
+procedure MergeListOption(var BootInformation: TBootInformation; Name: PChar; Items: PChar);
+
 { Rewrites the command line as "netboot=BaseUrl" and its other words. }
 procedure PutNetworkBootFirst(var BootInformation: TBootInformation; BaseUrl: PChar);
 
@@ -161,6 +167,58 @@ begin
   if Length > 0 then
     AppendCharacter(Line, Length, ' ');
   AppendText(Line, Length, Options);
+  Line[Length] := #0;
+  CopyText(@BootInformation.CommandLine[0], @Line[0], CommandLineCapacity);
+end;
+
+procedure MergeListOption(var BootInformation: TBootInformation; Name: PChar; Items: PChar);
+var
+  Line: array[0..CommandLineCapacity - 1] of Char;
+  Merged: array[0..CommandLineCapacity - 1] of Char;
+  Length: PtrUInt;
+  MergedLength: PtrUInt;
+  Position: PChar;
+  Found: PChar;
+begin
+  while Items^ = ' ' do
+    Inc(Items);
+  if Items^ = #0 then
+    Exit;
+  Length := 0;
+  MergedLength := 0;
+  AppendText(Merged, MergedLength, Name);
+  AppendCharacter(Merged, MergedLength, '=');
+  Position := @BootInformation.CommandLine[0];
+  while Position^ <> #0 do
+  begin
+    while Position^ = ' ' do
+      Inc(Position);
+    if Position^ = #0 then
+      Break;
+    if WordHasName(Position, Name, Found) then
+    begin
+      while (Found^ <> #0) and (Found^ <> ' ') do
+      begin
+        AppendCharacter(Merged, MergedLength, Found^);
+        Inc(Found);
+      end;
+      AppendCharacter(Merged, MergedLength, ',');
+      Position := Found;
+      Continue;
+    end;
+    if Length > 0 then
+      AppendCharacter(Line, Length, ' ');
+    while (Position^ <> #0) and (Position^ <> ' ') do
+    begin
+      AppendCharacter(Line, Length, Position^);
+      Inc(Position);
+    end;
+  end;
+  AppendText(Merged, MergedLength, Items);
+  Merged[MergedLength] := #0;
+  if Length > 0 then
+    AppendCharacter(Line, Length, ' ');
+  AppendText(Line, Length, @Merged[0]);
   Line[Length] := #0;
   CopyText(@BootInformation.CommandLine[0], @Line[0], CommandLineCapacity);
 end;

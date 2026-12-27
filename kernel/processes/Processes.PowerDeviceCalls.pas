@@ -96,21 +96,27 @@ end;
 function PerformListCoolingDevices(BufferAddress, Capacity: QWord): Int64;
 var
   Index: Integer;
+  Listed: Integer;
   Device: TAbiCoolingDevice;
   Error: LongInt;
 begin
   Index := 0;
+  Listed := 0;
   while GetCoolingDevice(Index, Device) do
   begin
-    if QWord(Index) < Capacity then
+    Inc(Index);
+    { A slot whose device was unregistered is not listed. }
+    if Device.Kind = CoolingFreeSlot then
+      Continue;
+    if QWord(Listed) < Capacity then
     begin
-      Error := CopyToUser(BufferAddress + QWord(Index) * SizeOf(Device), @Device, SizeOf(Device));
+      Error := CopyToUser(BufferAddress + QWord(Listed) * SizeOf(Device), @Device, SizeOf(Device));
       if Error <> 0 then
         Exit(Failure(Error));
     end;
-    Inc(Index);
+    Inc(Listed);
   end;
-  Result := Index;
+  Result := Listed;
 end;
 
 function PerformListPerformanceStates(BufferAddress, Capacity: QWord): Int64;

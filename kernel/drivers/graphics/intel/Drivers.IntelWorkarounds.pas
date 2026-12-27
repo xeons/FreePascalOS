@@ -56,7 +56,8 @@
   control state tables (MOCS: the caching an index in a surface state
   means; global registers on Gen12, plus the L3 control pairs). The
   lists are the stable ones for Tiger Lake and Alder Lake-P; stepping
-  specific ones (early silicon) are left out.
+  specific ones (early silicon) are left out. Gen9 LP's are
+  Drivers.IntelGen9Workarounds'.
 }
 unit Drivers.IntelWorkarounds;
 
@@ -88,7 +89,8 @@ uses
   Drivers.IntelMmio,
   Drivers.IntelEngineRegisters,
   Drivers.IntelRingCommands,
-  Drivers.IntelWorkaroundCommands;
+  Drivers.IntelWorkaroundCommands,
+  Drivers.IntelGen9Workarounds;
 
 const
   { GT. }
@@ -176,6 +178,11 @@ end;
 
 procedure ApplyGtWorkarounds(Gpu: PIntelGpu);
 begin
+  if Gpu^.Facts.GraphicsVersion < 11 then
+  begin
+    ApplyGen9GtWorkarounds(Gpu);
+    Exit;
+  end;
   { Wa_14011060649: the even video boxes' IECP clock gating off. }
   if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
     SetBits(Gpu, Video0EngineBase + VideoBoxClockGateControl, IecpUnitClockGateDisable);
@@ -195,6 +202,11 @@ const
 var
   Index: LongInt;
 begin
+  if Gpu^.Facts.GraphicsVersion < 11 then
+  begin
+    ProgramGen9PrivatePat(Gpu);
+    Exit;
+  end;
   for Index := 0 to Gen12PatIndexCount - 1 do
     IntelWrite32(Gpu^.Mmio, Gen12PatIndexBase + LongWord(Index) * 4, Pat[Index]);
 end;
@@ -203,6 +215,11 @@ procedure ProgramMocs(Gpu: PIntelGpu);
 var
   Index: LongInt;
 begin
+  if Gpu^.Facts.GraphicsVersion < 11 then
+  begin
+    ProgramGen9Mocs(Gpu);
+    Exit;
+  end;
   for Index := 0 to 63 do
     if Gpu^.Facts.Platform = IntelPlatformTigerLake then
       IntelWrite32(Gpu^.Mmio, Gen12GlobalMocs + LongWord(Index) * 4, TigerLakeMocs[Index])
@@ -229,6 +246,11 @@ end;
 
 procedure ApplyEngineWorkarounds(Gpu: PIntelGpu; Engine: PIntelEngine);
 begin
+  if Engine^.Gen9 then
+  begin
+    ApplyGen9EngineWorkarounds(Gpu, Engine);
+    Exit;
+  end;
   { engine_fake_wa_init: the command streamer's own accesses uncached. }
   IntelWrite32(Gpu^.Mmio, Engine^.Base + RingCommandCacheControl,
     (CommandCacheControlMocsMask shl 16) or CommandCacheControlUncached);

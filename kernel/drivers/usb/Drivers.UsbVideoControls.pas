@@ -46,7 +46,7 @@ implementation
 
 uses
   Runtime.Memory,
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UvcControls;
 
 function ReadValue(Camera: PUsbVideo; constref Info: TUvcControlInfo; Request: Byte; out Value: LongInt): Boolean;

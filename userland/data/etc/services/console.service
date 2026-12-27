@@ -3,6 +3,9 @@
 # A new login follows every logout.
 description   = Login on the console
 program       = /bin/login
+# After Bluetooth is up (not needing it): the paired keyboards' keys
+# are in the kernel before anyone logs in.
+after         = bluetooth
 arguments     = -a
 console       = yes
 modes         = text

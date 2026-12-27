@@ -42,6 +42,8 @@ interface
 { After the tables are loaded (before the devices' _INI). }
 procedure ConnectEmbeddedController;
 function EmbeddedControllerIsPresent: Boolean;
+{ The boot controller's namespace node (a PAmlNode), nil without one. }
+function EmbeddedControllerNode: Pointer;
 { The EmbeddedControl space for AML. }
 function ReadEmbeddedControllerAddress(Address: QWord; Width: Byte; out Value: QWord): Boolean;
 function WriteEmbeddedControllerAddress(Address: QWord; Width: Byte; Value: QWord): Boolean;
@@ -76,6 +78,13 @@ const
 var
   Controller: TAcpiEmbeddedController;
   Present: Boolean = False;
+
+function EmbeddedControllerNode: Pointer;
+begin
+  Result := nil;
+  if Present then
+    Result := Controller.Node;
+end;
 
 function EmbeddedControllerIsPresent: Boolean;
 begin

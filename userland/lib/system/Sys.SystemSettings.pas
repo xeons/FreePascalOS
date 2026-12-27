@@ -197,6 +197,51 @@ const
     the kernel as the clock's offset from UTC (CallHardwareClockOffset).
     Administrators only. }
   SystemRequestSetHardwareClockLocalTime = 33;
+  { ProcessId: a device manager node's id; PlatformValue: the
+    DeviceAction* to do to it (unbind, bind, rebind, restart, reset,
+    eject); Text: the driver to bind (bind, rebind; "" for the best
+    match), the reset's kind (flr, port, bus, none). Eject unmounts the
+    volumes of its disks first (Sys.SafeRemoval). PlatformValue
+    SystemDeviceRescan (ProcessId 0): the buses rescanned and the
+    devices without a driver offered again. Disable (unbind), enable
+    (bind with no driver named) and the power policy are kept for the
+    next boots and journalled (Devices.DeviceSettings). Anyone may,
+    without a password, eject a removable device, allow idle power-down
+    and restart a failed device of a class they already control (sound,
+    camera, input, Bluetooth, wireless network): what the Device
+    Manager design's Permissions give the session's user. Never forced:
+    an action the device manager refuses without force (the system
+    volume's disk) is refused (ErrorBusy), as is one it refuses
+    outright (ErrorNotPermitted); one that did not go through is
+    ErrorIo. The Device Manager's actions. Administrators only. }
+  SystemRequestDeviceAction = 34;
+  { SystemRequestDeviceAction's PlatformValue for a rescan (no
+    DeviceAction* has it). }
+  SystemDeviceRescan = $100;
+  { ... for undoing kept action ProcessId (0: the newest; Text "auto":
+    an automatic undo, a provisional action not kept). }
+  SystemDeviceUndo = $101;
+  { ... for a driver tool's line in Text (ProcessId: the node for the
+    trace ring and a health reporter): "load NAME", "reload-image
+    NAME", "rollback NAME", "check NAME on|off", "inject NAME
+    RULES|clear", "trace on|off|clear", "health VERB REPORTER"
+    (Devices.PersistentActions.CarryOutDriverLine). Administrators
+    only. }
+  SystemDeviceDriverTools = $102;
+  { Output: the output's number; PlatformValue: the route (AudioRoute*);
+    Text: the equalizer in Audio.EqualizerDesign's text form ("on -3
+    limit hp:100:0:0.71 ..."); FullName: the preset's name ("" for one
+    made by hand). Given to the kernel and remembered for the output's
+    hardware and route (Sound/Equalizer/IDENTITY/ROUTE). Anyone, as the
+    volume. }
+  SystemRequestSetEqualizer = 35;
+  { ProcessId: a device manager node's id; PlatformValue: the
+    ModuleAction* (unload, reload, rollback) for the module whose driver
+    drives it (shared/Abi.Devices.inc). Refused (ErrorBusy) as
+    the device manager refuses it, with its reason in the log; one that
+    did not go through is ErrorIo. Device Manager's module actions.
+    Administrators only. }
+  SystemRequestModuleAction = 36;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;

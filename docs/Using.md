@@ -35,7 +35,9 @@ status|start|stop|restart NAME` manages one; their output is in
 - **Text** (`mode=text`): a login on the console, the screen and the
   serial port.
 - **Report** (`mode=report`): writes the hardware report (`hwreport`)
-  onto the boot volume and powers off.
+  onto the boot volume (`FreePascalOS/reports/report-DATE-TIME-MACHINE`)
+  and powers off; [docs/hardware-reports.md](hardware-reports.md) says
+  how to make one from the USB stick's boot menu and what is in it.
 
 `autologin=USER` logs USER in without asking: the first session on the
 screen in graphical mode, every console login in text mode. So

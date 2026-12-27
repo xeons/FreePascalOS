@@ -48,6 +48,20 @@
   others. One comparator serves every processor. Kernel option
   broadcasttimer=boot keeps the boot processor's clock instead.
 
+  The device is started only when something needs a broadcast
+  (Kernel.IdleStates.IdleStatesNeedBroadcast): an idle state that stops
+  the timer, or idlebroadcast=force. A processor with ARAT has none
+  (its local APIC timer runs in every C-state), so there the HPET's
+  comparator is not the broadcast device at all, as Linux, whose
+  tick-broadcast is used only by CPUs entering a CPUIDLE_FLAG_TIMER_STOP
+  state (kernel/time/tick-broadcast.c) and which makes no HPET
+  clockevents for the CPUs with ARAT (hpet_select_clockevents). On
+  Apollo Lake and Gemini Lake the HPET misbehaves in deep package
+  states; nothing there needs it. The firmware's idle states (_CST,
+  read later by Io.AcpiPower) may bring a state that stops the timer:
+  StartBroadcastDevice is called again then, and starts the device if
+  it is needed now (arming it for any processor already waiting).
+
   The device cannot lose a wake-up either: a processor writes its slot
   before it looks at DeviceDue (under the lock), and the interrupt sets
   DeviceDue to never (under the lock) before it reads the table, so
@@ -103,8 +117,10 @@ function BroadcastWakeCount: QWord;
   and took its slot (a slot already given back, by a processor woken
   earlier by something else, is not served). }
 function BroadcastWakeCountOf(Processor: PProcessor): QWord;
-{ On the boot processor, once device interrupts can be routed: the
-  platform's timer takes the broadcast over where there is one. }
+{ Once device interrupts can be routed (first on the boot processor,
+  then again whenever the idle states change): the platform's timer
+  takes the broadcast over where there is one and an idle state needs
+  it. Passive level. }
 procedure StartBroadcastDevice;
 { The broadcast is the platform timer's, not the boot processor's. }
 function BroadcastUsesDevice: Boolean;
@@ -141,6 +157,7 @@ uses
   Kernel.SpinLock,
   Kernel.Options,
   Kernel.Clock,
+  Kernel.IdleStates,
   Debug.Output;
 
 const
@@ -166,6 +183,7 @@ var
   DeviceLock: TSpinLock;
   { The time the device is set to interrupt by. }
   DeviceDue: QWord = NeverDue;
+  NotNeededReported: Boolean = False;
 
 procedure InitializeTable;
 var
@@ -333,19 +351,44 @@ begin
   Result := GetKernelOptionValue('broadcasttimer', @Value[0], SizeOf(Value)) and TextIsEqual(@Value[0], 'boot');
 end;
 
+procedure ReportDeviceNotNeeded;
+begin
+  if NotNeededReported then
+    Exit;
+  NotNeededReported := True;
+  DebugBeginMessage;
+  DebugWriteTag('idle');
+  DebugWriteLine('Broadcast timer: boot processor (no idle state stops the local timer: the HPET comparator is not needed)');
+  DebugEndMessage;
+end;
+
 procedure StartBroadcastDevice;
 var
   Name: array[0..63] of Char;
+  Next: QWord;
 begin
   if not Initialized then
     InitializeTable;
-  if not HalBroadcastTimerIsAvailable or DeviceIsRefused then
+  if UsesDevice or not HalBroadcastTimerIsAvailable or DeviceIsRefused then
     Exit;
+  if not IdleStatesNeedBroadcast then
+  begin
+    ReportDeviceNotNeeded;
+    Exit;
+  end;
   InitializeSpinLock(DeviceLock);
   DeviceDue := NeverDue;
   HalSetBroadcastHandler(@ServeBroadcastDevice);
   FullMemoryBarrier;
   UsesDevice := True;
+  FullMemoryBarrier;
+  { A processor that went into a broadcast wait before (its slot written
+    while the boot processor's clock served it): the device serves it
+    now. Either it saw UsesDevice and asked the device itself, or its
+    slot is seen here. }
+  Next := NextBroadcastDue(ClockNanoseconds);
+  if Next <> NeverDue then
+    RequestDeviceBy(Next);
   HalDescribeBroadcastTimer(@Name[0], SizeOf(Name));
   DebugBeginMessage;
   DebugWriteTag('idle');

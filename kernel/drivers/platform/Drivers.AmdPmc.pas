@@ -22,7 +22,7 @@
   the package to S0i3, and the statistics that say whether it did.
 
   Found safely (StartAmdPmc, at start): nothing is touched unless the
-  firmware describes the PMC (an ACPI device AMDI0005-AMDI000A) and the
+  firmware describes the PMC (an ACPI device the amd-pmc driver has) and the
   root complex (00:00.0) is AMD's with a device id whose mailbox is
   known (Renoir/Cezanne, Rembrandt, Mendocino, Phoenix). Then the base
   is read from the SMN, mapped, its response register must read like a
@@ -60,16 +60,27 @@ type
     IdleMask: LongWord;
   end;
 
-{ At start (the platform thread); logs what it found. }
+{ At start (the platform thread); logs what it found. Again when the
+  amd-pmc driver starts after a stop. }
 procedure StartAmdPmc;
+{ The amd-pmc driver stops (docs/architecture/stop-and-start.md): the
+  PMC is not used any more and its mappings are given back. }
+procedure StopAmdPmc;
 function AmdPmcIsPresent: Boolean;
 procedure EnterAmdPmcIdle;
 procedure LeaveAmdPmcIdle(SleptMilliseconds: QWord);
 procedure GetAmdPmcReport(out Report: TAmdPmcReport);
+{ Io.BuiltinDrivers: the PMC as the low-power idle device
+  (Power.PlatformProviders), which the platform thread starts and
+  suspend to idle tells. }
+procedure RegisterAmdPmcIdle;
 
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
+  Io.DeviceNodes,
+  Power.PlatformProviders,
   Runtime.Memory,
   Kernel.Clock,
   Kernel.Arch.Cpu,
@@ -88,8 +99,6 @@ const
   FchS0i3ExitLow = $38;
   FchS0i3ExitHigh = $3C;
   FchTicksPerMicrosecond = 48;
-  PmcIds: array[0..7] of PChar = ('AMDI0005', 'AMDI0006', 'AMDI0007', 'AMDI0008', 'AMDI0009', 'AMDI000A',
-    'AMD0004', 'AMD0005');
   MetricsBytes = 96;
 
 var
@@ -100,6 +109,8 @@ var
   Fch: PByte;
   Mailbox: TPmcMailbox;
   Metrics: PByte;
+  MetricsMapping: Pointer;
+  MetricsMappingBytes: QWord;
   MetricsAsked: Boolean = False;
   FchEntryBefore: QWord;
   Report: TAmdPmcReport;
@@ -163,18 +174,10 @@ end;
 
 { --- Finding it --------------------------------------------------------------------- }
 
+{ The device the amd-pmc driver has (Io.AcpiCoreDrivers, Linux's ids). }
 function FindPmcDevice: PPlatformDevice;
-var
-  Index: Integer;
-  Found: Integer;
 begin
-  for Index := 0 to High(PmcIds) do
-  begin
-    Found := FindPlatformDevice(PmcIds[Index], 0);
-    if Found >= 0 then
-      Exit(PlatformDeviceAt(Found));
-  end;
-  Result := nil;
+  Result := AcpiDriverDevice(AcpiDriverAmdPmc, 0);
 end;
 
 procedure WriteFound(Device: PPlatformDevice; Base: QWord; constref Version: TPmcVersion);
@@ -212,6 +215,8 @@ var
   Version: TPmcVersion;
   Alive: LongWord;
 begin
+  { Again after a stop: nothing of the last time is kept. }
+  StopAmdPmc;
   Device := FindPmcDevice;
   if Device = nil then
     Exit;
@@ -282,6 +287,23 @@ begin
   Present := True;
 end;
 
+procedure StopAmdPmc;
+begin
+  Present := False;
+  Report.Present := False;
+  if Metrics <> nil then
+    UnmapDeviceMemory(MetricsMapping, MetricsMappingBytes);
+  Metrics := nil;
+  MetricsMapping := nil;
+  MetricsAsked := False;
+  if Fch <> nil then
+    UnmapDeviceMemory(Fch, FchMappingSize);
+  Fch := nil;
+  if Registers <> nil then
+    UnmapDeviceMemory(Registers, PmcMappingSize);
+  Registers := nil;
+end;
+
 function AmdPmcIsPresent: Boolean;
 begin
   Result := Present;
@@ -308,7 +330,9 @@ begin
   Address := (QWord(High_) shl 32) or Low;
   if Address = 0 then
     Exit;
-  Metrics := PByte(MapDeviceMemory(Address and not QWord($FFF), (Address and $FFF) + MetricsBytes));
+  MetricsMappingBytes := (Address and $FFF) + MetricsBytes;
+  MetricsMapping := MapDeviceMemory(Address and not QWord($FFF), MetricsMappingBytes);
+  Metrics := PByte(MetricsMapping);
   if Metrics <> nil then
     Metrics := Metrics + (Address and $FFF);
 end;
@@ -406,6 +430,37 @@ end;
 procedure GetAmdPmcReport(out Report: TAmdPmcReport);
 begin
   Report := Drivers.AmdPmc.Report;
+end;
+
+{ The amd-pmc driver started: after a stop the PMC is found again (at
+  boot the platform thread looks for it). }
+procedure PmcDriverStarted(Node: PDeviceNode);
+begin
+  if Node^.StopCount > 0 then
+    StartAmdPmc;
+end;
+
+procedure GetIdleReport(out Report: TLowPowerIdleReport);
+var
+  Pmc: TAmdPmcReport;
+begin
+  GetAmdPmcReport(Pmc);
+  Report.Known := Pmc.Known;
+  Report.ReachedS0i3 := Pmc.ReachedS0i3;
+  Report.S0i3Microseconds := Pmc.S0i3Microseconds;
+end;
+
+procedure RegisterAmdPmcIdle;
+var
+  Operations: TLowPowerIdleOperations;
+begin
+  Operations.Start := @StartAmdPmc;
+  Operations.Stop := @StopAmdPmc;
+  Operations.Started := @PmcDriverStarted;
+  Operations.Enter := @EnterAmdPmcIdle;
+  Operations.Leave := @LeaveAmdPmcIdle;
+  Operations.GetReport := @GetIdleReport;
+  RegisterLowPowerIdleDevice(Operations);
 end;
 
 end.

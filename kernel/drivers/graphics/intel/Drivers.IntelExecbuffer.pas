@@ -86,22 +86,20 @@ uses
   Graphics.BufferFences,
   Drivers.IntelGpuState,
   Drivers.IntelBuffers,
+  Drivers.IntelGemDomains,
   Drivers.IntelEngineTypes,
   Drivers.IntelRingCommands,
   Drivers.IntelVmBindings,
   Drivers.IntelSubmission,
   Drivers.IntelContextIoctls,
+  Drivers.IntelExecChecks,
   Drivers.IntelHardwareContexts;
 
 const
-  KnownFlags = QWord(I915ExecRingMask or I915ExecGen7SolReset or I915ExecNoReloc or I915ExecHandleLut or
-    I915ExecFenceIn or I915ExecFenceOut or I915ExecBatchFirst or I915ExecFenceArray or I915ExecFenceSubmit or
-    I915ExecUseExtensions or I915ExecIsPinned or (3 shl I915ExecBsdShift));
   AddressMask = QWord($0000FFFFFFFFFFFF);
   AddressLimit = QWord(1) shl 48;
   MaximumFences = 64;
   MaximumExtensions = 4;
-  GttPageBytes = 4096;
 
 type
   TSignal = record
@@ -237,6 +235,8 @@ var
   Buffer: PGraphicsBufferObject;
   Address: QWord;
   BatchIndex: LongWord;
+  BatchLength: QWord;
+  Other: LongWord;
 begin
   BatchAddress := 0;
   if (Request.Flags and I915ExecBatchFirst) <> 0 then
@@ -248,21 +248,42 @@ begin
     Result := CopyFromRequester(@Entry, Request.BuffersPtr + QWord(Index) * SizeOf(Entry), SizeOf(Entry));
     if Result <> ErrorNone then
       Exit;
-    if ((Entry.Flags and ExecObjectPinned) = 0) or (Entry.RelocationCount <> 0) then
-    begin
-      LogOnce(RelocationRefusalLogged, 'execbuffer refused: an object is not softpinned (relocations are not offered)');
-      Exit(ErrorInvalidArgument);
-    end;
+    { eb_lookup_vmas: the handle (ENOENT), then eb_validate_vma. }
     Buffer := LookupBufferHandle(File_, Entry.Handle);
     if Buffer = nil then
       Exit(ErrorNotFound);
     Data^.Buffers[Data^.BufferCount] := Buffer;
     Inc(Data^.BufferCount);
-    Address := Entry.Offset and AddressMask;
-    if ((Address and (GttPageBytes - 1)) <> 0) or (Address + Buffer^.Size > AddressLimit) then
+    Result := CheckIntelExecObject(Entry, True);
+    if Result <> ErrorNone then
+      Exit;
+    { An object given twice is refused. }
+    for Other := 1 to Data^.BufferCount - 1 do { unsigned-loop: BufferCount was just raised to at least 1 }
+      if Data^.Buffers[Other - 1] = Buffer then
+        Exit(ErrorInvalidArgument);
+    if ((Entry.Flags and ExecObjectPinned) = 0) or (Entry.RelocationCount <> 0) then
+    begin
+      LogOnce(RelocationRefusalLogged, 'execbuffer refused: an object is not softpinned (relocations are not offered)');
       Exit(ErrorInvalidArgument);
+    end;
+    { The canonical address in its non-canonical form
+      (gen8_noncanonical_addr). }
+    Address := Entry.Offset and AddressMask;
+    if Address + Buffer^.Size > AddressLimit then
+      Exit(ErrorInvalidArgument);
+    if Index = BatchIndex then
+    begin
+      Result := CheckIntelBatch(Request, (Entry.Flags and ExecObjectWrite) <> 0, Buffer^.Size, BatchLength);
+      if Result <> ErrorNone then
+        Exit;
+    end;
     Intel := IntelBufferData(Buffer);
-    if (Intel = nil) or not BindIntelVmBuffer(Vm, Buffer, @Intel^.VmBindings, Address) then
+    if Intel = nil then
+      Exit(ErrorOutOfMemory);
+    { Its processor writes flushed if the GPU does not snoop them, then
+      bound with its cache level's PAT index. }
+    PrepareIntelBufferForGpu(Buffer, Intel);
+    if not BindIntelVmBuffer(Vm, Buffer, @Intel^.VmBindings, Address, Intel^.Cache.PatIndex) then
       Exit(ErrorOutOfMemory);
     Submission^.Written[Index] := (Entry.Flags and ExecObjectWrite) <> 0;
     { Implicit synchronization: a writer waits for the last writer and the
@@ -299,6 +320,10 @@ begin
       SetBufferWriteFence(Buffer, Finished);
   end;
   ReleaseMutex(Device^.BufferLock);
+  { The cache domains: the render domain for a write, the GPU's read
+    domains in any case. }
+  for Index := 1 to Data^.BufferCount do
+    MoveIntelBufferToGpu(IntelBufferData(Data^.Buffers[Index - 1]), Submission^.Written[Index - 1]);
 end;
 
 procedure SignalSyncObjects(Submission: PSubmission; Finished: PGraphicsFence);
@@ -331,6 +356,7 @@ var
   Writer: TRingWriter;
 begin
   BeginRingWriter(Writer, @Data^.Commands[0], Length(Data^.Commands));
+  Writer.Gen9 := Data^.Context^.Engine^.Gen9;
   EmitInvalidate(Writer, Data^.Context^.Engine^.EngineClass, Data^.Context^.Engine^.AuxRegister);
   EmitBatchStart(Writer, BatchAddress);
   Data^.CommandCount := Writer.Count;
@@ -354,10 +380,12 @@ begin
   Gpu := IntelGpuOf(Device);
   if not Gpu^.GtStarted then
     Exit(ErrorNoDevice);
-  if ((Request^.Flags and not KnownFlags) <> 0) or (Request^.BufferCount = 0) or
-     (Request^.BufferCount > MaximumJobBuffers) or
-     ((Request^.NumCliprects <> 0) and ((Request^.Flags and (I915ExecFenceArray or I915ExecUseExtensions)) = 0)) then
+  { check_buffer_count, then i915_gem_check_execbuffer. }
+  if (Request^.BufferCount = 0) or (Request^.BufferCount > MaximumJobBuffers) then
     Exit(ErrorInvalidArgument);
+  Result := CheckIntelExecbuffer(Request^, Gpu^.Facts.GraphicsVersion);
+  if Result <> ErrorNone then
+    Exit;
   Result := AcquireJobContext(Gpu, File_, LongWord(Request^.Rsvd1), LongWord(Request^.Flags),
     Hardware, Vm);
   if Result <> ErrorNone then

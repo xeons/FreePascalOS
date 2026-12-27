@@ -148,9 +148,12 @@ type
     { Map: set by the driver: the physical memory, contiguous; or, for
       ordinary pages, MapPages: the addresses of the Length div page size
       pages (an array the driver keeps valid until the request is done),
-      each of which the mapping references. }
+      each of which the mapping references. Physical memory is mapped
+      write-combined with MapWriteCombining, else uncached; pages
+      write-back, or write-combined or uncached as these say. }
     MapPhysical: QWord;
     MapWriteCombining: Boolean;
+    MapUncached: Boolean;
     MapPages: Pointer;
 
     { Set when the request completes: ErrorNone or an Abi error code. }
@@ -168,6 +171,15 @@ type
     QueueLink: TListEntry;
     IsQueued: Boolean;
     CancelRequested: Boolean;
+    { Set by a driver that holds the request somewhere other than a
+      request queue (the device relay: in a driver host's ring): run by
+      CancelRequest for a request that is not queued, at the canceller's
+      level (at most DispatchLevel). It must not complete the request
+      itself unless it can be sure nobody else does. }
+    CancelRoutine: TCompletionRoutine;
+    { When a request queue gave it to the driver (ClockNanoseconds), for
+      the node's latency counts (Io.DeviceCounters); 0 when not. }
+    CountedSince: QWord;
   end;
 
   { Requests a driver holds until it can finish them. }
@@ -184,7 +196,12 @@ type
     { A missing open or close routine means "nothing to do"; any other
       missing routine makes that request unsupported. }
     Dispatch: TDispatchTable;
+    { In the list of driver objects not yet deleted (DeleteDriver). }
+    Link: TListEntry;
   end;
+
+  { The module (its slot + 1) an address is in; 0 for the kernel's. }
+  TRoutineModuleQuery = function(Address: QWord): LongInt;
 
   TDeviceObject = record
     { Empty for a device that is not listed under /dev. }
@@ -201,10 +218,17 @@ type
     Mode: LongWord;
     { Block devices: their size. }
     SizeInBytes: QWord;
+    { A character device read and written at an offset (pread, pwrite
+      and seeking, as a block device; a read-only memory's contents,
+      Linux's nvmem file): its requests carry the position. }
+    Seekable: Boolean;
     { Only one open at a time (the input devices, which the console
       holds open). }
     IsExclusive: Boolean;
     OpenCount: LongWord;
+    { A device node (ledger owner) the class holds up while this device
+      is open (runtime power; 0: none): an input device's. }
+    PowerOwnerNode: LongWord;
     { The device stack: the filter attached directly on top, and (for a
       filter) the device it was attached to. }
     AttachedAbove: PDeviceObject;
@@ -241,6 +265,9 @@ type
       their own input (a graphics node's events); nil: the device's
       ReadyEvent. }
     ReadyEvent: Pointer;
+    { The same for writing (an open with a queue of its own, /dev/meiN);
+      nil: the device's WritableEvent. }
+    WritableEvent: Pointer;
     { The /dev directory itself: Device is nil and ReadDirectoryIndex is
       the next device to list. }
     IsDirectory: Boolean;
@@ -250,6 +277,19 @@ type
 procedure InitializeIoManager;
 
 function CreateDriver(Name: PChar; const Dispatch: TDispatchTable): PDriverObject;
+{ A driver object's unregistration, as a module's exit undoes what its
+  init registered: its routines are cleared (a device that outlives it,
+  held open by a handle, fails what it is sent as unsupported, and
+  opens and closes do nothing, instead of calling into a module that is
+  gone) and it leaves the list; it is freed once its last device goes
+  (each device holds a reference on its driver). Passive level. }
+procedure DeleteDriver(Driver: PDriverObject);
+{ Deletes every driver object whose routines are all Module's (Query
+  says where an address is): for the device manager when the last of a
+  module's drivers is unregistered (its module goes), so that no driver
+  object left in the kernel's heap still names its routines. The count
+  deleted. }
+function DeleteModuleDriverObjects(Module: LongInt; Query: TRoutineModuleQuery): LongInt;
 { Creates a device of Driver with ExtensionSize zeroed bytes of extension,
   owned by root. A nil Name makes a device that is not listed under /dev.
   Returns nil if the name is taken or memory is short. }
@@ -258,6 +298,9 @@ function CreateDevice(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mod
 
 { Takes a named device off the list (out of /dev). }
 procedure UnlistDevice(Device: PDeviceObject);
+{ A listed device takes the name NewName in /dev and \Device (its
+  handles stay open). False if the name is taken. }
+function RenameDevice(Device: PDeviceObject; NewName: PChar): Boolean;
 
 { Named devices only. }
 function FindDevice(Name: PChar): PDeviceObject;
@@ -269,6 +312,10 @@ function DeviceAt(Index: Integer): PDeviceObject;
   it now sits on, which it forwards requests to (also in its
   LowerDevice). }
 function AttachDevice(Filter, Target: PDeviceObject): PDeviceObject;
+{ Takes Filter out of the stack it is in (the devices above and below
+  it joined): for a filter moved to a disk's new device after its
+  driver restarted (docs/architecture/stop-and-start.md). }
+procedure DetachDevice(Filter: PDeviceObject);
 { The device at the top of Device's stack. }
 function TopOfStack(Device: PDeviceObject): PDeviceObject;
 
@@ -300,8 +347,13 @@ procedure InitializeRequestQueue(out Queue: TRequestQueue);
 function QueueRequest(var Queue: TRequestQueue; var Request: TIoRequest): Boolean;
 { Takes the oldest request out of Queue; nil if it is empty. }
 function TakeQueuedRequest(var Queue: TRequestQueue): PIoRequest;
+{ Puts a request just taken back at the front of Queue (as for
+  QueueRequest, False if it was cancelled meanwhile). }
+function QueueRequestAtFront(var Queue: TRequestQueue; var Request: TIoRequest): Boolean;
+function RequestQueueIsEmpty(var Queue: TRequestQueue): Boolean;
 { Completes Request with ErrorInterrupted if it is waiting in a queue;
-  otherwise marks it, so that queueing it later fails. }
+  otherwise marks it, so that queueing it later fails, and runs its
+  CancelRoutine if the driver set one. }
 procedure CancelRequest(var Request: TIoRequest);
 
 implementation
@@ -317,11 +369,15 @@ uses
   Kernel.PriorityBoosts,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
-  Kernel.Panic;
+  Kernel.LedgerOwners,
+  Kernel.Panic,
+  Io.ResourceLedger;
 
 var
   DriverObjectType: TObjectType;
   DeviceObjectType: TObjectType;
+  { The driver objects not deleted yet (under RegistryLock). }
+  DriverObjects: TListEntry;
   RegistryLock: TSpinLock;
   Devices: array[0..MaximumDevices - 1] of PDeviceObject;
   DeviceTotal: Integer = 0;
@@ -329,23 +385,113 @@ var
     of which queue a request is in. }
   QueueLock: TSpinLock;
 
+{ A device's last reference: the reference it held on its driver goes
+  (the driver object of a module that went is freed with its last
+  device). }
+procedure DeleteDeviceObject(ObjectBody: Pointer);
+var
+  Driver: PDriverObject;
+begin
+  Driver := PDeviceObject(ObjectBody)^.Driver;
+  PDeviceObject(ObjectBody)^.Driver := nil;
+  if Driver <> nil then
+    DereferenceObject(Driver);
+end;
+
 procedure InitializeIoManager;
 begin
   InitializeSpinLock(RegistryLock);
   InitializeSpinLock(QueueLock);
+  InitializeListHead(DriverObjects);
   RegisterObjectType(DriverObjectType, 'Driver', SizeOf(TDriverObject), nil);
-  RegisterObjectType(DeviceObjectType, 'Device', SizeOf(TDeviceObject), nil);
+  RegisterObjectType(DeviceObjectType, 'Device', SizeOf(TDeviceObject), @DeleteDeviceObject);
 end;
 
 { --- Drivers and devices ------------------------------------------------ }
 
 function CreateDriver(Name: PChar; const Dispatch: TDispatchTable): PDriverObject;
+var
+  PreviousOwner: TLedgerOwner;
+  PreviousLevel: TPriorityLevel;
 begin
+  { A driver object is the kernel's, whichever node made it first; it
+    goes with its module (DeleteModuleDriverObjects) or DeleteDriver. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Result := PDriverObject(CreateObject(DriverObjectType, nil));
+  LeaveLedgerOwner(PreviousOwner);
   if Result = nil then
     KernelPanic('could not create a driver object');
   CopyText(@Result^.Name[0], Name, DeviceNameLength);
   Result^.Dispatch := Dispatch;
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  InsertAtTail(DriverObjects, @Result^.Link);
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+end;
+
+procedure DeleteDriver(Driver: PDriverObject);
+var
+  PreviousLevel: TPriorityLevel;
+  Operation: TIoFunction;
+begin
+  if Driver = nil then
+    Exit;
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  for Operation := Low(TIoFunction) to High(TIoFunction) do
+    Driver^.Dispatch[Operation] := nil;
+  RemoveListEntry(@Driver^.Link);
+  InitializeListHead(Driver^.Link);
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+  DereferenceObject(Driver);
+end;
+
+{ Whether Driver's routines are all Module's (and it has one). }
+function DriverIsModules(Driver: PDriverObject; Module: LongInt; Query: TRoutineModuleQuery): Boolean;
+var
+  Operation: TIoFunction;
+  Routine: TDispatchRoutine;
+begin
+  Result := False;
+  for Operation := Low(TIoFunction) to High(TIoFunction) do
+  begin
+    Routine := Driver^.Dispatch[Operation];
+    if not Assigned(Routine) then
+      Continue;
+    if Query(QWord(Pointer(Routine))) <> Module then
+      Exit(False);
+    Result := True;
+  end;
+end;
+
+function DeleteModuleDriverObjects(Module: LongInt; Query: TRoutineModuleQuery): LongInt;
+var
+  PreviousLevel: TPriorityLevel;
+  Entry: PListEntry;
+  Found: PDriverObject;
+begin
+  Result := 0;
+  if (Module = 0) or not Assigned(Query) then
+    Exit;
+  repeat
+    Found := nil;
+    PreviousLevel := AcquireSpinLock(RegistryLock);
+    Entry := DriverObjects.Next;
+    while Entry <> @DriverObjects do
+    begin
+      if DriverIsModules(PDriverObject(ContainingRecord(Entry, FieldOffset(PDriverObject(nil)^.Link))),
+         Module, Query) then
+      begin
+        Found := PDriverObject(ContainingRecord(Entry, FieldOffset(PDriverObject(nil)^.Link)));
+        Break;
+      end;
+      Entry := Entry^.Next;
+    end;
+    ReleaseSpinLock(RegistryLock, PreviousLevel);
+    if Found <> nil then
+    begin
+      DeleteDriver(Found);
+      Inc(Result);
+    end;
+  until Found = nil;
 end;
 
 function FindDeviceLocked(Name: PChar): PDeviceObject;
@@ -386,7 +532,10 @@ begin
   InsertObjectName(Device, @Path[0], Device^.OwnerId, Device^.GroupId, Device^.Mode, KernelNamespaceCaller);
 end;
 
-function CreateDevice(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mode: LongWord;
+{ The object and its extension: the object manager's (a device lives
+  while it is referenced, past its driver's node). The node holds the
+  /dev entry instead (a device-file ledger entry, until UnlistDevice). }
+function CreateDeviceObject(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mode: LongWord;
   ExtensionSize: QWord): PDeviceObject;
 begin
   Result := PDeviceObject(CreateObject(DeviceObjectType, nil));
@@ -395,6 +544,9 @@ begin
   if Name <> nil then
     CopyText(@Result^.Name[0], Name, DeviceNameLength);
   Result^.Driver := Driver;
+  { Released by DeleteDeviceObject. }
+  if Driver <> nil then
+    ReferenceObject(Driver);
   Result^.Kind := Kind;
   Result^.ReportedHandleKind := HandleKindDevice;
   Result^.Mode := Mode;
@@ -418,11 +570,24 @@ begin
     NameDeviceInNamespace(Result);
 end;
 
+function CreateDevice(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mode: LongWord;
+  ExtensionSize: QWord): PDeviceObject;
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := CreateDeviceObject(Driver, Name, Kind, Mode, ExtensionSize);
+  LeaveLedgerOwner(PreviousOwner);
+  if (Result <> nil) and (Name <> nil) then
+    LedgerTake(DeviceLedgerDeviceFile, PtrUInt(Result), 0, @Result^.Name[0]);
+end;
+
 procedure UnlistDevice(Device: PDeviceObject);
 var
   PreviousLevel: TPriorityLevel;
   Index: Integer;
   Kept: Integer;
+  Listed: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(RegistryLock);
   Kept := 0;
@@ -432,12 +597,30 @@ begin
       Devices[Kept] := Devices[Index];
       Inc(Kept);
     end;
+  Listed := Kept < DeviceTotal;
   for Index := Kept to DeviceTotal - 1 do
     Devices[Index] := nil;
   DeviceTotal := Kept;
   ReleaseSpinLock(RegistryLock, PreviousLevel);
   { It leaves \Device with /dev. }
   DetachObjectName(Device);
+  if Listed then
+    LedgerGive(DeviceLedgerDeviceFile, PtrUInt(Device));
+end;
+
+function RenameDevice(Device: PDeviceObject; NewName: PChar): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  Result := FindDeviceLocked(NewName) = nil;
+  if Result then
+    CopyText(@Device^.Name[0], NewName, DeviceNameLength);
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+  if not Result then
+    Exit;
+  DetachObjectName(Device);
+  NameDeviceInNamespace(Device);
 end;
 
 function FindDevice(Name: PChar): PDeviceObject;
@@ -504,6 +687,20 @@ begin
   ReleaseSpinLock(RegistryLock, PreviousLevel);
 end;
 
+procedure DetachDevice(Filter: PDeviceObject);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  if (Filter^.LowerDevice <> nil) and (Filter^.LowerDevice^.AttachedAbove = Filter) then
+    Filter^.LowerDevice^.AttachedAbove := Filter^.AttachedAbove;
+  if Filter^.AttachedAbove <> nil then
+    Filter^.AttachedAbove^.LowerDevice := Filter^.LowerDevice;
+  Filter^.LowerDevice := nil;
+  Filter^.AttachedAbove := nil;
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+end;
+
 function TopOfStack(Device: PDeviceObject): PDeviceObject;
 begin
   Result := Device;
@@ -535,6 +732,7 @@ begin
   Request.Status := StatusPending;
   Request.IsQueued := False;
   Request.CancelRequested := False;
+  Request.CancelRoutine := nil;
   Request.LayerCount := 0;
   Result := DispatchRequest(TopOfStack(Device), Request);
   if Result <> StatusPending then
@@ -615,6 +813,29 @@ begin
   ReleaseSpinLock(QueueLock, PreviousLevel);
 end;
 
+function QueueRequestAtFront(var Queue: TRequestQueue; var Request: TIoRequest): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(QueueLock);
+  Result := not Request.CancelRequested;
+  if Result then
+  begin
+    InsertAtHead(Queue.Requests, @Request.QueueLink);
+    Request.IsQueued := True;
+  end;
+  ReleaseSpinLock(QueueLock, PreviousLevel);
+end;
+
+function RequestQueueIsEmpty(var Queue: TRequestQueue): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(QueueLock);
+  Result := ListIsEmpty(Queue.Requests);
+  ReleaseSpinLock(QueueLock, PreviousLevel);
+end;
+
 procedure CancelRequest(var Request: TIoRequest);
 var
   PreviousLevel: TPriorityLevel;
@@ -631,7 +852,9 @@ begin
   ReleaseSpinLock(QueueLock, PreviousLevel);
   { Out of the queue, so the driver can no longer complete it. }
   if WasQueued then
-    CompleteRequest(Request, ErrorInterrupted);
+    CompleteRequest(Request, ErrorInterrupted)
+  else if Assigned(Request.CancelRoutine) then
+    Request.CancelRoutine(@Request);
 end;
 
 end.

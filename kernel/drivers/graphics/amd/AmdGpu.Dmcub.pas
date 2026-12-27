@@ -76,10 +76,18 @@ function OpenAmdDmcub(Gpu: PAmdGpu): Boolean;
   taken it. }
 function SendAmdDmcubCommand(Gpu: PAmdGpu; const Command: TDmcubCommand; TimeoutMilliseconds: LongWord): Boolean;
 
+{ DM_DMUB_WAIT_TYPE_WAIT_WITH_REPLY: Command sent, DMCUB idle again, and
+  the reply it wrote over the command's slot copied back
+  (dmub_rb_get_return_data). }
+function SendAmdDmcubCommandWithReply(Gpu: PAmdGpu; var Command: TDmcubCommand; TimeoutMilliseconds: LongWord): Boolean;
+
 { ABM's backlight: Level 0..65535 of the PWM's range (at once), for
   panel Panel (0: the first eDP). }
 function SetAmdDmcubBacklight(Gpu: PAmdGpu; Level: Word; Panel: LongWord): Boolean;
 
+{ The ring's mapping let go of (DMCUB itself is the firmware's and keeps
+  running, as Linux's dm_dmub_hw_fini leaves a DMCUB it did not load). }
+procedure CloseAmdDmcub(Gpu: PAmdGpu);
 
 implementation
 
@@ -231,12 +239,46 @@ begin
   AmdLog(Gpu, 'DMCUB: a command was not taken in time');
 end;
 
+function SendAmdDmcubCommandWithReply(Gpu: PAmdGpu; var Command: TDmcubCommand; TimeoutMilliseconds: LongWord): Boolean;
+var
+  State: PDmcubState;
+  Slot: LongWord;
+  Index: LongInt;
+begin
+  Result := False;
+  State := StateOf(Gpu);
+  if State = nil then
+    Exit;
+  Slot := State^.WritePointer;
+  if not SendAmdDmcubCommand(Gpu, Command, TimeoutMilliseconds) then
+    Exit;
+  for Index := 0 to DmcubCommandBytes div 4 - 1 do
+    PLongWord(@Command[0])[Index] := PLongWord(State^.Ring + Slot)[Index];
+  Result := True;
+end;
+
 function SetAmdDmcubBacklight(Gpu: PAmdGpu; Level: Word; Panel: LongWord): Boolean;
 var
   Command: TDmcubCommand;
 begin
   MakeDmcubBacklightCommand(Command, Level, Panel);
   Result := SendAmdDmcubCommand(Gpu, Command, 100);
+end;
+
+procedure CloseAmdDmcub(Gpu: PAmdGpu);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to StateCount - 1 do
+    if StateOwners[Index] = Gpu then
+    begin
+      UnmapDeviceMemory(States[Index].Ring, States[Index].RingBytes);
+      Dec(StateCount);
+      States[Index] := States[StateCount];
+      StateOwners[Index] := StateOwners[StateCount];
+      StateOwners[StateCount] := nil;
+      Exit;
+    end;
 end;
 
 end.

@@ -45,7 +45,8 @@
 
 {
   The Intel GPU's interrupt (docs/architecture/intel-graphics.md, "Bring-up order"), one MSI
-  vector. The handler runs at device level: it turns the master interrupt
+  vector. Before Gen11 (Gen9 LP) the master register and the GT's banks
+  are Gen8's (Drivers.IntelGen8Interrupts); the pipes' are the same. The handler runs at device level: it turns the master interrupt
   off, takes each display pipe's identity bits (acknowledging them) and
   each GT source's identity (through the selector, acknowledging it),
   remembers them, turns the master back on and queues a deferred call;
@@ -90,8 +91,19 @@ procedure SetIntelPmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 procedure SetIntelPmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
 { The display's interrupts on again as at start (after waking). }
 procedure ReenableIntelInterrupts(Gpu: PIntelGpu);
-{ Everything off (before the device is given up or suspended). }
+{ Everything off (before the device is given up or suspended). On Gen9
+  LP (gen8_irq_reset) the pipes powered, the display port, misc and
+  PCU sources too. }
 procedure QuietIntelInterrupts(Gpu: PIntelGpu);
+{ intel_irq_uninstall: quieted, the vector disconnected (the handler has
+  returned when this does), the deferred call cancelled. Passive level. }
+procedure DisconnectIntelInterrupts(Gpu: PIntelGpu);
+{ gen8_irq_power_well_post_enable / _pre_disable: the interrupt
+  registers of the pipes in PipeMask (bit = pipe), which a power well
+  holds, written again after it came on and reset before it goes off.
+  Passive level. }
+procedure RestoreIntelPipeInterrupts(Gpu: PIntelGpu; PipeMask: LongWord);
+procedure ResetIntelPipeInterrupts(Gpu: PIntelGpu; PipeMask: LongWord);
 
 implementation
 
@@ -107,29 +119,61 @@ uses
   Debug.Output,
   Drivers.IntelRegisters,
   Drivers.IntelDisplayRegisters,
-  Drivers.IntelMmio;
+  Drivers.IntelMmio,
+  Drivers.IntelTypecDisplay,
+  Drivers.IntelGen8Interrupts;
 
 const
   PipeEnabledEvents = PipeInterruptVblank or PipeInterruptPlane1FlipDone or PipeInterruptFifoUnderrun;
   IdentityWaitMicroseconds = 100;
   UnderrunsToLog = 8;
   AllMasked = LongWord($FFFFFFFF);
+  { HSW_PWR_WELL_CTL_STATE(SKL_PW_CTL_IDX_PW_2). }
+  Gen9PowerWell2State = LongWord(1) shl 30;
 
 var
   PipeEventRoutine: TIntelPipeEventRoutine;
   EngineEventRoutine: TIntelEngineEventRoutine;
 
+{ Before Gen11 the master register is the display's control register's
+  place (44200h), with the GT's banks in its low bits. }
+function HasGen8Interrupts(Gpu: PIntelGpu): Boolean;
+begin
+  Result := Gpu^.Facts.GraphicsVersion < 11;
+end;
+
+{ Gen9 LP: pipes B and C are in power well 2 (its state bit in
+  HSW_PWR_WELL_CTL2). }
+function PipePowered(Gpu: PIntelGpu; Pipe: LongInt): Boolean;
+begin
+  Result := not Gpu^.Facts.IsGen9LowPower or (Pipe = 0) or
+    ((IntelRead32(Gpu^.Mmio, PowerWellDriverRequests) and Gen9PowerWell2State) <> 0);
+end;
+
+procedure ResetPipeRegisters(Gpu: PIntelGpu; Pipe: LongInt);
+begin
+  IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptMask, Pipe), AllMasked);
+  IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), 0);
+  IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptIdentity, Pipe), AllMasked);
+  IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptIdentity, Pipe), AllMasked);
+end;
+
 procedure QuietIntelInterrupts(Gpu: PIntelGpu);
 var
   Pipe: LongInt;
 begin
-  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, 0);
+  if not HasGen8Interrupts(Gpu) then
+    IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, 0);
   IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, 0);
-  for Pipe := 0 to MaximumIntelPipes - 1 do
+  for Pipe := 0 to Gpu^.Facts.PipeCount - 1 do
+    if PipePowered(Gpu, Pipe) then
+      ResetPipeRegisters(Gpu, Pipe);
+  if HasGen8Interrupts(Gpu) then
   begin
-    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptMask, Pipe), AllMasked);
-    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), 0);
-    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptIdentity, Pipe), AllMasked);
+    QuietGen8GtInterrupts(Gpu);
+    if Gpu^.Facts.IsGen9LowPower then
+      QuietGen8DisplayInterrupts(Gpu);
+    Exit;
   end;
   IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, 0);
   IntelWrite32(Gpu^.Mmio, Gen11RenderInterruptMask, AllMasked);
@@ -190,17 +234,13 @@ begin
   IntelWrite32(Gpu^.Mmio, Dword, Pending);
 end;
 
-procedure TakeDisplayInterrupts(Gpu: PIntelGpu);
+{ The pipes' identities the control (or Gen8 master) word names. }
+procedure TakePipeIdentities(Gpu: PIntelGpu; Control: LongWord);
 var
-  Control: LongWord;
   Pipe: LongInt;
   Identity: LongWord;
 begin
-  Control := IntelRead32(Gpu^.Mmio, DisplayInterruptControl);
-  if Control = 0 then
-    Exit;
-  IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, 0);
-  for Pipe := 0 to MaximumIntelPipes - 1 do
+  for Pipe := 0 to Gpu^.Facts.PipeCount - 1 do
     if (Control and (DisplayInterruptPipeA shl Pipe)) <> 0 then
     begin
       Identity := IntelRead32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptIdentity, Pipe));
@@ -210,7 +250,41 @@ begin
         AtomicOr(Gpu^.PendingPipeEvents[Pipe], Identity);
       end;
     end;
+end;
+
+procedure TakeDisplayInterrupts(Gpu: PIntelGpu);
+var
+  Control: LongWord;
+begin
+  Control := IntelRead32(Gpu^.Mmio, DisplayInterruptControl);
+  if Control = 0 then
+    Exit;
+  IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, 0);
+  TakePipeIdentities(Gpu, Control);
+  TakeIntelTypecInterrupts(Gpu, Control);
   IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, DisplayInterruptEnable);
+end;
+
+{ gen8_irq_handler: the master off, its level indications sampled, the
+  GT's banks and the display pipes taken, the master on again. }
+procedure HandleGen8Interrupt(Gpu: PIntelGpu);
+var
+  Master: LongWord;
+begin
+  IntelWrite32(Gpu^.Mmio, Gen8MasterInterrupt, 0);
+  Master := IntelRead32(Gpu^.Mmio, Gen8MasterInterrupt) and not Gen8MasterInterruptControl;
+  if Master <> 0 then
+  begin
+    AtomicIncrement(Gpu^.InterruptCount);
+    TakeGen8GtInterrupts(Gpu, Master);
+    if (Master and not LongWord(Gen8GtInterrupts)) <> 0 then
+      TakePipeIdentities(Gpu, Master);
+    if ((Master and Gen8DisplayPortInterrupt) <> 0) and Gpu^.Facts.IsGen9LowPower then
+      TakeGen9PortInterrupts(Gpu);
+  end;
+  IntelWrite32(Gpu^.Mmio, Gen8MasterInterrupt, Gen8MasterInterruptControl);
+  if Master <> 0 then
+    QueueDeferredCall(Gpu^.InterruptCall);
 end;
 
 procedure HandleIntelInterrupt(Frame: PTrapFrame; Context: Pointer);
@@ -219,6 +293,11 @@ var
   Master: LongWord;
 begin
   Gpu := PIntelGpu(Context);
+  if HasGen8Interrupts(Gpu) then
+  begin
+    HandleGen8Interrupt(Gpu);
+    Exit;
+  end;
   IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, 0);
   Master := IntelRead32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt);
   if Master <> 0 then
@@ -278,6 +357,11 @@ begin
   PmEvents := LongWord(AtomicExchange(Gpu^.PendingPmEvents, 0));
   if PmEvents <> 0 then
     SignalEvent(Gpu^.WorkerWakeup);
+  { The hotplug thread takes the pins (intel_hpd_irq_handler's work). }
+  if Gpu^.Gen9.PendingHotplugPins <> 0 then
+    SignalEvent(Gpu^.Gen9.HotplugWakeup);
+  if Gpu^.PendingTypecPins <> 0 then
+    SignalEvent(Gpu^.TypecWakeup);
 end;
 
 procedure WritePipeMask(Gpu: PIntelGpu; Pipe: LongInt);
@@ -308,6 +392,11 @@ end;
 
 procedure EnableIntelRenderInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 begin
+  if HasGen8Interrupts(Gpu) then
+  begin
+    EnableGen8RenderInterrupts(Gpu, Bits);
+    Exit;
+  end;
   { Both halves enabled (render high, copy low); both engines' masks
     take the high half, as gen11_gt_irq_postinstall writes them. }
   IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, (Bits shl 16) or Bits);
@@ -317,6 +406,12 @@ end;
 
 procedure EnableIntelVideoInterrupts(Gpu: PIntelGpu; Bits: LongWord; Video0, Video2, VideoEnhancement0: Boolean);
 begin
+  if HasGen8Interrupts(Gpu) then
+  begin
+    { Gen9's second video engine is VCS1 (none on Gen9 LP). }
+    EnableGen8VideoInterrupts(Gpu, Bits, Video0, Video2, VideoEnhancement0);
+    Exit;
+  end;
   { gen11_gt_irq_postinstall: both halves enabled; the masks of the pairs
     with an engine present opened for both halves. }
   IntelWrite32(Gpu^.Mmio, Gen11VideoInterruptEnable, (Bits shl 16) or Bits);
@@ -330,6 +425,11 @@ end;
 
 procedure SetIntelPmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 begin
+  if HasGen8Interrupts(Gpu) then
+  begin
+    SetGen8PmInterrupts(Gpu, Bits);
+    Exit;
+  end;
   { The GT's power management events (GEN11_GPM_WGBOXPERF): the PM
     bits in the upper half (intel_gt_pm_irq.c); masked until asked. }
   IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptEnable, (Bits and $FFFF) shl 16);
@@ -338,7 +438,44 @@ end;
 
 procedure SetIntelPmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
 begin
+  if HasGen8Interrupts(Gpu) then
+  begin
+    SetGen8PmInterruptMask(Gpu, Unmasked);
+    Exit;
+  end;
   IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, ((not Unmasked) and $FFFF) shl 16);
+end;
+
+procedure RestoreIntelPipeInterrupts(Gpu: PIntelGpu; PipeMask: LongWord);
+var
+  Pipe: LongInt;
+  PreviousLevel: TPriorityLevel;
+begin
+  if not Gpu^.InterruptsConnected then
+    Exit;
+  PreviousLevel := AcquireSpinLockAtLevel(Gpu^.PipeInterruptLock, DeviceLevelHighest);
+  for Pipe := 0 to Gpu^.Facts.PipeCount - 1 do
+    if (PipeMask and (LongWord(1) shl Pipe)) <> 0 then
+    begin
+      IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), PipeEnabledEvents);
+      WritePipeMask(Gpu, Pipe);
+      IntelRead32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptMask, Pipe));
+    end;
+  ReleaseSpinLock(Gpu^.PipeInterruptLock, PreviousLevel);
+end;
+
+procedure ResetIntelPipeInterrupts(Gpu: PIntelGpu; PipeMask: LongWord);
+var
+  Pipe: LongInt;
+  PreviousLevel: TPriorityLevel;
+begin
+  if not Gpu^.InterruptsConnected then
+    Exit;
+  PreviousLevel := AcquireSpinLockAtLevel(Gpu^.PipeInterruptLock, DeviceLevelHighest);
+  for Pipe := 0 to Gpu^.Facts.PipeCount - 1 do
+    if (PipeMask and (LongWord(1) shl Pipe)) <> 0 then
+      ResetPipeRegisters(Gpu, Pipe);
+  ReleaseSpinLock(Gpu^.PipeInterruptLock, PreviousLevel);
 end;
 
 procedure ReenableIntelInterrupts(Gpu: PIntelGpu);
@@ -347,13 +484,16 @@ var
 begin
   if not Gpu^.InterruptsConnected then
     Exit;
-  for Pipe := 0 to MaximumIntelPipes - 1 do
-  begin
-    WritePipeMask(Gpu, Pipe);
-    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), PipeEnabledEvents);
-  end;
+  for Pipe := 0 to Gpu^.Facts.PipeCount - 1 do
+    if PipePowered(Gpu, Pipe) then
+    begin
+      WritePipeMask(Gpu, Pipe);
+      IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), PipeEnabledEvents);
+    end;
+  { Gen8: this is the master's enable. }
   IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, DisplayInterruptEnable);
-  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
+  if not HasGen8Interrupts(Gpu) then
+    IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
 end;
 
 function ConnectIntelInterrupts(Gpu: PIntelGpu; PipeEvents: TIntelPipeEventRoutine;
@@ -375,15 +515,27 @@ begin
     DebugEndMessage;
     Exit;
   end;
-  for Pipe := 0 to MaximumIntelPipes - 1 do
+  for Pipe := 0 to Gpu^.Facts.PipeCount - 1 do
   begin
     Gpu^.PipeInterruptsUnmasked[Pipe] := PipeInterruptFifoUnderrun;
     WritePipeMask(Gpu, Pipe);
     IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), PipeEnabledEvents);
   end;
+  { Gen8: this is the master's enable. }
   IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, DisplayInterruptEnable);
-  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
+  if not HasGen8Interrupts(Gpu) then
+    IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
   Gpu^.InterruptsConnected := True;
+end;
+
+procedure DisconnectIntelInterrupts(Gpu: PIntelGpu);
+begin
+  QuietIntelInterrupts(Gpu);
+  if not Gpu^.InterruptsConnected then
+    Exit;
+  DisconnectPciMessageInterrupt(Gpu^.Pci, @HandleIntelInterrupt, Gpu);
+  CancelDeferredCall(Gpu^.InterruptCall);
+  Gpu^.InterruptsConnected := False;
 end;
 
 end.

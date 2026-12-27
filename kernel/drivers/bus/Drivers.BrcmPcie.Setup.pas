@@ -103,6 +103,10 @@ type
     { The bridge is (or may be) in reset: the root complex's registers
       must not be read or written. }
     BridgeInReset: Boolean;
+    { Its link counted in the links up. }
+    LinkCounted: Boolean;
+    { The segment's message controller (a PMipController), nil if none. }
+    Mip: Pointer;
   end;
 
 function ReadHostRegister(Host: PBrcmPcieHost; Offset: LongWord): LongWord;

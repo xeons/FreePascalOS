@@ -198,8 +198,8 @@ begin
   DebugWriteLine('');
   AmdLogEnd;
   if Facts^.HasPowerResourcesD3 or Facts^.RootPortHasPowerResourcesD3 or Facts^.HasAtpx then
-    AmdLog(Gpu, 'the platform can cut this GPU''s power (D3cold, a laptop''s second GPU); the driver never asks it ' +
-      'to, and only powers the GPU up');
+    AmdLog(Gpu, 'the platform can cut this GPU''s power (D3cold, a laptop''s second GPU): runtime pm decides after ' +
+      'the bring-up');
 end;
 
 { The node a power resource list's element names. }

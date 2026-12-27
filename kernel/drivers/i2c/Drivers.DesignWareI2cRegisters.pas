@@ -45,6 +45,9 @@ const
   DwFastLowCount = $20;
   DwInterruptStatus = $2C;
   DwInterruptMask = $30;
+  { IC_SMBUS_INTR_MASK: i2c_dw_init masks the SMBus interrupts (firmware may
+    leave IC_SMBUS on; nothing serves them). }
+  DwSmbusInterruptMask = $CC;
   DwRawInterruptStatus = $34;
   DwReceiveThreshold = $38;
   DwTransmitThreshold = $3C;

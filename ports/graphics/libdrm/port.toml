@@ -1,7 +1,7 @@
 [port]
 name = "libdrm"
 version = "2.4.134"
-revision = 0
+revision = 1
 summary = "The user-space library of the graphics devices (DRM and KMS)"
 description = """
 libdrm wraps the graphics devices' ioctls (docs/Graphics.md): device

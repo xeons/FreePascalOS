@@ -73,6 +73,9 @@ const
   AmdPinInterruptUnmasked = LongWord(1) shl 12;
   AmdPinWakeMask = LongWord(7) shl 13;
   AmdPinLevel = LongWord(1) shl 16;
+  { Linux's OUTPUT_VALUE_OFF and OUTPUT_ENABLE_OFF. }
+  AmdPinOutputValue = LongWord(1) shl 22;
+  AmdPinOutputEnable = LongWord(1) shl 23;
   AmdPinInterruptStatus = LongWord(1) shl 28;
   AmdPinWakeStatus = LongWord(1) shl 29;
   AmdPinPending = AmdPinInterruptStatus or AmdPinWakeStatus;
@@ -95,6 +98,10 @@ function DebounceMicroseconds(Register: LongWord): LongWord;
   Unmasked. The output and wake bits are kept. }
 function ConnectedPinValue(Before: LongWord; LevelTriggered: Boolean; Polarity, Microseconds: LongWord;
   Unmasked: Boolean): LongWord;
+{ A connected pin's register (as it read) given back: its interrupt
+  disabled and masked (Linux's amd_gpio_irq_disable), its status bits
+  written back as 1 (cleared); trigger, debounce, output and wake kept. }
+function DisconnectedPinValue(Register: LongWord): LongWord;
 
 implementation
 
@@ -170,6 +177,11 @@ begin
     Result := Result or AmdPinInterruptUnmasked
   else
     Result := Result and not AmdPinInterruptUnmasked;
+end;
+
+function DisconnectedPinValue(Register: LongWord): LongWord;
+begin
+  Result := (Register and not (AmdPinInterruptEnable or AmdPinInterruptUnmasked)) or AmdPinPending;
 end;
 
 end.

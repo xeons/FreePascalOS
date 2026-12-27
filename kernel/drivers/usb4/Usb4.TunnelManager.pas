@@ -62,6 +62,9 @@ procedure ReconsiderTunnels(var Domain: TUsb4Domain);
 procedure PollTunnels(var Domain: TUsb4Domain);
 { Every tunnel down (unloading, before a host reset). }
 procedure TearDownAllTunnels(var Domain: TUsb4Domain);
+{ Every tunnel down in the order of a stop (Usb4.Teardown): deepest
+  first, DisplayPort, USB3, then PCIe. }
+procedure TearDownTunnelsForStop(var Domain: TUsb4Domain);
 
 implementation
 
@@ -69,6 +72,7 @@ uses
   Abi.SystemCalls,
   Kernel.Clock,
   Io.PciHotplug,
+  Usb4.Teardown,
   Usb4.Routes,
   Usb4.ControlPackets,
   Usb4.Registers,
@@ -435,6 +439,17 @@ begin
   for Index := 0 to Usb4MaximumTunnels - 1 do
     if Domain.TunnelUsed[Index] then
       EndTunnel(Domain, Index, 'down');
+end;
+
+procedure TearDownTunnelsForStop(var Domain: TUsb4Domain);
+var
+  Order: array[0..Usb4MaximumTunnels - 1] of Integer;
+  Count: Integer;
+  Index: Integer;
+begin
+  Count := OrderTunnelTeardown(Domain.Topology, Domain.Tunnels, Domain.TunnelUsed, Order);
+  for Index := 0 to Count - 1 do
+    EndTunnel(Domain, Order[Index], 'down (the host interface''s driver stops)');
 end;
 
 procedure HandleDisplayPortPlug(var Domain: TUsb4Domain; Router: Integer; Adapter: Byte; Unplugged: Boolean);

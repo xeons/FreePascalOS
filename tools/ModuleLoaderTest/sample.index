@@ -1,0 +1,30 @@
+# A module index as scripts/build-modules.py writes it.
+interface 3F09A1C2D4E5B6A7
+module usb-video
+file usb-video.fmod
+class demand
+description USB video class cameras
+depends usb-video-core
+rule usb usb:ic0Eisc01
+module e1000
+file e1000.fmod
+class demand
+rule pci pci:v8086d100E
+rule pci pci:v8086d10D3
+module usb-gamepads
+file usb-gamepads.fmod
+depends usb-core
+depends hid-core
+firmware none/never.bin
+rule usb usb:v045Ep028E device
+rule usb usb:icFFisc5Dip01
+module usb-video-core
+file usb-video-core.fmod
+class boot
+module intel-thermal
+class disabled
+rule acpi acpi:INT3403
+rule acpi acpi:c0C0330
+rule dt dt:brcm,bcm2712-pcie
+rule sub hdaudio:v10EC0256
+rule composite composite:hdmi-audio

@@ -2016,6 +2016,9 @@ const
   { TAbiCoolingDevice.Kind. }
   CoolingAcpiFan = 1;
   CoolingBoardFan = 2;
+  { An ACPI device's own cooling (a fan's driver, a DPTF charger's
+    performance states): driven by the zones whose _ALx lists it, if any. }
+  CoolingAcpiDevice = 3;
   AbiCoolingNameCapacity = 48;
   { TAbiPerformanceState.Flags. }
   PerformanceStateCurrent = $01;
@@ -2393,6 +2396,44 @@ const
   { The number of the output the stream plays on now (N of /dev/audioN;
     for a stream of /dev/audio, the default it followed last). }
   ControlAudioGetOutputNumber = 118;
+  { (CallControlHandleWithData, in and out) The output's equalizer for
+    the route TAbiAudioEqualizer.Route names: what it holds now. }
+  ControlAudioGetEqualizer = 119;
+  { (CallControlHandleWithData, in) The output's equalizer for a route
+    (AudioRoute*), used while the output sounds there: a preamp, up to
+    AudioEqualizerMaximumBands biquads and a limiter, run by the mixer
+    on the sum of the streams before the output's volume. Without
+    AudioEqualizerEnabled the samples pass unchanged.
+    ErrorInvalidArgument for a band that is not stable or a gain out of
+    range. }
+  ControlAudioSetEqualizer = 120;
+  { Where the output sounds now (AudioRoute*): an HD Audio codec's
+    speakers, or its headphones while they are plugged in. }
+  ControlAudioGetRoute = 121;
+  { What the hardware is, for defaults made for a machine: for HD Audio
+    the codec's vendor and device id shl 32 or its subsystem id
+    (10EC0295h shl 32 or F1110006h); 0 when it says nothing. }
+  ControlAudioGetHardwareId = 122;
+
+  { Routes of an output: the one an output without several has; an HD
+    Audio codec's built-in speakers, headphone jack and line out. }
+  AudioRouteMain = 0;
+  AudioRouteSpeaker = 1;
+  AudioRouteHeadphones = 2;
+  AudioRouteLineOut = 3;
+  AudioRouteCount = 4;
+
+  { The equalizer's bands and fixed point (TAbiAudioEqualizer): each
+    band's coefficients are Q28 (1 shl 28 is 1.0) of the difference
+    equation y = B0 x + B1 x1 + B2 x2 - A1 y1 - A2 y2 (A0 divided out);
+    the preamp and the limiter's ceiling are Q24 amplitudes (1 shl 24 is
+    0 dB, the ceiling a fraction of full scale). }
+  AudioEqualizerMaximumBands = 10;
+  AudioEqualizerCoefficientShift = 28;
+  AudioEqualizerGainShift = 24;
+  { TAbiAudioEqualizer.Flags. }
+  AudioEqualizerEnabled = $01;
+  AudioEqualizerLimiter = $02;
 
   AudioOutputKindHdAudio = 1;
   AudioOutputKindAc97 = 2;
@@ -2641,7 +2682,16 @@ const
   RestrictPortConnections = $10;
   { No other process ended, stopped, continued or asked to end. }
   RestrictProcessControl = $20;
+  { Nothing opened, looked at or loaded by path at all (not /lib and
+    /etc either, no device, no library loaded); implies RestrictFileReads
+    and RestrictFileWrites. What a driver host runs under once its
+    driver library is loaded. }
+  RestrictAllFiles = $40;
+  { Every restriction a sandboxed program can still run under (a
+    browser's content process): all but RestrictAllFiles. }
   RestrictionsAll = $3F;
+  { Every flag there is (a driver host's, checked by its relay). }
+  RestrictionsKnown = $7F;
 
   { Protections (CallCommitMemory, CallProtectMemory, TAbiMemoryInformation). }
   MemoryNoAccess = 0;
@@ -2792,6 +2842,14 @@ const
   ErrorMessageTooLong = 90;
   { The volume (or the device) went away: a USB disk was unplugged. }
   ErrorNoDevice = 19;
+  { Nobody answered at the address (an I2C device's, Linux's ENXIO). }
+  ErrorNoSuchAddress = 6;
+  { Too much for one request (a TPM command over 4096 bytes, Linux's
+    E2BIG). }
+  ErrorArgumentListTooLong = 7;
+  { A device answered against its protocol (an SMBus block count out of
+    range, Linux's EPROTO). }
+  ErrorProtocol = 71;
   { Networking (the numbers Linux gives them). }
   ErrorDestinationRequired = 89;
   ErrorProtocolNotSupported = 93;
@@ -2882,6 +2940,10 @@ const
   HandleKindJob = 25;
   { A debug port (CallCreateDebugPort). }
   HandleKindDebugPort = 26;
+  { A user-mode driver's device grant and its interrupt objects
+    (Abi.Drivers.inc). Neither can be passed to another process. }
+  HandleKindDeviceGrant = 27;
+  HandleKindInterrupt = 28;
 
   AbiNameCapacity = 256;
   AbiTextCapacity = 64;
@@ -3257,6 +3319,32 @@ type
     Name: array[0..AbiNameCapacity - 1] of Char;
   end;
   PAbiDirectoryEntry = ^TAbiDirectoryEntry;
+
+  { One biquad of an output's equalizer (Q28, ControlAudioSetEqualizer). }
+  TAbiAudioEqualizerBand = record
+    B0: LongInt;
+    B1: LongInt;
+    B2: LongInt;
+    A1: LongInt;
+    A2: LongInt;
+  end;
+
+  { An output's equalizer for one of its routes. }
+  TAbiAudioEqualizer = record
+    { AudioRoute*. }
+    Route: LongWord;
+    { AudioEqualizer*. }
+    Flags: LongWord;
+    BandCount: LongWord;
+    { Q24 amplitude before the bands (at most 4.0, +12 dB). }
+    Preamp: LongWord;
+    { Q24 fraction of full scale the limiter holds the peaks under (at
+      most 1.0). }
+    LimiterCeiling: LongWord;
+    Reserved: LongWord;
+    Bands: array[0..AudioEqualizerMaximumBands - 1] of TAbiAudioEqualizerBand;
+  end;
+  PAbiAudioEqualizer = ^TAbiAudioEqualizer;
 
   TAbiProcessorDescription = record
     { "GenuineIntel", "AuthenticAMD", "ARM", "Broadcom", ... }
@@ -4373,6 +4461,10 @@ const
   InputEventSwitch = 16;
   InputSwitchLid = 0;
   InputSwitchAdapter = 1;
+  { Value 1: a convertible folded into a tablet (Linux's SW_TABLET_MODE). }
+  InputSwitchTabletMode = 2;
+  { Value 1: docked (Linux's SW_DOCK). }
+  InputSwitchDock = 3;
 
   KeyCodeExtended = $100;
   { A keyboard's media and system keys (USB HID consumer and system
@@ -4405,6 +4497,23 @@ const
   KeyCodeBrightnessUp = KeyCodeNoScanCode + 2;
   { The wireless radio button (airplane mode). }
   KeyCodeAirplaneMode = KeyCodeNoScanCode + 3;
+  { Keys this ABI names by their Linux input code (input-event-codes.h:
+    KEY_*), the platform drivers' keymaps' (Io.SparseKeymaps): a key
+    without a set 1 code is KeyCodeLinuxInput plus its Linux code. }
+  KeyCodeLinuxInput = $400;
+  KeyCodeDisplaySwitch = KeyCodeLinuxInput + 227;
+  KeyCodeKeyboardLightToggle = KeyCodeLinuxInput + 228;
+  KeyCodeKeyboardLightDown = KeyCodeLinuxInput + 229;
+  KeyCodeKeyboardLightUp = KeyCodeLinuxInput + 230;
+  KeyCodeCamera = KeyCodeLinuxInput + 212;
+  KeyCodeScreenLock = KeyCodeLinuxInput + 152;
+  KeyCodeBluetooth = KeyCodeLinuxInput + 237;
+  KeyCodeWirelessLan = KeyCodeLinuxInput + 238;
+  KeyCodeMicrophoneMute = KeyCodeLinuxInput + 248;
+  KeyCodeTouchpadToggle = KeyCodeLinuxInput + $212;
+  KeyCodeTouchpadOn = KeyCodeLinuxInput + $213;
+  KeyCodeTouchpadOff = KeyCodeLinuxInput + $214;
+  KeyCodeRotateLock = KeyCodeLinuxInput + $231;
   ButtonLeft = 1;
   ButtonRight = 2;
   ButtonMiddle = 3;
@@ -4437,3 +4546,6 @@ const
 {$include Abi.Touchpads.inc}
 {$include Abi.Bluetooth.inc}
 {$include Abi.Cameras.inc}
+{$include Abi.Devices.inc}
+{$include Abi.Drivers.inc}
+{$include Abi.HardwareErrors.inc}

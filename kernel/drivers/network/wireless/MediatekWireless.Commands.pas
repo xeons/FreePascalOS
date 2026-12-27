@@ -184,6 +184,14 @@ const
   RxFilterBitSet = $01;
   RxFilterBitClear = $02;
   RxFilterDropOtherBeacon = $800;
+  { mt7921_configure_filter's flags (mt7921.h): MT7921_FILTER_FCSFAIL,
+    _CONTROL, _OTHER_BSS (FIF_FCSFAIL, FIF_CONTROL, FIF_OTHER_BSS; never
+    asked for here: no monitor mode) and MT7921_FILTER_ENABLE, always
+    set. }
+  RxFilterFcsFail = $04;
+  RxFilterControl = $20;
+  RxFilterOtherBss = $40;
+  RxFilterEnable = $80000000;
 
   { Sizes (checked against mt76 by the host test). }
   StationRequestHeaderBytes = 8;

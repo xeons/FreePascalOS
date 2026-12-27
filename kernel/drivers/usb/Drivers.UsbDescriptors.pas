@@ -126,11 +126,46 @@ function FindUsbEndpoint(const UsbInterface: TUsbInterfaceInfo; TransferType: By
 { True if Address (80h set for IN) names an endpoint other than the
   default control endpoint, without reserved bits. }
 function UsbEndpointAddressIsValid(Address: Byte): Boolean;
+{ True if endpoint Address belongs to the interface in any of its
+  settings: setting 0's list, or an endpoint descriptor between its
+  first interface descriptor and the next interface's (Data, Length:
+  the whole configuration descriptor). What closing one interface's
+  endpoints goes by (Linux's usb_disable_interface). }
+function UsbInterfaceHasEndpoint(Data: PByte; Length: LongWord; const UsbInterface: TUsbInterfaceInfo;
+  Address: Byte): Boolean;
 { A few words on what an interface of this class, subclass and protocol
   is, for the log ("HID boot mouse"). }
 function UsbInterfaceKindName(InterfaceClass, Subclass, Protocol: Byte): PChar;
 { "interrupt", "bulk", "isochronous" or "control". }
 function UsbTransferTypeName(Attributes: Byte): PChar;
+
+const
+  MaximumUsbConfigurations = 8;
+  UsbClassCommunications = $02;
+  UsbClassMiscellaneous = $EF;
+
+type
+  { One configuration as usb_choose_configuration looks at it: its
+    bConfigurationValue and its first interface's setting 0 (none if
+    it has no interface). }
+  TUsbConfigurationChoice = record
+    Value: Byte;
+    HasInterface: Boolean;
+    InterfaceClass: Byte;
+    Subclass: Byte;
+    Protocol: Byte;
+  end;
+
+{ usb_choose_configuration (drivers/usb/core/generic.c) for Count
+  configurations in descriptor order: audio takes the first UAC3
+  configuration, else its first; a first configuration that is RNDIS
+  or ActiveSync (when there are others) is taken unless a later one
+  of a class that is not vendor specific (in a device that is not
+  either) comes; else the first such one, else the first. The index
+  chosen, -1 for none (Count 0). The bus power rule (bMaxPower over
+  the port's budget) is not applied: the ports' budgets are not kept. }
+function ChooseUsbConfiguration(DeviceClass: Byte; const Choices: array of TUsbConfigurationChoice;
+  Count: Integer): Integer;
 
 implementation
 
@@ -256,6 +291,34 @@ begin
   Result := nil;
 end;
 
+function UsbInterfaceHasEndpoint(Data: PByte; Length: LongWord; const UsbInterface: TUsbInterfaceInfo;
+  Address: Byte): Boolean;
+var
+  Position: LongWord;
+  Last: LongWord;
+  DescriptorLength: Byte;
+begin
+  if HasEndpointAddress(UsbInterface, Address) then
+    Exit(True);
+  Result := False;
+  if (Data = nil) or (UsbInterface.DescriptorOffset >= Length) then
+    Exit;
+  Last := UsbInterface.DescriptorOffset + UsbInterface.DescriptorLength;
+  if Last > Length then
+    Last := Length;
+  Position := UsbInterface.DescriptorOffset;
+  while Position + 2 <= Last do
+  begin
+    DescriptorLength := Data[Position];
+    if DescriptorLength < 2 then
+      Exit;
+    if (Data[Position + 1] = UsbDescriptorEndpoint) and (DescriptorLength >= 7) and (Position + 7 <= Last) and
+       (Data[Position + 2] = Address) then
+      Exit(True);
+    Position := Position + DescriptorLength;
+  end;
+end;
+
 function FindUsbEndpoint(const UsbInterface: TUsbInterfaceInfo; TransferType: Byte; WantIn: Boolean;
   out Endpoint: TUsbEndpointInfo): Boolean;
 var
@@ -343,6 +406,42 @@ begin
     UsbTransferBulk: Result := 'bulk';
   else
     Result := 'interrupt';
+  end;
+end;
+
+function ChooseUsbConfiguration(DeviceClass: Byte; const Choices: array of TUsbConfigurationChoice;
+  Count: Integer): Integer;
+const
+  ProtocolUac3 = $30;
+var
+  Index: Integer;
+  IsAudio, IsRndis, IsActiveSync: Boolean;
+begin
+  Result := -1;
+  for Index := 0 to Count - 1 do
+  begin
+    IsAudio := Choices[Index].HasInterface and (Choices[Index].InterfaceClass = UsbClassAudio);
+    if IsAudio then
+    begin
+      if Choices[Index].Protocol = ProtocolUac3 then
+        Exit(Index);
+      if Index = 0 then
+        Result := 0;
+      Continue;
+    end;
+    IsRndis := Choices[Index].HasInterface and (Choices[Index].InterfaceClass = UsbClassCommunications) and
+      (Choices[Index].Subclass = 2) and (Choices[Index].Protocol = $FF);
+    IsActiveSync := Choices[Index].HasInterface and (Choices[Index].InterfaceClass = UsbClassMiscellaneous) and
+      (Choices[Index].Subclass = 1) and (Choices[Index].Protocol = 1);
+    { The RNDIS host driver is there: the first RNDIS configuration is
+      kept unless a class one follows. }
+    if (Index = 0) and (Count > 1) and (IsRndis or IsActiveSync) then
+      Result := Index
+    else if (DeviceClass <> UsbClassVendor) and Choices[Index].HasInterface and
+      (Choices[Index].InterfaceClass <> UsbClassVendor) then
+      Exit(Index)
+    else if Result < 0 then
+      Result := Index;
   end;
 end;
 

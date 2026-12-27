@@ -1,0 +1,24 @@
+# The user-mode build of the dual-mode usb-video driver: UVC cameras
+# (the video control interface, with the streaming interface the grant
+# claims along with it). The kernel's build is Drivers.UsbVideo; both
+# share the protocol units (Drivers.Uvc*). Frames go into the camera
+# framework through the relay's camera class, so /dev/cameraN is the
+# same in either mode (docs/architecture/driver-framework-user-mode-u2.md).
+name = "usb-video"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "linux-6.18 drivers/media/usb/uvc"
+mode = ["user", "kernel"]
+protocol = "1"
+host = "per-device"
+memory-limit = "32M"
+
+[[match]]
+bus = "usb"
+class = "0E/01/*"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["camera"]

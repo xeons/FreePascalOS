@@ -81,6 +81,8 @@ uses
   Sys.Kernel,
   Sys.Threads,
   Sys.Power,
+  Sys.PowerSupplies,
+  Sys.ClassDevices,
   Sys.BatteryFigures,
   Sys.Processors,
   Sys.Platform,
@@ -275,7 +277,7 @@ var
   Batteries: TBatteryArray;
   Index: Integer;
 begin
-  Batteries := ListBatteries;
+  Batteries := ListClassBatteries;
   if Length(Batteries) = 0 then
   begin
     WriteLn('Batteries: none');
@@ -291,6 +293,82 @@ begin
         WriteLn(Format('  %-20s health %s, charge cycles %s, %s, %s', ['', BatteryHealthText(Batteries[Index]),
           BatteryCycleText(CycleCount), BatteryVoltageText(PresentVoltage), BatteryRateText(Batteries[Index])]));
     end;
+end;
+
+{ The power supply class's supplies other than batteries (mains, USB-C
+  ports) and the system's state from all of them. }
+procedure ShowPowerSupplies;
+var
+  Supplies: TClassDeviceArray;
+  State: TSystemSupplyState;
+  Index: Integer;
+  Line: string;
+begin
+  Supplies := ListPowerSupplies;
+  SummarizeSupplies(Supplies, State);
+  if State.Supplied then
+    Line := 'on mains'
+  else
+    Line := 'on battery';
+  if State.Percent >= 0 then
+    Line := Line + Format(', %d %%', [State.Percent]);
+  if State.SecondsToEmpty >= 0 then
+    Line := Line + Format(', %d:%.2d left', [State.SecondsToEmpty div 3600, (State.SecondsToEmpty mod 3600) div 60]);
+  if State.SecondsToFull >= 0 then
+    Line := Line + Format(', full in %d:%.2d', [State.SecondsToFull div 3600, (State.SecondsToFull mod 3600) div 60]);
+  WriteLn('Power supplies: ', Line);
+  for Index := 0 to High(Supplies) do
+  begin
+    if Supplies[Index].KindText = 'Battery' then
+      Continue;
+    Line := Format('  %-20s %-8s online %s', [Supplies[Index].Name, Supplies[Index].KindText,
+      ClassAttributeText(Supplies[Index], 'online')]);
+    if HasClassAttribute(Supplies[Index], 'usb_type') then
+      Line := Line + ', ' + ClassAttributeText(Supplies[Index], 'usb_type');
+    if ClassAttributeInteger(Supplies[Index], 'voltage_now', 0) > 0 then
+      Line := Line + Format(', %d mV', [ClassAttributeInteger(Supplies[Index], 'voltage_now', 0) div 1000]);
+    if ClassAttributeInteger(Supplies[Index], 'current_max', 0) > 0 then
+      Line := Line + Format(', up to %d mA', [ClassAttributeInteger(Supplies[Index], 'current_max', 0) div 1000]);
+    WriteLn(Line);
+  end;
+end;
+
+{ The hardware monitors' readings (the processor's, the embedded
+  controller's, the disks'). }
+procedure ShowHardwareMonitors;
+var
+  Monitors: TClassDeviceArray;
+  Index: Integer;
+  Attribute: Integer;
+  Name: string;
+  Line: string;
+begin
+  Monitors := ListClassDevices(DeviceClassHardwareMonitor, 0, True);
+  if Length(Monitors) = 0 then
+    Exit;
+  WriteLn('Sensors:');
+  for Index := 0 to High(Monitors) do
+  begin
+    Line := '';
+    for Attribute := 0 to High(Monitors[Index].Attributes) do
+    begin
+      Name := Monitors[Index].Attributes[Attribute].Name;
+      if Copy(Name, Length(Name) - 5, 6) <> '_input' then
+        Continue;
+      Name := Copy(Name, 1, Length(Name) - 6);
+      if HasClassAttribute(Monitors[Index], Name + '_label') then
+        Name := ClassAttributeText(Monitors[Index], Name + '_label');
+      if Line <> '' then
+        Line := Line + ', ';
+      if Copy(Monitors[Index].Attributes[Attribute].Name, 1, 4) = 'temp' then
+        Line := Line + Name + ' ' + MilliCelsiusText(LongInt(Monitors[Index].Attributes[Attribute].Value))
+      else if Copy(Monitors[Index].Attributes[Attribute].Name, 1, 3) = 'fan' then
+        Line := Line + Name + Format(' %d RPM', [Monitors[Index].Attributes[Attribute].Value])
+      else
+        Line := Line + Name + ' ' + IntToStr(Monitors[Index].Attributes[Attribute].Value);
+    end;
+    WriteLn(Format('  %-8s %-10s %s', [Monitors[Index].Name, ClassAttributeText(Monitors[Index], 'name'), Line]));
+  end;
 end;
 
 procedure ShowCoolingDevices;
@@ -622,6 +700,8 @@ begin
   ShowPerformanceStates;
   ShowThermalZones;
   ShowCoolingDevices;
+  ShowHardwareMonitors;
+  ShowPowerSupplies;
   ShowBatteries;
   ShowWakeSources;
   ShowSleepAndPorts;

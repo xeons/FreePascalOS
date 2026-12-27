@@ -36,6 +36,12 @@ type
     ms_abi_default;
   TUefiSetVariable = function(Name: PWideChar; Vendor: Pointer; Attributes: LongWord; DataSize: QWord;
     Data: Pointer): TUefiStatus; ms_abi_default;
+  TUefiResetSystem = procedure(ResetType: LongWord; Status: TUefiStatus; DataSize: QWord; Data: Pointer);
+    ms_abi_default;
+  TUefiUpdateCapsule = function(CapsuleHeaders: PPointer; CapsuleCount: QWord; ScatterGatherList: QWord): TUefiStatus;
+    ms_abi_default;
+  TUefiQueryCapsuleCapabilities = function(CapsuleHeaders: PPointer; CapsuleCount: QWord; MaximumCapsuleSize: PQWord;
+    ResetType: PLongWord): TUefiStatus; ms_abi_default;
 
 implementation
 

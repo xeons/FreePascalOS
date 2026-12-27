@@ -1,0 +1,32 @@
+# The user-mode build of the dual-mode gamepad-vendor driver: Xbox 360,
+# Xbox One and Series and Sony's pads on USB. The kernel's build
+# (Drivers.UsbGamepads) has the match table (xpad's vendors and Sony's
+# products); in user mode it binds the interface to a relay running
+# this. Generic HID game controllers stay with the kernel's gamepad
+# driver.
+name = "gamepad-vendor"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "linux-6.18 drivers/input/joystick/xpad.c, drivers/hid/hid-sony.c, drivers/hid/hid-playstation.c"
+mode = ["user", "kernel"]
+protocol = "1"
+host = "per-device"
+memory-limit = "16M"
+
+[[match]]
+bus = "usb"
+id = ["usb:v045E"]
+class = "FF/5D/01"
+[[match]]
+bus = "usb"
+id = ["usb:v045E"]
+class = "FF/47/D0"
+[[match]]
+bus = "usb"
+id = ["usb:v054Cp05C4", "usb:v054Cp09CC", "usb:v054Cp0CE6", "usb:v054Cp0DF2", "usb:v054Cp0268", "usb:v054Cp0BA0"]
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["gamepad"]

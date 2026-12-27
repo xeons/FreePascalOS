@@ -34,6 +34,10 @@
                      volume, writing samples, draining
     Audio.Outputs    the outputs there are, their volumes and mutes,
                      and the default one
+    Audio.EqualizerDesign  the output equalizer's bands, response and
+                     text form; what the kernel is given
+    Audio.EqualizerPresets  its built-in presets and defaults
+    Audio.OutputEqualizers  the outputs' equalizers as they are kept
     Audio.Wave       reading and writing PCM WAV files
     Audio.Synthesis  generating tones
     Audio.Filters    state variable and one-pole filters
@@ -57,6 +61,9 @@ uses
   Audio.Formats,
   Audio.Device,
   Audio.Outputs,
+  Audio.EqualizerDesign,
+  Audio.EqualizerPresets,
+  Audio.OutputEqualizers,
   Audio.Wave,
   Audio.Synthesis,
   Audio.Filters,

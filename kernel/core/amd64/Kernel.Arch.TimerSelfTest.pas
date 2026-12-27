@@ -31,7 +31,17 @@
     arrives (never early, by construction) and less than 40 ms late;
     and periodically, where the comparator can, about once per period;
   - where the broadcast is the HPET's, the boot processor itself is
-    woken on time while it waits as if its timer stopped.
+    woken on time while it waits as if its timer stopped. The HPET is
+    the broadcast only where an idle state needs one (no ARAT, or
+    idlebroadcast=force; Kernel.BroadcastTimer): on a machine with ARAT
+    (Apollo Lake, Gemini Lake and nearly every processor since) the
+    check does not run, as nothing there uses that path. Every wait of
+    it is bounded: the processors' own timers stay set as a rescue,
+    RescueNanoseconds after each due time (SetForcedBroadcastRescue),
+    so a broadcast that never comes makes a sleep that much late
+    rather than endless, and the first such sleep ends the check. On a
+    real machine its lateness is a warning (CheckStrictOnly,
+    CheckTiming); the automated runs fail on it.
   Tolerances are wide enough for an emulator on a busy host.
 }
 unit Kernel.Arch.TimerSelfTest;
@@ -68,7 +78,10 @@ const
   OneShotDelayNanoseconds = 5 * NanosecondsPerMillisecond;
   OneShotWaitMilliseconds = 1000;
   LatenessLimitNanoseconds = 40 * NanosecondsPerMillisecond;
-  MissedWakeNanoseconds = 1000 * NanosecondsPerMillisecond;
+  { The processors' own timers in the forced broadcast: this late. A
+    sleep later than half of it was not woken by the HPET. }
+  RescueNanoseconds = 250 * NanosecondsPerMillisecond;
+  MissedWakeNanoseconds = RescueNanoseconds div 2;
   PeriodNanoseconds = 2 * NanosecondsPerMillisecond;
   PeriodicMilliseconds = 100;
   MeasureMicroseconds = 20000;
@@ -205,23 +218,27 @@ begin
   end;
   Check(CurrentProcessor^.Index = 0, 'HPET broadcast: the test thread did not move');
   WasForced := ForcedBroadcastIsOn;
+  SetForcedBroadcastRescue(RescueNanoseconds);
   SetForcedBroadcast(True);
   Before := BroadcastWakeCount;
   Longest := 0;
-  for Index := 1 to SleepCount do
-  begin
+  Index := 0;
+  repeat
     Start := ClockNanoseconds;
     SleepMilliseconds(SleepLength);
     Elapsed := ClockNanoseconds - Start;
     if Elapsed > Longest then
       Longest := Elapsed;
-  end;
+    Inc(Index);
+    { Woken by the rescue, not the HPET: once is enough to know. }
+  until (Index >= SleepCount) or (Elapsed > SleepLength * NanosecondsPerMillisecond + MissedWakeNanoseconds);
   SetForcedBroadcast(WasForced);
+  SetForcedBroadcastRescue(0);
   ExchangeThreadAffinitySet(Thread, OldMask);
-  { More than a second late: not woken at all (a stopped timer takes
-    seconds); less is a timing matter. }
-  Check(Longest <= SleepLength * NanosecondsPerMillisecond + MissedWakeNanoseconds,
-    'HPET broadcast: a sleep on the boot processor ended over a second late (the HPET did not wake it)');
+  { Late by about the rescue time: not woken by the HPET at all; less is
+    a timing matter. }
+  CheckStrictOnly(Longest <= SleepLength * NanosecondsPerMillisecond + MissedWakeNanoseconds,
+    'HPET broadcast: a sleep on the boot processor ended late by its own rescue timer (the HPET did not wake it)');
   CheckTiming(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,
     'HPET broadcast: a sleep on the boot processor ended more than 40 ms late');
   CheckTiming(BroadcastWakeCount > Before, 'HPET broadcast: the boot processor was never woken by it');
@@ -242,8 +259,12 @@ begin
     CheckPeriodic;
   end;
   if BroadcastUsesDevice then
+  begin
     CheckBootProcessorBroadcast;
-  ReportPassed('HPET (counter period, calibration sources, comparator one-shot and periodic, broadcast)');
+    ReportPassed('HPET (counter period, calibration sources, comparator one-shot and periodic, broadcast)');
+  end
+  else
+    ReportPassed('HPET (counter period, calibration sources, comparator one-shot and periodic; not the broadcast timer)');
 end;
 
 end.

@@ -45,7 +45,9 @@ uses
   Drivers.IntelGtTopology,
   Drivers.IntelEngineTypes,
   Drivers.IntelVmBindings,
-  Drivers.IntelDisplayRegisters;
+  Drivers.IntelCacheRules,
+  Drivers.IntelDisplayRegisters,
+  Drivers.IntelGen9State;
 
 const
   { The GPU addresses kept for the GuC at the GGTT's top (Linux's
@@ -59,9 +61,10 @@ const
 
 type
   { The GT's power domains forcewake holds awake (intel_uncore.c's
-    FW_DOMAIN_ID_*): render, the GT's common part, the media boxes. }
+    FW_DOMAIN_ID_*): render, the GT's common part, the media boxes
+    (Gen11+), and Gen9's one media domain. }
   TIntelForcewakeDomain = (ForcewakeRender, ForcewakeGt, ForcewakeVideo0, ForcewakeVideo2,
-    ForcewakeVideoEnhancement0);
+    ForcewakeVideoEnhancement0, ForcewakeMedia);
   TIntelForcewakeDomains = set of TIntelForcewakeDomain;
 
   TIntelGgtt = record
@@ -83,6 +86,9 @@ type
   { What the firmware left lit on a pipe, read back. }
   TIntelPipeReadout = record
     Lit: Boolean;
+    { The transcoder feeding the port (the pipe's own, or
+      IntelTranscoderEdp on display 9 to 11). }
+    Transcoder: LongInt;
     { The DDI port feeding it (port A = 0) and how (DdiMode*), bits per
       colour, DP lanes. }
     Port: LongInt;
@@ -98,8 +104,15 @@ type
     SourceWidth: LongWord;
     SourceHeight: LongWord;
     Scaled: Boolean;
+    { Display 9/10: the first commit shows the mode unscaled
+      (Drivers.IntelPipeUnscale), with these plane 1 watermarks. }
+    Unscale: Boolean;
+    UnscaledWatermarks: array[0..7] of LongWord;
+    UnscaledTransition: LongWord;
     { Plane 1 as the firmware left it. }
     PlaneControl: LongWord;
+    { PLANE_CTL's format as display 11's five bits (27:23) read it. }
+    PlaneFormat: LongWord;
     PlaneColorControl: LongWord;
     PlaneSurface: LongWord;
     PlaneStrideBytes: LongWord;
@@ -132,6 +145,10 @@ type
     ShownFramebuffer: PKmsFramebuffer;
     ShownSourceX: LongWord;
     ShownSourceY: LongWord;
+    { Plane 1's size as the firmware left it (the unscale makes the
+      readout's the mode's): what the stop shows its framebuffer at. }
+    FirmwarePlaneWidth: LongWord;
+    FirmwarePlaneHeight: LongWord;
     PlaneOn: Boolean;
     CursorOn: Boolean;
     { Vblank interrupts wanted. }
@@ -144,6 +161,8 @@ type
     Pci: PPciDevice;
     PciIndex: LongInt;
     Facts: TIntelPlatformFacts;
+    { The caching rules' platform (from the facts: LLC or not). }
+    CachePlatform: TIntelCachePlatform;
     Mmio: TIntelMmio;
     Stolen: TIntelStolenMemory;
     SouthBridge: TIntelSouthBridge;
@@ -159,6 +178,8 @@ type
     DmcAllowed: Boolean;
     GtAllowed: Boolean;
     DumpRegisters: Boolean;
+    { intel.backlight (Gen9 LP's BXT PWM backlight as the system's). }
+    BacklightAllowed: Boolean;
     EnginesAllowed: Boolean;
     SelfTestsAllowed: Boolean;
     ExeclistPairsAllowed: Boolean;
@@ -173,6 +194,17 @@ type
       passive level (resets asked for by timers, contexts let go). }
     WorkerWakeup: TEvent;
     WorkerRunning: Boolean;
+    WorkerEnded: TEvent;
+    { The driver stops (Drivers.IntelGpuStop): its threads end (each
+      signals its Ended event), and commits show the firmware's
+      framebuffer on every pipe instead of turning planes off. }
+    ThreadsStopping: Boolean;
+    ShowFirmwarePlanes: Boolean;
+    { The GT start's thread runs: the driver cannot stop until it is
+      done. }
+    GtStartRunning: Boolean;
+    { The display audio's state (Drivers.IntelAudioPorts), nil if none. }
+    AudioState: Pointer;
     { Interrupts: what the handler saw (atomic bit sets), for the
       deferred call; the pipe interrupts unmasked. }
     InterruptsConnected: Boolean;
@@ -197,6 +229,16 @@ type
     FirmwareEdid: array[0..127] of Byte;
     HasFirmwareEdid: Boolean;
     DmcLoaded: Boolean;
+    { Broxton / Gemini Lake: the resistor calibration (GRC) the PHYs
+      without the resistor copied (display->state.bxt_phy_grc). }
+    BroxtonPhyGrc: LongWord;
+    { Gen9 LP's mode setting, panel power and backlight. }
+    Gen9: TIntelGen9Display;
+    { One GMBUS transfer and one AUX transaction at a time (gmbus_mutex,
+      the AUX channel's lock): the mode set, hotplug and the audio poll
+      all talk to monitors. }
+    GmbusLock: TMutex;
+    AuxLock: TMutex;
     { Forcewake holds (Drivers.IntelForcewake). }
     ForcewakeLock: TMutex;
     ForcewakeHolds: array[TIntelForcewakeDomain] of LongInt;
@@ -205,11 +247,22 @@ type
     Topology: TIntelGtTopology;
     TimestampFrequency: LongWord;
     EngineMask: LongWord;
+    { Display 11-13's Type-C ports and MST (Drivers.IntelTypecDisplay),
+      nil if none: its thread's wakeup and end, and the HPD pins the
+      interrupt took (Type-C port bits, atomic). }
+    TypecDisplay: Pointer;
+    TypecWakeup: TEvent;
+    TypecEnded: TEvent;
+    TypecThreadStarted: Boolean;
+    PendingTypecPins: PtrUInt;
+    PendingTypecLong: PtrUInt;
     { The engines (Drivers.IntelEngines), started when the GT is. }
     Engines: array[0..MaximumIntelEngines - 1] of TIntelEngine;
     GtStarted: Boolean;
     { Software context ids given out (Drivers.IntelHardwareContexts). }
     NextContextId: LongWord;
+    { The 'engine' health reporter (Drivers.IntelEngineReset). }
+    EngineReporter: Pointer;
   end;
 
   { A buffer object's Intel side (TGraphicsBufferObject.DriverData). }
@@ -218,8 +271,11 @@ type
     { Where it is in the GGTT while bound (scanout). }
     GgttNode: TRangeNode;
     GgttBound: Boolean;
-    { What programs said of it (I915Caching*, I915Tiling*, its stride). }
-    Caching: LongWord;
+    { Its cache level, PAT index and cache domains
+      (Drivers.IntelGemDomains), under Lock. }
+    Cache: TIntelCacheState;
+    Lock: TMutex;
+    { What programs said of it (I915Tiling*, its stride). }
     Tiling: LongWord;
     TilingStride: LongWord;
     { The address spaces it is bound in (Drivers.IntelVmBindings). }

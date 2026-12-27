@@ -62,6 +62,11 @@ function ReadGlobalInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boole
 { The number (in the order added) of the I/O APIC serving Gsi, or -1. }
 function IoApicIndexOfGsi(Gsi: LongWord): Integer;
 procedure MaskGlobalInterrupt(Gsi: LongWord);
+{ Sets or clears only the mask bit of Gsi's redirection entry (its
+  vector, destination and mode kept); callable from an interrupt handler
+  (the register lock is taken with interrupts off, at the current
+  level). False if no I/O APIC serves Gsi. }
+function SetGlobalInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
 { Ends a level triggered interrupt with Vector (its entry's vector
   field) at the I/O APIC serving Gsi through its EOI register (version
   20h and later): its Remote IRR is cleared without the local APIC's
@@ -279,6 +284,26 @@ var
 begin
   if FindIoApic(Gsi, Index, Input) then
     WriteRegister(IoApics[Index], RedirectionTableBase + 2 * Input, EntryMasked);
+end;
+
+function SetGlobalInterruptMasked(Gsi: LongWord; Masked: Boolean): Boolean;
+var
+  Index: Integer;
+  Input: LongWord;
+  Low: LongWord;
+  InterruptsWereEnabled: Boolean;
+begin
+  Result := FindIoApic(Gsi, Index, Input);
+  if not Result then
+    Exit;
+  InterruptsWereEnabled := LockRegisters;
+  Low := ReadRegisterLocked(IoApics[Index], RedirectionTableBase + 2 * Input);
+  if Masked then
+    Low := Low or EntryMasked
+  else
+    Low := Low and not EntryMasked;
+  WriteRegisterLocked(IoApics[Index], RedirectionTableBase + 2 * Input, Low);
+  UnlockRegisters(InterruptsWereEnabled);
 end;
 
 procedure EndIoApicInterrupt(Gsi: LongWord; Vector: Byte);

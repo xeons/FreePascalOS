@@ -87,6 +87,10 @@ type
     Arguments: array of string;
     UserName: string;
     Needs: array of string;
+    { Started after these if they are to run (systemd's After=): a
+      service that fails, is not of the mode or is not there holds
+      nothing up, as a need would. }
+    After: array of string;
     Modes: array of string;
     Restart: TRestartPolicy;
     RestartLimit: LongInt;
@@ -137,6 +141,7 @@ begin
   Definition.Arguments := nil;
   Definition.UserName := 'root';
   Definition.Needs := nil;
+  Definition.After := nil;
   Definition.Modes := nil;
   Definition.Restart := RestartOnFailure;
   Definition.CpuWeight := 0;
@@ -328,6 +333,14 @@ begin
       if not IsServiceName(Words[Index]) then
         Exit('"' + Words[Index] + '" cannot name a service');
     Definition.Needs := Words;
+  end
+  else if Key = 'after' then
+  begin
+    SplitWords(Value, Words);
+    for Index := 0 to High(Words) do
+      if not IsServiceName(Words[Index]) then
+        Exit('"' + Words[Index] + '" cannot name a service');
+    Definition.After := Words;
   end
   else if Key = 'modes' then
     SplitWords(Value, Definition.Modes)

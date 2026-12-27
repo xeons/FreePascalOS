@@ -149,6 +149,19 @@ type
     ResetBit: LongWord;
     AuxRegister: LongWord;
     ContextPages: LongWord;
+    { Gen9 (execlists through the ELSP, Gen8's CSB, the Gen9 context
+      image and commands): its interrupt bits' shift in its bank (copy
+      16), the CSB's size and write pointer's dword. }
+    Gen9: Boolean;
+    InterruptShift: LongWord;
+    CsbEntries: LongWord;
+    CsbWriteIndex: LongWord;
+    { Gen9's render engine: the indirect context batch (a page, the
+      L3 workaround's scratch in the next) and its length; the power
+      clock state its contexts ask for. }
+    IndirectContextBatch: TIntelGgttObject;
+    IndirectContextBytes: LongWord;
+    RenderPowerClockState: LongWord;
     StatusPage: TIntelGgttObject;
     { Execlists, under Lock (dispatch level): the CSB's next entry, the
       ports, the contexts with unfinished work, the next order given, the
@@ -188,6 +201,7 @@ type
     Preemptions: QWord;
     Timeslices: QWord;
     Scheduler: TGraphicsScheduler;
+    SchedulerStarted: Boolean;
     { The kernel's own context on it (the self tests, the default image's
       recording). }
     KernelContext: PIntelHardwareContext;

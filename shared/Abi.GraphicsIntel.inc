@@ -59,6 +59,7 @@ const
   DrmI915GemBusy = $17;
   DrmI915GemCreate = $1B;
   DrmI915GemSetDomain = $1F;
+  DrmI915GemSwFinish = $20;
   DrmI915GemSetTiling = $21;
   DrmI915GemGetTiling = $22;
   DrmI915GemMmapGtt = $24;
@@ -79,26 +80,45 @@ const
   DrmI915GemCreateExt = $3C;
 
   { The parameters of DrmIoctlI915Getparam. }
+  I915ParamIrqActive = 1;
+  I915ParamAllowBatchbuffer = 2;
+  I915ParamLastDispatch = 3;
   I915ParamChipsetId = 4;
   I915ParamHasGem = 5;
+  I915ParamNumFencesAvail = 6;
+  I915ParamHasOverlay = 7;
+  I915ParamHasPageflipping = 8;
   I915ParamHasExecbuf2 = 9;
   I915ParamHasBsd = 10;
   I915ParamHasBlt = 11;
+  I915ParamHasRelaxedFencing = 12;
+  I915ParamHasCoherentRings = 13;
+  I915ParamHasExecConstants = 14;
+  I915ParamHasRelaxedDelta = 15;
+  I915ParamHasGen7SolReset = 16;
   I915ParamHasLlc = 17;
   I915ParamHasAliasingPpgtt = 18;
   I915ParamHasWaitTimeout = 19;
+  I915ParamHasSemaphores = 20;
+  I915ParamHasPrimeVmapFlush = 21;
   I915ParamHasVebox = 22;
+  I915ParamHasSecureBatches = 23;
+  I915ParamHasPinnedBatches = 24;
   I915ParamHasExecNoReloc = 25;
   I915ParamHasExecHandleLut = 26;
   I915ParamHasWt = 27;
   I915ParamCmdParserVersion = 28;
+  I915ParamHasCoherentPhysGtt = 29;
   I915ParamMmapVersion = 30;
   I915ParamHasBsd2 = 31;
   I915ParamRevision = 32;
   I915ParamSubsliceTotal = 33;
   I915ParamEuTotal = 34;
   I915ParamHasGpuReset = 35;
+  I915ParamHasResourceStreamer = 36;
   I915ParamHasExecSoftpin = 37;
+  I915ParamHasPooledEu = 38;
+  I915ParamMinEuInPool = 39;
   I915ParamMmapGttVersion = 40;
   I915ParamHasScheduler = 41;
   I915ParamHucStatus = 42;
@@ -232,6 +252,8 @@ const
     (DrmCommandBase + DrmI915GemCreate);
   DrmIoctlI915GemSetDomain = DrmIoctlDirectionWrite or (12 shl DrmIoctlSizeShift) or DrmIoctlType or
     (DrmCommandBase + DrmI915GemSetDomain);
+  DrmIoctlI915GemSwFinish = DrmIoctlDirectionWrite or (4 shl DrmIoctlSizeShift) or DrmIoctlType or
+    (DrmCommandBase + DrmI915GemSwFinish);
   DrmIoctlI915GemSetTiling = DrmIoctlDirectionReadWrite or (16 shl DrmIoctlSizeShift) or DrmIoctlType or
     (DrmCommandBase + DrmI915GemSetTiling);
   DrmIoctlI915GemGetTiling = DrmIoctlDirectionReadWrite or (16 shl DrmIoctlSizeShift) or DrmIoctlType or
@@ -370,6 +392,10 @@ type
   TDrmI915GemBusy = record
     Handle: LongWord;
     Busy: LongWord;
+  end;
+
+  TDrmI915GemSwFinish = record
+    Handle: LongWord;
   end;
 
   TDrmI915GemCaching = record

@@ -136,7 +136,8 @@ uses
   Server.DataFormats,
   Server.CustomPointers,
   Server.Peek,
-  Server.SurfaceScaling;
+  Server.SurfaceScaling,
+  Server.AutoRotation;
 
 constructor TClient.Create(ClientChannel: Int64; ClientProcessId: QWord; ClientUserId: LongWord);
 begin
@@ -321,9 +322,16 @@ begin
   Screen := ScreenByNumber(Number);
   if Screen <> nil then
   begin
-    Reply.Flags := DisplayExists;
-    Reply.Width := Screen^.Device.Width;
-    Reply.Height := Screen^.Device.Height;
+    Reply.Flags := DisplayExists or (LongWord(Ord(Screen^.Rotation)) shl 4);
+    if Number = 0 then
+    begin
+      if CanAutoRotate then
+        Reply.Flags := Reply.Flags or DisplayCanRotate;
+      if RotationLocked then
+        Reply.Flags := Reply.Flags or DisplayRotationLocked;
+    end;
+    Reply.Width := ScreenWidth(Screen);
+    Reply.Height := ScreenHeight(Screen);
     Reply.Value := Screen^.Dpi;
     Reply.Code := Screen^.ScalePercent;
     Reply.Left := Screen^.LogicalBounds.Left;
@@ -396,8 +404,8 @@ var
   Reply: TWindowMessage;
 begin
   Reply := NewMessage(EventWelcome, 0);
-  Reply.Width := Screens[0].Device.Width;
-  Reply.Height := Screens[0].Device.Height;
+  Reply.Width := ScreenWidth(@Screens[0]);
+  Reply.Height := ScreenHeight(@Screens[0]);
   Reply.Value := Screens[0].Dpi;
   Reply.Code := Screens[0].ScalePercent;
   SendToClient(Client, Reply);
@@ -472,6 +480,13 @@ begin
       end;
     RequestDescribeDisplay:
       DescribeScreen(Client, LongInt(Message.Code));
+    RequestSetRotationLock:
+      begin
+        SetRotationLock(Message.Value <> 0);
+        if (Message.Flags and DisplayRemember) <> 0 then
+          RememberRotationLock;
+        DescribeScreen(Client, 0);
+      end;
     RequestSetDisplayMode:
       begin
         Screen := ScreenByNumber(LongInt(Message.Code));

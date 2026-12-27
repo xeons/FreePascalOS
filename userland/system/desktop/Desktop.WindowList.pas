@@ -80,13 +80,25 @@ type
 
   TWindowListEvent = procedure of object;
 
+  { A program whose last window went: kept a while, for the crash
+    dialog (Desktop.CrashDialogs), which may hear of the crash after its
+    windows have gone. }
+  TGoneProgram = record
+    ProcessId: QWord;
+    Title: string;
+    ProgramName: string;
+    GoneAt: QWord;
+  end;
+
   TWindowList = class
   private
     FWindows: array of TTaskWindow;
     FExtras: array of TWindowExtras;
+    FGone: array of TGoneProgram;
     { The windows' numbers, the one active last first. }
     FActivationOrder: TLongWordArray;
     FOnChange: TWindowListEvent;
+    procedure NoteGone(const Window: TTaskWindow);
     procedure NoteActivation(Id: LongWord);
     function ExtrasIndex(Id: LongWord; Make: Boolean): LongInt;
     function GetCount: LongInt;
@@ -99,6 +111,12 @@ type
     function IndexOf(Id: LongWord): LongInt;
     { The first window of process ProcessId, or -1. }
     function IndexOfProcess(ProcessId: QWord): LongInt;
+    { Whether process ProcessId has a window, or had one until a moment
+      ago (GoneProgramReach): its title and program name then. }
+    function ProcessHadWindow(ProcessId: QWord; out Title, ProgramName: string): Boolean;
+    { A window covers its display (full screen) and has the keyboard: a
+      game or a film the shell puts nothing in front of. }
+    function FullScreenIsActive: Boolean;
     { Whether window Index has a button: shown, or minimized. }
     function HasButton(Index: LongInt): Boolean;
     { Takes an EventShellWindowOverlay or an EventShellThumbnailButton. }
@@ -124,9 +142,66 @@ implementation
 
 uses
   SysUtils,
+  Sys.Time,
   Desktop.ProgramIdentity,
   Desktop.TaskIcons,
   Desktop.Report;
+
+const
+  GoneProgramReach = 120 * 1000;
+  GoneProgramLimit = 32;
+
+procedure TWindowList.NoteGone(const Window: TTaskWindow);
+var
+  Gone: TGoneProgram;
+  Index: LongInt;
+begin
+  { Only the program's last window says what it was. }
+  for Index := 0 to High(FWindows) do
+    if (FWindows[Index].ProcessId = Window.ProcessId) and (FWindows[Index].Id <> Window.Id) then
+      Exit;
+  Gone.ProcessId := Window.ProcessId;
+  Gone.Title := Window.Title;
+  Gone.ProgramName := Window.ProgramName;
+  Gone.GoneAt := UptimeMilliseconds;
+  Insert(Gone, FGone, Length(FGone));
+  if Length(FGone) > GoneProgramLimit then
+    Delete(FGone, 0, 1);
+end;
+
+function TWindowList.ProcessHadWindow(ProcessId: QWord; out Title, ProgramName: string): Boolean;
+var
+  Index: LongInt;
+begin
+  Title := '';
+  ProgramName := '';
+  Index := IndexOfProcess(ProcessId);
+  if Index >= 0 then
+  begin
+    Title := FWindows[Index].Title;
+    ProgramName := FWindows[Index].ProgramName;
+    Exit(True);
+  end;
+  for Index := High(FGone) downto 0 do
+    if (FGone[Index].ProcessId = ProcessId) and (UptimeMilliseconds - FGone[Index].GoneAt < GoneProgramReach) then
+    begin
+      Title := FGone[Index].Title;
+      ProgramName := FGone[Index].ProgramName;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function TWindowList.FullScreenIsActive: Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(FWindows) do
+    if (FWindows[Index].Flags and (ShellWindowFullScreen or ShellWindowActive or ShellWindowVisible)) =
+       (ShellWindowFullScreen or ShellWindowActive or ShellWindowVisible) then
+      Exit(True);
+  Result := False;
+end;
 
 function IndexOfLongWord(const List: TLongWordArray; Value: LongWord): LongInt;
 var
@@ -234,6 +309,7 @@ begin
   if Index < 0 then
     Exit;
   ProcessId := FWindows[Index].ProcessId;
+  NoteGone(FWindows[Index]);
   while Index < High(FWindows) do
   begin
     FWindows[Index] := FWindows[Index + 1];

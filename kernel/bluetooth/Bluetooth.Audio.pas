@@ -17,25 +17,28 @@
 }
 
 {
-  A2DP source: headphones and speakers as a sound output.
+  A2DP source: headphones and speakers as a sound output, the media
+  side of it. As Linux keeps the transport in the kernel and BlueZ the
+  signalling in bluetoothd, here the signalling is the Bluetooth
+  service's and the encoding stays with the mixer, so no period
+  crosses into a process.
 
   The output (kind Bluetooth, Io.AudioOutput) is registered when the
   controller is found, so the mixer knows it from the start; with no
   headphones streaming it plays into nothing, at the pace of the clock.
-  While it plays, the controller's thread takes the ring's frames as the
-  clock goes (48 kHz), encodes them in SBC (Bluetooth.Sbc) and sends
-  them in media packets on the stream's media channel.
 
-  The stream (AVDTP over L2CAP PSM 19h): as initiator, after the
-  headphones paired or connected, Discover their stream end points, Get
-  Capabilities of a sink with SBC, Set Configuration
-  (Bluetooth.A2dpCodec chooses), Open, and open the media channel. As
-  acceptor, headphones that connect by themselves do the same to our
-  source end point. Start goes when the mixer starts the output (or the
-  headphones ask), Suspend when it stops.
-
-  No absolute volume (AVRCP): the mixer scales the samples. One stream
-  at a time.
+  The Bluetooth service does AVDTP (Discover, Get Capabilities, Set
+  Configuration, Open; profiles/audio/avdtp.c and a2dp.c), opens the
+  media channel through /dev/l2cap and hands it here with the SBC
+  configuration it agreed (ControlL2capHandToA2dp). While the output
+  plays and the service has said the stream started (AVDTP Start
+  accepted: SetMediaStreaming), the controller's thread takes the
+  ring's frames as the clock goes, encodes them in SBC (Bluetooth.Sbc)
+  and sends them in media packets on that channel. The mixer starting
+  or stopping the output is told to the service
+  (BluetoothEventMediaWanted) so it sends Start or Suspend; told again
+  every 2 s while the two differ, so a restarted service catches up.
+  The channel outlives the service: a crash does not stop the sound.
 
     [bluetooth] A2DP 'WH-1000XM4': SBC 48 kHz joint stereo, 16 blocks, 8 subbands, bitpool 53, 119-byte frames, 7 a packet
 }
@@ -47,10 +50,26 @@ unit Bluetooth.Audio;
 interface
 
 uses
-  Bluetooth.Connections;
+  Abi.SystemCalls,
+  Bluetooth.Connections,
+  Bluetooth.L2cap;
+
+type
+  { The media channel closed (the sink or the link went). }
+  TMediaGone = procedure(Context: Pointer);
 
 procedure StartBluetoothAudio;
-procedure ConnectAudio(Connection: PConnection);
+{ The service hands an opened AVDTP media channel over with the SBC
+  configuration agreed; False if one plays already or it is not
+  usable. }
+function TakeMediaChannel(Channel: PL2capChannel; const Configuration: TAbiA2dpConfiguration; Gone: TMediaGone;
+  Context: Pointer): Boolean;
+{ The service closes the stream: the channel is its own again. }
+procedure ReleaseMediaChannel(Channel: PL2capChannel);
+{ AVDTP Start accepted (True) or Suspend (False). }
+procedure SetMediaStreaming(Channel: PL2capChannel; Streaming: Boolean);
+function MediaChannelStreaming(Channel: PL2capChannel): Boolean;
+function GetMediaConfiguration(Channel: PL2capChannel; out Configuration: TAbiA2dpConfiguration): Boolean;
 procedure StopAudioOnConnection(Connection: PConnection);
 { The thread, lock held: encodes and sends what the clock says is due;
   True while the output plays (the thread then comes back soon). }
@@ -59,19 +78,17 @@ function ServiceBluetoothAudio: Boolean;
 implementation
 
 uses
-  Abi.SystemCalls,
   Runtime.Memory,
-  Memory.KernelHeap,
   Kernel.Clock,
   Io.AudioOutput,
   Bluetooth.Definitions,
   Bluetooth.Packets,
   Bluetooth.Controller,
   Bluetooth.Devices,
-  Bluetooth.L2cap,
   Bluetooth.SbcFrames,
   Bluetooth.Sbc,
   Bluetooth.A2dpCodec,
+  Bluetooth.MediaPacing,
   Bluetooth.UserEvents,
   Debug.Output;
 
@@ -80,34 +97,17 @@ const
   MaximumPacket = 1024;
   { ACL slots left free for everything else. }
   ReservedSlots = 8;
+  { How often the service is told again that the mixer and the stream
+    differ. }
+  WantedRepeatMilliseconds = 2000;
 
 type
-  TStreamState = (
-    StreamIdle,
-    StreamDiscovering,
-    StreamGettingCapabilities,
-    StreamConfiguring,
-    StreamOpening,
-    { Open: the media channel is being opened (by us or them). }
-    StreamWaitMedia,
-    StreamOpen,
-    StreamStarting,
-    StreamStreaming,
-    StreamSuspending);
-
   PAudioLink = ^TAudioLink;
   TAudioLink = record
     Connection: PConnection;
-    Signalling: PL2capChannel;
     Media: PL2capChannel;
-    State: TStreamState;
-    Label_: Byte;
-    PendingSignal: Byte;
-    Points: array[0..7] of TStreamEndPoint;
-    PointCount: Integer;
-    PointIndex: Integer;
-    RemotePoint: Byte;
-    Codec: TSbcCodecBytes;
+    Streaming: Boolean;
+    Agreed: TAbiA2dpConfiguration;
     Configuration: TSbcConfiguration;
     Encoder: TSbcEncoder;
     FrameSamples: LongWord;
@@ -119,22 +119,29 @@ type
     PacketFrames: LongWord;
     PacketLength: LongWord;
     PacketsSent: QWord;
-    PacketsDropped: QWord;
+    { What may wait to be sent, and the bitpool (Bluetooth.MediaPacing). }
+    Pacing: TMediaPacing;
+    { The bitpool the configuration chose (each start begins there). }
+    NegotiatedBitpool: LongInt;
+    Gone: TMediaGone;
+    GoneContext: Pointer;
+    { When the service was last told what the mixer wants. }
+    WantedToldAt: QWord;
+    WantedTold: Boolean;
   end;
 
 var
   Output: PAudioOutput;
   { Set on the mixer's thread, read on ours. }
   Playing: Boolean;
-  WantsStart: Boolean;
   PlayStart: QWord;
   PlayedFrames: QWord;
   Link: TAudioLink;
   LinkInUse: Boolean;
-  SignallingHandlers: TChannelHandlers;
   MediaHandlers: TChannelHandlers;
   Samples: array[0..2 * 16 * 8 - 1] of SmallInt;
-  SignalBuffer: array[0..63] of Byte;
+  { Times the clock was moved on because the thread was held up. }
+  ClockResets: QWord;
 
 { --- The output ------------------------------------------------------------------- }
 
@@ -143,7 +150,6 @@ begin
   PlayedFrames := 0;
   PlayStart := UptimeMilliseconds;
   Playing := True;
-  WantsStart := True;
   if BluetoothController <> nil then
     WakeController(BluetoothController);
 end;
@@ -151,7 +157,6 @@ end;
 procedure OutputStop(Context: Pointer);
 begin
   Playing := False;
-  WantsStart := False;
   if BluetoothController <> nil then
     WakeController(BluetoothController);
 end;
@@ -179,60 +184,7 @@ begin
     Output := RegisterAudioOutput(Routines, nil);
 end;
 
-{ --- Signalling -------------------------------------------------------------------- }
-
-procedure SendSignal(Data: PByte; Length: LongWord);
-begin
-  SendOnChannel(Link.Signalling, Data, Length);
-end;
-
-function NewLabel: Byte;
-begin
-  Link.Label_ := (Link.Label_ + 1) and $0F;
-  Result := Link.Label_;
-end;
-
-{ A command with one stream end point parameter (and Extra after it). }
-procedure SendCommand(Signal: Byte; Point: Byte);
-var
-  Packet: array[0..2] of Byte;
-begin
-  Packet[0] := NewLabel shl 4;
-  Packet[1] := Signal;
-  Packet[2] := Point shl 2;
-  Link.PendingSignal := Signal;
-  if Signal = AvdtpDiscover then
-    SendSignal(@Packet[0], 2)
-  else
-    SendSignal(@Packet[0], 3);
-end;
-
-procedure SendSetConfiguration;
-var
-  Writer: TPacketWriter;
-begin
-  StartWriter(Writer, @SignalBuffer[0], SizeOf(SignalBuffer));
-  PutByte(Writer, NewLabel shl 4);
-  PutByte(Writer, AvdtpSetConfiguration);
-  PutByte(Writer, Link.RemotePoint shl 2);
-  PutByte(Writer, OurStreamEndPoint shl 2);
-  PutStreamCapabilities(Writer, Link.Codec, False);
-  Link.PendingSignal := AvdtpSetConfiguration;
-  SendSignal(@SignalBuffer[0], Writer.Length);
-end;
-
-procedure Answer(TransactionLabel, Signal, MessageType: Byte; Data: PByte; Length: LongWord);
-var
-  Packet: array[0..31] of Byte;
-begin
-  Packet[0] := (TransactionLabel shl 4) or MessageType;
-  Packet[1] := Signal;
-  if Length > 30 then
-    Length := 30;
-  if Length > 0 then
-    CopyMemory(@Packet[2], Data, Length);
-  SendSignal(@Packet[0], 2 + Length);
-end;
+{ --- The media channel ------------------------------------------------------------ }
 
 procedure WriteStreamInfo;
 var
@@ -244,11 +196,15 @@ begin
   DebugWrite('A2DP ''');
   if Device <> nil then
     DebugWrite(@Device^.Name[0]);
-  DebugWrite(''': SBC 48 kHz ');
+  if Link.Configuration.FrequencyIndex = 3 then
+    DebugWrite(''': SBC 48 kHz ')
+  else
+    DebugWrite(''': SBC 44.1 kHz ');
   case Link.Configuration.ChannelMode of
     SbcModeJointStereo: DebugWrite('joint stereo');
     SbcModeStereo: DebugWrite('stereo');
     SbcModeDualChannel: DebugWrite('dual channel');
+    SbcModeMono: DebugWrite('mono');
   end;
   DebugWrite(', ');
   DebugWriteDecimal(Link.Configuration.Blocks);
@@ -264,330 +220,178 @@ begin
   DebugEndMessage;
 end;
 
-function PrepareEncoder: Boolean;
+{ The agreed values as the encoder's configuration; False for values
+  SBC does not have, or a rate the mixer does not play (48 kHz, there is
+  no resampling here). }
+function ConfigurationOf(const Agreed: TAbiA2dpConfiguration; out Configuration: TSbcConfiguration): Boolean;
 begin
-  Result := StartSbcEncoder(Link.Encoder, Link.Configuration);
+  ZeroMemory(@Configuration, SizeOf(Configuration));
+  if Agreed.SamplingFrequency <> AudioOutputRate then
+    Exit(False);
+  Configuration.FrequencyIndex := 3;
+  Result := (Agreed.ChannelMode <= SbcModeJointStereo) and (Agreed.Blocks in [4, 8, 12, 16]) and
+    (Agreed.Subbands in [4, 8]) and (Agreed.Allocation <= SbcAllocationSnr) and (Agreed.Bitpool >= 2) and
+    (Agreed.Bitpool <= Agreed.MaximumBitpool) and (Agreed.MinimumBitpool <= Agreed.Bitpool);
+  Configuration.ChannelMode := Agreed.ChannelMode;
+  Configuration.Blocks := Agreed.Blocks;
+  Configuration.Subbands := Agreed.Subbands;
+  Configuration.Allocation := Agreed.Allocation;
+  Configuration.Bitpool := Agreed.Bitpool;
+end;
+
+procedure PrepareEncoder;
+begin
+  StartSbcEncoder(Link.Encoder, Link.Configuration);
   Link.FrameSamples := SbcFrameSamples(Link.Configuration);
   Link.FrameLength := SbcFrameLength(Link.Configuration);
   Link.PacketFrames := 0;
   Link.PacketLength := 0;
 end;
 
-procedure MediaReady;
-var
-  Device: PKnownDevice;
+{ The frames a media packet holds at the frame length now. }
+procedure FitFramesInPacket;
 begin
-  Link.State := StreamOpen;
+  if Link.Media = nil then
+    Exit;
   Link.FramesPerPacket := FramesPerPacket(Link.Media^.RemoteMtu, Link.FrameLength);
   if Link.FramesPerPacket * Link.FrameLength + MediaHeaderLength > MaximumPacket then
     Link.FramesPerPacket := (MaximumPacket - MediaHeaderLength) div Link.FrameLength;
-  WriteStreamInfo;
-  Device := Link.Connection^.Device;
-  if Device <> nil then
-  begin
-    Device^.Flags := Device^.Flags or BluetoothDeviceAudioActive or BluetoothDeviceIsAudio;
-    PostBluetoothEvent(BluetoothEventProfiles, Device^.Address, Device^.AddressType, 0, Device^.Flags, 0,
-      @Device^.Name[0]);
-  end;
-  if Playing then
-    WantsStart := True;
 end;
 
-procedure NextCapabilities;
+{ The stream (re)starts, as PipeWire's media sink starts a transport:
+  the encoder afresh at the negotiated bitpool, a new sequence from 0;
+  the timestamp goes on counting samples, as it does there. }
+procedure StreamStarted;
 begin
-  while Link.PointIndex < Link.PointCount do
-  begin
-    if Link.Points[Link.PointIndex].IsSink and not Link.Points[Link.PointIndex].InUse and
-       (Link.Points[Link.PointIndex].MediaType = MediaTypeAudio) then
-    begin
-      Link.State := StreamGettingCapabilities;
-      SendCommand(AvdtpGetCapabilities, Link.Points[Link.PointIndex].Identifier);
-      Exit;
-    end;
-    Inc(Link.PointIndex);
-  end;
-  DebugBeginMessage;
-  DebugWriteTag('bluetooth');
-  DebugWriteLine('A2DP: the device has no free audio sink that takes SBC at 48 kHz');
-  DebugEndMessage;
-  Link.State := StreamIdle;
+  Link.Streaming := True;
+  Link.Configuration.Bitpool := Link.NegotiatedBitpool;
+  PrepareEncoder;
+  FitFramesInPacket;
+  Link.Sequence := 0;
+  Link.PacketsSent := 0;
+  ClockResets := 0;
+  StartMediaPacing(Link.Pacing, Link.Agreed.MinimumBitpool, Link.Configuration.Bitpool, UptimeMilliseconds);
 end;
 
-procedure HandleResponse(Signal, MessageType: Byte; Data: PByte; Length: LongWord);
-var
-  Capability: TSbcCodecBytes;
+{ The pacing changed the bitpool: from the next frame on (a packet
+  boundary: none is half filled). }
+procedure FollowBitpool;
 begin
-  if MessageType <> AvdtpAccept then
-  begin
-    if Link.State = StreamGettingCapabilities then
-    begin
-      Inc(Link.PointIndex);
-      NextCapabilities;
-      Exit;
-    end;
-    if Link.State = StreamStarting then
-      Link.State := StreamOpen
-    else if Link.State = StreamSuspending then
-      Link.State := StreamStreaming
-    else
-      Link.State := StreamIdle;
-    Exit;
-  end;
-  case Signal of
-    AvdtpDiscover:
-      if Link.State = StreamDiscovering then
-      begin
-        Link.PointCount := ParseStreamEndPoints(Data, Length, Link.Points);
-        Link.PointIndex := 0;
-        NextCapabilities;
-      end;
-    AvdtpGetCapabilities, AvdtpGetAllCapabilities:
-      if Link.State = StreamGettingCapabilities then
-      begin
-        if FindSbcCapability(Data, Length, Capability) and
-           ChooseSbcConfiguration(Capability, Link.Configuration, Link.Codec) then
-        begin
-          Link.RemotePoint := Link.Points[Link.PointIndex].Identifier;
-          Link.State := StreamConfiguring;
-          SendSetConfiguration;
-        end
-        else
-        begin
-          Inc(Link.PointIndex);
-          NextCapabilities;
-        end;
-      end;
-    AvdtpSetConfiguration:
-      if Link.State = StreamConfiguring then
-      begin
-        PrepareEncoder;
-        Link.State := StreamOpening;
-        SendCommand(AvdtpOpen, Link.RemotePoint);
-      end;
-    AvdtpOpen:
-      if Link.State = StreamOpening then
-      begin
-        Link.State := StreamWaitMedia;
-        Link.Media := OpenL2capChannel(Link.Connection, PsmAvdtp, @MediaHandlers, nil);
-      end;
-    AvdtpStart:
-      if Link.State = StreamStarting then
-      begin
-        Link.State := StreamStreaming;
-        Link.Timestamp := 0;
-      end;
-    AvdtpSuspend:
-      if Link.State = StreamSuspending then
-        Link.State := StreamOpen;
-  end;
+  Link.Configuration.Bitpool := Link.Pacing.Bitpool;
+  Link.Encoder.Configuration.Bitpool := Link.Pacing.Bitpool;
+  Link.FrameLength := SbcFrameLength(Link.Configuration);
+  FitFramesInPacket;
 end;
 
-procedure HandleCommand(TransactionLabel, Signal: Byte; Data: PByte; Length: LongWord);
-var
-  Reply: array[0..23] of Byte;
-  Writer: TPacketWriter;
-  Codec: TSbcCodecBytes;
-  Configuration: TSbcConfiguration;
-begin
-  case Signal of
-    AvdtpDiscover:
-      begin
-        Reply[0] := (OurStreamEndPoint shl 2) or (Ord(Link.State >= StreamConfiguring) shl 1);
-        { Audio, source. }
-        Reply[1] := MediaTypeAudio shl 4;
-        Answer(TransactionLabel, Signal, AvdtpAccept, @Reply[0], 2);
-      end;
-    AvdtpGetCapabilities, AvdtpGetAllCapabilities:
-      begin
-        OurSbcCapability(Codec);
-        StartWriter(Writer, @Reply[0], SizeOf(Reply));
-        PutStreamCapabilities(Writer, Codec, False);
-        Answer(TransactionLabel, Signal, AvdtpAccept, @Reply[0], Writer.Length);
-      end;
-    AvdtpSetConfiguration:
-      begin
-        if (Length >= 2) and FindSbcCapability(Data + 2, Length - 2, Codec) and
-           ReadSbcConfiguration(Codec, Configuration) and (Link.State in [StreamIdle, StreamDiscovering,
-           StreamGettingCapabilities]) then
-        begin
-          Link.RemotePoint := Data[1] shr 2;
-          Link.Codec := Codec;
-          Link.Configuration := Configuration;
-          PrepareEncoder;
-          Link.State := StreamOpening;
-          Answer(TransactionLabel, Signal, AvdtpAccept, nil, 0);
-        end
-        else
-        begin
-          { Category media codec, "unsupported configuration". }
-          Reply[0] := CapabilityMediaCodec;
-          Reply[1] := $29;
-          Answer(TransactionLabel, Signal, AvdtpReject, @Reply[0], 2);
-        end;
-      end;
-    AvdtpGetConfiguration:
-      begin
-        StartWriter(Writer, @Reply[0], SizeOf(Reply));
-        PutStreamCapabilities(Writer, Link.Codec, False);
-        Answer(TransactionLabel, Signal, AvdtpAccept, @Reply[0], Writer.Length);
-      end;
-    AvdtpOpen:
-      begin
-        Link.State := StreamWaitMedia;
-        Answer(TransactionLabel, Signal, AvdtpAccept, nil, 0);
-      end;
-    AvdtpStart:
-      begin
-        if Link.State in [StreamOpen, StreamStarting] then
-        begin
-          Link.State := StreamStreaming;
-          Link.Timestamp := 0;
-        end;
-        Answer(TransactionLabel, Signal, AvdtpAccept, nil, 0);
-      end;
-    AvdtpSuspend:
-      begin
-        if Link.State in [StreamStreaming, StreamSuspending] then
-          Link.State := StreamOpen;
-        Answer(TransactionLabel, Signal, AvdtpAccept, nil, 0);
-      end;
-    AvdtpClose, AvdtpAbort:
-      begin
-        Answer(TransactionLabel, Signal, AvdtpAccept, nil, 0);
-        if Link.Media <> nil then
-          CloseL2capChannel(Link.Media);
-        Link.Media := nil;
-        Link.State := StreamIdle;
-      end;
-    AvdtpDelayReport:
-      Answer(TransactionLabel, Signal, AvdtpAccept, nil, 0);
-  else
-    Answer(TransactionLabel, Signal, AvdtpGeneralReject, nil, 0);
-  end;
-end;
-
-procedure SignallingReceived(Channel: PL2capChannel; Data: PByte; Length: LongWord);
-var
-  TransactionLabel, PacketType, MessageType, Signal: Byte;
-begin
-  if (Length < 2) or (Channel <> Link.Signalling) then
-    Exit;
-  TransactionLabel := Data[0] shr 4;
-  PacketType := (Data[0] shr 2) and 3;
-  MessageType := Data[0] and 3;
-  { Only single packets. }
-  if PacketType <> 0 then
-    Exit;
-  Signal := Data[1] and $3F;
-  if MessageType = AvdtpCommand then
-    HandleCommand(TransactionLabel, Signal, Data + 2, Length - 2)
-  else if Signal = Link.PendingSignal then
-    HandleResponse(Signal, MessageType, Data + 2, Length - 2);
-end;
-
-procedure SignallingOpened(Channel: PL2capChannel);
-begin
-  if (Channel = Link.Signalling) and Channel^.Outgoing then
-  begin
-    Link.State := StreamDiscovering;
-    SendCommand(AvdtpDiscover, 0);
-  end;
-end;
-
-procedure ForgetLink;
+procedure SetAudioActive(Active: Boolean);
 var
   Device: PKnownDevice;
 begin
-  if not LinkInUse then
+  if Link.Connection = nil then
     Exit;
-  Device := nil;
-  if Link.Connection <> nil then
-  begin
-    Device := Link.Connection^.Device;
-    Link.Connection^.Audio := nil;
-  end;
-  if Device <> nil then
+  Device := Link.Connection^.Device;
+  if Device = nil then
+    Exit;
+  if Active then
+    Device^.Flags := Device^.Flags or BluetoothDeviceAudioActive or BluetoothDeviceIsAudio
+  else
     Device^.Flags := Device^.Flags and not BluetoothDeviceAudioActive;
-  LinkInUse := False;
-  Link.State := StreamIdle;
-  Link.Connection := nil;
+  PostBluetoothEvent(BluetoothEventProfiles, Device^.Address, Device^.AddressType, 0, Device^.Flags, 0,
+    @Device^.Name[0]);
 end;
 
-procedure SignallingClosed(Channel: PL2capChannel);
+procedure ForgetLink(TellOwner: Boolean);
+var
+  Gone: TMediaGone;
+  Context: Pointer;
 begin
-  if Channel <> Link.Signalling then
+  if not LinkInUse then
     Exit;
-  Link.Signalling := nil;
-  if Link.Media <> nil then
-    CloseL2capChannel(Link.Media);
+  SetAudioActive(False);
+  if Link.Connection <> nil then
+    Link.Connection^.Audio := nil;
+  Gone := Link.Gone;
+  Context := Link.GoneContext;
+  LinkInUse := False;
   Link.Media := nil;
-  ForgetLink;
+  Link.Connection := nil;
+  Link.Streaming := False;
+  if TellOwner and Assigned(Gone) then
+    Gone(Context);
 end;
 
 procedure MediaOpened(Channel: PL2capChannel);
 begin
-  if Channel = Link.Media then
-    MediaReady;
 end;
 
-procedure MediaClosed(Channel: PL2capChannel);
-begin
-  if Channel <> Link.Media then
-    Exit;
-  Link.Media := nil;
-  if Link.State >= StreamWaitMedia then
-    Link.State := StreamIdle;
-end;
-
+{ A sink sends nothing on the media channel (delay reports go on the
+  signalling channel). }
 procedure MediaReceived(Channel: PL2capChannel; Data: PByte; Length: LongWord);
 begin
 end;
 
-function AcceptAvdtp(Channel: PL2capChannel): Boolean;
+procedure MediaClosed(Channel: PL2capChannel);
 begin
-  Result := False;
-  if not IsPaired(Channel^.Connection^.Device) then
-    Exit;
-  if not LinkInUse then
-  begin
-    ZeroMemory(@Link, SizeOf(Link));
-    LinkInUse := True;
-    Link.Connection := Channel^.Connection;
-    Link.Connection^.Audio := @Link;
-    Link.Signalling := Channel;
-    Channel^.Handlers := @SignallingHandlers;
-    Result := True;
-  end
-  else if (Link.Connection = Channel^.Connection) and (Link.Media = nil) and (Link.Signalling <> nil) then
-  begin
-    { The second channel is the media one. }
-    Link.Media := Channel;
-    Channel^.Handlers := @MediaHandlers;
-    Result := True;
-  end;
+  if LinkInUse and (Channel = Link.Media) then
+    ForgetLink(True);
 end;
 
-procedure ConnectAudio(Connection: PConnection);
+function TakeMediaChannel(Channel: PL2capChannel; const Configuration: TAbiA2dpConfiguration; Gone: TMediaGone;
+  Context: Pointer): Boolean;
+var
+  Sbc: TSbcConfiguration;
 begin
-  if LinkInUse or Connection^.IsLe then
+  Result := False;
+  if LinkInUse or not ChannelIsOpen(Channel) or not ConfigurationOf(Configuration, Sbc) then
     Exit;
   ZeroMemory(@Link, SizeOf(Link));
   LinkInUse := True;
-  Link.Connection := Connection;
-  Connection^.Audio := @Link;
-  Link.Signalling := OpenL2capChannel(Connection, PsmAvdtp, @SignallingHandlers, nil);
-  if Link.Signalling = nil then
-    ForgetLink;
+  Link.Connection := Channel^.Connection;
+  Link.Connection^.Audio := @Link;
+  Link.Media := Channel;
+  Link.Agreed := Configuration;
+  Link.Agreed.Streaming := 0;
+  Link.Configuration := Sbc;
+  Link.NegotiatedBitpool := Sbc.Bitpool;
+  Link.Gone := Gone;
+  Link.GoneContext := Context;
+  Channel^.Handlers := @MediaHandlers;
+  Channel^.Context := @Link;
+  PrepareEncoder;
+  FitFramesInPacket;
+  WriteStreamInfo;
+  SetAudioActive(True);
+  Result := True;
+end;
+
+procedure ReleaseMediaChannel(Channel: PL2capChannel);
+begin
+  if LinkInUse and (Channel = Link.Media) then
+    ForgetLink(False);
+end;
+
+function MediaChannelStreaming(Channel: PL2capChannel): Boolean;
+begin
+  Result := LinkInUse and (Channel = Link.Media) and Link.Streaming;
+end;
+
+function GetMediaConfiguration(Channel: PL2capChannel; out Configuration: TAbiA2dpConfiguration): Boolean;
+begin
+  ZeroMemory(@Configuration, SizeOf(Configuration));
+  Result := LinkInUse and (Channel = Link.Media);
+  if not Result then
+    Exit;
+  Configuration := Link.Agreed;
+  Configuration.Streaming := Ord(Link.Streaming);
+  Configuration.Bitpool := Link.Configuration.Bitpool;
+  Configuration.PacketsSent := LongWord(Link.PacketsSent);
+  Configuration.PacketsDropped := LongWord(Link.Pacing.Dropped);
 end;
 
 procedure StopAudioOnConnection(Connection: PConnection);
 begin
   if LinkInUse and (Link.Connection = Connection) then
-  begin
-    Link.Signalling := nil;
-    Link.Media := nil;
-    ForgetLink;
-  end;
+    ForgetLink(True);
 end;
 
 { --- Streaming ------------------------------------------------------------------- }
@@ -607,22 +411,38 @@ begin
   end;
 end;
 
+{ Media packets of ours waiting in the ACL queue. }
+function QueuedMediaPackets: LongWord;
+var
+  Fragments: LongWord;
+begin
+  { A packet is this many fragments (with L2CAP's 4-byte header). }
+  Fragments := (Link.PacketLength + 4 + AclFragmentLimit(False) - 1) div AclFragmentLimit(False);
+  if Fragments = 0 then
+    Fragments := 1;
+  Result := QueuedAclFragments(Link.Connection^.Handle) div Fragments;
+end;
+
 procedure FlushPacket;
 var
   Writer: TPacketWriter;
+  BitpoolChanged: Boolean;
 begin
   if Link.PacketFrames = 0 then
     Exit;
   StartWriter(Writer, @Link.Packet[0], MediaHeaderLength);
   PutMediaHeader(Writer, Link.Sequence, Link.Timestamp, Link.PacketFrames);
-  if (FreeAclSlots > ReservedSlots) and SendOnChannel(Link.Media, @Link.Packet[0], Link.PacketLength) then
-    Inc(Link.PacketsSent)
-  else
-    Inc(Link.PacketsDropped);
+  { A packet that would wait behind several others is not sent (the
+    radio is not keeping up); the bitpool follows. }
+  if MediaPacketGoes(Link.Pacing, QueuedMediaPackets, UptimeMilliseconds, BitpoolChanged) and
+     (FreeAclSlots > ReservedSlots) and SendOnChannel(Link.Media, @Link.Packet[0], Link.PacketLength) then
+    Inc(Link.PacketsSent);
   Inc(Link.Sequence);
   Inc(Link.Timestamp, Link.PacketFrames * Link.FrameSamples);
   Link.PacketFrames := 0;
   Link.PacketLength := 0;
+  if BitpoolChanged then
+    FollowBitpool;
 end;
 
 procedure EncodeFrame;
@@ -641,27 +461,73 @@ begin
     FlushPacket;
 end;
 
-procedure DriveSignalling;
+{ What the stream that ends went through, for a report on its sound:
+    [bluetooth] A2DP stream suspended: 812 packets, 3 not sent, bitpool 51 (lowered 1, raised 0), clock moved on 0 times }
+procedure WriteStreamSummary;
 begin
-  if not LinkInUse or (Link.Signalling = nil) then
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite('A2DP stream suspended: ');
+  DebugWriteDecimal(Link.PacketsSent);
+  DebugWrite(' packets, ');
+  DebugWriteDecimal(Link.Pacing.Dropped);
+  DebugWrite(' not sent, bitpool ');
+  DebugWriteDecimal(Link.Pacing.Bitpool);
+  DebugWrite(' (lowered ');
+  DebugWriteDecimal(Link.Pacing.Lowered);
+  DebugWrite(', raised ');
+  DebugWriteDecimal(Link.Pacing.Raised);
+  DebugWrite('), clock moved on ');
+  DebugWriteDecimal(ClockResets);
+  DebugWriteLine(' times');
+  DebugEndMessage;
+end;
+
+{ Tells the service what the mixer wants of the stream (Start or
+  Suspend), once, and again every 2 s while the two differ. }
+procedure DriveSignalling;
+var
+  Device: PKnownDevice;
+  Now: QWord;
+begin
+  if not LinkInUse or (Link.Media = nil) then
     Exit;
-  if Playing and WantsStart and (Link.State = StreamOpen) then
+  if Playing = Link.Streaming then
   begin
-    WantsStart := False;
-    Link.State := StreamStarting;
-    SendCommand(AvdtpStart, Link.RemotePoint);
-  end
-  else if not Playing and (Link.State = StreamStreaming) then
+    Link.WantedTold := False;
+    Exit;
+  end;
+  Now := UptimeMilliseconds;
+  if Link.WantedTold and (Now - Link.WantedToldAt < WantedRepeatMilliseconds) then
+    Exit;
+  Link.WantedTold := True;
+  Link.WantedToldAt := Now;
+  Device := Link.Connection^.Device;
+  if Device <> nil then
+    PostBluetoothEvent(BluetoothEventMediaWanted, Device^.Address, Device^.AddressType, 0, Ord(Playing), 0,
+      @Device^.Name[0]);
+end;
+
+procedure SetMediaStreaming(Channel: PL2capChannel; Streaming: Boolean);
+begin
+  if not LinkInUse or (Channel <> Link.Media) or (Streaming = Link.Streaming) then
+    Exit;
+  if Streaming then
+    StreamStarted
+  else
   begin
     FlushPacket;
-    Link.State := StreamSuspending;
-    SendCommand(AvdtpSuspend, Link.RemotePoint);
+    WriteStreamSummary;
+    Link.Streaming := False;
   end;
+  Link.WantedTold := False;
 end;
 
 function ServiceBluetoothAudio: Boolean;
 var
+  Now: QWord;
   Due: QWord;
+  Readable: QWord;
   Chunk: LongWord;
   PeriodBefore: QWord;
   Streaming: Boolean;
@@ -670,16 +536,25 @@ begin
   Result := Playing;
   if not Playing or (Output = nil) then
     Exit;
-  Due := (UptimeMilliseconds - PlayStart) * (AudioOutputRate div 1000);
-  { The thread was held up for long: skip what is past. }
-  if Due > PlayedFrames + AudioOutputRate then
-    PlayedFrames := Due - AudioPeriodFrames;
-  Streaming := LinkInUse and (Link.State = StreamStreaming) and (Link.Media <> nil) and (Link.FrameSamples > 0);
+  Now := UptimeMilliseconds;
+  Due := (Now - PlayStart) * (AudioOutputRate div 1000);
+  { Held up for long (the thread, or the mixer): the time is lost, the
+    sound goes on from where it was rather than jump ahead into periods
+    the mixer has not written. }
+  if Due > PlayedFrames + AudioOutputRate div 4 then
+  begin
+    PlayStart := Now - PlayedFrames div (AudioOutputRate div 1000);
+    Due := PlayedFrames;
+    Inc(ClockResets);
+  end;
+  { Only what the mixer has written. }
+  Readable := ReadableFrames(PlayedFrames, Due, AudioFramesMixed(Output));
+  Streaming := LinkInUse and Link.Streaming and (Link.Media <> nil) and (Link.FrameSamples > 0);
   if Streaming then
     Chunk := Link.FrameSamples
   else
     Chunk := 128;
-  while PlayedFrames + Chunk <= Due do
+  while PlayedFrames + Chunk <= Readable do
   begin
     if Streaming then
     begin
@@ -695,13 +570,9 @@ end;
 
 procedure StartAudioHandlers;
 begin
-  SignallingHandlers.Opened := @SignallingOpened;
-  SignallingHandlers.Received := @SignallingReceived;
-  SignallingHandlers.Closed := @SignallingClosed;
   MediaHandlers.Opened := @MediaOpened;
   MediaHandlers.Received := @MediaReceived;
   MediaHandlers.Closed := @MediaClosed;
-  RegisterL2capServer(PsmAvdtp, @AcceptAvdtp);
 end;
 
 end.

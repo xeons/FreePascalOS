@@ -80,6 +80,10 @@ type
       Processes.ImageLoader's), so a load that fails takes back its own
       regions and nothing else. 0 for every other region. }
     LoadTag: QWord;
+    { Pages a device lent (RegionKindSection from a device's map): how
+      the processor caches them, MappingWriteCombining or MappingUncached
+      (0: write-back, as every other region). }
+    CacheMapping: LongWord;
   end;
   PUserRegion = ^TUserRegion;
 

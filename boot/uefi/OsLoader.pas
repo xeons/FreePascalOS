@@ -23,8 +23,10 @@
     1. Find the framebuffer and the ACPI tables.
     2. Read the options and the kernel executable from the boot volume,
        or from a server when booting from the network
-       (Loader.NetworkBoot), and load the kernel; a network boot also
-       reads the system volume's image into memory (the RAM disk).
+       (Loader.NetworkBoot), and load the kernel; then the boot set,
+       the driver modules the kernel links before it has a disk
+       (Loader.BootSet); a network boot also reads the system volume's
+       image into memory (the RAM disk).
     3. Allocate the boot information record and the kernel boot stack.
     4. Build the initial page tables.
     5. Capture the final memory map and exit boot services.
@@ -48,12 +50,15 @@ uses
   Loader.Options,
   Loader.BootMenu,
   Loader.NetworkBoot,
+  Loader.BootSet,
   Loader.KernelImage,
   Loader.Graphics,
   Loader.MemoryMap,
   Loader.Clock,
+  Loader.FirmwareResources,
   Loader.Arch.PageTables,
-  Loader.Arch.Handoff;
+  Loader.Arch.Handoff,
+  Boot.ProgressMarks;
 
 const
   KernelFilePath = '\FreePascalOS\kernel.elf';
@@ -237,13 +242,19 @@ begin
 
   if DescribeFramebuffer(BootInformation^.Framebuffer) then
   begin
+    SetConsoleColor(EfiTextColorWhite);
     PrintText('Framebuffer: ');
     PrintDecimal(BootInformation^.Framebuffer.Width);
     PrintText(' x ');
     PrintDecimal(BootInformation^.Framebuffer.Height);
     PrintText(' at ');
     PrintHexadecimal(BootInformation^.Framebuffer.PhysicalBase);
+    PrintText(', ');
+    PrintDecimal(BootInformation^.Framebuffer.PixelsPerScanLine);
+    PrintText(' pixels a line, format ');
+    PrintDecimal(BootInformation^.Framebuffer.PixelFormat);
     PrintLine('');
+    SetConsoleColor(EfiTextColorLightGray);
   end
   else
     PrintLine('Framebuffer: none (serial output only)');
@@ -253,6 +264,7 @@ begin
   BootInformation^.FirmwareTime := ReadFirmwareTime;
   BootInformation^.FirmwareRuntimeServices := QWord(FirmwareSystemTable^.RuntimeServices);
   BootInformation^.FirmwareRuntimeRangeCount := 0;
+  RecordFirmwareResources(BootInformation^);
   LoadLocalOptions(BootInformation^);
   BootingFromNetwork := StartBootFromNetwork(BootInformation^);
   RunBootMenu(BootInformation^);
@@ -289,6 +301,7 @@ begin
   BootInformation^.KernelImage.VirtualBase := KernelImage.VirtualBase;
   BootInformation^.KernelImage.SizeInBytes := KernelImage.SizeInBytes;
 
+  LoadBootSet(BootInformation^, BootingFromNetwork);
   if BootingFromNetwork then
     LoadSystemImage(BootInformation^);
 
@@ -312,8 +325,11 @@ begin
   BootInformation^.PageTableRoot := PageTableRoot;
   BootInformation^.PhysicalMemoryWindowBase := PhysicalMemoryWindowBase;
 
+  DrawBootMark(BootInformation^.Framebuffer, PByte(BootInformation^.Framebuffer.PhysicalBase),
+    BootMarkLoaderDrew);
   PrintLine('Starting kernel...');
 
+  PrintLine('Leaving the firmware''s boot services...');
   Result := ExitBootServicesAndRecordMemoryMap(BootInformation^);
   if EfiIsError(Result) then
   begin
@@ -322,6 +338,8 @@ begin
   end;
 
   { From here on the firmware console is gone and nothing may fail. }
+  DrawBootMark(BootInformation^.Framebuffer, PByte(BootInformation^.Framebuffer.PhysicalBase),
+    BootMarkLeftFirmware);
   BootStackTopVirtual := PhysicalMemoryWindowBase + BootStackPhysicalBase + BootStackSizeInBytes;
   BootInformationVirtual := PhysicalMemoryWindowBase + BootInformationAddress;
   TransferControlToKernel(PageTableRoot, BootStackTopVirtual, BootInformationVirtual,

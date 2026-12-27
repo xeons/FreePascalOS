@@ -74,7 +74,8 @@ uses
   Configuration.PageRanges,
   Configuration.Printers,
   Configuration.ScoreTables,
-  Configuration.HighScores;
+  Configuration.HighScores,
+  Configuration.EqualizerPresets;
 
 implementation
 

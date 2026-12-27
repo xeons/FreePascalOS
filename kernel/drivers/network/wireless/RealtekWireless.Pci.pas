@@ -89,6 +89,10 @@ procedure FinishPcie(Device: PRealtekDevice);
 procedure ConnectInterrupt(Device: PRealtekDevice);
 procedure StartInterrupts(Device: PRealtekDevice);
 procedure StopInterrupts(Device: PRealtekDevice);
+{ rtw89_pci_free_irq (a driver's stop): the interrupt masked and
+  disconnected, the poll timer and deferred calls out of the way.
+  Passive level. }
+procedure DisconnectInterrupt(Device: PRealtekDevice);
 { Sends a command (Data: H2C header and payload). Waits for room in the
   ring up to WaitMilliseconds; False if there was none. Any level up
   to dispatch (WaitMilliseconds 0 then). }
@@ -120,7 +124,9 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PciMessageInterrupts,
+  Io.PciLineInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   RealtekWireless.Models,
   RealtekWireless.Registers,
   RealtekWireless.PciRegisters,
@@ -241,7 +247,7 @@ begin
   if Device^.RingsAllocated then
     Exit(True);
   InitializeSpinLock(Device^.RingLock);
-  GetPciDmaAttributes(Device^.Pci, Device^.Dma);
+  GetPciFunctionDmaAttributes(Device^.Pci, Device^.Dma);
   { The descriptors carry 40-bit addresses. }
   LimitDmaBusAddresses(Device^.Dma, QWord(1) shl 40);
   for Channel := 0 to TransmitChannelCount - 1 do
@@ -882,6 +888,16 @@ begin
   CancelTimer(Device^.PollTimer);
   CancelDeferredCall(Device^.PollCall);
   CancelDeferredCall(Device^.ServiceCall);
+end;
+
+procedure DisconnectInterrupt(Device: PRealtekDevice);
+begin
+  if not Device^.RingsAllocated then
+    Exit;
+  StopInterrupts(Device);
+  if Device^.InterruptKind <> PciInterruptNone then
+    DisconnectPciInterrupt(Device^.Pci, @HandleInterrupt, Device);
+  Device^.InterruptKind := PciInterruptNone;
 end;
 
 end.

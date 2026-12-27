@@ -85,9 +85,20 @@ type
     IsTypeC: Boolean;
     IsThunderbolt: Boolean;
     LaneReversal: Boolean;
+    { The hotplug line is inverted (hpd_invert, BDB 196 on; Broxton and
+      Gemini Lake honour it). }
+    HotplugInverted: Boolean;
+    { The HDMI voltage swing entry (hdmi_level_shifter_value, BDB 158
+      on), -1 for the platform's default. }
+    HdmiLevelShift: LongInt;
     { The highest DP link rate the board allows (0: no limit), in Linux's
       units (10 kbit/s per lane: 162000 is RBR, 810000 HBR3). }
     MaximumLinkRate: LongWord;
+    { The highest HDMI TMDS clock (kHz, hdmi_max_data_rate, BDB 204 on;
+      0: the platform's) and DP lanes (dp_max_lane_count + 1, BDB 244
+      on; 0: no limit). }
+    HdmiMaximumClock: LongWord;
+    DpMaximumLanes: LongWord;
   end;
 
   { The panel's power sequencing, in 100 microsecond units (Linux's
@@ -119,10 +130,34 @@ type
   end;
 
   TIntelBacklight = record
+    { The panel's entry was read; Present: its type is PWM
+      (BDB_BACKLIGHT_TYPE_PWM, Linux's vbt.backlight.present). }
     Valid: Boolean;
+    Present: Boolean;
     PwmFrequencyHertz: Word;
     ActiveLow: Boolean;
     MinimumBrightness: Byte;
+    { The PWM controller (BDB 191 on; 0 before), which on Broxton and
+      Gemini Lake also names the panel power sequencer; the brightness
+      the firmware starts at (0-255). }
+    Controller: LongInt;
+    BrightnessLevel: Word;
+  end;
+
+  { The eDP block's other per-panel fields (struct bdb_edp). }
+  TIntelEdpPanel = record
+    { 18, 24 or 30; 0 if the VBT says nothing. }
+    BitsPerPixel: LongWord;
+    { The fast link training parameters: kHz (0 unknown), lanes,
+      DP_TRAIN_VOLTAGE_SWING_LEVEL_n and PRE_EMPH_LEVEL_n as 0-3. }
+    FastLinkRate: LongWord;
+    FastLinkLanes: LongWord;
+    FastLinkSwing: LongWord;
+    FastLinkPreEmphasis: LongWord;
+    { struct edp_pwm_delays (BDB 186 on, 100 us units); Linux reads but
+      does not use them. }
+    PwmOnToBacklightEnable: Word;
+    BacklightDisableToPwmOff: Word;
   end;
 
   TIntelVbt = record
@@ -134,7 +169,11 @@ type
     { The panel entry (0..15) or NoVbtPanel. }
     PanelType: LongInt;
     PowerSequence: TIntelPanelPowerSequence;
+    { The eDP panel wants the low voltage swing table
+      (edp_vswing_preemph's nibble for the panel is 0, BDB 173 on). }
+    EdpLowSwing: Boolean;
     Backlight: TIntelBacklight;
+    EdpPanel: TIntelEdpPanel;
     PanelTimings: TIntelPanelTimings;
     { The panel type said "match the EDID's product" (0FFh), which this
       parser does not do: entry 0 is used, as Linux's fallback. }
@@ -185,7 +224,8 @@ const
 implementation
 
 uses
-  Runtime.Memory;
+  Runtime.Memory,
+  Drivers.IntelVbtPanel;
 
 const
   VbtSignature = '$VBT';
@@ -208,14 +248,16 @@ const
   ChildDvoPort = 16;
   ChildDdcPin = 19;
   ChildFlags0 = 23;
+  ChildHdmiLevelShift = 7;
   ChildAuxChannel = 25;
   ChildTypeCFlags = 33;
+  { hdmi_max_data_rate in bits 7:5 of the level shifter's byte;
+    dp_max_lane_count in bits 7:6 of the flags byte. }
+  HdmiMaximumClocks: array[0..7] of LongWord = (0, 297000, 165000, 594000, 340000, 300000, 0, 0);
   ChildMaximumLinkRate = 38;
   ChildMinimumBytes = 26;
 
-  EdpPowerSequenceBytes = 10;
   GenericDtdEntryBytes = 28;
-  BacklightEntryMinimumBytes = 6;
   PanelTypes = 16;
   PanelTypeProductId = $FF;
 
@@ -384,6 +426,14 @@ begin
   Parsed.DdcPin := Child[ChildDdcPin];
   Parsed.AuxChannel := Child[ChildAuxChannel];
   Parsed.LaneReversal := (Version >= 184) and ((Child[ChildFlags0] and $02) <> 0);
+  Parsed.HotplugInverted := (Version >= 196) and ((Child[ChildFlags0] and $10) <> 0);
+  Parsed.HdmiLevelShift := -1;
+  if Version >= 158 then
+    Parsed.HdmiLevelShift := Child[ChildHdmiLevelShift] and $1F;
+  if Version >= 204 then
+    Parsed.HdmiMaximumClock := HdmiMaximumClocks[Child[ChildHdmiLevelShift] shr 5];
+  if Version >= 244 then
+    Parsed.DpMaximumLanes := (Child[ChildFlags0] shr 6) + 1;
   Parsed.IsDisplayPort := (Parsed.DeviceType and VbtDeviceDisplayPort) <> 0;
   Parsed.IsEdp := Parsed.IsDisplayPort and ((Parsed.DeviceType and VbtDeviceInternalConnector) <> 0);
   Parsed.IsHdmi := ((Parsed.DeviceType and VbtDeviceTmdsDvi) <> 0) and
@@ -439,39 +489,6 @@ begin
     Vbt.PanelTypeFromProductId := True;
     Vbt.PanelType := 0;
   end;
-end;
-
-procedure ParsePowerSequence(var Vbt: TIntelVbt; Block: PByte; BlockSize: LongWord);
-var
-  Entry: PByte;
-begin
-  if (Block = nil) or (Vbt.PanelType = NoVbtPanel) or
-     (LongWord(Vbt.PanelType + 1) * EdpPowerSequenceBytes > BlockSize) then
-    Exit;
-  Entry := Block + LongWord(Vbt.PanelType) * EdpPowerSequenceBytes;
-  Vbt.PowerSequence.PowerUpToAux := ReadWord(Entry);
-  Vbt.PowerSequence.BacklightOnDelay := ReadWord(Entry + 2);
-  Vbt.PowerSequence.BacklightOffDelay := ReadWord(Entry + 4);
-  Vbt.PowerSequence.PowerDownDelay := ReadWord(Entry + 6);
-  Vbt.PowerSequence.PowerCycleDelay := ReadWord(Entry + 8);
-  Vbt.PowerSequence.Valid := True;
-end;
-
-procedure ParseBacklight(var Vbt: TIntelVbt; Block: PByte; BlockSize: LongWord);
-var
-  EntrySize: LongWord;
-  Entry: PByte;
-begin
-  if (Block = nil) or (BlockSize < 1) or (Vbt.PanelType = NoVbtPanel) then
-    Exit;
-  EntrySize := Block[0];
-  if (EntrySize < BacklightEntryMinimumBytes) or (1 + LongWord(Vbt.PanelType + 1) * EntrySize > BlockSize) then
-    Exit;
-  Entry := Block + 1 + LongWord(Vbt.PanelType) * EntrySize;
-  Vbt.Backlight.ActiveLow := (Entry[0] and $04) <> 0;
-  Vbt.Backlight.PwmFrequencyHertz := ReadWord(Entry + 1);
-  Vbt.Backlight.MinimumBrightness := Entry[3];
-  Vbt.Backlight.Valid := True;
 end;
 
 procedure ParseGenericDtd(var Vbt: TIntelVbt; Block: PByte; BlockSize: LongWord);
@@ -538,9 +555,9 @@ begin
   Block := FindBlock(Bdb, BdbSize, BlockLfpOptions, BlockSize);
   ParsePanelType(Vbt, Block, BlockSize);
   Block := FindBlock(Bdb, BdbSize, BlockEdp, BlockSize);
-  ParsePowerSequence(Vbt, Block, BlockSize);
+  ParseVbtEdp(Vbt, Block, BlockSize);
   Block := FindBlock(Bdb, BdbSize, BlockLfpBacklight, BlockSize);
-  ParseBacklight(Vbt, Block, BlockSize);
+  ParseVbtBacklight(Vbt, Block, BlockSize);
   if Vbt.Version >= 229 then
   begin
     Block := FindBlock(Bdb, BdbSize, BlockGenericDtd, BlockSize);

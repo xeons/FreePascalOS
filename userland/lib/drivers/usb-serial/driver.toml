@@ -1,0 +1,55 @@
+# USB serial adapters in user mode: CDC ACM, FTDI (SIO to the FT232H and
+# the HP types), Silicon Labs CP210x, WCH CH340/CH341, Prolific PL2303. Each port is
+# published to the serial port class through the relay and becomes
+# /dev/serialN, with the serial port ABI of the kernel's own ports
+# (docs/architecture/driver-framework-user-mode-u3.md).
+name = "usb-serial"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "linux-7.3 drivers/usb/serial/ftdi_sio.c (divisors translated), cp210x.c, ch341.c, pl2303.c (read), drivers/usb/class/cdc-acm.c (read)"
+mode = ["user"]
+protocol = "1"
+host = "per-device"
+memory-limit = "16M"
+
+# CDC ACM: the communications interface (the data interface is claimed
+# with it through the union descriptor).
+[[match]]
+bus = "usb"
+class = "02/02/*"
+
+# FTDI: every vendor interface of FTDI's vendor id (FT232R/FT232BM 6001,
+# FT2232 6010, FT4232H 6011, FT232H 6014, FT-X 6015 and the products
+# that keep FTDI's id); a chip whose bcdDevice is none of the UARTs'
+# (an FT4222's bridge) is refused at the start.
+[[match]]
+bus = "usb"
+id = ["usb:v0403"]
+class = "FF/*/*"
+
+# Silicon Labs CP210x: CP2101-4/CP2102N, CP2105, CP2108, and their
+# common rebadgings.
+[[match]]
+bus = "usb"
+id = ["usb:v10C4pEA60", "usb:v10C4pEA61", "usb:v10C4pEA63", "usb:v10C4pEA70", "usb:v10C4pEA71", "usb:v10C4pEA7A", "usb:v10C4pEA7B"]
+
+# WCH CH340/CH341 and the IDs Linux knows them by.
+[[match]]
+bus = "usb"
+id = ["usb:v1A86p5523", "usb:v1A86p7522", "usb:v1A86p7523", "usb:v2184p0057", "usb:v4348p5523", "usb:v9986p7523"]
+
+# Prolific PL2303 (H, HX, TA, TB, HXD and the G chips GC, GB, GT, GL,
+# GE, GS): every vendor interface of Prolific's vendor id (the index has
+# room for one more match: adapters with their own ids, ATEN's UC-232A
+# and the like, are not matched), products that are not a PL2303
+# refused at the start; the type is read from the device descriptor.
+[[match]]
+bus = "usb"
+id = ["usb:v067B"]
+class = "FF/*/*"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["serial"]

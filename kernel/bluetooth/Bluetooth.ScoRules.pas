@@ -114,6 +114,11 @@ procedure BuildSetupSynchronous(Handle: Word; VoiceSetting: Word; const Paramete
   Output: PByte);
 procedure BuildEnhancedSetupSynchronous(Handle: Word; Codec: TScoCodec; const Parameters: TScoParameters;
   Output: PByte);
+{ enhanced_sync_conn_capable: the supported commands' octet 29 lists
+  Enhanced Setup Synchronous Connection (bit 3) and the controller's
+  quirks do not have it broken (BluetoothQuirkBrokenEnhancedSetupSync's
+  value is BrokenEnhancedQuirk). }
+function EnhancedSetupUsable(CommandsOctet29: Byte; Quirks, BrokenEnhancedQuirk: LongWord): Boolean;
 { The packet type an incoming link is accepted with (hci_conn_add):
   eSCO requests esco_type without the EDR bits; SCO requests the SCO
   and EDR bits of esco_type if the controller does eSCO, else the SCO
@@ -373,6 +378,11 @@ begin
     Output[18] := $FF;
   end;
   PutWordAt(Output + 19, PacketType);
+end;
+
+function EnhancedSetupUsable(CommandsOctet29: Byte; Quirks, BrokenEnhancedQuirk: LongWord): Boolean;
+begin
+  Result := ((CommandsOctet29 and $08) <> 0) and ((Quirks and BrokenEnhancedQuirk) = 0);
 end;
 
 end.

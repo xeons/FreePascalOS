@@ -76,6 +76,10 @@ const
   BluetoothQuirkStrictDuplicateFilter = $0008;
   BluetoothQuirkSimultaneousDiscovery = $0010;
   BluetoothQuirkNonPersistentDiagnostics = $0020;
+  { HCI_QUIRK_BROKEN_ENHANCED_SETUP_SYNC_CONN: SCO uses Setup
+    Synchronous Connection though the controller lists the enhanced
+    command (Qualcomm ROME: it does not work with HSP/HFP mSBC). }
+  BluetoothQuirkBrokenEnhancedSetupSync = $0040;
 
 type
   PBluetoothController = ^TBluetoothController;
@@ -142,6 +146,9 @@ type
 
   TBluetoothController = record
     Transport: TBluetoothTransport;
+    { The transport's device node (a PDeviceNode: the USB interface's),
+      for the radio switch; nil if it has none. }
+    Node: Pointer;
     VendorSetup: TVendorSetupRoutine;
     VendorEvent: TVendorEventRoutine;
     { Closing the controller (hdev->shutdown); nil: nothing but what the
@@ -188,8 +195,11 @@ type
     HardwareErrorCode: Byte;
     { When a close waiting for links to go gives up waiting. }
     CloseDeadline: QWord;
-    { The thread ended (after Gone): the record may be used again. }
+    { The thread ended (after Gone), or never started: the record may
+      be used again. Ended is signalled with it (a transport's stop
+      waits on it). }
     ThreadDone: Boolean;
+    Ended: TEvent;
 
     ReceiveLock: TSpinLock;
     Received: array[0..ReceiveSlots - 1] of TReceivedPacket;
@@ -239,6 +249,9 @@ type
 
     Powered: Boolean;
     Discoverable: Boolean;
+    { Soft blocked through the radio switch class (rfkill): kept off. }
+    RadioBlocked: Boolean;
+    RadioSwitch: Pointer;
     { Scratch for a packet being built or sent (the thread's). }
     SendBuffer: array[0..1031] of Byte;
   end;
@@ -280,6 +293,9 @@ function QueueAclFragment(Handle: Word; Boundary: Byte; IsLe: Boolean; Data: PBy
 { Free slots in the ACL queue (an audio stream does not queue past
   them). }
 function FreeAclSlots: LongWord;
+{ ACL fragments of Handle waiting in the queue (not yet given to the
+  controller). }
+function QueuedAclFragments(Handle: Word): LongWord;
 { The largest ACL fragment the controller takes on that kind of link. }
 function AclFragmentLimit(IsLe: Boolean): LongWord;
 { The thread: sends what the credits allow. }
@@ -399,6 +415,7 @@ begin
   Result^.CommandCredits := 1;
   InitializeSpinLock(Result^.ReceiveLock);
   InitializeEvent(Result^.Work, EventKindSynchronization, False);
+  InitializeEvent(Result^.Ended, EventKindNotification, False);
   InitializeMutex(Result^.Lock);
   TheController := Result;
 end;
@@ -627,6 +644,24 @@ begin
   if TheController = nil then
     Exit(0);
   Result := AclSlots - TheController^.AclCount;
+end;
+
+function QueuedAclFragments(Handle: Word): LongWord;
+var
+  Controller: PBluetoothController;
+  Index: LongWord;
+begin
+  Result := 0;
+  Controller := TheController;
+  if Controller = nil then
+    Exit;
+  Index := 0;
+  while Index < Controller^.AclCount do
+  begin
+    if Controller^.Acl[(Controller^.AclFirst + Index) mod AclSlots].Handle = Handle then
+      Inc(Result);
+    Inc(Index);
+  end;
 end;
 
 function AclFragmentLimit(IsLe: Boolean): LongWord;

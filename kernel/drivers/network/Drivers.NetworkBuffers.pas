@@ -31,8 +31,8 @@
   behind a bridge with inbound windows, such as the Raspberry Pi 5's
   PCIe). A card limited to 32-bit addresses has its attributes limited
   with LimitNetworkCardDma first, so everything lands below 4 GiB of bus
-  addresses. The pages stay the driver's for as long as the system runs
-  (a card is never taken away).
+  addresses. The pages are the driver's until it frees them
+  (FreeNetworkBuffers, its removal: docs/architecture/stop-and-start.md).
 }
 unit Drivers.NetworkBuffers;
 
@@ -55,6 +55,9 @@ type
     Data: PByte;
     { What the card is given for Data. }
     DeviceAddress: QWord;
+    { The first buffer of each page holds the page (for freeing it). }
+    OwnsPage: Boolean;
+    Page: TDmaBuffer;
   end;
 
 { The card only puts out 32-bit bus addresses. }
@@ -64,6 +67,10 @@ procedure LimitNetworkCardDma(var Dma: TDmaAttributes);
   card can reach. False if memory is short (whatever was taken stays
   taken: the card is not started). }
 function AllocateNetworkBuffers(constref Dma: TDmaAttributes; Buffers: PNetworkBuffer; Count: Integer): Boolean;
+
+{ Frees what AllocateNetworkBuffers took for Buffers[0..Count-1] (also
+  after it failed half way). }
+procedure FreeNetworkBuffers(Buffers: PNetworkBuffer; Count: Integer);
 
 { Zeroed shared DMA memory of SizeInBytes for a descriptor ring (CPU
   address in Ring.Address, the card's in Ring.DeviceAddress). }
@@ -105,11 +112,28 @@ begin
     begin
       Buffers[Index].Data := Page.Address + Slot * NetworkBufferBytes;
       Buffers[Index].DeviceAddress := Page.DeviceAddress + QWord(Slot) * NetworkBufferBytes;
+      Buffers[Index].OwnsPage := Slot = 0;
+      if Slot = 0 then
+        Buffers[Index].Page := Page;
       Inc(Slot);
       Inc(Index);
     end;
   end;
   Result := True;
+end;
+
+procedure FreeNetworkBuffers(Buffers: PNetworkBuffer; Count: Integer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Count - 1 do
+  begin
+    if Buffers[Index].OwnsPage then
+      FreeDmaBuffer(Buffers[Index].Page);
+    Buffers[Index].OwnsPage := False;
+    Buffers[Index].Data := nil;
+    Buffers[Index].DeviceAddress := 0;
+  end;
 end;
 
 function AllocateDescriptorRing(constref Dma: TDmaAttributes; SizeInBytes: QWord; out Ring: TDmaBuffer): Boolean;

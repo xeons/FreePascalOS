@@ -91,6 +91,38 @@ that use them (`scripts/invalidate-stale-units.py`), and the system disk
 is rebuilt when anything on it changed. The ports are rebuilt when a
 library they link against changes.
 
+### Incremental builds and inline routines
+
+Free Pascal 3.2 (the host `fpc` and `build/toolchain/ppcx64` alike)
+recompiles a unit only when a unit it uses changed its checksums, and
+the node tree of an inline routine, the body other units copy in, is
+written into the `.ppu` with every checksum turned off
+(`tprocdef.ppuwrite` in the compiler's `symdef.pas`). A change to an
+inline body alone therefore leaves every unit that inlined it with the
+old body: after the WMI-TLV header order changed in
+`AtherosWireless.WmiCommands`' `PutTlv`, `AtherosWireless.WmiPeerCommands`
+kept building tag-first headers in the wireless test until all of its
+units were rebuilt. No compiler option or `.ppu` field tracks this.
+
+So no compile reaches the compiler without `scripts/invalidate-stale-units.py`
+first: it hashes each unit's interface (and the whole unit when it
+declares inline routines) with its include files and removes the
+compiled users of a changed one, directly or not, before the compiler
+runs. The kernel calls it with its unit folders; the loaders and every
+host tool and test compile through `HOST_FPC` / `INCREMENTAL_FPC`
+(`invalidate-stale-units.py --compile COMPILER OPTIONS...`), which takes
+the folders from the run's own `-FU`, `-Fu` and `-Fi` options. The
+userland libraries, programs, apps and driver modules empty their unit
+folders before each compile and need nothing more. A new host tool's
+recipe uses `$(HOST_FPC)`, not `fpc`.
+
+`make incremental-inline-check` (part of `make test`) builds two tiny
+units with `HOST_FPC`, changes only the inline body and builds again;
+`make incremental-inline-check HOST_FPC=fpc` shows the compiler alone
+keeping the old body. The compiler also compares file times in whole
+seconds: a source saved within the second of its last compile can be
+missed (a build run right after an edit by a script).
+
 ## Running in QEMU
 
 ```
@@ -167,13 +199,16 @@ such as `session-test/`).
 
 ```
 make gpu-firmware     # AMD (Navi 22, Navi 48) and Intel (Alder Lake-P, Tiger Lake) graphics
-make wifi-firmware    # the Intel, Realtek and MediaTek Wi-Fi firmware (and the graphics list)
+make wifi-firmware    # the Intel, Realtek, MediaTek and Qualcomm Wi-Fi firmware
+make bluetooth-firmware  # Intel's Bluetooth firmware
+make ethernet-firmware   # Realtek's rtl_nic Ethernet firmware
 ```
 
-Both download from linux-firmware into `~/Downloads/sources/linux-firmware`,
-never into the repository; `make system-disk` and `make usb-image` then
-put the files, with their licences, in `/lib/firmware`. The Realtek
-Ethernet firmware is in the repository (`firmware/`).
+Each runs the same download, which takes every list in `scripts/`, from
+linux-firmware into `~/Downloads/sources/linux-firmware`, never into the
+repository; `make system-disk` and `make usb-image` then put the files,
+with their licences, in `/lib/firmware`. No firmware is in the
+repository, as in Linux's own tree.
 
 ### PDF CMaps and filter lists
 
@@ -297,7 +332,7 @@ for a 4 GB stick. It boots on UEFI PCs from about 2012 on.
    `boot-latest.log` is the newest), flushed every second, so a boot
    that hangs leaves its log for the next. The hardware report (the menu
    choice, or `su -c hwreport`) goes into
-   `FreePascalOS/reports/report-DATE-TIME/` on the FAT partition: PCI
+   `FreePascalOS/reports/report-DATE-TIME-MACHINE/` on the FAT partition: PCI
    devices, ACPI tables, video BIOS, EDID, memory map, processor, display
    path and the kernel log.
 

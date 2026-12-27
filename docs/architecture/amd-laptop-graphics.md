@@ -72,9 +72,9 @@ In stage 1 now:
   up to 256 KiB, `ReadAmdAtrmBios`), and the ROM BAR only on the GPU
   that shows the console (or with `amdgpu.rombar=on`);
 - HUBP registers are read only for pipes whose timing generator is on;
-- the PSP (stage 4) is not started on a GPU the firmware did not post
-  (`AsicInitDone`): its bootloader expects ASIC init's state and the
-  driver has no ATOM interpreter;
+- a GPU the firmware did not post (`AsicInitDone`) is posted at stage 4
+  through the AtomBIOS interpreter (`AmdGpu.AsicInit`) before the PSP is
+  started, and the PSP is left alone if that fails;
 - the hardware report (`AmdGpu.Report`) uses the recorded BARs too and
   reads no register of a GPU whose path is not open or that is not in
   D0.
@@ -134,6 +134,14 @@ command is 64 bytes (`AmdGpu.DmcubCommands`: header and payload, pure)
 written at the write pointer; `INBOX1_WPTR` starts it and the read
 pointer catching up says DMCUB took it. `SetAmdPanelBrightness` uses
 ABM's `SET_BACKLIGHT` for a panel whose backlight is not the DPCD's.
+
+**USB-C paths.** The encoder caps record in the VBIOS says which paths
+are USB-C. For each one, DMCUB's TRANSMITTER_QUERY_DP_ALT says whether
+its PHY is in DP alternate mode and whether it has two lanes or four
+(`AmdGpu.UsbcPorts`, from `dcn31_dio_link_encoder.c`). The display
+stage logs the answers ("USB-C display paths"). See
+[usb-typec-displayport.md](usb-typec-displayport.md), "AMD: DCN 3.1's
+USB-C paths".
 
 **KMS.** The display stage takes the pipes the GOP lit as on a
 discrete card (`AmdGpu.Kms`: surface flips on the lit pipe, DMCUB left

@@ -1714,8 +1714,12 @@ time.sleep(3)
 
 
 def notepad_log(marker):
+    # From where the typing started: a kernel log line (a ledger check
+    # after an unplug) may split the echoed command, and a search for it
+    # would then find nothing.
+    start = len(received)
     type_and_wait_for_marker(b'm=DONE; cat /tmp/n.log; echo ' + marker.encode() + b' $m\r', marker, 15)
-    return bytes(received[received.rfind(marker.encode() + b' $m'):])
+    return bytes(received[start:])
 
 
 def last_status(log):
@@ -1751,7 +1755,8 @@ if notepad_started:
     file_ok = wait_for('NOTE DONE', 10)
     file_output = bytes(received[received.rfind(b'NOTE $m'):])
     file_ok = file_ok and re.search(rb'\nroot:x:0:0:Administrator:/:/bin/sh\r?\nuser:x:1000:.*\r?\n'
-                                    rb'nobody:x:65534:65534:Nobody:/:/bin/false\r?\nhello worldNOTE DONE',
+                                    rb'nobody:x:65534:65534:Nobody:/:/bin/false\r?\n'
+                                    rb'driver:x:90:90:User-mode driver hosts:/:/bin/false\r?\nhello worldNOTE DONE',
                                     file_output) is not None
     press('ctrl-home')
     press('ctrl-f')
@@ -3449,8 +3454,11 @@ checks.append(('a USB disk plugged in: its files read, the volume removable',
 
 
 def hotplug_files_log(marker):
+    # From where the typing started (the unplug's delayed ledger lines
+    # may split the echoed command: searching for it found nothing).
+    start = len(received)
     type_and_wait_for_marker(b'm=DONE; cat /tmp/f2.log; echo ' + marker.encode() + b' $m\r', marker, 15)
-    return bytes(received[received.rfind(marker.encode() + b' $m'):])
+    return bytes(received[start:])
 
 
 files_log_now = hotplug_files_log('HOTPLUG-FILES')

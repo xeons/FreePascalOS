@@ -159,7 +159,7 @@ begin
   Result^.IsLoopback := IsLoopback;
   Result^.HardwareAddress := Adapter^.Address;
   Result^.Mtu := DefaultMtu;
-  Result^.LinkIsUp := Adapter^.Routines.LinkUp(Adapter^.Context);
+  Result^.LinkIsUp := AdapterLinkUp(Adapter);
   InitializeIpv6Interface(Result);
   InitializePacketQueue(Result^.TransmitQueue);
   Interfaces[InterfaceCount] := Result;
@@ -227,7 +227,7 @@ var
   Adapter: PNetworkAdapter;
 begin
   Adapter := NetworkInterface^.Adapter;
-  Result := Adapter^.Routines.Transmit(Adapter^.Context, PacketData(Packet), Packet^.Length);
+  Result := AdapterTransmit(Adapter, PacketData(Packet), Packet^.Length);
   if Result then
   begin
     Inc(NetworkInterface^.Counters.SentPackets);
@@ -301,7 +301,7 @@ begin
     if (Events and InterfaceEventLinkChanged) <> 0 then
     begin
       Adapter := NetworkInterface^.Adapter;
-      LinkNow := Adapter^.Routines.LinkUp(Adapter^.Context);
+      LinkNow := AdapterLinkUp(Adapter);
       if LinkNow <> NetworkInterface^.LinkIsUp then
       begin
         NetworkInterface^.LinkIsUp := LinkNow;

@@ -84,6 +84,10 @@ type
 function AddNetworkCard(Card: PNetworkCard; const Routines: TNetworkDriverRoutines; Context: Pointer;
   const Address: TEthernetAddress; Description: PChar): Boolean;
 
+{ A driver's removal: Card leaves the list (its adapter stays the
+  network layer's, Io.NetworkAdapters). }
+procedure RemoveNetworkCard(Card: PNetworkCard);
+
 { The driver read its link: if it changed, it is announced and the
   network layer told. Dispatch level or below. }
 procedure UpdateNetworkCardLink(Card: PNetworkCard; const Link: TNetworkLinkState);
@@ -95,6 +99,9 @@ procedure NetworkCardWoke(Card: PNetworkCard);
 { Writes every card: its link and statistics (the kernel debug shell's
   netcards). }
 procedure WriteNetworkCardSummary;
+{ The library's registration (Io.BuiltinDrivers): the debug shell's
+  netcards. }
+procedure RegisterNetworkCardCommands;
 
 { Neither all zeros, all ones, nor a group (multicast) address. }
 function EthernetAddressIsUsable(const Address: TEthernetAddress): Boolean;
@@ -104,6 +111,7 @@ procedure DebugWriteEthernetAddress(const Address: TEthernetAddress);
 implementation
 
 uses
+  Kernel.DebugShell,
   Kernel.PriorityLevel,
   Debug.Output;
 
@@ -197,6 +205,21 @@ begin
   DebugWriteLine(Card^.InterruptDescription);
   DebugEndMessage;
   Result := True;
+end;
+
+procedure RemoveNetworkCard(Card: PNetworkCard);
+var
+  Index: Integer;
+  Kept: Integer;
+begin
+  Kept := 0;
+  for Index := 0 to CardCount - 1 do
+    if Cards[Index] <> Card then
+    begin
+      Cards[Kept] := Cards[Index];
+      Inc(Kept);
+    end;
+  CardCount := Kept;
 end;
 
 procedure UpdateNetworkCardLink(Card: PNetworkCard; const Link: TNetworkLinkState);
@@ -295,6 +318,11 @@ begin
     end;
   end;
   DebugEndMessage;
+end;
+
+procedure RegisterNetworkCardCommands;
+begin
+  RegisterDebugShellCommand('netcards', @WriteNetworkCardSummary);
 end;
 
 end.

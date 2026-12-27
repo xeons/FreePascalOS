@@ -285,6 +285,12 @@ class Machine:
             self.qemu.wait()
 
 
+# The system's version names the modules' directory (/lib/modules/VERSION).
+SYSTEM_VERSION = re.search(r"SystemVersionText = '([^']+)'",
+                           open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'shared',
+                                             'SystemVersion.pas')).read()).group(1)
+
+
 def check(name, passed):
     checks.append((name, passed))
 
@@ -343,7 +349,13 @@ if booted:
           b'.pkg.tar.zst' in machine.output_of('ls /var/cache/installer/packages', 'PACKAGES2'))
     check('the boot files for the installed system are there',
           b'kernel.elf' in machine.output_of('ls /var/cache/installer/esp/FreePascalOS', 'ESP'))
+    check('with the boot set (the boot-set file and its modules)',
+          b'boot-set' in machine.output_of('ls /var/cache/installer/esp/FreePascalOS/boot', 'BOOTSET') and
+          b'module ahci' in machine.output_of('cat /var/cache/installer/esp/FreePascalOS/boot/boot-set', 'SETFILE'))
     check('the image says its version', machine.run('cat /etc/live-image', '.'))
+    check('the live system has the kernel\'s modules (/lib/modules/VERSION/modules.index) and read the index',
+          b'modules.index' in machine.output_of('ls /lib/modules/%s' % SYSTEM_VERSION, 'MODULES') and
+          re.search(rb'\[modules\] index: [1-9]\d* modules', machine.received) is not None)
 machine.finish()
 
 # --- The text boot ---------------------------------------------------------------
@@ -351,8 +363,9 @@ machine.finish()
 machine = Machine('text', text_stick)
 text_booted = machine.wait_for('This is FreePascalOS running from the installer image', 150)
 check('text mode: the console says it is the live system', text_booted)
-log = bytes(machine.received)
-check('text mode: setup is offered', b'Starting setup, the text installer' in log)
+# The offer comes two lines after the banner: wait for it rather than
+# reading what has arrived the moment the banner did.
+check('text mode: setup is offered', machine.wait_for('Starting setup, the text installer', 30))
 check('text mode: Ctrl+D ends setup and nothing is changed', end_setup(machine))
 answers = [('Language [en]: ', ''), ('Region (a country code', 'DE'), ('Time zone [Europe/Berlin]: ', ''),
            ('Keyboard layouts', 'de,us'), ('Your full name: ', 'Anna Example'), ('Your user name', 'anna'),
@@ -468,6 +481,9 @@ if installed:
               machine.output_of('keyboard', 'KEYS'))
         check('installed: the host name is the answer', b'installed-live' in machine.output_of('hostname', 'HOST'))
         check('installed: the package is installed', b'hello' in machine.output_of('pkg list -q', 'PKG'))
+        check('installed: the kernel\'s modules are installed and their index read',
+              b'modules.index' in machine.output_of('ls /lib/modules/%s' % SYSTEM_VERSION, 'MODULES') and
+              re.search(rb'\[modules\] index: [1-9]\d* modules', machine.received) is not None)
         check('installed: the system volume is the installed ext4 partition',
               re.search(rb'FPOSROOT\s+ext4.*\ssystem', machine.output_of('volumes', 'VOLUMES')) is not None)
         machine.type('su -c poweroff\r')

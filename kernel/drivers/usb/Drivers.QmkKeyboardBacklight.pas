@@ -21,8 +21,10 @@
   numpad and macropad modules (vendor 32AC), through the VIA protocol on
   their raw HID interface (Drivers.QmkVia says the bytes).
 
-  The HID class driver offers each Framework HID interface here first
-  (ProbeQmkRawHid): one whose report descriptor is QMK's raw HID
+  The driver "qmk-backlight" matches the HID interfaces of vendor 32AC
+  and comes before the HID driver among equals (Io.Startup registers
+  it first; a declined interface goes on to "hid"): one whose report
+  descriptor is QMK's raw HID
   collection (usage page FF60h, usage 61h) with an interrupt IN and an
   interrupt OUT endpoint is taken. The protocol version is asked, then
   the brightness of the RGB matrix, the LED matrix and the backlight
@@ -45,12 +47,11 @@ unit Drivers.QmkKeyboardBacklight;
 interface
 
 uses
-  Drivers.Xhci,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors;
 
-{ Takes Interface if it is a Framework module's raw HID interface with
-  lighting; False otherwise (the HID driver goes on with it). }
-function ProbeQmkRawHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
+{ Registers the driver (before the HID driver). }
+procedure RegisterQmkBacklightDriver;
 
 implementation
 
@@ -61,9 +62,19 @@ uses
   Kernel.Threads,
   Kernel.Mutex,
   Memory.KernelHeap,
+  Abi.SystemCalls,
   Io.KeyboardBacklight,
+  Relay.Index,
+  Relay.UsbDevices,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
+  Drivers.UsbInterfaces,
   Drivers.QmkVia,
   Debug.Output;
+
+const
+  QmkDriverName = 'qmk-backlight';
 
 const
   FrameworkVendorId = $32AC;
@@ -152,6 +163,25 @@ begin
   { The record stays: a request in flight may still look at it. }
 end;
 
+{ The driver stops (docs/architecture/stop-and-start.md): the light
+  leaves the backlight's list (no request is in flight after: they are
+  made under its lock), the record is freed at the removal. In user
+  mode the relay's (Relay.UsbDevices). }
+function StopLight(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+begin
+  if IsUsbRelayBinding(Context) then
+    Exit(UsbRelayStop(Usb, UsbInterface, Context, Reason));
+  RemoveKeyboardLight(Context);
+  Result := True;
+end;
+
+procedure FreeLight(Usb: PUsbDevice; Context: Pointer);
+begin
+  if not IsUsbRelayBinding(Context) then
+    FreeKernelMemory(Context);
+end;
+
 function IsRawHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Descriptor: PByte;
@@ -190,6 +220,8 @@ begin
   DebugEndMessage;
 end;
 
+{ Takes the interface if it is a Framework module's raw HID interface
+  with lighting; False otherwise (the HID driver goes on with it). }
 function ProbeQmkRawHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   VendorId: Word;
@@ -212,6 +244,10 @@ begin
      not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, False, OutEndpoint) or
      not IsRawHid(Usb, UsbInterface) then
     Exit;
+  { In user mode (driver.mode=, drivers mode) the qmk-backlight
+    package drives the interface through a relay. }
+  if DualModeDriverRunsInUserMode(QmkDriverName) then
+    Exit(BindUsbInterfaceToRelay(Usb, UsbInterface, QmkDriverName, DriverClassKeyboardLight, True));
   Light := PQmkLight(AllocateZeroedKernelMemory(SizeOf(TQmkLight)));
   if Light = nil then
     Exit;
@@ -230,6 +266,7 @@ begin
   end;
   { Taken from here on: its endpoints are ours. }
   Result := True;
+  UsbSetInterfaceContext(Usb, Light);
   BuildProtocolVersionQuery(Request);
   HasVersion := Ask(Light, Request, Answer) and DecodeProtocolVersion(Answer, Version);
   if not HasVersion then
@@ -261,6 +298,21 @@ begin
     end;
   end;
   Say(Light, 'VIA answers, but no lighting channel does (a module without lights)');
+end;
+
+var
+  QmkMatches: array[0..1] of TDeviceMatch;
+  QmkDriver: TDriverDescription;
+
+procedure RegisterQmkBacklightDriver;
+begin
+  QmkMatches[0] := UsbVendorInterfaceMatch(FrameworkVendorId, UsbClassHid, MatchAny, MatchAny, nil);
+  QmkMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(QmkDriver, QmkDriverName, @QmkMatches[0], @ProbeQmkRawHid);
+  SetUsbInterfaceDriverStop(QmkDriver, @StopLight, @FreeLight);
+  { Dual mode: its user-mode build is the qmk-backlight package, run by
+    default. }
+  RegisterDualModeDriver(QmkDriverName, DriverClassKeyboardLight, True);
 end;
 
 end.

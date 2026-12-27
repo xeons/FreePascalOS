@@ -15,6 +15,9 @@ graphics, display version 12). Linux drives it with i915
 (`drivers/gpu/drm/i915`); its xe driver takes it only with
 `force_probe`, and Mesa's iris (OpenGL) and ANV (Vulkan) use i915's
 interface on these chips, so that is the interface this driver serves.
+Gen9 LP (Broxton/Apollo Lake, Gemini Lake) is in
+[intel-graphics-gen9.md](intel-graphics-gen9.md): the display takeover,
+DMC and display audio so far, the GT not yet.
 
 ### Where it comes from
 
@@ -58,7 +61,7 @@ Manuals for Tiger Lake and Alder Lake.
 | `Drivers.IntelExecbuffer` | `EXECBUFFER2` | `gem/i915_gem_execbuffer.c` |
 | `Drivers.IntelDmcFirmware`, `Drivers.IntelDmc` | the DMC firmware parsed (host-tested) and loaded | `display/intel_dmc.c` |
 | `Drivers.IntelSelfTests` | the boot self tests: store-dword, blit, render batch; GT faults | `gt/intel_migrate.c`, `gen8_engine_cs.c`, `intel_gt.c` |
-| `Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`, `Drivers.IntelContextStatus`, `Drivers.IntelGtWorker` | two-port execlists, preemption, timeslices, the CSB (planner and CSB host-tested), the GT worker | `gt/intel_execlists_submission.c` |
+| `Drivers.IntelExeclists`, `Drivers.IntelExeclistPorts`, `Drivers.IntelExeclistPlanner`, `Drivers.IntelContextStatus`, `Drivers.IntelGtWorker` | two-port execlists, preemption, timeslices, the CSB (planner and CSB host-tested), the GT worker | `gt/intel_execlists_submission.c` |
 | `Drivers.IntelDefaultImage` | the recorded default context image | `gt/intel_gt.c`, `intel_lrc.c` |
 | `Drivers.IntelGtPower`, `Drivers.IntelRpsPolicy`, `Drivers.IntelForcewakeRanges` | park/unpark, RC6, host RPS and its policy, the Gen12 forcewake ranges (pure parts host-tested) | `gt/intel_rc6.c`, `intel_rps.c`, `intel_uncore.c` |
 | `Drivers.IntelBindingRanges` | address-space binding ranges (host-tested) | - |
@@ -143,6 +146,25 @@ was, so the machine always boots to a picture:
   backlight, HDMI through GMBUS (EDID over DDC) with TMDS clocks and
   the scrambling rules, the DDB and watermarks (`skl_watermark.c`) for
   every plane. PSR stays off.
+- **Type-C ports and MST**: `Drivers.IntelTypecPorts` is `intel_tc.c`
+  for display 11 to 13. It covers the FIA and TCSS live status, PHY
+  ownership, the modes, connect with its fallback, the lane counts and
+  the TC-cold domains. At bring-up, `Drivers.IntelTypecPortSetup` logs
+  each VBT Type-C output as the firmware left it ("Type-C ports as the
+  firmware left them").
+  `Drivers.IntelDpMstStreams` holds the MST stream steps of
+  `intel_dp_mst.c` around the payload table and ACT, and
+  `Drivers.IntelDpMstConfig` the MST link configuration.
+  `Drivers.IntelTypecLinks` has the Type-C encoder hooks, the Dekel
+  PHY's DP mode and the TC HPD values. With `intel.modeset=on` on
+  display 12/13, `Drivers.IntelTypecDisplay` runs the ports: TC HPD
+  interrupts, a detection thread, a topology manager per port, MST
+  connectors, the out-of-band hotplug, and suspend and resume. USB-C
+  and MST monitors are detected and listed, but a dark port cannot be
+  lit until the DDI enable below exists; the atomic check refuses it.
+  See
+  [usb-typec-displayport.md](usb-typec-displayport.md) and
+  [displayport-mst.md](displayport-mst.md).
 - **Scanout buffers** are bound into the GGTT at 256 KiB alignment
   (linear and X-tiled; ADL-P scans tiled buffers through a display page
   table, a later step, so it takes linear ones only for now). The
@@ -192,14 +214,14 @@ declared in `shared/Abi.GraphicsIntel.inc`):
 
 | Ioctl | Served as |
 |---|---|
-| `GETPARAM` | chipset ID, revision, `HAS_EXEC_SOFTPIN`, `HAS_EXEC_FENCE_ARRAY`, `HAS_EXEC_TIMELINE_FENCES`, `HAS_CONTEXT_ISOLATION`, `MMAP_GTT_VERSION`, `MMAP_VERSION`, `CS_TIMESTAMP_FREQUENCY`, `HAS_SCHEDULER`, `SUBSLICE_TOTAL`, `EU_TOTAL`, `HAS_USERPTR_PROBE` 0 ... |
+| `GETPARAM` | chipset ID, revision, `HAS_EXEC_SOFTPIN`, `HAS_EXEC_FENCE_ARRAY`, `HAS_EXEC_TIMELINE_FENCES`, `HAS_CONTEXT_ISOLATION`, `MMAP_GTT_VERSION`, `MMAP_VERSION`, `CS_TIMESTAMP_FREQUENCY`, `HAS_SCHEDULER`, `SUBSLICE_TOTAL`, `EU_TOTAL`, `HAS_USERPTR_PROBE` 0 ...; what does not depend on the hardware is `Drivers.IntelFixedParameters` (host-tested: MMAP_GTT_VERSION 5, the old UMS parameters ENODEV, HUC_STATUS EOPNOTSUPP before Gen12, PXP ENODEV) |
 | `QUERY` | `TOPOLOGY_INFO`, `ENGINE_INFO`, `MEMORY_REGIONS`, `HWCONFIG_BLOB` (empty: no GuC) |
 | `GEM_CREATE`, `GEM_CREATE_EXT` | a buffer object in system memory (the `MEMORY_REGIONS` extension naming system memory only) |
 | `GEM_MMAP_OFFSET` | the fake offset; WB on these LLC chips, WC asked for is given as WB with flushing at scanout |
 | `GEM_SET_DOMAIN`, `GEM_SET_CACHING`, `GEM_GET_CACHING`, `GEM_WAIT`, `GEM_BUSY`, `GEM_MADVISE`, `GEM_SET_TILING`/`GET_TILING` | bookkeeping over the framework's buffers and fences |
-| `GEM_CONTEXT_CREATE_EXT`, `DESTROY`, `GETPARAM`, `SETPARAM` | a context with its own PPGTT (`VM`), engines map, priority, `RECOVERABLE`, `BAN_PERIOD` |
+| `GEM_CONTEXT_CREATE_EXT`, `DESTROY`, `GETPARAM`, `SETPARAM` | a context with its own PPGTT (`VM`), engines map, priority (above 0 for the administrator), `RECOVERABLE`, `BANNABLE`, `PERSISTENCE`; `SSEU` ENODEV (Gen11 only), `RINGSIZE` and `BAN_PERIOD` EINVAL, as Linux 7.3.7 |
 | `GEM_VM_CREATE`, `GEM_VM_DESTROY` | address spaces shared between contexts |
-| `GEM_EXECBUFFER2(_WR)` | a job on the engine's scheduler: softpinned objects, `I915_EXEC_FENCE_ARRAY`/timeline fences from sync objects, `FENCE_IN`/`OUT` sync files, `BATCH_FIRST`, `NO_RELOC` |
+| `GEM_EXECBUFFER2(_WR)` | a job on the engine's scheduler: softpinned objects, `I915_EXEC_FENCE_ARRAY`/timeline fences from sync objects, `FENCE_IN`/`OUT` sync files, `BATCH_FIRST`, `NO_RELOC`; the request, object and batch checks are `Drivers.IntelExecChecks` (host-tested) |
 | `REG_READ` | the render engine's timestamp |
 | `GET_RESET_STATS` | the context's guilty count |
 
@@ -211,7 +233,11 @@ declared in `shared/Abi.GraphicsIntel.inc`):
   one is in `tools/IntelGpuTest/data`), the DMC firmware parser against
   linux-firmware's `adlp_dmc.bin` when the download is there, the mode
   read back from transcoder timings, the DisplayPort link training
-  state machine against scripted sinks.
+  state machine against scripted sinks, the Type-C ports
+  (`TypecPortTests`: `intel_tc.c` against a model FIA and TCSS), the
+  Type-C hooks and HPD (`TypecLinkTests`), the MST stream steps
+  (`MstStreamTests`) and the MST link configuration
+  (`MstConfigTests`); 1490 checks.
 - QEMU cannot emulate this GPU: `scripts/test-virtio-gpu.py` and the
   other display tests show that nothing else changed.
 - On the laptop: the checklist "Intel graphics on real hardware" in
@@ -239,10 +265,14 @@ Written, built, host-tested where pure, not yet run on the hardware:
   and MI_STORE_DATA_IMM from a batch in the PPGTT); `intel.selftest=off`.
 - A recorded default context image per engine (`Drivers.IntelDefaultImage`,
   `__engines_record_defaults`): the kernel context's first request runs
-  with restore inhibited and the context workarounds, the saved image is
+  with restore inhibited and the context workarounds (one LRI between two
+  EMIT_BARRIERs, `intel_engine_emit_ctx_wa`: the flush PIPE_CONTROL with
+  HDC and L3 flushes, then the invalidation with the AUX table's; an
+  EMIT_INVALIDATE on rcs0 also starts with that flush, without L3, since
+  the AUX table invalidation needs it), the saved image is
   checked and kept, new contexts copy it (`intel.defaultimage=off`
   falls back to restore inhibit).
-- Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`,
+- Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPorts`, `Drivers.IntelExeclistPlanner`,
   `Drivers.IntelContextStatus`): per-context timelines and breadcrumbs,
   two ports, Gen12 CSB decoding, lite restores, priority preemption with
   i915's preempt busy-wait, 1 ms timeslices among equal priorities, a
@@ -275,7 +305,8 @@ Written, built, host-tested where pure, not yet run on the hardware:
   register dumps from the laptop): PLL/PHY programming and link training
   at a new rate, the combo PHY calibration, Type-C (Dekel) PHYs and FIA,
   CDCLK changes (pcode), HDMI modes, enabling dark ports, HPD-driven
-  hotplug of new monitors, PSR.
+  hotplug of new monitors on the combo PHY ports (Type-C ports have
+  it), PSR.
 - Suspend to RAM (`Drivers.IntelSuspend`): the GT restarted fully, the
   GGTT rewritten; the display replayed from saved registers with eDP fast
   link training (a best effort until full modesetting).
@@ -305,8 +336,35 @@ modifier field, ANV's `VK_FPOS_window_surface`, the hardware paths of
 EGL and the WSI below.
 
 **Presenting GPU frames.** EGL's `freepascalos` platform takes the first
-render node whose driver is iris (`LIBGL_ALWAYS_SOFTWARE=1` keeps
-software): the driver renders into images of its own (the image loader),
+render node whose driver is iris and whose screen draws
+(`LIBGL_ALWAYS_SOFTWARE=1` keeps software). The draw check
+(`fpos_screen_draws`) runs once per display at `eglInitialize`: a 64x64
+image made as a window's back buffer is filled with 123456h through a
+map and read back (the CPU's path alone: maps, staging copies, caches),
+cleared on the GPU to 3399CCh (`clear_texture`, BLORP's 3D pipeline on
+iris), the context flushed and its fence waited for (2 s at most), and
+five pixels read back through the map `eglSwapBuffers` uses. When that
+image fails, a linear one is checked the same way and both results go
+into the warning, so one boot's log says which part loses the pixels:
+the maps (writes lost before any draw), a hang (the fence), tiling (the
+linear image draws, the tiled one not) or the GPU's drawing itself
+(neither draws). A GPU that draws keeps iris; only one whose screen does
+not start or does not draw falls back, since its windows would otherwise
+stay blank. A screen that fails is torn down and the next node, then llvmpipe, is
+tried, with one warning naming what was read (`freepascalos: the iris
+driver on /dev/dri/renderD128 does not draw: a clear to 0x3399CC read
+back 0x123456 at (0, 0), the image's earlier contents: nothing was
+drawn; a linear image: ...; falling back to software`); `FPOS_EGL_SKIP_DRAW_CHECK=1` takes the
+screen anyway, to work on the driver. So every EGL program (RetroArch,
+GLFW and SDL programs, the GL demos, LWJGL) falls back cleanly on a GPU
+whose engines the kernel starts while Mesa's draws do not land: an Acer
+with Apollo Lake (Gen9 LP, HD 505) passed every GT self test at boot
+(store-dword, blit, render batch), iris made its screen, and every
+OpenGL window, RetroArch's among them, stayed blank.
+`FPOS_EGL_TEST_GPU_DROPS_DRAWS=1` tries, before the render nodes, a test
+GPU that starts and draws nothing (llvmpipe's screen with the clear left
+out) and refuses it the same way; `make retroarch-test` runs it. ANV
+(Vulkan) has no such check yet. The driver renders into images of its own (the image loader),
 and at `eglSwapBuffers` the back image is mapped for reading and copied
 into the window's shared surface, which the display server is told is
 damaged; resized windows get new images at the next frame; pbuffers get

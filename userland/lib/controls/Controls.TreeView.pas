@@ -41,7 +41,8 @@
   follows the display's scale.
 
   A node may have a small picture before its text: one of the tree's
-  image list (Images, ImageIndex), or a stock icon (SetIcon). Nodes
+  image list (Images, ImageIndex), or a stock icon (SetIcon), with a
+  mark over it (Overlay); its text may be greyed (Dimmed). Nodes
   can be taken away again (DeleteNode, DeleteChildren); a chosen node
   taken away leaves the choice to its parent. NodeAt tells which node
   is at a point (for a context menu, or a drop), and DropTarget shows
@@ -78,9 +79,13 @@ type
     FHasIcon: Boolean;
     FIconKind: TStockIcon;
     FImageIndex: LongInt;
+    FOverlay: TIconOverlay;
+    FDimmed: Boolean;
     FMayHaveChildren: Boolean;
     function GetHasIcon: Boolean;
     procedure SetImageIndex(Value: LongInt);
+    procedure SetOverlay(Value: TIconOverlay);
+    procedure SetDimmed(Value: Boolean);
     function GetChild(Index: LongInt): TTreeNode;
     function GetCount: LongInt;
     procedure SetExpanded(Value: Boolean);
@@ -116,6 +121,11 @@ type
     property IconKind: TStockIcon read FIconKind;
     { Its picture in the tree's Images (-1, the default: none). }
     property ImageIndex: LongInt read FImageIndex write SetImageIndex;
+    { A mark drawn over its picture (a state: attention, waiting...). }
+    property Overlay: TIconOverlay read FOverlay write SetOverlay;
+    { Its text greyed: something that is not there now (a device not
+      connected), still listed. }
+    property Dimmed: Boolean read FDimmed write SetDimmed;
   end;
 
   TTreeNodeEvent = procedure(Sender: TTreeView; Node: TTreeNode) of object;
@@ -309,6 +319,20 @@ end;
 procedure TTreeNode.SetImageIndex(Value: LongInt);
 begin
   FImageIndex := Value;
+  if FTree <> nil then
+    FTree.Invalidate;
+end;
+
+procedure TTreeNode.SetOverlay(Value: TIconOverlay);
+begin
+  FOverlay := Value;
+  if FTree <> nil then
+    FTree.Invalidate;
+end;
+
+procedure TTreeNode.SetDimmed(Value: Boolean);
+begin
+  FDimmed := Value;
   if FTree <> nil then
     FTree.Invalidate;
 end;
@@ -745,6 +769,7 @@ begin
         FImages.DrawInBox(Inner, Node.ImageIndex, IconBox, NodeImageState(Node))
       else
         DrawStockIcon(Inner, Node.IconKind, IconBox);
+      DrawIconOverlay(Inner, Node.Overlay, IconBox);
     end;
     TextBox := MakeRectangle(NodeTextLeft(Node), Top, TextWidth(ControlFace, Node.Text) + Scaled(4), RowHeight);
     if (Node = FSelected) or (Node = FDropTarget) then
@@ -755,6 +780,9 @@ begin
       if Focused and (Node = FSelected) then
         DrawItemFocus(Inner, ItemCaptionBox(TextBox), SelectedItemTextColor);
     end
+    else if Node.Dimmed then
+      DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,
+        Theme.DisabledText)
     else
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,
         FieldTextColor);

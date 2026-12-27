@@ -43,6 +43,7 @@ uses
   Usb4.ControlChannel,
   Usb4.FirmwareHandover,
   Usb4.Report,
+  Kernel.Events,
   Drivers.Usb4HostInterface;
 
 const
@@ -71,6 +72,10 @@ type
     PcieFunctionsFound: Integer;
     { The policy this domain last acted on. }
     PolicySeen: LongWord;
+    { Its host interface's driver stops: the thread takes the domain
+      down and signals Ended (docs/architecture/stop-and-start.md). }
+    Stopping: Boolean;
+    Ended: TEvent;
     DromImage: array[0..DromMaximumBytes - 1] of Byte;
     Report: TUsb4DomainReport;
   end;
@@ -93,10 +98,15 @@ function ApproveUsb4Device(Uid: QWord): LongInt;
   "all". Returns how many. }
 function TakeUsb4Approvals(var Uids: array of QWord): Integer;
 procedure WakeUsb4Domains;
+{ Io.BuiltinDrivers: the tunnel policy and approvals as the platform's
+  USB4 controls (Power.PlatformProviders, CallSetPlatformControl). }
+procedure RegisterUsb4PlatformControls;
 
 { The domain's state into Usb4.Report. }
 procedure PublishDomain(var Domain: TUsb4Domain);
 function FindTunnelSlot(var Domain: TUsb4Domain): Integer;
+{ How many PCIe tunnels the domain has up. }
+function PcieTunnelCount(constref Domain: TUsb4Domain): Integer;
 
 { The log: "usb4: <text>" and with the router's route first. }
 procedure SayDomain(var Domain: TUsb4Domain; Text: PChar);
@@ -110,9 +120,9 @@ uses
   Usb4.Registers,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
-  Kernel.Events,
   Kernel.Options,
-  Debug.Output;
+  Debug.Output,
+  Power.PlatformProviders;
 
 const
   ApprovalCapacity = 8;
@@ -437,6 +447,25 @@ begin
   DebugWrite(': ');
   DebugWriteLine(Usb4ResultName(Outcome));
   DebugEndMessage;
+end;
+
+function PcieTunnelCount(constref Domain: TUsb4Domain): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to Usb4MaximumTunnels - 1 do
+    if Domain.TunnelUsed[Index] and (Domain.Tunnels[Index].Kind = TunnelPcie) then
+      Inc(Result);
+end;
+
+procedure RegisterUsb4PlatformControls;
+var
+  Operations: TUsb4ControlOperations;
+begin
+  Operations.SetTunnelPolicy := @SetUsb4TunnelPolicy;
+  Operations.ApproveDevice := @ApproveUsb4Device;
+  RegisterUsb4Controls(Operations);
 end;
 
 end.

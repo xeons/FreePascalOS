@@ -49,6 +49,29 @@ function AcpiNamespaceIsLoaded: Boolean;
 procedure LockAmlInterpreter;
 procedure UnlockAmlInterpreter;
 
+type
+  { Told (the interpreter's lock held, before the access) that AML
+    reaches an I/O port of the range. }
+  TAcpiPortWatch = procedure(Context: Pointer; Port: Word);
+
+{ A driver's claim on an I/O range AML may reach too (Linux's
+  acpi_install_address_space_handler for SystemIO, as i2c-i801 has it):
+  Watch is told of each access to First..Last. Up to four ranges. }
+procedure WatchAcpiPorts(First, Last: Word; Watch: TAcpiPortWatch; Context: Pointer);
+procedure StopWatchingAcpiPorts(Context: Pointer);
+
+const
+  AcpiSpaceSystemMemory = 0;
+  AcpiSpaceSystemIo = 1;
+
+{ Linux's acpi_check_region and acpi_check_resource_conflict: whether an
+  operation region of the namespace in Space (AcpiSpaceSystemIo or
+  AcpiSpaceSystemMemory) overlaps Start..Start + Length - 1 and the
+  driver has to leave the range alone (acpi_enforce_resources=strict,
+  the default; lax and no let it). Each overlap is logged as ACPICA's
+  acpi_ut_check_address_range logs it. Takes the interpreter's lock. }
+function AcpiRegionConflicts(Space: Byte; Start, Length: QWord): Boolean;
+
 implementation
 
 uses
@@ -66,8 +89,11 @@ uses
   Firmware.AmlNamespace,
   Firmware.AmlInterpreter,
   Firmware.AcpiPciRouting,
+  Kernel.Options,
+  Runtime.Text,
   Io.Pci,
   Io.AcpiDevices,
+  Io.AcpiDevicePower,
   Io.AcpiEmbeddedController,
   Debug.Output,
   Debug.RepeatGate;
@@ -212,12 +238,72 @@ begin
   end;
 end;
 
+const
+  MaximumPortWatches = 4;
+
+type
+  TPortWatchEntry = record
+    First: Word;
+    Last: Word;
+    Watch: TAcpiPortWatch;
+    Context: Pointer;
+  end;
+
+var
+  PortWatches: array[0..MaximumPortWatches - 1] of TPortWatchEntry;
+
+procedure WatchAcpiPorts(First, Last: Word; Watch: TAcpiPortWatch; Context: Pointer);
+var
+  Index: Integer;
+begin
+  LockAmlInterpreter;
+  for Index := 0 to MaximumPortWatches - 1 do
+    if not Assigned(PortWatches[Index].Watch) then
+    begin
+      PortWatches[Index].First := First;
+      PortWatches[Index].Last := Last;
+      PortWatches[Index].Context := Context;
+      PortWatches[Index].Watch := Watch;
+      Break;
+    end;
+  UnlockAmlInterpreter;
+end;
+
+procedure StopWatchingAcpiPorts(Context: Pointer);
+var
+  Index: Integer;
+begin
+  LockAmlInterpreter;
+  for Index := 0 to MaximumPortWatches - 1 do
+    if Assigned(PortWatches[Index].Watch) and (PortWatches[Index].Context = Context) then
+    begin
+      { All of it: no copy of the watcher's context stays (the reference
+        scan at its module's unload would take it for one in use). }
+      PortWatches[Index].Watch := nil;
+      PortWatches[Index].Context := nil;
+      PortWatches[Index].First := 0;
+      PortWatches[Index].Last := 0;
+    end;
+  UnlockAmlInterpreter;
+end;
+
+procedure TellPortWatches(Port: Word);
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumPortWatches - 1 do
+    if Assigned(PortWatches[Index].Watch) and (Port >= PortWatches[Index].First) and
+       (Port <= PortWatches[Index].Last) then
+      PortWatches[Index].Watch(PortWatches[Index].Context, Port);
+end;
+
 function ReadPort(Port: QWord; Width: Byte; out Value: QWord): Boolean;
 begin
   Result := Port <= $FFFF;
   Value := 0;
   if not Result then
     Exit;
+  TellPortWatches(Word(Port));
   case Width of
     8: Value := ReadPortByte(Word(Port));
     16: Value := ReadPortWord(Word(Port));
@@ -232,6 +318,7 @@ begin
   Result := Port <= $FFFF;
   if not Result then
     Exit;
+  TellPortWatches(Word(Port));
   case Width of
     8: WritePortByte(Word(Port), Byte(Value));
     16: WritePortWord(Word(Port), Word(Value));
@@ -509,11 +596,91 @@ begin
   ReportLoad(Tables, Failures, BuildPciRouting);
   ReportPlatformDevices(EnumerateAcpiDevices);
   Loaded := True;
+  { acpi_bus_attach's acpi_bus_init_power for the devices with power
+    resources: their resources counted from the start. }
+  InitializeAcpiPlatformDevicePower;
 end;
 
 function AcpiNamespaceIsLoaded: Boolean;
 begin
   Result := Loaded;
+end;
+
+type
+  TRegionCheck = record
+    Space: Byte;
+    First, Last: QWord;
+    Overlaps: Integer;
+  end;
+  PRegionCheck = ^TRegionCheck;
+
+procedure CheckRegion(Node: PAmlNode; Context: Pointer);
+var
+  Check: PRegionCheck;
+  Path: array[0..63] of Char;
+  RegionLast: QWord;
+begin
+  Check := PRegionCheck(Context);
+  if (Node^.Kind <> NodeRegion) or (Node^.Space <> Check^.Space) or (Node^.RegionLength = 0) then
+    Exit;
+  RegionLast := Node^.RegionOffset + Node^.RegionLength - 1;
+  if (Check^.First > RegionLast) or (Check^.Last < Node^.RegionOffset) then
+    Exit;
+  Inc(Check^.Overlaps);
+  NodePathText(Node, @Path[0], SizeOf(Path));
+  DebugBeginMessage;
+  DebugWriteTag('acpi');
+  if Check^.Space = AcpiSpaceSystemIo then
+    DebugWrite('Warning: SystemIO range 0x')
+  else
+    DebugWrite('Warning: SystemMemory range 0x');
+  DebugWriteHex(Check^.First, 16);
+  DebugWrite('-0x');
+  DebugWriteHex(Check^.Last, 16);
+  DebugWrite(' conflicts with OpRegion 0x');
+  DebugWriteHex(Node^.RegionOffset, 16);
+  DebugWrite('-0x');
+  DebugWriteHex(RegionLast, 16);
+  DebugWrite(' (');
+  DebugWrite(@Path[0]);
+  DebugWriteLine(')');
+  DebugEndMessage;
+end;
+
+function AcpiRegionConflicts(Space: Byte; Start, Length: QWord): Boolean;
+var
+  Check: TRegionCheck;
+  Mode: array[0..15] of Char;
+  Strict, Lax: Boolean;
+begin
+  Result := False;
+  Strict := True;
+  Lax := False;
+  if GetKernelOptionValue('acpi_enforce_resources', @Mode[0], SizeOf(Mode)) then
+  begin
+    if TextIsEqual(@Mode[0], 'no') then
+      Exit;
+    if TextIsEqual(@Mode[0], 'lax') then
+    begin
+      Strict := False;
+      Lax := True;
+    end;
+  end;
+  if (Length = 0) or not AcpiNamespaceIsLoaded then
+    Exit;
+  Check.Space := Space;
+  Check.First := Start;
+  Check.Last := Start + Length - 1;
+  Check.Overlaps := 0;
+  LockAmlInterpreter;
+  VisitNodes(NamespaceRoot, @CheckRegion, @Check);
+  UnlockAmlInterpreter;
+  if Check.Overlaps = 0 then
+    Exit;
+  DebugWriteLine('[acpi] OSL: Resource conflict; ACPI support missing from driver?');
+  if Lax then
+    DebugWriteLine('[acpi] OSL: Resource conflict: System may be unstable or behave erratically');
+  Result := Strict;
 end;
 
 procedure LockAmlInterpreter;

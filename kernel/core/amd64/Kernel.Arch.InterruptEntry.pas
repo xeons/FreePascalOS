@@ -42,6 +42,12 @@
   RFLAGS.AC set (the copy's window to user memory); the entry clears it
   (CLAC), so the handler runs with user memory protected. IRETQ gives
   the copy its flags back.
+
+  With supervisor protection keys on (Kernel.Arch.ProtectionKeys), a
+  quadword below the frame keeps the IA32_PKRS rights the interrupted
+  code had (the processor block's copy, ProtectionKeyRights) and the
+  handler runs with the kernel's (0); the way out puts them back. A
+  second quadword keeps the stack 16-byte aligned.
 }
 unit Kernel.Arch.InterruptEntry;
 
@@ -55,15 +61,22 @@ procedure CommonInterruptEntry;
 implementation
 
 uses
+  Kernel.Arch.ProcessorBlock,
   Kernel.Interrupts;
 
 const
   VectorNonMaskableInterrupt = 2;
   VectorMachineCheck = 18;
   MsrGsBase = $C0000101;
+  MsrProtectionKeyRights = $6E1;
 
 var
   SmapEnabled: Byte; external name 'ArchSmapEnabled';
+  { 1 on AMD Zen 1 (X86_BUG_DIV0, Kernel.Arch.AmdZenFixes): a division
+    of 0 by 1 before returning to user mode, so a program's division by
+    zero cannot see the kernel's last quotient. }
+  ClearDividerOnUserReturn: Byte; external name 'ArchClearDividerOnUserReturn';
+  ProtectionKeysOn: Byte; external name 'ArchProtectionKeysOn';
 
 procedure CommonInterruptEntry; assembler; nostackframe;
 asm
@@ -92,6 +105,43 @@ asm
   pop rdx
   pop rcx
   pop rax
+  { A machine check from a program leaves its own stack for the thread's
+    kernel stack (empty while the thread runs the program), as any other
+    exception from a program would be on, so its handler may end the
+    thread (Kernel.Arch.MachineCheckException); Linux does the same. }
+  cmp qword ptr [rsp], VectorMachineCheck
+  jne @FromKernel
+  test byte ptr [rsp + 24], 3
+  jz @FromKernel
+  push rax
+  push rcx
+  push rsi
+  { Stack: rsi, rcx, rax, vector (+24), error code, RIP, CS, RFLAGS,
+    RSP, SS (+72). }
+  mov rsi, rsp
+  mov rax, qword ptr gs:[ProcessorSystemCallStackOffset]
+  sub rax, 56
+  mov rcx, qword ptr [rsi + 24]
+  mov qword ptr [rax], rcx
+  mov rcx, qword ptr [rsi + 32]
+  mov qword ptr [rax + 8], rcx
+  mov rcx, qword ptr [rsi + 40]
+  mov qword ptr [rax + 16], rcx
+  mov rcx, qword ptr [rsi + 48]
+  mov qword ptr [rax + 24], rcx
+  mov rcx, qword ptr [rsi + 56]
+  mov qword ptr [rax + 32], rcx
+  mov rcx, qword ptr [rsi + 64]
+  mov qword ptr [rax + 40], rcx
+  mov rcx, qword ptr [rsi + 72]
+  mov qword ptr [rax + 48], rcx
+  mov rsp, rax
+  push qword ptr [rsi + 16]
+  push qword ptr [rsi + 8]
+  push qword ptr [rsi]
+  pop rsi
+  pop rcx
+  pop rax
 @FromKernel:
   push rax
   push rbx
@@ -109,16 +159,59 @@ asm
   push r14
   push r15
 
+  { The interrupted code's protection key rights, and the kernel's for
+    the handler. }
+  sub rsp, 16
+  mov qword ptr [rsp], 0
+  cmp byte ptr [rip + ProtectionKeysOn], 0
+  je @KernelRights
+  mov rax, qword ptr gs:[ProcessorProtectionKeyRightsOffset]
+  test rax, rax
+  jz @KernelRights
+  mov qword ptr [rsp], rax
+  mov qword ptr gs:[ProcessorProtectionKeyRightsOffset], 0
+  xor eax, eax
+  xor edx, edx
+  mov ecx, MsrProtectionKeyRights
+  wrmsr
+@KernelRights:
+
   { The processor aligns the stack to 16 bytes before pushing its frame.
-    Five processor values, two stub values and fifteen registers are 22
-    quadwords, so the stack is still 16-byte aligned for the call. }
-  mov rdi, rsp
+    Five processor values, two stub values, fifteen registers and the
+    two rights quadwords are 24 quadwords, so the stack is still 16-byte
+    aligned for the call. }
+  lea rdi, [rsp + 16]
   cld
   cmp byte ptr [rip + SmapEnabled], 0
   je @UserMemoryClosed
   db $0F, $01, $CA { clac }
 @UserMemoryClosed:
   call DispatchInterrupt
+
+  { The rights back, unless the processor holds them already (the
+    handler may have switched threads: these are this frame's). }
+  cmp byte ptr [rip + ProtectionKeysOn], 0
+  je @RightsRestored
+  mov rax, qword ptr [rsp]
+  cmp rax, qword ptr gs:[ProcessorProtectionKeyRightsOffset]
+  je @RightsRestored
+  mov qword ptr gs:[ProcessorProtectionKeyRightsOffset], rax
+  xor edx, edx
+  mov ecx, MsrProtectionKeyRights
+  wrmsr
+@RightsRestored:
+  add rsp, 16
+
+  { Stack: fifteen registers, vector, error code, RIP, CS (+144). }
+  cmp byte ptr [rip + ClearDividerOnUserReturn], 0
+  je @DividerCleared
+  test byte ptr [rsp + 144], 3
+  jz @DividerCleared
+  xor eax, eax
+  xor edx, edx
+  mov ecx, 1
+  div ecx
+@DividerCleared:
 
   pop r15
   pop r14

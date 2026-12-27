@@ -44,7 +44,7 @@ unit IntelBluetooth.Platform;
 interface
 
 uses
-  Drivers.Xhci;
+  Drivers.UsbCore;
 
 type
   TIntelBrds = record

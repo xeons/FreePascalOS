@@ -54,19 +54,20 @@ implementation
 uses
   Abi.SystemCalls,
   Memory.KernelHeap,
+  Io.DeviceNodes,
   Kernel.Events,
   Kernel.Mutex,
   Kernel.Threads,
   Kernel.Clock,
   Processes.Thread,
+  Io.RadioSwitches,
   Bluetooth.Definitions,
   Bluetooth.ControllerSetup,
   Bluetooth.Connections,
   Bluetooth.Events,
   Bluetooth.L2cap,
   Bluetooth.Smp,
-  Bluetooth.Sdp,
-  Bluetooth.HidHost,
+  Bluetooth.ProfileDrivers,
   Bluetooth.Audio,
   Bluetooth.Rfcomm,
   Bluetooth.Sco,
@@ -75,6 +76,8 @@ uses
   Bluetooth.Profiles,
   Bluetooth.UserEvents,
   Bluetooth.Device,
+  Bluetooth.L2capDevice,
+  Bluetooth.RfcommDevice,
   Debug.Output;
 
 const
@@ -93,12 +96,14 @@ begin
   InitializeBluetoothUserEvents;
   { What the setup is doing shows in the state. }
   SetupProgressChanged := @PostBluetoothStateEvent;
-  StartSdpServer;
   StartRfcomm;
-  StartHidHost;
+  if Assigned(HidProfile.Start) then
+    HidProfile.Start();
   StartBluetoothAudio;
   StartHandsFree;
   CreateBluetoothDevice;
+  CreateL2capDevice;
+  CreateRfcommDevice;
 end;
 
 procedure BeginSetup(Controller: PBluetoothController; Text: PChar);
@@ -200,6 +205,8 @@ begin
   end;
   CheckCommandTimeout(Controller);
   CheckL2capTimeouts;
+  CheckL2capDeviceTimeouts;
+  CheckRfcommDeviceTimeouts;
   CheckSmpTimeouts;
   CheckScan;
   CheckConnectAttempt;
@@ -217,11 +224,20 @@ var
   Controller: PBluetoothController;
   Packet: PReceivedPacket;
   Playing: Boolean;
+  Blocked: Boolean;
 begin
   Controller := PBluetoothController(Context);
   Packet := AllocateKernelMemory(SizeOf(TReceivedPacket));
+  { hci0's switch (hci_register_dev's rfkill, type bluetooth). }
+  Blocked := False;
+  Controller^.RadioSwitch := RegisterRadioSwitch(PDeviceNode(Controller^.Node), 'hci0', RadioTypeBluetooth, False, @SetBluetoothRadioBlocked,
+    Controller, Blocked);
+  Controller^.RadioBlocked := Blocked;
   while (Packet <> nil) and not Controller^.Gone do
   begin
+    { Set up while blocked: powered off again. }
+    if Controller^.RadioBlocked and Controller^.Powered and (Controller^.Setup = BluetoothSetupReady) then
+      SetBluetoothRadioBlocked(Controller, True);
     if Controller^.NeedsSetup then
     begin
       Controller^.NeedsSetup := False;
@@ -285,9 +301,12 @@ begin
   DebugWriteLine('the controller went away');
   DebugEndMessage;
   PostBluetoothStateEvent;
+  UnregisterRadioSwitch(PRadioSwitch(Controller^.RadioSwitch));
+  Controller^.RadioSwitch := nil;
   if Packet <> nil then
     FreeKernelMemory(Packet);
   Controller^.ThreadDone := True;
+  SignalEvent(Controller^.Ended);
 end;
 
 procedure StartBluetoothThread(Controller: PBluetoothController);
@@ -300,6 +319,9 @@ begin
     DebugWriteTag('bluetooth');
     DebugWriteLine('could not start the thread');
     DebugEndMessage;
+    { Nothing runs for it: a stop has nothing to wait for. }
+    Controller^.ThreadDone := True;
+    SignalEvent(Controller^.Ended);
   end;
 end;
 

@@ -1,0 +1,174 @@
+[    0.202397] [pci] 00:00.0 1022:14E8 host bridge
+[    0.202422] [pci] 00:00.2 1022:14E9 other device
+[    0.202448] [pci] 00:01.0 1022:14EA host bridge
+[    0.202473] [pci] 00:01.1 1022:14ED PCI bridge
+[    0.202499] [pci] 00:01.2 1022:14ED PCI bridge
+[    0.202524] [pci] 00:02.0 1022:14EA host bridge
+[    0.202548] [pci] 00:02.2 1022:14EE PCI bridge
+[    0.202570] [pci] 00:02.4 1022:14EE PCI bridge
+[    0.202594] [pci] 00:03.0 1022:14EA host bridge
+[    0.202617] [pci] 00:03.1 1022:14EF PCI bridge
+[    0.202642] [pci] 00:03.2 0000:0000 unclassified
+[    0.202668] [pci] 00:03.3 0000:0000 unclassified
+[    0.202692] [pci] 00:03.4 0000:0000 unclassified
+[    0.202716] [pci] 00:04.0 1022:14EA host bridge
+[    0.202740] [pci] 00:04.1 1022:14EF PCI bridge
+[    0.202764] [pci] 00:08.0 1022:14EA host bridge
+[    0.202787] [pci] 00:08.1 1022:14EB PCI bridge
+[    0.202813] [pci] 00:08.2 1022:14EB PCI bridge
+[    0.202836] [pci] 00:08.3 1022:14EB PCI bridge
+[    0.202862] [pci] 00:14.0 1022:790B SMBus controller
+[    0.202885] [pci] 00:14.3 1022:790E ISA bridge
+[    0.202908] [pci] 00:18.0 1022:14F0 host bridge
+[    0.202932] [pci] 00:18.1 1022:14F1 host bridge
+[    0.202956] [pci] 00:18.2 1022:14F2 host bridge
+[    0.202980] [pci] 00:18.3 1022:14F3 host bridge
+[    0.203005] [pci] 00:18.4 1022:14F4 host bridge
+[    0.203032] [pci] 00:18.5 1022:14F5 host bridge
+[    0.203058] [pci] 00:18.6 1022:14F6 host bridge
+[    0.203081] [pci] 00:18.7 1022:14F7 host bridge
+[    0.203104] [pci] 01:00.0 1002:1478 PCI bridge
+[    0.203127] [pci] 02:00.0 1002:1479 PCI bridge
+[    0.203153] [pci] 03:00.0 1002:7480 display controller
+[    0.203192] [pci] 03:00.1 1002:AB30 multimedia controller
+[    0.203229] [pci] 04:00.0 1987:5021 NVMe controller
+[    0.203256] [pci] 05:00.0 8086:2725 network controller
+[    0.203280] [pci] 06:00.0 15B7:5017 NVMe controller
+[    0.203306] [pci] C5:00.0 1002:15BF display controller
+[    0.203333] [pci] C5:00.1 1002:1640 multimedia controller
+[    0.203361] [pci] C5:00.2 1022:15C7 other device
+[    0.203396] [pci] C5:00.3 1022:15B9 USB controller
+[    0.203424] [pci] C5:00.4 1022:15BA USB controller
+[    0.203452] [pci] C5:00.5 1022:15E2 multimedia controller
+[    0.203479] [pci] C5:00.6 1022:15E3 multimedia controller
+[    0.203502] [pci] C6:00.0 1022:14EC other device
+[    0.203528] [pci] C6:00.1 1022:1502 other device
+[    0.203562] [pci] C7:00.0 1022:14EC other device
+[    0.203590] [pci] C7:00.3 1022:15C0 USB controller
+[    0.203615] [pci] C7:00.4 1022:15C1 USB controller
+[    0.203637] [pci] C7:00.5 1022:1668 USB controller
+[    0.203662] [pci] C7:00.6 1022:1669 USB controller
+[    0.306998] [i2c] DesignWare controller \_SB_.I2CD (AMDI0010) at 0xFEDC5000: registered, set up when a device on it is used
+[    0.307059] [i2c] DesignWare controller \_SB_.I2CA (AMDI0010) at 0xFEDC2000: registered, set up when a device on it is used
+[    0.307121] [i2c-hid] \_SB_.I2CD.TPAD (PIXA3854): on \_SB.I2CD at address 0x2C, 400000 Hz
+[    0.307285] [i2c-hid] \_SB_.I2CA.ECSH (FRMW0003): on \_SB.I2CA at address 0x51, 400000 Hz
+[    0.307655] [i2c] DesignWare controller \_SB_.I2CD at 0xFEDC5000: version 0x3230322A, clock 150 MHz, FIFOs 256/256, fast (400 kHz), HCNT 132 LCNT 239 (computed), SDA hold 0x300030 (controller), interrupt 6 (IRQ descriptor edge, active high; GSI 6 vector 0x37 processor 8 edge active high, fired 0 times, I/O APIC entry 0x0800000000000037 (vector 0x37 edge high unmasked destination 8))
+[    0.308084] [i2c] DesignWare controller \_SB_.I2CA at 0xFEDC2000: version 0x3230322A, clock 150 MHz, FIFOs 256/256, fast (400 kHz), HCNT 132 LCNT 239 (computed), SDA hold 0x300030 (controller), interrupt 10 (IRQ descriptor edge, active high; GSI 10 vector 0x38 processor 9 edge active high, fired 0 times, I/O APIC entry 0x0900000000000038 (vector 0x38 edge high unmasked destination 9))
+[    0.308837] [xhci] Controller 1022:15B9, 7 ports, interrupts, USB 2.0 ports 1-5, USB 3.1 ports 6, USB 3.1 ports 7
+[    0.309109] [i2c-hid] \_SB_.I2CD.TPAD: HID descriptor at 0x0020: device 093A:0274 version 0905, report descriptor 658 bytes at 0x0021, input 0x0024 (31 bytes), command 0x0022, data 0x0023
+[    0.309281] [i2c-hid] \_SB_.I2CD.TPAD: attention on GPIO pin 8 (level, active low, asserted now)
+[    0.313502] [i2c-hid] \_SB_.I2CA.ECSH: HID descriptor at 0x0055: device 32AC:001B version 0001, report descriptor 296 bytes at 0x1000, input 0x2000 (7 bytes), command 0x3000, data 0x3000
+[    0.313746] [i2c-hid] \_SB_.I2CA.ECSH: attention on GPIO pin 84 (level, active low, not asserted now)
+[    0.480510] [i2c-hid] \_SB_.I2CD.TPAD: the first attention interrupt came: the line works
+[    0.518055] [i2c-hid] \_SB_.I2CA.ECSH: the first attention interrupt came: the line works
+[    0.759102] [usb] Port 1-1: device 32AC:0002, full speed, control packets of 8 bytes
+[    0.769327] [usb] Port 1-1: interface 1: HID report descriptor not read or not understood
+[    0.769450] [usb] Port 1-1: interface 0 class 11/00/00 (unknown class), no endpoints, no driver
+[    0.769605] [usb] Port 1-1: interface 1 class 03/00/00 (HID), endpoint 81 interrupt IN 64 bytes, report descriptor 83 bytes, no driver
+[    0.989103] [usb] Port 1-2: device 05E3:0610, high speed, control packets of 64 bytes
+[    1.013319] [usb] Port 1-2: hub, 4 ports, USB 2, a TT per port, power per port, depth 0
+[    1.139262] [usb] Port 1-2: interface 0 class 09/00/01 (hub), 2 settings, endpoint 81 interrupt IN 1 bytes, driver hub
+[    1.358287] [usb] Port 1-3: device 05E3:0610, high speed, control packets of 64 bytes
+[    1.365340] [usb] Port 1-3: hub, 3 ports, USB 2, a TT per port, power per port, depth 0
+[    1.468935] [usb] Port 1-3: interface 0 class 09/00/01 (hub), 2 settings, endpoint 81 interrupt IN 1 bytes, driver hub
+[    1.688595] [usb] Port 1-4: device 05E3:0610, high speed, control packets of 64 bytes
+[    1.717294] [usb] Port 1-4: hub, 4 ports, USB 2, a TT per port, power per port, depth 0
+[    1.823302] [usb] Port 1-4: interface 0 class 09/00/01 (hub), 2 settings, endpoint 81 interrupt IN 1 bytes, driver hub
+[    2.058948] [usb] Port 1-5: device 8087:0032, full speed, control packets of 64 bytes
+[    2.060953] [usb] Port 1-5: interface 0 class E0/01/01 (wireless controller), endpoints 81 interrupt IN 64 bytes + 02 bulk OUT 64 bytes + 82 bulk IN 64 bytes, driver bluetooth
+[    2.061094] [usb] Port 1-5: interface 1 class E0/01/01 (wireless controller), 7 settings, no endpoints, driver bluetooth
+[    2.129264] [usb] Port 1-7: device 05E3:0625, super plus speed, control packets of 512 bytes
+[    2.132756] [usb] Port 1-7: hub, 3 ports, USB 3, power per port, depth 0
+[    2.254078] [usb] Port 1-7: interface 0 class 09/00/00 (hub), endpoint 83 interrupt IN 2 bytes, driver hub
+[    2.368670] [usb] Port 1-3.2: device plugged in
+[    2.445984] [usb] Port 1-3.2: device 32AC:0014, full speed, control packets of 64 bytes
+[    2.457862] [usb] Port 1-3.2: interface 0: HID boot protocol keyboard
+[    2.563859] [usb] Port 1-3.2: interface 2: HID report protocol, report ids 3 4 5 7: keyboard report 7, pointer none, control keys report 3 4 5
+[    2.591317] [usb] Port 1-3.2: interface 3: HID report descriptor not read or not understood
+[    2.591494] [usb] Port 1-3.2: interface 0 class 03/01/01 (HID boot keyboard), endpoint 81 interrupt IN 8 bytes, report descriptor 64 bytes, driver hid
+[    2.591693] [usb] Port 1-3.2: interface 1 class 03/00/00 (HID), endpoints 82 interrupt IN 32 bytes + 03 interrupt OUT 32 bytes, report descriptor 34 bytes, driver hid
+[    2.591882] [usb] Port 1-3.2: interface 2 class 03/00/00 (HID), endpoint 84 interrupt IN 32 bytes, report descriptor 134 bytes, driver hid
+[    2.591976] [usb] Port 1-3.2: interface 3 class 03/00/00 (HID), endpoints 85 interrupt IN 32 bytes + 06 interrupt OUT 32 bytes, report descriptor 34 bytes, no driver
+[    2.705334] [usb] Port 1-4.1: device plugged in
+[    2.782376] [usb] Port 1-4.1: device 27C6:609C, full speed, control packets of 64 bytes
+[    2.782553] [usb] Port 1-4.1: interface 0 class FF/00/00 (vendor specific), endpoints 83 bulk IN 64 bytes + 01 bulk OUT 64 bytes, no driver
+[    2.892931] [usb] Port 1-4.2: device plugged in
+[    2.969282] [usb] Port 1-4.2: device 32AC:0012, full speed, control packets of 64 bytes
+[    2.981330] [usb] Port 1-4.2: interface 0: HID boot protocol keyboard
+[    3.077434] [usb] Port 1-4.2: interface 2: HID report protocol, report ids 3 4 5 7: keyboard report 7, pointer none, control keys report 3 4 5
+[    3.103112] [usb] Port 1-4.2: interface 3: HID report descriptor not read or not understood
+[    3.103284] [usb] Port 1-4.2: interface 0 class 03/01/01 (HID boot keyboard), endpoint 81 interrupt IN 8 bytes, report descriptor 64 bytes, driver hid
+[    3.103487] [usb] Port 1-4.2: interface 1 class 03/00/00 (HID), endpoints 82 interrupt IN 32 bytes + 03 interrupt OUT 32 bytes, report descriptor 34 bytes, driver hid
+[    3.103706] [usb] Port 1-4.2: interface 2 class 03/00/00 (HID), endpoint 84 interrupt IN 32 bytes, report descriptor 134 bytes, driver hid
+[    3.103881] [usb] Port 1-4.2: interface 3 class 03/00/00 (HID), endpoints 85 interrupt IN 32 bytes + 06 interrupt OUT 32 bytes, report descriptor 34 bytes, no driver
+[    3.210604] [usb] Port 1-7.1: device plugged in
+[    3.245285] [usb] Port 1-7.1: device 090C:2000, super speed, control packets of 512 bytes
+[    3.312064] [usb] Port 1-7.1: interface 0 class 08/06/50 (mass storage), endpoints 01 bulk OUT 1024 bytes + 82 bulk IN 1024 bytes, driver usb-storage
+[    3.313732] [xhci] Controller 1022:15BA, 2 ports, interrupts, USB 2.0 ports 1, USB 3.1 ports 2
+[    3.657514] [usb] Port 2-1: device 0BDA:5634, high speed, control packets of 64 bytes
+[    3.661337] [usb] Port 2-1: interface 0 class 0E/01/00 (video), endpoint 83 interrupt IN 32 bytes, driver video
+[    3.661400] [usb] Port 2-1: interface 1 class 0E/02/00 (video), 8 settings, no endpoints, driver video
+[    3.663280] [xhci] Controller 1022:15C0, 2 ports, interrupts, USB 2.0 ports 1, USB 3.1 ports 2
+[    3.988843] [usb] Port 3-1: device 32AC:0003, full speed, control packets of 8 bytes
+[    3.998855] [usb] Port 3-1: interface 1: HID report descriptor not read or not understood
+[    3.998979] [usb] Port 3-1: interface 0 class 11/00/00 (unknown class), no endpoints, no driver
+[    3.999130] [usb] Port 3-1: interface 1 class 03/00/00 (HID), endpoint 81 interrupt IN 64 bytes, report descriptor 83 bytes, no driver
+[    4.001024] [xhci] Controller 1022:15C1, 2 ports, interrupts, USB 2.0 ports 1, USB 3.1 ports 2
+[    5.588732] [usb] Port 1-4.2: device unplugged
+[    5.780710] [usb] Port 1-3.2: device unplugged
+[    6.091743] [i2c-hid] \_SB_.I2CD.TPAD: FAILED: reading an input (no answer at the address)
+[    6.091900] [i2c-hid] \_SB_.I2CD.TPAD: FAILED: reading an input (no answer at the address)
+[    6.092049] [i2c-hid] \_SB_.I2CD.TPAD: FAILED: reading an input (no answer at the address)
+[    6.092199] [i2c-hid] \_SB_.I2CD.TPAD: FAILED: reading an input (no answer at the address)
+[    6.092349] [i2c-hid] \_SB_.I2CD.TPAD: FAILED: reading an input (no answer at the address)
+[    6.556460] [usb] Port 1-4.2: device plugged in
+[    6.634774] [usb] Port 1-4.2: device 32AC:0012, full speed, control packets of 64 bytes
+[    6.646759] [usb] Port 1-4.2: interface 0: HID boot protocol keyboard
+[    6.756810] [usb] Port 1-4.2: interface 2: HID report protocol, report ids 3 4 5 7: keyboard report 7, pointer none, control keys report 3 4 5
+[    6.782773] [usb] Port 1-4.2: interface 3: HID report descriptor not read or not understood
+[    6.782891] [usb] Port 1-4.2: interface 0 class 03/01/01 (HID boot keyboard), endpoint 81 interrupt IN 8 bytes, report descriptor 64 bytes, driver hid
+[    6.783026] [usb] Port 1-4.2: interface 1 class 03/00/00 (HID), endpoints 82 interrupt IN 32 bytes + 03 interrupt OUT 32 bytes, report descriptor 34 bytes, driver hid
+[    6.783177] [usb] Port 1-4.2: interface 2 class 03/00/00 (HID), endpoint 84 interrupt IN 32 bytes, report descriptor 134 bytes, driver hid
+[    6.786829] [usb] Port 1-4.2: interface 3 class 03/00/00 (HID), endpoints 85 interrupt IN 32 bytes + 06 interrupt OUT 32 bytes, report descriptor 34 bytes, no driver
+[    6.901548] [usb] Port 1-3.2: device plugged in
+[    6.980866] [usb] Port 1-3.2: device 32AC:0014, full speed, control packets of 64 bytes
+[    6.993277] [usb] Port 1-3.2: interface 0: HID boot protocol keyboard
+[    7.076929] [usb] Port 1-3.2: interface 2: HID report protocol, report ids 3 4 5 7: keyboard report 7, pointer none, control keys report 3 4 5
+[    7.103554] [usb] Port 1-3.2: interface 3: HID report descriptor not read or not understood
+[    7.103755] [usb] Port 1-3.2: interface 0 class 03/01/01 (HID boot keyboard), endpoint 81 interrupt IN 8 bytes, report descriptor 64 bytes, driver hid
+[    7.103972] [usb] Port 1-3.2: interface 1 class 03/00/00 (HID), endpoints 82 interrupt IN 32 bytes + 03 interrupt OUT 32 bytes, report descriptor 34 bytes, driver hid
+[    7.104199] [usb] Port 1-3.2: interface 2 class 03/00/00 (HID), endpoint 84 interrupt IN 32 bytes, report descriptor 134 bytes, driver hid
+[    7.104392] [usb] Port 1-3.2: interface 3 class 03/00/00 (HID), endpoints 85 interrupt IN 32 bytes + 06 interrupt OUT 32 bytes, report descriptor 34 bytes, no driver
+[   10.479426] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 122 polls/s, 0 reports/s, 8 failed, longest gap 9 ms, slowest read 0 ms, most reads in a poll 1, processor 7; attention 1/s; bus: 17 transfers, 1667 us average, longest 17450 us, interrupts 763 (0 missed, slowest wake 37 us)
+[   13.093696] [i2c-hid] \_SB_.I2CD.TPAD: the device reset itself: setting it up again
+[   13.100040] [i2c-hid] input (29 bytes): 04 10 55 0E 03 E2 06 0F 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[   13.106710] [i2c-hid] input (29 bytes): 04 10 9B 0E 03 E8 06 FE 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[   13.113956] [i2c-hid] input (29 bytes): 04 10 E1 0E 03 F0 06 EA 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[   20.483488] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 125 polls/s, 36 reports/s, 0 failed, longest gap 16 ms, slowest read 9 ms, most reads in a poll 1, processor 9; attention 36/s; bus: 366 transfers, 2884 us average, longest 9806 us, interrupts 8225 (2 missed, slowest wake 61 us)
+[   20.840345] [i2c] \_SB_.I2CD: the controller's interrupt does not come; polled from now on (handler called 9846 times, 9844 taken; raw status 0x0000, mask 0x0000; GSI 6 vector 0x37 processor 8 edge active high, fired 9846 times, I/O APIC entry 0x0800000000000037 (vector 0x37 edge high unmasked destination 8))
+[   21.580833] [i2c-hid] \_SB_.I2CD.TPAD: the device reset itself: setting it up again
+[   30.487681] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 121 polls/s, 61 reports/s, 0 failed, longest gap 37 ms, slowest read 11 ms, most reads in a poll 5, processor 7; attention 54/s; bus: 609 transfers, 3309 us average, longest 11564 us, polled: 720 sleeps (1 ms asked, longest took 1914 us), interrupts before 856 (1 missed)
+[   40.487759] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 121 polls/s, 30 reports/s, 0 failed, longest gap 30 ms, slowest read 10 ms, most reads in a poll 3, processor 7; attention 27/s; bus: 295 transfers, 3004 us average, longest 10781 us, polled: 308 sleeps (1 ms asked, longest took 2021 us)
+[   50.489186] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 123 polls/s, 54 reports/s, 0 failed, longest gap 36 ms, slowest read 10 ms, most reads in a poll 5, processor 2; attention 49/s; bus: 543 transfers, 3086 us average, longest 10469 us, polled: 590 sleeps (1 ms asked, longest took 2218 us)
+[   60.489432] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 124 polls/s, 27 reports/s, 0 failed, longest gap 23 ms, slowest read 10 ms, most reads in a poll 3, processor 7; attention 25/s; bus: 271 transfers, 2930 us average, longest 10192 us, polled: 354 sleeps (1 ms asked, longest took 1977 us)
+[   70.491661] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 124 polls/s, 23 reports/s, 0 failed, longest gap 35 ms, slowest read 10 ms, most reads in a poll 5, processor 7; attention 21/s; bus: 229 transfers, 3183 us average, longest 10343 us, polled: 351 sleeps (1 ms asked, longest took 1976 us)
+[   88.705142] [i2c-hid] \_SB_.I2CD.TPAD: the device reset itself: setting it up again
+[   90.492674] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 127 polls/s, 91 reports/s, 0 failed, longest gap 33 ms, slowest read 10 ms, most reads in a poll 4, processor 0; attention 84/s; bus: 911 transfers, 3096 us average, longest 10635 us, polled: 1339 sleeps (1 ms asked, longest took 2274 us)
+[  100.498815] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 128 polls/s, 90 reports/s, 1 failed, longest gap 34 ms, slowest read 10 ms, most reads in a poll 4, processor 7; attention 83/s; bus: 898 transfers, 3081 us average, longest 10953 us, polled: 1301 sleeps (1 ms asked, longest took 2256 us)
+[  110.502448] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 124 polls/s, 30 reports/s, 0 failed, longest gap 35 ms, slowest read 10 ms, most reads in a poll 5, processor 7; attention 28/s; bus: 297 transfers, 2967 us average, longest 10242 us, polled: 396 sleeps (1 ms asked, longest took 2263 us)
+[  120.502611] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 124 polls/s, 31 reports/s, 0 failed, longest gap 24 ms, slowest read 10 ms, most reads in a poll 3, processor 0; attention 28/s; bus: 309 transfers, 3107 us average, longest 10825 us, polled: 445 sleeps (1 ms asked, longest took 1905 us)
+[  150.518687] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 122 polls/s, 12 reports/s, 0 failed, longest gap 31 ms, slowest read 10 ms, most reads in a poll 3, processor 1; attention 11/s; bus: 119 transfers, 3360 us average, longest 10730 us, polled: 185 sleeps (1 ms asked, longest took 2409 us)
+[  160.519376] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 127 polls/s, 63 reports/s, 0 failed, longest gap 29 ms, slowest read 11 ms, most reads in a poll 3, processor 7; attention 59/s; bus: 629 transfers, 2976 us average, longest 11028 us, polled: 853 sleeps (1 ms asked, longest took 2174 us)
+[  170.523737] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 132 polls/s, 141 reports/s, 0 failed, longest gap 34 ms, slowest read 10 ms, most reads in a poll 4, processor 7; attention 132/s; bus: 1416 transfers, 3024 us average, longest 10877 us, polled: 2072 sleeps (1 ms asked, longest took 2172 us)
+[  180.530534] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 130 polls/s, 141 reports/s, 0 failed, longest gap 35 ms, slowest read 11 ms, most reads in a poll 5, processor 7; attention 130/s; bus: 1419 transfers, 3100 us average, longest 10443 us, polled: 2097 sleeps (1 ms asked, longest took 2243 us)
+[  190.536041] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 130 polls/s, 141 reports/s, 0 failed, longest gap 24 ms, slowest read 10 ms, most reads in a poll 3, processor 7; attention 130/s; bus: 1413 transfers, 3100 us average, longest 10929 us, polled: 2049 sleeps (1 ms asked, longest took 2383 us)
+[  200.535344] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 132 polls/s, 141 reports/s, 0 failed, longest gap 34 ms, slowest read 11 ms, most reads in a poll 4, processor 7; attention 132/s; bus: 1411 transfers, 3010 us average, longest 11264 us, polled: 2002 sleeps (1 ms asked, longest took 2351 us)
+[  210.542398] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 126 polls/s, 81 reports/s, 0 failed, longest gap 30 ms, slowest read 10 ms, most reads in a poll 3, processor 6; attention 75/s; bus: 810 transfers, 3049 us average, longest 10481 us, polled: 1131 sleeps (1 ms asked, longest took 2405 us)
+[  220.544640] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 121 polls/s, 35 reports/s, 0 failed, longest gap 33 ms, slowest read 11 ms, most reads in a poll 4, processor 1; attention 31/s; bus: 351 transfers, 3253 us average, longest 11389 us, polled: 423 sleeps (1 ms asked, longest took 2316 us)
+[  230.546325] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 120 polls/s, 15 reports/s, 0 failed, longest gap 23 ms, slowest read 10 ms, most reads in a poll 3, processor 0; attention 14/s; bus: 153 transfers, 3330 us average, longest 10513 us, polled: 187 sleeps (1 ms asked, longest took 1959 us)
+[  240.547124] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 120 polls/s, 8 reports/s, 0 failed, longest gap 18 ms, slowest read 9 ms, most reads in a poll 2, processor 7; attention 7/s; bus: 77 transfers, 3455 us average, longest 9164 us, polled: 99 sleeps (1 ms asked, longest took 1905 us)
+[  250.552152] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 119 polls/s, 11 reports/s, 0 failed, longest gap 23 ms, slowest read 10 ms, most reads in a poll 3, processor 7; attention 9/s; bus: 111 transfers, 3408 us average, longest 10298 us, polled: 144 sleeps (1 ms asked, longest took 2066 us)
+[  260.554811] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 122 polls/s, 47 reports/s, 0 failed, longest gap 34 ms, slowest read 11 ms, most reads in a poll 4, processor 7; attention 43/s; bus: 471 transfers, 3137 us average, longest 11193 us, polled: 525 sleeps (1 ms asked, longest took 2215 us)
+[  290.559073] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 120 polls/s, 22 reports/s, 0 failed, longest gap 33 ms, slowest read 10 ms, most reads in a poll 4, processor 7; attention 20/s; bus: 221 transfers, 3258 us average, longest 10778 us, polled: 262 sleeps (1 ms asked, longest took 2224 us)
+[  300.561957] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 121 polls/s, 41 reports/s, 0 failed, longest gap 32 ms, slowest read 11 ms, most reads in a poll 3, processor 6; attention 37/s; bus: 413 transfers, 3047 us average, longest 11107 us, polled: 444 sleeps (1 ms asked, longest took 2031 us)
+[  310.561929] [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 120 polls/s, 31 reports/s, 0 failed, longest gap 35 ms, slowest read 11 ms, most reads in a poll 4, processor 7; attention 28/s; bus: 312 transfers, 3395 us average, longest 10993 us, polled: 395 sleeps (1 ms asked, longest took 1921 us)

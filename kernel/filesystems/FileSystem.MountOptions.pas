@@ -102,6 +102,12 @@ procedure SetDefaultMountOptions(out Options: TMountOptions);
   for an option that is not known or has a wrong value; ErrorPosition
   is then where it starts in Text (counted from 0). }
 function ParseMountOptions(Text: PChar; var Options: TMountOptions; out ErrorPosition: Integer): Boolean;
+{ The same for a format with options of its own (9p, virtiofs): the
+  options above are applied, every other one is copied to Rest as it
+  was written (comma separated) for the driver to read. False only for
+  a known option with a wrong value, or when Rest runs out of room. }
+function ParseMountOptionsKeepingRest(Text: PChar; var Options: TMountOptions; Rest: PChar;
+  RestCapacity: Integer; out ErrorPosition: Integer): Boolean;
 
 { Writes Options as text ("rw,noexec,uid=1000,..."), the way mount
   lists them; OwnerOptions adds uid, gid, fmask and dmask, SizeOptions
@@ -347,6 +353,93 @@ begin
     Result := ParseCommitInterval(Value, Options.CommitIntervalSeconds)
   else
     Result := False;
+end;
+
+function IsKnownOption(Name: PChar; HasValue: Boolean): Boolean;
+const
+  Flags: array[0..12] of PChar = ('ro', 'rw', 'noexec', 'exec', 'nosuid', 'suid', 'discard', 'nodiscard',
+    'defaults', 'atime', 'noatime', 'relatime', '');
+  Values: array[0..8] of PChar = ('uid', 'gid', 'umask', 'fmask', 'dmask', 'mode', 'size', 'commit', '');
+var
+  Index: Integer;
+begin
+  Result := False;
+  if HasValue then
+  begin
+    for Index := 0 to High(Values) - 1 do
+      if SameText(Name, Values[Index]) then
+        Exit(True);
+  end
+  else
+    for Index := 0 to High(Flags) - 1 do
+      if SameText(Name, Flags[Index]) then
+        Exit(True);
+end;
+
+function ParseMountOptionsKeepingRest(Text: PChar; var Options: TMountOptions; Rest: PChar;
+  RestCapacity: Integer; out ErrorPosition: Integer): Boolean;
+var
+  Position: Integer;
+  Start: Integer;
+  Option: TOptionText;
+  Applied: Boolean;
+  Length: Integer;
+  Index: Integer;
+begin
+  ErrorPosition := 0;
+  if RestCapacity <= 0 then
+    Exit(False);
+  Rest[0] := #0;
+  Length := 0;
+  if Text = nil then
+    Exit(True);
+  Position := 0;
+  while Text[Position] <> #0 do
+  begin
+    Start := Position;
+    TakeOption(Text, Position, Option);
+    if (Option.Name[0] = #0) and not Option.HasValue then
+      Continue;
+    if not Option.TooLong and IsKnownOption(@Option.Name[0], Option.HasValue) then
+    begin
+      if Option.HasValue then
+        Applied := ApplyValueOption(@Option.Name[0], @Option.Value[0], Options)
+      else
+        Applied := ApplyFlagOption(@Option.Name[0], Options);
+      if not Applied then
+      begin
+        ErrorPosition := Start;
+        Exit(False);
+      end;
+      Continue;
+    end;
+    { The driver's: copied as written, without its comma. }
+    if Length > 0 then
+    begin
+      if Length + 1 >= RestCapacity then
+      begin
+        ErrorPosition := Start;
+        Exit(False);
+      end;
+      Rest[Length] := ',';
+      Inc(Length);
+    end;
+    Index := Start;
+    while (Index < Position) and (Text[Index] <> ',') do
+    begin
+      if Length + 1 >= RestCapacity then
+      begin
+        ErrorPosition := Start;
+        Rest[Length] := #0;
+        Exit(False);
+      end;
+      Rest[Length] := Text[Index];
+      Inc(Length);
+      Inc(Index);
+    end;
+    Rest[Length] := #0;
+  end;
+  Result := True;
 end;
 
 function ParseMountOptions(Text: PChar; var Options: TMountOptions; out ErrorPosition: Integer): Boolean;

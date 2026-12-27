@@ -43,6 +43,15 @@
   switching the pin as a plain output (off or full). Were the clock
   wrong after all, the PWM output would stay at one level; the pin low
   runs the fan at full speed, which errs on the cool side.
+
+  Stopping (docs/architecture/stop-and-start.md): rp1-pwm is a consumer
+  of rp1-clocks (the tree's "clocks"), so it stops first. Its stop
+  leaves channel 3 at full duty (the fan at full speed, as no cooling
+  drives it), and the fan's driver switches the pin itself from then.
+  rp1-clocks has nothing of its own to stop (CLK_PWM1 is left running:
+  every other RP1 peripheral's clock comes from it as the firmware set
+  it up, and those peripherals stop first, or refuse, in its plan).
+  Either started again sets the PWM up anew once both are there.
 }
 unit Drivers.Rp1Pwm;
 
@@ -51,8 +60,12 @@ unit Drivers.Rp1Pwm;
 
 interface
 
-{ Finds and sets up the PWM block and its clock; True if channel 3 can
-  be driven. }
+{ The drivers of RP1's PWM and clock generator nodes (rp1-pwm,
+  rp1-clocks): their starts map the blocks (the PWM driver takes only
+  PWM1, the fan's). }
+procedure RegisterRp1PwmDrivers;
+{ With both started: sets up the PWM block and its clock; True if
+  channel 3 can be driven. }
 function InitializeRp1Pwm: Boolean;
 function Rp1PwmIsAvailable: Boolean;
 { Drives channel 3 active for Percent of each period (inverted at the
@@ -63,7 +76,13 @@ implementation
 
 uses
   Runtime.Atomic,
+  Kernel.Mutex,
+  Memory.DeviceMapping,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeDrivers,
   Debug.Output;
 
 const
@@ -98,7 +117,12 @@ const
 
 var
   PwmRegisters: PByte = nil;
+  PwmBytes: QWord = 0;
   ClockRegisters: PByte = nil;
+  ClockBytes: QWord = 0;
+  { Held around the registers' use and the stops (the fan's speed is set
+    from the cooling's threads). }
+  PwmLock: TMutex;
   Available: Boolean = False;
   RangeCycles: LongWord = 0;
 
@@ -147,20 +171,26 @@ begin
     ((ReadRegister(PwmRegisters, ChannelControlBase + Base) and ChannelInverted) <> 0);
 end;
 
-procedure SetRp1PwmDuty(Percent: LongWord);
+procedure WriteDuty(Percent: LongWord);
 var
   Base: LongWord;
   Global: LongWord;
 begin
-  if not Available then
-    Exit;
-  if Percent > 100 then
-    Percent := 100;
   Base := FanChannel * ChannelStride;
   WriteRegister(PwmRegisters, ChannelDutyBase + Base, LongWord(QWord(RangeCycles) * Percent div 100));
   Global := ReadRegister(PwmRegisters, GlobalControl) or (LongWord(1) shl FanChannel);
   WriteRegister(PwmRegisters, GlobalControl, Global);
   WriteRegister(PwmRegisters, GlobalControl, Global or GlobalUpdate);
+end;
+
+procedure SetRp1PwmDuty(Percent: LongWord);
+begin
+  if Percent > 100 then
+    Percent := 100;
+  AcquireMutex(PwmLock);
+  if Available then
+    WriteDuty(Percent);
+  ReleaseMutex(PwmLock);
 end;
 
 function ProbePwm(Device: PPlatformDevice): Boolean;
@@ -171,10 +201,13 @@ begin
   Result := False;
   if PwmRegisters <> nil then
     Exit;
+  if Device = nil then
+    Exit;
   { The fan's block is the one at 9C000h of RP1 (PWM1). }
   if not PlatformMemoryRange(Device, 0, Start, Length) or ((Start and $FFFFF) <> PwmBlockOffset) then
     Exit;
   PwmRegisters := PByte(MapPlatformMemory(Device, 0, Length));
+  PwmBytes := Length;
   Result := PwmRegisters <> nil;
 end;
 
@@ -186,39 +219,130 @@ begin
   if ClockRegisters <> nil then
     Exit;
   ClockRegisters := PByte(MapPlatformMemory(Device, 0, Length));
+  ClockBytes := Length;
   if (ClockRegisters <> nil) and (Length < ClockPwm1Select + 4) then
+  begin
+    UnmapDeviceMemory(ClockRegisters, Length);
     ClockRegisters := nil;
+  end;
   Result := ClockRegisters <> nil;
 end;
 
 const
-  PwmIds: array[0..1] of PChar = ('raspberrypi,rp1-pwm', nil);
-  ClockIds: array[0..1] of PChar = ('raspberrypi,rp1-clocks', nil);
-  PwmDriver: TPlatformDriver = (
-    Name: 'rp1-pwm';
-    Ids: @PwmIds[0];
-    Probe: @ProbePwm);
-  ClockDriver: TPlatformDriver = (
-    Name: 'rp1-clocks';
-    Ids: @ClockIds[0];
-    Probe: @ProbeClocks);
+  PwmIds: array[0..0] of PChar = ('raspberrypi,rp1-pwm');
+  ClockIds: array[0..0] of PChar = ('raspberrypi,rp1-clocks');
 
-function InitializeRp1Pwm: Boolean;
+var
+  PwmMatches: array[0..1] of TDeviceMatch;
+  ClockMatches: array[0..1] of TDeviceMatch;
+  PwmDescription: TDriverDescription;
+  ClockDescription: TDriverDescription;
+
+function StartPwm(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if PwmRegisters <> nil then
+  begin
+    SetNodeReason(Node, 'only the fan''s PWM block (PWM1) is driven');
+    Exit(DeviceStartDeclined);
+  end;
+  Result := StartWithPlatformProbe(Node, @ProbePwm, 'not the fan''s PWM block (PWM1)');
+  if Result = DeviceStartFailed then
+    Result := DeviceStartDeclined;
+  { Started again: set up again (at boot the board's power does it). }
+  if (Result = DeviceStartOk) and (Node^.StopCount > 0) then
+    InitializeRp1Pwm;
+end;
+
+function StartClocks(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  Result := StartWithPlatformProbe(Node, @ProbeClocks, 'its registers are missing or too short');
+  if (Result = DeviceStartOk) and (Node^.StopCount > 0) then
+    InitializeRp1Pwm;
+end;
+
+{ The fan at full speed and left so: the PWM no longer used. }
+function StopPwm(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  AcquireMutex(PwmLock);
+  if Available then
+    WriteDuty(100);
+  Available := False;
+  ReleaseMutex(PwmLock);
+  Result := True;
+end;
+
+procedure RemovePwm(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+  AcquireMutex(PwmLock);
+  if PwmRegisters <> nil then
+    UnmapDeviceMemory(PwmRegisters, PwmBytes);
+  PwmRegisters := nil;
+  ReleaseMutex(PwmLock);
+end;
+
+{ Its consumers (rp1-pwm, every RP1 peripheral with a clock of it)
+  stopped first: nothing of its own; the clocks keep running. }
+function StopClocks(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  AcquireMutex(PwmLock);
+  Available := False;
+  ReleaseMutex(PwmLock);
+  Result := True;
+end;
+
+procedure RemoveClocks(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+  AcquireMutex(PwmLock);
+  if ClockRegisters <> nil then
+    UnmapDeviceMemory(ClockRegisters, ClockBytes);
+  ClockRegisters := nil;
+  ReleaseMutex(PwmLock);
+end;
+
+procedure RegisterRp1PwmDrivers;
+begin
+  FillCompatibleMatches(PwmMatches, PwmIds);
+  RegisterDeviceTreeDriver(PwmDescription, 'rp1-pwm', @PwmMatches[0], DeviceServicePlatform, @StartPwm);
+  FillCompatibleMatches(ClockMatches, ClockIds);
+  RegisterDeviceTreeDriver(ClockDescription, 'rp1-clocks', @ClockMatches[0], DeviceServicePlatform,
+    @StartClocks);
+  PwmDescription.StopDevice := @StopPwm;
+  PwmDescription.RemoveDevice := @RemovePwm;
+  ClockDescription.StopDevice := @StopClocks;
+  ClockDescription.RemoveDevice := @RemoveClocks;
+  InitializeMutex(PwmLock);
+end;
+
+{ False if the registers are not both there, or (ReadBack False) did
+  not read back as written. With PwmLock held. }
+function SetUpPwm(out ReadBack: Boolean): Boolean;
 begin
   Result := False;
+  ReadBack := True;
   if Available then
     Exit(True);
-  BindPlatformDriver(PwmDriver);
-  BindPlatformDriver(ClockDriver);
   if (PwmRegisters = nil) or (ClockRegisters = nil) then
     Exit;
   if not StartPwmClock or not SetUpChannel then
   begin
-    DebugWriteLine('[fan] RP1 PWM1 or its clock did not read back as set: the fan stays switched on and off');
+    ReadBack := False;
     Exit;
   end;
   Available := True;
   Result := True;
+end;
+
+function InitializeRp1Pwm: Boolean;
+var
+  ReadBack: Boolean;
+begin
+  AcquireMutex(PwmLock);
+  Result := SetUpPwm(ReadBack);
+  ReleaseMutex(PwmLock);
+  if not ReadBack then
+    DebugWriteLine('[fan] RP1 PWM1 or its clock did not read back as set: the fan stays switched on and off');
 end;
 
 function Rp1PwmIsAvailable: Boolean;

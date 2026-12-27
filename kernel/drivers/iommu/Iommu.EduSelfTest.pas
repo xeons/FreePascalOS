@@ -36,6 +36,11 @@
 
   The result is one line: "iommu self test: passed" or "... FAILED:
   why".
+
+  Stopping (restart, rebind, unbind) waits for the test's thread; what
+  the test took (its DMA buffers, the canary page, the fault handler,
+  a fence left by a failure) is let go when it ends, and the removal
+  unmaps the registers, so a start runs the test again.
 }
 unit Iommu.EduSelfTest;
 
@@ -43,8 +48,12 @@ unit Iommu.EduSelfTest;
 
 interface
 
-{ With the option iommutest: the test on its own thread. }
-procedure StartIommuSelfTest;
+{ The test as the driver of the edu device (1234:11e8): with the option
+  iommutest and DMA remapping running it starts the test on its own
+  thread, else it declines. }
+procedure RegisterIommuSelfTestDriver;
+{ With iommutest and no edu device started: the test's FAILED line. }
+procedure ReportIommuSelfTestNotStarted;
 
 implementation
 
@@ -56,11 +65,18 @@ uses
   Kernel.Options,
   Kernel.Clock,
   Kernel.Scheduler,
+  Kernel.Events,
+  Kernel.Threads,
+  Kernel.LedgerOwners,
   Processes.Thread,
   Io.Pci,
   Io.Dma,
   Io.DmaRemapping,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
   Debug.Output;
 
 const
@@ -81,7 +97,13 @@ const
 
 var
   Registers: PByte;
+  RegistersBytes: QWord;
   Pci: PPciDevice;
+  { What the test took, let go when it ends (well or not). }
+  Source: TDmaBuffer;
+  Target: TDmaBuffer;
+  CanaryPhysical: QWord;
+  TestEnded: TEvent;
   Dma: TDmaAttributes;
   FaultSeen: Boolean = False;
   FaultAddress: QWord = 0;
@@ -214,31 +236,20 @@ begin
   DebugEndMessage;
 end;
 
-procedure RunTest(Context: Pointer);
+procedure RunTestSteps;
 var
   Index: Integer;
   Bar: TPciBar;
-  Source: TDmaBuffer;
-  Target: TDmaBuffer;
-  CanaryPhysical: QWord;
   Canary: PByte;
   WasLazy: Boolean;
 begin
-  Pci := nil;
-  for Index := 0 to PciDeviceCount - 1 do
-    if (PciDeviceAt(Index)^.VendorId = EduVendor) and (PciDeviceAt(Index)^.DeviceId = EduDevice) then
-      Pci := PciDeviceAt(Index);
-  if Pci = nil then
-  begin
-    Report(False, 'no edu device (-device edu)');
-    Exit;
-  end;
   if not PciReadBar(Pci, 0, Bar) then
   begin
     Report(False, 'no BAR 0');
     Exit;
   end;
   Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
+  RegistersBytes := Bar.SizeInBytes;
   if (Registers = nil) or ((PLongWord(Registers + RegisterIdentification)^ and $FF) <> $ED) then
   begin
     Report(False, 'edu registers not there');
@@ -345,18 +356,94 @@ begin
   Measure(False, Source.Physical);
   Measure(True, Source.Physical);
   SetDmaRemappingFlushLazy(WasLazy);
-
-  FreeDmaBuffer(Source);
-  FreeDmaBuffer(Target);
-  FreePhysicalPage(CanaryPhysical);
   Report(True, nil);
 end;
 
-procedure StartIommuSelfTest;
+{ The test's thread: the steps, then what they took let go; it ends as
+  the kernel's before it says so. }
+procedure RunTest(Context: Pointer);
+begin
+  Source.Address := nil;
+  Target.Address := nil;
+  CanaryPhysical := 0;
+  RunTestSteps;
+  if Pci <> nil then
+  begin
+    SetDmaFaultHandler(Pci, nil, nil);
+    UnfenceDmaDevice(Pci);
+  end;
+  if Source.Address <> nil then
+    FreeDmaBuffer(Source);
+  if Target.Address <> nil then
+    FreeDmaBuffer(Target);
+  Source.Address := nil;
+  Target.Address := nil;
+  if CanaryPhysical <> 0 then
+    FreePhysicalPage(CanaryPhysical);
+  CanaryPhysical := 0;
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(TestEnded);
+end;
+
+var
+  EduMatches: array[0..1] of TDeviceMatch;
+  EduDescription: TDriverDescription;
+  TestStarted: Boolean;
+
+function StartEduDevice(Node: PDeviceNode): TDeviceStartStatus;
 begin
   if not KernelOptionIsSet(OptionIommuTest) or not DmaRemappingIsActive then
-    Exit;
-  CreateSystemThread(@RunTest, nil, 16, 'IommuSelfTest', False);
+  begin
+    SetNodeReason(Node, 'only for the DMA remapping self test (iommutest)');
+    Exit(DeviceStartDeclined);
+  end;
+  if TestStarted then
+  begin
+    SetNodeReason(Node, 'the self test runs on another edu device');
+    Exit(DeviceStartDeclined);
+  end;
+  Pci := PciOfNode(Node);
+  InitializeEvent(TestEnded, EventKindNotification, False);
+  if CreateSystemThread(@RunTest, nil, 16, 'IommuSelfTest', False) = nil then
+  begin
+    SetNodeReason(Node, 'no thread for the self test');
+    Exit(DeviceStartFailed);
+  end;
+  TestStarted := True;
+  Result := DeviceStartOk;
+end;
+
+const
+  TestEndMilliseconds = 30000;
+
+function StopEduDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := WaitForEventWithOptions(TestEnded, TestEndMilliseconds, False) = WaitSignaled;
+  if not Result then
+    SetNodeReason(Node, 'the self test did not end');
+end;
+
+procedure RemoveEduDevice(Node: PDeviceNode);
+begin
+  if Registers <> nil then
+    UnmapDeviceMemory(Registers, RegistersBytes);
+  Registers := nil;
+  TestStarted := False;
+end;
+
+procedure RegisterIommuSelfTestDriver;
+begin
+  EduMatches[0] := PciDeviceMatch(EduVendor, EduDevice, nil);
+  EduMatches[1] := EndOfMatches;
+  RegisterPciDriver(EduDescription, 'iommu-self-test', @EduMatches[0], DeviceServiceBuses, @StartEduDevice);
+  EduDescription.StopDevice := @StopEduDevice;
+  EduDescription.RemoveDevice := @RemoveEduDevice;
+end;
+
+procedure ReportIommuSelfTestNotStarted;
+begin
+  if KernelOptionIsSet(OptionIommuTest) and DmaRemappingIsActive and not TestStarted then
+    Report(False, 'no edu device (-device edu)');
 end;
 
 end.

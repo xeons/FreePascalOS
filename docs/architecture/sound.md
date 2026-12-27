@@ -102,23 +102,139 @@ Recording (`Io.AudioInput`, `Io.CaptureStreams`) mirrors playing:
   loopback capture elsewhere, it only delivers while the output plays.
   `/dev/audiomonitor` records what `/dev/audio` plays: the mixer feeds it
   the periods of whichever output that is now.
-- **No default input.** Inputs are numbered as they register
-  (`/dev/audioin`, then `/dev/audioin1`...) and nothing chooses one, so
-  `/dev/audioin` is simply the first input's file; an input alias like
-  `/dev/audio`'s would need a default input setting first.
+- **Input names by a rule.** Inputs are numbered by kind, not by who
+  registered first, since a driver may be a module loaded later: an
+  HD Audio codec's inputs first, then digital microphones (AMD's ACP
+  PDM), then a headset (Bluetooth hands-free); among one kind, in the
+  order they came. An input that arrives ahead of others in that order
+  renames them (`[sound] /dev/audioin is /dev/audioin1 now`), as udev
+  names by rules. There is still no default input setting: an alias
+  like `/dev/audio`'s would need one.
 
-The Intel HD Audio driver resets the controller and talks to its codecs
-through the immediate command interface (`Drivers.HdAudio.Codecs`). In
-each codec's audio function group it looks for an output path (an output
-converter feeding an output pin) and an input path (an input pin feeding
-an input converter). Either may run directly or through one mixer or
-selector, and each may be on a different codec. The driver powers the
-path up, enables the pin and unmutes it.
-`Drivers.HdAudio.Streams` programs the first output stream and the first
-input stream: a buffer descriptor list with an entry per period, each
-interrupting when done (by MSI; otherwise a timer polls the positions).
-The output's volume and the input's gain are their converters'
-amplifiers (`Drivers.HdAudio`).
+The Intel HD Audio driver (`hd-audio`, `Drivers.HdAudio`) resets the
+controller, finds its codecs and makes each a function sub-node
+(`codecN`, device-nodes.md, "Composites and sub-nodes") with Linux's
+codec ids; it is their bus (`Drivers.HdAudio.Bus`: the immediate command
+interface, streams opened per output and input, stream tags counted per
+direction). The codec drivers (`Drivers.HdAudio.CodecDriver`:
+`hda-codec-realtek` with Linux's fix-ups for the Framework and MSI
+boards, `Drivers.HdAudio.Fixups`, and `hda-codec-generic`) look in the
+codec's audio function group for its analog output pins and an input
+path (a connected input pin feeding an input converter), directly or
+through one mixer or selector (`Drivers.HdAudio.Codecs`), power them
+up, enable the pins and unmute them, and register an output and an
+input for the codec. The output plays on every analog output pin, as
+Linux's generic parser sets them up (`Drivers.HdAudio.Automute`: line
+outs, speakers, then headphones, each later pin on a converter of its
+own where it can, all on the one stream), and the speakers (and line
+outs) are muted by pin control while headphones are plugged in
+(Linux's automute: speakers when a headphone jack detects presence,
+line outs too when there are speakers; the EAPD amplifier off with
+them). The input follows the jacks (`Drivers.HdAudio.InputChoice`,
+Linux's auto-mic): the external microphone when it is plugged in, else
+the internal one; a headset microphone without detection of its own
+(sequence Ch) follows the headphone jack. Codecs of Realtek's ALC225
+family (0215, 0225, 0285, 0289, 0295, 0299) with a headset fix-up (the
+Framework 16's ALC295 through Linux's `ALC269_FIXUP_HEADSET_MODE_NO_HP_MIC`)
+switch the combo jack's mode as Linux's `alc_update_headset_mode` does
+(`Drivers.HdAudio.HeadsetMode`): unplugged, headphones, or a headset
+whose plug type (CTIA or OMTP) is found by the coefficients'
+measurement, the coefficient tables of `alc_headset_mode_*` written to
+nodes 20h and 57h, the headphone pin muted around each switch. The jack
+thread drives all three in Linux's order (input, headset mode,
+automute). Before its paths, a Realtek codec gets Linux's start-up
+(`Drivers.HdAudio.RealtekInit`, at start and after a resume):
+`alc_fill_eapd_coef`'s coefficient that hands the EAPD amplifier
+lines to the verb (ALC295: 67h's top nibble 3, 36h bit 13 and 10h
+bit 9 cleared), the ALC225 family's headphone depop calibration
+(`alc285_hp_init`, coefficients 58h, up to a second) with a plugged
+headphone powered up low then high (`alc225_init`), and EAPD on for
+pins 0Fh, 10h, 14h, 15h and 17h that have the line
+(`alc_auto_setup_eapd`). Each stream is a
+buffer descriptor list with an entry per period, each interrupting when
+done (by MSI; otherwise a timer polls the positions;
+`Drivers.HdAudio.Streams`). The output's volume and the input's gain
+are their converters' amplifiers. The codec's jacks are its node's
+properties (`Drivers.HdAudio.Jacks`, `.JackWatch`), polled once a
+second. HDMI and DisplayPort codecs (Intel, AMD, NVIDIA) are
+`hda-codec-hdmi`'s (`Drivers.HdAudio.HdmiCodec`, `.HdmiPorts`): their
+digital pins and converters, Intel's pin to port maps (AMD's port n is
+pin 3 + 2n), and the `display-audio` composite with the GPU's display
+node.
+
+**HDMI and DisplayPort audio** needs both sides, as Linux's audio
+component splits it. The display driver registers a provider
+(`Graphics.DisplayAudio`): its audio ports (the codec's port number,
+the KMS connector, DisplayPort or HDMI, whether a monitor is there and
+its ELD, made from its EDID by `Graphics.Eld`), power up, a port's
+audio on (with the rate) and off, and a poll. `display-audio` starts
+with the provider and its power up; the pins' jacks then follow the
+provider's ports, not the pins' sense (the jack thread polls the
+provider each second, so plugging a monitor in or out is a jack event
+and brings its output or takes it away). A pin whose port has a monitor
+with audio gets an output: the port's audio turned on at the display
+first, then the stream prepared as Linux's HDMI codec prepares a PCM
+(`Drivers.HdAudio.HdmiStream`): what the ELD lets the monitor take
+(32-48 kHz 16-bit stereo always), the pin's amplifier, the stereo
+channel slots (AMD's multichannel verbs, paired before revision 3), the
+audio infoframe rewritten only when what the pin sends differs (AMD:
+the channel allocation verb), AMD's ramp rate, Intel's coding type,
+the stream.
+
+- **Intel** (`Drivers.IntelAudio`, `Drivers.IntelAudioPorts`; i915's
+  `intel_audio.c` for display versions 12 and 13): a port per pipe the
+  driver runs with HDMI or DisplayPort SST (not eDP), numbered by its
+  DDI port; the EDID's base block and CTA extension over AUX or GMBUS.
+  Power up requests the audio playback power well (PW_3 on Tiger Lake,
+  PW_2 on Alder Lake), checks that CDCLK is at least 192 MHz (changing
+  it is not written) and restores AUD_FREQ_CNTRL and the pin buffer.
+  Enable: DisplayPort's early hblank (AUD_CONFIG_BE), the transcoder's
+  audio output, a vblank, the hardware ELD invalidated (the ELD goes
+  over the provider, as over Linux's component, not the ELD buffer),
+  then AUD_CFG (DisplayPort: Maud/Naud by the hardware; HDMI: the
+  pixel clock's setting and Linux's N table). Disable is i915's too.
+  Hotplug is the port's live state (SDEISR for the combo ports, the
+  display engine's HPD ISR and SDEISR for Type-C; Tiger Lake's Linux
+  reads the FIA's live state instead), when the firmware armed it.
+- **AMD** (`AmdGpu.Audio`, `AmdGpu.AudioPorts`; DC's `dce_audio.c`,
+  the DCN 3.x stream encoder and AFMT): every DCN the driver knows,
+  3.0.0, 3.0.2, 3.0.3, 3.1.4, 3.2.0, 3.2.1 and 4.0.1, each with its
+  registers from `AmdGpu.DisplayIoRegisters` (the resource pools' AUX,
+  DIG and audio counts; DCN 4.1's back end mode and clock in
+  DIG_BE_CLK_CNTL, which `dcn401_is_dig_enabled` also wants on; the
+  two-bit DTO select of DCN 3.0 and 4.1; only DCN 3.1.4's AFMT has the
+  memory power routines, the others' setup clears the forced power-off)
+  and its DisplayPort reference clock (DCN 3.0 730 MHz and 3.1.4
+  600 MHz as their clock managers start; DCN 3.2, 3.2.1 and 4.0.1 the
+  boot snapshot, DFS slice 2's divider over the DENTIST VCO, 716.666
+  and 720 MHz when unreadable; the VBIOS's spread spectrum adjustment
+  is not made). A port per taken-over pipe
+  whose DIG runs DisplayPort SST or HDMI (not the eDP panel); its
+  azalia endpoint and codec port are the DIG's number. DisplayPort's
+  EDID comes over the sink's AUX engine; HDMI's over the DDC line the
+  video BIOS gives the connector whose encoder is the DIG back end's
+  transmitter (`AmdGpu.DisplayObjects`: the display object table, its
+  I2C record, the GPIO pin table) through DC's hardware I2C engine
+  (`AmdGpu.DdcEngine`, `dce_i2c_hw.c` with `hw_ddc.c`'s pad setup).
+  Power up is the endpoints' hardware init; enable writes, for HDMI,
+  the audio InfoFrame's line and AVMUTE, the AFMT's audio clock and
+  60958 channel status, the audio delay and the ACR (N and CTS for
+  32, 44.1 and 48 kHz from `get_audio_clock_info`'s tables by the
+  pixel clock and HDMI_CONTROL's deep colour; a 4:2:0 mode's halving is
+  not made); then the endpoint's sink information from the ELD
+  (speakers, formats and rates, HBR, ids, name), DTO0 from the timing
+  generator (HDMI) or DTO1 from the DP reference clock, the endpoint's
+  enable, then for DisplayPort the DIG's audio clock, Naud, timestamps,
+  60958 status and secondary packets, and the samples; disable undoes
+  them in DC's order. Hotplug is the DIG's HPD pin, or when it has none
+  the sink answering on AUX (DisplayPort) or the EDID's first block on
+  DDC (HDMI).
+
+`make hda-codec-test` checks the codec logic on modelled codecs (the
+automute, input choice, headset coefficients and HDMI stream verbs
+against Linux's); `make display-audio-test` the Intel and AMD register
+writes against i915's and DC's sequences; `make hdaudio-codecs-qemu-test`
+the sub-nodes in QEMU.
 
 The AC'97 driver (`Drivers.Ac97`) drives Intel ICH-style controllers:
 the codec's mixer and the bus master are I/O ports, and the PCM out box
@@ -130,20 +246,150 @@ It signals on its PCI interrupt line as each buffer completes; the
 handler clears the box's status (the line is level triggered and may be
 shared). Without routing tables, a 10 ms timer follows the box instead.
 
-The USB audio driver (`Drivers.UsbAudio`, audio class 1.0) looks
-through a device's configuration for an audio streaming setting that
-takes 16-bit stereo at 48 kHz over an isochronous OUT endpoint. It also
-looks for the control interface's feature unit, whose mute and volume
-controls give the output volume. It selects the setting, sets the
-endpoint's rate and registers an output. Isochronous transfers are a
-stream in the xHCI driver (`Drivers.XhciIsochronous`): the class driver
-supplies packets and hears when each has gone. The stream keeps 24 on the
-endpoint's ring, each a transfer descriptor of an isochronous TRB
-started as soon as possible, plus a chained normal TRB when the packet
-crosses a page. Packets come straight from the output's ring, 48 frames
-a millisecond, and the bytes completed are the output's position.
+The USB audio driver (`Drivers.UsbAudio`) takes audio class 1, 2 and 3
+devices as Linux 7.3.7's snd-usb-audio does. It is offered the audio
+control interface. `Drivers.UsbAudioFunction` reads the function: the
+control interface's protocol (unknown ones are taken as UAC1, Roland's
+vendor interfaces too), its streaming interfaces (UAC1's
+`baInterfaceNr`, UAC2/3's interface association, NuForce's at the next
+interface), a UAC3 BADD profile from the association's subclass, and
+each streaming setting's format (format type I and III; type II is not
+PCM and is skipped), its rates (UAC1's table or range with the C-Media
+and Creative fixes; UAC2/3's `GET_RANGE` on the clock source with the
+Presonus, Focusrite and Line6 filters and `VALIDATE_RATES`), its
+channel map, its endpoint attributes and its sync endpoint (explicit
+feedback, implicit feedback by implicit.c's tables and rules). The
+clock source behind a terminal is found through selectors and
+multipliers with clock.c's validity checks, automatic selection and
+quirks, and rates are set on the clock source (UAC2/3) or the endpoint
+(UAC1). `Drivers.UsbAudioQuirks` holds quirks.c's `quirk_flags_table`
+(generated by `scripts/make-usb-audio-quirk-table.py` from the Linux
+source) and the device quirks of stream.c, format.c and quirks.c.
+
+The driver chooses one playback and one capture setting (48 kHz first,
+then two channels, then 16 bits before 24, 32 and float; Linux leaves
+that to the program) and registers an output and an input (a headset's
+rank). Starting a stream prepares it in snd_usb_endpoint_prepare's
+order (alternate 0; the setting first for UAC1 and `SET_IFACE_FIRST`;
+the pitch; the rate; the setting last for UAC2/3), powers a UAC3 power
+domain up, and opens the endpoints. Playback's packets are copied from
+the output's ring into packet buffers of the device's channels and
+sample format (and rate, through `Io.AudioResampler`, for a device
+without 48 kHz); `Drivers.UsbAudioEndpoints` decides each packet's
+frames as endpoint.c does: the nominal rate's remainder, the rate an
+explicit feedback endpoint reports (10.14 or 16.16, its shift found,
+the Tenor quirk), or the frames of the capture packets for implicit
+feedback. Capture's packets are converted into the input's ring as
+they arrive. How many packets are queued and how often they interrupt
+follows data_ep_set_params' URB sizing (at most 18 ms queued, an
+interrupt an URB). Stopping closes the endpoints (only the stream's own:
+`UsbStopIsochronousEndpoint`, so a webcam's microphone and its video go
+on independently) and puts the interface back on alternate 0.
+`Drivers.UsbAudioMixer` finds the feature unit on the playback path
+(USB streaming to a speaker) and the capture path (a microphone to USB
+streaming), reads its range as get_min_max_with_quirks does (the
+resolution checks, volume_control_quirks, the dB sanity rules) and
+gives the output's volume and the input's gain; a BADD function uses
+its fixed units 2 and 5. `make usb-audio-test` runs these units against
+model UAC1, UAC2 and UAC3 devices.
+Isochronous transfers are a stream in the xHCI driver
+(`Drivers.XhciIsochronous`): the class driver supplies packets and
+hears when each has gone. Details, the comparison with Linux and what
+is left: [driver-framework-usb-class-drivers.md](driver-framework-usb-class-drivers.md),
+"USB audio class 2 and 3".
 Built-in sound starts before the USB controllers, so it keeps the first
 device names.
+
+### Registering and its lock
+
+Sound registers from more than one thread. The HD Audio codecs, ACP's
+microphones, HDMI ports, AC'97 and USB audio register their outputs and
+inputs from their drivers' starts, which hold the device manager's
+binding lock; a Bluetooth headset's output (`Bluetooth.Audio`) and its
+hands-free input (`Bluetooth.HandsFree`) register from Bluetooth's
+thread, which does not hold it. Two registrations at once used to read
+the same count, take the same number, place and name, or move the
+inputs' names along a table the other was shifting.
+
+**One lock, as Linux's `sound_mutex`.** Linux's sound core
+(`sound/core/sound.c`) keeps the minor table `snd_minors[]` under one
+mutex: `snd_register_device` finds the free minor, adds the device
+(`device_add`, the driver core's own locks inside it) and fills the
+table under it, and `snd_open` looks its minor up under it. Its other
+lock, `snd_card_mutex` (`init.c`), guards the card slots; here there are
+no cards (a driver registers its outputs and inputs straight away), so
+there is no counterpart, and `snd_device_register`'s per-card list is
+the driver's own. One lock covers outputs and inputs, as `sound_mutex`
+covers every kind of minor: an output's registration makes its monitor
+inputs in the inputs' table. The lock is `Io.AudioOutput`'s
+registration lock (`AcquireAudioRegistration`, a recursive kernel
+mutex), set up at start-up right after the I/O manager, before any
+driver starts. Under it:
+
+- `RegisterAudioOutput`: a gone output's place taken again, or a new
+  output with its `/dev/audioN` and monitor, and for the first one
+  `/dev/audio`, `/dev/audiomonitor`, the `audio` driver object, the
+  mixer's event and the placement lock (two first registrations once
+  made two of each);
+- `UnregisterAudioOutput`;
+- `RegisterAudioInput`: an input of the same node taken back, or a
+  place by rank, the moves and the new `/dev/audioinN` (and the
+  `audioin` driver object the first time);
+- `DetachAudioInput` and the monitors' registrations.
+
+**The order**, outer first:
+
+1. the device manager's binding lock (held by a driver's start or stop;
+   Bluetooth's thread registers without it);
+2. the registration lock;
+3. the placement lock (outputs), then an output's or an input's streams
+   lock;
+4. the device table's spin lock and the object namespace's lock
+   (`CreateDevice`, `RenameDevice`, `UnlistDevice`).
+
+Nothing under the registration lock takes the binding lock (no
+registration asks for a module or binds a driver; `RequestModule`
+refuses under the binding lock anyway). The mixer and the capture
+thread never take it: they read the tables without it, so neither
+waits for a registration nor a registration for them. An entry is
+never taken out of a table (a gone output keeps its place), and a count
+is published as Linux's `smp_store_release` / `smp_load_acquire` pair
+does it: the registration writes the entry and its records, then stores
+the count with release (`AtomicStore`: `stlr` on arm64, a plain store
+on x86-64); every reader loads it with acquire (`AtomicLoad`: `ldar`,
+a plain load), so a reader that sees the count sees the entry. Without
+that the Pi 5's cores could see the count before the entry. What the
+registration writes after publishing (an input's ring and routines) is
+read only under the input's streams lock, and only once a reader opened
+it. Under it only the
+registering driver's own routines are called (its volume, its gain, an
+input taken back starting again for its readers), so a driver must not
+wait there for another thread that registers sound; Bluetooth's thread
+registers its own outputs and inputs and calls its own routines.
+
+**Renames and open files.** The inputs that move along for a new one
+(`MoveInputsOn`, the last first, each to the name the one after it
+freed) are renamed under the registration lock; `RenameDevice` changes
+the device's name in the device table under the table's spin lock and
+its link in `\Device`. An open file holds the device object, not its
+name, so a reader of `/dev/audioin1` goes on reading the same input
+once it is `/dev/audioin2`. An open by name that races a move finds
+whichever input has the name at that moment (Linux's minors do not
+move, so this does not arise there). `CreateDevice` lists a new file
+before the registration gives it its output or input; an open takes the
+registration lock to read that (`OpenAudioDevice`, `OpenInputDevice`),
+so one in between waits for the registration to finish, as `snd_open`
+waits on `sound_mutex` for `snd_register_device` to fill the minor. It
+lets the lock go before its placement and streams locks, so an open
+never holds it while the driver starts its hardware.
+
+`make audio-registration-qemu-test` boots a machine without sound with
+the `audioregistrationtest` option (`Kernel.AudioRegistrationTest`):
+three threads, released together on both processors, register a codec's
+input, a headset's and an output, three rounds; afterwards
+`/dev/audioin` to `audioin5` are the codecs' then the headsets' inputs,
+each once with its own input, `/dev/audio0` to `audio2` the outputs
+each once, every monitor there and no name too many.
 
 ### ACP 6.3 digital microphones
 
@@ -156,7 +402,9 @@ in [bluetooth.md](bluetooth.md).
 AMD's Ryzen 7040 laptops (the Framework Laptop 16) wire their
 microphones not to the HD Audio codec but to the audio coprocessor's
 PDM interface: ACP 6.3, PCI 1022:15E2 revision 63h.
-`Drivers.AcpPdm` makes them an input of the framework (`/dev/audioin1`
+`Drivers.AcpPdm` (`snd-pci-ps` for the coprocessor, `acp-pdm-dma` on
+its `pdm-dma` sub-node, as Linux's two drivers) makes them an input of
+the framework (`/dev/audioin1`
 beside the codec's `/dev/audioin`; `record -d /dev/audioin1 mic.wav 5`).
 Its registers come from Linux's `acp63_chip_offset_byte.h` and `acp63.h`
 (GPL-2.0-or-later); the sequences follow the behaviour of `pci-ps.c`
@@ -216,7 +464,10 @@ not start, its enable register 0x...`).
 The Pi 5 has no analogue output: HDMI is its only built-in sound.
 `Drivers.HdmiAudio` binds the tree's `brcm,bcm2712-hdmi0` and `-hdmi1`
 (enabled by `dtoverlay=vc4-kms-v3d-pi5`). Written from Linux's
-`vc4_hdmi.c`, untested on the board.
+`vc4_hdmi.c`, untested on the board. When the `vc4` display driver
+([vc4.md](vc4.md)) sets a mode on the port, `Graphics.DisplayLinks`
+tells it and N, CTS and the audio InfoFrame are set again for the new
+link.
 
 **The link stays the firmware's.** The firmware brought HDMI up for its
 framebuffer; audio rides on that link, so no mode, PHY or clock is
@@ -374,13 +625,20 @@ output N.
   output's period event and looks again when the stream moves (the mover
   signals every output's event after moving). All of it runs on threads;
   the drivers' interrupts only queue deferred calls, as before.
-- **Outputs that come and go.** Outputs are never unregistered (a USB
-  headset's output stays, with nothing behind it, until the next boot),
-  so there is no output to fall back from in the kernel. Bluetooth
-  headphones, whose output is always there, are routed by the Bluetooth
-  service, which makes them the default while they stream and gives the
-  default back when they stop; streams of `/dev/audio` move with it
-  both ways.
+- **Outputs that come and go.** An output whose device goes (a USB
+  headset unplugged, an HD Audio codec or HDMI port whose driver stops
+  or is removed, an AC'97 controller's) is unregistered
+  (`UnregisterAudioOutput`): its playback stops, its driver's routines
+  are not called again, its ring is freed and `/dev/audioN` leaves
+  `/dev`. If it was the default, the default moves to the first output
+  still there, and the streams that follow the default move with it at
+  the mixer's next pass; writes on a stream of `/dev/audioN` itself fail
+  (`ErrorNoDevice`). Its place, records and monitor stay, and the next
+  output registered takes them again (`audioN` once more; with no gone
+  place it is a new number). Bluetooth headphones, whose output is
+  always there, are routed by the Bluetooth service, which makes them
+  the default while they stream and gives the default back when they
+  stop; streams of `/dev/audio` move with it both ways.
 
 In user space, `libaudio` holds `Audio.Device` (format, volume, writing,
 draining), `Audio.Outputs` (the outputs there are, their volumes, mutes
@@ -465,6 +723,62 @@ listener (left-handed space: X right, Y up, Z forward):
 - `ApplySpatial` puts the result on a voice: the output matrix, the
   frequency ratio and the filter.
 
+### The output equalizer
+
+Every output has an equalizer per route (`AudioRouteMain`, speaker,
+headphones, line out), run by the mixer on the mixed period before the
+software volume (`Io.AudioEqualizer`): up to ten biquads (direct form
+I, Q28 coefficients, samples with 12 fraction bits, error feedback),
+a preamp (Q24, up to +12 dB) and a limiter linked across the channels
+(instant attack, release about 40 ms) that keeps boosts from clipping.
+An equalizer that is off is skipped, so Flat is bit for bit what the
+mixer made. The HD Audio codec driver tells the output which route
+sounds now (from the jacks: headphones when plugged, else the speakers
+or line outs) and the codec's identity (vendor, device, subsystem),
+and the mixer takes the route's settings when they or the route
+change, keeping the filters' history only when the bands stay.
+
+ABI: `ControlAudioGetEqualizer` and `ControlAudioSetEqualizer`
+(`TAbiAudioEqualizer`: route, flags (enabled, limiter), band count,
+preamp, limiter ceiling, the bands' coefficients), `ControlAudioGetRoute`
+and `ControlAudioGetHardwareId`. The kernel takes coefficients, not
+frequencies: `Audio.EqualizerDesign` (userland) designs them from
+bands (Robert Bristow-Johnson's cookbook: peaking, low and high
+shelf, low and high pass), draws the response and reads and writes the
+text form, `on -3 limit hp:100:0:0.71 ls:250:5:0.71 ...` (on or off,
+preamp in dB, `limit`, then KIND:HZ:DB:Q).
+
+Presets (`Audio.EqualizerPresets`): Flat, Laptop speakers, Framework 16
+speakers, Bass boost, Treble boost, Voice and Loudness. Framework 16
+speakers is the equalizer of Framework's EasyEffects preset for the
+laptop (github.com/FrameworkComputer/linux-docs,
+`easy-effects/fw16-easy-effects.json`): a 100 Hz high pass, a +5 dB
+low shelf at 250 Hz, +1.5 dB at 2.5 kHz and a +5 dB high shelf at
+5 kHz, with a -3 dB preamp and the limiter; its compressor, bass
+enhancer and stereo widening are not translated. It is the default for
+the Framework 16's speakers (output identity `hdaudio-10ec0295f1110006`,
+the speaker route), Flat for anything else.
+
+The system settings service keeps the equalizers
+(`SystemRequestSetEqualizer`; any user may set them) by output
+identity and route, `Sound/Equalizer/IDENTITY/ROUTE` with `Text` and
+`Preset`, and gives them to the outputs at start and to outputs that
+appear later (checked every 3 s). The user's own presets are a user
+setting list, `Equalizer/Presets`, entries `NAME|TEXT`
+(`Configuration.EqualizerPresets`).
+
+The Control Panel's Sound page has the equalizer at its top
+(`ControlPanel.SoundEqualizer`): on, the route it applies to (the one
+playing now marked), the preset, a graph of the response with a
+handle per band (`ControlPanel.EqualizerGraph`: drag for frequency and
+gain, the wheel for Q, a double-click adds a band, Delete removes one,
+arrows move the chosen one), the band's kind, the preamp and the
+limiter, and a name to save the bands as a preset. Changes are heard
+at once; Apply keeps them through the service, closing the page
+without it puts the old ones back. The taskbar's volume pop-up has an
+Equalizer... button that opens the page. The `equalizer` command
+lists presets and shows, sets or draws an output's equalizer.
+
 ### Programs and tests
 
 The programs are `tone` (plays a tone, or writes it as a WAV file, in
@@ -473,8 +787,8 @@ formats streams take), `record` (records an input into a WAV file),
 `soundinfo` (a WAV file's format, length, peak and frequency), `mixer`
 (an output's volume and mute, `-l` the outputs, `-D N` the default
 output, `-r` keeping the change through the system settings service),
-`voicetest` (the engine's tests) and `effecttest`
-(the effects' and 3D audio's). The tests record what QEMU's HD Audio device plays (its
+`voicetest` (the engine's tests), `effecttest`
+(the effects' and 3D audio's) and `equalizer` (above). The tests record what QEMU's HD Audio device plays (its
 `wav` audio backend). coretest plays a 1000 Hz tone, a 440 Hz WAV file,
 600 and 1500 Hz from two programs at once, then 800, 2000 and 300 Hz at
 22.05, 96 and 11.025 kHz as u8, float mono and s24 six-channel samples,
@@ -505,3 +819,17 @@ out of its band, the reverb's answer, decay and width), tails after
 stopping, and the 3D calculations: panning in stereo, 5.1 and 7.1,
 distance, curves, cones, emitter channels, the inner radius, Doppler,
 and a voice placed and moving to one side.
+
+`make audio-equalizer-test` (tools/AudioEqualizerTest, host) runs the
+kernel's equalizer on tones and checks every preset against its
+design at -12 and -60 dBFS (within 0.01 dB), the band edges, Flat and
+off bit for bit, the settings' validation, overload without overflow,
+the limiter's ceiling and recovery and silence staying silent.
+`make audio-equalizer-qemu-test` (scripts/test-audio-equalizer.py)
+records QEMU's HD Audio at 48 kHz: Flat bit for bit, Bass boost and
+bands set by hand within 0.003 dB of their design at six tones, the
+output's identity and route, and the Control Panel's graph with a band
+dragged and applied (screenshots in
+`build/amd64/audio-equalizer-test`). `make hda-codec-test` checks the
+Realtek start-up on the model ALC295 (the coefficients written, the
+depop's order and delays, EAPD pins).

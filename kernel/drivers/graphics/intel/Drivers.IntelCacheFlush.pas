@@ -36,6 +36,11 @@ uses
 
 { Writes back and invalidates Length bytes at Address. }
 procedure FlushCacheRange(Address: Pointer; Length: QWord);
+{ wmb() (SFENCE: write-combined stores drained), rmb() (LFENCE) and
+  mb() (MFENCE). }
+procedure StoreFence;
+procedure LoadFence;
+procedure FullMemoryFence;
 { The same for Length bytes from byte Offset of a buffer object (its
   pages need not be contiguous). }
 procedure FlushBufferRange(Buffer: PGraphicsBufferObject; Offset, Length: QWord);
@@ -64,6 +69,21 @@ asm
   mfence
 end;
 
+procedure StoreFence; assembler; nostackframe;
+asm
+  sfence
+end;
+
+procedure LoadFence; assembler; nostackframe;
+asm
+  lfence
+end;
+
+procedure FullMemoryFence;
+begin
+  FenceMemory;
+end;
+
 procedure FlushCacheRange(Address: Pointer; Length: QWord);
 var
   Line: PtrUInt;
@@ -73,6 +93,9 @@ begin
     Exit;
   Line := PtrUInt(Address) and not PtrUInt(CacheLineBytes - 1);
   Last := PtrUInt(Address) + Length - 1;
+  { drm_clflush_virt_range: CLFLUSH is ordered only by a full fence, so
+    the stores before it are fenced first, and the flushes after. }
+  FenceMemory;
   while Line <= Last do
   begin
     FlushLine(Pointer(Line));

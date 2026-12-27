@@ -40,54 +40,12 @@ uses
   SysUtils,
   Classes,
   Drivers.IntelVbt,
-  IntelTestSupport;
+  IntelTestSupport,
+  VbtBuilder;
 
 const
   ChildBytes = 40;
   RealVbtPath = 'tools/IntelGpuTest/data/vbt.bin';
-
-type
-  TVbtBuilder = record
-    Data: array of Byte;
-    Length: LongInt;
-  end;
-
-procedure PutByte(var Builder: TVbtBuilder; Value: Byte);
-begin
-  if Builder.Length >= System.Length(Builder.Data) then
-    SetLength(Builder.Data, System.Length(Builder.Data) * 2 + 256);
-  Builder.Data[Builder.Length] := Value;
-  Inc(Builder.Length);
-end;
-
-procedure PutWord(var Builder: TVbtBuilder; Value: Word);
-begin
-  PutByte(Builder, Value and $FF);
-  PutByte(Builder, Value shr 8);
-end;
-
-procedure PutLongWord(var Builder: TVbtBuilder; Value: LongWord);
-begin
-  PutWord(Builder, Value and $FFFF);
-  PutWord(Builder, Value shr 16);
-end;
-
-procedure PutText(var Builder: TVbtBuilder; const Text: string; Size: LongInt);
-var
-  Index: LongInt;
-begin
-  for Index := 1 to Size do
-    if Index <= System.Length(Text) then
-      PutByte(Builder, Ord(Text[Index]))
-    else
-      PutByte(Builder, 0);
-end;
-
-procedure SetWord(var Builder: TVbtBuilder; Offset: LongInt; Value: Word);
-begin
-  Builder.Data[Offset] := Value and $FF;
-  Builder.Data[Offset + 1] := Value shr 8;
-end;
 
 { A child device of ChildBytes. }
 procedure PutChild(var Builder: TVbtBuilder; Handle, DeviceType: Word; DvoPort, DdcPin, AuxChannel, TypeCFlags,
@@ -109,19 +67,6 @@ begin
   Child[38] := LinkRateCode;
   for Index := 0 to ChildBytes - 1 do
     PutByte(Builder, Child[Index]);
-end;
-
-{ Starts a block: its id and a size filled in by EndBlock. }
-function BeginBlock(var Builder: TVbtBuilder; Id: Byte): LongInt;
-begin
-  PutByte(Builder, Id);
-  Result := Builder.Length;
-  PutWord(Builder, 0);
-end;
-
-procedure EndBlock(var Builder: TVbtBuilder; SizeOffset: LongInt);
-begin
-  SetWord(Builder, SizeOffset, Builder.Length - SizeOffset - 2);
 end;
 
 procedure BuildVbt(out Builder: TVbtBuilder);
@@ -196,13 +141,13 @@ begin
       PutWord(Builder, 1);
     end;
   EndBlock(Builder, Block);
-  { LFP backlight: entries of 6 bytes. }
+  { LFP backlight: entries of 6 bytes; entry 2 a PWM (type 2), active low. }
   Block := BeginBlock(Builder, 43);
   PutByte(Builder, 6);
   for Index := 0 to 15 do
   begin
     if Index = 2 then
-      PutByte(Builder, $04)
+      PutByte(Builder, $06)
     else
       PutByte(Builder, 0);
     if Index = 2 then
@@ -280,7 +225,8 @@ begin
     (Vbt.PowerSequence.PowerDownDelay = 501) and (Vbt.PowerSequence.PowerCycleDelay = 5000),
     'the panel''s power sequence (entry 2)');
   Check(Vbt.Backlight.Valid and Vbt.Backlight.ActiveLow and (Vbt.Backlight.PwmFrequencyHertz = 200) and
-    (Vbt.Backlight.MinimumBrightness = 10), 'the panel''s backlight');
+    (Vbt.Backlight.MinimumBrightness = 0), 'the panel''s backlight (BDB 234 on: the minimum is brightness_min_level''s, ' +
+    'which this block leaves out, so 0 as in Linux''s zero-padded copy)');
   Check(Vbt.PanelTimings.Valid and (Vbt.PanelTimings.ClockKilohertz = 368140) and
     (Vbt.PanelTimings.HorizontalActive = 1920) and (Vbt.PanelTimings.VerticalBlank = 136) and
     (Vbt.PanelTimings.WidthMillimetres = 382) and Vbt.PanelTimings.PositiveHorizontalSync and

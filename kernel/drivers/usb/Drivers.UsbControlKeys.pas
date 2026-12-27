@@ -81,6 +81,7 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Kernel.PriorityLevel,
+  Io.ResourceLedger,
   Io.InputEvents,
   Debug.Output;
 
@@ -137,6 +138,8 @@ begin
   PreviousLevel := AcquireSpinLock(Result^.Lock);
   Result^.Layout := Layout;
   ReleaseSpinLock(Result^.Lock, PreviousLevel);
+  { The set is the pool's; the interface holds it until unplugged. }
+  LedgerTake(DeviceLedgerInput, PtrUInt(Result), 0, 'USB control keys');
 end;
 
 procedure SendControlKey(Keys: PUsbControlKeys; Usage: LongWord; Pressed: Boolean);
@@ -239,13 +242,17 @@ end;
 procedure StopUsbControlKeys(Keys: PUsbControlKeys);
 var
   PreviousLevel: TPriorityLevel;
+  WasGone: Boolean;
 begin
   if Keys = nil then
     Exit;
   ReleaseUsbControlKeys(Keys);
   PreviousLevel := AcquireSpinLock(SetsLock);
+  WasGone := Keys^.IsGone;
   Keys^.IsGone := True;
   ReleaseSpinLock(SetsLock, PreviousLevel);
+  if not WasGone then
+    LedgerGive(DeviceLedgerInput, PtrUInt(Keys));
 end;
 
 end.

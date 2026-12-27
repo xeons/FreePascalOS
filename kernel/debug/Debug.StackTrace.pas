@@ -108,6 +108,7 @@ procedure WriteFrameLine(Index: LongWord; Address: QWord; IsReturnAddress: Boole
 var
   UnitName: PChar;
   RoutineName: PChar;
+  ModuleName: PChar;
   Offset: QWord;
   Adjustment: QWord;
 begin
@@ -122,7 +123,7 @@ begin
   DebugWrite(' ');
   DebugWriteAddress(Address);
   DebugWrite(' ');
-  if FindKernelSymbol(Address - Adjustment, UnitName, RoutineName, Offset) then
+  if FindCodeSymbol(Address - Adjustment, UnitName, RoutineName, ModuleName, Offset) then
   begin
     if UnitName <> nil then
     begin
@@ -132,6 +133,12 @@ begin
     DebugWrite(RoutineName);
     DebugWrite('+0x');
     DebugWriteHex(Offset + Adjustment, 1);
+    if ModuleName <> nil then
+    begin
+      DebugWrite(' [');
+      DebugWrite(ModuleName);
+      DebugWrite(']');
+    end;
   end
   else if IsKernelCodeAddress(Address) then
     DebugWrite('(no symbols)')

@@ -1,7 +1,7 @@
 [port]
 name = "mesa"
 version = "26.3.1"
-revision = 0
+revision = 1
 summary = "OpenGL, OpenGL ES, EGL and Vulkan: Intel iris and ANV, and software rendering"
 description = """
 Mesa is an open source implementation of OpenGL, OpenGL ES, EGL and

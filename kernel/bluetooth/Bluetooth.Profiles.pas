@@ -17,14 +17,18 @@
 }
 
 {
-  Connecting the right profiles once a link is secure: HID over GATT
-  for an LE device (a peripheral never connects it by itself), the HID
-  host or the A2DP stream for a BR/EDR device the user asked to connect
-  or pair (a BR/EDR device that came back by itself opens its own
-  channels).
+  Connecting the right profiles once a link is secure: the kernel's HID
+  host for a BR/EDR HID device the user asked to connect or pair (a
+  BR/EDR device that came back by itself opens its own channels); every
+  other profile is the Bluetooth service's (HID over GATT, A2DP, AVRCP,
+  hands-free), which hears of the secured link (a Connected event,
+  BluetoothEventUserInitiated when the user asked) and connects them
+  as bluetoothd's device.c does after bonding.
 
   Also making and dropping links on the user's request, one connection
-  attempt at a time.
+  attempt at a time. A link that is already there, or that the device
+  is making to us, is used rather than paging it again
+  (Bluetooth.ConnectRules, as Linux's hci_connect_acl).
 
   Under the stack's lock.
 }
@@ -52,6 +56,11 @@ procedure LinkAttemptFailed(const Address: TBluetoothAddress; Status: Byte);
 { An attempt that never got an answer is given up. }
 procedure CheckConnectAttempt;
 function AttemptAddress(out Address: TBluetoothAddress): Boolean;
+{ We accepted a device's Connection Request: its Connection Complete is
+  on the way. }
+procedure NoteIncomingLink(const Address: TBluetoothAddress);
+{ Its Connection Complete came (success or not). }
+procedure ForgetIncomingLink(const Address: TBluetoothAddress);
 
 implementation
 
@@ -62,11 +71,9 @@ uses
   Bluetooth.Controller,
   Bluetooth.Pairing,
   Bluetooth.Discovery,
-  Bluetooth.HidHost,
-  Bluetooth.Gatt,
-  Bluetooth.Audio,
-  Bluetooth.HandsFree,
+  Bluetooth.ProfileDrivers,
   Bluetooth.UserEvents,
+  Bluetooth.ConnectRules,
   Debug.Output;
 
 const
@@ -80,6 +87,58 @@ var
     Pair: Boolean;
     Started: QWord;
   end;
+  { Links devices are making to us. }
+  Incoming: array[0..3] of record
+    Address: TBluetoothAddress;
+    At: QWord;
+  end;
+
+procedure NoteIncomingLink(const Address: TBluetoothAddress);
+var
+  Index, Oldest: Integer;
+begin
+  Oldest := 0;
+  for Index := 0 to High(Incoming) do
+  begin
+    if SameBluetoothAddress(Incoming[Index].Address, Address) or (Incoming[Index].At = 0) then
+    begin
+      Oldest := Index;
+      Break;
+    end;
+    if Incoming[Index].At < Incoming[Oldest].At then
+      Oldest := Index;
+  end;
+  Incoming[Oldest].Address := Address;
+  Incoming[Oldest].At := UptimeMilliseconds;
+end;
+
+procedure ForgetIncomingLink(const Address: TBluetoothAddress);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Incoming) do
+    if (Incoming[Index].At <> 0) and SameBluetoothAddress(Incoming[Index].Address, Address) then
+      Incoming[Index].At := 0;
+end;
+
+function IncomingAt(const Address: TBluetoothAddress): QWord;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to High(Incoming) do
+    if (Incoming[Index].At <> 0) and SameBluetoothAddress(Incoming[Index].Address, Address) then
+      Result := Incoming[Index].At;
+end;
+
+procedure WriteAttemptNote(Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite(Text);
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
 
 function AttemptAddress(out Address: TBluetoothAddress): Boolean;
 begin
@@ -90,53 +149,113 @@ end;
 procedure ProfilesSecured(Connection: PConnection);
 var
   Device: PKnownDevice;
+  Flags: LongWord;
 begin
   Device := Connection^.Device;
   if Device = nil then
     Exit;
-  PostBluetoothEvent(BluetoothEventConnected, Device^.Address, Device^.AddressType, 0, Device^.Flags, 0,
+  Flags := 0;
+  if Connection^.WantsProfiles then
+    Flags := BluetoothEventUserInitiated;
+  PostBluetoothEvent(BluetoothEventConnected, Device^.Address, Device^.AddressType, 0, Device^.Flags, Flags,
     @Device^.Name[0]);
-  if Connection^.IsLe then
-  begin
-    ConnectHogp(Connection);
-    Exit;
-  end;
-  if not Connection^.WantsProfiles then
+  if Connection^.IsLe or not Connection^.WantsProfiles then
     Exit;
   Connection^.WantsProfiles := False;
-  if (Device^.Flags and BluetoothDeviceIsHid) <> 0 then
-    ConnectHid(Connection)
-  else if (Device^.Flags and BluetoothDeviceIsAudio) <> 0 then
+  if ((Device^.Flags and BluetoothDeviceIsHid) <> 0) and Assigned(HidProfile.ConnectClassic) then
+    HidProfile.ConnectClassic(Connection);
+end;
+
+{ Already linked: secure it and connect its profiles. }
+procedure UseLink(Connection: PConnection; Device: PKnownDevice; Pair: Boolean);
+begin
+  if Connection^.Device = nil then
+    Connection^.Device := Device;
+  Connection^.UserInitiated := True;
+  Connection^.WantsPairing := Pair and not IsPaired(Connection^.Device);
+  Connection^.WantsProfiles := True;
+  if Connection^.Encrypted then
   begin
-    ConnectAudio(Connection);
-    ConnectHandsFree(Connection);
+    if Connection^.WantsPairing then
+      FinishSecurity(Connection, HciSuccess)
+    else
+      ProfilesSecured(Connection);
+  end
+  else
+    SecureConnection(Connection);
+end;
+
+{ The link to Device, filed under it or (BR/EDR) only by its address. }
+function LinkOf(Device: PKnownDevice): PConnection;
+begin
+  Result := ConnectionForDevice(Device);
+  if (Result = nil) and (Device^.AddressType = BluetoothAddressBrEdr) then
+  begin
+    Result := ConnectionByAddress(Device^.Address);
+    if (Result <> nil) and Result^.IsLe then
+      Result := nil;
   end;
+end;
+
+{ The Create Connection's parameters, once an attempt. }
+procedure WritePageNote(Device: PKnownDevice; PacketTypes: Word; Repetition: Byte; ClockOffset: Word;
+  RoleSwitch: Byte; StoppedScan: Boolean);
+var
+  Index: Integer;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite('paging ');
+  for Index := 5 downto 0 do
+  begin
+    DebugWriteHex(Device^.Address[Index], 2);
+    if Index > 0 then
+      DebugWrite(':');
+  end;
+  DebugWrite(': packet types 0x');
+  DebugWriteHex(PacketTypes, 4);
+  DebugWrite(', page scan R');
+  DebugWriteDecimal(Repetition);
+  DebugWrite(', clock offset 0x');
+  DebugWriteHex(ClockOffset, 4);
+  if Device^.InquiryAt = 0 then
+    DebugWrite(' (no inquiry result)')
+  else
+  begin
+    DebugWrite(' (inquiry ');
+    DebugWriteDecimal((UptimeMilliseconds - Device^.InquiryAt) div 1000);
+    DebugWrite(' s ago)');
+  end;
+  DebugWrite(', role switch ');
+  DebugWriteDecimal(RoleSwitch);
+  if StoppedScan then
+    DebugWrite(', scan stopped first');
+  DebugWriteLine('');
+  DebugEndMessage;
 end;
 
 function ConnectDevice(Device: PKnownDevice; Pair: Boolean): Boolean;
 var
   Connection: PConnection;
   Parameters: array[0..24] of Byte;
+  Step: TConnectStep;
+  StoppedScan: Boolean;
+  Features0, Repetition: Byte;
+  PacketTypes, ClockOffset: Word;
 begin
   Result := False;
   if Device = nil then
     Exit;
-  Connection := ConnectionForDevice(Device);
-  if Connection <> nil then
+  Connection := LinkOf(Device);
+  if Device^.AddressType = BluetoothAddressBrEdr then
+    Step := ChooseConnectStep(Connection <> nil, IncomingAt(Device^.Address), UptimeMilliseconds)
+  else if Connection <> nil then
+    Step := ConnectUseLink
+  else
+    Step := ConnectPage;
+  if Step = ConnectUseLink then
   begin
-    { Already linked: secure it and connect its profiles. }
-    Connection^.UserInitiated := True;
-    Connection^.WantsPairing := Pair and not IsPaired(Device);
-    Connection^.WantsProfiles := True;
-    if Connection^.Encrypted then
-    begin
-      if Connection^.WantsPairing then
-        FinishSecurity(Connection, HciSuccess)
-      else
-        ProfilesSecured(Connection);
-    end
-    else
-      SecureConnection(Connection);
+    UseLink(Connection, Device, Pair);
     Exit(True);
   end;
   if Attempt.Active then
@@ -146,20 +265,30 @@ begin
   Attempt.AddressType := Device^.AddressType;
   Attempt.Pair := Pair;
   Attempt.Started := UptimeMilliseconds;
+  if Step = ConnectWaitForLink then
+  begin
+    { The device is connecting to us: its link is used when it comes. }
+    WriteAttemptNote('connecting: the device is making its link to us, waiting for it');
+    Exit(True);
+  end;
   if Device^.AddressType = BluetoothAddressBrEdr then
   begin
-    { Stop looking: paging during an inquiry is slow. }
-    if IsScanning then
+    { Stop looking (the inquiry, the LE scan and a name request that is
+      paging): many controllers refuse or delay a page during them. }
+    StoppedScan := IsScanning;
+    if StoppedScan then
       StopScan;
+    Features0 := BluetoothController^.Init.Features[0, 0];
     Move(Device^.Address[0], Parameters[0], 6);
-    { DM1, DH1, DM3, DH3, DM5, DH5. }
-    WriteWordAt(@Parameters[6], $CC18);
-    Parameters[8] := Device^.PageScanRepetition;
-    if Parameters[8] > 2 then
-      Parameters[8] := 1;
+    PacketTypes := AclPacketTypes(Features0);
+    WriteWordAt(@Parameters[6], PacketTypes);
+    ChoosePageParameters(Device^.InquiryAt, UptimeMilliseconds, Device^.PageScanRepetition, Device^.ClockOffset,
+      Repetition, ClockOffset);
+    Parameters[8] := Repetition;
     Parameters[9] := 0;
-    WriteWordAt(@Parameters[10], Device^.ClockOffset);
-    Parameters[12] := 1;
+    WriteWordAt(@Parameters[10], ClockOffset);
+    Parameters[12] := AllowRoleSwitch(Features0);
+    WritePageNote(Device, PacketTypes, Repetition, ClockOffset, Parameters[12], StoppedScan);
     Result := QueueCommand(OpCreateConnection, @Parameters[0], 13);
   end
   else
@@ -204,9 +333,27 @@ end;
 procedure LinkAttemptFailed(const Address: TBluetoothAddress; Status: Byte);
 var
   Kind: LongWord;
+  Connection: PConnection;
 begin
   if not Attempt.Active or not SameBluetoothAddress(Attempt.Address, Address) then
     Exit;
+  { The controller has a link to it already (one the device made while
+    we paged): use it, or wait for its Connection Complete. }
+  if (Status = HciAclConnectionExists) and (Attempt.AddressType = BluetoothAddressBrEdr) then
+  begin
+    Connection := ConnectionByAddress(Address);
+    if (Connection <> nil) and Connection^.IsLe then
+      Connection := nil;
+    if ChooseAlreadyExistsStep(Connection <> nil) = AlreadyUseLink then
+    begin
+      Attempt.Active := False;
+      WriteAttemptNote('connecting: a link to the device is up already, using it');
+      UseLink(Connection, FindKnownDevice(Address, BluetoothAddressBrEdr), Attempt.Pair);
+    end
+    else
+      WriteAttemptNote('connecting: the controller has a link to the device already, waiting for it');
+    Exit;
+  end;
   Attempt.Active := False;
   if Attempt.Pair then
     Kind := BluetoothEventPairingDone

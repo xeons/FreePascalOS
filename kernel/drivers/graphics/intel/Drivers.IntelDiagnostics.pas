@@ -188,6 +188,23 @@ begin
   DebugWriteLine('');
 end;
 
+{ A transcoder's registers (its TRANSCONF is in the pipe block). }
+procedure DumpTranscoder(Gpu: PIntelGpu; Transcoder: LongInt);
+begin
+  DumpRegister(Gpu, 'TRANSCONF', PipeRegister(TranscoderConfiguration, Transcoder));
+  DumpRegister(Gpu, 'TRANS_DDI_FUNC_CTL', TranscoderRegister(TranscoderDdiFunctionControl, Transcoder));
+  DumpRegister(Gpu, 'TRANS_HTOTAL', TranscoderRegister(TranscoderHtotal, Transcoder));
+  DumpRegister(Gpu, 'TRANS_HBLANK', TranscoderRegister(TranscoderHblank, Transcoder));
+  DumpRegister(Gpu, 'TRANS_HSYNC', TranscoderRegister(TranscoderHsync, Transcoder));
+  DumpRegister(Gpu, 'TRANS_VTOTAL', TranscoderRegister(TranscoderVtotal, Transcoder));
+  DumpRegister(Gpu, 'TRANS_VBLANK', TranscoderRegister(TranscoderVblank, Transcoder));
+  DumpRegister(Gpu, 'TRANS_VSYNC', TranscoderRegister(TranscoderVsync, Transcoder));
+  DumpRegister(Gpu, 'PIPE_DATA_M1', TranscoderRegister(TranscoderDataM1, Transcoder));
+  DumpRegister(Gpu, 'PIPE_DATA_N1', TranscoderRegister(TranscoderDataN1, Transcoder));
+  DumpRegister(Gpu, 'PIPE_LINK_M1', TranscoderRegister(TranscoderLinkM1, Transcoder));
+  DumpRegister(Gpu, 'PIPE_LINK_N1', TranscoderRegister(TranscoderLinkN1, Transcoder));
+end;
+
 procedure DumpIntelDisplayRegisters(Gpu: PIntelGpu; When: PChar);
 var
   Pipe: LongInt;
@@ -202,34 +219,33 @@ begin
   DumpRegister(Gpu, 'FUSE_STATUS', FuseStatus);
   DumpRegister(Gpu, 'PWR_WELL_CTL1', PowerWellFirmwareRequests);
   DumpRegister(Gpu, 'PWR_WELL_CTL2', PowerWellDriverRequests);
-  DumpRegister(Gpu, 'PWR_WELL_CTL4', PowerWellDebugRequests);
-  DumpRegister(Gpu, 'PWR_WELL_CTL_AUX1', PowerWellAuxFirmwareRequests);
-  DumpRegister(Gpu, 'PWR_WELL_CTL_AUX2', PowerWellAuxDriverRequests);
-  DumpRegister(Gpu, 'PWR_WELL_CTL_DDI1', PowerWellDdiFirmwareRequests);
-  DumpRegister(Gpu, 'PWR_WELL_CTL_DDI2', PowerWellDdiDriverRequests);
+  if Gpu^.Facts.DisplayVersion >= 11 then
+  begin
+    DumpRegister(Gpu, 'PWR_WELL_CTL4', PowerWellDebugRequests);
+    DumpRegister(Gpu, 'PWR_WELL_CTL_AUX1', PowerWellAuxFirmwareRequests);
+    DumpRegister(Gpu, 'PWR_WELL_CTL_AUX2', PowerWellAuxDriverRequests);
+    DumpRegister(Gpu, 'PWR_WELL_CTL_DDI1', PowerWellDdiFirmwareRequests);
+    DumpRegister(Gpu, 'PWR_WELL_CTL_DDI2', PowerWellDdiDriverRequests);
+  end;
   DumpRegister(Gpu, 'DC_STATE_EN', DcStateEnable);
   DumpRegister(Gpu, 'DBUF_CTL_S1', DbufSlice1Control);
-  DumpRegister(Gpu, 'DBUF_CTL_S2', DbufSlice2Control);
+  if Gpu^.Facts.DisplayVersion >= 11 then
+    DumpRegister(Gpu, 'DBUF_CTL_S2', DbufSlice2Control);
   DumpRegister(Gpu, 'CDCLK_CTL', CdclkControl);
   DumpRegister(Gpu, 'DISPLAY_INT_CTL', DisplayInterruptControl);
-  DumpRegister(Gpu, 'GFX_MSTR_IRQ', Gen11GraphicsMasterInterrupt);
-  for Pipe := 0 to MaximumIntelPipes - 1 do
+  if Gpu^.Facts.GraphicsVersion >= 11 then
+    DumpRegister(Gpu, 'GFX_MSTR_IRQ', Gen11GraphicsMasterInterrupt);
+  if Gpu^.Facts.HasEdpTranscoder then
+  begin
+    DebugWriteLine('       transcoder EDP');
+    DumpTranscoder(Gpu, IntelTranscoderEdp);
+  end;
+  for Pipe := 0 to Gpu^.Facts.PipeCount - 1 do
   begin
     DebugWrite('       pipe ');
     DebugWriteLine(PipeLetter(Pipe));
-    DumpRegister(Gpu, 'TRANSCONF', PipeRegister(TranscoderConfiguration, Pipe));
-    DumpRegister(Gpu, 'TRANS_DDI_FUNC_CTL', TranscoderRegister(TranscoderDdiFunctionControl, Pipe));
-    DumpRegister(Gpu, 'TRANS_HTOTAL', TranscoderRegister(TranscoderHtotal, Pipe));
-    DumpRegister(Gpu, 'TRANS_HBLANK', TranscoderRegister(TranscoderHblank, Pipe));
-    DumpRegister(Gpu, 'TRANS_HSYNC', TranscoderRegister(TranscoderHsync, Pipe));
-    DumpRegister(Gpu, 'TRANS_VTOTAL', TranscoderRegister(TranscoderVtotal, Pipe));
-    DumpRegister(Gpu, 'TRANS_VBLANK', TranscoderRegister(TranscoderVblank, Pipe));
-    DumpRegister(Gpu, 'TRANS_VSYNC', TranscoderRegister(TranscoderVsync, Pipe));
+    DumpTranscoder(Gpu, Pipe);
     DumpRegister(Gpu, 'PIPESRC', TranscoderRegister(PipeSourceSize, Pipe));
-    DumpRegister(Gpu, 'PIPE_DATA_M1', TranscoderRegister(TranscoderDataM1, Pipe));
-    DumpRegister(Gpu, 'PIPE_DATA_N1', TranscoderRegister(TranscoderDataN1, Pipe));
-    DumpRegister(Gpu, 'PIPE_LINK_M1', TranscoderRegister(TranscoderLinkM1, Pipe));
-    DumpRegister(Gpu, 'PIPE_LINK_N1', TranscoderRegister(TranscoderLinkN1, Pipe));
     DumpRegister(Gpu, 'PIPE_MISC', PipeRegister(PipeMiscellaneous, Pipe));
     DumpRegister(Gpu, 'PIPE_FRMCOUNT', PipeRegister(PipeFrameCount, Pipe));
     DumpRegister(Gpu, 'PS_CTRL_1', PipeScalerControl(Pipe, 0));
@@ -255,6 +271,8 @@ begin
   end;
   for Port := 0 to MaximumIntelPorts - 1 do
   begin
+    if (Gpu^.Facts.PortMask and (LongWord(1) shl Port)) = 0 then
+      Continue;
     DebugWrite('       port ');
     DebugWriteLine(PortName(Port));
     DumpRegister(Gpu, 'DDI_BUF_CTL', PortRegister(DdiBufferControl, Port));

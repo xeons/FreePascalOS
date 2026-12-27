@@ -28,7 +28,9 @@
   Many recent PCs gate the PIT off (or the chipset no longer has one),
   and QEMU can leave it out (-machine pit=off): reads of its ports then
   return all ones. IntervalTimerIsPresent looks first (channel 2's
-  latched count must go down), and a busy wait gives up after a bound
+  latched count must go down, and its output read at port 61h must be
+  low while it does: QEMU's microvm has the timer but not that port),
+  and a busy wait gives up after a bound
   of reads rather than hang.
 
   Channel 0 drives IRQ 0, which the HPET's comparator may be routed to
@@ -215,8 +217,11 @@ begin
     Later := ReadChannel2Count;
     if Later <> First then
     begin
-      { Counting down (an absent timer reads all ones throughout). }
-      Result := Later < First;
+      { Counting down (an absent timer reads all ones throughout), with
+        its output readable at port 61h: low until the count ends in
+        mode 0. A machine with the timer but no port 61h (QEMU's microvm)
+        reads all ones there, an output that seems to end at once. }
+      Result := (Later < First) and ((ReadPortByte(SpeakerControlPort) and Channel2OutputHigh) = 0);
       Break;
     end;
     Inc(Reads);

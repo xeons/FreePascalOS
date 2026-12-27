@@ -1,6 +1,6 @@
 # Network drivers
 
-<!-- summary: e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM -->
+<!-- summary: e1000/e1000e, RTL8139, RTL8168/8125, Intel I225/I226 (igc), GENET, Cadence GEM -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -26,10 +26,12 @@ The kernel debug shell's `netcards` writes every card's link and
 statistics (frames and bytes each way, damaged and missed frames,
 failed sends, collisions, link changes).
 
-**Probing.** `Io.Startup` starts the drivers after sound
-(`InitializeE1000Adapters`, `InitializeRtl8139Adapters`,
-`InitializeRtl8168Adapters`, `InitializeRtl8125Adapters`); each walks
-the PCI functions for its IDs, maps the registers, resets the card,
+**Probing.** Each driver registers a description with the device
+manager (`RegisterE1000Driver`, `RegisterRtl8139Driver`,
+`RegisterRtl8168Driver`, `RegisterRtl8125Driver`; their match tables
+are the IDs each knows, [device-nodes.md](device-nodes.md)), after the
+sound drivers in `Io.BuiltinDrivers`, so the cards keep their names.
+Started on a PCI function, the driver maps the registers, resets the card,
 reads its station address, takes its DMA memory, connects its
 interrupt, registers the adapter and its power handler, and only then
 enables receiving and the interrupt mask, so nothing arrives for an
@@ -195,7 +197,8 @@ the patch, when it arrives, is applied on top. The driver asks for the
 file through `Io.Firmware` (`RequestFirmware`); drivers start before any
 volume is mounted, so `Io.Startup` calls `DeliverRequestedFirmware`
 once the volumes are, which reads `/lib/firmware/<name>` from the
-system volume (`make system-disk` installs `firmware/` there) and calls
+system volume (`make system-disk` installs it there from the
+linux-firmware download of `scripts/ethernet-firmware.list`) and calls
 each driver back at passive level with the contents (or nil: the
 missing file is logged and the driver goes on without it); later
 requests are answered at once. `Drivers.RealtekFirmware` reads the file
@@ -209,6 +212,129 @@ before anything runs, and a run stops after a million steps. The patch
 is applied with the card's configuration lock held (the PHY is set up
 again, and autonegotiation restarted, right after), and again on every
 set-up after that (waking from suspend to RAM).
+
+### Intel I225 and I226 (igc; untested on hardware)
+
+`kernel/drivers/network/Drivers.Igc*.pas`, module `igc`, from Linux
+7.3.7's `drivers/net/ethernet/intel/igc` for all 16 devices of
+`igc_pci_tbl` (I225-LM, -V, -I, -IT, -K, -K2, -LMvP, I220-V, I221-V,
+I226-LM, -V, -IT, -K, -LMvP and the two blank-NVM IDs). The work is in
+pure units that reach the card only through access routines (read,
+write, and Linux's four kinds of wait), so they run unchanged on the
+build machine:
+
+- `Drivers.Igc.Registers`: `igc_regs.h`, `igc_defines.h`, `igc_base.h`
+  and igc.h's constants, converted by script, values as Linux has them.
+- `Drivers.Igc.Hardware`: `struct igc_hw`, the register access with
+  `igc_rd32`'s link-lost check (an all-ones read with register 0 all
+  ones too: every later read answers all ones, no write goes out, and
+  the worker logs `PCIe link lost, device now detached`), the SWSM and
+  SW_FW_SYNC semaphores, EERD and shadow RAM reads, the checksum, the
+  I225 flash update and the station address (`igc_i225.c`, `igc_nvm.c`).
+- `Drivers.Igc.Mac`: `igc_mac.c`, `igc_phy.c` (MDIC, the GPY's MMD
+  access, autonegotiation with the 2.5G advertisement in MMD 7.32,
+  forced speeds), `igc_set_eee_i225`, `igc_set_ltr_i225` and `igc_base.c`.
+- `Drivers.Igc.Adapter`: igc_main.c's hardware sequences: `igc_reset`
+  (PBA 34K, the flow control watermarks), `igc_sw_init` and the queue
+  layout (min(4, processors) RSS queues, paired above 2; q-vectors
+  rx-only then tx-only when unpaired), `igc_configure` (receive mode
+  with the multicast hash and RLPML 1648, TCTL, RSS key and indirection
+  table, RXCSUM PCSD and CRCOFL, RCTL, the station address filter, the
+  rings, the FIFO flush), MSI-X (GPIE, IVAR_MISC, the IVARs, EIAC, EIAM,
+  EIMS), the masks, ITR (`igc_update_itr`, `igc_set_itr`,
+  `igc_update_ring_itr`, `igc_write_itr`), `igc_has_link`,
+  `igc_update_stats`, igc_down's hardware part, `__igc_shutdown`'s wake
+  filters and `__igc_resume`'s, and `igc_leds.c`'s LEDCTL fields.
+- `Drivers.Igc.Rings`: the advanced descriptors: one 2 KiB buffer per
+  receive descriptor (refilled 16 at a time, the next descriptor's
+  length cleared), one transmit descriptor per frame (DTYP_DATA, DEXT,
+  IFCS, EOP, RS, PAYLEN; frames under 17 bytes padded, TCTL.PSP pads
+  the rest), the queue stopped below DESC_NEEDED free and woken at twice
+  that, and `igc_clean_tx_irq`'s hang check.
+- `Drivers.Igc`: the kernel's side. Probe as `igc_probe`: memory and bus
+  mastering, ASPM L1.2 off on the I226 (`Io.PciLinkStates`, Linux's
+  `pci_disable_link_state`), BAR 0, the invariants, `igc_sw_init` with a
+  random RSS key, the reset, the NVM checksum when there is a flash, the
+  address, RXPBS and TXPBS, autonegotiation with 0xaf advertised, flow
+  control by default, wake on magic packet, `igc_reset`, the hardware
+  control taken, EEE off (as 7.3.7 leaves it at probe). Then the open
+  (the class has no open of its own): 256 descriptors a ring, the PHY
+  up, `igc_configure`, the interrupts, the watchdog. The log has the
+  NVM image version and the GPY firmware word as ethtool's firmware
+  version prints them (`MAC: 00:a0:c9:12:34:56, firmware 2017:8325,
+  4 rx and 4 tx queues by MSI-X`), and Linux's link lines (`NIC Link is
+  Up 2500 Mbps Full Duplex, Flow Control: RX/TX`, `NIC Link is Down`).
+
+Interrupts are Linux's: MSI-X with vector 0 for the other causes and
+one per q-vector (`ConnectPciExtendedMessageVectors`, new in
+`Io.PciMessageInterrupts`: several entries, each with its handler,
+programmed again on resume), else MSI with one queue pair, else the
+shared line (INT_ASSERTED checked). A ring vector's handler writes its
+pending ITR and queues the vector's deferred call, NAPI's poll:
+transmit cleaned up to 128 frames, receive up to 64, the vector's EIMS
+bit set again only when both finished. The other vector's handler reads
+ICR and leaves the rest to a deferred call (DRSTA queues a reset, a
+link change the watchdog). The work Linux puts in work items runs in a
+worker thread per card under the card's mutex (rtnl's place): the
+watchdog every 2 s (1 s while a link change settles), with the 1000
+Mbit/s wait for the remote receiver, the statistics, the reset when the
+link went with frames queued, the hang check armed, and the transmit
+timeout the network layer does not have (`dev_watchdog`'s 5 s on a
+stopped queue). A transmit unit hang goes to the health reporter
+`reset`, whose recovery is `igc_reset_task` (the ladder takes over if it
+keeps failing).
+
+Power: suspend to RAM is `__igc_shutdown` (the card closed, wake on
+magic packet with PME armed through `WakePciFunctionFromD3`), resume is
+`__igc_resume` (the wake packet from WUPM handed up if it woke the
+machine); runtime suspend is the shutdown with wake on link change and
+the idle routine lets the device go only while it has no link,
+`pm_schedule_suspend`'s 5 s as the delay. Runtime power is forbidden
+until allowed, as Linux's PCI default, and the class hold of an
+interface that is up keeps it up anyway. `DriverFlagNoDirectComplete`
+as Linux's `DPM_FLAG_NO_DIRECT_COMPLETE`. PCI Express errors:
+`igc_io_error_detected`, `igc_io_slot_reset` (configuration restored,
+L1.2 off again, `igc_reset`, WUS cleared) and `igc_io_resume`; the card
+is closed rather than only taken down, since its MSI-X table goes with
+the reset.
+
+Decided against Linux, with the reasons:
+
+- PTP, TSN (Qbv, launch time, frame preemption) and XDP are not built:
+  the Ethernet class survey (driver-framework-classes.md, "Ethernet")
+  does not ask for them, and the network class has no time stamping.
+- No checksum or segmentation offload: the class has no offload flags,
+  so frames come finished and no context descriptor is needed (as
+  `igc_tx_csum` does without CHECKSUM_PARTIAL). RXCSUM is set as
+  `igc_setup_mrqc` sets it; receive checksum verdicts are counted, not
+  passed up.
+- EEE stays off at probe, as Linux 7.3.7 leaves it (`igc_reset` turns
+  it on with all three speeds afterwards only when ethtool enabled it).
+- The GPY firmware word is read and logged; 7.3.7 has no version check.
+- No LED class in the kernel: the LEDCTL routines are there
+  (`IgcLedSet`, `IgcLedGet`), LEDCTL is left as the NVM set it, as
+  Linux leaves it until a trigger is chosen.
+- No VLAN filters, unicast list, ntuple rules or jumbo frames (the class
+  has none); frames above 1648 bytes are dropped by RLPML.
+- The transmit queue is the sending processor's (netdev_pick_tx's XPS
+  default without a hash).
+
+Tests: `make igc-test`. Linux's own `igc_mac.c`, `igc_phy.c`,
+`igc_nvm.c`, `igc_i225.c` and `igc_base.c` are compiled unchanged
+(`tools/IgcLinuxTrace`, `make igc-traces LINUX_SOURCE=...`) over a
+modelled I225 and I226 (registers, an NVM with the address, the
+starter version and the checksum, a GPY PHY with its identifier and
+firmware word, MDIC and the MMD space, PHPM, the link at 1000 and 2500
+Mbit/s) and write every access and wait; the Pascal units replay all
+2602 lines of each trace access by access (invariants, reset, NVM,
+versions, init_hw, EEE on and off, PHY down and up with setup_link, the
+FIFO flush, the multicast table, link up at 1000, down, up at 2500).
+The adapter's part (igc_main.c, too entangled with netdev to compile)
+is checked on a register file with values worked out from igc_main.c
+and the headers: the queue and vector layout, the watermarks, every
+register igc_configure writes, MSI-X, one frame sent and one received,
+the interrupt causes, close, the LEDs and the wake filters. QEMU has no
+I225, so the kernel side is untested.
 
 ### Broadcom GENET v5 (untested)
 

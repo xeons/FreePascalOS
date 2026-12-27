@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/gfx/common/fpos_common.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,127 @@
 +/*  RetroArch - A frontend for libretro.
 + *  Copyright (C) 2026 - Brandon Scott
 + *
@@ -67,6 +67,9 @@
 +
 +   /* What the input driver reads */
 +   uint8_t key_state[FPOS_COMMON_KEY_CODES / 8];
++   /* The keys held now, and those the last poll showed down */
++   uint8_t key_held[FPOS_COMMON_KEY_CODES / 8];
++   uint8_t key_shown[FPOS_COMMON_KEY_CODES / 8];
 +   uint32_t modifiers;
 +   int mouse_x;
 +   int mouse_y;
@@ -92,6 +95,10 @@
 +
 +/* Reads the server's events: the keyboard, the pointer, the window */
 +void fpos_window_data_pump(fpos_window_data_t *data);
++
++/* The input driver's poll: the events read, each key pressed since the
++ * last poll shown down for this one even if already released */
++void fpos_window_data_poll(fpos_window_data_t *data);
 +
 +void fpos_window_data_check(fpos_window_data_t *data, bool *quit,
 +      bool *resize, unsigned *width, unsigned *height);

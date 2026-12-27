@@ -24,8 +24,10 @@
 
   On the suspend thread (Processes.Suspend makes it), in this order
   (the order Linux's s2idle uses, from its behaviour):
-  1. user threads frozen (Processes.ThreadControl), the volumes synced
-     and the backlight turned off (the panel keeps its power in S0);
+  1. driver hosts told to suspend their devices (Relay.SystemPower),
+     then user threads frozen (Processes.ThreadControl), the volumes
+     synced and the backlight turned off (the panel keeps its power in
+     S0);
   2. every power handler suspends, told it is suspend to idle
      (Io.PowerManagement): NVMe shuts down, the xHCI controller halts
      with its ports' wake bits set, Wi-Fi stops its firmware, I2C-HID
@@ -34,7 +36,8 @@
      their GPEs, the embedded controller's and the power button left
      enabled (Io.AcpiEvents);
   4. the firmware told (the LPS0 device's _DSM calls, Io.LowPowerStandby)
-     and, on AMD, the PMC's OS hint (Drivers.AmdPmc);
+     and, on AMD, the PMC's OS hint (the low-power idle device,
+     Power.PlatformProviders: Drivers.AmdPmc);
   5. every processor idles in its deepest state (Kernel.IdleStates) and
      this thread waits for a wake request (Io.IdleWake); a request its
      check says no to (the lid's Notify with the lid still closed) sends
@@ -81,6 +84,7 @@ uses
   Kernel.IdleStates,
   FileSystem.Files,
   Io.PowerManagement,
+  Io.DeviceSleep,
   Io.AcpiHardware,
   Io.AcpiNamespace,
   Io.AcpiEvents,
@@ -88,7 +92,7 @@ uses
   Io.IdleWake,
   Io.LowPowerStandby,
   Io.Backlight,
-  Drivers.AmdPmc,
+  Power.PlatformProviders,
   Processes.ThreadControl,
   Debug.Output;
 
@@ -171,10 +175,13 @@ var
   Slept: QWord;
   Reasons: LongWord;
   Detail: LongWord;
-  Pmc: TAmdPmcReport;
+  Pmc: TLowPowerIdleReport;
+  IdleDevice: TLowPowerIdleOperations;
   Blanked: Boolean;
 begin
   UsesAcpi := AcpiNamespaceIsLoaded and AcpiHardware.Present;
+  { Driver hosts quiet their devices while programs still run. }
+  SuspendDriverHosts;
   Frozen := FreezeUserThreads(FreezeMilliseconds);
   DebugBeginMessage;
   DebugWriteTag('power');
@@ -195,12 +202,24 @@ begin
     down wakes the machine as soon as it is asleep. }
   ArmIdleWake;
   SetSuspendKind(SuspendKindIdle);
-  SuspendPowerHandlers;
+  if not SuspendDevices then
+  begin
+    DisarmIdleWake;
+    SetSuspendKind(SuspendKindRam);
+    if Blanked then
+      SetBacklightBlanked(False);
+    ThawUserThreads;
+    ResumeDriverHosts;
+    Say('a driver refused or failed to suspend; not suspending');
+    Exit(ErrorBusy);
+  end;
   ArmIdleWakeSources(UsesAcpi);
   if UsesAcpi then
     EnterIdleWakeEnables;
   RunStandbyCalls(True);
-  EnterAmdPmcIdle;
+  IdleDevice := LowPowerIdleDevice;
+  if Assigned(IdleDevice.Enter) then
+    IdleDevice.Enter();
   if WakeAfterMilliseconds > 0 then
   begin
     if not TimerReady then
@@ -222,21 +241,30 @@ begin
   if WakeAfterMilliseconds > 0 then
     CancelTimer(WakeTimer);
   DisarmIdleWake;
-  LeaveAmdPmcIdle(Slept);
+  if Assigned(IdleDevice.Leave) then
+    IdleDevice.Leave(Slept);
   RunStandbyCalls(False);
   if UsesAcpi then
     LeaveIdleWakeEnables;
   DisarmIdleWakeSources(UsesAcpi, Reasons, Detail);
-  ResumePowerHandlers;
+  ResumeDevices;
   SetSuspendKind(SuspendKindRam);
   if Blanked then
     SetBacklightBlanked(False);
   ThawUserThreads;
+  ResumeDriverHosts;
 
   Inc(Report.Count);
   Report.LastMilliseconds := Slept;
   Report.LastReasons := Reasons;
-  GetAmdPmcReport(Pmc);
+  if Assigned(IdleDevice.GetReport) then
+    IdleDevice.GetReport(Pmc)
+  else
+  begin
+    Pmc.Known := False;
+    Pmc.ReachedS0i3 := False;
+    Pmc.S0i3Microseconds := 0;
+  end;
   Report.S0i3Known := Pmc.Known;
   Report.S0i3Reached := Pmc.ReachedS0i3;
   Report.S0i3Milliseconds := Pmc.S0i3Microseconds div 1000;

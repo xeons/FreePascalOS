@@ -74,7 +74,8 @@ uses
   Processes.SignalDescriptors,
   Processes.EventPolls,
   Processes.LocalSockets,
-  Processes.DebugPorts;
+  Processes.DebugPorts,
+  Relay.Interrupts;
 
 const
   ReadyBoth = PollReadable or PollWritable;
@@ -94,7 +95,11 @@ begin
       ForReading := PEvent(OpenFile^.Device^.ReadyEvent);
   end;
   if (OpenFile^.OpenFlags and OpenWrite) <> 0 then
-    ForWriting := PEvent(OpenFile^.Device^.WritableEvent);
+  begin
+    ForWriting := PEvent(OpenFile^.WritableEvent);
+    if ForWriting = nil then
+      ForWriting := PEvent(OpenFile^.Device^.WritableEvent);
+  end;
 end;
 
 function DeviceReadiness(OpenFile: PDeviceFile): LongWord;
@@ -177,6 +182,7 @@ begin
     Processes.Handles.HandleKindPort: Result := ReadableWhen(@PPort(ObjectBody)^.Pending);
     Processes.Handles.HandleKindWatch: Result := ReadableWhen(@PWatch(ObjectBody)^.Ready);
     Processes.Handles.HandleKindDebugPort: Result := ReadableWhen(@PDebugPort(ObjectBody)^.EventsWaiting);
+    Processes.Handles.HandleKindInterrupt: Result := ReadableWhen(@PInterruptObject(ObjectBody)^.Event);
   else
     Result := 0;
   end;
@@ -239,6 +245,7 @@ begin
     Processes.Handles.HandleKindPort: AddEvent(Events, Count, @PPort(ObjectBody)^.Pending);
     Processes.Handles.HandleKindWatch: AddEvent(Events, Count, @PWatch(ObjectBody)^.Ready);
     Processes.Handles.HandleKindDebugPort: AddEvent(Events, Count, @PDebugPort(ObjectBody)^.EventsWaiting);
+    Processes.Handles.HandleKindInterrupt: AddEvent(Events, Count, @PInterruptObject(ObjectBody)^.Event);
   end;
   Result := Count;
 end;

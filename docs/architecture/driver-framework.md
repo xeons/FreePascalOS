@@ -2,23 +2,30 @@
 
 <!-- summary: DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, the KPI, hot swap, recovery, health reporters, power management, the DMA and firmware services, checking mode, migration; index of the parts (classes, user mode, comparison, Device Manager) -->
 
-Status: **DRAFT. A design under discussion, not implemented; nothing
-here is decided yet.** This note describes how
-drivers move out of the kernel image into modules the kernel loads,
-unloads and replaces while it runs, and the framework they are written
-against. It is written to be argued with before any code exists; the
-open questions are listed at the end.
+Status: **DRAFT. A design under discussion; the first parts of its
+migration are built** ([the status note](driver-framework-status.md)
+says which; what exists is described in [device-nodes.md](device-nodes.md)).
+This note describes how drivers move out of the kernel image into
+modules the kernel loads, unloads and replaces while it runs, and the
+framework they are written against. The open questions are listed at
+the end.
 
 ## Parts of this design
 
-The design is split over five files. This one is the overview and the
-kernel-mode framework; start here.
+The design is split over several files. This one is the overview and
+the kernel-mode framework; start here.
 
 | Part | Holds |
 |---|---|
-| **This note** | goals; which drivers stay in the kernel; the device model (nodes, matching, dependencies, composite nodes, sub-nodes, class devices); framework services (interrupts, DMA, firmware, request queues); modules and the kernel programming interface; hot swap; recovery, health reporters and hardware error records; power management; checking mode; translating Linux drivers; boot flow; control; how today's code differs; the migration plan; open questions |
-| [Device classes and buses](driver-framework-classes.md) | a survey of every driver class Linux has for consumer hardware, checked against this framework: what each class needs, what the kernel has today, the gaps and their design, what is out of scope, and the missing drivers per target machine |
+| **This note** | goals; which drivers stay in the kernel; the device model (nodes, matching, dependencies, composite nodes, sub-nodes, class devices); framework services (interrupts, DMA, firmware, request queues); modules and the kernel programming interface; translating Linux drivers; boot flow; control; user-mode drivers in short; power management; tests; how today's code differs; what is decided; open questions |
+| [Hot swap, recovery and checking mode](driver-framework-recovery.md) | hot swap (the resource ledger, rundown protection, the grace period, swapping a driver, what cannot be swapped); recovery (what counts as a failure, the recovery ladder, health reporters, fencing, hardware error records, faults in kernel-mode code, tests); checking mode and fault injection |
+| [Status and migration plan](driver-framework-status.md) | which phases are built, what each found, and the migration plan |
+| [Device classes: buses to networking](driver-framework-classes.md) | a survey of every driver class Linux has for consumer hardware, checked against this framework (what each class needs, what the kernel has today, the gaps and their design): how to read it, the summary of gaps, buses, input, storage, networking |
+| [Device classes: graphics to guests](driver-framework-classes-devices.md) | the survey's second half: graphics and display, sound, cameras, platform and system devices, virtio, the missing drivers per target machine, what is out of scope |
 | [User-mode drivers](driver-framework-user-mode.md) | which drivers run in user mode and why; driver hosts; device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants); the relay; the protocol (control channel, request rings, buffers, cancellation, versions); restart; the performance budget; tracing, record and replay, checking, fault injection; packaging, signing and match rules; `libdriver`; the migration phases U0 to U6 |
+| [User-mode drivers: U1 as built](driver-framework-user-mode-u1.md) | what stage U1 built (USB interface grants with bus rings and their transfer policy, keyboard light and game controller classes through the relay, the driver index from package manifests, dual mode and its switching, qmk-backlight and gamepad-vendor in user mode, the usbtest driver), its tests, interrupt to event latency in both modes, what to try on real hardware, and the corrections to the design |
+| [User-mode drivers: U2 as built](driver-framework-user-mode-u2.md) | what stage U2 built (USB stream pools, isochronous transfers and alternate settings through bus rings, a grant covering a function, the camera class relay and its restart, usb-video dual mode, the virtual UVC camera, usbisotest on QEMU's usb-audio), its tests, frame rate, drops, latency and processor time in both modes, what to try on the laptops' webcams, and the corrections to the design |
+| [User-mode drivers: U0 as built](driver-framework-user-mode-u0.md) | what stage U0 built (the driver ABI, rings, grants and interrupt objects, the relay, driver service and `driverhost`, `libdriver`, checking and fault injection, the test device), its tests and measured latency, what confinement still lacks, and the corrections to the design |
 | [What other systems do](driver-framework-comparison.md) | Windows, macOS, FreeBSD, Fuchsia, seL4, Genode, MINIX 3, QNX, Haiku, Redox and Linux's newer pieces: what is adopted and why, what is rejected and why, with sources |
 | [Device Manager](driver-framework-device-manager.md) | the graphical Device Manager and the `devices` and `drivers` commands: views, per-device and per-driver detail, status codes, actions with impact preview, permissions, undo, the timeline, the report, the kernel and service interfaces behind them, and what can be built before the overhaul |
 
@@ -61,7 +68,7 @@ machine has the hardware or not. That costs:
 6. Drivers are **recoverable**: a driver that hangs, faults or loses its
    device is reset and restarted (with a fresh copy of its module) while
    the rest of the system keeps running. It is disabled only after
-   repeated failures, and the user is told. See "Recovery".
+   repeated failures, and the user is told. See [driver-framework-recovery.md](driver-framework-recovery.md), "Recovery".
 7. Drivers that don't need the kernel's speed run **in user mode**
    (cameras, fingerprint readers, RGB lighting, printers, vendor
    gamepads), each in a process that can be ended and restarted
@@ -90,7 +97,7 @@ The design is judged against real machines: the Framework Laptop 16
 touchpad, the Framework embedded controller), the MSI Raider GE76
 (Alder Lake, an RTX 3060, Killer Wi-Fi), the Raspberry Pi 5, QEMU, and
 common consumer hardware beyond them
-([class survey](driver-framework-classes.md), "Driver gaps by target
+([class survey](driver-framework-classes-devices.md), "Driver gaps by target
 machine").
 
 Non-goals for the first version: a binary interface that stays stable
@@ -245,7 +252,7 @@ A node records:
   bus:
   - PCI: `pci:v8086d51E8sv1462sd1324`, `pci:v8086d51E8`, `pci:c0C8000`
   - ACPI: `acpi:MSNB0001`, `acpi:PNP0C50`
-  - USB: `usb:v8087p0026`, `usb:c E0 s01 p01`
+  - USB: `usb:v8087p0026`, `usb:icE0isc01ip01`, `usb:dcE0dsc01dp01`
   - device tree: `dt:brcm,bcm2712-pcie`
 - its **resources**: memory ranges, I/O ports, interrupts, GPIO lines,
   DMA ranges (PCI BARs, ACPI `_CRS`, device-tree `reg`);
@@ -280,7 +287,7 @@ TDriverDescription = record
   ArmWake: TWakeRoutine;           { program the device's wake conditions }
   ProbeDevice: TProbeRoutine;      { optional: score a device among equal matches }
   ErrorDetected, SlotReset: TErrorRoutine; { optional: bus error recovery without a restart }
-  HealthReporters: PHealthReporter; { optional: diagnose, dump, recover; see "Health reporters" }
+  HealthReporters: PHealthReporter; { optional: diagnose, dump, recover; see driver-framework-recovery.md, "Health reporters" }
   SaveState, RestoreState: TStateRoutine; { optional: configuration handed across a restart }
   ...
 end;
@@ -790,6 +797,32 @@ A missing symbol, a relocation that doesn't fit or a failed signature
 check stops the load with a log line naming what failed. Nothing
 half-loaded stays.
 
+**As built (phase 5)**, in [module-loader.md](module-loader.md), with
+these decisions where this design was silent, each Linux's way where
+Linux has one:
+
+- the signature is a section (`.fpos.signature`) over the whole file
+  with its own bytes zeroed, not bytes appended after the object, so a
+  module stays an ELF object every tool reads;
+- an unsigned module, or one signed by a key the kernel does not have,
+  loads with a log line unless `driver.require-signature`; a signature
+  that does not verify is refused always (Linux's `EKEYREJECTED`);
+- the build makes its own signing key on the first build unless
+  `MODULE_SIGNING_KEY=` names one, and the kernel trusts the key its
+  own build used (it is in the export table), as Linux's
+  `signing_key.pem`;
+- the export table holds hashes of the names, not the names (half the
+  size; the build refuses collisions and checks every module's
+  undefined symbols by name);
+- library units stay in the kernel for now instead of library modules;
+- the index rules are the drivers' tables as `FormatMatchRule` writes
+  them, collected from the running drivers (`make module-rules`), and a
+  module whose driver registers a rule its index entry lacks is logged;
+- the boot pass (Linux's coldplug) runs when the system volume is
+  chosen and before the first program; later nodes are looked up as the
+  buses offer them;
+- modules are never unloaded until phase 7.
+
 ### FPC specifics
 
 Pascal units make this harder than C, and the design has to handle it:
@@ -844,6 +877,117 @@ Most of these units exist today. The work is drawing the line, moving
 what drivers reach for across it, and keeping it there. A build check
 rejects a module that uses a unit outside the KPI.
 
+### The line as drawn (phase 4)
+
+The grouping is a list file, `kernel/programming-interface.list`, not
+unit naming: renaming two hundred units would have changed every user
+of them for no gain, and a list can say what Linux's `EXPORT_SYMBOL`
+says, that only part of a unit is exported. Its sections:
+
+- `[subject NAME]`: KPI units, grouped as above (runtime, definitions
+  shared with programs, memory, synchronization, threads and timers,
+  processors, interrupts, the device manager, the DMA and firmware
+  services, the buses, ACPI, the device tree, system identity, the
+  classes, options and the log, user-mode drivers). A unit listed
+  bare is in the KPI whole; `Unit.Name: A B` exports only the routines
+  and variables named, its types and constants being free as a C
+  header's are (`Unit.Name:` with nothing after it: types and
+  constants only). The core's units are listed that way (the
+  scheduler's sleeps, the heap's four routines, the spin lock and
+  event calls, `Kernel.Arch.Cpu`'s pause, interrupt flag, CPUID and MSR
+  routines, one routine of the thread manager), the frameworks and
+  buses whole.
+- `[library NAME]`: driver units that other driver groups may use, the
+  library modules of "FPC specifics": `usb-core` (the USB bus, its
+  descriptors and interfaces, the xHCI transfers Bluetooth and the
+  card reader use), `hid-core` (the report parser and the pointer,
+  keyboard and consumer control decoding the USB and Bluetooth HID
+  drivers share), `gamepad-core`, `mmc-core` (MMC/SD and Memory Stick),
+  `ethernet-core` (rings, frame buffers, the card's registration and
+  link), `virtio-pci`, `i8042`, `videocore-firmware`, `bcm2712-dma`.
+  Linux's symbol namespaces play this part there.
+
+Every kernel unit the list does not name is internal. A **driver
+unit** is a unit under `kernel/drivers/`; its **group** is its
+directory there (`network/wireless`, `graphics/intel`), standing for
+the module it becomes until phase 5's manifests say exactly. A driver
+unit may use its own group's units, library units, KPI units (and
+only the listed symbols of a partial one) and the runtime.
+
+**The other direction.** The core uses no driver unit at all, library
+units included, as Linux's core calls no module: it reaches drivers
+only through what they register. The one exception is the built-in
+table, `Io.BuiltinDrivers`, which stands for the `BUILTIN=` list of
+modules linked into the kernel and calls their registration routines
+(at phase 5 the module loader calls the same routines of the modules
+it links). What the core used to call by name is registered there:
+
+- **Start stages** (`Io.DriverStartup`, as Linux's initcall levels):
+  the input devices (after the serial console's input), the buses'
+  reports (RP1 missing, the processor's own sensor, the IOMMU self
+  test), the board's firmware (the Raspberry Pi's mailbox, its board
+  and clocks), a watchdog found no other way, serial ports, the USB
+  class drivers before xHCI enumerates, devices with no node (GENET,
+  the simulated radio, platform xHCI and SD hosts, USB4), the drivers'
+  threads, the tests' virtual devices. `Io.Startup` and
+  `Kernel.Startup` run each stage where the old direct calls were;
+  within a stage, routines run in the order the table registers them,
+  which is the old order.
+- **Providers and operations tables**, one per thing the core asks
+  for: the platform's embedded controller, low-power idle device and
+  USB4 controls (`Power.PlatformProviders`; Linux's
+  `acpi_s2idle_dev_ops`), the hardware report's readers
+  (`Io.HardwareReports`), the Bluetooth stack's HID profile
+  (`Bluetooth.ProfileDrivers`, as hidp registers with L2CAP), the
+  relay's USB bus and each bus's relays by node (`Relay.Buses`), the
+  machine's model (`Drivers.MachineModel`), a board's line in the
+  power summary (`Power.Summary`), the keyboards' counts
+  (`Io.InputEvents`), drivers' debug shell commands
+  (`Kernel.DebugShell`), the GPIO simulator's test pulls
+  (`Relay.Admin`).
+- **Code that was a driver moved to `kernel/drivers/`**: the
+  Raspberry Pi's clock governor and fan control (`Power.BoardClocks`,
+  a cpufreq driver), Bluetooth's HID host and HID over GATT, the
+  relay's USB side (interfaces bound to relays, raw access,
+  rematching, the tests' virtual USB devices). **Code that was the
+  core's moved out**: the serial class's rings and opens, which the
+  kernel's serial ports and the user-mode serial class share
+  (`Drivers.SerialRing`, `Drivers.SerialPortOpens` in
+  `kernel/devices`), a USB function's interface parsing the relay's
+  streams use (`Drivers.UsbFunctionInterfaces` in `kernel/io`), the
+  Device Manager's description of a relay binding (`Relay.Buses`).
+
+So that the directory means what it says, the frameworks moved out of
+`kernel/drivers/`: the graphics and display framework to
+`kernel/graphics`, the kernel's own devices (console, memory,
+pseudo-terminals, the user log, the disk class, the serial console's
+input, the boot RAM disk) to `kernel/devices`, keyboard layouts and
+translation to `kernel/input`, the IOMMU's domains and page tables to
+`kernel/iommu`. Their unit names stay (`Drivers.Displays`): the
+directory, not the prefix, decides.
+
+**The check**, `make kpi-check` (`scripts/check-kpi.py`, part of
+`make test`), has two passes, as modpost reads what a module leaves
+undefined:
+
+1. the sources: every unit a driver unit's uses clauses name (both
+   branches of a conditional), and in a partial unit every routine or
+   variable of its interface the driver's text names, unless the
+   driver declares that name itself;
+2. the objects of the last kernel build (`build/ARCH/kernel`): every
+   undefined symbol of a driver's object (`UNIT_$$_ROUTINE`,
+   `U_$UNIT_$$_VARIABLE`, type information) names a unit and routine,
+   held to the same rules. This catches what the source pass's name
+   matching cannot, such as an inline KPI routine that calls an
+   internal one. Objects older than their source are skipped and
+   counted.
+
+Both passes also read the core's side: a core unit whose uses clauses
+name a driver unit, or whose object links against one, fails, except
+the built-in table. It also fails a list entry that names no unit, a
+library unit outside `kernel/drivers/`, a KPI unit inside it, or a
+listed symbol the unit does not declare. There is no exemption list.
+
 ### Interface stability
 
 **First version: modules match one kernel build.** The kernel's
@@ -859,433 +1003,6 @@ installing drivers separately ever matter. This would be versioned
 records and routine tables instead of direct Pascal calls, like
 Windows' or macOS's DriverKit. It is a large, permanent cost, and
 nothing needs it yet.
-
-## Hot swap
-
-Unloading code that something still runs crashes the kernel. Three
-mechanisms keep that from happening.
-
-### 1. A resource ledger
-
-Everything a driver takes from the kernel is recorded against the
-device node it took it for, or against the module for global things:
-
-- interrupt connections, GPIO interrupt lines and timers;
-- threads, deferred work items and wait registrations;
-- DMA buffers, device memory mappings and pool allocations;
-- device files, block devices, network adapters, sound and input
-  devices;
-- power handlers;
-- firmware requests;
-- registered class drivers (USB class, I2C-HID consumers) and log
-  sources.
-
-These are the routines drivers already call (`ConnectPlatformInterrupt`,
-`RegisterPowerHandler`, `RegisterUsbClassDriver`, `RequestFirmware`,
-...). They gain an owner. After `RemoveDevice`, the device manager
-checks the ledger. Anything left is released by the kernel and logged as
-a leak (`driver nvme left 2 DMA buffers on 02:00.0: freed`). A module
-whose devices are all removed and whose ledger is empty can be unloaded.
-
-This is Linux's `devm_` resources and Windows' driver framework object
-tree. It is also worth having on its own: it finds driver leaks before
-modules exist.
-
-### 2. Rundown protection
-
-Calls into a driver come through the device manager, the frameworks and
-the interrupt dispatcher:
-- I/O requests from device files;
-- network transmits;
-- sound buffers;
-- power callbacks;
-- interrupts.
-
-Each call takes a **rundown reference** on the device node. `StopDevice`
-first closes the node to new calls, waits until the references in
-flight drop to zero, then calls the driver. Requests that arrive after
-that fail with "device is stopping" (or are held, for a swap, see
-below).
-
-The module holds one reference per bound device. It can't be unloaded
-while any device it drives exists.
-
-### 3. A grace period before code is freed
-
-After the last device is removed and the exit routine has run, no new
-calls can enter the module. A thread could still be in the middle of
-returning through its code, though: an interrupt handler's epilogue, a
-timer callback's last instructions. The loader therefore marks the
-module's pages not executable only after a **grace period**: every
-processor has passed through the scheduler once. This is the same idea
-as Linux's RCU, and it costs a few milliseconds. Only then are the pages
-freed.
-
-### Swapping a driver
-
-`drivers reload wifi-intel` (or installing a new version):
-
-1. Load the new module beside the old one. Two versions can be resident
-   because each is linked separately; their symbols are private to each
-   module.
-2. For each device the old driver runs:
-   1. close the node to new requests and **hold** them, rather than
-      failing them;
-   2. wait for rundown;
-   3. call the old driver's `StopDevice`;
-   4. call the new driver's `AddDevice` and `StartDevice`;
-   5. release the held requests to the new driver.
-
-   If the new driver fails to start, it is dropped and the old one is
-   started again. The node, its resources and its device file name stay
-   the same throughout.
-3. Unload the old module after the grace period.
-
-What doesn't survive a swap is driver-private state: an established
-Wi-Fi association, a Bluetooth pairing session, a camera stream. Each
-reconnects. The frameworks above the driver (the wireless service, the
-sound framework) already handle an adapter going away and coming back,
-from firmware restarts and USB unplugs. A swap looks the same to them.
-Keeping such state across a swap (Windows does a little of this for
-storage) is not planned.
-
-Open device files are a choice. The first version **revokes** them:
-reads and writes return "device gone", and programs reopen the device,
-as they must after an unplug anyway. Handles that are held during the
-swap, and continue with the new driver, are a later step, worth it for
-disks and sound.
-
-### What cannot be swapped
-
-- The core (by definition).
-- A driver under the mounted system volume, or under the swap device if
-  one exists. `drivers unload nvme` answers "the system volume is on
-  /dev/disk0: reboot to replace this driver".
-- A driver whose `StopDevice` fails or doesn't return: after a timeout,
-  the node is marked failed and the old module stays loaded, never
-  unloaded. Correctness beats freeing memory.
-
-## Recovery
-
-Hot swap replaces a driver that works. Recovery replaces one that has
-failed, without the user doing anything. Other systems do it in
-pieces:
-
-| System | What it recovers |
-|---|---|
-| Windows | GPU hangs, through Timeout Detection and Recovery: the display driver is reset and the desktop flickers |
-| Linux | some faults with an "oops": the thread dies, the kernel goes on, tainted; also NVMe controller resets, PCIe error recovery (AER) and Wi-Fi firmware restarts |
-| MINIX 3 | crashed drivers, restarted by its "reincarnation server", since its drivers run as processes |
-
-Our Intel Wi-Fi driver already restarts its firmware after an error (at
-most 3 times in a row). The framework makes that the rule for every
-driver.
-
-### What counts as a failure
-
-| Failure | Detected by |
-|---|---|
-| **Hang:** a request not completed in time | a per-device request watchdog (each framework sets its limit: 30 s for a disk command, 2 s for a display flip, 5 s for a sound buffer) |
-| **Hang:** a driver thread or callback that never returns | the device manager's watchdog on `StartDevice`, `StopDevice` and power routines; the scheduler's per-thread run-time check |
-| **Interrupt storm:** a line that fires with nothing handled | the interrupt dispatcher (counts unhandled interrupts per line, as Linux's "nobody cared" does) |
-| **Device error:** firmware error, controller fatal status, PCIe AER, a device that answers all-ones | the driver reports it (`ReportDeviceFailure`); the PCI core sees all-ones reads and AER |
-| **Fault in driver code:** page fault, general protection fault, divide error, failed assertion | the exception handler, which knows each module's code range |
-| **Device gone and back:** USB re-enumeration, a PCIe link that dropped | the bus driver |
-
-### What recovery does
-
-For one device (a driver that runs several devices keeps the others
-running):
-
-1. **Fence the device.** Close the node to new requests, holding them as
-   in a swap. Turn off its interrupts. Clear bus mastering. With the
-   IOMMU, move the device to a blocking domain, so hardware still
-   running can't write into memory that gets freed; without one, DMA
-   memory is not freed until the reset in step 4 has succeeded. Swap
-   the driver's register mappings for the **fence page** (see
-   "Fencing" below).
-2. **Stop the driver.** Call `StopDevice` with a short timeout. If it
-   can't run (the driver faulted) or doesn't return, skip it: the device
-   is reset anyway.
-3. **Reclaim.** The resource ledger frees everything the driver took for
-   that device: threads, timers, DMA buffers, mappings and allocations.
-   This is why the ledger is needed: without it, recovery would leak
-   every time.
-4. **Reset the hardware,** with the strongest reset the bus offers:
-   - PCI function-level reset, else a secondary bus reset of its bridge,
-     else the D3cold/D0 power cycle (ACPI `_PR3`, `_RST`);
-   - a USB port reset;
-   - for an I2C device, its power method or reset GPIO;
-   - the driver's own firmware restart where the hardware has one.
-5. **Restart.** Load a fresh copy of the module if the failure may have
-   damaged its data (a fault in its code, or a hang), so its global
-   variables start clean. Then `AddDevice` and `StartDevice`, and
-   release the held requests.
-6. **Tell the frameworks and the user.** The frameworks see an adapter
-   go and come back, as on unplug (the wireless service reconnects;
-   sound reopens its stream). The log says what failed and what was
-   done. A recovered display, disk or network shows a short desktop
-   notice.
-
-**Limits:** 3 recoveries in 10 minutes for one device, with a doubling
-delay before each (1 s, 2 s, 4 s). After that, the
-driver is disabled for that device until reboot, the device shows as
-failed in Device Manager, and the notice offers to report it. The same
-driver failing on its first start at the next boot falls under "last
-known good". Devices joined by a **partner** link are recovered
-together.
-
-### Health reporters (added by the survey)
-
-A full restart is the heaviest answer, and for most real failures a
-driver knows a lighter one: restart the firmware, reset one queue,
-re-train a link. Linux gives network drivers a place to put that
-knowledge, devlink health reporters (`net/devlink/health.c`,
-`Documentation/networking/devlink/devlink-health.rst`); here every
-driver has it.
-
-A driver registers named **health reporters** for a node. Each has up
-to three routines and a few settings:
-
-```pascal
-THealthReporter = record
-  Name: PChar;                { 'firmware', 'tx-queue', 'link', 'engine' }
-  Diagnose: TDiagnoseRoutine; { describe the current state as text and values; changes nothing }
-  Dump: TDumpRoutine;         { collect what a bug report needs: registers, a firmware crash log, ring contents }
-  Recover: TRecoverRoutine;   { try to fix it; says whether it worked }
-  GraceMilliseconds: QWord;   { minimum time between automatic recoveries }
-  AutoRecover, AutoDump: Boolean;
-end;
-
-procedure ReportHealth(Node: PDeviceNode; Reporter: PHealthReporter; Text: PChar; Context: Pointer);
-```
-
-When a driver detects trouble it calls `ReportHealth` (from any
-level: the report is queued, and the routines run on a worker thread
-at passive level). The framework then:
-
-1. counts the error and logs it against the node;
-2. with `AutoDump`, runs `Dump` and saves the result (a file under
-   `/var/log/devices/NODE/`, a few kept per reporter), once per
-   failure, before anything is reset;
-3. with `AutoRecover`, and outside the grace period, runs `Recover`;
-4. if `Recover` is missing, fails, or the reporter fires again within
-   its grace period, goes on to the **recovery ladder** above (fence,
-   stop, reclaim, reset, restart), which is the last rung for every
-   driver.
-
-So the ladder as a whole is: the reporter's own recovery; a restart
-of the driver with a device reset; the same with a stronger reset;
-disable. Failures the framework detects itself (a request watchdog, a
-fault in driver code) enter at the second rung, but first run the
-dumps of the node's reporters where the driver is still in a state to
-be called.
-
-What this gives beyond recovery:
-
-- **Bug reports with content.** A dump is taken at the moment of
-  failure, by code that knows the device, and is attached to the
-  hardware report.
-- **One place to look.** Device Manager's Health tab lists reporters
-  with their counts and lets a person run diagnose, dump and recover
-  by hand; `drivers health` does the same.
-- **Testability.** Fault injection can fire a reporter on demand
-  (`driver.inject=NAME:report=firmware`), so recovery paths that real
-  hardware exercises once a month run in every test.
-
-The Intel Wi-Fi driver's firmware restart (three tries) is exactly a
-reporter's `Recover` with a limit; the graphics scheduler's job
-timeout, an NVMe controller's fatal status and a Type-C port
-controller's hang are the others that exist or are planned.
-
-### Fencing (added by the survey)
-
-Fencing must hold against the old driver's own code as well as the
-device, because a thread of a driver being recovered may still be
-running: a worker in the middle of a register sequence, a timer about
-to fire. Rundown stops new calls *into* the driver; it can't stop
-what is already inside. So, when a node is fenced:
-
-- its interrupt sources are masked and its timers and work items
-  cancelled or held through the ledger;
-- every register mapping the driver obtained for the node is switched
-  to the **fence page**: reads return all ones, which is what a
-  removed PCI device returns and what every driver must already
-  survive for surprise removal; writes are discarded. The driver's
-  pointers stay valid, so nothing faults, but the old instance can no
-  longer touch hardware that a new instance is about to own;
-- port I/O and bus client calls (USB transfers, I2C messages) made
-  with the old instance's node context fail with "device fenced";
-- DMA is blocked as described above.
-
-Rust for Linux reaches the same end with types (`Devres` and
-`Revocable`, `rust/kernel/devres.rs`, `rust/kernel/revocable.rs`: a
-resource is unusable after unbind because the wrapper says so at
-compile time). We can't have the compile-time check in Pascal; the
-fence page gives the run-time effect with no cost on the normal path.
-
-A consequence for driver authors, checked in checking mode: every
-KPI routine that touches hardware takes the node (or something
-obtained from it), never a bare address, so that there is always
-something to fence.
-
-### Hardware error records (added by the survey)
-
-Hardware reports its own faults through several unrelated channels,
-and today the kernel hears almost none of them. The framework
-collects them into one stream of **hardware error records**, as
-Windows' WHEA and Linux's RAS code and APEI support do
-(`arch/x86/kernel/cpu/mce/core.c`, `drivers/acpi/apei/ghes.c`,
-`drivers/pci/pcie/aer.c`, `Documentation/admin-guide/RAS/`).
-
-| Source | What it reports | Today |
-|---|---|---|
-| Machine checks (x86) and the ARM equivalents (synchronous external aborts, SError) | processor, cache, bus and memory errors, corrected and uncorrected | the exception stub exists (`VectorMachineCheck`); banks are not decoded and corrected errors are not read |
-| PCIe advanced error reporting and downstream port containment | link and transaction errors per function | none |
-| ACPI platform error interface (the HEST, BERT and generic error source tables; firmware-first errors delivered by interrupt, NMI or polling) | whatever the firmware saw first: memory, PCIe, processor; errors from the previous boot | none |
-| IOMMU faults | a device's DMA outside its domain | read every 100 ms, logged per function (rate limited), the driver's handler called, a storm fenced (`Io.DmaRemapping.ReportDmaFault`); not yet a hardware error record |
-| Storage: NVMe critical warnings and its error log, SATA SMART thresholds | failing media | none |
-| USB: repeated transaction errors, over-current on a port | bad cables, ports, hubs | logged by the hub driver |
-| Thermal trips, a watchdog reset noticed at the next boot, the embedded controller's fault flags | | partly |
-
-A record has: the time, the source, a severity (**corrected**,
-**recoverable**, **fatal**, **informational**), the device node it is
-attributed to where one can be found (a PCI address, a memory
-module's slot from SMBIOS, a processor), the decoded fields, and the
-raw bytes. Records go to the log's System channel under the source
-`hardware`, are kept for the report, and feed three things:
-
-- **recovery:** a recoverable error attributed to a node enters that
-  node's recovery (for PCIe, through the driver's error routines if
-  it has them: class survey, "PCI and PCI Express");
-- **Device Manager:** counts per device, with a warning state when
-  corrected errors pass a rate;
-- **the user:** a fatal error that the machine survived (or that the
-  firmware recorded before a reset) is shown at the next login, in
-  words: "The system restarted because of a hardware error in memory
-  module DIMM A2", not a hex code.
-
-A fatal machine check still stops the machine, as it must; the gain
-is that the panic names the component and the record survives in the
-firmware's boot error record table where the platform has one.
-
-### Faults in kernel-mode code: when they can be survived
-
-A fault in a driver running in the kernel can only be survived if the
-kernel's own state is still consistent. The handler decides:
-
-- **Recoverable:**
-  - the faulting instruction is in a module's code, or in a KPI routine
-    it called, at passive level;
-  - the thread holds no spin lock and no core mutex (the kernel already
-    tracks the lock depth for its "no log message around waits" rule;
-    the check extends that);
-  - and the call came in through a rundown boundary (every entry from
-    the device manager or a framework).
-
-  The thread is unwound to that boundary: each entry records a recovery
-  point, like a `setjmp`, and the call returns "device failed". If the
-  thread is the driver's own, it ends. Mutexes the driver itself owned
-  are released by the ledger.
-- **Not recoverable:**
-  - a fault at raised level or with a core lock held;
-  - in an interrupt handler of the core;
-  - or a corrupted kernel data structure (a pool check fails).
-
-  This is still a panic, but the panic names the module, its version
-  and the device, and the next boot treats it as "last known good"
-  does.
-
-A driver that writes through a wild pointer into kernel memory can't be
-caught this way in the kernel. Three hardenings narrow it, in order of
-cost:
-
-1. **Separated allocations.** A module's pool allocations and data
-   section live in their own pages, with guard pages between modules,
-   so a stray write is likelier to fault than to corrupt.
-2. **Protection keys for supervisor pages** (Intel PKS, available on
-   the MSI's Alder Lake; check AMD's support before relying on it). The
-   core's data is tagged with a key the module's code doesn't hold.
-   Entries into and out of a module switch the key, so a module's write
-   to core data faults instead of corrupting it. It is cheap at run
-   time, but only possible on hardware that has it.
-3. **User mode.** The driver host isolates the driver completely; a
-   crash restarts the host. This is the only full isolation, and the
-   right home for drivers that don't need the kernel's speed.
-
-### Tests
-
-- QEMU, with modules that fail on purpose (a test module and a fault
-  injection option on real drivers: `driver.inject=virtio-net:fault-after=1000`):
-  - a NULL dereference in the transmit path: the network pauses,
-    recovers, the ping resumes, nothing leaks;
-  - a hung request: the watchdog fires, the device is reset and
-    restarted;
-  - an interrupt storm;
-  - a fault with a spin lock held: a clean panic that names the module;
-  - three failures in a row: disabled, with a notice;
-  - recovery of USB storage while files are open, which return errors
-    and can be reopened.
-
-## Checking mode and fault injection (added by the survey)
-
-Drivers fail in ways ordinary testing doesn't reach: an allocation
-that fails once a year, a completion that races a cancel, a device
-that vanishes mid-request. Windows answers with Driver Verifier, Linux
-with a family of debugging options (KASAN, lockdep, `dma-debug`, the
-fault injection framework in
-`Documentation/fault-injection/fault-injection.rst`). Ours is one
-switch per driver.
-
-`driver.check=NAME[,NAME...]` (kernel option, a setting, or the
-switch on the driver's page in Device Manager) puts the named drivers
-in **checking mode**. The kernel then, for those drivers only:
-
-| Check | Catches |
-|---|---|
-| allocations from a checked pool: guard pages, fill patterns, freed memory quarantined (the existing heap checks, docs/architecture/diagnostics.md, extended to per-module pools) | overruns, use after free, double free |
-| **level checks** at every KPI entry: the call is legal at the current interrupt level, with the locks held | waiting at dispatch level, logging or allocating in an interrupt routine (the static check's dynamic twin) |
-| **request checks:** every request completed exactly once, not touched after completion, not completed while still queued, cancel routines cleared | double completion, lost requests |
-| **the ledger, strictly:** anything left at `RemoveDevice` is an error with the back trace of its allocation; resources used after release | leaks, stale handles |
-| **the DMA checker** ("The DMA service") | wrong unmap, missing sync, physical addresses given to hardware |
-| **lock order** recorded per driver, cycles reported at the first inconsistent acquisition | deadlocks that need a rare interleaving |
-| **bound-device checks:** a node context used outside a callback for that node, or after the node was fenced | stale device access |
-| **register access bounds** in the generated accessors | reads and writes past a mapping |
-| **timing stress:** requests forced to complete asynchronously, completions and deferred calls delayed by random small amounts, timers fired late and early within their slack | ordering assumptions |
-| **power cycling:** the device is put through idle power-down and back at every opportunity, and through a suspend and resume of that node alone on request | resume bugs, lost state |
-| **stop and start cycling:** `drivers check NAME cycle=N` unbinds and rebinds N times under load | removal races, leaks per cycle |
-| **deadlines tightened** to a quarter | slow paths, before users find them |
-
-A failed check stops the *driver* (the node enters recovery, with a
-report naming the check, the device and the back trace), not the
-machine, unless `driver.check.panic` asks for a panic so a debugger
-or the panic trace can catch the exact state.
-
-**Fault injection** is the other half: making the rare thing happen.
-`driver.inject=NAME:RULES` (or `drivers inject`):
-
-| Rule | Effect |
-|---|---|
-| `alloc-fail=N` or `alloc-fail=P%` | the Nth pool or DMA allocation by the driver fails, or each with probability P |
-| `map-fail=N` | a register or DMA mapping fails |
-| `firmware-missing`, `firmware-corrupt` | firmware requests fail, or deliver damaged bytes |
-| `interrupt-lose=N`, `interrupt-spurious=N`, `interrupt-storm` | drop, add, or flood interrupts |
-| `registers-ones` | every register read returns all ones from now on (the device died) |
-| `bus-fail=N`, `bus-timeout=N` | the Nth bus client call (USB transfer, I2C message, EC command) fails or never completes |
-| `fault-after=N` | a deliberate fault in the driver's context after N requests (the recovery test) |
-| `hang-in=ROUTINE` | the named driver description routine never returns |
-| `report=REPORTER` | fire a health reporter |
-| `gone-after=N` | surprise removal after N requests |
-| `suspend-fail`, `resume-fail` | the power routine reports failure |
-
-The injection points are in the KPI and the frameworks, so drivers
-carry no test code, and the same rules work on user-mode drivers
-through the relay (user-mode part, "Fault injection").
-
-Checking mode costs speed, so it is per driver and off by default.
-The QEMU test runs put **every** driver that QEMU can exercise in
-checking mode; on real machines it is switched on for the driver
-being worked on.
 
 ## Boot flow
 
@@ -1328,7 +1045,7 @@ missing.
 | `safemode` | the boot set only; no demand loading except input and the display's firmware framebuffer |
 | `driver.require-signature` | refuse unsigned modules (default on for release images) |
 | `driver.log=MODULE` | verbose binding and resource logs for one module |
-| `driver.check=MODULE[,...]` | checking mode for these drivers ("Checking mode and fault injection") |
+| `driver.check=MODULE[,...]` | checking mode for these drivers ([recovery part](driver-framework-recovery.md), "Checking mode and fault injection") |
 | `driver.inject=MODULE:RULES` | fault injection rules |
 | `driver.mode=MODULE:kernel` or `:user` | force a dual-mode driver's mode |
 | `driver.MODULE.OPTION=VALUE` | a driver option declared in its manifest (Linux's module parameters) |
@@ -1344,6 +1061,96 @@ be left out for one boot, from the boot menu.
 machine last crashed or lost power is named in the next boot log. With a
 setting on, it is disabled automatically for one boot, and the desktop
 says so.
+
+### As built (phase 8)
+
+**The boot menu** (`boot/uefi/Loader.BootMenu.pas`) always has two
+entries of its own after `\FreePascalOS\menu.txt`'s choices: **Safe
+mode** (adds `safemode`) and **Disable a driver...**. With a menu.txt
+the menu shows as before (its timeout counts down; any key stops it);
+without one it shows only when a key is waiting as the loader starts
+(Esc, F8, the space bar, any key), with "Start FreePascalOS" first, so
+an ordinary boot costs nothing. Keys only: Up, Down and Enter, 1 to 9
+for menu.txt's choices, S and D. The driver list comes from
+`\FreePascalOS\boot\drivers`, written by `scripts/build-modules.py`
+beside the boot set from `kernel/modules.list` (every boot, demand and
+system module but the test modules, `NAME DESCRIPTION`), and carried
+wherever the boot set is (images, the installed ESP, USB sticks).
+Space marks, T types names (comma separated; for a driver the list
+does not have, or a volume without the file), Enter starts with them
+joined to options.txt's own `driver.disable=` (`Loader.Options`'s
+`MergeListOption`: one word, `driver.disable=rtl8139,ahci,virtio-net`),
+Esc goes back. The menu is drawn as text through the firmware's console,
+which firmware draws on its graphical screen and copies to a serial
+console: one menu for both, as systemd-boot has (Windows' F8 menu is
+text too). It changes nothing on disk.
+
+**Safe mode** (`safemode`, `Modules.Requests`): the boot set as always,
+then only the modules `kernel/modules.list` marks `safe` (the keyword,
+like `library`: i2c-hid and what an I2C touchpad or keyboard needs,
+designware-i2c, intel-lpss-i2c, amd-gpio, intel-gpio; USB and PS/2
+input are in the boot set already), none of class `system`, and no
+other demand module, at boot or later. The display stays on the
+firmware's framebuffer (no GPU module loads). Every device whose driver
+is left out is DEVICE-DISABLED/SAFE-MODE with "safe mode: NAME is not
+loaded in safe mode" (`Io.DeviceManager`'s reasons for a driver
+disabled for one boot: `driver.disable=`, safe mode, last known good,
+each its own status code and words). Windows' SafeBoot\Minimal list is
+the same idea (a fixed set of drivers by group); Linux has no safe mode
+of its own (`modprobe.blacklist=` and `init=` are the tools). The
+desktop's four corners say "Safe mode" and a balloon says what was left
+out; login says it before its first prompt and `devices info` after its
+counts (`Sys.DriverBootState`); `/dev/modules` says `safe-mode on`.
+
+**Last known good** (`Modules.LastKnownGood`): the boot pass and the
+module thread now load one module at a time, each with its devices
+bound before the next (the module's starts are the risky part; a
+device several of the pass's modules match waits for the last of them,
+so the best ranked driver takes it: module-loader.md, "Demand
+loading"), and
+before each load a 64-byte record "starting NAME" is written in place
+and synced to the disk (the file system's journal commit); "settled"
+once the pass is done. Kept in `/var/lib/drivers/last-start` on the
+system volume, or `\FreePascalOS\logs\last-start` on a live medium's
+ESP (where its boot logs go); a RAM disk keeps none. A file, not a UEFI
+variable: a write per module load would wear the firmware's flash, and
+Windows keeps its boot status in a file too (bootstat.dat); a variable
+is also unreachable from a network boot. The next boot reads it first:
+a record that still says "starting" names the module in the boot log
+("[modules] last known good: the last boot stopped while NAME was
+starting: ..."), and with `driver.last-known-good=on` (default off, as
+the design asks) the module is left out for that boot only,
+DEVICE-DISABLED/LAST-KNOWN-GOOD, `/dev/modules` saying
+`last-known-good NAME disabled` (or `named` without the setting); the
+desktop's balloon, login and `devices info` say so. The setting is
+Control Panel's Devices and drivers page (the boot volume's options
+file, through the system settings service, which now accepts
+`driver.last-known-good`). Boot modules are not covered: a crash while
+one starts is before the system volume; the boot menu's Disable a
+driver... is for them. Windows' last known good restores a whole
+control set; this leaves out one module, closer to its automatic
+driver rollback after a failed boot.
+
+**Device Manager's M4 kernel side** (`Io.DevicePowerQueries`,
+`Io.DeviceCounters`): DevicePartPower (the runtime power record, who
+holds the device up in words, the bus's state, wake from PCI PME and
+the companion's `_PRW` and whether armed, the firmware's standby
+constraint and what the last suspend to idle found: the list is now
+read at boot), DevicePartCounters (each node's requests through its
+queues or, for a disk whose driver has none, the block gate: started,
+completed, failed, timed out, bytes, in flight, latency in power-of-two
+microsecond buckets; queue holds, its vectors' interrupts, suspends,
+resumes, recoveries, and up to eight counters a driver registers,
+`RegisterDeviceCounter`), and DeviceActionPowerPolicy (allow or forbid
+idle power-down, Linux's `power/control`, root only). Counted with
+atomic adds and no lock. The user side is in the Device Manager part,
+"M2 to M6 as built (phase 8)".
+
+Tests: `make control-qemu-test` (safe mode, the boot menu driven over
+the serial console, last known good with the recovery test's module
+hanging in its start: `driver.inject=recovery-test:hang-in=start`, now
+also honoured by StartDevice); `make devices-test` (the power part and
+the new views).
 
 ### Commands and the Device Manager
 
@@ -1448,6 +1255,9 @@ runtime power management (`drivers/base/power/runtime.c`,
 rule that one driver owns a device's power policy.
 
 ### Runtime power
+
+What is built of this is in
+[driver-framework-runtime-power.md](driver-framework-runtime-power.md).
 
 Every node has a **power use count** and an **idle delay**.
 
@@ -1580,24 +1390,25 @@ for a description of the present.
 
 | Part | Today | In the design | Moves in phase |
 |---|---|---|---|
-| Finding devices | each driver scans the PCI list, the ACPI namespace or the USB ports and claims what it knows (`InitializeNvmeControllers`, ...), called in order from `Io.Startup` | buses create nodes; the device manager matches and binds | 1 |
-| Order | the hand-written sequence in `Io.Startup` | dependency links from firmware; waits name their supplier | 1 |
+| Finding devices | PCI, USB, ACPI, I2C and the device tree: the bus makes nodes and the device manager matches and binds every driver of them ([device-nodes.md](device-nodes.md)). A platform device with no node is still offered to a `TPlatformDriver` the old way, from `Io.Startup` (GENET, platform xHCI, SD hosts) | buses create nodes; the device manager matches and binds | 1 (done) |
+| Order | PCI and ACPI: kernel services, the parent and firmware links (`_DEP` by Linux's rules, GPIO lines; weak links for what only orders enumeration) as suppliers, then registration order (`Io.BuiltinDrivers`, so device names stay); waits name what they wait for. USB: started by the thread that set the device up, device then interfaces, as Linux probes them (`StartBusChildNow`). I2C: made and offered by the controller's start. The device tree: the platform service, the parent and fw_devlink's links from phandle properties, then registration order (the watchdog first). What is left in `Io.Startup` runs around the device manager's passes | dependency links from firmware; waits name their supplier | 1 (done) |
 | The I/O manager's objects (`TDriverObject`, `TDeviceObject`, `TDeviceFile`, `TIoRequest`, filters by `AttachDevice`) | exist and work; a device object is created by its driver with no link to the hardware it stands for | stay as the request path. A device object gains its node; the node's driver stack *is* the device stack; class devices are registered against the node | 1 |
-| USB class binding | `RegisterUsbClassDriver`: a probe per class driver, offered every interface in registration order | interface nodes and the ordinary matcher, with ranks | 1 |
+| USB class binding | device and interface nodes; interface drivers match by Linux's `usb_device_id` rules (`RegisterUsbInterfaceDriver`), their probe is their start; a function of several interfaces is one driver claiming the others (`UsbClaimInterface`, the claimed nodes bound to it) | interface association nodes | 1 (done but for association nodes) |
 | HID | separate USB, I2C and Bluetooth paths sharing parser units | a HID bus with transports below and HID drivers above | 1, with the input classes |
-| Resources | drivers call `ConnectPlatformInterrupt`, `AllocateDmaBuffer`, `RequestFirmware`, `RegisterPowerHandler` with no owner recorded | the same routines take the node; the ledger records and reclaims | 2 |
-| Removal | correct for USB unplug in the drivers that handle it; most PCI and platform drivers have no stop path at all | `StopDevice` and `RemoveDevice` for every driver | 3 |
+| Resources | the resource ledger ([resource-ledger.md](resource-ledger.md)): threads, deferred calls, timers, interrupts and heap blocks carry their node as owner; DMA buffers and mappings, device memory, firmware files, /dev entries, block devices, network adapters, audio outputs and input pool slots are ledger entries with back traces; the check after removal reports what is left; checking mode (`driver.check=`). Reported, not reclaimed. Power handlers, GPIO interrupts and I/O port ranges have no owner yet | the same routines take the node; the ledger records and reclaims | 2 (done but reclaiming, which needs phase 3's stop paths) |
+| Removal | correct for USB unplug, checked by the ledger: every USB driver QEMU can plug leaves nothing (xHCI frees a gone device's DMA memory, HID and game controllers free their records, USB audio unregisters its output); USB video is not covered by a test; most PCI and platform drivers have no stop path at all; removed nodes are kept, never reclaimed | `StopDevice` and `RemoveDevice` for every driver | 3 |
 | Request queues | `TRequestQueue` is a list; cancellation by `CancelRequest`; bounded requests (`Io.BoundedRequests`) give up on a driver that never completes | queues with dispatch modes, power and fencing; the bounded-request deadline becomes the class's request watchdog and feeds recovery instead of only abandoning the request | 3 and 9 |
 | Interrupts | drivers connect handlers and queue deferred calls themselves; the rules are checked by `scripts/check-interrupt-handlers.py`; storms by `Io.LineInterruptStorms` | interrupt sources with an interrupt routine and a deferred routine, connected and counted by the framework | 2 |
-| DMA | `Io.Dma` with attributes each driver passes; physical addresses translated by windows, or device addresses of the function's IOMMU domain (`MapDmaPhysical`, `MapDmaVirtual`, `MapDmaPageRun`) | attributes on the node; direct, bounce, translated and blocked modes behind one interface | 2 for ownership |
+| DMA | `Io.Dma` with attributes each driver passes; physical addresses translated by windows, or device addresses of the function's IOMMU domain (`MapDmaPhysical`, `MapDmaVirtual`, `MapDmaPageRun`). The attributes are the node's (`Io.NodeDma`: worked out from its bus once, narrowed by its driver, allocations and mappings by node); PCI drivers take them from their function's node but still pass a copy to `Io.Dma` | attributes on the node; direct, bounce, translated and blocked modes behind one interface | 2 for ownership (done) |
 | IOMMU | interrupt and DMA remapping (docs/architecture/iommu.md): domains, groups, reserved regions, faults, fencing; off on real hardware by default; graphics in identity domains | the node's DMA service on it, user-mode grants, GPU drivers mapping | 7a for the rest |
-| Firmware files | `Io.Firmware`: one name, a callback, a wait for the system volume | candidate lists, optional files, the manifest's list, a resume cache, recorded versions | 2 |
+| Firmware files | `Io.Firmware`: candidate lists, `updates/` first, optional files, a resume cache, the node's properties (file, size, CRC-32) and events, the buffer a ledger entry (`RequestDeviceFirmware`); drivers still use the one-name `RequestFirmware` | candidate lists, optional files, the manifest's list, a resume cache, recorded versions | 2 (done but the manifest's list, which comes with modules) |
 | System sleep | `RegisterPowerHandler` with five stages (`Io.PowerManagement`) | tree and link order with four phases; drivers' `Suspend` and `Resume` | 3 |
-| Runtime power | none in the framework; a few drivers manage their own device (the AMD GPU's platform power, the USB4 host interface) | use counts, idle delays, power domains, wake | 4a |
+| Runtime power | the core, PCI D-states and PME, ACPI power resources, PCI ports, direct complete, the standby constraint check and NVMe APST ([driver-framework-runtime-power.md](driver-framework-runtime-power.md)); USB selective suspend, xHCI, I2C, amdgpu BOCO, class holds and latency requests not yet | use counts, idle delays, power domains, wake | 4a (done but those) |
 | Recovery | per driver: the Intel Wi-Fi firmware restart; USB re-enumeration; bounded requests; interrupt storm masking; hardware watchdogs | health reporters and one ladder | 9 |
-| Hardware errors | a machine check stub; nothing for AER or firmware-reported errors | hardware error records | 9a |
+| Hardware errors | hardware error records ([hardware-errors.md](hardware-errors.md)): x86 machine checks (banks, CMCI, AMD's threshold and deferred interrupts, the poll, the #MC handler), APEI (HEST's generic sources, BERT, ERST, EINJ), PCIe AER and DPC with driver error routines; one ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager. Recovery that needs a driver stopped and started waits for a restart routine (`SetPciRecoveryRestart`); IOMMU faults, storage and USB errors are not records yet; arm64's RAS registers and SDEI are not read | the rest of the sources as records; recovery through the node's ladder | 9a (done but for those), 3 and 9 |
 | Classes | block, network, wireless, sound, input, gamepads, cameras, graphics, backlight, keyboard backlight, ambient light, thermal zones, batteries exist, each with its own registration style | one registration shape taking the node; new classes from the survey | 1 onward, class by class |
-| What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; no events (programs poll) | the same, plus the `devices` device with its event stream, and Device Manager | M0 now; M2 with phase 1 |
+| What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; `/dev/devices` with every bus's nodes, their drivers, states, resources, links, power, counters, health reporters, modules and trace rings, the timeline and per-open events (libdevices reads it: Device Manager and the `devices` and `drivers` commands, M0 to M6: views, every page, actions with their impact, undo and kept actions, earlier boots, the developer tools, parity files) | the same | done (M0 and M1 first, M2 with phase 1's PCI step, M3 to M6 in phase 8) |
+| The KPI line | `kernel/programming-interface.list` and `make kpi-check`: drivers use only the KPI and library units; the frameworks out of `kernel/drivers/`. The core still calls drivers by name (startup, reports, the relay, Bluetooth's HID host) | the core reaches drivers only through registration and the class interfaces | 4 (done but the core's calls into drivers), 5 |
 | Where drivers run | all in the kernel image; the Bluetooth and wireless *services* in user mode hold policy only | kernel modules and user-mode driver hosts | 5 and U0 onward |
 | Checking | heap checks (kernel option `heapchecks`), the static interrupt-handler check, self tests at boot | checking mode per driver and fault injection | alongside 2, 3 and 9 |
 
@@ -1606,114 +1417,6 @@ only need the framework put under them: the Intel Wi-Fi driver's
 bounded firmware restart (a health reporter in all but name), and the
 USB4 code's hot plug of PCI functions below a tunnel (the general PCI
 hot-plug path).
-
-## Migration plan
-
-Each phase leaves a working system. The order puts the parts that pay
-off on their own first. Phases with a letter were added by the
-survey; the user-mode phases U0 to U6 and Device Manager's stages M0
-to M6 are in their own parts and are placed here by their
-prerequisites.
-
-1. **Device nodes and the device manager, still in one image.** Buses
-   create nodes (PCI functions, ACPI devices with companions, USB
-   devices and interfaces, I2C children from firmware, device-tree
-   nodes, virtio devices) with identifiers, properties and resources;
-   drivers register descriptions instead of being called from
-   `Io.Startup`; matching replaces each driver's own scanning;
-   **dependency links** are created from firmware and replace the
-   start order. Adds `driver.disable=`, the waiting state with its
-   reason, and the unbound-devices log. No loader yet. The `devices`
-   device and its event stream arrive here (Device Manager M2).
-   Convert bus by bus, each as its own step with the others still on
-   the old path: PCI first (most drivers), then USB, then ACPI and
-   I2C, then the device tree.
-2. **The resource ledger.** Owners on the existing allocation and
-   registration routines (interrupt sources, DMA, firmware, timers,
-   threads, class registrations), checks after `RemoveDevice`, and
-   leak reports. Finds driver bugs today. The firmware service's
-   additions and node-owned DMA attributes come with it.
-3. **Stop and start for every driver.** Each driver implements
-   `StopDevice` and `RemoveDevice` properly; request queues gain
-   their modes and fencing; system sleep moves to tree and link order
-   with phases. Test them by unbinding and rebinding built-in drivers
-   (`drivers rebind`) in QEMU, still with no modules. This is most of
-   hot swap's difficulty, and it also makes unplugging and USB4
-   removal correct. Device Manager's actions on built-in drivers (M3)
-   and the user-mode groundwork (U0) need nothing beyond this phase.
-
-   3a. **Composite nodes and function sub-nodes.** Needed first by
-   sound (HDMI and DisplayPort audio on the GPUs, jack detection) and
-   by the embedded controller's sub-functions. They can't come before
-   phase 1 and are useful as soon as it is done.
-
-   3b. **The new classes**, each when its first driver needs it:
-   power supplies and thermal sensors (driver-shaped ACPI battery and
-   the EC), lights, sensors, radio switches, Type-C connectors, the
-   SCSI command layer, card hosts, entropy sources.
-4. **The KPI line.** Group the units, add the build check, move driver
-   uses of internals across the line, and split shared helpers into
-   library units.
-
-   4a. **Runtime power.** Use counts and idle delays, PCI D-states
-   and PME, USB selective suspend, ACPI power resources, wake arming,
-   latency constraints, the standby constraint check. Class
-   frameworks hold power for their drivers. Start with the devices
-   that matter most for battery life on the two laptops (the discrete
-   GPU, USB controllers, I2C controllers, NVMe, Wi-Fi), each checked
-   against Linux's behaviour for that device.
-5. **The module loader.** ELF relocatable modules, the export table, the
-   module area, signatures, `.fmod` builds, `/lib/modules` and the
-   index. First a leaf driver (HDMI audio or the camera) as a demand
-   module, then all demand drivers.
-6. **The boot set.** Loader support, the boot-set file, and storage and
-   USB as boot modules; `BUILTIN=` for development images.
-7. **Swap and unload,** with rundown, the grace period, held requests,
-   reload and roll back.
-
-   7a. **DMA remapping.** IOMMU page tables and domains for VT-d and
-   AMD-Vi, groups, reserved regions, the DMA service's translated and
-   blocked modes. Tested in QEMU with `intel-iommu` and `amd-iommu`.
-   Needed by recovery's fencing step, by user-mode DMA drivers (U5)
-   and by USB4's external devices. It has no dependency on modules
-   and can run in parallel with phases 4 to 7.
-8. **Control:** the boot menu entries, safe mode, last known good, and
-   Device Manager's remaining stages (M4 to M6) as their kernel sides
-   land.
-9. **Recovery:**
-   - request watchdogs, health reporters, device failure reports,
-     fencing with the fence page, resets (the PCI reset helpers and
-     USB port reset), restarts, class hold and replay;
-   - after that, recovery points for faults in module code;
-   - then separated allocations, and protection keys where the hardware
-     has them.
-
-   Request watchdogs, health reporters and device resets need only
-   phases 1–3, so they can come early for the drivers that fail most
-   (Wi-Fi, GPU).
-
-   9a. **Hardware error records:** machine check decoding, PCIe AER
-   and port containment with the drivers' error routines, the ACPI
-   error tables.
-10. **User-mode drivers**, phases U0 to U6
-    ([user-mode part](driver-framework-user-mode.md), "Migration").
-    U0 to U4 need only phases 1 to 3 here and can start before the
-    module loader exists; they are the cheaper way to get the first
-    drivers out of the kernel image. U5 needs 7a.
-
-**Checking mode and fault injection** grow with the phases rather
-than being one: ledger checks with phase 2, stop and start cycling
-with phase 3, request and level checks with the queues, the DMA
-checker with the DMA service, power cycling with 4a.
-
-Phases 1–3 are worth doing even if modules were never built. They fix
-the startup order by hand, silent missing devices, leaks, and incomplete
-removal on unplug.
-
-**Missing drivers** found by the survey (the class survey's "Driver
-gaps by target machine") are not phases of this plan: each is written
-against whatever the framework is when its turn comes, and written
-after phase 1 it is written once.
 
 ## Decided (2026-12-22)
 
@@ -1743,6 +1446,24 @@ after phase 1 it is written once.
   is the fallback if those patches become a burden.
 - **Firmware updates (question 13):** on hold; neither LVFS nor user
   supplied capsules for now.
+- **What phase 5 leaves built in (2026-12-25):** the core list above as
+  written: the ACPI core drivers with the EC's region handler, the
+  serial ports with the debug port, the watchdogs and their feeder,
+  the boot set until phase 6. Every demand driver of the list is a
+  module on amd64; driver ranking no longer depends on registration
+  order (Linux's id over class, `hid-generic` yielding, sound's inputs
+  named by a rule). Module loading on arm64 hardware is untested; arm64
+  builds the modules in until a board has loaded one.
+- **The boot set as built (phase 6, 2026-12-25;
+  [boot-set.md](boot-set.md)):** one generic boot set on every image
+  and the installed system (question 1, below); the loader reads the
+  files and the kernel links and verifies them (one verifier, as Linux
+  with an initramfs); a boot module's entries run at the stages their
+  built-in calls had; a missing or refused boot module is not fatal
+  (named, loaded from `/lib/modules` when the system volume is
+  reachable); library modules for xHCI with the USB core and for the
+  i8042 ports; the always-loaded class renamed `system`, `boot` meaning
+  the boot set (NT's system-start and boot-start).
 
 ## Open questions
 
@@ -1750,7 +1471,9 @@ after phase 1 it is written once.
    (simple, about 2–3 MB), or one per machine written by the installer
    (smaller, but a moved disk may not boot)? Proposal: generic on the
    live image, per machine after install, plus the generic one as a
-   boot menu fallback.
+   boot menu fallback. Phase 6 ships the generic one everywhere, the
+   installed system too (816 KiB; a moved disk boots); the per-machine
+   set is left for later ([boot-set.md](boot-set.md), "Decisions").
 2. **Network stack and file systems.** Core, as proposed, or modules too
    (Linux makes file systems modules)? Making the less-used file systems
    (NTFS, APFS, HFS+) demand modules is cheap; the network stack's core
@@ -1759,7 +1482,16 @@ after phase 1 it is written once.
    the build signs with a key kept outside the repository, with
    `driver.require-signature` off in development images.
 4. **Kept handles across a swap** for disks and sound: in the first
-   swap phase, or later?
+   swap phase, or later? Decided, in the first (phase 7): a disk's
+   handles stay open across a swap or a restart, its requests wait at
+   its gate and a transfer, a batch of writes or a flush the stop cut
+   short is sent again (at most 5 times, NVMe's `nvme_max_retries`, as
+   blk-mq requeues what a reset ended); an audio output is held, its
+   streams, `/dev` entry and the default kept, writes and drains
+   waiting, and the next registration of its node takes it back
+   ([driver-framework-recovery.md](driver-framework-recovery.md), "As
+   built (phase 7)"; [stop-and-start.md](stop-and-start.md), "Class
+   holds").
 5. **arm64 module area range** and the veneer cost, if the kernel grows
    past 128 MB of code (no concern at 15 MB).
 6. **Scope of the first framework release.** The survey adds runtime

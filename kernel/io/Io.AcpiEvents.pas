@@ -30,7 +30,9 @@
     the driver's routine instead;
   - a button press goes to the power policy (the handler the kernel
     gave), and so does a Notify of 0x80 to a power or sleep button
-    device (PNP0C0C, PNP0C0E: buttons with control methods); other
+    device the button driver has (PNP0C0C, PNP0C0E: buttons with
+    control methods; Io.AcpiCoreDrivers); the fixed buttons are enabled
+    when the button driver has their nodes (LNXPWRBN, LNXSLPBN); other
     notifications go to the handlers registered for them
     (RegisterNotifyHandler: thermal zones, processors), each of which
     may only note it (AML is running), and are logged.
@@ -72,10 +74,16 @@ procedure RunAcpiEvents(Context: Pointer);
 procedure EnterIdleWakeEnables;
 { Back to the enables of a running machine. }
 procedure LeaveIdleWakeEnables;
+{ The button driver's list changed (docs/architecture/stop-and-start.md):
+  the fixed power and sleep buttons enabled as it has them now (a
+  stopped one's event is off, as Linux removes its fixed event
+  handler). }
+procedure FollowFixedButtons;
 
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
   Runtime.Atomic,
   Kernel.Arch.TrapFrame,
   Kernel.DeferredCalls,
@@ -99,7 +107,7 @@ uses
 
 const
   MaximumGpes = 256;
-  MaximumNotifyHandlers = 4;
+  MaximumNotifyHandlers = 16;
   { Notify values. }
   NotifyButtonPressed = $80;
 
@@ -229,7 +237,7 @@ var
 begin
   if Value = NotifyButtonPressed then
   begin
-    if DeviceHasId(PAmlNode(Node), 'PNP0C0C') then
+    if DeviceHasId(PAmlNode(Node), 'PNP0C0C') and AcpiDriverHasNode(AcpiDriverButton, Node) then
     begin
       { Suspended to idle, the press only wakes the machine. }
       if IdleWakeIsArmed then
@@ -238,7 +246,7 @@ begin
         AtomicOr(NotifiedButtons, Pm1PowerButton);
       Exit;
     end;
-    if DeviceHasId(PAmlNode(Node), 'PNP0C0E') then
+    if DeviceHasId(PAmlNode(Node), 'PNP0C0E') and AcpiDriverHasNode(AcpiDriverButton, Node) then
     begin
       if IdleWakeIsArmed then
         RequestIdleWake(IdleWakeSleepButton, 0)
@@ -351,11 +359,11 @@ begin
   if IsaInterruptIsOverridden(Irq) then
   begin
     Routing := RoutingOfIsaInterrupt(Irq);
-    Result := ConnectGlobalInterrupt(Routing.GlobalInterrupt, Routing.LevelTriggered, Routing.ActiveLow,
-      @HandleSci, nil);
+    Result := ConnectOwnedGlobalInterrupt(Routing.GlobalInterrupt, Routing.LevelTriggered, Routing.ActiveLow,
+      @HandleSci, nil, NamedInterruptOwner('acpi'));
   end
   else
-    Result := ConnectGlobalInterrupt(Irq, True, True, @HandleSci, nil);
+    Result := ConnectOwnedGlobalInterrupt(Irq, True, True, @HandleSci, nil, NamedInterruptOwner('acpi'));
 end;
 
 { Every GPE off and cleared; those with a method on. }
@@ -459,6 +467,34 @@ begin
   WriteEnables;
 end;
 
+var
+  EventsInitialized: Boolean;
+
+{ The fixed buttons' enables the button driver's list asks for. }
+function BoundFixedEnables: Word;
+var
+  PowerBound: Boolean;
+  SleepBound: Boolean;
+begin
+  { The fixed buttons the button driver has (their nodes, LNXPWRBN and
+    LNXSLPBN, are the FADT's: Io.AcpiBus). }
+  FixedButtonsBound(PowerBound, SleepBound);
+  Result := 0;
+  if AcpiHardware.FixedPowerButton and PowerBound then
+    Result := Result or Pm1PowerButton;
+  if AcpiHardware.FixedSleepButton and SleepBound then
+    Result := Result or Pm1SleepButton;
+end;
+
+procedure FollowFixedButtons;
+begin
+  if not EventsInitialized then
+    Exit;
+  EnabledFixed := BoundFixedEnables;
+  if not IdleWakeMode then
+    WritePm1Enable(EnabledFixed);
+end;
+
 function InitializeAcpiEvents(Handler: TPowerEventHandler): Boolean;
 var
   Enabled: Word;
@@ -479,13 +515,10 @@ begin
   UnlockAmlInterpreter;
   if not ConnectSci then
     Exit;
-  Enabled := 0;
-  if AcpiHardware.FixedPowerButton then
-    Enabled := Enabled or Pm1PowerButton;
-  if AcpiHardware.FixedSleepButton then
-    Enabled := Enabled or Pm1SleepButton;
+  Enabled := BoundFixedEnables;
   WritePm1Enable(Enabled);
   EnabledFixed := Enabled;
+  EventsInitialized := True;
   RegisterPowerHandler('ACPI', PowerStageFirmware, nil, @ResumeAcpi, nil);
   ReportEvents(Gpes);
   Result := True;

@@ -45,7 +45,47 @@ procedure WaitForPortIo;
 function PortIoNeedsWindow: Boolean;
 function UsePortIoWindow(PhysicalBase, Length: QWord): Boolean;
 
+{ Recovery's fence (docs/architecture/driver-framework-recovery.md,
+  "Fencing"): ports of a device whose driver may still be running are
+  cut off; reads of them return all ones (as a removed device's), writes
+  go nowhere. Count ports from First; Fenced False lets them through
+  again. }
+procedure FencePortRange(First: Word; Count: LongWord; Fenced: Boolean);
+function PortIsFenced(Port: Word): Boolean;
+
 implementation
+
+var
+  FencedPorts: array[0..1023] of QWord;
+  FencedPortCount: LongInt = 0;
+
+procedure FencePortRange(First: Word; Count: LongWord; Fenced: Boolean);
+var
+  Port: LongWord;
+  Bit: QWord;
+begin
+  Port := First;
+  while (Port < $10000) and (Port < LongWord(First) + Count) do
+  begin
+    Bit := QWord(1) shl (Port and 63);
+    if Fenced and ((FencedPorts[Port shr 6] and Bit) = 0) then
+    begin
+      FencedPorts[Port shr 6] := FencedPorts[Port shr 6] or Bit;
+      Inc(FencedPortCount);
+    end
+    else if not Fenced and ((FencedPorts[Port shr 6] and Bit) <> 0) then
+    begin
+      FencedPorts[Port shr 6] := FencedPorts[Port shr 6] and not Bit;
+      Dec(FencedPortCount);
+    end;
+    Inc(Port);
+  end;
+end;
+
+function PortIsFenced(Port: Word): Boolean;
+begin
+  Result := (FencedPortCount > 0) and ((FencedPorts[Port shr 6] and (QWord(1) shl (Port and 63))) <> 0);
+end;
 
 function PortIoNeedsWindow: Boolean;
 begin
@@ -57,43 +97,85 @@ begin
   Result := True;
 end;
 
-function ReadPortByte(Port: Word): Byte; assembler; nostackframe;
+function RawReadPortByte(Port: Word): Byte; assembler; nostackframe;
 asm
   mov dx, di
   in al, dx
 end;
 
-function ReadPortWord(Port: Word): Word; assembler; nostackframe;
+function RawReadPortWord(Port: Word): Word; assembler; nostackframe;
 asm
   mov dx, di
   in ax, dx
 end;
 
-function ReadPortLongWord(Port: Word): LongWord; assembler; nostackframe;
+function RawReadPortLongWord(Port: Word): LongWord; assembler; nostackframe;
 asm
   mov dx, di
   in eax, dx
 end;
 
-procedure WritePortByte(Port: Word; Value: Byte); assembler; nostackframe;
+procedure RawWritePortByte(Port: Word; Value: Byte); assembler; nostackframe;
 asm
   mov dx, di
   mov al, sil
   out dx, al
 end;
 
-procedure WritePortWord(Port: Word; Value: Word); assembler; nostackframe;
+procedure RawWritePortWord(Port: Word; Value: Word); assembler; nostackframe;
 asm
   mov dx, di
   mov ax, si
   out dx, ax
 end;
 
-procedure WritePortLongWord(Port: Word; Value: LongWord); assembler; nostackframe;
+procedure RawWritePortLongWord(Port: Word; Value: LongWord); assembler; nostackframe;
 asm
   mov dx, di
   mov eax, esi
   out dx, eax
+end;
+
+function ReadPortByte(Port: Word): Byte;
+begin
+  if (FencedPortCount > 0) and PortIsFenced(Port) then
+    Exit($FF);
+  Result := RawReadPortByte(Port);
+end;
+
+procedure WritePortByte(Port: Word; Value: Byte);
+begin
+  if (FencedPortCount > 0) and PortIsFenced(Port) then
+    Exit;
+  RawWritePortByte(Port, Value);
+end;
+
+function ReadPortWord(Port: Word): Word;
+begin
+  if (FencedPortCount > 0) and PortIsFenced(Port) then
+    Exit($FFFF);
+  Result := RawReadPortWord(Port);
+end;
+
+procedure WritePortWord(Port: Word; Value: Word);
+begin
+  if (FencedPortCount > 0) and PortIsFenced(Port) then
+    Exit;
+  RawWritePortWord(Port, Value);
+end;
+
+function ReadPortLongWord(Port: Word): LongWord;
+begin
+  if (FencedPortCount > 0) and PortIsFenced(Port) then
+    Exit($FFFFFFFF);
+  Result := RawReadPortLongWord(Port);
+end;
+
+procedure WritePortLongWord(Port: Word; Value: LongWord);
+begin
+  if (FencedPortCount > 0) and PortIsFenced(Port) then
+    Exit;
+  RawWritePortLongWord(Port, Value);
 end;
 
 procedure WaitForPortIo;

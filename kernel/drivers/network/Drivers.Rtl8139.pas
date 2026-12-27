@@ -47,8 +47,8 @@ unit Drivers.Rtl8139;
 
 interface
 
-{ Starts every RTL8139 card; returns how many. }
-function InitializeRtl8139Adapters: Integer;
+{ The driver of RTL8139 cards (Realtek's and the boards built on it). }
+procedure RegisterRtl8139Driver;
 
 implementation
 
@@ -67,13 +67,18 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.PciLineInterrupts,
   Io.PowerManagement,
   Io.NetworkAdapters,
   Drivers.NetworkCards,
   Drivers.NetworkBuffers,
   Drivers.Rtl8139.Registers,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   ReceiveRingBytes = 32768;
@@ -456,7 +461,7 @@ end;
 function AllocateMemory(Card: PRtl8139Card): Boolean;
 begin
   { The card's DMA engine is 32-bit only. }
-  GetPciDmaAttributes(Card^.Pci, Card^.Dma);
+  GetPciFunctionDmaAttributes(Card^.Pci, Card^.Dma);
   LimitNetworkCardDma(Card^.Dma);
   { The card writes the ring while the driver reads it: shared memory. }
   if not AllocateDmaBuffer(Card^.Dma, ReceiveBufferBytes, DmaShared, Card^.ReceiveMemory) then
@@ -465,7 +470,48 @@ begin
   Result := AllocateNetworkBuffers(Card^.Dma, @Card^.TransmitBuffers[0], TransmitSlotCount);
 end;
 
-function StartCard(Pci: PPciDevice): Boolean;
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+procedure StopCard(Card: PRtl8139Card);
+begin
+  SetSuspended(Card, True);
+  WritePortWord(Card^.Ports + RegisterInterruptMask, 0);
+  WritePortByte(Card^.Ports + RegisterCommand, 0);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  CancelDeferredCall(Card^.WatchCall);
+  if Card^.UsesInterrupts then
+    DisconnectPciLineInterrupt(Card^.Pci, @HandleRtl8139Interrupt, Card);
+  Card^.UsesInterrupts := False;
+  CancelDeferredCall(Card^.ServiceCall);
+  CancelTimer(Card^.PollTimer);
+  CancelTimer(Card^.WatchTimer);
+end;
+
+procedure FreeCard(Card: PRtl8139Card);
+begin
+  FreeNetworkBuffers(@Card^.TransmitBuffers[0], TransmitSlotCount);
+  FreeDmaBuffer(Card^.ReceiveMemory);
+  FreeKernelMemory(Card);
+end;
+
+function StopRtl8139Device(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  StopCard(PRtl8139Card(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveRtl8139Device(Node: PDeviceNode);
+var
+  Card: PRtl8139Card;
+begin
+  Card := PRtl8139Card(Node^.DriverContext);
+  RemoveNetworkCard(@Card^.Card);
+  FreeCard(Card);
+  Node^.DriverContext := nil;
+end;
+
+function StartCard(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Card: PRtl8139Card;
   Bar: TPciBar;
@@ -486,6 +532,7 @@ begin
   if not ResetChip(Card) then
   begin
     ReportFailure(Pci, 'the reset did not finish');
+    FreeCard(Card);
     Exit;
   end;
   for Index := 0 to EthernetAddressLength - 1 do
@@ -493,11 +540,13 @@ begin
   if not EthernetAddressIsUsable(Card^.Address) then
   begin
     ReportFailure(Pci, 'no valid station address');
+    FreeCard(Card);
     Exit;
   end;
   if not AllocateMemory(Card) then
   begin
     ReportFailure(Pci, 'not enough memory below 4 GiB');
+    FreeCard(Card);
     Exit;
   end;
   InitializeDeferredCall(Card^.ServiceCall, @ServiceCard, Card);
@@ -521,10 +570,12 @@ begin
   Routines.SetMulticastFilter := nil;
   if not AddNetworkCard(@Card^.Card, Routines, Card, Card^.Address, 'Realtek RTL8139') then
   begin
-    WritePortByte(Card^.Ports + RegisterCommand, 0);
     ReportFailure(Pci, 'the adapter could not be registered');
+    StopCard(Card);
+    FreeCard(Card);
     Exit;
   end;
+  Node^.DriverContext := Card;
   SetSuspended(Card, False);
   EnableInterrupts(Card);
   StartTimers(Card);
@@ -532,18 +583,33 @@ begin
   Result := True;
 end;
 
-function InitializeRtl8139Adapters: Integer;
+var
+  Rtl8139Matches: array[0..MaximumRtl8139CardIds] of TDeviceMatch;
+  Rtl8139Description: TDriverDescription;
+
+function StartRtl8139Device(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if StartCard(Node, PciOfNode(Node)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterRtl8139Driver;
 var
   Index: Integer;
-  Pci: PPciDevice;
+  VendorId: Word;
+  DeviceId: Word;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
+  for Index := 0 to Rtl8139CardIdCount - 1 do
   begin
-    Pci := PciDeviceAt(Index);
-    if IsRtl8139(Pci^.VendorId, Pci^.DeviceId) and StartCard(Pci) then
-      Inc(Result);
+    Rtl8139CardIdAt(Index, VendorId, DeviceId);
+    Rtl8139Matches[Index] := PciDeviceMatch(VendorId, DeviceId, nil);
   end;
+  Rtl8139Matches[Rtl8139CardIdCount] := EndOfMatches;
+  RegisterPciDriver(Rtl8139Description, 'rtl8139', @Rtl8139Matches[0], DeviceServiceIoSystem, @StartRtl8139Device);
+  Rtl8139Description.StopDevice := @StopRtl8139Device;
+  Rtl8139Description.RemoveDevice := @RemoveRtl8139Device;
 end;
 
 end.

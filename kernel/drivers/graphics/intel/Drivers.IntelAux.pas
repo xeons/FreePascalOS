@@ -71,7 +71,10 @@ function ReadIntelEdidOverAux(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWo
 implementation
 
 uses
-  Drivers.IntelMmio;
+  Kernel.Mutex,
+  Drivers.IntelMmio,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power;
 
 const
   AuxControlBase = $64010;
@@ -101,6 +104,7 @@ const
   DeferRetries = 32;
   ErrorRetries = 5;
   EdidAddress = $50;
+  SegmentAddress = $30;
 
 function ControlRegister(AuxChannel: LongInt): LongWord;
 begin
@@ -226,25 +230,54 @@ begin
   end;
 end;
 
+{ The AUX mutex with the channel's power domain (intel_dp_aux_xfer's
+  get; its put_async, 100 ms later, keeps the wells up across a burst
+  of transfers). }
+procedure LockAux(Gpu: PIntelGpu; AuxChannel: LongInt);
+begin
+  AcquireMutex(Gpu^.AuxLock);
+  if (AuxChannel >= 0) and (AuxChannel <= 2) then
+    AcquireGen9Power(Gpu, Gen9AuxPowerDomain(AuxChannel));
+end;
+
+procedure UnlockAux(Gpu: PIntelGpu; AuxChannel: LongInt);
+begin
+  if (AuxChannel >= 0) and (AuxChannel <= 2) then
+    ReleaseGen9PowerLater(Gpu, Gen9AuxPowerDomain(AuxChannel));
+  ReleaseMutex(Gpu^.AuxLock);
+end;
+
 function ReadIntelDpcd(Gpu: PIntelGpu; AuxChannel: LongInt; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
 begin
+  LockAux(Gpu, AuxChannel);
   Result := (Count > 0) and Request(Gpu, AuxChannel, AuxNativeRead, Address, Data, Count, True, False);
+  UnlockAux(Gpu, AuxChannel);
 end;
 
 function WriteIntelDpcd(Gpu: PIntelGpu; AuxChannel: LongInt; Address: LongWord; Data: PByte; Count: LongWord): Boolean;
 begin
+  LockAux(Gpu, AuxChannel);
   Result := (Count > 0) and Request(Gpu, AuxChannel, AuxNativeWrite, Address, Data, Count, False, False);
+  UnlockAux(Gpu, AuxChannel);
 end;
 
-function ReadIntelEdidOverAux(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
+function ReadEdidBlock(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
 var
   Offset: Byte;
+  Segment: Byte;
   Chunk: LongWord;
 begin
   Result := False;
   { The offset written (middle of transaction), then 16 bytes at a time,
     then the transaction ended with an address-only stop. }
   Offset := Byte((Block * 128) and $FF);
+  { Blocks from 2 on: the E-DDC segment pointer first (only then, not to
+    upset monitors that do not have one). }
+  Segment := Byte(Block shr 1);
+  if (Segment <> 0) and
+     not Request(Gpu, AuxChannel, AuxI2cWrite or AuxI2cMiddleOfTransaction, SegmentAddress, @Segment, 1, False,
+       True) then
+    Exit;
   if not Request(Gpu, AuxChannel, AuxI2cWrite or AuxI2cMiddleOfTransaction, EdidAddress, @Offset, 1, False, True) then
     Exit;
   for Chunk := 0 to 7 do
@@ -253,6 +286,13 @@ begin
       Exit;
   Request(Gpu, AuxChannel, AuxI2cRead, EdidAddress, nil, 0, True, True);
   Result := True;
+end;
+
+function ReadIntelEdidOverAux(Gpu: PIntelGpu; AuxChannel: LongInt; Block: LongWord; Data: PByte): Boolean;
+begin
+  LockAux(Gpu, AuxChannel);
+  Result := ReadEdidBlock(Gpu, AuxChannel, Block, Data);
+  UnlockAux(Gpu, AuxChannel);
 end;
 
 end.

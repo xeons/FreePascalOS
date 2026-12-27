@@ -53,6 +53,14 @@ procedure ProbeIntelOutputs(Gpu: PIntelGpu);
 function CheckIntelModeChange(Gpu: PIntelGpu; Pipe: LongInt; const Mode: TDrmModeModeinfo): PChar;
 { Sets Mode on Pipe (checked); False (logged) if a step failed. }
 function ApplyIntelModeChange(Gpu: PIntelGpu; Pipe: LongInt; const Mode: TDrmModeModeinfo): Boolean;
+{ The CDCLK the display runs at, in kHz. }
+function CurrentCdclk(Gpu: PIntelGpu): LongWord;
+{ The VBT's AUX channel as a register index: A-C, then the Type-C ones
+  (display 13 numbers them from DP_AUX_F, display 12 from DP_AUX_D). }
+function AuxIndexOf(Gpu: PIntelGpu; VbtAux: Byte): LongInt;
+{ The link the firmware trained on Pipe: its rate (kHz, as i915's
+  port_clock) from the link M/N. }
+function CurrentLinkRate(Gpu: PIntelGpu; Pipe, Transcoder: LongInt): LongWord;
 
 implementation
 
@@ -249,13 +257,13 @@ end;
 
 { The link the firmware trained: its rate from the link M/N (the pixel
   clock times N / M) and its lanes. }
-function CurrentLinkRate(Gpu: PIntelGpu; Pipe: LongInt): LongWord;
+function CurrentLinkRate(Gpu: PIntelGpu; Pipe, Transcoder: LongInt): LongWord;
 var
   LinkM: LongWord;
   LinkN: LongWord;
 begin
-  LinkM := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderLinkM1, Pipe)) and LinkMnValueMask;
-  LinkN := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderLinkN1, Pipe)) and LinkMnValueMask;
+  LinkM := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderLinkM1, Transcoder)) and LinkMnValueMask;
+  LinkN := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderLinkN1, Transcoder)) and LinkMnValueMask;
   if LinkM = 0 then
     Exit(0);
   Result := LongWord((QWord(Gpu^.Pipes[Pipe].Readout.Mode.Clock) * LinkN) div LinkM);
@@ -278,7 +286,7 @@ begin
     Exit('the pipe''s scaler is on');
   if (Mode.Clock = 0) or (Mode.Hdisplay = 0) or (Mode.Vdisplay = 0) then
     Exit('the mode has no clock or size');
-  LinkRate := CurrentLinkRate(Gpu, Pipe);
+  LinkRate := CurrentLinkRate(Gpu, Pipe, Pipe);
   if (LinkRate = 0) or not ModeFitsLink(BitsPerPixel, Mode.Clock, Readout^.LaneCount, LinkRate) then
     Exit('the mode needs another link rate (link training at a new rate is not written yet)');
   if MinimumCdclkForPixelRate(Mode.Clock) > CurrentCdclk(Gpu) then
@@ -297,7 +305,7 @@ begin
   if CheckIntelModeChange(Gpu, Pipe, Mode) <> nil then
     Exit;
   Readout := @Gpu^.Pipes[Pipe].Readout;
-  LinkRate := CurrentLinkRate(Gpu, Pipe);
+  LinkRate := CurrentLinkRate(Gpu, Pipe, Pipe);
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite('pipe ');

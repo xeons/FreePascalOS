@@ -37,6 +37,16 @@
     numbers, connected through RP1 (TPlatformDevice.InterruptConnect).
     Their DMA attributes stay those the tree gives (the "rp1" node's
     dma-ranges: RAM at bus address 10_0000_0000; not coherent).
+  - Then each becomes a device node below RP1's
+    (Io.DeviceTreeBus.CreateDeviceTreeChildNodes, as Linux's rp1 driver
+    populates its node), the "rp1" node being RP1's companion; their
+    drivers bind through the device manager.
+  - Stopping (docs/architecture/stop-and-start.md, Linux's rp1_remove):
+    the peripherals' drivers stop first (they are RP1's children); RP1's
+    stop turns its interrupts off and gives the vectors back to the
+    message controller; its removal removes the peripherals' nodes (a
+    start makes them again, the links other nodes had to them moved to
+    the new ones) and unmaps its PCIe block.
 
   Everything is logged with the tag "rp1".
 }
@@ -47,9 +57,12 @@ unit Drivers.Rp1;
 
 interface
 
-{ Finds RP1 on the PCI buses and presents its peripherals; True if it
-  is there and working. }
-function InitializeRp1: Boolean;
+{ The driver of RP1 (1de4:0001, the Pi 5's south bridge), started with
+  the buses: its peripherals become platform devices with working
+  memory and interrupts before any driver binds them. }
+procedure RegisterRp1Driver;
+{ Says so when a Pi 5's PCIe host is there but RP1 was not started. }
+procedure ReportMissingRp1;
 
 implementation
 
@@ -64,6 +77,11 @@ uses
   Io.Pci,
   Io.PlatformDevices,
   Drivers.Rp1Interrupts,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Io.DeviceTreeBus,
   Debug.Output;
 
 const
@@ -89,6 +107,8 @@ type
     SharedMemory: TPciBar;
     SharedMemoryBus: QWord;
     Interrupts: TRp1Interrupts;
+    { RP1's device node. }
+    Node: PDeviceNode;
   end;
 
 procedure Report(Text: PChar; Value: Int64);
@@ -103,20 +123,6 @@ begin
   end;
   DebugWriteLine('');
   DebugEndMessage;
-end;
-
-function FindRp1Function: PPciDevice;
-var
-  Index: Integer;
-  Candidate: PPciDevice;
-begin
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Candidate := PciDeviceAt(Index);
-    if (Candidate^.VendorId = Rp1VendorId) and (Candidate^.DeviceId = Rp1DeviceId) then
-      Exit(Candidate);
-  end;
-  Result := nil;
 end;
 
 { The brcm,bcm2712-pcie node of the segment RP1 is on. }
@@ -279,6 +285,7 @@ begin
     Inc(Index);
   end;
   Device^.InterruptConnect := @ConnectRp1Interrupt;
+  Device^.InterruptDisconnect := @DisconnectRp1Interrupt;
   Device^.InterruptController := @Rp1^.Interrupts;
 end;
 
@@ -318,22 +325,16 @@ begin
   DebugEndMessage;
 end;
 
-function InitializeRp1: Boolean;
 var
-  Rp1: PRp1;
+  Rp1Started: Boolean;
+
+procedure FreeRp1(Rp1: PRp1); forward;
+
+function SetUpRp1(Rp1: PRp1; Node: PDeviceNode): Boolean;
+var
   Count: Integer;
 begin
   Result := False;
-  Rp1 := PRp1(AllocateZeroedKernelMemory(SizeOf(TRp1)));
-  if Rp1 = nil then
-    Exit;
-  Rp1^.Pci := FindRp1Function;
-  if Rp1^.Pci = nil then
-  begin
-    if FindPlatformDevice('brcm,bcm2712-pcie', 0) >= 0 then
-      Report('not found on the PCI buses (is the pcie2 link up?)', -1);
-    Exit;
-  end;
   DebugBeginMessage;
   DebugWriteTag('rp1');
   DebugWrite('RP1 at ');
@@ -375,7 +376,116 @@ begin
   end;
   Count := DescribePeripherals(Rp1);
   ReportWindow(Rp1, Count);
+  Rp1^.Node := Node;
+  Node^.DriverContext := Rp1;
+  CreateDeviceTreeChildNodes(Node, Rp1^.Window.Node);
   Result := True;
+end;
+
+function StartRp1(Pci: PPciDevice; Node: PDeviceNode): Boolean;
+var
+  Rp1: PRp1;
+begin
+  Result := False;
+  Rp1 := PRp1(AllocateZeroedKernelMemory(SizeOf(TRp1)));
+  if Rp1 = nil then
+    Exit;
+  Rp1^.Pci := Pci;
+  Result := SetUpRp1(Rp1, Node);
+  if not Result then
+  begin
+    Node^.DriverContext := nil;
+    FreeRp1(Rp1);
+  end;
+end;
+
+{ What a start that failed part way took goes back. }
+procedure FreeRp1(Rp1: PRp1);
+begin
+  StopRp1Interrupts(@Rp1^.Interrupts);
+  if Rp1^.Interrupts.PcieBlock <> nil then
+    UnmapDeviceMemory(Rp1^.Interrupts.PcieBlock, BlockBytes);
+  FreeKernelMemory(Rp1);
+end;
+
+{ Its peripherals no longer connect their interrupts through it. }
+procedure ForgetPeripherals(Rp1: PRp1);
+var
+  Index: Integer;
+  Device: PPlatformDevice;
+begin
+  for Index := 0 to PlatformDeviceCount - 1 do
+  begin
+    Device := PlatformDeviceAt(Index);
+    if Device^.InterruptController = @Rp1^.Interrupts then
+    begin
+      Device^.InterruptConnect := nil;
+      Device^.InterruptDisconnect := nil;
+      Device^.InterruptController := nil;
+    end;
+  end;
+end;
+
+var
+  Rp1Matches: array[0..1] of TDeviceMatch;
+  Rp1Description: TDriverDescription;
+
+function StartRp1Device(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if Rp1Started then
+  begin
+    SetNodeReason(Node, 'another RP1 is in use');
+    Exit(DeviceStartDeclined);
+  end;
+  Node^.DriverContext := nil;
+  if not StartRp1(PciOfNode(Node), Node) then
+    Exit(DeviceStartFailed);
+  Rp1Started := True;
+  Result := DeviceStartOk;
+end;
+
+{ Its peripherals stopped first (its children): its interrupts off,
+  the vectors given back. }
+function StopRp1Device(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Rp1: PRp1;
+begin
+  Rp1 := PRp1(Node^.DriverContext);
+  if Rp1 <> nil then
+  begin
+    ForgetPeripherals(Rp1);
+    StopRp1Interrupts(@Rp1^.Interrupts);
+  end;
+  Result := True;
+end;
+
+procedure RemoveRp1Device(Node: PDeviceNode);
+var
+  Rp1: PRp1;
+begin
+  Rp1 := PRp1(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  if Rp1 = nil then
+    Exit;
+  if not RemoveDeviceTreeChildNodes(Node, Rp1^.Window.Node) then
+    Report('a peripheral''s driver still runs: its node stays', -1);
+  FreeRp1(Rp1);
+  Rp1Started := False;
+end;
+
+procedure RegisterRp1Driver;
+begin
+  Rp1Matches[0] := PciDeviceMatch(Rp1VendorId, Rp1DeviceId, nil);
+  Rp1Matches[1] := EndOfMatches;
+  RegisterPciDriver(Rp1Description, 'rp1', @Rp1Matches[0], DeviceServiceBuses, @StartRp1Device);
+  Rp1Description.StopDevice := @StopRp1Device;
+  Rp1Description.RemoveDevice := @RemoveRp1Device;
+end;
+
+procedure ReportMissingRp1;
+begin
+  if not Rp1Started and (FindPlatformDevice('brcm,bcm2712-pcie', 0) >= 0) then
+    Report('not found on the PCI buses (is the pcie2 link up?)', -1);
 end;
 
 end.

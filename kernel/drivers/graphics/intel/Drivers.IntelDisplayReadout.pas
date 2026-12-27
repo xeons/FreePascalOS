@@ -96,15 +96,54 @@ const
   LinearStrideUnit = 64;
   XTileStrideUnit = 512;
 
-function ReadTimings(Gpu: PIntelGpu; Pipe: LongInt): TIntelTimingRegisters;
+function ReadTimings(Gpu: PIntelGpu; Pipe, Transcoder: LongInt): TIntelTimingRegisters;
 begin
-  Result.Htotal := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderHtotal, Pipe));
-  Result.Hblank := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderHblank, Pipe));
-  Result.Hsync := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderHsync, Pipe));
-  Result.Vtotal := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderVtotal, Pipe));
-  Result.Vblank := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderVblank, Pipe));
-  Result.Vsync := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderVsync, Pipe));
+  Result.Htotal := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderHtotal, Transcoder));
+  Result.Hblank := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderHblank, Transcoder));
+  Result.Hsync := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderHsync, Transcoder));
+  Result.Vtotal := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderVtotal, Transcoder));
+  Result.Vblank := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderVblank, Transcoder));
+  Result.Vsync := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderVsync, Transcoder));
+  { PIPESRC is the pipe's. }
   Result.PipeSource := IntelRead32(Gpu^.Mmio, TranscoderRegister(PipeSourceSize, Pipe));
+end;
+
+{ hsw_enabled_transcoders: the eDP transcoder when its DDI function is on
+  and its input is Pipe, else the pipe's own; -1 when neither is on. }
+function FindTranscoder(Gpu: PIntelGpu; Pipe: LongInt): LongInt;
+var
+  Function_: LongWord;
+  InputPipe: LongInt;
+begin
+  if Gpu^.Facts.HasEdpTranscoder then
+  begin
+    Function_ := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderDdiFunctionControl, IntelTranscoderEdp));
+    if (Function_ and DdiFunctionEnable) <> 0 then
+    begin
+      case (Function_ shr DdiFunctionEdpInputShift) and DdiFunctionEdpInputMask of
+        DdiEdpInputBOnOff: InputPipe := 1;
+        DdiEdpInputCOnOff: InputPipe := 2;
+        DdiEdpInputDOnOff: InputPipe := 3;
+      else
+        InputPipe := 0;
+      end;
+      if InputPipe = Pipe then
+        Exit(IntelTranscoderEdp);
+    end;
+  end;
+  Function_ := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderDdiFunctionControl, Pipe));
+  if (Function_ and DdiFunctionEnable) <> 0 then
+    Exit(Pipe);
+  Result := -1;
+end;
+
+{ The DDI port a transcoder's function names (port A = 0). }
+function DdiFunctionPort(Gpu: PIntelGpu; Function_: LongWord): LongInt;
+begin
+  if Gpu^.Facts.DisplayVersion >= 12 then
+    Result := LongInt((Function_ shr DdiFunctionPortShift) and DdiFunctionPortMask) - 1
+  else
+    Result := LongInt((Function_ shr DdiFunctionGen9PortShift) and DdiFunctionGen9PortMask);
 end;
 
 { The refresh rate measured with the frame counter, 0 if it does not
@@ -203,7 +242,13 @@ var
   Tiling: LongWord;
 begin
   Readout.PlaneControl := IntelRead32(Gpu^.Mmio, PlaneRegister(PlaneControl, Pipe, 0));
-  Readout.PlaneColorControl := IntelRead32(Gpu^.Mmio, PlaneRegister(PlaneColorControl, Pipe, 0));
+  if Gpu^.Facts.DisplayVersion >= 11 then
+    Readout.PlaneFormat := (Readout.PlaneControl shr PlaneFormatShift) and PlaneFormatMask
+  else
+    Readout.PlaneFormat := ((Readout.PlaneControl shr PlaneFormatSkylakeShift) and PlaneFormatSkylakeMask) shl 1;
+  { Display 9 has no PLANE_COLOR_CTL. }
+  if Gpu^.Facts.DisplayVersion >= 10 then
+    Readout.PlaneColorControl := IntelRead32(Gpu^.Mmio, PlaneRegister(PlaneColorControl, Pipe, 0));
   Readout.PlaneSurface := IntelRead32(Gpu^.Mmio, PlaneRegister(PlaneSurface, Pipe, 0)) and PlaneSurfaceAddressMask;
   Stride := IntelRead32(Gpu^.Mmio, PlaneRegister(PlaneStride, Pipe, 0)) and PlaneStrideMask;
   Tiling := (Readout.PlaneControl shr PlaneTilingShift) and PlaneTilingMask;
@@ -231,14 +276,19 @@ var
 begin
   ZeroMemory(@Readout, SizeOf(Readout));
   Readout.Port := -1;
-  Configuration := IntelRead32(Gpu^.Mmio, PipeRegister(TranscoderConfiguration, Pipe));
+  Readout.Transcoder := FindTranscoder(Gpu, Pipe);
+  if Readout.Transcoder < 0 then
+  begin
+    Readout.Transcoder := Pipe;
+    Exit(False);
+  end;
+  Configuration := IntelRead32(Gpu^.Mmio, PipeRegister(TranscoderConfiguration, Readout.Transcoder));
   if (Configuration and TranscoderEnable) = 0 then
     Exit(False);
-  Readout.DdiFunction := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderDdiFunctionControl, Pipe));
-  if (Readout.DdiFunction and DdiFunctionEnable) = 0 then
-    Exit(False);
+  Readout.DdiFunction := IntelRead32(Gpu^.Mmio, TranscoderRegister(TranscoderDdiFunctionControl,
+    Readout.Transcoder));
   Readout.Lit := True;
-  Readout.Port := LongInt((Readout.DdiFunction shr DdiFunctionPortShift) and DdiFunctionPortMask) - 1;
+  Readout.Port := DdiFunctionPort(Gpu, Readout.DdiFunction);
   Readout.DdiMode := (Readout.DdiFunction shr DdiFunctionModeShift) and DdiFunctionModeMask;
   case (Readout.DdiFunction shr DdiFunctionBpcShift) and DdiFunctionBpcMask of
     DdiBpc6: Readout.BitsPerColour := 6;
@@ -249,7 +299,7 @@ begin
   end;
   if Readout.DdiMode in [DdiModeDisplayPortSst, DdiModeDisplayPortMst] then
     Readout.LaneCount := ((Readout.DdiFunction shr DdiFunctionPortWidthShift) and DdiFunctionPortWidthMask) + 1;
-  Timings := ReadTimings(Gpu, Pipe);
+  Timings := ReadTimings(Gpu, Pipe, Readout.Transcoder);
   TimingRegistersToMode(Timings, Readout.DdiFunction, 0, Readout.Mode);
   DecodePipeSource(Timings.PipeSource, Readout.SourceWidth, Readout.SourceHeight);
   for Scaler := 0 to 1 do
@@ -269,17 +319,18 @@ begin
     Exit('the pipe is off');
   if (Readout.PlaneControl and PlaneEnable) = 0 then
     Exit('its first plane is off');
-  Format := (Readout.PlaneControl shr PlaneFormatShift) and PlaneFormatMask;
+  Format := Readout.PlaneFormat;
   if Format <> PlaneFormatXrgb8888 then
     Exit('its plane is not 32-bit RGB');
   if ((Readout.PlaneControl shr PlaneTilingShift) and PlaneTilingMask) <> PlaneTilingLinear then
     Exit('its plane is tiled');
   if (Readout.PlaneControl and (PlaneRotationMask or PlaneRenderDecompression)) <> 0 then
     Exit('its plane is rotated or compressed');
-  if Readout.Scaled then
+  if Readout.Scaled and not Readout.Unscale then
     Exit('a pipe scaler stretches it');
-  if (Readout.SourceWidth <> Readout.Mode.Hdisplay) or (Readout.SourceHeight <> Readout.Mode.Vdisplay) or
-     (Readout.PlaneWidth <> Readout.SourceWidth) or (Readout.PlaneHeight <> Readout.SourceHeight) then
+  if (Readout.PlaneWidth <> Readout.SourceWidth) or (Readout.PlaneHeight <> Readout.SourceHeight) or
+     (not Readout.Unscale and ((Readout.SourceWidth <> Readout.Mode.Hdisplay) or
+     (Readout.SourceHeight <> Readout.Mode.Vdisplay))) then
     Exit('its plane does not cover the pipe');
   if Readout.Mode.Clock = 0 then
     Exit('its pixel clock is unknown');
@@ -291,8 +342,11 @@ var
 begin
   Result := 0;
   for Pipe := 0 to MaximumIntelPipes - 1 do
-    if ReadPipe(Gpu, Pipe, Gpu^.Pipes[Pipe].Readout) then
+  begin
+    Gpu^.Pipes[Pipe].Readout.Transcoder := Pipe;
+    if (Pipe < Gpu^.Facts.PipeCount) and ReadPipe(Gpu, Pipe, Gpu^.Pipes[Pipe].Readout) then
       Inc(Result);
+  end;
 end;
 
 function DdiModeName(Mode: LongWord): PChar;

@@ -20,7 +20,7 @@ every section in them.
 - **The index:** after adding, renaming or removing a heading, run
   `scripts/docs-index.py` to regenerate the index; `make docs-check`
   (part of `make test`) fails while it is stale. Keep each topic file
-  under about 1500 lines: split one that grows past that by subtopic.
+  under about 5000 lines: split one that grows past that by subtopic.
 - Section titles are cross-references, so a renamed heading means
   updating the places that quote it (`grep -rn '"Old title"'`).
 
@@ -110,6 +110,7 @@ Cross toolchain, the FreePascalOS FPC target, linking, line info, packages, Laza
 
 - [Toolchain approach](architecture/toolchain.md#toolchain-approach)
 - [Unsigned loop counters](architecture/toolchain.md#unsigned-loop-counters)
+- [Inline routines and incremental builds](architecture/toolchain.md#inline-routines-and-incremental-builds)
 - [Checked builds](architecture/toolchain.md#checked-builds)
 - [Warnings](architecture/toolchain.md#warnings)
 - [Native Free Pascal](architecture/toolchain.md#native-free-pascal)
@@ -179,6 +180,7 @@ Clock and timers, idle states, power and temperature, multiprocessor bring-up
   - Thermal zones ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - ACPI ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - The Raspberry Pi ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
+  - The time and alarm device ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - Calls and tools ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - Tests ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
   - Tests ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
@@ -216,7 +218,28 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
   - The embedded controller's ([in The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight))
 - [The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor)
   - Automatic brightness ([in The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor))
+- [Motion sensors](architecture/laptop-platform.md#motion-sensors)
+  - Finding them ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Turning one on ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Mount matrix and place ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - The Acer Spin SP111-31 ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Tablet mode ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
+  - Compared with Linux after the fact ([in Motion sensors](architecture/laptop-platform.md#motion-sensors))
 - [USB-C ports](architecture/laptop-platform.md#usb-c-ports)
+- [ACPI-WMI](architecture/laptop-platform.md#acpi-wmi)
+  - The bus ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Drivers of blocks ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Events ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Platform keys ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Asus notebooks ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - ACPI video brightness keys ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Device notify handlers ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - The Acer wireless button ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Intel virtual buttons ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - The tablet mode switch ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - ACPI fans ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Intel DPTF ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
+  - Acer notebooks ([in ACPI-WMI](architecture/laptop-platform.md#acpi-wmi))
 - [Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages)
   - Calls ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
   - System settings service ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
@@ -224,12 +247,27 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, k
 - [Logs on a real machine](architecture/laptop-platform.md#logs-on-a-real-machine)
 - [Tests](architecture/laptop-platform.md#tests)
 
+### [Security devices](architecture/security-devices.md)
+
+the TPM 2.0 (command response buffer, TIS FIFO, commands, /dev/tpm0, random numbers), the Intel ME interface (HBM, MKHI firmware version), what is left out
+
+- [The TPM](architecture/security-devices.md#the-tpm)
+  - Finding it ([in The TPM](architecture/security-devices.md#the-tpm))
+  - The command response buffer ([in The TPM](architecture/security-devices.md#the-tpm))
+  - The TIS FIFO ([in The TPM](architecture/security-devices.md#the-tpm))
+  - Commands ([in The TPM](architecture/security-devices.md#the-tpm))
+  - The chip ([in The TPM](architecture/security-devices.md#the-tpm))
+- [The Intel ME interface](architecture/security-devices.md#the-intel-me-interface)
+  - [/dev/mei0](architecture/security-devices.md#devmei0)
+- [Tests](architecture/security-devices.md#tests)
+
 ### [Device interrupts and ACPI](architecture/interrupts-acpi.md)
 
 Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
 
 - [Device interrupts](architecture/interrupts-acpi.md#device-interrupts)
   - Platform devices' interrupts ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
+  - Exclusive lines ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
   - Interrupt remapping ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
 - [The ACPI namespace and its AML](architecture/interrupts-acpi.md#the-acpi-namespace-and-its-aml)
 - [ACPI events, sleep states and shutting down](architecture/interrupts-acpi.md#acpi-events-sleep-states-and-shutting-down)
@@ -247,6 +285,7 @@ Block I/O, drivers/devices/requests, USB hubs, SD cards, platform devices, seria
   - Discarding ([in I/O and storage](architecture/io.md#io-and-storage))
 - [The I/O manager: drivers, devices, requests](architecture/io.md#the-io-manager-drivers-devices-requests)
   - [SD cards](architecture/io.md#sd-cards)
+  - [Realtek USB card readers](architecture/io.md#realtek-usb-card-readers)
   - [Platform devices](architecture/io.md#platform-devices)
   - [Serial ports](architecture/io.md#serial-ports)
   - [DMA and cache coherency](architecture/io.md#dma-and-cache-coherency)
@@ -330,6 +369,8 @@ Block cache, discard, ext4 journal, NTFS and the write policy, change notificati
   - [Mount points](architecture/file-systems.md#mount-points)
     - /etc/fstab ([in Mount points](architecture/file-systems.md#mount-points))
   - [Memory volumes (tmpfs)](architecture/file-systems.md#memory-volumes-tmpfs)
+  - [Shared folders (9p)](architecture/file-systems.md#shared-folders-9p)
+  - [Shared folders (virtio-fs)](architecture/file-systems.md#shared-folders-virtio-fs)
   - [Owners on FAT and exFAT](architecture/file-systems.md#owners-on-fat-and-exfat)
   - [File times](architecture/file-systems.md#file-times)
   - [Volumes going away](architecture/file-systems.md#volumes-going-away)
@@ -561,6 +602,7 @@ Display devices, DRM/KMS entry points (see Graphics.md), the display server
 - [The display server](architecture/display.md#the-display-server)
   - Scaled surfaces ([in The display server](architecture/display.md#the-display-server))
   - How the server keeps up ([in The display server](architecture/display.md#the-display-server))
+  - Screen rotation ([in The display server](architecture/display.md#the-display-server))
 
 ### [The graphics framework](Graphics.md)
 
@@ -604,6 +646,7 @@ GPU framework: GEM, VM binding, command submission, KMS, the Intel and AMD drive
 - [How drivers plug in](Graphics.md#how-drivers-plug-in)
   - [Order of work for the Intel and AMD drivers](Graphics.md#order-of-work-for-the-intel-and-amd-drivers)
 - [The AMD and Intel drivers](Graphics.md#the-amd-and-intel-drivers)
+- [The Raspberry Pi 5's vc4](Graphics.md#the-raspberry-pi-5s-vc4)
 - [virtio-gpu, the first driver](Graphics.md#virtio-gpu-the-first-driver)
   - virgl (3D) ([in virtio-gpu, the first driver](Graphics.md#virtio-gpu-the-first-driver))
 - [User mode](Graphics.md#user-mode)
@@ -640,6 +683,7 @@ The AMD driver on hybrid laptops: stage 0, the PCI path and ACPI power, Phoenix'
   - VRAM is the carve-out ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - The sinks ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - DMCUB ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
+  - USB-C paths ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - KMS ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
 - [Tests](architecture/amd-laptop-graphics.md#tests)
 
@@ -705,6 +749,11 @@ Audio drivers, HDMI audio, voice engine, effects, sound programs
 - [Sound](architecture/sound.md#sound-1)
   - Rate conversion ([in Sound](architecture/sound.md#sound-1))
   - The volume curve ([in Sound](architecture/sound.md#sound-1))
+  - HDMI and DisplayPort audio ([in Sound](architecture/sound.md#sound-1))
+  - [Registering and its lock](architecture/sound.md#registering-and-its-lock)
+    - One lock, as Linux's `sound_mutex` ([in Registering and its lock](architecture/sound.md#registering-and-its-lock))
+    - The order ([in Registering and its lock](architecture/sound.md#registering-and-its-lock))
+    - Renames and open files ([in Registering and its lock](architecture/sound.md#registering-and-its-lock))
   - [ACP 6.3 digital microphones](architecture/sound.md#acp-63-digital-microphones)
   - [HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5)
     - The link stays the firmware's ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
@@ -715,6 +764,7 @@ Audio drivers, HDMI audio, voice engine, effects, sound programs
     - `/dev/audio`, the default output ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
   - [The voice engine](architecture/sound.md#the-voice-engine)
   - [Effects and 3D audio](architecture/sound.md#effects-and-3d-audio)
+  - [The output equalizer](architecture/sound.md#the-output-equalizer)
   - [Programs and tests](architecture/sound.md#programs-and-tests)
 
 ### [Media and video decoders](architecture/media.md)
@@ -802,7 +852,7 @@ The TCP/IP stack, the network service, interface state files, the resolver
 
 ### [Network drivers](architecture/network-drivers.md)
 
-e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
+e1000/e1000e, RTL8139, RTL8168/8125, Intel I225/I226 (igc), GENET, Cadence GEM
 
 - [Network drivers](architecture/network-drivers.md#network-drivers-1)
   - Probing ([in Network drivers](architecture/network-drivers.md#network-drivers-1))
@@ -814,6 +864,7 @@ e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
   - [Realtek RTL8139](architecture/network-drivers.md#realtek-rtl8139)
   - [Realtek RTL8168/8111 and RTL8125/8126](architecture/network-drivers.md#realtek-rtl81688111-and-rtl81258126)
     - Firmware patches ([in Realtek RTL8168/8111 and RTL8125/8126](architecture/network-drivers.md#realtek-rtl81688111-and-rtl81258126))
+  - [Intel I225 and I226 (igc; untested on hardware)](architecture/network-drivers.md#intel-i225-and-i226-igc-untested-on-hardware)
   - [Broadcom GENET v5 (untested)](architecture/network-drivers.md#broadcom-genet-v5-untested)
   - [Cadence GEM, the Raspberry Pi 5's Ethernet (untested)](architecture/network-drivers.md#cadence-gem-the-raspberry-pi-5s-ethernet-untested)
 
@@ -840,14 +891,7 @@ e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
   - [Intel Wi-Fi (AX210, AX211)](architecture/wireless.md#intel-wi-fi-ax210-ax211)
     - Access point and P2P ([in Intel Wi-Fi (AX210, AX211)](architecture/wireless.md#intel-wi-fi-ax210-ax211))
   - [Wi-Fi on real hardware](architecture/wireless.md#wi-fi-on-real-hardware)
-  - [Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce)
-    - Channels ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Transmit power ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Receiving the signal ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - The station ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Scans ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Frames ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
-    - Not done yet ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - [Realtek Wi-Fi](architecture/wireless.md#realtek-wi-fi)
   - [MediaTek Wi-Fi (mt76 connac2: MT7921, MT7922, MT7925)](architecture/wireless.md#mediatek-wi-fi-mt76-connac2-mt7921-mt7922-mt7925)
   - [Realtek and MediaTek on real hardware](architecture/wireless.md#realtek-and-mediatek-on-real-hardware)
   - [The wireless service and libwireless](architecture/wireless.md#the-wireless-service-and-libwireless)
@@ -1382,6 +1426,7 @@ ARM64 boot, discovery, memory, exceptions, device tree, Raspberry Pi 4 and 5
     - Testing ([in Native boot (device tree)](architecture/aarch64.md#native-boot-device-tree))
     - For Pi 5 drivers ([in Native boot (device tree)](architecture/aarch64.md#native-boot-device-tree))
   - [Raspberry Pi 4 notes, and the Pi 5](architecture/aarch64.md#raspberry-pi-4-notes-and-the-pi-5)
+  - [QEMU's raspi4b (a machine for the BCM2711's own blocks)](architecture/aarch64.md#qemus-raspi4b-a-machine-for-the-bcm2711s-own-blocks)
   - [Trying it on a Raspberry Pi 4](architecture/aarch64.md#trying-it-on-a-raspberry-pi-4)
   - [Trying it on a Raspberry Pi 5](architecture/aarch64.md#trying-it-on-a-raspberry-pi-5)
     - Downloads ([in Trying it on a Raspberry Pi 5](architecture/aarch64.md#trying-it-on-a-raspberry-pi-5))
@@ -1425,6 +1470,14 @@ Heap checking, library fuzzing, logging, back traces and crash reports, hangs, n
   - Testing it ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
   - User crash reports ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
   - User back traces ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
+- [Crash records](architecture/diagnostics.md#crash-records)
+  - What makes a record ([in Crash records](architecture/diagnostics.md#crash-records))
+  - The record ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Writing ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Reading ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Userland ([in Crash records](architecture/diagnostics.md#crash-records))
+  - The history ([in Crash records](architecture/diagnostics.md#crash-records))
+  - Testing it ([in Crash records](architecture/diagnostics.md#crash-records))
 - [Diagnosing hangs](architecture/diagnostics.md#diagnosing-hangs)
 - [Diagnostics over the network](architecture/diagnostics.md#diagnostics-over-the-network)
   - The log in memory ([in Diagnostics over the network](architecture/diagnostics.md#diagnostics-over-the-network))
@@ -1450,6 +1503,8 @@ The USB image, boot options and logs for real machines
   - Which graphics drivers start ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Intel graphics on real hardware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The hardware report ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - Room on the stick ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - Time limit ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Graphics firmware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Touchpads on I2C ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
 
@@ -1471,11 +1526,13 @@ The USB image, boot options and logs for real machines
 
 ### [Bluetooth](architecture/bluetooth.md)
 
-USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID, HOGP, A2DP, the Bluetooth service, tests, limits
+USB transport, Intel firmware setup, HCI, L2CAP (LE credit channels), pairing (SSP, LE SC), the profiles in the Bluetooth service as BlueZ has them (SDP, AVDTP, AVRCP, the HFP AT layer, GATT, HOGP over /dev/uhid) on /dev/l2cap and /dev/rfcomm, the kernel's A2DP media stream, voice links and classic HID, restart recovery, tests, limits
 
 - [Bluetooth](architecture/bluetooth.md#bluetooth-1)
 - [Bluetooth transport over USB](architecture/bluetooth.md#bluetooth-transport-over-usb)
 - [Intel firmware setup](architecture/bluetooth.md#intel-firmware-setup)
+- [Qualcomm ROME setup](architecture/bluetooth.md#qualcomm-rome-setup)
+- [Broadcom over the UART (hci_bcm, the Raspberry Pi 5)](architecture/bluetooth.md#broadcom-over-the-uart-hci_bcm-the-raspberry-pi-5)
 - [HCI core](architecture/bluetooth.md#hci-core)
 - [Voice links and the hands-free audio gateway](architecture/bluetooth.md#voice-links-and-the-hands-free-audio-gateway)
 - [Linux parity audit (Intel over USB, HCI init)](architecture/bluetooth.md#linux-parity-audit-intel-over-usb-hci-init)
@@ -1484,8 +1541,43 @@ USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID,
 - [SDP](architecture/bluetooth.md#sdp)
 - [HID over BR/EDR and HOGP](architecture/bluetooth.md#hid-over-bredr-and-hogp)
 - [A2DP source](architecture/bluetooth.md#a2dp-source)
+- [Profiles in the service](architecture/bluetooth.md#profiles-in-the-service)
+  - The channel devices ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Kept channels ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - A2DP ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - AVRCP ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Hands-free ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - GATT and HOGP ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Classic HID's descriptor ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Start order ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
+  - Units ([in Profiles in the service](architecture/bluetooth.md#profiles-in-the-service))
 - [The Bluetooth service and its clients](architecture/bluetooth.md#the-bluetooth-service-and-its-clients)
 - [Bluetooth tests and what is not done](architecture/bluetooth.md#bluetooth-tests-and-what-is-not-done)
+
+### [The boot set (phase 6 of the driver framework)](architecture/boot-set.md)
+
+boot modules as built: the boot-set file and its folder on the ESP, the UEFI loader reading them into memory for the kernel, the kernel linking them before the buses make nodes with their entries at their start stages, library modules (usb-core, i8042), the load classes boot and system, what happens when a boot module is missing, damaged or refused, BUILTIN= for development images, the installer and this machine's boot set (written at install from the devices, kept up to date by the driver service, the generic set the boot menu's second choice), the decisions taken where the design was silent, and the tests
+
+- [The pieces](architecture/boot-set.md#the-pieces)
+- [What is in it](architecture/boot-set.md#what-is-in-it)
+- [The build](architecture/boot-set.md#the-build)
+- [Library modules](architecture/boot-set.md#library-modules)
+- [The loader](architecture/boot-set.md#the-loader)
+- [The kernel](architecture/boot-set.md#the-kernel)
+  - [When a boot module is missing or refused](architecture/boot-set.md#when-a-boot-module-is-missing-or-refused)
+- [The installer and the installed system](architecture/boot-set.md#the-installer-and-the-installed-system)
+- [This machine's boot set](architecture/boot-set.md#this-machines-boot-set)
+  - After driver changes ([in This machine's boot set](architecture/boot-set.md#this-machines-boot-set))
+- [Built in for development](architecture/boot-set.md#built-in-for-development)
+- [Decisions](architecture/boot-set.md#decisions)
+- [Review (after)](architecture/boot-set.md#review-after)
+  - [What matches](architecture/boot-set.md#what-matches)
+  - [What was wrong, fixed](architecture/boot-set.md#what-was-wrong-fixed)
+  - [Differences kept](architecture/boot-set.md#differences-kept)
+  - [The laptops' boot paths](architecture/boot-set.md#the-laptops-boot-paths)
+    - Intel VMD and RST ([in The laptops' boot paths](architecture/boot-set.md#the-laptops-boot-paths))
+- [Left for later](architecture/boot-set.md#left-for-later)
+- [Tests](architecture/boot-set.md#tests)
 
 ### [Cameras](architecture/cameras.md)
 
@@ -1548,10 +1640,104 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 
 - [The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1)
   - The Start menu ([in The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1))
+- [The crash dialog](architecture/desktop-shell.md#the-crash-dialog)
 
-### [Driver framework: device classes and buses (DRAFT design)](architecture/driver-framework-classes.md)
+### [Device classes (kernel)](architecture/device-classes.md)
 
-DRAFT: a survey of every driver class Linux has for consumer hardware (buses, input, storage, network, graphics, sound, cameras, platform, power, security, virtio) against the framework: what each needs, what exists today, the gaps and their design, what is out of scope
+what migration phase 3b built: one class device registry tied to device nodes and the ledger (holds across a restart, claim back and replay, rundown, events, /dev/devices' list, describe and set), and the classes on it with Linux's names and units: power supplies, thermal zones, cooling devices, hardware monitors, lights with triggers and multicolor lights (cros-ec LEDs), sensors, radio switches, Type-C connectors (UCSI over ACPI, cros-ec), the SCSI command layer, card hosts and memory cards over the mmc core, entropy sources; the programs that read them, the tests
+
+- [The class device registry](architecture/device-classes.md#the-class-device-registry)
+- [Power supplies](architecture/device-classes.md#power-supplies)
+- [Thermal zones, cooling devices and hardware monitors](architecture/device-classes.md#thermal-zones-cooling-devices-and-hardware-monitors)
+- [Lights](architecture/device-classes.md#lights)
+- [Sensors](architecture/device-classes.md#sensors)
+- [Radio switches](architecture/device-classes.md#radio-switches)
+- [Type-C connectors](architecture/device-classes.md#type-c-connectors)
+- [The SCSI command layer](architecture/device-classes.md#the-scsi-command-layer)
+- [Card hosts and memory cards](architecture/device-classes.md#card-hosts-and-memory-cards)
+- [Entropy sources](architecture/device-classes.md#entropy-sources)
+- [Device Manager and devices](architecture/device-classes.md#device-manager-and-devices)
+- [Tests](architecture/device-classes.md#tests)
+- [What phase 3b found](architecture/device-classes.md#what-phase-3b-found)
+
+### [Device nodes and the device manager (kernel)](architecture/device-nodes.md)
+
+what migration phase 1's PCI, USB, ACPI, I2C and device tree steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, ACPI devices as nodes with Linux's acpi_device_id and PRP0001 rules and _DEP links, I2C devices below their controllers, device tree nodes with of_match_device matching and fw_devlink's links, driver.disable=, the [devices] list, /dev/devices and devices, the tests
+
+  - [The units](architecture/device-nodes.md#the-units)
+  - [Nodes](architecture/device-nodes.md#nodes)
+    - States ([in Nodes](architecture/device-nodes.md#nodes))
+  - [Drivers and matching](architecture/device-nodes.md#drivers-and-matching)
+    - `driver.disable=NAME[,NAME...]` ([in Drivers and matching](architecture/device-nodes.md#drivers-and-matching))
+  - [The start order](architecture/device-nodes.md#the-start-order)
+    - The console step ([in The start order](architecture/device-nodes.md#the-start-order))
+  - [PCI hot plug](architecture/device-nodes.md#pci-hot-plug)
+  - [USB](architecture/device-nodes.md#usb)
+    - Matching ([in USB](architecture/device-nodes.md#usb))
+    - Binding ([in USB](architecture/device-nodes.md#usb))
+    - Unplug ([in USB](architecture/device-nodes.md#usb))
+    - Stop ([in USB](architecture/device-nodes.md#usb))
+  - [ACPI](architecture/device-nodes.md#acpi)
+    - Matching ([in ACPI](architecture/device-nodes.md#acpi))
+    - Links ([in ACPI](architecture/device-nodes.md#acpi))
+    - Drivers ([in ACPI](architecture/device-nodes.md#acpi))
+  - [I2C](architecture/device-nodes.md#i2c)
+  - [The device tree](architecture/device-nodes.md#the-device-tree)
+    - Which nodes ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - A node ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Matching ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Links ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Drivers ([in The device tree](architecture/device-nodes.md#the-device-tree))
+  - [Composites and sub-nodes](architecture/device-nodes.md#composites-and-sub-nodes)
+    - Function sub-nodes ([in Composites and sub-nodes](architecture/device-nodes.md#composites-and-sub-nodes))
+    - Composite nodes ([in Composites and sub-nodes](architecture/device-nodes.md#composites-and-sub-nodes))
+  - [/dev/devices](architecture/device-nodes.md#devdevices)
+  - [Tests](architecture/device-nodes.md#tests)
+  - [Not done yet](architecture/device-nodes.md#not-done-yet)
+
+### [DisplayPort MST](architecture/displayport-mst.md)
+
+DisplayPort multi-stream transport: the sideband messages (CRCs, headers, every request and reply, chunking), PBN and time slots, the topology manager (probe, ESI, up requests, remote DPCD and EDID, the payload table and ACT), Intel's MST stream steps (intel_dp_mst.c), the tests, what is left
+
+- [The messages: `Graphics.DpMstMessages`](architecture/displayport-mst.md#the-messages-graphicsdpmstmessages)
+- [The topology manager: `Graphics.DpMstTopology`](architecture/displayport-mst.md#the-topology-manager-graphicsdpmsttopology)
+- [The atomic state: `Graphics.DpMstAtomic`](architecture/displayport-mst.md#the-atomic-state-graphicsdpmstatomic)
+- [The connectors: `Graphics.DpMstConnectors`](architecture/displayport-mst.md#the-connectors-graphicsdpmstconnectors)
+- [Intel: the stream steps: `Drivers.IntelDpMstStreams`](architecture/displayport-mst.md#intel-the-stream-steps-driversinteldpmststreams)
+- [Intel: the MST link configuration: `Drivers.IntelDpMstConfig`](architecture/displayport-mst.md#intel-the-mst-link-configuration-driversinteldpmstconfig)
+- [Tests](architecture/displayport-mst.md#tests)
+- [Left](architecture/displayport-mst.md#left)
+
+### [Driver framework: device classes, graphics to guests (DRAFT design)](architecture/driver-framework-classes-devices.md)
+
+DRAFT: the second half of the device class survey: graphics and display, backlight, sound, cameras, platform and system devices (RTC, watchdog, TPM, power, thermal, processors, suspend, IOMMU, firmware update, hardware errors), virtio, the driver gaps per target machine, what is out of scope
+
+- [Graphics and display](architecture/driver-framework-classes-devices.md#graphics-and-display)
+  - [Display and GPU](architecture/driver-framework-classes-devices.md#display-and-gpu)
+  - [Backlight](architecture/driver-framework-classes-devices.md#backlight)
+- [Sound](architecture/driver-framework-classes-devices.md#sound)
+- [Cameras](architecture/driver-framework-classes-devices.md#cameras)
+- [Platform and system devices](architecture/driver-framework-classes-devices.md#platform-and-system-devices)
+  - [RTC](architecture/driver-framework-classes-devices.md#rtc)
+  - [Watchdog](architecture/driver-framework-classes-devices.md#watchdog)
+  - [TPM](architecture/driver-framework-classes-devices.md#tpm)
+  - [Hardware random numbers and crypto engines](architecture/driver-framework-classes-devices.md#hardware-random-numbers-and-crypto-engines)
+  - [Power supplies and charging](architecture/driver-framework-classes-devices.md#power-supplies-and-charging)
+  - [Thermal, fans and hardware monitoring](architecture/driver-framework-classes-devices.md#thermal-fans-and-hardware-monitoring)
+  - [Processor frequency and idle](architecture/driver-framework-classes-devices.md#processor-frequency-and-idle)
+  - [Suspend, resume and modern standby](architecture/driver-framework-classes-devices.md#suspend-resume-and-modern-standby)
+  - [IOMMU](architecture/driver-framework-classes-devices.md#iommu)
+  - [NFC, fingerprint readers, smart cards](architecture/driver-framework-classes-devices.md#nfc-fingerprint-readers-smart-cards)
+  - [Keyboard backlight and RGB lighting](architecture/driver-framework-classes-devices.md#keyboard-backlight-and-rgb-lighting)
+  - [Firmware update](architecture/driver-framework-classes-devices.md#firmware-update)
+  - [Hardware errors](architecture/driver-framework-classes-devices.md#hardware-errors)
+- [virtio and other guest devices](architecture/driver-framework-classes-devices.md#virtio-and-other-guest-devices)
+- [Driver gaps by target machine](architecture/driver-framework-classes-devices.md#driver-gaps-by-target-machine)
+- [Out of scope, in one place](architecture/driver-framework-classes-devices.md#out-of-scope-in-one-place)
+
+### [Driver framework: device classes, buses to networking (DRAFT design)](architecture/driver-framework-classes.md)
+
+DRAFT: a survey of every driver class Linux has for consumer hardware against the framework (what each needs, what exists today, the gaps and their design); this half: how to read it, the summary of gaps, buses, input, storage, networking
 
 - [How to read this](architecture/driver-framework-classes.md#how-to-read-this)
   - runtime power ([in How to read this](architecture/driver-framework-classes.md#how-to-read-this))
@@ -1587,28 +1773,6 @@ DRAFT: a survey of every driver class Linux has for consumer hardware (buses, in
   - [Radio switches](architecture/driver-framework-classes.md#radio-switches)
   - [WWAN modems](architecture/driver-framework-classes.md#wwan-modems)
   - [Bluetooth](architecture/driver-framework-classes.md#bluetooth)
-- [Graphics and display](architecture/driver-framework-classes.md#graphics-and-display)
-  - [Display and GPU](architecture/driver-framework-classes.md#display-and-gpu)
-  - [Backlight](architecture/driver-framework-classes.md#backlight)
-- [Sound](architecture/driver-framework-classes.md#sound)
-- [Cameras](architecture/driver-framework-classes.md#cameras)
-- [Platform and system devices](architecture/driver-framework-classes.md#platform-and-system-devices)
-  - [RTC](architecture/driver-framework-classes.md#rtc)
-  - [Watchdog](architecture/driver-framework-classes.md#watchdog)
-  - [TPM](architecture/driver-framework-classes.md#tpm)
-  - [Hardware random numbers and crypto engines](architecture/driver-framework-classes.md#hardware-random-numbers-and-crypto-engines)
-  - [Power supplies and charging](architecture/driver-framework-classes.md#power-supplies-and-charging)
-  - [Thermal, fans and hardware monitoring](architecture/driver-framework-classes.md#thermal-fans-and-hardware-monitoring)
-  - [Processor frequency and idle](architecture/driver-framework-classes.md#processor-frequency-and-idle)
-  - [Suspend, resume and modern standby](architecture/driver-framework-classes.md#suspend-resume-and-modern-standby)
-  - [IOMMU](architecture/driver-framework-classes.md#iommu)
-  - [NFC, fingerprint readers, smart cards](architecture/driver-framework-classes.md#nfc-fingerprint-readers-smart-cards)
-  - [Keyboard backlight and RGB lighting](architecture/driver-framework-classes.md#keyboard-backlight-and-rgb-lighting)
-  - [Firmware update](architecture/driver-framework-classes.md#firmware-update)
-  - [Hardware errors](architecture/driver-framework-classes.md#hardware-errors)
-- [virtio and other guest devices](architecture/driver-framework-classes.md#virtio-and-other-guest-devices)
-- [Driver gaps by target machine](architecture/driver-framework-classes.md#driver-gaps-by-target-machine)
-- [Out of scope, in one place](architecture/driver-framework-classes.md#out-of-scope-in-one-place)
 
 ### [Driver framework: what other systems do (DRAFT design)](architecture/driver-framework-comparison.md)
 
@@ -1685,9 +1849,221 @@ DRAFT: the graphical Device Manager and its command-line twin (devices, drivers)
   - [The driver service: port `drivers`](architecture/driver-framework-device-manager.md#the-driver-service-port-drivers)
   - [Where the Parity tab's data comes from](architecture/driver-framework-device-manager.md#where-the-parity-tabs-data-comes-from)
 - [What can be built before the overhaul](architecture/driver-framework-device-manager.md#what-can-be-built-before-the-overhaul)
+  - [Built so far (M0 and M1)](architecture/driver-framework-device-manager.md#built-so-far-m0-and-m1)
+  - [M2, kernel side (with the PCI step)](architecture/driver-framework-device-manager.md#m2-kernel-side-with-the-pci-step)
+  - [M2, library and programs](architecture/driver-framework-device-manager.md#m2-library-and-programs)
+    - M2's remainder ([in M2, library and programs](architecture/driver-framework-device-manager.md#m2-library-and-programs))
+    - M3 so far ([in M2, library and programs](architecture/driver-framework-device-manager.md#m2-library-and-programs))
+  - [M2 to M6 as built (phase 8)](architecture/driver-framework-device-manager.md#m2-to-m6-as-built-phase-8)
+    - Parity files ([in M2 to M6 as built (phase 8)](architecture/driver-framework-device-manager.md#m2-to-m6-as-built-phase-8))
+    - Where things are kept ([in M2 to M6 as built (phase 8)](architecture/driver-framework-device-manager.md#m2-to-m6-as-built-phase-8))
 - [Tests](architecture/driver-framework-device-manager.md#tests)
 - [Open questions](architecture/driver-framework-device-manager.md#open-questions)
 - [Sources](architecture/driver-framework-device-manager.md#sources)
+
+### [Driver framework: hot swap, recovery and checking mode (DRAFT design)](architecture/driver-framework-recovery.md)
+
+DRAFT: hot swap (the resource ledger, rundown protection, the grace period, swapping a driver, what cannot be swapped), recovery (failures, what recovery does, health reporters, fencing, hardware error records, faults in kernel-mode code, tests), checking mode and fault injection
+
+- [Hot swap](architecture/driver-framework-recovery.md#hot-swap)
+  - [1. A resource ledger](architecture/driver-framework-recovery.md#1-a-resource-ledger)
+  - [2. Rundown protection](architecture/driver-framework-recovery.md#2-rundown-protection)
+  - [3. A grace period before code is freed](architecture/driver-framework-recovery.md#3-a-grace-period-before-code-is-freed)
+  - [Swapping a driver](architecture/driver-framework-recovery.md#swapping-a-driver)
+  - [What cannot be swapped](architecture/driver-framework-recovery.md#what-cannot-be-swapped)
+  - [As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7)
+    - Module copies ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - The decision ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - Unloading ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - Swapping ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - What cannot be swapped, as built ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - Recovery's fresh copy ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - Commands and the interface ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - Compared with Linux 7.3.7 after ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - Differences from Linux, kept ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - What the scans found in the modules ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+    - Tests ([in As built (phase 7)](architecture/driver-framework-recovery.md#as-built-phase-7))
+  - [Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7)
+    - Matches ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
+    - Fixed ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
+    - Second pass (after phases 8 and U5) ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
+    - Differences kept ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
+    - Tests after ([in Review after phase 7](architecture/driver-framework-recovery.md#review-after-phase-7))
+- [Recovery](architecture/driver-framework-recovery.md#recovery)
+  - [What counts as a failure](architecture/driver-framework-recovery.md#what-counts-as-a-failure)
+  - [What recovery does](architecture/driver-framework-recovery.md#what-recovery-does)
+    - Limits ([in What recovery does](architecture/driver-framework-recovery.md#what-recovery-does))
+  - [Health reporters (added by the survey)](architecture/driver-framework-recovery.md#health-reporters-added-by-the-survey)
+  - [Fencing (added by the survey)](architecture/driver-framework-recovery.md#fencing-added-by-the-survey)
+  - [Hardware error records (added by the survey)](architecture/driver-framework-recovery.md#hardware-error-records-added-by-the-survey)
+    - recoverable ([in Hardware error records (added by the survey)](architecture/driver-framework-recovery.md#hardware-error-records-added-by-the-survey))
+  - [Faults in kernel-mode code: when they can be survived](architecture/driver-framework-recovery.md#faults-in-kernel-mode-code-when-they-can-be-survived)
+  - [Tests](architecture/driver-framework-recovery.md#tests)
+  - [As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9)
+    - Failure reports and the ladder ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - PCI function reset ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Health reporters ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - The request watchdog ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Fault injection ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Recovery points ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - The fence page ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Separated allocations ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Protection keys ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Status codes, the reset by hand and health by hand ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Left for phase 7 ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+    - Tests ([in As built (phase 9)](architecture/driver-framework-recovery.md#as-built-phase-9))
+  - [Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9)
+    - Matches ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
+    - Fixed ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
+    - Differences kept ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
+    - Tests after the review ([in Review after phase 9](architecture/driver-framework-recovery.md#review-after-phase-9))
+- [Checking mode and fault injection (added by the survey)](architecture/driver-framework-recovery.md#checking-mode-and-fault-injection-added-by-the-survey)
+  - Fault injection ([in Checking mode and fault injection (added by the survey)](architecture/driver-framework-recovery.md#checking-mode-and-fault-injection-added-by-the-survey))
+
+### [Driver framework: runtime power (phase 4a, as built)](architecture/driver-framework-runtime-power.md)
+
+Phase 4a as built: the runtime power core (Linux's runtime PM rules, one worker thread), PCI D-states and PME, ACPI device power and power resources, PCI ports, system sleep's direct complete, the standby constraint check, NVMe APST, USB selective suspend and xHCI, LPSS, DesignWare and i801 I2C, amdgpu (BOCO up to stage 1), class holds, resume latency requests and the processor latency limit; policy defaults against Linux, the differences kept on purpose, the tests
+
+- [The core](architecture/driver-framework-runtime-power.md#the-core)
+  - The state machine ([in The core](architecture/driver-framework-runtime-power.md#the-core))
+  - The kernel side ([in The core](architecture/driver-framework-runtime-power.md#the-core))
+  - Driver routines ([in The core](architecture/driver-framework-runtime-power.md#the-core))
+  - Options ([in The core](architecture/driver-framework-runtime-power.md#the-core))
+- [PCI](architecture/driver-framework-runtime-power.md#pci)
+- [ACPI devices and power resources](architecture/driver-framework-runtime-power.md#acpi-devices-and-power-resources)
+- [System sleep](architecture/driver-framework-runtime-power.md#system-sleep)
+- [The standby constraint check](architecture/driver-framework-runtime-power.md#the-standby-constraint-check)
+- [USB](architecture/driver-framework-runtime-power.md#usb)
+- [I2C](architecture/driver-framework-runtime-power.md#i2c)
+- [amdgpu](architecture/driver-framework-runtime-power.md#amdgpu)
+- [Class holds](architecture/driver-framework-runtime-power.md#class-holds)
+- [Latency constraints](architecture/driver-framework-runtime-power.md#latency-constraints)
+  - Resume latency requests ([in Latency constraints](architecture/driver-framework-runtime-power.md#latency-constraints))
+  - The processor latency limit ([in Latency constraints](architecture/driver-framework-runtime-power.md#latency-constraints))
+- [Drivers](architecture/driver-framework-runtime-power.md#drivers)
+  - [Policy defaults against Linux](architecture/driver-framework-runtime-power.md#policy-defaults-against-linux)
+- [Tests](architecture/driver-framework-runtime-power.md#tests)
+- [The independent after-pass (second reviewer)](architecture/driver-framework-runtime-power.md#the-independent-after-pass-second-reviewer)
+- [What is left of 4a](architecture/driver-framework-runtime-power.md#what-is-left-of-4a)
+
+### [Driver framework: status and migration plan (DRAFT design)](architecture/driver-framework-status.md)
+
+DRAFT: which parts of the driver framework are built (phase by phase, with their findings), and the migration plan that moves today's drivers onto it
+
+- [Status](architecture/driver-framework-status.md#status)
+- [Class survey: remaining items as of phase 8](architecture/driver-framework-status.md#class-survey-remaining-items-as-of-phase-8)
+  - [As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items)
+    - UAS, with xHCI streams ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Accelerometers ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - The MSI EC and MSI WMI ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - HDMI and DisplayPort audio on AMD's DCNs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Descriptions from firmware ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - amdgpu BOCO ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Watchdogs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - Clocks and alarms ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - The PIIX4 SMBus ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-balloon ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-mmio ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-console ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-9p ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-fs ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-iommu ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+    - virtio-sound ([in As built: the remaining items](architecture/driver-framework-status.md#as-built-the-remaining-items))
+- [Migration plan](architecture/driver-framework-status.md#migration-plan)
+  - Checking mode and fault injection ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
+  - Missing drivers ([in Migration plan](architecture/driver-framework-status.md#migration-plan))
+
+### [Driver framework: the class survey's remaining USB drivers, as built](architecture/driver-framework-usb-class-drivers.md)
+
+the class survey's last USB rows as built, each read from Linux 7.3.7 first and compared after: SteelSeries (the MSI RGB keyboard and light bar, the Arctis headsets' battery, the SRW-S1 wheel); USB Ethernet (usbnet with cdc_ether, cdc_ncm, rndis_host, r8152 and ax88179_178a); USB audio class 2 and 3; the rest of EHCI (isochronous transfers, runtime power and sleep, Clear-TT-Buffer, the missing ehci-pci quirks); DWC2; the tests and what is left
+
+- [SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries)
+  - The bytes ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+  - The drivers ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+  - Compared after with Linux ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+  - For the user ([in SteelSeries](architecture/driver-framework-usb-class-drivers.md#steelseries))
+- [USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet)
+  - usbnet ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - cdc_ether ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - rndis_host ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - cdc_ncm ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - The USB core ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Tests ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Compared after with Linux ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - ax88179_178a ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Tests ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Compared after with Linux (ax88179_178a) ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - r8152 ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - The test against Linux ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Compared after with Linux (r8152) ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+  - Left for r8152 ([in USB Ethernet](architecture/driver-framework-usb-class-drivers.md#usb-ethernet))
+- [USB audio class 2 and 3](architecture/driver-framework-usb-class-drivers.md#usb-audio-class-2-and-3)
+
+### [Driver framework: user-mode drivers, U0 as built](architecture/driver-framework-user-mode-u0.md)
+
+user-mode drivers stage U0 as built: the driver ABI, request rings, grants and interrupt objects, the relay, driver service and driverhost, libdriver with record and replay, checking and fault injection, the test device, tests and latency, confinement gaps, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u0.md#what-exists)
+- [Tests and measurements](architecture/driver-framework-user-mode-u0.md#tests-and-measurements)
+- [Confinement: what is missing](architecture/driver-framework-user-mode-u0.md#confinement-what-is-missing)
+- [Design corrections from U0](architecture/driver-framework-user-mode-u0.md#design-corrections-from-u0)
+
+### [Driver framework: user-mode drivers, U1 as built](architecture/driver-framework-user-mode-u1.md)
+
+user-mode drivers stage U1 as built: USB interface grants with bus rings, the transfer policy, keyboard light and game controller classes through the relay, the driver index from package manifests, dual mode and its switching, qmk-backlight and gamepad-vendor in user mode, the usbtest driver, unplug and crash handling, interrupt to event latency in both modes, tests, what to try on real hardware, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u1.md#what-exists)
+- [Tests and measurements](architecture/driver-framework-user-mode-u1.md#tests-and-measurements)
+  - [On real hardware](architecture/driver-framework-user-mode-u1.md#on-real-hardware)
+- [Design corrections from U1](architecture/driver-framework-user-mode-u1.md#design-corrections-from-u1)
+
+### [Driver framework: user-mode drivers, U2 as built](architecture/driver-framework-user-mode-u2.md)
+
+user-mode drivers stage U2 as built: USB stream pools, isochronous transfers through bus rings, alternate settings with bandwidth refusal, a grant's function interfaces, the camera class relay and its restart, usb-video in dual mode, the virtual UVC camera, usbisotest on QEMU's usb-audio, frame rate, drops, latency and processor time in both modes, tests, what to try on the laptops' webcams, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u2.md#what-exists)
+- [Tests and measurements](architecture/driver-framework-user-mode-u2.md#tests-and-measurements)
+- [What to try on the laptops](architecture/driver-framework-user-mode-u2.md#what-to-try-on-the-laptops)
+- [Design corrections from U2](architecture/driver-framework-user-mode-u2.md#design-corrections-from-u2)
+
+### [Driver framework: user-mode drivers, U3 as built](architecture/driver-framework-user-mode-u3.md)
+
+user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x, PL2303), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI, ipps, DNS-SD discovery, kept across its restart) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid (PPS) with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u3.md#what-exists)
+- [Raw access: /dev/usb, lsusb and libusb](architecture/driver-framework-user-mode-u3.md#raw-access-devusb-lsusb-and-libusb)
+- [Tests and measurements](architecture/driver-framework-user-mode-u3.md#tests-and-measurements)
+- [What to try on real hardware](architecture/driver-framework-user-mode-u3.md#what-to-try-on-real-hardware)
+- [Design corrections from U3](architecture/driver-framework-user-mode-u3.md#design-corrections-from-u3)
+
+### [Driver framework: user-mode drivers, U4 as built](architecture/driver-framework-user-mode-u4.md)
+
+user-mode drivers stage U4 as built: protocol 1.4 (1.7: chips of several addresses), I2C device grants (transfers and SMBus to the device's own address through the bus ring), GPIO lines and interrupts, ACPI methods, _DSM functions, power and notifications, HID collection grants, Intel's SMBus host (i801), at24 in user mode, the dual-mode hid-sensor-hub and the sensors class relay, the GPIO simulator and the virtual sensor hub, tests, what to try on the laptops, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u4.md#what-exists)
+- [Tests](architecture/driver-framework-user-mode-u4.md#tests)
+- [What to try on the laptops](architecture/driver-framework-user-mode-u4.md#what-to-try-on-the-laptops)
+- [Design corrections from U4](architecture/driver-framework-user-mode-u4.md#design-corrections-from-u4)
+- [The leftovers, as built](architecture/driver-framework-user-mode-u4.md#the-leftovers-as-built)
+
+### [Driver framework: user-mode drivers, U5 as built](architecture/driver-framework-user-mode-u5.md)
+
+user-mode drivers stage U5 as built: protocol 1.5 and 1.6, PCI function grants (configuration space through a write policy table, BARs mapped whole pages, ports by call, MSI-X/MSI and INTx interrupts, DMA buffers in a translated IOMMU domain of the function's own, bus mastering, the function's reset, fencing on a crash, IOMMU faults ending the instance), driver.dma-without-iommu, libdriver's PCI bus, virtio PCI transport and MMC/SD core, virtio-rng dual mode and virtio-input in user mode (its lock lights through the status queue), the Realtek PCI card reader (rtsx-pci: the PCR, every chip, the SD host, cards as disks) replayed against Linux's own code, the random, input and block classes through the relay, rtl8139test and rtsxtest as test drivers, tests, decisions, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u5.md#what-exists)
+- [Tests](architecture/driver-framework-user-mode-u5.md#tests)
+- [Decisions and what is not driven](architecture/driver-framework-user-mode-u5.md#decisions-and-what-is-not-driven)
+- [Design corrections from U5](architecture/driver-framework-user-mode-u5.md#design-corrections-from-u5)
+
+### [Driver framework: user-mode drivers, U6 as built](architecture/driver-framework-user-mode-u6.md)
+
+user-mode drivers stage U6 as built: the "later" rows measured in QEMU under KVM in both modes (USB audio periods through usbisotest in user mode against the kernel's usb-audio, bulk reads through libusb in user mode against the kernel's usb-storage), the figures, and the decision per row (USB audio, USB network dongles, Bluetooth profiles, HD Audio all stay in the kernel, with why; the Bluetooth profiles later moved to the service); the read-ahead's stall recovery found in QEMU; the measurement script
+
+- [What was measured, and how](architecture/driver-framework-user-mode-u6.md#what-was-measured-and-how)
+- [The figures](architecture/driver-framework-user-mode-u6.md#the-figures)
+- [Decisions](architecture/driver-framework-user-mode-u6.md#decisions)
+- [What building U6 changed](architecture/driver-framework-user-mode-u6.md#what-building-u6-changed)
+- [Tests](architecture/driver-framework-user-mode-u6.md#tests)
 
 ### [Driver framework: user-mode drivers (DRAFT design)](architecture/driver-framework-user-mode.md)
 
@@ -1800,33 +2176,24 @@ DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, t
 - [Modules](architecture/driver-framework.md#modules)
   - [Format](architecture/driver-framework.md#format)
   - [Linking at load](architecture/driver-framework.md#linking-at-load)
+    - As built (phase 5) ([in Linking at load](architecture/driver-framework.md#linking-at-load))
   - [FPC specifics](architecture/driver-framework.md#fpc-specifics)
   - [The kernel programming interface](architecture/driver-framework.md#the-kernel-programming-interface)
+  - [The line as drawn (phase 4)](architecture/driver-framework.md#the-line-as-drawn-phase-4)
+    - The other direction ([in The line as drawn (phase 4)](architecture/driver-framework.md#the-line-as-drawn-phase-4))
+    - The check ([in The line as drawn (phase 4)](architecture/driver-framework.md#the-line-as-drawn-phase-4))
   - [Interface stability](architecture/driver-framework.md#interface-stability)
     - First version: modules match one kernel build ([in Interface stability](architecture/driver-framework.md#interface-stability))
     - Later: a stable driver interface ([in Interface stability](architecture/driver-framework.md#interface-stability))
-- [Hot swap](architecture/driver-framework.md#hot-swap)
-  - [1. A resource ledger](architecture/driver-framework.md#1-a-resource-ledger)
-  - [2. Rundown protection](architecture/driver-framework.md#2-rundown-protection)
-  - [3. A grace period before code is freed](architecture/driver-framework.md#3-a-grace-period-before-code-is-freed)
-  - [Swapping a driver](architecture/driver-framework.md#swapping-a-driver)
-  - [What cannot be swapped](architecture/driver-framework.md#what-cannot-be-swapped)
-- [Recovery](architecture/driver-framework.md#recovery)
-  - [What counts as a failure](architecture/driver-framework.md#what-counts-as-a-failure)
-  - [What recovery does](architecture/driver-framework.md#what-recovery-does)
-    - Limits ([in What recovery does](architecture/driver-framework.md#what-recovery-does))
-  - [Health reporters (added by the survey)](architecture/driver-framework.md#health-reporters-added-by-the-survey)
-  - [Fencing (added by the survey)](architecture/driver-framework.md#fencing-added-by-the-survey)
-  - [Hardware error records (added by the survey)](architecture/driver-framework.md#hardware-error-records-added-by-the-survey)
-    - recoverable ([in Hardware error records (added by the survey)](architecture/driver-framework.md#hardware-error-records-added-by-the-survey))
-  - [Faults in kernel-mode code: when they can be survived](architecture/driver-framework.md#faults-in-kernel-mode-code-when-they-can-be-survived)
-  - [Tests](architecture/driver-framework.md#tests)
-- [Checking mode and fault injection (added by the survey)](architecture/driver-framework.md#checking-mode-and-fault-injection-added-by-the-survey)
-  - Fault injection ([in Checking mode and fault injection (added by the survey)](architecture/driver-framework.md#checking-mode-and-fault-injection-added-by-the-survey))
 - [Boot flow](architecture/driver-framework.md#boot-flow)
 - [Control](architecture/driver-framework.md#control)
   - [Kernel options and the boot menu](architecture/driver-framework.md#kernel-options-and-the-boot-menu)
     - Last known good ([in Kernel options and the boot menu](architecture/driver-framework.md#kernel-options-and-the-boot-menu))
+  - [As built (phase 8)](architecture/driver-framework.md#as-built-phase-8)
+    - The boot menu ([in As built (phase 8)](architecture/driver-framework.md#as-built-phase-8))
+    - Safe mode ([in As built (phase 8)](architecture/driver-framework.md#as-built-phase-8))
+    - Last known good ([in As built (phase 8)](architecture/driver-framework.md#as-built-phase-8))
+    - Device Manager's M4 kernel side ([in As built (phase 8)](architecture/driver-framework.md#as-built-phase-8))
   - [Commands and the Device Manager](architecture/driver-framework.md#commands-and-the-device-manager)
   - [Security](architecture/driver-framework.md#security)
 - [User-mode drivers](architecture/driver-framework.md#user-mode-drivers)
@@ -1837,11 +2204,8 @@ DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, t
   - [System sleep phases](architecture/driver-framework.md#system-sleep-phases)
   - [Standby](architecture/driver-framework.md#standby)
   - [Shutdown and restart](architecture/driver-framework.md#shutdown-and-restart)
-- [Tests](architecture/driver-framework.md#tests-1)
+- [Tests](architecture/driver-framework.md#tests)
 - [Where today's code differs (added by the survey)](architecture/driver-framework.md#where-todays-code-differs-added-by-the-survey)
-- [Migration plan](architecture/driver-framework.md#migration-plan)
-  - Checking mode and fault injection ([in Migration plan](architecture/driver-framework.md#migration-plan))
-  - Missing drivers ([in Migration plan](architecture/driver-framework.md#migration-plan))
 - [Decided (2026-12-22)](architecture/driver-framework.md#decided-2026-12-22)
 - [Open questions](architecture/driver-framework.md#open-questions)
 
@@ -1859,9 +2223,10 @@ libformatting and mkfs: ext4, FAT12/16/32 and exFAT made in the system, block ta
 
 ### [Firmware variables](architecture/firmware-variables.md)
 
-UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries
+UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries, capsules (/dev/efi_capsule_loader) and the ESRT (/dev/esrt)
 
 - [Runtime services after boot](architecture/firmware-variables.md#runtime-services-after-boot)
+- [Capsules and the ESRT](architecture/firmware-variables.md#capsules-and-the-esrt)
 - [CallFirmwareVariable](architecture/firmware-variables.md#callfirmwarevariable)
 - [Userland](architecture/firmware-variables.md#userland)
 - [bootentries](architecture/firmware-variables.md#bootentries)
@@ -1906,6 +2271,50 @@ The games in Programs > Games: libcards (vector cards, card backs, the felt tabl
 - [Checkers](architecture/games.md#checkers)
 - [Testing](architecture/games.md#testing)
 
+### [Hardware errors](architecture/hardware-errors.md)
+
+hardware error records: x86 machine checks (banks, CMCI, AMD SMCA threshold and deferred interrupts, the poll, the #MC handler), ACPI APEI (HEST's generic sources, BERT, ERST, EINJ), CPER decoding, PCIe AER and DPC with driver error routines, the record stream, hwreport and Device Manager, arm64, the tests
+
+- [The record stream](architecture/hardware-errors.md#the-record-stream)
+  - recoverable ([in The record stream](architecture/hardware-errors.md#the-record-stream))
+- [Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64)
+  - Setting up ([in Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64))
+  - The exception (#MC) ([in Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64))
+  - Decoding ([in Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64))
+- [The firmware's error interfaces (APEI)](architecture/hardware-errors.md#the-firmwares-error-interfaces-apei)
+- [PCI Express: AER and DPC](architecture/hardware-errors.md#pci-express-aer-and-dpc)
+- [arm64](architecture/hardware-errors.md#arm64)
+- [Linux parity, and what differs](architecture/hardware-errors.md#linux-parity-and-what-differs)
+- [On the laptops](architecture/hardware-errors.md#on-the-laptops)
+- [Tests](architecture/hardware-errors.md#tests)
+
+### [The Intel driver on Gen9 LP](architecture/intel-graphics-gen9.md)
+
+Broxton/Apollo Lake and Gemini Lake: takeover, panel power and backlight, mode setting and hotplug, DMC, audio, CDCLK; the GT (execlists, workarounds, RC6/RPS) and the i915 uAPI for iris/ANV
+
+- [Gen9 LP (Broxton, Apollo Lake, Gemini Lake)](architecture/intel-graphics-gen9.md#gen9-lp-broxton-apollo-lake-gemini-lake)
+  - [What Linux says (the check before)](architecture/intel-graphics-gen9.md#what-linux-says-the-check-before)
+  - [The units](architecture/intel-graphics-gen9.md#the-units)
+  - [Display takeover](architecture/intel-graphics-gen9.md#display-takeover)
+  - [Panel power and backlight](architecture/intel-graphics-gen9.md#panel-power-and-backlight)
+  - [CDCLK](architecture/intel-graphics-gen9.md#cdclk)
+  - [Watermarks and the DDB](architecture/intel-graphics-gen9.md#watermarks-and-the-ddb)
+  - [Mode setting](architecture/intel-graphics-gen9.md#mode-setting)
+  - [Outputs and hotplug](architecture/intel-graphics-gen9.md#outputs-and-hotplug)
+  - [EDID extension blocks](architecture/intel-graphics-gen9.md#edid-extension-blocks)
+  - [HDMI infoframes](architecture/intel-graphics-gen9.md#hdmi-infoframes)
+  - [HDMI 2.0 scrambling](architecture/intel-graphics-gen9.md#hdmi-20-scrambling)
+  - [DMC, audio, hotplug](architecture/intel-graphics-gen9.md#dmc-audio-hotplug)
+  - [Caching without an LLC](architecture/intel-graphics-gen9.md#caching-without-an-llc)
+  - [The GT](architecture/intel-graphics-gen9.md#the-gt)
+  - [Display power wells, DC states and suspend](architecture/intel-graphics-gen9.md#display-power-wells-dc-states-and-suspend)
+  - [Log lines to expect](architecture/intel-graphics-gen9.md#log-lines-to-expect)
+  - [Tests](architecture/intel-graphics-gen9.md#tests)
+  - [Differences from Linux kept on purpose](architecture/intel-graphics-gen9.md#differences-from-linux-kept-on-purpose)
+  - [Second comparison with Linux 7.3.7](architecture/intel-graphics-gen9.md#second-comparison-with-linux-737)
+  - [Third comparison with Linux 7.3.7](architecture/intel-graphics-gen9.md#third-comparison-with-linux-737)
+  - [Status of Gen9 LP and what is left](architecture/intel-graphics-gen9.md#status-of-gen9-lp-and-what-is-left)
+
 ### [Intel Wi-Fi commands](architecture/intel-wireless-commands.md)
 
 every host command, notification and answer of the Intel driver, checked against iwlwifi for the AX210's firmware 89
@@ -1946,6 +2355,7 @@ DMA remapping through AMD-Vi and VT-d: domains, groups and aliases, device addre
   - Strict ([in Device addresses and invalidation](architecture/iommu.md#device-addresses-and-invalidation))
   - Lazy ([in Device addresses and invalidation](architecture/iommu.md#device-addresses-and-invalidation))
 - [Faults and fencing](architecture/iommu.md#faults-and-fencing)
+- [The virtio IOMMU](architecture/iommu.md#the-virtio-iommu)
 - [Starting, options and the default](architecture/iommu.md#starting-options-and-the-default)
 - [Not done yet](architecture/iommu.md#not-done-yet)
 - [Tests](architecture/iommu.md#tests)
@@ -1990,6 +2400,26 @@ The native side of Java games (Minecraft: Java Edition): GLFW's FreePascalOS pla
   - Tests ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
 - [The guest test](architecture/java-games.md#the-guest-test)
 
+### [The module loader (phase 5 of the driver framework)](architecture/module-loader.md)
+
+driver modules as built: the module list, .fmod files (ELF relocatable, manifest, entries, Ed25519 signature), the export table and interface version, the module area, linking at load, demand loading from /lib/modules and its index, /dev/modules and drivers modules/load, the decisions taken where the design was silent, and the tests
+
+- [The pieces](architecture/module-loader.md#the-pieces)
+- [The module list](architecture/module-loader.md#the-module-list)
+  - [The modules](architecture/module-loader.md#the-modules)
+    - Ranking does not depend on registration order ([in The modules](architecture/module-loader.md#the-modules))
+    - The platform thread's providers ([in The modules](architecture/module-loader.md#the-modules))
+    - Intel's GPU ([in The modules](architecture/module-loader.md#the-modules))
+    - Controllers that make children ([in The modules](architecture/module-loader.md#the-modules))
+- [Loading](architecture/module-loader.md#loading)
+  - [The console's display](architecture/module-loader.md#the-consoles-display)
+- [Demand loading](architecture/module-loader.md#demand-loading)
+- [/dev/modules and the drivers command](architecture/module-loader.md#devmodules-and-the-drivers-command)
+- [What is built in, and why](architecture/module-loader.md#what-is-built-in-and-why)
+- [Tests](architecture/module-loader.md#tests)
+- [The review against Linux (after phase 5)](architecture/module-loader.md#the-review-against-linux-after-phase-5)
+- [Module symbols in back traces](architecture/module-loader.md#module-symbols-in-back-traces)
+
 ### [OpenJDK](architecture/openjdk.md)
 
 what a Java VM asks of the system, the audit against the kernel and C library, the OpenJDK port
@@ -2006,6 +2436,21 @@ what a Java VM asks of the system, the audit against the kernel and C library, t
     - Verification ([in Java 8 (openjdk8)](architecture/openjdk.md#java-8-openjdk8))
   - [Several JDKs: the layout](architecture/openjdk.md#several-jdks-the-layout)
 
+### [The resource ledger (kernel)](architecture/resource-ledger.md)
+
+migration phase 2 of the driver framework: owners (a device node's identifier) on threads, deferred calls, timers, interrupts, heap blocks; ledger entries for DMA, device memory, firmware files and class registrations with back traces; the check after a node's removal; checking mode (driver.check=); the firmware service's additions; node-owned DMA attributes (Io.NodeDma); the ledger in /dev/devices, devices and Device Manager; the leaks USB unplug found and their fixes; the tests
+
+  - [Owners](architecture/resource-ledger.md#owners)
+  - [What it records](architecture/resource-ledger.md#what-it-records)
+  - [The check after removal](architecture/resource-ledger.md#the-check-after-removal)
+  - [Checking mode](architecture/resource-ledger.md#checking-mode)
+  - [The firmware service's additions](architecture/resource-ledger.md#the-firmware-services-additions)
+  - [Node-owned DMA attributes](architecture/resource-ledger.md#node-owned-dma-attributes)
+  - [What user space sees](architecture/resource-ledger.md#what-user-space-sees)
+  - [What USB unplug found](architecture/resource-ledger.md#what-usb-unplug-found)
+  - [Design corrections](architecture/resource-ledger.md#design-corrections)
+  - [Tests](architecture/resource-ledger.md#tests)
+
 ### [RetroArch](architecture/retroarch.md)
 
 The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context drivers on display server windows, keyboard and mouse input, the /dev/gamepads joypad driver, /dev/audio, the frontend's folders), the assets shipped, libOpenGL from Mesa, the test core and make retroarch-test
@@ -2016,6 +2461,32 @@ The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context dr
   - Folders ([in The drivers](architecture/retroarch.md#the-drivers))
 - [The test core](architecture/retroarch.md#the-test-core)
 - [Not there yet](architecture/retroarch.md#not-there-yet)
+
+### [Stop and start (kernel)](architecture/stop-and-start.md)
+
+migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted (the USB group: xHCI with detached nodes, per-interface unbind, the interface drivers) and which refuse (boot-set suppliers), PCI hot plug removal, the tests, what phase 3 found
+
+  - [The driver contract](architecture/stop-and-start.md#the-driver-contract)
+    - Deadlines ([in The driver contract](architecture/stop-and-start.md#the-driver-contract))
+  - [Device queues](architecture/stop-and-start.md#device-queues)
+  - [Class holds](architecture/stop-and-start.md#class-holds)
+  - [The display hold](architecture/stop-and-start.md#the-display-hold)
+  - [Device actions](architecture/stop-and-start.md#device-actions)
+  - [System sleep](architecture/stop-and-start.md#system-sleep)
+  - [Converted](architecture/stop-and-start.md#converted)
+  - [Not converted, and why](architecture/stop-and-start.md#not-converted-and-why)
+  - [PCI hot plug removal](architecture/stop-and-start.md#pci-hot-plug-removal)
+  - [Tests](architecture/stop-and-start.md#tests)
+  - [What phase 3 found](architecture/stop-and-start.md#what-phase-3-found)
+
+### [Class survey drivers: platform, virtio, network and display link](architecture/survey-drivers.md)
+
+As built: the class survey's remaining platform, virtio, network and display-link drivers (Intel PMC core, AMD PMF, AMD SFH, SteelSeries, igc, the virtio devices, DisplayPort alternate mode and MST), each read from Linux 7.3.7 and compared after; the diagnostic views (/dev/NAME, debugfs's equivalent)
+
+- [Diagnostic views](architecture/survey-drivers.md#diagnostic-views)
+- [Intel PMC core](architecture/survey-drivers.md#intel-pmc-core)
+- [AMD PMF](architecture/survey-drivers.md#amd-pmf)
+- [AMD sensor fusion hub](architecture/survey-drivers.md#amd-sensor-fusion-hub)
 
 ### [Touchpads](architecture/touchpad.md)
 
@@ -2029,6 +2500,7 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel 
   - Connecting a pin ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
   - The interrupt ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
 - [Intel GPIO](architecture/touchpad.md#intel-gpio)
+  - Broxton class SoCs ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
   - Communities and groups ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
   - ACPI numbers ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
   - Binding ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
@@ -2056,10 +2528,74 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel 
 - [Settings](architecture/touchpad.md#settings)
 - [Testing](architecture/touchpad.md#testing)
 
+### [USB-C DisplayPort (alternate mode)](architecture/usb-typec-displayport.md)
+
+DisplayPort over USB-C: the Type-C alternate mode bus, the DisplayPort alternate mode driver, UCSI's alternate modes and DP emulation, the out-of-band hotplug registry, Intel's Type-C ports (intel_tc.c) and AMD DCN 3.1's USB-C paths; what each target laptop does, the tests, what is left
+
+- [The pieces](architecture/usb-typec-displayport.md#the-pieces)
+- [Intel: the Type-C ports](architecture/usb-typec-displayport.md#intel-the-type-c-ports)
+- [Intel: Type-C in the modeset and hotplug](architecture/usb-typec-displayport.md#intel-type-c-in-the-modeset-and-hotplug)
+- [AMD: DCN 3.1's USB-C paths](architecture/usb-typec-displayport.md#amd-dcn-31s-usb-c-paths)
+- [What each target does](architecture/usb-typec-displayport.md#what-each-target-does)
+- [Tests](architecture/usb-typec-displayport.md#tests)
+- [Left](architecture/usb-typec-displayport.md#left)
+
+### [The Raspberry Pi 5's display (vc4)](architecture/vc4.md)
+
+the vc4 KMS driver on the BCM2712: the units, the HVS display lists and allocators, the HDMI encoder and CRTC order, brcmstb-i2c DDC and SCDC, the bind order, atomic commits, vblank and hotplug, the firmware hand-over and the HVS IOMMU, HDMI audio's link hook, the tests, what the driver logs on a Pi 5 and what is left
+
+- [The units](architecture/vc4.md#the-units)
+- [Binding](architecture/vc4.md#binding)
+- [Commits](architecture/vc4.md#commits)
+- [The firmware and the IOMMU](architecture/vc4.md#the-firmware-and-the-iommu)
+- [Tests](architecture/vc4.md#tests)
+- [What the driver logs on a Pi 5](architecture/vc4.md#what-the-driver-logs-on-a-pi-5)
+- [What is left](architecture/vc4.md#what-is-left)
+
 ### [Versions](architecture/versions.md)
 
 - [How the number moves](architecture/versions.md#how-the-number-moves)
 - [Milestones](architecture/versions.md#milestones)
+
+### [Qualcomm Atheros Wi-Fi (ath10k)](architecture/wireless-ath10k.md)
+
+the ath10k port for QCA9377, QCA6174 and QCA6164: probe and bring-up order, firmware and board files, stages, log lines, what Linux does that the port leaves out
+
+- [Qualcomm Atheros Wi-Fi (ath10k: QCA9377, QCA6174, QCA6164)](architecture/wireless-ath10k.md#qualcomm-atheros-wi-fi-ath10k-qca9377-qca6174-qca6164)
+  - [Units](architecture/wireless-ath10k.md#units)
+  - [Probe and bring-up (Linux's order)](architecture/wireless-ath10k.md#probe-and-bring-up-linuxs-order)
+  - [Connecting](architecture/wireless-ath10k.md#connecting)
+  - [Crash recovery and system sleep](architecture/wireless-ath10k.md#crash-recovery-and-system-sleep)
+  - [Firmware files](architecture/wireless-ath10k.md#firmware-files)
+  - [Options](architecture/wireless-ath10k.md#options)
+  - [WMI-TLV framing](architecture/wireless-ath10k.md#wmi-tlv-framing)
+  - [HTC credits](architecture/wireless-ath10k.md#htc-credits)
+  - [Checked against Linux, field by field](architecture/wireless-ath10k.md#checked-against-linux-field-by-field)
+  - [Log lines (tag `ath10k`)](architecture/wireless-ath10k.md#log-lines-tag-ath10k)
+  - [What the port leaves out (and why)](architecture/wireless-ath10k.md#what-the-port-leaves-out-and-why)
+
+### [Qualcomm Wi-Fi (ath11k)](architecture/wireless-ath11k.md)
+
+the ath11k port for QCA6390, WCN6855 (QCA2066, QCA6698AQ) and QCN9074: the MHI host, the IPC router and QMI, the firmware conversation, the HAL, copy engines, HTC, HTT's version and WMI to the unified ready event, the definitions generated from Linux's headers and the host tests that run Linux's own hal.c and wmi.c, what is left before an adapter
+
+- [Qualcomm 802.11ax Wi-Fi (ath11k: QCA6390, WCN6855, QCN9074)](architecture/wireless-ath11k.md#qualcomm-80211ax-wi-fi-ath11k-qca6390-wcn6855-qcn9074)
+  - [Units](architecture/wireless-ath11k.md#units)
+  - [Bring-up](architecture/wireless-ath11k.md#bring-up)
+  - [Log lines](architecture/wireless-ath11k.md#log-lines)
+  - [Firmware](architecture/wireless-ath11k.md#firmware)
+  - [Tests](architecture/wireless-ath11k.md#tests)
+  - [What is left](architecture/wireless-ath11k.md#what-is-left)
+
+### [Broadcom and Cypress FullMAC Wi-Fi (brcmfmac over SDIO)](architecture/wireless-brcmfmac.md)
+
+the brcmfmac port for the Raspberry Pi 4's and 5's CYW43455 over SDIO: the chip, the bus, the firmware files, BCDC, fwil and fweh, the preinit commands, the station (escan, connect, keys, power save, the CYW external SAE, the data path) and the wireless layer's FullMAC connect, the generated Linux values and the modelled chip test, what each log line on a Pi 5 means, what is left
+
+- [The port](architecture/wireless-brcmfmac.md#the-port)
+  - [The FullMAC connect](architecture/wireless-brcmfmac.md#the-fullmac-connect)
+- [Firmware](architecture/wireless-brcmfmac.md#firmware)
+- [Tests](architecture/wireless-brcmfmac.md#tests)
+- [What a Pi 5 logs](architecture/wireless-brcmfmac.md#what-a-pi-5-logs)
+- [What is left](architecture/wireless-brcmfmac.md#what-is-left)
 
 ### [Intel Wi-Fi data path audit](architecture/wireless-intel-audit.md)
 
@@ -2080,5 +2616,34 @@ the Intel driver's data path and the 802.11 layer's receive checks compared line
 - [The 802.11 layer (mac80211/rx.c, wpa.c)](architecture/wireless-intel-audit.md#the-80211-layer-mac80211rxc-wpac)
 - [Totals](architecture/wireless-intel-audit.md#totals)
 - [Bugs fixed](architecture/wireless-intel-audit.md#bugs-fixed)
+
+### [Realtek Wi-Fi (rtw88)](architecture/wireless-rtw88.md)
+
+the rtw88 driver (RTL8821CE): units, Linux's probe and power-on order, stages, firmware, data path (scan, A-MPDU, TX reports, watchdog), LPS/IPS, recovery, regulatory, coexistence with BT info, what differs from Linux and why, the log on real hardware
+
+- [Realtek Wi-Fi (rtw88: RTL8821CE)](architecture/wireless-rtw88.md#realtek-wi-fi-rtw88-rtl8821ce)
+  - [rtw88 units](architecture/wireless-rtw88.md#rtw88-units)
+  - [Linux's probe and power-on order](architecture/wireless-rtw88.md#linuxs-probe-and-power-on-order)
+  - [rtw88 stages](architecture/wireless-rtw88.md#rtw88-stages)
+  - [rtw88 data path](architecture/wireless-rtw88.md#rtw88-data-path)
+  - [rtw88 power saving](architecture/wireless-rtw88.md#rtw88-power-saving)
+  - [rtw88 coexistence](architecture/wireless-rtw88.md#rtw88-coexistence)
+  - [rtw88 against Linux](architecture/wireless-rtw88.md#rtw88-against-linux)
+  - [rtw88 tests](architecture/wireless-rtw88.md#rtw88-tests)
+  - [rtw88 throughput review (2026-12-24)](architecture/wireless-rtw88.md#rtw88-throughput-review-2026-12-24)
+  - [rtw88 on real hardware](architecture/wireless-rtw88.md#rtw88-on-real-hardware)
+
+### [Realtek Wi-Fi (rtw89)](architecture/wireless-rtw89.md)
+
+the rtw89 driver (RTL8852AE, RTL8852BE, RTL8852CE): units, stages, firmware, power tables, data path, what is left
+
+- [Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce)
+  - Channels ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Transmit power ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Receiving the signal ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - The station ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Scans ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Frames ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
+  - Not done yet ([in Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)](architecture/wireless-rtw89.md#realtek-wi-fi-rtw89-rtl8852ae-rtl8852be-rtl8852ce))
 
 <!-- index:end -->

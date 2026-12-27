@@ -54,7 +54,8 @@
   padding dwords so the tail always moves; and the boot self tests'
   commands (a store through the PPGTT, a PIPE_CONTROL post-sync write, a
   blitter fill and copy). Every sequence has a fixed
-  size, so the ring's room is known before writing. Pure: tested on the
+  size, so the ring's room is known before writing. A writer marked Gen9
+  gets Gen8's forms (Drivers.IntelGen8RingCommands). Pure: tested on the
   host.
 }
 unit Drivers.IntelRingCommands;
@@ -72,6 +73,9 @@ type
     Count: LongWord;
     Capacity: LongWord;
     Overflowed: Boolean;
+    { The commands are for a Gen9 engine (Drivers.IntelGen8RingCommands'
+      forms; set after BeginRingWriter). }
+    Gen9: Boolean;
   end;
 
 const
@@ -83,6 +87,10 @@ procedure EmitDword(var Writer: TRingWriter; Value: LongWord);
 { Caches and TLBs invalidated before a batch (with the AUX table's when
   AuxRegister is not 0). }
 procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+{ The render engine's EMIT_BARRIER (gen12_emit_flush_rcs with
+  EMIT_FLUSH | EMIT_INVALIDATE; gen8_emit_flush_rcs's full flush on
+  Gen9): caches flushed to memory, then invalidated. }
+procedure EmitRenderBarrier(var Writer: TRingWriter; AuxRegister: LongWord);
 { MI_BATCH_BUFFER_START of a batch at Address in the PPGTT. }
 procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);
 { The end of a job: caches flushed, Seqno written at GGTT address
@@ -110,7 +118,8 @@ procedure EmitFlush(var Writer: TRingWriter);
 implementation
 
 uses
-  Drivers.IntelEngineRegisters;
+  Drivers.IntelEngineRegisters,
+  Drivers.IntelGen8RingCommands;
 
 procedure BeginRingWriter(out Writer: TRingWriter; Dwords: PLongWord; Capacity: LongWord);
 begin
@@ -118,6 +127,7 @@ begin
   Writer.Count := 0;
   Writer.Capacity := Capacity;
   Writer.Overflowed := False;
+  Writer.Gen9 := False;
 end;
 
 procedure EmitDword(var Writer: TRingWriter; Value: LongWord);
@@ -164,7 +174,21 @@ begin
   EmitDword(Writer, 0);
 end;
 
-procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+{ gen12_emit_flush_rcs's flush PIPE_CONTROL (with FLUSH_L3 for
+  EMIT_FLUSH before 12.70; TGL has no MTL dummy PIPE_CONTROL). }
+procedure EmitRenderFlushControl(var Writer: TRingWriter; FlushL3: Boolean);
+var
+  Flags: LongWord;
+begin
+  Flags := PipeControlTileCacheFlush or PipeControlRenderTargetCacheFlush or PipeControlDepthCacheFlush or
+    PipeControlDepthStall or PipeControlDcFlushEnable or PipeControlFlushEnable or PipeControlStoreDataIndex or
+    PipeControlQwordWrite or PipeControlCsStall;
+  if FlushL3 then
+    Flags := Flags or PipeControlFlushL3;
+  EmitPipeControl(Writer, PipeControl0HdcPipelineFlush, Flags, ContextScratchOffset, 0);
+end;
+
+procedure EmitInvalidatePart(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
 var
   Flags: LongWord;
 begin
@@ -179,7 +203,7 @@ begin
   end
   else
   begin
-    Flags := MiFlushDw or MiFlushDwStoreIndex or MiFlushDwOperationStoreDword or MiInvalidateTlb;
+    Flags := MiFlushDwGen8 or MiFlushDwStoreIndex or MiFlushDwOperationStoreDword or MiInvalidateTlb;
     if EngineClass = IntelVideoClass then
       Flags := Flags or MiInvalidateBsd;
     EmitDword(Writer, Flags);
@@ -189,6 +213,32 @@ begin
   end;
   EmitAuxInvalidate(Writer, AuxRegister);
   EmitDword(Writer, PreparserDisable(False));
+end;
+
+procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+begin
+  if Writer.Gen9 then
+  begin
+    EmitGen8Flush(Writer, EngineClass, False);
+    Exit;
+  end;
+  { gen12_emit_flush_rcs: the AUX table's invalidation needs memory
+    traffic quiesced first (gen12_needs_ccs_aux_inv), so the flush
+    PIPE_CONTROL goes first even for EMIT_INVALIDATE alone. }
+  if (EngineClass = IntelRenderClass) and (AuxRegister <> 0) then
+    EmitRenderFlushControl(Writer, False);
+  EmitInvalidatePart(Writer, EngineClass, AuxRegister);
+end;
+
+procedure EmitRenderBarrier(var Writer: TRingWriter; AuxRegister: LongWord);
+begin
+  if Writer.Gen9 then
+  begin
+    EmitGen8Flush(Writer, IntelRenderClass, True);
+    Exit;
+  end;
+  EmitRenderFlushControl(Writer, True);
+  EmitInvalidatePart(Writer, IntelRenderClass, AuxRegister);
 end;
 
 procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);
@@ -206,6 +256,11 @@ procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass
 var
   Flags: LongWord;
 begin
+  if Writer.Gen9 then
+  begin
+    EmitGen8Breadcrumb(Writer, EngineClass, SeqnoAddress, Seqno, PreemptAddress);
+    Exit;
+  end;
   if EngineClass = IntelRenderClass then
   begin
     Flags := PipeControlCsStall or PipeControlTlbInvalidate or PipeControlTileCacheFlush or
@@ -217,12 +272,13 @@ begin
   end
   else
   begin
-    { A stalling flush, then the store. }
-    EmitDword(Writer, MiFlushDw);
+    { A stalling flush, then the store (__gen8_emit_flush_dw and
+      gen8_emit_ggtt_write: MI_FLUSH_DW + 1, four dwords each). }
+    EmitDword(Writer, MiFlushDwGen8);
     EmitDword(Writer, 0);
     EmitDword(Writer, 0);
     EmitDword(Writer, 0);
-    EmitDword(Writer, MiFlushDw or MiFlushDwOperationStoreDword);
+    EmitDword(Writer, MiFlushDwGen8 or MiFlushDwOperationStoreDword);
     EmitDword(Writer, SeqnoAddress or MiFlushDwUseGtt);
     EmitDword(Writer, 0);
     EmitDword(Writer, Seqno);
@@ -299,10 +355,11 @@ end;
 
 procedure EmitFlush(var Writer: TRingWriter);
 begin
+  { intel_migrate.c's i915_flush_dw (three dwords), then a no-op. }
   EmitDword(Writer, MiFlushDw);
   EmitDword(Writer, 0);
   EmitDword(Writer, 0);
-  EmitDword(Writer, 0);
+  EmitDword(Writer, MiNoop);
 end;
 
 end.

@@ -45,8 +45,9 @@ unit Drivers.E1000;
 
 interface
 
-{ Starts every supported Intel controller; returns how many. }
-function InitializeE1000Adapters: Integer;
+{ The driver of Intel's 8254x, 8257x/8258x and I21x Ethernet
+  controllers (e1000 and e1000e), by device ID. }
+procedure RegisterE1000Driver;
 
 implementation
 
@@ -62,6 +63,7 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.PciMessageInterrupts,
   Io.PciLineInterrupts,
   Io.PowerManagement,
@@ -72,7 +74,11 @@ uses
   Drivers.E1000.Models,
   Drivers.E1000.Hardware,
   Drivers.E1000.Rings,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciClassNetwork = $02;
@@ -86,6 +92,7 @@ type
     Pci: PPciDevice;
     Model: PE1000Model;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     Address: TEthernetAddress;
     Rings: TE1000Rings;
@@ -248,6 +255,52 @@ begin
   QueueDeferredCall(Card^.ServiceCall);
 end;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ The card quiet: receive and transmit off, its interrupts masked and
+  disconnected, the timers and deferred routines cancelled. }
+procedure StopCard(Card: PE1000Card);
+begin
+  Card^.IsSuspended := True;
+  StopE1000Rings(Card^.Rings);
+  DisableE1000ReceiveAndTransmit(Card^.Registers);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  CancelDeferredCall(Card^.WatchCall);
+  if Card^.UsesInterrupts then
+    DisconnectPciInterrupt(Card^.Pci, @HandleE1000Interrupt, Card);
+  Card^.UsesInterrupts := False;
+  { Nothing queues them any more; a run that set its timer again is
+    undone. }
+  CancelDeferredCall(Card^.ServiceCall);
+  CancelTimer(Card^.PollTimer);
+  CancelTimer(Card^.WatchTimer);
+end;
+
+procedure FreeCard(Card: PE1000Card);
+begin
+  FreeE1000Rings(Card^.Rings);
+  if Card^.Registers <> nil then
+    UnmapDeviceMemory(Card^.Registers, Card^.RegistersBytes);
+  FreeKernelMemory(Card);
+end;
+
+function StopE1000Device(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  StopCard(PE1000Card(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveE1000Device(Node: PDeviceNode);
+var
+  Card: PE1000Card;
+begin
+  Card := PE1000Card(Node^.DriverContext);
+  RemoveNetworkCard(@Card^.Card);
+  FreeCard(Card);
+  Node^.DriverContext := nil;
+end;
+
 { --- Finding cards ------------------------------------------------------------ }
 
 procedure ConnectInterrupt(Card: PE1000Card);
@@ -266,7 +319,7 @@ begin
     Card^.Card.InterruptDescription := 'polling';
 end;
 
-function StartCard(Pci: PPciDevice; Model: PE1000Model): Boolean;
+function StartCard(Node: PDeviceNode; Pci: PPciDevice; Model: PE1000Model): Boolean;
 var
   Card: PE1000Card;
   Bar: TPciBar;
@@ -280,7 +333,7 @@ begin
     Exit;
   Card^.Pci := Pci;
   Card^.Model := Model;
-  GetPciDmaAttributes(Pci, Card^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Card^.Dma);
   { The conventional PCI parts are given 32-bit addresses (as Linux
     does: 64-bit DMA is unreliable on some of them); the PCI Express
     ones take 64-bit addresses. }
@@ -288,18 +341,24 @@ begin
     LimitNetworkCardDma(Card^.Dma);
   PciEnableDevice(Pci, True);
   Card^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
+  Card^.RegistersBytes := Bar.SizeInBytes;
   if Card^.Registers = nil then
+  begin
+    FreeCard(Card);
     Exit;
+  end;
   if not ResetE1000(Card^.Registers, Model^.Family) then
     ReportFailure(Pci, 'the reset did not finish; going on');
   if not ReadE1000Address(Card^.Registers, Model^.Family, Pci^.FunctionNumber, Card^.Address) then
   begin
     ReportFailure(Pci, 'no valid station address');
+    FreeCard(Card);
     Exit;
   end;
   if not AllocateE1000Rings(Card^.Rings, Card^.Registers, @Card^.Card, Card^.Dma) then
   begin
     ReportFailure(Pci, 'not enough memory for the rings');
+    FreeCard(Card);
     Exit;
   end;
   InitializeDeferredCall(Card^.ServiceCall, @ServiceCard, Card);
@@ -317,11 +376,12 @@ begin
   Routines.SetMulticastFilter := nil;
   if not AddNetworkCard(@Card^.Card, Routines, Card, Card^.Address, Model^.Name) then
   begin
-    DisableE1000ReceiveAndTransmit(Card^.Registers);
-    StopE1000Rings(Card^.Rings);
     ReportFailure(Pci, 'the adapter could not be registered');
+    StopCard(Card);
+    FreeCard(Card);
     Exit;
   end;
+  Node^.DriverContext := Card;
   EnableE1000Receive(Card^.Registers);
   EnableInterrupts(Card);
   StartTimers(Card);
@@ -329,22 +389,28 @@ begin
   Result := True;
 end;
 
-function InitializeE1000Adapters: Integer;
+var
+  E1000Matches: array[0..MaximumE1000Models] of TDeviceMatch;
+  E1000Description: TDriverDescription;
+
+function StartE1000Device(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if StartCard(Node, PciOfNode(Node), PE1000Model(Node^.Match^.Data)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterE1000Driver;
 var
   Index: Integer;
-  Pci: PPciDevice;
-  Model: PE1000Model;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> IntelVendorId) or (Pci^.ClassCode <> PciClassNetwork) then
-      Continue;
-    Model := FindE1000Model(Pci^.DeviceId);
-    if (Model <> nil) and StartCard(Pci, Model) then
-      Inc(Result);
-  end;
+  for Index := 0 to E1000ModelCount - 1 do
+    E1000Matches[Index] := PciDeviceMatch(IntelVendorId, E1000ModelAt(Index)^.DeviceId, E1000ModelAt(Index));
+  E1000Matches[E1000ModelCount] := EndOfMatches;
+  RegisterPciDriver(E1000Description, 'e1000', @E1000Matches[0], DeviceServiceIoSystem, @StartE1000Device);
+  E1000Description.StopDevice := @StopE1000Device;
+  E1000Description.RemoveDevice := @RemoveE1000Device;
 end;
 
 end.

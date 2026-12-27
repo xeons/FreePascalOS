@@ -20,7 +20,8 @@
   Self tests of the platform: the AArch64 one checks its interrupt
   controller, address space identifiers and real-time clock; x86-64's
   checks its timers (the HPET, the calibration, Kernel.Arch.Timer-
-  SelfTest); the rest is covered by the other self tests.
+  SelfTest) and what the processor fixes rely on (Kernel.Arch.Processor-
+  FixesSelfTest); the rest is covered by the other self tests.
 }
 unit Kernel.Arch.PlatformSelfTest;
 
@@ -33,11 +34,13 @@ procedure RunPlatformSelfTest;
 implementation
 
 uses
-  Kernel.Arch.TimerSelfTest;
+  Kernel.Arch.TimerSelfTest,
+  Kernel.Arch.ProcessorFixesSelfTest;
 
 procedure RunPlatformSelfTest;
 begin
   RunTimerSelfTest;
+  RunProcessorFixesSelfTest;
 end;
 
 end.

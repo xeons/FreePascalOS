@@ -66,13 +66,19 @@ function TryAcquireSpinLockAtCurrentLevel(var Lock: TSpinLock): Boolean;
   spun for a while takes the lock anyway (the panic's output, its log
   flush and the emulator exit are best effort and must not hang). }
 procedure BreakSpinLocksForPanic;
+{ From now on the raising forms count the locks each thread holds
+  (TThreadControlBlock.HeldSpinLocks): once the boot processor's block
+  is in place (every processor sets its own before its first lock). }
+procedure StartSpinLockAccounting;
 function SpinLockIsHeld(var Lock: TSpinLock): Boolean;
 
 implementation
 
 uses
   Runtime.Atomic,
-  Kernel.Arch.Cpu;
+  Kernel.Arch.Cpu,
+  Kernel.Arch.ProcessorBlock,
+  Kernel.Threads;
 
 const
   LockIsFree = 0;
@@ -83,6 +89,23 @@ const
 
 var
   SpinLocksBreakable: Boolean = False;
+  SpinLockAccounting: Boolean = False;
+
+procedure StartSpinLockAccounting;
+begin
+  SpinLockAccounting := True;
+end;
+
+procedure CountHeldSpinLock(Delta: LongInt); inline;
+var
+  Thread: PThreadControlBlock;
+begin
+  if not SpinLockAccounting then
+    Exit;
+  Thread := PThreadControlBlock(ArchCurrentThreadBlock);
+  if Thread <> nil then
+    Inc(Thread^.HeldSpinLocks, Delta);
+end;
 
 procedure BreakSpinLocksForPanic;
 begin
@@ -133,6 +156,7 @@ function AcquireSpinLockAtLevel(var Lock: TSpinLock; Level: TPriorityLevel): TPr
 begin
   Result := RaisePriorityLevel(Level);
   AcquireSpinLockAtCurrentLevel(Lock);
+  CountHeldSpinLock(1);
 end;
 
 function AcquireSpinLock(var Lock: TSpinLock): TPriorityLevel;
@@ -142,6 +166,7 @@ end;
 
 procedure ReleaseSpinLock(var Lock: TSpinLock; PreviousLevel: TPriorityLevel);
 begin
+  CountHeldSpinLock(-1);
   ReleaseSpinLockAtCurrentLevel(Lock);
   LowerPriorityLevel(PreviousLevel);
 end;

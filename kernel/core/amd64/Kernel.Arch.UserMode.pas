@@ -49,6 +49,12 @@ implementation
 uses
   Kernel.Arch.DescriptorTables;
 
+var
+  { 1 on AMD Zen 1 (X86_BUG_DIV0, Kernel.Arch.AmdZenFixes): a division
+    of 0 by 1 before returning to user mode, so a program's division by
+    zero cannot see the kernel's last quotient. }
+  ClearDividerOnUserReturn: Byte; external name 'ArchClearDividerOnUserReturn';
+
 const
   UserInitialFlags = $202; { interrupts enabled, reserved bit 1 }
   PrivilegeLevelMask = 3;
@@ -62,6 +68,13 @@ asm
   push qword UserCodeSelector
   push rdi
   mov r11, rdx
+  cmp byte ptr [rip + ClearDividerOnUserReturn], 0
+  je @DividerCleared
+  xor eax, eax
+  xor edx, edx
+  mov ecx, 1
+  div ecx
+@DividerCleared:
 
   xor eax, eax
   xor ebx, ebx
@@ -88,6 +101,13 @@ end;
 procedure ArchEnterUserModeWithContext(Context: Pointer); assembler; nostackframe;
 asm
   cli
+  cmp byte ptr [rip + ClearDividerOnUserReturn], 0
+  je @DividerCleared
+  xor eax, eax
+  xor edx, edx
+  mov ecx, 1
+  div ecx
+@DividerCleared:
   push qword UserDataSelector
   push qword [rdi + 56]
   mov rax, [rdi + 136]

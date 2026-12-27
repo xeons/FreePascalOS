@@ -37,6 +37,11 @@
   The BCM2712's second controller of the same kind (sdio2) carries the
   Wi-Fi chip, described as a child node (wifi@1): it is no SD slot and
   is left alone.
+
+  A stop of the slot's driver (docs/architecture/stop-and-start.md)
+  puts both cfg registers back as they were found and unmaps the block
+  (RestoreBcm2712Slot, from the slot's removal): the next start sets
+  them up again.
 }
 unit Drivers.Sdhci.Bcm2712;
 
@@ -48,13 +53,27 @@ interface
 uses
   Io.PlatformDevices;
 
-{ The controller has an SDIO device below it in the tree (the Wi-Fi). }
+type
+  { The cfg block as mapped, and the two registers as found. }
+  TBcm2712SlotConfig = record
+    Registers: PByte;
+    Bytes: QWord;
+    PinsFound: LongWord;
+    ControlFound: LongWord;
+  end;
+
+{ The controller has an SDIO device below it in the tree (the Wi-Fi):
+  an SDIO slot (Drivers.Sdhci's, the card brought up with mmc_attach_sdio). }
 function Bcm2712SlotHoldsSdioDevice(Device: PPlatformDevice): Boolean;
 
 { Points the configuration block at SD timing and forces presence; the
   base clock the tree gives (0 if none). False if the block is not
   there (the slot is used anyway). }
-function PrepareBcm2712Slot(Device: PPlatformDevice; out TreeClockHertz: LongWord): Boolean;
+function PrepareBcm2712Slot(Device: PPlatformDevice; SdPins: Boolean; out TreeClockHertz: LongWord;
+  out Config: TBcm2712SlotConfig): Boolean;
+{ The cfg registers as found, the block unmapped (nothing if it was
+  never mapped). }
+procedure RestoreBcm2712Slot(var Config: TBcm2712SlotConfig);
 
 implementation
 
@@ -83,7 +102,7 @@ begin
   DebugBeginMessage;
   DebugWriteTag('sdhci');
   DebugWrite(@Device^.Path[0]);
-  DebugWriteLine(': an SDIO device (Wi-Fi) below it, not an SD slot: left alone');
+  DebugWriteLine(': an SDIO device (Wi-Fi) below it: an SDIO slot');
   DebugEndMessage;
 end;
 
@@ -105,18 +124,25 @@ begin
     Result := Hertz;
 end;
 
-function PrepareBcm2712Slot(Device: PPlatformDevice; out TreeClockHertz: LongWord): Boolean;
+function PrepareBcm2712Slot(Device: PPlatformDevice; SdPins: Boolean; out TreeClockHertz: LongWord;
+  out Config: TBcm2712SlotConfig): Boolean;
 var
-  Config: PByte;
+  Block: PByte;
   Length: QWord;
   Control: LongWord;
   Pins: LongWord;
 begin
   TreeClockHertz := TreeClock(Device);
   Result := False;
-  Config := PByte(MapPlatformMemory(Device, 1, Length));
-  if (Config = nil) or (Length < ConfigPinSelect + 4) then
+  Config.Registers := nil;
+  Config.Bytes := 0;
+  Config.PinsFound := 0;
+  Config.ControlFound := 0;
+  Block := PByte(MapPlatformMemory(Device, 1, Length));
+  if (Block = nil) or (Length < ConfigPinSelect + 4) then
   begin
+    if Block <> nil then
+      UnmapDeviceMemory(Block, Length);
     DebugBeginMessage;
     DebugWriteTag('sdhci');
     DebugWrite(@Device^.Path[0]);
@@ -124,23 +150,45 @@ begin
     DebugEndMessage;
     Exit;
   end;
-  Pins := PLongWord(Config + ConfigPinSelect)^;
-  PLongWord(Config + ConfigPinSelect)^ := (Pins and not LongWord(PinSelectMask)) or PinSelectSd;
-  Control := PLongWord(Config + ConfigControl)^;
-  PLongWord(Config + ConfigControl)^ := (Control and not ControlCardDetectTestLevel) or ControlCardDetectTestEnable;
+  Pins := PLongWord(Block + ConfigPinSelect)^;
+  { sdhci_brcmstb_cfginit_2712 leaves the pin select alone; the SD
+    card's slot is pointed at SD here (the firmware may leave it at
+    eMMC), the SDIO slot is not. }
+  if SdPins then
+    PLongWord(Block + ConfigPinSelect)^ := (Pins and not LongWord(PinSelectMask)) or PinSelectSd;
+  Control := PLongWord(Block + ConfigControl)^;
+  PLongWord(Block + ConfigControl)^ := (Control and not ControlCardDetectTestLevel) or ControlCardDetectTestEnable;
   FullMemoryBarrier;
+  Config.Registers := Block;
+  Config.Bytes := Length;
+  Config.PinsFound := Pins;
+  Config.ControlFound := Control;
   DebugBeginMessage;
   DebugWriteTag('sdhci');
   DebugWrite(@Device^.Path[0]);
   DebugWrite(': BCM2712 cfg: pin select 0x');
   DebugWriteHex(Pins, 1);
-  DebugWrite(' -> SD, ctrl 0x');
+  if SdPins then
+    DebugWrite(' -> SD');
+  DebugWrite(', ctrl 0x');
   DebugWriteHex(Control, 8);
   DebugWrite(' -> card forced present; tree clock ');
   DebugWriteDecimal(TreeClockHertz div 1000000);
   DebugWriteLine(' MHz');
   DebugEndMessage;
   Result := True;
+end;
+
+procedure RestoreBcm2712Slot(var Config: TBcm2712SlotConfig);
+begin
+  if Config.Registers = nil then
+    Exit;
+  PLongWord(Config.Registers + ConfigControl)^ := Config.ControlFound;
+  PLongWord(Config.Registers + ConfigPinSelect)^ := Config.PinsFound;
+  FullMemoryBarrier;
+  UnmapDeviceMemory(Config.Registers, Config.Bytes);
+  Config.Registers := nil;
+  Config.Bytes := 0;
 end;
 
 end.

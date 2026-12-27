@@ -41,6 +41,14 @@
 
   Commands go one at a time (a mutex), from threads (a command waits up
   to a second); the readings are a snapshot under a spin lock.
+
+  Its functions are sub-nodes of the controller's ACPI node (cros-ec-lpc)
+  by the controller's feature flags, as Linux's MFD cells
+  (Drivers.ChromeEcCells, Drivers.ChromeEcCellDrivers): the fans and
+  temperatures, the charge limit, the keyboard backlight and the USB-C
+  ports each answer only while their cell's driver runs. The cros-ec-lpc
+  driver stopping releases the controller (no port is touched until it
+  starts again: ReleaseFrameworkEc, RetakeFrameworkEc).
   Logged with [ec] and [battery].
 }
 unit Drivers.FrameworkEc;
@@ -51,7 +59,8 @@ unit Drivers.FrameworkEc;
 interface
 
 uses
-  Drivers.ChromeEcCommands;
+  Drivers.ChromeEcCommands,
+  Drivers.ChromeEcCells;
 
 const
   MaximumEcSensorName = 32;
@@ -92,6 +101,20 @@ function SetFrameworkFanDuty(Duty: LongWord): LongInt;
 function SendFrameworkEcCommand(Code: Word; Version: Byte; Parameters: PByte; ParameterLength: LongWord;
   Response: PByte; Capacity: LongWord; out ResponseLength: LongWord): LongInt;
 
+{ The controller was found at start (whether or not its driver runs). }
+function FrameworkEcWasFound: Boolean;
+{ Its cells, by the features it gave (Drivers.ChromeEcCells). }
+function FrameworkEcCells: TEcCells;
+{ The cros-ec-lpc driver stops: the running command finishes, then
+  nothing touches the controller; RetakeFrameworkEc when it starts
+  again (False if there is no controller). }
+procedure ReleaseFrameworkEc;
+function RetakeFrameworkEc: Boolean;
+{ A cell's driver runs (Drivers.ChromeEcCellDrivers); once any cell is
+  managed, a function answers only while its cell runs. }
+procedure SetEcCellRunning(Cell: TEcCell; Running: Boolean);
+function EcCellIsRunning(Cell: TEcCell): Boolean;
+
 implementation
 
 uses
@@ -121,6 +144,11 @@ var
   StateLock: TSpinLock;
   State: TFrameworkEcState;
   Present: Boolean = False;
+  Found: Boolean = False;
+  Features: TEcFeatures;
+  FeaturesKnown: Boolean;
+  CellsManaged: Boolean = False;
+  CellRunning: array[TEcCell] of Boolean;
 
 { --- Ports ------------------------------------------------------------------------ }
 
@@ -384,13 +412,36 @@ end;
 procedure PollFrameworkEc;
 var
   Map: TEcMemoryMap;
+  Read: Boolean;
 begin
   if not Present then
     Exit;
-  ReadWholeEcMemoryMap(Ports, Map);
+  { Under the command lock: a released controller is not read. }
+  AcquireMutex(CommandLock);
+  Read := Present;
+  if Read then
+    ReadWholeEcMemoryMap(Ports, Map);
+  ReleaseMutex(CommandLock);
   { A map gone blank (the controller resetting): keep the last reading. }
-  if MemoryMapHasSignature(Map) then
+  if Read and MemoryMapHasSignature(Map) then
     TakeMemoryMap(Map);
+end;
+
+{ EC_CMD_GET_FEATURES: two words of EC_FEATURE_* bits. }
+procedure ReadFeatures;
+var
+  Answer: array[0..7] of Byte;
+  Length: LongWord;
+begin
+  ZeroMemory(@Features, SizeOf(Features));
+  FeaturesKnown := (Command(EcCommandGetFeatures, 0, nil, 0, @Answer[0], SizeOf(Answer), Length) =
+    EcResultSuccess) and (Length >= 8);
+  if not FeaturesKnown then
+    Exit;
+  Features[0] := LongWord(Answer[0]) or (LongWord(Answer[1]) shl 8) or (LongWord(Answer[2]) shl 16) or
+    (LongWord(Answer[3]) shl 24);
+  Features[1] := LongWord(Answer[4]) or (LongWord(Answer[5]) shl 8) or (LongWord(Answer[6]) shl 16) or
+    (LongWord(Answer[7]) shl 24);
 end;
 
 { --- Finding it --------------------------------------------------------------------------- }
@@ -473,6 +524,7 @@ begin
   ZeroMemory(@State, SizeOf(State));
   State.FanDuty := EcFanAutomatic;
   ReadVersion;
+  ReadFeatures;
   State.HasChargeLimit := ReadChargeLimit(Limit);
   State.ChargeLimitPercent := Limit;
   TakeMemoryMap(Map);
@@ -481,6 +533,7 @@ begin
   State.Present := True;
   ReleaseSpinLock(StateLock, PreviousLevel);
   Present := True;
+  Found := True;
   if State.HasChargeLimit then
   begin
     DebugBeginMessage;
@@ -507,6 +560,57 @@ begin
   PreviousLevel := AcquireSpinLock(StateLock);
   State := Drivers.FrameworkEc.State;
   ReleaseSpinLock(StateLock, PreviousLevel);
+  State.Present := State.Present and Present;
+  { What a stopped cell answers for is not known. }
+  if not EcCellIsRunning(EcCellHwmon) then
+  begin
+    ZeroMemory(@State.Sensors, SizeOf(State.Sensors));
+    State.FanDuty := EcFanAutomatic;
+  end;
+  if not EcCellIsRunning(EcCellChargeControl) then
+    State.HasChargeLimit := False;
+end;
+
+function FrameworkEcWasFound: Boolean;
+begin
+  Result := Found;
+end;
+
+function FrameworkEcCells: TEcCells;
+begin
+  if not Found then
+    Exit([]);
+  Result := EcCellsOf(Features, FeaturesKnown, State.HasChargeLimit);
+end;
+
+procedure ReleaseFrameworkEc;
+begin
+  if not Found then
+    Exit;
+  AcquireMutex(CommandLock);
+  Present := False;
+  ReleaseMutex(CommandLock);
+end;
+
+function RetakeFrameworkEc: Boolean;
+begin
+  if not Found then
+    Exit(False);
+  AcquireMutex(CommandLock);
+  Present := True;
+  ReleaseMutex(CommandLock);
+  Result := True;
+end;
+
+procedure SetEcCellRunning(Cell: TEcCell; Running: Boolean);
+begin
+  CellsManaged := True;
+  CellRunning[Cell] := Running;
+end;
+
+function EcCellIsRunning(Cell: TEcCell): Boolean;
+begin
+  Result := not CellsManaged or CellRunning[Cell];
 end;
 
 { --- Controls ------------------------------------------------------------------------------- }
@@ -520,7 +624,7 @@ var
   Read: LongWord;
   PreviousLevel: TPriorityLevel;
 begin
-  if not Present or not State.HasChargeLimit then
+  if not Present or not State.HasChargeLimit or not EcCellIsRunning(EcCellChargeControl) then
     Exit(ErrorNotFound);
   if (Percent < ChargeLimitLowest) or (Percent > 100) then
     Exit(ErrorInvalidArgument);
@@ -558,7 +662,7 @@ var
   Code: LongInt;
   PreviousLevel: TPriorityLevel;
 begin
-  if not Present then
+  if not Present or not EcCellIsRunning(EcCellHwmon) then
     Exit(ErrorNotFound);
   if (Duty > 100) and (Duty <> EcFanAutomatic) then
     Exit(ErrorInvalidArgument);

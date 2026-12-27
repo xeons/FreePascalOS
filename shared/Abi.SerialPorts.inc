@@ -140,6 +140,15 @@ const
   SerialKindPl011 = 3;
   { A Synopsys DesignWare APB UART (16550 compatible). }
   SerialKindDesignWare = 4;
+  { USB serial adapters, driven from user mode through the relay
+    (Relay.SerialClass, the usb-serial driver package): CDC ACM (modems,
+    microcontroller boards), FTDI, Silicon Labs CP210x, WCH CH340/CH341,
+    Prolific PL2303. ControlSerialGetAddress answers the device node. }
+  SerialKindUsbCdcAcm = 5;
+  SerialKindUsbFtdi = 6;
+  SerialKindUsbCp210x = 7;
+  SerialKindUsbCh34x = 8;
+  SerialKindUsbPl2303 = 9;
 
   { Capabilities. }
   { Its registers are I/O ports (ControlSerialGetAddress). }
@@ -155,3 +164,7 @@ const
   SerialCapabilityModemLines = $10;
   { The loopback of ControlSerialSetLoopback. }
   SerialCapabilityLoopback = $20;
+  { A USB adapter: bytes move in USB transfers (a millisecond or more
+    apart), and the device may be unplugged (then every call fails
+    ErrorNoDevice). }
+  SerialCapabilityUsb = $40;

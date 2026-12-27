@@ -2,8 +2,15 @@
 
 <!-- summary: DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration -->
 
-Status: **DRAFT. A design under discussion, not implemented; nothing
-here is decided yet.** This is a part of the
+Status: **DRAFT. A design under discussion; stage U0 (kernel
+groundwork), stage U1 (USB interface grants, the driver index,
+qmk-backlight and gamepad-vendor in user mode) and stage U2 (stream
+pools, isochronous transfers and alternate settings through rings, the
+camera class relay, usb-video in user mode) are built, see
+[U0 as built](driver-framework-user-mode-u0.md),
+[U1 as built](driver-framework-user-mode-u1.md) and
+[U2 as built](driver-framework-user-mode-u2.md), with the corrections
+they made to this design. The rest is not decided yet.** This is a part of the
 [driver framework](driver-framework.md) design. The main note's "User-mode drivers" section is its summary. The
 other parts are the [class survey](driver-framework-classes.md), the
 [comparison with other systems](driver-framework-comparison.md) and the
@@ -89,8 +96,9 @@ the stronger the case:
 ### By class
 
 "Kernel" means kernel mode stays the default; "user" that the design
-puts the driver in a driver host; "later" that it is kernel mode today
-and a candidate once the earlier phases have proved the cost.
+puts the driver in a driver host. The rows the design first left
+"later" (kernel mode, a candidate once the earlier phases had proved
+the cost) were decided at U6 with measurements, and say so.
 
 | Class | Default | Why |
 |---|---|---|
@@ -100,8 +108,8 @@ and a candidate once the earlier phases have proved the cost.
 | Boot keyboard and mouse (USB HID boot devices, PS/2), I2C-HID touchpad | kernel | boot menu, debug shell, console; touchpad sits on kernel I2C and is needed at the login screen even if the driver service is down |
 | GPU and display (Intel, AMD, virtio-gpu), backlight | kernel | page flip and submission budgets; the user-mode half already exists (Mesa) |
 | Ethernet, Wi-Fi, virtio-net | kernel | receive path budget; network boot |
-| Bluetooth transport and HCI, L2CAP | kernel for now | sound and input paths; see "Bluetooth profiles" below |
-| HD Audio, ACP, HDMI audio | kernel for now | sound period deadlines; later candidates |
+| Bluetooth transport and HCI, L2CAP | kernel | sound and input paths; see "Bluetooth profiles" below |
+| HD Audio, ACP, HDMI audio | kernel (decided at U6) | sound period deadlines; the mixer and the display drivers are kernel ([U6](driver-framework-user-mode-u6.md)) |
 | Embedded controller, platform (PMC), GPIO, I2C controllers, USB4, Type-C port control | kernel | under other kernel drivers; in the suspend path |
 | TPM, hardware random numbers, RTC, watchdog | kernel | used by the kernel itself (measured boot later, entropy, the clock, panic reboot) |
 | **USB HID gadgets and vendor HID protocols** (lighting such as the QMK/VIA keyboard backlight, macropads, vendor gamepads: Xbox GIP, DualSense, Switch Pro; sensor hubs) | **user** | untrusted parsing, vendor-specific code, 1 kHz at most |
@@ -110,14 +118,14 @@ and a candidate once the earlier phases have proved the cost.
 | **Fingerprint readers** (the Framework's Goodix) | **user** | no Linux kernel driver exists; libfprint drives it over USB |
 | **Smart card readers (CCID)**, **NFC** | **user** | as on Linux (pcsc-lite's CCID driver; neard) |
 | **USB serial adapters** (CDC ACM, FTDI, CP210x, CH34x) | **user** | low rate; many quirky chips |
-| **USB network dongles and phone tethering** (CDC ECM/NCM, RNDIS) | **user, later** | hundreds of megabits at most and batchable; kernel first if network boot over a dongle is wanted |
+| USB network dongles and phone tethering (CDC ECM/NCM, RNDIS) | kernel (decided at U6) | the user-mode bulk path measured below a gigabit dongle, and received frames would cross twice; network boot over a dongle ([U6](driver-framework-user-mode-u6.md)) |
 | **WWAN modems** (MBIM/QMI control) | **user** | control protocols are user space on Linux too (ModemManager); the data path is a network adapter published through the relay |
 | **Firmware update** (capsule staging aside), device flashing tools | **user** | rare, risky, vendor-specific |
 | **Sensors** (ambient light, accelerometer, lid angle through HID sensor hubs) | **user** | a few samples a second |
-| **Card readers** (Realtek RTS5261 and relatives) | **user, later** | not on the boot path; needs PCI grants with DMA |
-| **USB audio** | **later** | needs the 1 ms isochronous budget measured first |
-| **HD Audio, ACP** | **later** | Fuchsia runs its audio drivers in user mode; not before USB audio has proved the budget |
-| **Bluetooth profiles** (SDP, RFCOMM, HFP, A2DP and its SBC encoder, GATT, HOGP) | **later** | see below |
+| **Card readers** (Realtek RTS5261 and relatives) | **user** (U5: `rtsx-pci`) | not on the boot path; needs PCI grants with DMA |
+| USB audio | kernel (decided at U6) | the budget measured and met (99.9th percentile under 0.5 ms against 5 ms periods), but the periods go from the kernel's mixer to the kernel's xHCI driver: a host between them buys little ([U6](driver-framework-user-mode-u6.md)) |
+| HD Audio, ACP | kernel (decided at U6) | as USB audio; HDMI audio is tied to the display drivers ([U6](driver-framework-user-mode-u6.md)) |
+| **Bluetooth profiles** (SDP, AVDTP and A2DP setup, AVRCP, the HFP and HSP AT layer, GATT, HOGP) | **user** (the Bluetooth service, 2026-12-26) | they parse bytes a remote device chose, as BlueZ's bluetoothd does on Linux; the parts with deadlines or needed without the service stay kernel: RFCOMM, SCO voice links, the A2DP media stream and its SBC encoder, classic HID (hidp); see below |
 
 **Bluetooth profiles.** Today the whole stack is in the kernel
 (`kernel/bluetooth`: HCI, L2CAP, pairing, SDP, RFCOMM, the hands-free
@@ -131,7 +139,33 @@ parses bytes a remote device chose, so it is a good candidate for a
 process. Proposal: keep the transport, HCI, L2CAP, pairing and voice
 links in the kernel; move the profiles into the Bluetooth service as
 an L2CAP client (a new L2CAP channel device), in the last migration
-phase. Open question 7.
+phase. Open question 7. Decided at U6
+([U6 as built](driver-framework-user-mode-u6.md)) to keep the stack
+whole, then reversed (2026-12-26, the user's decision) with the split
+Linux and BlueZ have, which answers both of U6's reasons:
+
+- **In the kernel** (as `net/bluetooth`): HCI and the transports,
+  L2CAP (with LE credit based channels), SMP pairing and the keys,
+  SCO voice links, RFCOMM, classic HID (`hidp`: a bonded keyboard
+  reconnects and types at boot with the service down, its report
+  descriptor given by the service once and kept), and the A2DP media
+  stream with its SBC encoder fed by the mixer: AVDTP is negotiated in
+  the service, which hands the media channel to the kernel with the
+  configuration, so no audio period crosses into a process. The voice
+  link likewise: the service's AT side binds it, the samples stay in
+  the kernel.
+- **In the Bluetooth service** (as bluetoothd): SDP client and server,
+  AVDTP signalling and A2DP setup, AVRCP, the HFP and HSP AT layer,
+  the GATT client, the battery service and HOGP (a user-mode HID device,
+  `/dev/uhid` as Linux's uhid, parsed by the kernel's HID core).
+- **Between them**: `/dev/l2cap` and `/dev/rfcomm` (as Linux's L2CAP
+  and RFCOMM sockets), `/dev/uhid`, the A2DP hand-off, and the voice
+  binding; channels the service keeps survive its restart, so classic
+  HID stays connected and a playing stream goes on while it restarts
+  ([bluetooth.md](bluetooth.md), "Profiles in the service").
+
+An LE keyboard or mouse (HOGP) needs the service, as on Linux; the
+service starts before the login (the service manager's `after`).
 
 ### Dual-mode drivers
 
@@ -515,7 +549,7 @@ interface with the checks moved into the kernel.
 | **USB interface** | control transfers addressed to the interface or its endpoints, and standard requests to the device that don't change shared state; bulk, interrupt and isochronous transfers on the interface's endpoints; selecting an alternate setting; clearing a halt; reading every descriptor | `SET_CONFIGURATION` and `SET_ADDRESS`; transfers on other interfaces' endpoints; a port reset unless the grant covers every interface of the device (a whole-device grant) |
 | **USB device** (whole) | the above for all interfaces, choosing the configuration, port reset, power requests (remote wake, link power management hints) | touching the hub or other devices |
 | **HID device** (USB, I2C or Bluetooth below it; the kernel's transport driver stays) | the report descriptor, input reports as a stream, get and set of feature and output reports, idle and protocol requests | reports of top-level collections the grant doesn't cover (a keyboard's lighting interface is granted; its boot keyboard collection stays with the kernel driver) |
-| **I2C device** | transfers (write, read, combined) to the device's address or addresses; its interrupt as an interrupt object; its reset and power GPIO lines and power state through the power calls | other addresses; bus speed changes beyond the device's ACPI or device-tree setting |
+| **I2C device** | transfers (write, read, combined) and SMBus transactions to the device's address (one; U4); its interrupt as an interrupt object; its reset and power GPIO lines and power state through the power calls | other addresses; bus speed changes beyond the device's ACPI or device-tree setting |
 | **SPI device** | transfers with its chip select, at up to its described speed and mode | other chip selects |
 | **GPIO lines** | read, write and direction of the lines the node's resources list; edge or level interrupts as interrupt objects | other lines; pin function changes |
 | **ACPI device** | evaluating the methods the manifest lists, under the device's own scope (`_DSM` with listed UUIDs, a named control method); notifications as events | any other path; `_PSx`, `_ON`, `_OFF` (power goes through the power calls); operation regions directly |
@@ -843,7 +877,7 @@ question of whether the kernel's state survived.
    | block | reads, writes, discards and flushes are **held and sent again** to the new instance | they are idempotent, and the file system above must not see an error for a recoverable fault. MINIX 3 recovers block drivers the same way |
    | network | transmits are dropped; the adapter reports link down, then up | protocols above retransmit; a replayed packet would be stale |
    | sound | the stream is stopped and restarted at the current position, with silence for the gap | replaying old periods would only add delay |
-   | camera | frames in flight are dropped; streaming restarts with the mode the client had set | |
+   | camera | frames in flight are dropped; streaming restarts with the mode and controls the client had set, replayed by the relay; if that fails the client's wait fails with `ErrorIo` and it starts again | built in U2 |
    | input, gamepads, sensors | nothing to replay; state is re-read after restart | |
    | lights | the last values set are applied again by the relay | so a keyboard backlight comes back as it was |
    | serial | failed with `ErrorDeviceReset` | a byte stream can't be replayed safely: the device may have acted on half of it |
@@ -906,15 +940,15 @@ harness that replaces these with real figures per machine.
 | Keyboard, mouse, gamepad (USB HID) | 1 ms to 8 ms reports (125 Hz to 1 kHz; some mice 8 kHz) | at most 200 µs added from interrupt to event queue at the 99.9th percentile | user mode fits at up to 1 kHz. 8 kHz mice report in bursts that batch into one wake-up; if that fails the budget, the generic HID pointer path stays in the kernel, which it does anyway for boot |
 | Touchpad (I2C-HID) | 7 to 10 ms reports | same | fits, but stays in the kernel (see the table above) |
 | Camera (UVC) | 16 to 33 ms a frame; isochronous transfers complete every 1 ms in batches | one wake-up per completed batch of isochronous packets, no copy | fits easily |
-| USB audio | 1 ms service interval; periods of 5 to 10 ms | wake-up jitter under 500 µs at real-time priority, no copy | should fit; must be measured before the move |
-| HD Audio | periods of 5 to 10 ms, one interrupt a period | same | fits on paper; not before USB audio |
+| USB audio | 1 ms service interval; periods of 5 to 10 ms | wake-up jitter under 500 µs at real-time priority, no copy | measured at U6: 10 to 88 µs median, under 0.5 ms at the 99.9th percentile, no period missed; fits, stays in the kernel |
+| HD Audio | periods of 5 to 10 ms, one interrupt a period | same | fits on paper; stays in the kernel (U6) |
 | Printers, scanners, fingerprint, smart cards, NFC, lighting, firmware update | seconds | none | fits |
 | USB serial | up to a few megabaud | 1 ms batches | fits |
 | USB mass storage (UAS) | 50 to 200 µs a command, 400 MB/s and more | 10 to 20 µs a command is 10 to 20 percent | stays in the kernel (also boot set) |
 | NVMe | 10 to 20 µs a command, up to a million a second | a hop would double the latency | kernel |
-| SD card readers | 300 MB/s at best, milliseconds a command | negligible | fits (later) |
+| SD card readers | 300 MB/s at best, milliseconds a command | negligible | fits; user mode since U5 (`rtsx-pci`) |
 | Ethernet at 1 to 2.5 Gb/s | 80,000 to 200,000 packets a second | only with batching: 64 packets a wake-up, pools mapped for DMA | possible, as the seL4 and Fuchsia network drivers show, but the receive path into the kernel's stack then crosses twice. Kernel |
-| USB network dongles, tethering | under 100,000 packets a second, already batched by NCM | batched | fits (later) |
+| USB network dongles, tethering | under 100,000 packets a second, already batched by NCM | batched | measured at U6 through libusb: 27 to 29 MB/s in 1 KiB reads in QEMU, against 40 to 47 MB/s in the kernel; kernel |
 | Wi-Fi | as Ethernet, plus firmware timing | | kernel |
 | GPU | page flip deadlines under 1 ms, submission rates of thousands a second | | kernel |
 
@@ -1192,6 +1226,9 @@ driver service and `driverhost`; `libdriver` with the replay bus;
 twin of the I/O self test's driver, exercising completion, cancel,
 deadlines, crash and restart in QEMU.
 
+Built so far, with the corrections U0 made to this design: see
+[user-mode drivers: U0 as built](driver-framework-user-mode-u0.md).
+
 **U1. USB and HID grants; the first real drivers.**
 - First: the **QMK/VIA keyboard backlight**
   (`Drivers.QmkKeyboardBacklight`, `Drivers.QmkVia`). It is small, it
@@ -1206,10 +1243,18 @@ deadlines, crash and restart in QEMU.
 - The measurement harness (interrupt to event latency, both modes).
 - `crash-every` tests for both.
 
+Built, with the corrections U1 made to this design: see
+[user-mode drivers: U1 as built](driver-framework-user-mode-u1.md).
+
 **U2. Streams.** Stream pools and isochronous transfers through rings.
 The **USB camera driver** moves (`Drivers.UsbVideo*`, `Drivers.Uvc*`).
 The camera framework's device ABI is unchanged; `make camera-test`
 gains replay captures.
+
+Built, with the corrections U2 made to this design (two pools, the
+grant's and the class's; alternate settings as a ring operation; a
+grant covering a function): see
+[user-mode drivers: U2 as built](driver-framework-user-mode-u2.md).
 
 **U3. Drivers that are new anyway**, written for user mode from the
 start, none of which exist today: USB serial adapters (CDC ACM, FTDI,
@@ -1219,9 +1264,17 @@ way of a libfprint port over the libusb back end, or a native driver:
 open question 8); CCID smart card readers; raw access for
 applications and the libusb port.
 
+Built but for raw access and libusb, with the corrections U3 made
+(class service drivers; a native fingerprint driver, settling open
+question 8; the native print service instead of CUPS): see
+[user-mode drivers: U3 as built](driver-framework-user-mode-u3.md).
+
 **U4. I2C, GPIO, ACPI and HID-sensor grants.** The HID sensor drivers
 (`Drivers.HidSensors`, `Drivers.HidAmbientLight`) move; NFC and other
 I2C peripherals become possible. The touchpad stays where it is.
+Built: [U4 as built](driver-framework-user-mode-u4.md) (the sensor hub
+moved as a `hid.sensor-hub` sub-node of the transport with a dual-mode
+driver; grants are one address; read-only memories are a class).
 
 **U5. PCI grants: registers, interrupts, DMA.** Needs DMA remapping in
 the IOMMU drivers, which is a project of its own (class survey,
@@ -1231,10 +1284,22 @@ drivers, since neither exists today and both are trivial); then a
 user-mode build of an existing simple DMA driver (AC'97 or the RTL8139)
 purely as a test of the DMA path under `crash-every`; then the first
 real one: the Realtek card reader.
+Built: [U5 as built](driver-framework-user-mode-u5.md) (a policy sent
+after its function was bound is taken late; DMA needs interrupt
+remapping and a group of one; INTx needs the disable bit; the function
+is reset at bind, as VFIO's; the card reader with the kernel's MMC/SD
+core built into libdriver, its accesses replayed against Linux's own
+code; an input device's lock lights in protocol 1.6).
 
 **U6. Evaluate the "later" rows** with measurements from the dual-mode
 drivers: USB audio; USB network dongles; Bluetooth profiles into the
 Bluetooth service; possibly HD Audio.
+
+Built: [U6 as built](driver-framework-user-mode-u6.md) (all four stay
+in the kernel: USB audio's budget is met but its periods go from the
+kernel's mixer to the kernel's xHCI driver; the user-mode bulk path is
+below a gigabit dongle; Bluetooth audio and input; HD Audio after USB
+audio).
 
 **Never planned to move:** the boot set, GPUs, Wi-Fi, Ethernet, host
 controllers and bus drivers, the embedded controller and platform
@@ -1298,8 +1363,9 @@ drivers.
    about kernel ends.
 6. **I/O permission bitmap** for port I/O: leave out for good, or
    needed for some device on the target machines?
-7. **Bluetooth profiles:** move them to the service as proposed, or
-   leave the stack whole in the kernel since it works?
+7. **Bluetooth profiles:** resolved (2026-12-26): moved to the
+   Bluetooth service with Linux's split (above, "Bluetooth profiles"),
+   reversing U6's decision.
 8. **Fingerprint:** port libfprint (LGPL, C, wide device support) or
    write a native driver for the one reader the Framework has?
 9. **Dual mode's coding subset.** Is keeping some user-mode drivers to

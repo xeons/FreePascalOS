@@ -44,14 +44,24 @@
   An engine that stopped making progress (docs/architecture/intel-graphics.md, "Hangs"):
   its state is logged (head, tail, active head, the execlist status, the
   error status, the instruction being parsed), it is asked to get ready
-  (RING_RESET_CTL, 700 us), reset through its GDRST domain (twice, each
-  acknowledged within 2 ms), started again with its workarounds, and the
+  (RING_RESET_CTL, 700 us; after a catastrophic error the hardware clears
+  that instead), reset through its GDRST domain (twice, each
+  acknowledged within 2 ms, then 50 us to settle), started again with its
+  workarounds, and the
   context it was running (the active port, as the CSB said; else the
   pending one; else the context waiting longest) is guilty: its requests
   fail with ECANCELED. The other contexts keep their work: their images
   were saved when they left the engine, and they go back into the ports.
   An engine that will not reset is marked not started: its jobs fail
   from then on.
+
+  Each reset is reported to the GPU's 'engine' health reporter
+  (driver-framework-recovery.md, "Health reporters"): the reset is its
+  recovery, done already, so the reporter's recovery looks whether
+  every engine runs. One that does not (an engine that would not reset,
+  where i915 goes on to a full GT reset and wedges the GPU if that
+  fails) goes on to the device's recovery: the driver restarted around
+  a function level reset.
 }
 unit Drivers.IntelEngineReset;
 
@@ -67,11 +77,17 @@ uses
 procedure LogIntelEngineState(Gpu: PIntelGpu; Engine: PIntelEngine; Why: PChar);
 { Resets a hung engine; False if it would not. }
 function ResetIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
+{ The GPU's 'engine' health reporter, as the GT starts. Passive level. }
+procedure RegisterIntelEngineReporter(Gpu: PIntelGpu);
 
 implementation
 
 uses
   Abi.SystemCalls,
+  Runtime.Text,
+  Io.TextBuffers,
+  Io.DeviceNodes,
+  Io.HealthReporters,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Mutex,
@@ -90,17 +106,27 @@ const
   ReadyWaitMicroseconds = 700;
   DomainWaitMicroseconds = 2000;
   ResetRepeats = 2;
+  SettleMicroseconds = 50;
 
-procedure LogRegister(Gpu: PIntelGpu; Engine: PIntelEngine; Name: PChar; Offset: LongWord);
-begin
-  DebugWrite(' ');
-  DebugWrite(Name);
-  DebugWrite('=0x');
-  DebugWriteHex(IntelRead32(Gpu^.Mmio, Engine^.Base + Offset), 8);
-end;
+const
+  LoggedRegisterCount = 15;
+  LoggedRegisters: array[0..LoggedRegisterCount - 1] of LongWord = (RingHead, RingTail, RingStart, RingControl,
+    RingActiveHead, RingMiMode, RingModeGen7, RingExeclistStatusLow, RingExeclistStatusHigh, RingErrorStatus,
+    RingErrorIdentity, RingInstructionParser, RingInstructionDone, RingBatchAddress, RingContextStatusPointer);
+  LoggedRegisterNames: array[0..LoggedRegisterCount - 1] of PChar = ('HEAD', 'TAIL', 'START', 'CTL', 'ACTHD',
+    'MI_MODE', 'MODE', 'EXECLIST_STATUS', 'EXECLIST_STATUS_HI', 'ESR', 'EIR', 'IPEHR', 'INSTDONE', 'BBADDR',
+    'CSB_PTR');
+  { The registers on the first line. }
+  FirstLineRegisters = 7;
 
 procedure LogIntelEngineState(Gpu: PIntelGpu; Engine: PIntelEngine; Why: PChar);
+var
+  Values: array[0..LoggedRegisterCount - 1] of LongWord;
+  Index: LongInt;
 begin
+  { Read before the message opens. }
+  for Index := 0 to LoggedRegisterCount - 1 do
+    Values[Index] := IntelRead32(Gpu^.Mmio, Engine^.Base + LoggedRegisters[Index]);
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite(Engine^.Name);
@@ -124,31 +150,24 @@ begin
   DebugWrite(' preemptions, ');
   DebugWriteDecimal(Engine^.Timeslices);
   DebugWriteLine(' timeslices');
-  DebugWrite('      ');
-  LogRegister(Gpu, Engine, 'HEAD', RingHead);
-  LogRegister(Gpu, Engine, 'TAIL', RingTail);
-  LogRegister(Gpu, Engine, 'START', RingStart);
-  LogRegister(Gpu, Engine, 'CTL', RingControl);
-  LogRegister(Gpu, Engine, 'ACTHD', RingActiveHead);
-  LogRegister(Gpu, Engine, 'MI_MODE', RingMiMode);
-  LogRegister(Gpu, Engine, 'MODE', RingModeGen7);
-  DebugWriteLine('');
-  DebugWrite('      ');
-  LogRegister(Gpu, Engine, 'EXECLIST_STATUS', RingExeclistStatusLow);
-  LogRegister(Gpu, Engine, 'EXECLIST_STATUS_HI', RingExeclistStatusHigh);
-  LogRegister(Gpu, Engine, 'ESR', RingErrorStatus);
-  LogRegister(Gpu, Engine, 'EIR', RingErrorIdentity);
-  LogRegister(Gpu, Engine, 'IPEHR', RingInstructionParser);
-  LogRegister(Gpu, Engine, 'INSTDONE', RingInstructionDone);
-  LogRegister(Gpu, Engine, 'BBADDR', RingBatchAddress);
-  LogRegister(Gpu, Engine, 'CSB_PTR', RingContextStatusPointer);
-  DebugWriteLine('');
+  for Index := 0 to LoggedRegisterCount - 1 do
+  begin
+    if (Index = 0) or (Index = FirstLineRegisters) then
+      DebugWrite('      ');
+    DebugWrite(' ');
+    DebugWrite(LoggedRegisterNames[Index]);
+    DebugWrite('=0x');
+    DebugWriteHex(Values[Index], 8);
+    if (Index = FirstLineRegisters - 1) or (Index = LoggedRegisterCount - 1) then
+      DebugWriteLine('');
+  end;
   DebugEndMessage;
 end;
 
 function ResetIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
 var
   Control: LongWord;
+  Status: LongWord;
   Repeats: LongInt;
   Guilty: PIntelHardwareContext;
 begin
@@ -156,7 +175,15 @@ begin
   AcquireMutex(Engine^.SubmitLock);
   Guilty := BeginIntelEngineReset(Engine);
   Control := Engine^.Base + RingResetControl;
-  if (IntelRead32(Gpu^.Mmio, Control) and ResetControlReady) = 0 then
+  { gen8_engine_reset_prepare. }
+  Status := IntelRead32(Gpu^.Mmio, Control);
+  if (Status and ResetControlCatastrophicError) <> 0 then
+  begin
+    IntelWrite32(Gpu^.Mmio, Control, MaskedBitEnable(ResetControlCatastrophicError));
+    if not IntelSpinFor(Gpu^.Mmio, Control, ResetControlCatastrophicError, 0, ReadyWaitMicroseconds) then
+      LogIntelEngineState(Gpu, Engine, 'its catastrophic error would not clear (going on)');
+  end
+  else if (Status and ResetControlReady) = 0 then
   begin
     IntelWrite32(Gpu^.Mmio, Control, MaskedBitEnable(ResetControlRequest));
     if not IntelSpinFor(Gpu^.Mmio, Control, ResetControlReady, ResetControlReady, ReadyWaitMicroseconds) then
@@ -172,6 +199,8 @@ begin
       Break;
     end;
   end;
+  { The engine's state is still volatile right after the acknowledgment. }
+  IntelDelayMicroseconds(SettleMicroseconds);
   IntelWrite32(Gpu^.Mmio, Control, MaskedBitDisable(ResetControlRequest));
   Inc(Engine^.Resets);
   if Result then
@@ -205,6 +234,62 @@ begin
   DebugEndMessage;
   if Guilty <> nil then
     DereferenceHardwareContext(Gpu, Guilty);
+  if Gpu^.EngineReporter <> nil then
+    ReportHealth(PHealthReporter(Gpu^.EngineReporter), Engine^.Name);
+end;
+
+{ The reporter's recovery: the reset was done; every engine that was
+  started still runs. }
+function CheckEngines(Node: PDeviceNode; Context: Pointer; Why: PChar): Boolean;
+var
+  Gpu: PIntelGpu;
+  Index: LongInt;
+begin
+  Gpu := PIntelGpu(Context);
+  Result := True;
+  for Index := 0 to MaximumIntelEngines - 1 do
+    if Gpu^.Engines[Index].Failed then
+      Result := False;
+end;
+
+procedure DiagnoseEngines(Node: PDeviceNode; Context: Pointer; Text: PChar; Capacity: PtrUInt);
+var
+  Gpu: PIntelGpu;
+  Index: LongInt;
+  Engine: PIntelEngine;
+  Number: TNumberText;
+begin
+  Gpu := PIntelGpu(Context);
+  Text[0] := #0;
+  for Index := 0 to MaximumIntelEngines - 1 do
+  begin
+    Engine := @Gpu^.Engines[Index];
+    if (Engine^.Name = nil) or not (Engine^.Started or Engine^.Failed) then
+      Continue;
+    if Text[0] <> #0 then
+      AppendText(Text, Capacity, ', ');
+    AppendText(Text, Capacity, Engine^.Name);
+    if Engine^.Failed then
+      AppendText(Text, Capacity, ' failed')
+    else
+      AppendText(Text, Capacity, ' running');
+    AppendText(Text, Capacity, ' (');
+    AppendText(Text, Capacity, FormatDecimal(Engine^.Resets, Number));
+    AppendText(Text, Capacity, ' resets)');
+  end;
+end;
+
+const
+  EngineReporterDescription: THealthReporterDescription = (Name: 'engine'; Diagnose: @DiagnoseEngines; Dump: nil;
+    Recover: @CheckEngines; GraceMilliseconds: 0; BurstMilliseconds: 0);
+
+procedure RegisterIntelEngineReporter(Gpu: PIntelGpu);
+var
+  Node: PDeviceNode;
+begin
+  Node := FindDeviceNodeOfBusDevice(DeviceBusPci, Gpu^.Pci);
+  if Node <> nil then
+    Gpu^.EngineReporter := RegisterHealthReporter(Node, EngineReporterDescription, Gpu);
 end;
 
 end.

@@ -41,7 +41,8 @@ uses
   Controls.Toggles,
   Controls.Slider,
   Audio.Outputs,
-  ControlPanel.Pages;
+  ControlPanel.Pages,
+  ControlPanel.SoundEqualizer;
 
 type
   TOutputChoice = record
@@ -61,6 +62,8 @@ type
     FChoices: array of TOutputChoice;
     FLoadedDefault: LongInt;
     FShowing: Boolean;
+    FEqualizer: TSoundEqualizer;
+    procedure EqualizerModified(Sender: TControl);
     procedure OutputChosen(Sender: TControl);
     procedure VolumeChanged(Sender: TControl);
     procedure MuteChanged(Sender: TControl);
@@ -70,6 +73,8 @@ type
     procedure LoadSettings; override;
   public
     constructor CreatePage(AParent: TControl; AWindow: TControlWindow; const ATitle: string); override;
+    { What was heard on the equalizer and not applied is taken back. }
+    destructor Destroy; override;
     function PageName: string; override;
     function SettingsGroups: TStringArray; override;
     function Apply: Boolean; override;
@@ -93,6 +98,7 @@ const
 constructor TSoundPage.CreatePage(AParent: TControl; AWindow: TControlWindow; const ATitle: string);
 var
   Caption: TLabel;
+  Bottom: LongInt;
 begin
   inherited CreatePage(AParent, AWindow, ATitle);
   Caption := TLabel.Create(Self);
@@ -124,6 +130,24 @@ begin
   FDefault.SetBounds(ControlLeft, 156, PageWidth - ControlLeft - PageMargin, 22);
   FDefault.Anchors := StretchAcross;
   FDefault.OnChange := @ControlChanged;
+  FEqualizer := TSoundEqualizer.Create(Self, AWindow, 200, Bottom);
+  FEqualizer.OnModified := @EqualizerModified;
+  SetDesignSize(PageWidth, Bottom + PageMargin);
+end;
+
+destructor TSoundPage.Destroy;
+begin
+  if FEqualizer <> nil then
+  begin
+    FEqualizer.Forget;
+    FEqualizer.Free;
+  end;
+  inherited Destroy;
+end;
+
+procedure TSoundPage.EqualizerModified(Sender: TControl);
+begin
+  MarkModified;
 end;
 
 function TSoundPage.SettingsGroups: TStringArray;
@@ -150,6 +174,7 @@ begin
   FMute.Checked := FChoices[Number].Muted;
   FShowing := False;
   FVolumeValue.Text := IntToStr(FVolume.Position) + '%';
+  FEqualizer.ShowOutput(Number);
 end;
 
 procedure TSoundPage.OutputChosen(Sender: TControl);
@@ -188,6 +213,10 @@ var
 begin
   FChoices := nil;
   FOutputs.Items.Clear;
+  Number := 0;
+  while DescribeAudioOutput(Number, State) do
+    Inc(Number);
+  FEqualizer.Reset(Number);
   FDefault.Items.Clear;
   Number := 0;
   while DescribeAudioOutput(Number, State) do
@@ -268,6 +297,8 @@ begin
     else
       Result := False;
   end;
+  if not FEqualizer.Apply then
+    Result := False;
   if Result then
     inherited Apply;
 end;
@@ -279,6 +310,7 @@ begin
   SayPlace('sound-volume-100', Window, FVolume, FVolume.PixelOfValue(100), Scaled(10));
   SayControlPlace('sound-mute', Window, FMute);
   SayControlPlace('sound-output', Window, FOutputs);
+  FEqualizer.TellPlaces;
 end;
 
 end.

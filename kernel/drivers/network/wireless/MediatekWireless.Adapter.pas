@@ -202,6 +202,22 @@ type
     WorkerStarted: Boolean;
     WorkEvent: TEvent;
     WorkPending: PtrUInt;
+    { A driver's stop: the worker ends at WorkerStopping and says so with
+      WorkerEnded, as the kernel's; no more firmware asked for or
+      bring-up started at Stopping, and BringUpEnded is signalled when
+      the firmware's answers and the bring-up after them are done. }
+    WorkerStopping: Boolean;
+    WorkerEnded: TEvent;
+    Stopping: Boolean;
+    BringUpEnded: TEvent;
+
+    { The chip's reset (MediatekWireless.Reset, mt7921_mac_reset_work):
+      the device node and its 'chip' health reporter, whose recovery is
+      the reset; FullReset while one runs (hw_full_reset), Resets done. }
+    Node: Pointer;
+    ChipReporter: Pointer;
+    FullReset: Boolean;
+    Resets: LongWord;
 
     { Block-ack sessions (MediatekWireless.BlockAck): the reorder state
       per TID, its frames, and the action frames waiting for the worker,
@@ -211,6 +227,11 @@ type
     ReorderPool: PMediatekReorderPool;
     BlockAckQueue: array[0..BlockAckQueueSize - 1] of TBlockAckEvent;
     BlockAckCount: Integer;
+    { mac80211's unexpected_agg: one DELBA for a TID without a session. }
+    UnexpectedBlockAck: TUnexpectedBlockAck;
+    { sta->last_seq_ctrl of the access point (IEEE80211_NUM_TIDS + 1):
+      mac80211's ieee80211_rx_h_check_dup for frames outside a session. }
+    LastSequenceControl: array[0..16] of Word;
     { Frames are built here by the worker. }
     WorkerFrame: array[0..63] of Byte;
 

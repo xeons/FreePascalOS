@@ -37,7 +37,7 @@ interface
 const
   { 'FPOSBOOT' in little endian ASCII. }
   BootInformationSignature = QWord($544F4F42534F5046);
-  BootInformationVersion = 8;
+  BootInformationVersion = 11;
 
   MaximumMemoryRegions = 512;
   { The firmware's runtime ranges (its runtime services' code, data and
@@ -60,6 +60,39 @@ const
   MemoryRegionUnusable = 9;
   { The RAM disk image (RamDiskPhysicalBase): RAM the kernel must keep. }
   MemoryRegionRamDisk = 10;
+  { The boot set's module files (BootModules): RAM the kernel keeps
+    until it has linked them (Modules.BootSet), then gives back. }
+  MemoryRegionBootModules = 11;
+
+  { The boot set (docs/architecture/boot-set.md): the modules the loader
+    read from \FreePascalOS\boot\ as \FreePascalOS\boot\boot-set
+    lists them, for the kernel to link before the system volume is
+    mounted (since version 9). }
+  MaximumBootModules = 32;
+  BootModuleNameLength = 48;
+  { BootSetState: what became of the boot-set file. Not found (zero): no
+    file, or a native boot, which has none. }
+  BootSetNotFound = 0;
+  BootSetRead = 1;
+  { The file is there but could not be read (or is too large). }
+  BootSetUnreadable = 2;
+  { More modules than MaximumBootModules: the first ones were read. }
+  BootSetTooManyModules = 3;
+  { BootSetKind (since version 10): the build's set, every storage and
+    input module (boot-set.generic on an installed system), or a set
+    written for this machine (a "machine" line): the build's modules it
+    leaves out are not missing. }
+  BootSetKindGeneric = 0;
+  BootSetKindMachine = 1;
+  BootSetFileNameLength = 32;
+  { TBootModule.State: what the loader did with one module. }
+  BootModuleRead = 1;
+  { No file \FreePascalOS\boot\NAME.fmod (FirmwareStatus says why). }
+  BootModuleMissing = 2;
+  BootModuleUnreadable = 3;
+  { The file is no ELF relocatable object of this machine. }
+  BootModuleNotModule = 4;
+  BootModuleNoMemory = 5;
 
   PixelFormatRedGreenBlue = 1;
   PixelFormatBlueGreenRed = 2;
@@ -117,6 +150,19 @@ type
     VirtualBase: QWord;
     SizeInBytes: QWord;
   end;
+
+  { One module of the boot set: its name and, when State is
+    BootModuleRead, its file in MemoryRegionBootModules pages. }
+  TBootModule = record
+    Name: array[0..BootModuleNameLength - 1] of Char;
+    PhysicalBase: QWord;
+    SizeInBytes: QWord;
+    State: LongWord;
+    { The firmware's status for a file it could not read (its low 32
+      bits; EFI_NOT_FOUND is 14), else zero. }
+    FirmwareStatus: LongWord;
+  end;
+  PBootModule = ^TBootModule;
 
   TBootInformation = record
     Signature: QWord;
@@ -176,6 +222,34 @@ type
     FirmwareRuntimeServices: QWord;
     FirmwareRuntimeRangeCount: QWord;
     FirmwareRuntimeRanges: array[0..MaximumFirmwareRuntimeRanges - 1] of TFirmwareRuntimeRange;
+    { The runtime services the firmware supports (since version 11):
+      its EFI_RT_PROPERTIES_TABLE's mask, RuntimeSupportedAll without
+      one (Boot.FirmwareResources); zero on a native boot. }
+    FirmwareRuntimeSupported: LongWord;
+
+    { The firmware's ESRT (since version 11): EsrtState is what the
+      loader found (an EsrtState of Boot.FirmwareResources), EsrtDetail
+      the value for its message; EsrtOriginal the table's address,
+      EsrtCopy its copy in boot data pages and EsrtSize the copy's size
+      (EsrtStateCopied only). }
+    EsrtState: LongWord;
+    EsrtDetail: QWord;
+    EsrtOriginal: QWord;
+    EsrtCopy: QWord;
+    EsrtSize: QWord;
+
+    { The boot set (since version 9): BootSetState says whether the
+      loader found \FreePascalOS\boot\boot-set; BootModules holds each
+      module it names, in its order, read or not. }
+    BootSetState: LongWord;
+    BootModuleCount: LongWord;
+    { BootSetKind*, and the file read ("boot-set", "boot-set.generic"):
+      since version 10; the boot menu's bootset=NAME reads
+      boot-set.NAME. }
+    BootSetKind: LongWord;
+    BootSetReserved: LongWord;
+    BootSetFileName: array[0..BootSetFileNameLength - 1] of Char;
+    BootModules: array[0..MaximumBootModules - 1] of TBootModule;
 
     MemoryRegionCount: QWord;
     MemoryRegions: array[0..MaximumMemoryRegions - 1] of TMemoryRegion;

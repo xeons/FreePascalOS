@@ -262,24 +262,20 @@ Standard's indexes, https://encoding.spec.whatwg.org/indexes.json) are
 Copyright WHATWG (Apple, Google, Mozilla, Microsoft), under the BSD
 3-Clause licence as incorporated into source code.
 
-The `firmware/` folder holds firmware that devices load into themselves
-(it runs on the device, not in FreePascalOS), copied unmodified from the
-linux-firmware repository and laid out the same way: `firmware/WHENCE`
-says which driver uses each file and under which licence, and the
-vendors' licence files sit beside it (for now the Realtek Ethernet
-firmware in `rtl_nic/`, under `LICENSE.r8169`). It is not covered by the
-GNU General Public License; it is distributed alongside FreePascalOS
-under its vendors' terms, and installed with its licences as
-/lib/firmware.
-
-The graphics firmware for the AMD and Intel graphics drivers (the files
-`scripts/gpu-firmware.list` names: AMD's `amdgpu/` files for Navi 22 and
-Navi 48, Intel's `i915/` DMC, GuC and HuC for Alder Lake-P and Tiger Lake)
-is not in this repository. When it has been downloaded from linux-firmware
-(`make gpu-firmware`), the system disk carries it unmodified in
-`/lib/firmware`, with linux-firmware's licences for it, `LICENSE.amdgpu`
-and `LICENSE.i915`, and a `WHENCE.gpu` saying where it came from; it is
-distributed under those terms, not under the GNU General Public License.
+No device firmware is in this repository, as in Linux's own tree.
+The graphics, Wi-Fi, Bluetooth and Ethernet firmware the drivers load
+(the files `scripts/gpu-firmware.list`, `wifi-firmware.list`,
+`bluetooth-firmware.list` and `ethernet-firmware.list` name: AMD's
+`amdgpu/` and Intel's `i915/` files, Intel, Realtek, MediaTek and
+Qualcomm Wi-Fi and Bluetooth firmware, Realtek's `rtl_nic/` Ethernet
+firmware) is downloaded at build time from linux-firmware
+(`make gpu-firmware`, or any of the other three targets; the release
+workflow does this). The system disk then carries it unmodified in
+`/lib/firmware`, with linux-firmware's licence files for it and a
+`WHENCE.gpu`, `WHENCE.wifi`, `WHENCE.bluetooth` and `WHENCE.ethernet`
+saying where it came from. It runs on the devices, not in FreePascalOS,
+and is distributed under its vendors' terms, not under the GNU General
+Public License.
 
 libpdf's glyph name table (`userland/lib/pdf/Pdf.GlyphListData.inc`) is
 generated from the Adobe Glyph List, Copyright 2002-2019 Adobe, under the

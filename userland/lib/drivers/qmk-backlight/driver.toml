@@ -1,0 +1,24 @@
+# The user-mode build of the dual-mode qmk-backlight driver: a QMK
+# keyboard's backlight over VIA (the Framework Laptop 16's keyboard and
+# macropad modules). The kernel's build (Drivers.QmkKeyboardBacklight)
+# matches the raw HID interface and checks its report descriptor; in
+# user mode it binds the interface to a relay running this.
+name = "qmk-backlight"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "QMK Firmware quantum/via.h"
+mode = ["user", "kernel"]
+protocol = "1"
+host = "per-device"
+memory-limit = "16M"
+
+[[match]]
+bus = "usb"
+id = ["usb:v32AC"]
+class = "03/*/*"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["keyboard-light"]

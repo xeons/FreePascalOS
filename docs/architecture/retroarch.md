@@ -59,7 +59,11 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   characters and modifiers (the menus and cores' keyboard callbacks
   both see them), pointer motion, buttons and the wheel, resizes
   (`fpos_window_set_surface`), focus (keys let go when it is lost), and
-  closing.
+  closing. The menus and cores read the keys' state once a frame (the
+  input driver's poll): a key pressed and let go between two polls
+  stays down until one poll has shown it (`key_held`, `key_shown`), so
+  a tap shorter than a frame is not lost (QEMU's `sendkey` holds a key
+  10 ms: at 60 frames a second about half of them vanished before).
 - **`freepascalos`** context driver (`gfx/drivers_context/fpos_ctx.c`):
   EGL on the window (Mesa's FreePascalOS platform), OpenGL 3.2 core or
   compatibility contexts (`gl`, `glcore`, `gl1`), swap intervals.
@@ -87,7 +91,13 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   on-screen notifications. It is the default when Mesa has no hardware
   driver for the machine: `config_get_default_video` asks
   `fpos_default_video_driver`, which opens an EGL display once and reads
-  `eglGetDisplayDriverName` ("swrast": `freepascalos`, else `gl`); a
+  `eglGetDisplayDriverName` ("swrast": `freepascalos`, else `gl`; EGL
+  says "swrast" too for a GPU whose screen fails Mesa's draw check,
+  intel-graphics.md "Presenting GPU frames", so a GPU that draws nothing
+  gets the software driver, not a blank `gl` window). The choice, and
+  which of Mesa's drivers an OpenGL context draws with (`retroarch:
+  OpenGL through EGL on Mesa's iris, 960x720`), are also printed on the
+  standard error, which the session's log keeps without `--verbose`; a
   configuration that names a driver keeps it (a `retroarch.cfg` saved
   before this driver says `gl`: change Settings > Drivers > Video or
   delete the line). Cores that render with OpenGL or Vulkan switch to
@@ -159,7 +169,10 @@ session, the firmware's framebuffer alone at 2560x1600 as on a laptop
 whose graphics the kernel does not drive): a first start as from the
 desktop (a home with no `retroarch.cfg`, no content, every driver the
 default) running past its first frames with the joypad driver started
-and the menu drawn; the four menus drawn on `glcore` (screen dumps checked for a
+and the menu drawn; the same with a GPU that starts and draws nothing
+(`FPOS_EGL_TEST_GPU_DROPS_DRAWS=1`): EGL's warning that it refused it,
+"swrast" and `freepascalos` chosen, the menu drawn, and the test core's
+colour bars on `gl`; the four menus drawn on `glcore` (screen dumps checked for a
 menu where the desktop was) and the keyboard moving through ozone; the
 test core on `glcore`, `gl` and `vulkan` with its colour bars on the
 screen; on the default driver (with no setting: `freepascalos`, Mesa

@@ -2,8 +2,8 @@
 
 <!-- summary: DRAFT: the graphical Device Manager and its command-line twin (devices, drivers): views by type, connection, resource, driver and hidden devices; per-device and per-driver detail; status at a glance; actions with impact preview, permissions and undo; the event timeline; the hardware report; the kernel and service interfaces behind both; what can be built before the overhaul -->
 
-Status: **DRAFT. A design under discussion, not implemented; nothing
-here is decided yet.** This is a part of the
+Status: **DRAFT. A design under discussion; stages M0 and M1 are
+built (see "Built so far" below), the rest is not decided yet.** This is a part of the
 [driver framework](driver-framework.md) design: the program through
 which a person sees and controls devices and drivers. The other parts
 are the [class survey](driver-framework-classes.md),
@@ -391,7 +391,11 @@ them. The dialog shows the report's size and where it was written and
 offers to open the folder.
 
 The existing boot mode `report` and `hwreport --power-off` keep
-working, on the new data.
+working, on the new data. `hwreport` already puts the driver coverage
+summary at the top of `report.txt` (every node with its ids, driver and
+state; the devices without a driver and the failing ones first), and
+`devices.txt`/`devices.json` beside it (docs/architecture/real-hardware.md,
+"Trying drivers on a real PC").
 
 ## The command line
 
@@ -605,6 +609,323 @@ now. They also settle the library's object model and the two
 programs' layout before the kernel side exists, with the back end
 swapped underneath at M2.
 
+### Built so far (M0 and M1)
+
+- **Kernel (M1), new hardware data kinds** in `shared/Abi.HardwareData.inc`,
+  readable by every user (no configuration space, no addresses):
+  15 `PciDevice` (a summary of each function: identifiers, class,
+  bridge buses, capabilities by identifier, link, interrupt mode, BAR
+  sizes, and the driver started on the function's device node:
+  `Io.PciSummary` reads it from the node, the one record of the
+  binding, [device-nodes.md](device-nodes.md); the `ClaimPciDevice`
+  call each driver made at M1 went with the PCI step), 16 `UsbDevice` and 17
+  `UsbConfiguration` (each device behind the xHCI controllers with its
+  port path, speed, device descriptor and configuration descriptor,
+  and the driver of each interface: `Drivers.UsbReport`), 18
+  `PlatformDevice` (ACPI namespace devices with `_HID`, `_CID`, `_UID`,
+  `_STA` and their decoded `_CRS`, or device tree nodes, with the
+  kernel driver that took them: `Io.PlatformReport`), 19 `I2cDevice`
+  (I2C connections found in `_CRS`: controller, address, speed) and 20
+  `InterruptSource` (each vector: line or message, target processor,
+  count, and its owners: `Io.InterruptRouting`).
+- **`libdevices`** (`userland/lib/devices`): `TDeviceTree` of
+  `TDeviceNode`s (identifier, connection, bus, class groups, name and
+  where the name came from, status, driver and whether it is implied,
+  identifiers, properties with sensitive ones marked, resources with
+  interrupt counts, decoded details, log tags). `TDeviceSource` is
+  the back end; `THardwareDataSource` reads through a
+  `THardwareReader` (the kernel's `CallReadHardwareData`, or a
+  recording folder written by `devices record`), and falls back to
+  the kernel log's `[pci]`/`[usb]`/`[i2c-hid]` lines on kernels
+  without the M1 kinds. Views By type, By connection and By resource
+  with a search and a needs-attention filter; JSON (format 1) both
+  ways; diff; placeholders for hardware addresses, user names and
+  serial numbers; the Log tab's filter by driver prefix and device
+  address. The hardware report (`hwreport`) moved into the library
+  (`HardwareReport.*`) and the report adds `devices.txt` and
+  `devices.json`. `Devices.Contents.OpenDeviceSource` is where the M2
+  `/dev/devices` back end goes in; callers do not change.
+- **`devices`** command: `list`, `tree`, `resources`, `show ID`,
+  `find TEXT`, `report [-o FOLDER]`, `diff A B`, `record FOLDER`;
+  `--json`, `--problems`, `--all`, `--details`, `--from` (a recording,
+  a devices.json or a report folder), `--include-identifiers`.
+- **Device Manager** (`userland/apps/devicemanager`, Start menu
+  System): the three views, search, Needs attention and Hidden devices
+  filters, a summary strip, per-device pages (Overview, Identifiers,
+  Resources with interrupt rates, Driver, Log, Details), Copy and
+  Report (asking whether to keep identifiers). The Control Panel's
+  Devices and drivers page opens it, on the devices without a driver
+  or the resources.
+- **Tests:** `make devices-test` (host: a recorded made-up machine
+  and the Framework 16's kernel log, `tools/DevicesTest`),
+  `make device-manager-test` (QEMU: `devices --json` against QEMU's
+  devices, a recording read back, the report, the window and the
+  Control Panel page; `scripts/test-device-manager.py`). Screenshot
+  plan: `docs/screenshots/plans/device-manager.json`.
+
+### M2, kernel side (with the PCI step)
+
+`/dev/devices` is served ([device-nodes.md](device-nodes.md),
+`shared/Abi.Devices.inc`): the snapshot and generation, the node list,
+each node's identifiers, properties, resources, links, candidates with
+the rule that matched and its outcome, the drivers with their match
+rules, the timeline, a per-open event queue with filters, and a rescan
+for root. Every node has a state and a status code (`driver.disable=`
+shows `DEVICE-DISABLED/DRIVER-DISABLED`, a node waiting names the
+supplier). Only the PCI bus has nodes so far.
+
+### M2, library and programs
+
+- **The back end** (`userland/lib/devices`): `TDeviceManagerSource`
+  (`Devices.ManagerSource`) is what `OpenDeviceSource` returns when
+  `/dev/devices` opens: the hardware data's tree
+  (`THardwareDataSource`) with the device manager's nodes laid over it
+  (`Devices.ManagerNodes`), through a `TDeviceManagerReader`
+  (`Devices.ManagerKernel` over the device, or a recording:
+  `Devices.ManagerReader`, the `devices` folder `devices record` now
+  writes too).
+- **How the two sources merge, each device once.** A node's place
+  comes from its bus and location, named as the hardware data names
+  them (PCI `0000:00:1f.2` is `pci/0000:00:1f.2`, the root bus
+  `pci0000:00` is `pci/0000:00`; USB `usb/1-3.2` and `usb/1-3.2:1.0`
+  as both name them; a device tree node `dt` and its path). An ACPI or
+  I2C node's location is Linux's device name (`PNP0C0A:00`,
+  `i2c-PNP0C50:00`) and the hardware data names the device by its
+  namespace path, so the node's firmware path finds it
+  (`acpi/\_SB_.BAT0`); else the hardware data's node of that bus whose
+  identifier or location ends with the location. A merged node whose
+  kernel name differs keeps it (`KernelName`: `devices show` prints it
+  on the Node line, `devices show PNP0C0A:00` finds the device, as
+  does its node number). Where the hardware data has the device, its
+  node keeps the name (one that is only an id, `LNXCPU`, becomes the
+  device manager's with the id: `Processor (LNXCPU)`), decoded details
+  and BARs, adds the kernel's identifiers and properties it lacks, and
+  takes the device manager's state, status code and reason, driver,
+  binding (rule, rank, every candidate's outcome and text), links (by
+  the other node's identifier in the tree), history, times and DMA
+  domain. A USB interface's kernel identifiers repeat its device's
+  (`usb:vVVVVpPPPP`, `usb:dcDD`, as Linux matches interface drivers
+  against them): those stay the device's, so `0627:0001` or
+  `usb:v0627p0001` names the device alone, and the interface shows
+  its device's vendor and product as a property. A bridge or root bus
+  no driver matches stays the PCI core's. A node the hardware data
+  does not have gets one of its own from the records (identifiers,
+  properties, resources, its group from the PCI class code or the USB
+  class triple). A removed node is a **remembered device**: not
+  connected, hidden unless Hidden devices is on, greyed, with when it
+  was last seen and the driver it had; a device that came back is a
+  new kernel node and takes the place, the old record beside it
+  (`pci/0000:01:00.0#2`). The root, ACPI's namespace node
+  (`acpi/LNXSYSTM:00`) and the fixed buttons are nodes of their own;
+  the PCI root bridge's ACPI device (`acpi/\_SB_.PCI0`) stays the
+  hardware data's, the root bus node being its companion.
+- **States**: `TDeviceStatus` has waiting, starting, failed, disabled
+  and removing besides started, no driver and gone; the marks
+  (`[wait]`, `[FAIL]`, `[off]`...) and the status codes as words are
+  the same in the tree, the detail, the command line and the JSON
+  (`statusCode`, `binding`, `links`, `history`, `kernelId`,
+  `remembered`; at the top `deviceManager`, `drivers`, `timeline`,
+  `eventsLost`: `Devices.JsonManager`). Needs attention: waiting,
+  failed, disabled, no driver, gone; not a remembered device.
+- **Consistency and live updates**: the nodes are read in pages; a
+  page at another generation than the first starts the reading again
+  (four times, then a note that the tree may be torn).
+  `TDeviceEventFollower` (`Devices.EventStream`) takes what the open's
+  queue holds as timeline entries and says when the tree is stale (the
+  generation moved) or events were lost (read it all again).
+- **`devices`** has the device manager's subcommands: `problems`,
+  `why DEVICE`, `info`, `timeline [DEVICE]`, `events [DEVICE] [-t S]`
+  and `watch` (the stream, re-reading on a stale tree and after events
+  lost), `drivers`, `driver NAME`, `rescan` (root; exit status 3 when
+  refused); a device can be named by its identifier, the device
+  manager's number or `8086:2725`. `devquery` is folded into it and
+  gone.
+- **Device Manager**: a mark over each device's picture (waiting,
+  failed, disabled, no driver; a group shows the worst of its devices;
+  `TTreeNode.Overlay` and `Dimmed` in libcontrols, the overlays
+  `overlay-waiting`, `-failed`, `-disabled`, `-no-driver`), the state
+  after each name, remembered devices greyed; the band has the reason
+  and the status code; the Driver page says why this driver (rule,
+  rank, every candidate and its outcome) or what it waits for; the
+  Overview has the links and the history; the timeline along the
+  bottom, newest first, for the device chosen and what is below it;
+  the summary strip counts what needs attention by state ("all devices
+  working"); the window follows the event stream every second and
+  reads the devices again when they changed.
+- **Tests**: `make devices-test` reads a recording of `/dev/devices`
+  over the made-up machine (each device once, a disabled, a waiting, a
+  failed device, a remembered one beside its return, a node of its
+  own, links, history, the timeline with lost events, the queue: an
+  event, a stale tree, events lost, a reading torn between two pages
+  read again); `make device-nodes-qemu-test` checks through `devices`;
+  `make device-manager-test` adds an RTL8139 under
+  `driver.disable=rtl8139` (disabled with its code and reason in
+  `devices --json`, `show`, `why` and the window) and an NVMe drive
+  hot plugged while the window is open (heard, read again, one more
+  device; `devices events` prints it).
+
+**M2's remainder** (earlier boots, the other views, the timeline's
+filters) came with phase 8: "M2 to M6 as built" below.
+
+**M3 so far** (`DeviceManager.Actions`): the Action menu's Disable
+Device, Enable Device, Restart Device and Rebind Driver on the device
+chosen (enabled only where they fit: Enable for a device without a
+driver). Each makes a dry run first and shows what it affects (the
+devices below and depending on it, the class devices' users and what
+happens to each); a device that cannot stop shows why and nothing is
+offered, and one the device manager does only with force (the system
+volume's disk) is refused outright here, since the system needs it
+(`devices --force`, as root, is the only way). Root acts at once;
+anyone else through the system settings service
+(`SystemRequestDeviceAction`, never forced; their password asked
+once). `--act KEY` does the same for the device given at start (the
+tests). Reset, rescan, eject and undo came with phase 8 (below).
+
+### M2 to M6 as built (phase 8)
+
+Phase 8 (driver-framework.md, "As built (phase 8)") added:
+
+- **Views** (`Devices.Views`): By driver (each driver and the devices
+  it holds, then "No driver"), By dependency (each supplier but a
+  parent bus, and the devices that need it with the link's kind), By
+  power (active, idle and powered down, kept up, not managed by its
+  bus, with what holds each up) and Problems (a flat list, the most
+  recent change first). In Device Manager's View menu and as `devices
+  by-driver`, `by-dependency`, `by-power`; `devices problems` keeps its
+  tree form.
+- **Power (M4)**: the kernel's DevicePartPower in every node
+  (`TDeviceNode.Power`), the Power tab (`Devices.PowerTexts`: state,
+  runtime power and why not, holds and who holds it, idle delay,
+  resume latency asked for, suspends, resumes, failures, time active and
+  suspended, wake capable and armed, the standby constraint and whether
+  the last suspend met it), `devices power DEVICE` and `devices show
+  --tab power`. The switch "allow idle power-down": Action > Allow Idle
+  Power-Down and Keep Powered Up, `devices power DEVICE idle on|off`
+  (DeviceActionPowerPolicy; root at once, anyone else through the
+  system settings service with an administrator, as the other device
+  actions). There is no wake switch: nothing arms a device for wake
+  from system sleep yet, and runtime wake is the driver's; the tab says
+  whether it can and is armed.
+- **Performance (M4)**: DevicePartCounters read when the tab is open
+  (every 3 s) or `devices show --tab performance` (two reads a second
+  apart): interrupts and their rate, requests started, completed,
+  failed and timed out, in flight, bytes and their rates, the median
+  and 99th percentile latency from the buckets, queue holds,
+  recoveries, power transitions and the driver's own counters; `devices
+  top` lists every device's interrupt and request rates, busiest first.
+- **Safe mode and last known good** in the views' words: the two
+  status codes, DEVICE-DISABLED/SAFE-MODE and
+  DEVICE-DISABLED/LAST-KNOWN-GOOD; `devices info` says how the boot
+  chose its drivers.
+
+- **Earlier boots (M2)**: the driver service keeps each boot's devices
+  and events in `/var/lib/drivers/boots` (Devices.BootHistory: a folder
+  a boot, the last 10, written at start and whenever the device
+  manager's generation or timeline moved, in two halves so a stop while
+  writing keeps the last whole one). Devices of earlier boots that are
+  not here now are remembered devices (not connected, when last seen,
+  their driver then), their events the earlier boots' timeline. The
+  timeline filters by kind and severity (Devices.Timeline): the
+  window's timeline bar with Earlier boots, `devices timeline --kind
+  --severity --since --boot`; `devices boots`, `devices forget` and
+  Action > Forget Device.
+- **Reset, rescan and eject (M3)** in the window and on the command
+  line: Reset Device (the function's own reset or, for a PCI function,
+  the bus), Safely Remove (DeviceActionEject: refused for a built-in
+  device and while a volume on its disks is mounted; Sys.SafeRemoval
+  unmounts first, the class holds' Flush runs, the driver is stopped
+  with a shutdown, DEVICE-STOPPED/EJECTED, and a hot plug slot with
+  power control is powered off, as pciehp_disable_slot), Scan for
+  Hardware Changes (the buses, then the devices without a driver offered
+  to the index's modules again).
+- **Undo and kept actions (M3)**: disable, enable, a driver override,
+  idle power-down, wake, USB4 approval and a driver's disabling are kept
+  in `/var/lib/drivers/settings.txt` and journalled with their inverse
+  in `/var/lib/drivers/actions.txt` (the last 200: who, when, which
+  boot); the driver service gives them to the device manager at each
+  start. Undo is an action of its own with its own entry (`devices undo
+  [N]`, `devices actions`, Edit > Undo with Ctrl+Z and the last ten);
+  this boot's actions are in the timeline with their Undo. A change
+  that could cost control of the machine is provisional: undone by
+  itself unless kept within 15 s (Enter on the command line,
+  Controls.KeepChangesDialog in the window).
+- **The driver pane (M4, M5)**: Resources has the resource ledger's
+  holdings; Driver has the module copy (number, state, boot set or
+  demand, library), its signature (signed with the build's module key,
+  or unsigned and why it was taken), image hash, size, load time,
+  whether a previous copy is kept, why it cannot be unloaded now, and
+  the developer tools' state (checking mode, fault injection rules, the
+  trace ring); Health lists the driver's health reporters (state,
+  errors, recoveries, grace period, last diagnose text) with Action >
+  Health Reporter to diagnose, dump, recover or clear; History
+  (Status and history) has the states with their times, failures,
+  recoveries with their steps and the count toward the limit, this
+  boot's and earlier boots'; Firmware the files its driver loaded and
+  the timeline's firmware events; Dependencies the suppliers,
+  consumers, a composite's parts and a sub-node's parent; Parity the
+  driver's parity file (below). `devices show NODE --tab KEY` (or
+  `--all`) prints any page, `--json` gives them by key.
+- **Modules from the window (M5)**: Action > Load Driver Module (a
+  module of the index not loaded), Restart Driver Module (a fresh copy
+  of the same bytes), Swap Driver Module (the installed file), Roll Back
+  Driver Module (the copy the last swap replaced), Unload, Disable
+  Driver and Enable Driver (kept), Install Driver Package (pkg, then
+  the index read again and a rescan). One version of a module is
+  installed at a time (the kernel version's modules folder), so "swap
+  to another version" is `drivers swap NAME FILE`: FILE is installed in
+  its place and swapped in, the file before put back if the new copy
+  does not start.
+- **Developer tools (M5)**, under Action > Developer Tools and all an
+  administrator's: checking mode for a driver at run time (Io.ResourceLedger's
+  list, `/dev/modules` "check NAME on|off": its devices are checked from
+  their next start), fault injection rules at run time
+  (Io.FaultInjection.SetDriverInjection, `/dev/modules` "inject NAME
+  RULES|clear", as driver.inject= takes them; logged when armed) and a
+  kernel driver's device's trace ring (Io.DeviceTrace: 8 rings of 256
+  entries, lock free, filled from the request, transfer and event
+  points at any level: requests with operation, offset, length and
+  status, transfers, events; no payloads, the buffers being the
+  callers'). A user-mode driver's ring and injection are its relay's
+  (`drivers trace` and `inject` there).
+- **By host (M5)**: the kernel's drivers, each user-mode host process
+  with the devices it drives, and user-mode drivers waiting for a host.
+- **M6**: the states restarting (a recovery runs: "recovering: attempt N
+  of M") and warning (recovered inside its recovery window, or the last
+  suspend missed its standby constraint); each recovery step in the
+  timeline says which step it is and how long since the recovery began.
+- **Permissions**: anyone may eject, allow idle power-down and restart a
+  failed device of the sound, camera, input, Bluetooth and network
+  classes without a password (open question 2's proposal; the session's
+  user cannot be told from another local user yet, so it is any local
+  caller); everything else asks for an administrator through the
+  system settings service (SystemRequestDeviceAction, with
+  SystemDeviceRescan, SystemDeviceUndo and SystemDeviceDriverTools).
+- **The command line** is the design's: `devices` as listed, and
+  `drivers list [--installed]`, `show`, `resources`, `load`, `unload`,
+  `restart`, `swap NAME [FILE]`, `rollback`, `disable`, `enable`,
+  `health`, `check`, `inject`, `trace NODE on|off|clear|show|capture
+  FILE`, `mode`, `install`; `devices drivers X` and `drivers X` run each
+  other's subcommands (the relays' own, `index`, `latency`, `modules`,
+  `copies`, `cycle`, stay with /bin/drivers). `--json` on the listings,
+  the pages and `devices power`.
+
+**Parity files.** kernel/parity/DRIVER.toml (installed as
+`/lib/drivers/DRIVER/parity.toml`; Devices.Parity reads them):
+`driver`, `module`, `reference`, `license`, `audit`, `checked`, then a
+`[[feature]]` table each with `name`, `state` (implemented, partial,
+missing, not-applicable), `note` and `when` ("bus=usb", a property's
+values: the feature counts only for the devices it fits). Written for
+the drivers with Linux parity notes: iwlwifi, rtw88, ath10k,
+bluetooth (bluetooth-usb), intel-gpu and nvme.
+
+**Where things are kept:** `/var/lib/drivers/boots` (the last 10 boot
+records), `/var/lib/drivers/settings.txt` (the kept settings),
+`/var/lib/drivers/actions.txt` (the journal, the last 200),
+`driver.disable=` in the boot options (a driver disabled by an
+administrator, for the boot loader's menu too).
+
+Nothing of M2 to M6 is left.
+
 ## Tests
 
 - **Library, on the build machine:** the object model fed from
@@ -631,7 +952,7 @@ swapped underneath at M2.
   actions say why they can't; `--direct` works for root.
 - **Real machines:** the report from both laptops and the Pi reviewed
   by eye once per stage; "Problems" on each compared with what is
-  known to be missing ([class survey](driver-framework-classes.md),
+  known to be missing ([class survey](driver-framework-classes-devices.md),
   "Driver gaps by target machine").
 
 ## Open questions

@@ -81,9 +81,15 @@ procedure TakeHostReport(Host: PGamepadHost; Report: PByte; Length: LongWord);
   HostIsIdle says the thread is done with it. }
 procedure StopGamepadHost(Host: PGamepadHost);
 function HostIsIdle(Host: PGamepadHost): Boolean;
+{ After StopGamepadHost, for a transport that frees the host: its place
+  is given up and this returns once the thread can no longer be using
+  it (a pass of the thread begun before has ended). Passive level. }
+procedure UnregisterGamepadHost(Host: PGamepadHost);
 { Woken from suspend to RAM: the setup is sent again. }
 procedure RestartGamepadHost(Host: PGamepadHost);
-{ Before any transport starts a host. }
+{ Before any transport starts a host: the built-in virtual controllers
+  call it at the input stage, the USB and Bluetooth transports (modules,
+  loaded later) again, which does nothing once done. }
 procedure InitializeGamepadHosts;
 
 implementation
@@ -95,18 +101,30 @@ uses
   Kernel.Events,
   Kernel.Threads,
   Processes.Thread,
+  Kernel.Scheduler,
+  Kernel.LedgerOwners,
+  Kernel.Clock,
   Io.Gamepads,
+  Io.EventLatency,
   Debug.Output;
 
 const
   MaximumHosts = 32;
 
 var
+  { Kernel mode's interrupt to event latency (Io.EventLatency). }
+  LatencyPath: LongInt = NoLatencyPath;
   Hosts: array[0..MaximumHosts - 1] of PGamepadHost;
   HostCount: PtrUInt;
   HostsLock: TSpinLock;
   WorkQueued: TEvent;
   ThreadStarted: PtrUInt;
+  HostsInitialized: PtrUInt;
+  { The thread's passes over the hosts, begun and ended. }
+  PassesBegun: Int64;
+  PassesEnded: Int64;
+  { Stands in the place of a host given up (stopped, idle). }
+  GoneHost: TGamepadHost;
 
 procedure WakeThread;
 begin
@@ -193,7 +211,9 @@ var
   Slot: LongInt;
   HasMessages: Boolean;
   PreviousLevel: TPriorityLevel;
+  Stamp: QWord;
 begin
+  Stamp := ClockNanoseconds div 1000;
   PreviousLevel := AcquireSpinLock(Host^.Lock);
   if Host^.IsStopped then
   begin
@@ -210,7 +230,12 @@ begin
   if GamepadPadArrived in Outcomes then
     ConnectPad(Host)
   else if (GamepadStateChanged in Outcomes) and (Slot >= 0) then
+  begin
     UpdateGamepad(Slot, State);
+    { Interrupt to event latency, kernel mode: the report to its state
+      in /dev/gamepads. }
+    RecordLatency(LatencyPath, MicrosecondsSince(Stamp));
+  end;
   if HasMessages then
     WakeThread;
 end;
@@ -237,6 +262,7 @@ var
   Sent: Boolean;
   PreviousLevel: TPriorityLevel;
 begin
+  AtomicIncrement(PassesBegun);
   Index := 0;
   while Index < AtomicLoad(HostCount) do
   begin
@@ -254,6 +280,7 @@ begin
       ReleaseSpinLock(Host^.Lock, PreviousLevel);
     end;
   end;
+  AtomicIncrement(PassesEnded);
 end;
 
 procedure RunGamepadThread(Context: Pointer);
@@ -269,12 +296,15 @@ function RegisterHost(Host: PGamepadHost): Boolean;
 var
   Index: PtrUInt;
   PreviousLevel: TPriorityLevel;
+  PreviousOwner: TLedgerOwner;
 begin
-  { Started by the first controller. }
+  { Started by the first controller, the kernel's (every controller's). }
   if AtomicExchange(ThreadStarted, 1) = 0 then
   begin
+    PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
     if CreateSystemThread(@RunGamepadThread, nil, DefaultThreadPriority, 'Gamepads', False) = nil then
       DebugWriteLine('[input] no thread for the game controllers');
+    LeaveLedgerOwner(PreviousOwner);
   end;
   PreviousLevel := AcquireSpinLock(HostsLock);
   Result := False;
@@ -327,6 +357,31 @@ begin
   DisconnectPad(Host);
 end;
 
+procedure UnregisterGamepadHost(Host: PGamepadHost);
+const
+  PollMilliseconds = 5;
+var
+  Index: PtrUInt;
+  PreviousLevel: TPriorityLevel;
+  Begun: Int64;
+begin
+  PreviousLevel := AcquireSpinLock(HostsLock);
+  GoneHost.IsStopped := True;
+  GoneHost.Slot := -1;
+  Index := 0;
+  while Index < HostCount do
+  begin
+    if Hosts[Index] = Host then
+      Hosts[Index] := @GoneHost;
+    Inc(Index);
+  end;
+  ReleaseSpinLock(HostsLock, PreviousLevel);
+  { A pass that read the old pointer began before now. }
+  Begun := AtomicFetchAndAdd(PassesBegun, 0);
+  while AtomicFetchAndAdd(PassesEnded, 0) < Begun do
+    SleepMilliseconds(PollMilliseconds);
+end;
+
 function HostIsIdle(Host: PGamepadHost): Boolean;
 var
   PreviousLevel: TPriorityLevel;
@@ -349,8 +404,12 @@ end;
 
 procedure InitializeGamepadHosts;
 begin
+  { Once: a second call would reset the event the thread waits on. }
+  if AtomicExchange(HostsInitialized, 1) <> 0 then
+    Exit;
   InitializeSpinLock(HostsLock);
   InitializeEvent(WorkQueued, EventKindSynchronization, False);
+  LatencyPath := FindLatencyPath('gamepad', EventLatencyKernelMode);
 end;
 
 end.

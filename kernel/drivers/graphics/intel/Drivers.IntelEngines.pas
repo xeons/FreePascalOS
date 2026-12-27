@@ -48,7 +48,8 @@
   status page in the GGTT, legacy ring mode off, the ring unstopped,
   instruction errors and the user and context-switch interrupts
   unmasked, the context status buffer's pointers reset and its entries
-  marked consumed. Submitting is Drivers.IntelExeclists'.
+  marked consumed. Gen9 runs its list through RING_MODE's
+  GFX_RUN_LIST_ENABLE and has a six-entry CSB. Submitting is Drivers.IntelExeclists'.
 }
 unit Drivers.IntelEngines;
 
@@ -88,7 +89,12 @@ uses
   Drivers.IntelRingCommands,
   Drivers.IntelContextStatus,
   Drivers.IntelGgttObjects,
-  Drivers.IntelGtIdentity;
+  Drivers.IntelGtIdentity,
+  Drivers.IntelGtTopology,
+  Drivers.IntelCacheFlush,
+  Drivers.IntelGen8Interrupts,
+  Drivers.IntelGen9ContextBatch,
+  Drivers.IntelGen9Workarounds;
 
 const
   EngineInterrupts = GtRenderUserInterrupt or GtContextSwitchInterrupt;
@@ -110,10 +116,51 @@ begin
   Engine^.ResetBit := ResetBit;
   Engine^.AuxRegister := AuxRegister;
   Engine^.ContextPages := ContextPages;
+  Engine^.Gen9 := False;
+  Engine^.InterruptShift := 0;
+  Engine^.CsbEntries := Gen11CsbEntries;
+  Engine^.CsbWriteIndex := StatusPageCsbWrite;
+end;
+
+{ Gen9 LP's engines: Gen6's reset domains, no AUX table, the event bit
+  their GEN8_MASTER_IRQ bit (Drivers.IntelGen8Interrupts), their
+  interrupt bits shifted as logical_ring_default_irqs shifts them, the
+  six-entry CSB with its write pointer in dword 1Fh. }
+procedure DescribeGen9(Engine: PIntelEngine; Name: PChar; EngineClass: TIntelEngineClass; Base: LongWord;
+  Bank, EventBit: LongInt; Shift, ResetBit, ContextPages: LongWord);
+begin
+  Describe(Engine, Name, EngineClass, 0, 0, Base, Bank, 0, ResetBit, 0, ContextPages);
+  Engine^.EventBit := EventBit;
+  Engine^.Gen9 := True;
+  Engine^.InterruptShift := Shift;
+  Engine^.CsbEntries := Gen8CsbEntries;
+  Engine^.CsbWriteIndex := Gen8StatusPageCsbWrite;
+end;
+
+procedure DescribeGen9Engines(Gpu: PIntelGpu);
+begin
+  if (Gpu^.EngineMask and IntelEngineRender0) <> 0 then
+    DescribeGen9(@Gpu^.Engines[IntelEngineRenderIndex], 'rcs0', IntelRenderClass, RenderEngineBase, 0,
+      Gen8RenderEventBit, 0, Gen6ResetRender, Gen9RenderContextPages);
+  if (Gpu^.EngineMask and IntelEngineCopy0) <> 0 then
+    DescribeGen9(@Gpu^.Engines[IntelEngineCopyIndex], 'bcs0', IntelCopyClass, CopyEngineBase, 0,
+      Gen8CopyEventBit, 16, Gen6ResetCopy, OtherContextPages);
+  if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
+    DescribeGen9(@Gpu^.Engines[IntelEngineVideo0Index], 'vcs0', IntelVideoClass, Gen9Video0EngineBase, VideoBank,
+      Gen8Video0EventBit, 0, Gen6ResetMedia, OtherContextPages);
+  if (Gpu^.EngineMask and IntelEngineVideoEnhancement0) <> 0 then
+    DescribeGen9(@Gpu^.Engines[IntelEngineVideoEnhancementIndex], 'vecs0', IntelVideoEnhancementClass,
+      Gen9VideoEnhancement0EngineBase, VideoBank, Gen8VideoEnhancementEventBit, 0, Gen6ResetVideoEnhancement,
+      OtherContextPages);
 end;
 
 procedure DescribeIntelEngines(Gpu: PIntelGpu);
 begin
+  if Gpu^.Facts.GraphicsVersion < 11 then
+  begin
+    DescribeGen9Engines(Gpu);
+    Exit;
+  end;
   if (Gpu^.EngineMask and IntelEngineRender0) <> 0 then
     Describe(@Gpu^.Engines[IntelEngineRenderIndex], 'rcs0', IntelRenderClass, 0, 0, RenderEngineBase, 0,
       Gen11SourceRender0, Gen11ResetRender, Gen12RenderAuxInvalidate, RenderContextPages);
@@ -161,28 +208,40 @@ end;
 { reset_csb_pointers: the read and write pointers at the last entry, the
   entries marked consumed. }
 procedure ResetCsbPointers(Gpu: PIntelGpu; Engine: PIntelEngine);
-const
-  ResetValue = Gen11CsbEntries - 1;
 var
+  ResetValue: LongWord;
   Page: PLongWord;
   Index: LongInt;
 begin
+  ResetValue := Engine^.CsbEntries - 1;
   Page := EngineStatusPage(Engine);
-  for Index := 0 to Gen11CsbEntries * 2 - 1 do
+  for Index := 0 to LongInt(Engine^.CsbEntries) * 2 - 1 do
     Page[StatusPageCsbFirst + Index] := $FFFFFFFF;
+  { reset_csb_pointers: the entries flushed, so the GPU's are seen. }
+  FlushCacheRange(@Page[StatusPageCsbFirst], Engine^.CsbEntries * 8);
   WriteEngine(Gpu, Engine, RingContextStatusPointer, $FFFF0000 or (ResetValue shl 8) or ResetValue);
   ReadEngine(Gpu, Engine, RingContextStatusPointer);
   Engine^.CsbHead := ResetValue;
-  Page[StatusPageCsbWrite] := ResetValue;
+  Page[Engine^.CsbWriteIndex] := ResetValue;
   Page[StatusPagePreemptOffset div 4] := 0;
+  { Once more, as reset_csb_pointers does. }
+  WriteEngine(Gpu, Engine, RingContextStatusPointer, $FFFF0000 or (ResetValue shl 8) or ResetValue);
+  ReadEngine(Gpu, Engine, RingContextStatusPointer);
 end;
 
 procedure RestartIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine);
 var
   Status: LongWord;
 begin
+  { execlists_resume: Gen9's MOCS tables are the engine's own, written
+    first; then enable_execlists. }
+  if Engine^.Gen9 then
+    ProgramGen9EngineMocs(Gpu, Engine);
   WriteEngine(Gpu, Engine, RingStatusPageMask, $FFFFFFFF);
-  WriteEngine(Gpu, Engine, RingModeGen7, MaskedBitEnable(Gen11DisableLegacyMode));
+  if Engine^.Gen9 then
+    WriteEngine(Gpu, Engine, RingModeGen7, MaskedBitEnable(GfxRunListEnable))
+  else
+    WriteEngine(Gpu, Engine, RingModeGen7, MaskedBitEnable(Gen11DisableLegacyMode));
   WriteEngine(Gpu, Engine, RingMiMode, MaskedBitDisable(StopRing));
   WriteEngine(Gpu, Engine, RingStatusPageAddress, Engine^.StatusPage.Address);
   ReadEngine(Gpu, Engine, RingStatusPageAddress);
@@ -200,10 +259,42 @@ begin
     DebugEndMessage;
   end;
   WriteEngine(Gpu, Engine, RingErrorMask, LongWord($FFFFFFFF) xor ErrorInstruction);
-  WriteEngine(Gpu, Engine, RingInterruptMask, LongWord($FFFFFFFF) xor (EngineInterrupts or GtCsMasterErrorInterrupt));
+  if Engine^.Gen9 then
+    { irq_enable_mask and irq_keep_mask, shifted to the engine's half. }
+    WriteEngine(Gpu, Engine, RingInterruptMask, not ((EngineInterrupts or GtCsMasterErrorInterrupt or
+      GtWaitOnSemaphoreInterrupt) shl Engine^.InterruptShift))
+  else
+    WriteEngine(Gpu, Engine, RingInterruptMask, LongWord($FFFFFFFF) xor (EngineInterrupts or GtCsMasterErrorInterrupt));
   ResetCsbPointers(Gpu, Engine);
   ResetExeclistPorts(Engine^.Ports);
   Engine^.Paused := False;
+end;
+
+{ lrc_init_wa_ctx for Gen9's render engine: the indirect context batch
+  in a GGTT page, the L3 workaround's scratch in the next (Linux keeps it
+  in the GT's scratch page); and the power clock state its contexts ask
+  for. Without the batch the engine runs on, as Linux's does. }
+procedure CreateIndirectContextBatch(Gpu: PIntelGpu; Engine: PIntelEngine);
+const
+  BatchPages = 2;
+var
+  Batch: PLongWord;
+begin
+  Engine^.RenderPowerClockState := Gen9RenderPowerClockState(Gpu^.Topology);
+  Engine^.IndirectContextBytes := 0;
+  if not CreateGgttObject(Gpu, BatchPages * 4096, Engine^.IndirectContextBatch) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('intel');
+    DebugWrite(Engine^.Name);
+    DebugWriteLine(': no room for the context switch workaround batch: going on without it');
+    DebugEndMessage;
+    Exit;
+  end;
+  Batch := GgttObjectAddress(Engine^.IndirectContextBatch);
+  Engine^.IndirectContextBytes := BuildGen9IndirectContextBatch(Batch,
+    Engine^.IndirectContextBatch.Address + 4096 + Gen9CoherentL3ScratchOffset, Gpu^.Topology.HasPooledEu);
+  FlushCacheRange(Batch, BatchPages * 4096);
 end;
 
 function StartIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
@@ -230,6 +321,8 @@ begin
     DebugEndMessage;
     Exit;
   end;
+  if Engine^.Gen9 and (Engine^.EngineClass = IntelRenderClass) then
+    CreateIndirectContextBatch(Gpu, Engine);
   RestartIntelEngine(Gpu, Engine);
   Engine^.Started := True;
   Result := True;

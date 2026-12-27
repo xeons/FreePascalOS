@@ -54,6 +54,10 @@ procedure EnableInterruptsAndHalt;
 { Hint to the processor that the caller is in a spin-wait loop. }
 procedure CpuRelax;
 
+{ Kernel.Arch.Cpu on x86-64 zeroes the dead part of the running stack
+  (for the module unloader's stack scan); nothing here. }
+procedure EraseDeadStack(Base, Top, MaximumBytes: QWord);
+
 { SErrors (asynchronous external aborts) are masked unless a driver
   opens a window around accesses that may raise one: then one is taken,
   and the kernel panics with its syndrome, instead of staying pending.
@@ -174,6 +178,10 @@ end;
 procedure HaltProcessor;
 begin
   ArchWaitForInterrupt;
+end;
+
+procedure EraseDeadStack(Base, Top, MaximumBytes: QWord);
+begin
 end;
 
 procedure EnableInterruptsAndHalt;

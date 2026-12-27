@@ -390,6 +390,7 @@ trigger and polarity from the flags).
 | PCIe that is not ECAM (`Drivers.BrcmPcie`) | `brcm,bcm2712-pcie`: its registers, `ranges` (outbound windows), `dma-ranges` (inbound windows), `resets`/`reset-names` ("bridge", "rescal"), `max-link-speed`, `aspm-no-l0s`, `brcm,clkreq-mode`, `brcm,vdm-qos-map`, `msi-parent` (a `brcm,bcm2712-mip`: its `msi-ranges`, `brcm,msi-offset` and doorbell `reg`) |
 | RP1's peripherals (`Drivers.Rp1`, `Firmware.DeviceTreeRp1`) | the `rp1` node below pcie2: its `ranges` (C0_4000_0000 = PCI 0), each child's `reg` as an offset into BAR1/BAR2, its `interrupts` as RP1 numbers with their trigger |
 | platform devices (`Io.DeviceTreeDevices`) | every enabled node with `compatible` (not below a disabled node, not `/chosen`, `/aliases`, `/cpus`, `/memory`, `/reserved-memory`): ids = the compatible strings, memory = translated `reg` entries, interrupts = those resolving to the GIC, DMA = `dma-coherent` (above too) and the nearest `dma-ranges`, `DeviceTreeNode` for the rest |
+| device nodes (`Io.DeviceTreeBus`, [device-nodes.md](device-nodes.md), "The device tree") | the platform devices Linux's `of_platform_populate` would make (the root's children and simple buses' children, on down; what a driver populates, RP1's peripherals and the firmware's clocks, when it starts), matched by compatible as `of_match_device` does, with fw_devlink's links from their phandle properties |
 
 A 16-bit framebuffer (`PixelFormatRedGreenBlue565`, what a Pi's firmware
 gives unless `framebuffer_depth=32` takes) is drawn by the framebuffer
@@ -404,14 +405,19 @@ PL031 and the I/O window from the tree with an AC'97 card) boots `qemu-system-aa
 -append "test-exit init=/bin/true"` with virtio-net and ramfb, at EL1 and
 at EL2, and checks the stub, the tree's devices, GIC/timer/PSCI, four
 processors, the assigned BARs, the framebuffer, the system volume on
-`/ramdisk0p1` and user mode; a third boot sends the kernel log with
+`/ramdisk0p1` and user mode; a dt-drivers boot (GICv3,
+`driver.disable=rtc-pl031`) checks the tree's nodes bound by
+compatible and the PL031's disabled with its driver named; another sends the kernel log with
 `netlog=` over virtio-net (the kernel's own DHCP) and has the TCP debug
 shell (`netshell=`) answer. The r5g6b5 path was checked by hand with a
 QEMU tree given an r5g6b5 `simple-framebuffer` in `/chosen` (`-dtb`).
 virtio-mmio devices are listed but have no transport driver.
 
-**For Pi 5 drivers.** Bind a `TPlatformDriver` by compatible string
-(`brcm,bcm2712-pcie`, `brcm,bcm2712-sdhci`, ...), map
+**For Pi 5 drivers.** Register a description with compatible rules
+(`FillCompatibleMatches`, `RegisterDeviceTreeDriver`; its start gets
+the node, `PlatformDeviceOfNode` its platform device, and
+`StartWithPlatformProbe` runs a probe written for platform devices),
+in `Io.BuiltinDrivers` where it belongs in the start order; map
 `PlatformMemoryRange` entries (already physical: `/soc` and `/axi`
 ranges applied), connect interrupts with `ConnectPlatformInterrupt`, use
 `Device^.Dma` (the Pi 5's devices are not `dma-coherent` unless their
@@ -422,7 +428,9 @@ gives a PCIe host's outbound windows; `ReadDmaRange` its inbound ones;
 sit below the PCIe node with addresses relative to RP1's own bus and
 interrupts of RP1's controller: `Drivers.Rp1` rewrites their memory from
 RP1's BARs and gives them RP1 interrupts (`TPlatformDevice.InterruptConnect`),
-so their drivers bind and connect like any other platform device's.
+then makes their device nodes below RP1's PCI node
+(`CreateDeviceTreeChildNodes`), so their drivers bind and connect like
+any other platform device's.
 
 ### Raspberry Pi 4 notes, and the Pi 5
 
@@ -453,6 +461,38 @@ so their drivers bind and connect like any other platform device's.
   whose ACPI tables need checking; ARMv8.2 features worth using (PAN
   around user copies, LSE atomics); a battery-backed real-time clock. The
   core code (GIC, generic timer, PSCI, translation tables) carries over.
+
+### QEMU's raspi4b (a machine for the BCM2711's own blocks)
+
+QEMU 11's `raspi4b` (GIC-400, the BCM2711's peripherals at FE000000h,
+`dwc2-usb` at 7E980000h on its USB bus) boots the native image
+(`make ARCH=arm64 native`) with a Pi 4 device tree; `raspi3b` has no
+GIC (the BCM2836 local controller only), which the kernel does not
+drive. Checked 2026-12-26:
+
+```
+qemu-system-aarch64 -M raspi4b -kernel build/arm64/native/fpos.img \
+    -dtb dwc2-test.dtb -append "mode=text watchdog=0" -display none \
+    -serial file:uart0.log -serial null -monitor none -device usb-kbd
+```
+
+- `watchdog=0` is needed: QEMU's `bcm2835-powermgt` resets the machine
+  at once when the PM watchdog is armed (RSTC written), so with the
+  default 15 s arming the kernel restarts in a loop right after
+  `[watchdog] BCM2835 PM watchdog ... (from the mailbox)`.
+- The device tree is the Pi 4 UEFI firmware's `bcm2711-rpi-4-b.dtb`
+  (RPi4_UEFI_Firmware_v1.53.zip). Its USB node is the downstream one
+  (`brcm,bcm2708-usb`, status disabled); for DWC2 it is made mainline's
+  with `fdtput -t s dwc2-test.dtb /soc/usb@7e980000 compatible
+  brcm,bcm2835-usb`, then `... status okay` and `... dr_mode host`.
+  The node then shows as `/soc/usb@7e980000 usb (brcm,bcm2835-usb): no
+  driver` (interrupt SPI 73, `reg` 7E980000h + 10000h).
+- The console is the PL011 at FE201000h (the first `-serial`).
+- With the DWC2 driver (driver-framework-status.md, "DWC2") the USB
+  devices attach to the DWC2's bus: `make dwc2-qemu-test` puts a hub on
+  it (`-device usb-hub,bus=usb-bus.0,port=1`) with `usb-kbd` on port
+  1.1 and a `usb-storage` stick holding the system disk on port 1.2,
+  and the system boots from the stick (2 GiB, the machine's own size).
 
 ### Trying it on a Raspberry Pi 4
 
@@ -679,7 +719,9 @@ that node when the KMS overlay `vc4-kms-v3d-pi5` is loaded: the overlay
 disables the old `bcm2708-fb` node (`/soc@107c000000/fb`) and enables
 the `vc4` display nodes. The firmware then leaves a simple framebuffer
 for the kernel to show its console on until a KMS driver takes over.
-FreePascalOS has no vc4 driver, so that framebuffer stays. Without the
+The `vc4` driver ([vc4.md](vc4.md)) takes the display over from it
+(the console moves to the driver's modes); with `gpu.disable=vc4`, or
+when the driver fails, that framebuffer stays. Without the
 overlay the `bcm2708-fb` node stays enabled and the firmware may add no
 `simple-framebuffer` node at all (Linux would then ask the firmware for a
 framebuffer through the mailbox). `config.txt` therefore loads the
@@ -943,10 +985,19 @@ are written from Linux's and **untested on the board**.
 5. **The SD card** (`Drivers.Sdhci.Bcm2712`, then `Drivers.Sdhci`):
    ```
    [sdhci] /soc@107c000000/mmc@fff000: BCM2712 cfg: pin select 0x. -> SD, ctrl 0x........ -> card forced present; tree clock 200 MHz
-   [sdhci] /axi/mmc@1100000: an SDIO device (Wi-Fi) below it, not an SD slot: left alone
+   [sdhci] /axi/mmc@1100000: an SDIO device (Wi-Fi) below it: an SDIO slot
    [sdhci] diskN: SDHC card "...", ... (DT brcm,bcm2712-sdhci) ..., ADMA2, 4-bit high speed at 50 MHz, ...
    ```
-   The card runs at 3.3 V high speed; UHS modes are not used.
+   The card runs at 3.3 V high speed; UHS modes are not used. The
+   second slot holds the CYW43455 Wi-Fi on SDIO, powered by its WL_ON
+   fixed regulator on brcmstb-gpio; its lines (the SDIO card, its
+   functions, then `[brcmfmac]`) and what each failure line means are
+   in [wireless-brcmfmac.md](wireless-brcmfmac.md), "What a Pi 5 logs".
+   Bluetooth (the same chip, on the `brcm,bcm7271-uart` UART) logs
+   `[hci_bcm] the Bluetooth UART, operating speed (Bd) 3000000`, `chip
+   BCM4345C0`, `loaded brcm/BCM4345C0.hcd` and its local name; the
+   failure lines are in [bluetooth.md](bluetooth.md), "Broadcom over
+   the UART".
 6. **The watchdog**: `[watchdog] BCM2712 PM watchdog at 107D200000
    (brcm,bcm2712-pm), up to 15 s; reset status ...`, armed by default
    as on the Pi 4 (`watchdog=0` leaves it off); `reboot` resets through

@@ -39,10 +39,14 @@ uses
 
 { Starts the GT's thread (Gpu identified, interrupts connected). }
 procedure StartIntelGt(Gpu: PIntelGpu);
+{ The engine interrupt bits the GT's banks enable. }
+function IntelEngineInterruptBits(Gpu: PIntelGpu): LongWord;
 
 implementation
 
 uses
+  Runtime.Atomic,
+  Kernel.LedgerOwners,
   Abi.SystemCalls,
   Kernel.Clock,
   Processes.Thread,
@@ -85,6 +89,16 @@ begin
   DebugEndMessage;
 end;
 
+{ The engine interrupts the GT's banks enable: Gen9's are
+  gen8_gt_irq_postinstall's (the master error and semaphore wait
+  besides the user interrupt and the context switch). }
+function IntelEngineInterruptBits(Gpu: PIntelGpu): LongWord;
+begin
+  Result := GtRenderUserInterrupt or GtContextSwitchInterrupt;
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    Result := Result or GtCsMasterErrorInterrupt or GtWaitOnSemaphoreInterrupt;
+end;
+
 procedure LogSubmissionOptions(Gpu: PIntelGpu);
 begin
   DebugBeginMessage;
@@ -124,15 +138,14 @@ begin
     TestIntelRenderBatch(Gpu, Engine, Ppgtt);
 end;
 
-procedure RunGtStart(Context: Pointer);
+procedure RunGtStages(Gpu: PIntelGpu);
 var
-  Gpu: PIntelGpu;
   Ppgtt: PIntelPpgtt;
   Index: LongInt;
   Engine: PIntelEngine;
 begin
-  Gpu := PIntelGpu(Context);
   StartIntelGtWorker(Gpu, @RunIntelGtPowerHousekeeping);
+  RegisterIntelEngineReporter(Gpu);
   LogSubmissionOptions(Gpu);
   if not AcquireIntelForcewake(Gpu) then
   begin
@@ -144,7 +157,7 @@ begin
   ApplyGtWorkarounds(Gpu);
   ProgramPrivatePat(Gpu);
   ProgramMocs(Gpu);
-  Ppgtt := CreatePpgtt;
+  Ppgtt := CreatePpgtt(Gpu^.CachePlatform);
   if Ppgtt = nil then
   begin
     Log(nil, 'no memory for the kernel''s address space: no engines');
@@ -159,9 +172,9 @@ begin
     PrepareIntelExeclists(Engine);
     ApplyEngineWorkarounds(Gpu, Engine);
   end;
-  EnableIntelRenderInterrupts(Gpu, GtRenderUserInterrupt or GtContextSwitchInterrupt);
+  EnableIntelRenderInterrupts(Gpu, IntelEngineInterruptBits(Gpu));
   if Gpu^.VideoEnginesAllowed then
-    EnableIntelVideoInterrupts(Gpu, GtRenderUserInterrupt or GtContextSwitchInterrupt,
+    EnableIntelVideoInterrupts(Gpu, IntelEngineInterruptBits(Gpu),
       Gpu^.Engines[IntelEngineVideo0Index].Started, Gpu^.Engines[IntelEngineVideo2Index].Started,
       Gpu^.Engines[IntelEngineVideoEnhancementIndex].Started)
   else
@@ -205,10 +218,28 @@ begin
     Log(nil, 'no engine passed its self test: execbuffer stays refused');
 end;
 
+{ The GT start's thread; once it is done the driver may stop. Its end
+  is the kernel's, not the node's. }
+procedure RunGtStart(Context: Pointer);
+var
+  Gpu: PIntelGpu;
+begin
+  Gpu := PIntelGpu(Context);
+  RunGtStages(Gpu);
+  EnterLedgerOwner(LedgerOwnerKernel);
+  FullMemoryBarrier;
+  Gpu^.GtStartRunning := False;
+end;
+
 procedure StartIntelGt(Gpu: PIntelGpu);
 begin
+  Gpu^.GtStartRunning := True;
+  FullMemoryBarrier;
   if CreateSystemThread(@RunGtStart, Gpu, GtThreadPriority, 'IntelGt', False) = nil then
+  begin
+    Gpu^.GtStartRunning := False;
     Log(nil, 'no thread to start the GT');
+  end;
 end;
 
 end.

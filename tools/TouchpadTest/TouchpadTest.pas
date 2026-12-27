@@ -424,6 +424,20 @@ begin
   CheckEqual(DebounceMicroseconds(Value), 488, 'connected: debounce replaced');
   CheckEqual(ConnectedPinValue(AmdPinInterruptUnmasked, True, AmdActiveLow, 0, False) and AmdPinInterruptUnmasked, 0,
     'connected without the controller''s interrupt: stays masked');
+  { Disconnected (the touchpad's driver stops; Linux's
+    amd_gpio_irq_disable and irq_mask): enable and unmask off, a status
+    pending cleared, the trigger and debounce kept for the next
+    connection. }
+  Value := DisconnectedPinValue(AmdPinLevelTriggered or AmdPinInterruptEnable or AmdPinInterruptUnmasked or
+    AmdPinInterruptStatus or AmdPinDebounceRemoveGlitch or $5);
+  CheckEqual(Value and (AmdPinInterruptEnable or AmdPinInterruptUnmasked), 0, 'disconnected: disabled and masked');
+  CheckEqual(Value and AmdPinPending, AmdPinPending, 'disconnected: status written back as 1 (cleared)');
+  CheckEqual(Value and AmdPinLevelTriggered, AmdPinLevelTriggered, 'disconnected: trigger kept');
+  CheckEqual(Value and (AmdPinDebounceControlMask or AmdPinDebounceCountMask), AmdPinDebounceRemoveGlitch or $5,
+    'disconnected: debounce kept');
+  CheckEqual(ConnectedPinValue(DisconnectedPinValue(Value), True, AmdActiveLow, 0, True) and
+    (AmdPinInterruptEnable or AmdPinInterruptUnmasked), AmdPinInterruptEnable or AmdPinInterruptUnmasked,
+    'connected again: enabled and unmasked');
 end;
 
 { 35 bytes read at 400 kHz (a touchpad's input) and the waiting it

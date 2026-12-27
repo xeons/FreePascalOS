@@ -54,12 +54,13 @@ const
     overlays, the message boxes' signs, the taskbar's pictures, the
     programs' icons, the toolbars' and the Start menu's), and the rest
     of the set's list. }
-  RequiredIcons: array[0..112] of string = (
+  RequiredIcons: array[0..116] of string = (
     'computer', 'home', 'network', 'internet', 'drive', 'drive-removable', 'drive-optical', 'drive-usb',
     'memory-card', 'drive-ssd', 'trash-empty', 'trash-full', 'applications', 'favourites', 'library',
     'folder', 'folder-open', 'folder-documents', 'folder-pictures', 'folder-music', 'folder-videos',
     'folder-downloads', 'folder-projects', 'folder-public', 'folder-templates', 'folder-compressed',
     'overlay-shortcut', 'overlay-locked', 'overlay-synced', 'overlay-updating', 'overlay-attention',
+    'overlay-waiting', 'overlay-failed', 'overlay-disabled', 'overlay-no-driver',
     'file', 'file-text', 'file-document', 'file-spreadsheet', 'file-presentation', 'file-pdf', 'file-image',
     'file-audio', 'file-video', 'file-archive', 'file-executable', 'file-settings', 'file-font', 'file-unknown',
     'app-file-manager', 'app-terminal', 'app-text-editor', 'app-web-browser', 'app-mail', 'app-calendar',

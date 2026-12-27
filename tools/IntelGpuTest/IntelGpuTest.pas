@@ -40,7 +40,21 @@ uses
   BindingTests,
   PowerTests,
   ModesetTests,
-  DmcTests;
+  DmcTests,
+  Gen9Tests,
+  Gen9DisplayTests,
+  Gen9PanelTests,
+  Gen9PipeTests,
+  Gen9GtTests,
+  Gen9PowerTests,
+  CacheTests,
+  HdmiTests,
+  HotplugTests,
+  TypecPortTests,
+  MstStreamTests,
+  TypecLinkTests,
+  MstConfigTests,
+  UapiTests;
 
 begin
   RunPlatformTests;
@@ -55,6 +69,23 @@ begin
   RunModesetTests;
   RunDmcTests;
   RunVbtTests;
+  RunGen9Tests(ParamStr(2));
+  RunGen9DisplayTests;
+  RunGen9PanelTests;
+  RunGen9PipeTests;
+  RunGen9GtTests;
+  RunGen9PowerTests;
+  RunCacheTests;
+  if ParamStr(2) <> '' then
+    RunHdmiTests(ExtractFilePath(ParamStr(2)))
+  else
+    RunHdmiTests('');
+  RunHotplugTests;
+  RunTypecPortTests;
+  RunMstStreamTests;
+  RunTypecLinkTests;
+  RunMstConfigTests;
+  RunUapiTests;
   if Failures > 0 then
   begin
     WriteLn('INTEL GPU TEST: ', Failures, ' of ', Checks, ' checks failed');

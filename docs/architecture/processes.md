@@ -217,7 +217,13 @@ and 32 bytes of output - seeded at boot from RDSEED or RDRAND (RNDRRS or
 RNDR on AArch64 with FEAT_RNG), cycle counter jitter, the boot
 information and the device tree's `/chosen` `rng-seed` and `kaslr-seed`
 (the Raspberry Pi firmware fills them from its hardware generator), with
-a fresh hardware number and the counter stirred into every block. The
+a fresh hardware number and the counter stirred into every block.
+RDRAND is used only where it passed Linux's sanity check on every
+processor (eight reads, at least five changes from one to the next;
+`Kernel.Arch.ProcessorFixes`, at start-up and after waking), and RDRAND
+or RDSEED not where a processor erratum hides it (AMD families 15h and
+16h, Zen 2's Cyan Skillfish, Zen 5 with old microcode; see Clock, power
+and processors). The
 network stack (temporary addresses, stable-privacy secrets, fragment
 identifications, TCP initial sequence numbers), `/dev/random` and made-up
 virtio MAC addresses use it too. `tools/AslrTest` (`make aslr-test`)

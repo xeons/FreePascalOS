@@ -56,6 +56,15 @@
 
   Io.AcpiSleep's ResetMachine uses ResetThroughWatchdog when the other
   ways did not reset the machine.
+
+  A driver that stops (docs/architecture/stop-and-start.md) unregisters
+  its watchdog (Linux's watchdog_unregister_device with
+  WDOG_STOP_ON_UNREGISTER): an armed one is stopped, its pets cancelled,
+  and its timeout handed over: the next watchdog registered (the same
+  driver started again, or another) is armed for it at once. Linux keeps
+  a watchdog user space armed with nowayout running; there is no user
+  space watchdog device here, so the kernel's policy is the only one
+  that arms it and nothing refuses the stop.
 }
 unit Io.Watchdog;
 
@@ -86,9 +95,14 @@ type
     DefaultSeconds: LongWord;
   end;
 
-{ Called by drivers while the system starts. The device record is
-  copied. }
+{ Called by drivers while the system starts (or a stopped driver starts
+  again). The device record is copied. A timeout handed over by
+  UnregisterWatchdog arms it at once. }
 procedure RegisterWatchdog(constref NewDevice: TWatchdogDevice);
+{ The watchdog whose routines and context these are is no longer used:
+  stopped if armed, its timeout kept for the next one registered. False
+  if it was not the one in use. Passive level. }
+function UnregisterWatchdog(constref OldDevice: TWatchdogDevice): Boolean;
 function WatchdogIsPresent: Boolean;
 function WatchdogName: PChar;
 
@@ -116,9 +130,16 @@ procedure PetWatchdogNow;
 { Resets the machine through the watchdog, if it can; returns if not. }
 procedure ResetThroughWatchdog;
 
+{ Linux's acpi_has_watchdog: the firmware has a WDAT table that does not
+  use the RTC's ports, and acpi_no_watchdog is not set; the Intel TCO
+  cells are not made then (the WDAT watchdog drives the same timer). }
+function AcpiHasWatchdog: Boolean;
+
 implementation
 
 uses
+  Firmware.Acpi,
+  Firmware.WdatTable,
   Kernel.Options,
   Kernel.Panic,
   Kernel.Timers,
@@ -149,17 +170,59 @@ var
   PanicResetWasAsked: Boolean;
   PanicDelaySeconds: QWord;
   PanicPetsWhileWaiting: Boolean;
+  { The timeout of the watchdog unregistered while armed: the next one
+    registered is armed for it. }
+  HandedOverSeconds: LongWord;
+  Initialized: Boolean;
+  { StartWatchdogPolicy ran: a watchdog registered later (its driver a
+    module loaded on demand) gets the policy when it registers. }
+  PolicyStarted: Boolean;
 
 procedure PetFromTimer(Context: Pointer); forward;
+procedure WriteArmed; forward;
+procedure ApplyArmingPolicy; forward;
 
 procedure RegisterWatchdog(constref NewDevice: TWatchdogDevice);
+var
+  Seconds: LongWord;
 begin
   if Present then
     Exit;
   Device := NewDevice;
   Present := True;
-  InitializeTimer(PetTimer);
-  InitializeDeferredCall(PetCall, @PetFromTimer, nil);
+  if not Initialized then
+  begin
+    InitializeTimer(PetTimer);
+    InitializeDeferredCall(PetCall, @PetFromTimer, nil);
+    Initialized := True;
+  end;
+  Seconds := HandedOverSeconds;
+  HandedOverSeconds := 0;
+  if (Seconds > 0) and ArmWatchdog(Seconds) then
+    WriteArmed
+  else if PolicyStarted then
+    ApplyArmingPolicy;
+end;
+
+function UnregisterWatchdog(constref OldDevice: TWatchdogDevice): Boolean;
+begin
+  { The routines' values compared (@ of a field would be the field's own
+    address in objfpc mode, never equal). }
+  Result := Present and (Device.Context = OldDevice.Context) and
+    (Pointer(Device.Routines.Pet) = Pointer(OldDevice.Routines.Pet));
+  if not Result then
+    Exit;
+  if Armed then
+  begin
+    HandedOverSeconds := TimeoutSeconds;
+    Armed := False;
+    { The timer's call arms it no more once Armed is off. }
+    CancelTimer(PetTimer);
+    CancelDeferredCall(PetCall);
+    CancelTimer(PetTimer);
+    Device.Routines.Stop(Device.Context);
+  end;
+  Present := False;
 end;
 
 function WatchdogIsPresent: Boolean;
@@ -344,20 +407,34 @@ begin
 end;
 
 procedure StartWatchdogPolicy;
-var
-  Seconds: QWord;
-  WatchdogWasAsked: Boolean;
 begin
   PanicResetWasAsked := GetKernelOptionNumber(OptionPanicReset, PanicResetSeconds);
   SetPanicResetRoutines(@AnnouncePanicReset, @PerformPanicReset);
 
+  PolicyStarted := True;
+  ApplyArmingPolicy;
+end;
+
+{ The watchdog option (or the driver's default) for the watchdog in use;
+  StartWatchdogPolicy's, and a late registration's. }
+procedure ApplyArmingPolicy;
+var
+  Seconds: QWord;
+  WatchdogWasAsked: Boolean;
+begin
   WatchdogWasAsked := GetKernelOptionNumber(OptionWatchdog, Seconds);
+  { Armed already (a timeout handed over to a driver started again). }
+  if Armed then
+    Exit;
   if not Present then
   begin
     if WatchdogWasAsked and (Seconds > 0) then
     begin
+      DebugBeginMessage;
       DebugWriteTag('watchdog');
-      DebugWriteLine('the watchdog option is set, but this machine has no watchdog the kernel drives');
+      DebugWriteLine('the watchdog option is set, but no watchdog is registered yet (one whose driver loads later is ' +
+        'armed then)');
+      DebugEndMessage;
     end;
     Exit;
   end;
@@ -377,6 +454,17 @@ begin
     Seconds := $FFFFFFFF;
   if ArmWatchdog(LongWord(Seconds)) then
     WriteArmed;
+end;
+
+function AcpiHasWatchdog: Boolean;
+var
+  Header: PAcpiTableHeader;
+begin
+  Result := False;
+  if KernelOptionIsSet('acpi_no_watchdog') then
+    Exit;
+  Header := FindAcpiTable('WDAT', 0);
+  Result := (Header <> nil) and not WdatUsesRtc(PByte(Header), Header^.Length);
 end;
 
 end.

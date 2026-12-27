@@ -60,16 +60,20 @@ function ControlDevice(OpenFile: PDeviceFile; Code: QWord; Argument: QWord): Int
 { A control request with a record of Length bytes in kernel memory, which
   the driver reads and changes in place (the request's buffer). }
 function ControlDeviceWithData(OpenFile: PDeviceFile; Code: QWord; Data: Pointer; Length: QWord): Int64;
-{ pread and pwrite of a block device: at Offset, its position left
+{ A block device, or a character device marked Seekable: read and
+  written at a position. }
+function DeviceIsSeekable(Device: PDeviceObject): Boolean;
+{ pread and pwrite of a seekable device: at Offset, its position left
   alone. ErrorIllegalSeek for other devices. }
 function ReadDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 function WriteDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 { Asks the driver for the device memory a program may map: Length bytes
   at Offset (page aligned): contiguous from Physical, or the pages listed
   at Pages (when not nil; ordinary memory, each page referenced by the
-  mapping). Returns ErrorNone or an Abi error code. }
+  mapping). WriteCombining or Uncached: how the processor caches it.
+  Returns ErrorNone or an Abi error code. }
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;
-  out WriteCombining: Boolean; out Pages: Pointer): LongInt;
+  out WriteCombining, Uncached: Boolean; out Pages: Pointer): LongInt;
 { Sends a flush request (fsync of a device: a disk writes its cache to
   the medium). ErrorNone also for a device whose driver has nothing to
   flush. }
@@ -85,7 +89,8 @@ uses
   Abi.SystemCalls,
   Io.BoundedRequests,
   Kernel.PriorityLevel,
-  Kernel.SpinLock;
+  Kernel.SpinLock,
+  Io.RuntimePower;
 
 var
   OpenCountLock: TSpinLock;
@@ -94,21 +99,29 @@ var
 function TryCountOpen(Device: PDeviceObject): Boolean;
 var
   PreviousLevel: TPriorityLevel;
+  First: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(OpenCountLock);
   Result := not (Device^.IsExclusive and (Device^.OpenCount > 0));
+  First := Result and (Device^.OpenCount = 0);
   if Result then
     Inc(Device^.OpenCount);
   ReleaseSpinLock(OpenCountLock, PreviousLevel);
+  if First then
+    HoldDeviceForClass(Device^.PowerOwnerNode);
 end;
 
 procedure UncountOpen(Device: PDeviceObject);
 var
   PreviousLevel: TPriorityLevel;
+  Last: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(OpenCountLock);
   Dec(Device^.OpenCount);
+  Last := Device^.OpenCount = 0;
   ReleaseSpinLock(OpenCountLock, PreviousLevel);
+  if Last then
+    ReleaseDeviceForClass(Device^.PowerOwnerNode);
 end;
 
 { Closing the last handle to an open device tells its driver. }
@@ -203,20 +216,25 @@ end;
 function Transfer(OpenFile: PDeviceFile; Operation: TIoFunction; Buffer: Pointer; Length: QWord): Int64;
 begin
   Result := TransferAt(OpenFile, Operation, Buffer, Length, OpenFile^.Position);
-  if (Result > 0) and (OpenFile^.Device^.Kind = DeviceKindBlock) then
+  if (Result > 0) and DeviceIsSeekable(OpenFile^.Device) then
     OpenFile^.Position := OpenFile^.Position + QWord(Result);
+end;
+
+function DeviceIsSeekable(Device: PDeviceObject): Boolean;
+begin
+  Result := (Device^.Kind = DeviceKindBlock) or Device^.Seekable;
 end;
 
 function ReadDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 begin
-  if OpenFile^.IsDirectory or (OpenFile^.Device^.Kind <> DeviceKindBlock) then
+  if OpenFile^.IsDirectory or not DeviceIsSeekable(OpenFile^.Device) then
     Exit(-Int64(ErrorIllegalSeek));
   Result := TransferAt(OpenFile, IoFunctionRead, Buffer, Length, Offset);
 end;
 
 function WriteDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 begin
-  if OpenFile^.IsDirectory or (OpenFile^.Device^.Kind <> DeviceKindBlock) then
+  if OpenFile^.IsDirectory or not DeviceIsSeekable(OpenFile^.Device) then
     Exit(-Int64(ErrorIllegalSeek));
   Result := TransferAt(OpenFile, IoFunctionWrite, Buffer, Length, Offset);
 end;
@@ -281,12 +299,13 @@ begin
 end;
 
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;
-  out WriteCombining: Boolean; out Pages: Pointer): LongInt;
+  out WriteCombining, Uncached: Boolean; out Pages: Pointer): LongInt;
 var
   Request: TIoRequest;
 begin
   Physical := 0;
   WriteCombining := False;
+  Uncached := False;
   Pages := nil;
   if OpenFile^.IsDirectory then
     Exit(ErrorUnsupported);
@@ -302,6 +321,7 @@ begin
     Exit;
   Physical := Request.MapPhysical;
   WriteCombining := Request.MapWriteCombining;
+  Uncached := Request.MapUncached;
   Pages := Request.MapPages;
 end;
 
@@ -309,7 +329,7 @@ function SeekDevice(OpenFile: PDeviceFile; Offset: Int64; Origin: QWord): Int64;
 var
   Base: Int64;
 begin
-  if OpenFile^.IsDirectory or (OpenFile^.Device^.Kind <> DeviceKindBlock) then
+  if OpenFile^.IsDirectory or not DeviceIsSeekable(OpenFile^.Device) then
     Exit(-Int64(ErrorUnsupported));
   case Origin of
     SeekFromStart: Base := 0;

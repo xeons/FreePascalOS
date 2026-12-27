@@ -40,6 +40,7 @@ unit Server.PointerPresenting;
 interface
 
 uses
+  Server.Rotation,
   Server.Screen;
 
 { Puts the pointer where it is now, as it looks now (after composing). }
@@ -151,7 +152,9 @@ begin
   for Index := 0 to ScreenCount - 1 do
   begin
     Screen := @Screens[Index];
-    if (Screen = Target) and DisplayHasHardwareCursor(Screen^.Device) and
+    { A turned screen draws it itself (the device's cursor is not
+      turned). }
+    if (Screen = Target) and DisplayHasHardwareCursor(Screen^.Device) and (Screen^.Rotation = RotationNormal) and
        PictureFitsDevice(Image, HotspotX, HotspotY) and UseDeviceCursor(Screen, Image, HotspotX, HotspotY) then
     begin
       RemoveSoftwareCursor(Screen);
@@ -174,10 +177,12 @@ begin
     Result := 'damaged rectangles copied and flushed to the device'
   else
     Result := 'damaged rectangles copied to the framebuffer';
-  if DisplayHasHardwareCursor(Screen^.Device) then
+  if DisplayHasHardwareCursor(Screen^.Device) and (Screen^.Rotation = RotationNormal) then
     Result := Result + ', hardware pointer'
   else
     Result := Result + ', software pointer';
+  if Screen^.Rotation <> RotationNormal then
+    Result := Result + ', turned ' + RotationName(Screen^.Rotation);
 end;
 
 end.

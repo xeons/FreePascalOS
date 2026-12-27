@@ -66,6 +66,14 @@ const
   FirmwareTagMaximumClockRate = $00030004;
   FirmwareTagMinimumClockRate = $00030007;
   FirmwareTagSetClockRate = $00038002;
+  { A clock's state (bit 0: on), and setting it (clk-raspberrypi's
+    prepare and unprepare). }
+  FirmwareTagClockState = $00030001;
+  FirmwareTagSetClockState = $00038001;
+  FirmwareClockStateEnabled = $00000001;
+  { The kernel's display driver has taken the display over (vc4_drv's
+    bind): the firmware lets go of the HVS and the HDMI ports. }
+  FirmwareTagNotifyDisplayDone = $00030066;
   { Under-voltage, frequency capping and throttling, now and since
     start (bits 0-3 and 16-19). }
   FirmwareTagThrottledState = $00030046;
@@ -78,12 +86,15 @@ const
   FirmwareClockUart = 2;
   FirmwareClockArm = 3;
   FirmwareClockCore = 4;
+  FirmwareClockV3d = 5;
   FirmwareClockPixel = 9;
   FirmwareClockEmmc2 = 12;
   { The HDMI state machine clock (M2MC) and the pixel valves' clock: the
     Pi 4/5 trees' "hdmi" and "bvb" clocks of their HDMI nodes. }
   FirmwareClockHdmiStateMachine = 13;
   FirmwareClockPixelBvb = 14;
+  { The display (HVS) clock of the BCM2712. }
+  FirmwareClockDisplay = 16;
 
   { Power domain ids. }
   FirmwarePowerSdCard = 0;
@@ -92,8 +103,13 @@ const
   { The most 32-bit words a tag's value may take here. }
   MaximumTagWords = 64;
 
-{ Finds the mailbox among the ACPI platform devices; True if there is
-  one (only on a Raspberry Pi). }
+{ The drivers of the device tree's mailbox node (bcm2835-mbox: its
+  start fails if the firmware does not answer) and of the ACPI
+  namespace's (BCM2849, the Pi 4's), binding as the nodes are made,
+  before the I/O system starts (Io.BuiltinDrivers). }
+procedure RegisterVideoCoreMailboxDriver;
+{ True if a mailbox driver took the mailbox (only on a Raspberry Pi);
+  the first call asks an ACPI one's firmware for its revision. }
 function InitializeVideoCoreMailbox: Boolean;
 function VideoCoreMailboxIsAvailable: Boolean;
 { The physical address of the mailbox's registers (0 without one): the
@@ -114,6 +130,17 @@ function QueryMinimumClockRate(ClockId: LongWord; out Hertz: LongWord): Boolean;
 { Asks the firmware to run clock ClockId at Hertz (it picks the nearest
   rate it can, and the voltage for it); Actual is the rate it set. }
 function SetClockRate(ClockId: LongWord; Hertz: LongWord; out Actual: LongWord): Boolean;
+{ A clock on or off (SET_CLOCK_STATE), and whether it is on. }
+function SetClockState(ClockId: LongWord; TurnOn: Boolean): Boolean;
+function QueryClockIsOn(ClockId: LongWord; out IsOn: Boolean): Boolean;
+{ clk-raspberrypi's prepare: the clock on, and for a clock Linux marks
+  "maximize" (the V3D's) its rate set to the firmware's maximum. }
+function PrepareFirmwareClock(ClockId: LongWord; Maximize: Boolean): Boolean;
+{ clk-raspberrypi's unprepare: the rate set to the firmware's minimum
+  (the state alone does not stop it on current firmware), then off. }
+procedure UnprepareFirmwareClock(ClockId: LongWord);
+{ The display driver has the display (RPI_FIRMWARE_NOTIFY_DISPLAY_DONE). }
+function NotifyFirmwareDisplayDone: Boolean;
 { Thousandths of a degree Celsius. }
 function QueryTemperature(out MilliCelsius: LongWord): Boolean;
 function QueryBoardSerial(out Serial: QWord): Boolean;
@@ -125,6 +152,7 @@ function SetFirmwarePowerState(DeviceId: LongWord; TurnOn: Boolean): Boolean;
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Atomic,
   Kernel.Mutex,
@@ -132,6 +160,11 @@ uses
   Kernel.Arch.Cpu,
   Io.Dma,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeDrivers,
+  Io.AcpiPlatformDrivers,
   Debug.Output;
 
 const
@@ -372,6 +405,58 @@ begin
   Actual := Words[1];
 end;
 
+function SetClockState(ClockId: LongWord; TurnOn: Boolean): Boolean;
+var
+  Words: array[0..2] of LongWord;
+  AnswerBytes: LongWord;
+begin
+  Words[0] := ClockId;
+  Words[1] := 0;
+  if TurnOn then
+    Words[1] := FirmwareClockStateEnabled;
+  Words[2] := 0;
+  Result := QueryFirmwareTag(FirmwareTagSetClockState, @Words[0], 3, 3, AnswerBytes) and (AnswerBytes >= 8) and
+    (Words[0] = ClockId);
+end;
+
+function QueryClockIsOn(ClockId: LongWord; out IsOn: Boolean): Boolean;
+var
+  State: LongWord;
+begin
+  Result := QueryIdAndValue(FirmwareTagClockState, ClockId, State);
+  IsOn := Result and ((State and FirmwareClockStateEnabled) <> 0);
+end;
+
+function PrepareFirmwareClock(ClockId: LongWord; Maximize: Boolean): Boolean;
+var
+  Maximum: LongWord;
+  Actual: LongWord;
+begin
+  Result := SetClockState(ClockId, True);
+  if Result and Maximize then
+    Result := QueryMaximumClockRate(ClockId, Maximum) and SetClockRate(ClockId, Maximum, Actual);
+end;
+
+procedure UnprepareFirmwareClock(ClockId: LongWord);
+var
+  Minimum: LongWord;
+  Actual: LongWord;
+begin
+  if QueryMinimumClockRate(ClockId, Minimum) then
+    SetClockRate(ClockId, Minimum, Actual);
+  SetClockState(ClockId, False);
+end;
+
+function NotifyFirmwareDisplayDone: Boolean;
+var
+  Words: array[0..0] of LongWord;
+  AnswerBytes: LongWord;
+begin
+  Words[0] := 0;
+  { No value, as rpi_firmware_property(..., NULL, 0) sends it. }
+  Result := QueryFirmwareTag(FirmwareTagNotifyDisplayDone, @Words[0], 0, 0, AnswerBytes);
+end;
+
 function QueryTemperature(out MilliCelsius: LongWord): Boolean;
 begin
   Result := QueryIdAndValue(FirmwareTagTemperature, 0, MilliCelsius);
@@ -475,20 +560,30 @@ begin
 end;
 
 const
-  MailboxIds: array[0..2] of PChar = ('BCM2849', 'brcm,bcm2835-mbox', nil);
+  AcpiMailboxIds: array[0..1] of PChar = ('BCM2849', nil);
   MailboxDriver: TPlatformDriver = (
     Name: 'videocore-mailbox';
-    Ids: @MailboxIds[0];
+    Ids: @AcpiMailboxIds[0];
     Probe: @ProbeMailbox);
+  DeviceTreeMailboxIds: array[0..0] of PChar = ('brcm,bcm2835-mbox');
 
-function InitializeVideoCoreMailbox: Boolean;
+var
+  MailboxMatches: array[0..1] of TDeviceMatch;
+  MailboxDescription: TDriverDescription;
+  { The device tree's mailbox was tried (InitializeVideoCoreMailbox
+    then looks no further). }
+  DeviceTreeMailboxTried: Boolean;
+  { InitializeVideoCoreMailbox asked an ACPI mailbox's firmware. }
+  AcpiFirmwareAsked: Boolean;
+
+{ Asks for the firmware's revision; False (the mailbox given up) if a
+  device tree's firmware does not answer. }
+function CheckFirmwareAnswers: Boolean;
 var
   Revision: LongWord;
   Answered: Boolean;
 begin
-  Result := BindPlatformDriver(MailboxDriver) > 0;
-  if not Result then
-    Exit;
+  Result := True;
   { Asked before the message is begun: a message holds the debug
     output's spin lock, and a question takes the mailbox's mutex. }
   Answered := QueryFirmwareWord(FirmwareTagFirmwareRevision, Revision);
@@ -512,6 +607,44 @@ begin
     DebugWrite(', the firmware does not answer');
   DebugWriteLine('');
   DebugEndMessage;
+end;
+
+function StartMailbox(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  DeviceTreeMailboxTried := True;
+  if Available then
+  begin
+    SetNodeReason(Node, 'another mailbox is in use');
+    Exit(DeviceStartDeclined);
+  end;
+  Result := StartWithPlatformProbe(Node, @ProbeMailbox, 'its registers or message pages could not be set up');
+  if (Result = DeviceStartOk) and not CheckFirmwareAnswers then
+  begin
+    SetNodeReason(Node, 'the firmware does not answer');
+    Result := DeviceStartFailed;
+  end;
+end;
+
+procedure RegisterVideoCoreMailboxDriver;
+begin
+  FillCompatibleMatches(MailboxMatches, DeviceTreeMailboxIds);
+  RegisterDeviceTreeDriver(MailboxDescription, 'bcm2835-mbox', @MailboxMatches[0], DeviceServicePlatform,
+    @StartMailbox);
+  { docs/architecture/stop-and-start.md }
+  MailboxDescription.StopRefusal := 'the firmware''s mailbox: the kernel asks the firmware through it at any ' +
+    'time (clocks, power, board revision, the framebuffer, the watchdog''s board check), from no node that ' +
+    'could be stopped first';
+  RegisterAcpiPlatformDriver(MailboxDriver, nil, DeviceBusAcpi, DeviceServiceBuses);
+end;
+
+function InitializeVideoCoreMailbox: Boolean;
+begin
+  { A device tree's mailbox was checked as it started; an ACPI one was
+    bound as its node was made. }
+  if DeviceTreeMailboxTried or AcpiFirmwareAsked or not Available then
+    Exit(Available);
+  AcpiFirmwareAsked := True;
+  Result := CheckFirmwareAnswers;
 end;
 
 function VideoCoreMailboxIsAvailable: Boolean;

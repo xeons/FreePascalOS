@@ -257,6 +257,9 @@ var
   Driver: PDriverObject;
   Index: Integer;
 begin
+  { The hosts' thread and lock, which no USB or Bluetooth transport may
+    have set up yet (theirs are modules). }
+  InitializeGamepadHosts;
   InitializeSpinLock(TableLock);
   { Allocated once and never freed: a stopped host stays registered with
     the sending thread. }

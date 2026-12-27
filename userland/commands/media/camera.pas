@@ -26,6 +26,9 @@
   camera [-d DEVICE] [-m MODE | -s WxH] [-f FORMAT] [-r FPS] [-k N]
          capture FILE                     take a picture: PNG, or JPEG if
                                           FILE ends in .jpg or .jpeg
+  camera [-d DEVICE] [-m MODE | -s WxH] [-n] stream SECONDS
+                                          stream and count: frames a
+                                          second, damaged, dropped, lost
 
   -d, --device=PATH   the camera (default: the first, /dev/camera0)
   -m, --mode=N        the mode, by its number in the list
@@ -37,9 +40,24 @@
   -o, --raw=FILE      also write the frame as it came (YUY2, NV12 or the
                       JPEG itself)
 
+  -n, --numbered      the frames carry their number in their first 4
+                      bytes (the test camera): count the numbers missed
+
   Capturing prints the frame and the stream's counts:
 
     /dev/camera0: 1280 x 720 MJPG, frame 11 of 61234 bytes, 0 bad, 0 dropped, 0 packets lost -> shot.png
+
+  Streaming prints what came in SECONDS: the frames, the rate, damaged
+  frames, the sequence's gaps (frames dropped on the way), the camera's
+  own counts and, if a wait failed (the stream interrupted, a driver
+  restart that did not take the stream up again), how often the stream
+  was started again:
+
+    /dev/camera0: stream 160 x 120 YUY2: 300 frames in 10003 ms (29.9 fps), 0 bad, 0 gaps, 0 numbers missed,
+      camera 302 frames 0 bad 0 dropped 0 packets lost, 0 waits failed, 0 restarts, processors 1.2% busy (of 4)
+
+  (how busy all the processors were while it streamed: what the stream
+  costs, the driver's part with it)
 }
 program camera;
 
@@ -55,6 +73,7 @@ uses
   Sys.Errors,
   Sys.Streams,
   Sys.Cameras,
+  Sys.SystemUsage,
   Image.Errors,
   Image.Model,
   Image.Codecs,
@@ -62,7 +81,7 @@ uses
   Image.Yuv;
 
 const
-  Usage = 'Usage: camera [-d DEVICE] [get | set NAME=VALUE... | capture FILE]'#10 +
+  Usage = 'Usage: camera [-d DEVICE] [get | set NAME=VALUE... | capture FILE | stream SECONDS]'#10 +
     'List cameras, read and set their controls, take a picture.'#10 +
     '  -d, --device=PATH   the camera (default /dev/camera0)'#10 +
     '  -m, --mode=N        capture in mode N'#10 +
@@ -70,7 +89,8 @@ const
     '  -f, --format=NAME   prefer yuy2, nv12 or mjpg'#10 +
     '  -r, --rate=FPS      frames a second'#10 +
     '  -k, --skip=N        frames to let pass first (default 10)'#10 +
-    '  -o, --raw=FILE      also write the frame as it came'#10;
+    '  -o, --raw=FILE      also write the frame as it came'#10 +
+    '  -n, --numbered      frames carry their number (stream)'#10;
   OptionDevice = 1;
   OptionMode = 2;
   OptionSize = 3;
@@ -78,6 +98,7 @@ const
   OptionRate = 5;
   OptionSkip = 6;
   OptionRaw = 7;
+  OptionNumbered = 8;
   FrameTimeoutMilliseconds = 3000;
 
 var
@@ -89,6 +110,7 @@ var
   RateWanted: LongInt = 0;
   FramesToSkip: LongInt = 10;
   RawPath: string = '';
+  Numbered: Boolean = False;
 
 function ErrorText(Code: LongInt): string;
 begin
@@ -418,6 +440,99 @@ begin
     Statistics.BadFrames, Statistics.DroppedFrames, Statistics.LostPackets, Target]));
 end;
 
+procedure StreamFor(Camera: TCameraDevice; Seconds: LongInt);
+var
+  ModeIndex: LongWord;
+  Interval: LongWord;
+  Stream: TAbiCameraStream;
+  Frame: TAbiCameraFrame;
+  Statistics: TAbiCameraStatistics;
+  Code: LongInt;
+  Started: QWord;
+  Elapsed: QWord;
+  Frames, Bad, Gaps, Missed, WaitsFailed, Restarts: QWord;
+  LastSequence: QWord;
+  HaveSequence: Boolean;
+  Number, LastNumber: LongWord;
+  HaveNumber: Boolean;
+  Data: PByte;
+  Rate: Double;
+  UsageBefore, UsageAfter: TSystemUsage;
+  Busy: LongWord;
+begin
+  ModeIndex := ChooseMode(Camera);
+  Interval := 0;
+  if RateWanted > 0 then
+    Interval := 10000000 div LongWord(RateWanted);
+  Code := Camera.SetMode(ModeIndex, Interval, Stream);
+  if Code <> ErrorNone then
+    FailWithError(1, Code, Camera.Path + ': setting mode ' + IntToStr(ModeIndex));
+  Code := Camera.Start;
+  if Code <> ErrorNone then
+    FailWithError(1, Code, Camera.Path + ': starting the stream');
+  Frames := 0;
+  Bad := 0;
+  Gaps := 0;
+  Missed := 0;
+  WaitsFailed := 0;
+  Restarts := 0;
+  LastSequence := 0;
+  LastNumber := 0;
+  HaveSequence := False;
+  HaveNumber := False;
+  GetSystemUsage(UsageBefore);
+  Started := GetTickCount64;
+  repeat
+    Code := Camera.WaitFrame(FrameTimeoutMilliseconds, Frame);
+    if Code <> ErrorNone then
+    begin
+      { The stream was interrupted: started again, as a program does. }
+      Inc(WaitsFailed);
+      Camera.Stop;
+      Code := Camera.SetMode(ModeIndex, Interval, Stream);
+      if Code = ErrorNone then
+        Code := Camera.Start;
+      if Code = ErrorNone then
+        Inc(Restarts)
+      else
+        Sleep(200);
+      HaveSequence := False;
+      Continue;
+    end;
+    Inc(Frames);
+    if (Frame.Flags and (CameraFrameError or CameraFrameTruncated)) <> 0 then
+      Inc(Bad);
+    if HaveSequence and (Frame.Sequence > LastSequence + 1) then
+      Inc(Gaps, Frame.Sequence - LastSequence - 1);
+    LastSequence := Frame.Sequence;
+    HaveSequence := True;
+    Data := Camera.FrameData(Frame);
+    if Numbered and (Data <> nil) and (Frame.BytesUsed >= 4) and
+       ((Frame.Flags and (CameraFrameError or CameraFrameTruncated)) = 0) then
+    begin
+      Number := PLongWord(Data)^;
+      if HaveNumber and (Number > LastNumber + 1) then
+        Inc(Missed, Number - LastNumber - 1);
+      LastNumber := Number;
+      HaveNumber := True;
+    end;
+    Camera.ReleaseFrame(Frame);
+  until GetTickCount64 - Started >= QWord(Seconds) * 1000;
+  Elapsed := GetTickCount64 - Started;
+  GetSystemUsage(UsageAfter);
+  Busy := AllProcessorsBusyTenths(UsageBefore, UsageAfter);
+  Camera.GetStatistics(Statistics);
+  Camera.Stop;
+  Rate := 0;
+  if Elapsed > 0 then
+    Rate := Frames * 1000 / Elapsed;
+  PrintStringLine(Format('%s: stream %d x %d %s: %d frames in %d ms (%.1f fps), %d bad, %d gaps, %d numbers missed, ' +
+    'camera %d frames %d bad %d dropped %d packets lost, %d waits failed, %d restarts, processors %d.%d%% busy ' +
+    '(of %d)', [Camera.Path, Stream.Width, Stream.Height, CameraFormatName(Stream.Format), Frames, Elapsed, Rate, Bad,
+    Gaps, Missed, Statistics.Frames, Statistics.BadFrames, Statistics.DroppedFrames, Statistics.LostPackets,
+    WaitsFailed, Restarts, Busy div 10, Busy mod 10, OnlineProcessors(UsageAfter)]));
+end;
+
 function FormatOfName(const Name: string): LongWord;
 begin
   case LowerCase(Name) of
@@ -448,7 +563,8 @@ begin
   CommandLine := TCommandLine.Create([CommandOption('d', 'device', True, OptionDevice),
     CommandOption('m', 'mode', True, OptionMode), CommandOption('s', 'size', True, OptionSize),
     CommandOption('f', 'format', True, OptionFormat), CommandOption('r', 'rate', True, OptionRate),
-    CommandOption('k', 'skip', True, OptionSkip), CommandOption('o', 'raw', True, OptionRaw)], Usage);
+    CommandOption('k', 'skip', True, OptionSkip), CommandOption('o', 'raw', True, OptionRaw),
+    CommandOption('n', 'numbered', False, OptionNumbered)], Usage);
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionDevice: DevicePath := Value;
@@ -471,6 +587,7 @@ begin
         if not TryStrToInt(Value, FramesToSkip) or (FramesToSkip < 0) then
           FailWithUsageHint('not a frame count: ' + Value);
       OptionRaw: RawPath := Value;
+      OptionNumbered: Numbered := True;
     end;
   Operands := CommandLine.Operands;
   if Length(Operands) = 0 then
@@ -490,6 +607,12 @@ begin
           if Length(Operands) <> 2 then
             FailWithUsageHint('capture needs one file');
           Capture(Chosen, Operands[1]);
+        end;
+      'stream':
+        begin
+          if (Length(Operands) <> 2) or not TryStrToInt(Operands[1], Code) or (Code <= 0) then
+            FailWithUsageHint('stream needs a number of seconds');
+          StreamFor(Chosen, Code);
         end;
     else
       FailWithUsageHint('unknown command: ' + Operands[0]);

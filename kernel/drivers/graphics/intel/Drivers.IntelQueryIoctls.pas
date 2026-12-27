@@ -78,12 +78,10 @@ uses
   Drivers.IntelEngines,
   Drivers.IntelGtIdentity,
   Drivers.IntelForcewake,
+  Drivers.IntelFixedParameters,
   Drivers.IntelMmio;
 
 const
-  { I915_SCHEDULER_CAP_*. }
-  SchedulerCapabilityEnabled = $01;
-  SchedulerCapabilityPriority = $02;
   { Linux's INTEL_PPGTT_FULL. }
   FullPpgtt = 2;
   { The render engine's timestamp (RING_TIMESTAMP of 0x2000) and the
@@ -92,7 +90,8 @@ const
   RenderTimestampHigh = $235C;
   EightByteRead = $1;
   MaximumQueryItems = 16;
-  EngineClassIsolation = $1F;
+  UserClasses: array[TIntelEngineClass] of Word = (I915EngineClassRender, I915EngineClassCopy, I915EngineClassVideo,
+    I915EngineClassVideoEnhance);
 
 function CountBits(Value: LongWord): LongInt;
 begin
@@ -104,19 +103,36 @@ begin
   end;
 end;
 
-{ The value of a parameter; False if it is not one of the driver's. }
-function ParameterValue(Gpu: PIntelGpu; Parameter: LongInt; out Value: LongInt): Boolean;
+{ intel_engines_has_context_isolation: the user classes whose engines
+  have a default image (a context starts from a clean recorded state). }
+function ContextIsolationClasses(Gpu: PIntelGpu): LongInt;
+var
+  Index: LongInt;
 begin
-  Result := True;
+  Result := 0;
+  for Index := 0 to MaximumIntelEngines - 1 do
+    if IntelEngineOffered(Gpu, Index) and (Gpu^.Engines[Index].DefaultImage <> nil) then
+      Result := Result or (1 shl UserClasses[Gpu^.Engines[Index].EngineClass]);
+end;
+
+{ The value of a parameter; ErrorInvalidArgument if it is not one of the
+  driver's, ErrorNoDevice where i915_getparam has nothing to say. }
+function ParameterValue(Gpu: PIntelGpu; Parameter: LongInt; out Value: LongInt): LongInt;
+var
+  Known: Boolean;
+begin
+  Result := IntelFixedParameter(Parameter, Gpu^.Facts.GraphicsVersion,
+    Gpu^.PreemptionAllowed and Gpu^.ExeclistPairsAllowed, Value, Known);
+  if Known then
+    Exit;
+  Result := ErrorNone;
   Value := 0;
   case Parameter of
     I915ParamChipsetId: Value := Gpu^.Pci^.DeviceId;
     I915ParamRevision: Value := Gpu^.Pci^.Revision;
-    I915ParamHasGem, I915ParamHasExecbuf2, I915ParamHasLlc, I915ParamHasWaitTimeout, I915ParamHasExecNoReloc,
-    I915ParamHasExecHandleLut, I915ParamHasWt, I915ParamHasExecSoftpin, I915ParamHasExecAsync,
-    I915ParamHasExecFence, I915ParamHasExecCapture, I915ParamHasExecBatchFirst, I915ParamHasExecFenceArray,
-    I915ParamHasExecSubmitFence, I915ParamHasExecTimelineFences, I915ParamMmapGttCoherent:
-      Value := 1;
+    I915ParamHasLlc: Value := Ord(Gpu^.Facts.HasLlc);
+    I915ParamHasPooledEu: Value := Ord(Gpu^.Topology.HasPooledEu);
+    I915ParamMinEuInPool: Value := LongInt(Gpu^.Topology.MinEuInPool);
     I915ParamHasBlt: Value := Ord(IntelEngineOffered(Gpu, IntelEngineCopyIndex));
     I915ParamHasBsd: Value := Ord(IntelEngineOffered(Gpu, IntelEngineVideo0Index) or
       IntelEngineOffered(Gpu, IntelEngineVideo2Index));
@@ -124,19 +140,17 @@ begin
       IntelEngineOffered(Gpu, IntelEngineVideo2Index));
     I915ParamHasVebox: Value := Ord(IntelEngineOffered(Gpu, IntelEngineVideoEnhancementIndex));
     I915ParamHasAliasingPpgtt: Value := FullPpgtt;
-    I915ParamMmapVersion: Value := 1;
-    I915ParamMmapGttVersion: Value := 4;
-    I915ParamHasScheduler: Value := SchedulerCapabilityEnabled or SchedulerCapabilityPriority;
-    I915ParamHasContextIsolation: Value := EngineClassIsolation;
-    I915ParamCsTimestampFrequency: Value := LongInt(Gpu^.TimestampFrequency);
+    I915ParamHasContextIsolation: Value := ContextIsolationClasses(Gpu);
+    { i915_perf_oa_timestamp_frequency is the GT's clock on these. }
+    I915ParamCsTimestampFrequency, I915ParamOaTimestampFrequency: Value := LongInt(Gpu^.TimestampFrequency);
     I915ParamSliceMask: Value := LongInt(Gpu^.Topology.SliceMask);
+    { The first slice's subslices. }
     I915ParamSubsliceMask: Value := LongInt(Gpu^.Topology.SubsliceMask);
     I915ParamSubsliceTotal: Value := LongInt(Gpu^.Topology.SubsliceCount);
     I915ParamEuTotal: Value := LongInt(Gpu^.Topology.EuTotal);
-    { A full reset and per-engine resets (Linux counts both). }
-    I915ParamHasGpuReset: Value := 2;
-    I915ParamHucStatus, I915ParamHasUserptrProbe, I915ParamCmdParserVersion,
-    I915ParamPerfRevision:
+    { HuC on Gen12 (not authenticated); no userptr and no perf here, so
+      their probes say none; no fence registers are handed out. }
+    I915ParamHucStatus, I915ParamHasUserptrProbe, I915ParamPerfRevision, I915ParamNumFencesAvail:
       Value := 0;
     { This system's: the GT's frequencies and RC6 residency. }
     DrmFposI915ParamActualFrequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyActual));
@@ -148,7 +162,12 @@ begin
     DrmFposI915ParamRp1Frequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyRp1));
     DrmFposI915ParamRc6ResidencyMs: Value := LongInt(IntelGtFrequency(Gpu, GtRc6ResidencyMilliseconds));
   else
-    Result := False;
+    Result := ErrorInvalidArgument;
+  end;
+  case Parameter of
+    I915ParamSliceMask, I915ParamSubsliceMask, I915ParamSubsliceTotal, I915ParamEuTotal:
+      if Value = 0 then
+        Result := ErrorNoDevice;
   end;
 end;
 
@@ -158,8 +177,9 @@ var
   Value: LongInt;
 begin
   Request := Data;
-  if not ParameterValue(IntelGpuOf(Device), Request^.Param, Value) then
-    Exit(ErrorInvalidArgument);
+  Result := ParameterValue(IntelGpuOf(Device), Request^.Param, Value);
+  if Result <> ErrorNone then
+    Exit;
   Result := CopyToRequester(Request^.Value, @Value, SizeOf(Value));
 end;
 
@@ -186,8 +206,14 @@ function AnswerTopology(Gpu: PIntelGpu; var Item: TDrmI915QueryItem): LongInt;
 var
   Buffer: array[0..63] of Byte;
 begin
+  { fill_topology_info: no shape known, no answer. }
+  if Gpu^.Topology.MaxSlices = 0 then
+  begin
+    Item.Length := -ErrorNoDevice;
+    Exit(ErrorNone);
+  end;
   BuildTopologyQuery(Gpu^.Topology, @Buffer[0]);
-  Result := Answer(Item, @Buffer[0], TopologyQueryBytes);
+  Result := Answer(Item, @Buffer[0], TopologyQueryBytes(Gpu^.Topology));
 end;
 
 function AnswerEngines(Gpu: PIntelGpu; var Item: TDrmI915QueryItem): LongInt;
@@ -200,9 +226,6 @@ var
   Reply: TEngineAnswer;
   Index: LongInt;
   Engine: PIntelEngine;
-const
-  UserClasses: array[TIntelEngineClass] of Word = (I915EngineClassRender, I915EngineClassCopy, I915EngineClassVideo,
-    I915EngineClassVideoEnhance);
 begin
   ZeroMemory(@Reply, SizeOf(Reply));
   { The engines programs may use, numbered from 0 in each class as Linux

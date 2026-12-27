@@ -45,6 +45,25 @@
   layout is Alder Lake-P's and Raptor Lake-P's too (ACPI INT34C5 and
   INTC1055); Meteor Lake-P's is its own (INTC105E, INTC1083).
 
+  The Broxton class SoCs (Linux's pinctrl-broxton and
+  pinctrl-geminilake) are older: each community is an ACPI device of
+  its own, all with the same _HID, told apart by _UID (Linux's
+  intel_pinctrl_probe_by_uid), with one memory range. Their groups are
+  all 32 pads (the last one what is left), group N's registers the
+  Nth, four PAD_OWN registers a group, and a pad's ACPI GPIO number is
+  its pad number in the community (Linux's gpio_base = base):
+
+    INT3452 Apollo Lake  _UID 1 north 78 pads, 2 northwest 77,
+                         3 west 47, 4 southwest 43
+    INT34D1 Broxton      _UID 1 north 83, 2 northwest 72, 3 west 42,
+                         4 southwest 31, 5 south 20
+    INT3453 Gemini Lake  _UID 1 northwest 80, 2 north 80, 3 audio 20,
+                         4 SCC 35
+
+  Apollo Lake and Broxton have PAD_OWN at 0x20, PADCFGLOCK at 0x60,
+  HOSTSW_OWN at 0x80, GPI_IS at 0x100 and GPI_IE at 0x110; Gemini Lake
+  has its PADCFGLOCK at 0x80 and HOSTSW_OWN at 0xB0.
+
   Plain Pascal, host tested (tools/IntelTouchpadTest).
 }
 unit Drivers.IntelGpioLayout;
@@ -141,8 +160,12 @@ type
   PIntelCommunityWindow = ^TIntelCommunityWindow;
   TIntelCommunityWindows = array[0..MaximumIntelCommunities - 1] of TIntelCommunityWindow;
 
-{ The layout for an ACPI id (INTC1055, ...), nil if none here. }
+{ The layout for an ACPI id (INTC1055, ...), nil if none here (or if
+  the id's layouts are told apart by _UID). }
 function FindIntelGpioSoc(HardwareId: PChar): PIntelGpioSoc;
+{ The same with the device's _UID, which picks the community of the
+  Broxton class SoCs (INT3452 _UID 1: Apollo Lake's north one). }
+function FindIntelGpioSocOfUnique(HardwareId: PChar; UniqueId: QWord): PIntelGpioSoc;
 function IntelGpioGroup(Soc: PIntelGpioSoc; Index: Integer): PIntelPadGroup;
 function IntelGpioCommunity(Soc: PIntelGpioSoc; Index: Integer): PIntelCommunity;
 { One past the highest ACPI GPIO number. }
@@ -210,7 +233,101 @@ const
     (FirstPad: 184; LastPad: 203; FirstGroup: 9; GroupCount: 2),
     (FirstPad: 204; LastPad: 288; FirstGroup: 11; GroupCount: 4));
 
-  Socs: array[0..1] of TIntelGpioSoc = (
+  ApolloLakeNorthGroups: array[0..2] of TIntelPadGroup = (
+    (Name: 'north 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'north 32-63'; RegisterIndex: 1; FirstPad: 32; PadCount: 32; GpioBase: 32),
+    (Name: 'north 64-77'; RegisterIndex: 2; FirstPad: 64; PadCount: 14; GpioBase: 64));
+
+  ApolloLakeNorthCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 77; FirstGroup: 0; GroupCount: 3));
+
+  ApolloLakeNorthwestGroups: array[0..2] of TIntelPadGroup = (
+    (Name: 'northwest 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'northwest 32-63'; RegisterIndex: 1; FirstPad: 32; PadCount: 32; GpioBase: 32),
+    (Name: 'northwest 64-76'; RegisterIndex: 2; FirstPad: 64; PadCount: 13; GpioBase: 64));
+
+  ApolloLakeNorthwestCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 76; FirstGroup: 0; GroupCount: 3));
+
+  ApolloLakeWestGroups: array[0..1] of TIntelPadGroup = (
+    (Name: 'west 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'west 32-46'; RegisterIndex: 1; FirstPad: 32; PadCount: 15; GpioBase: 32));
+
+  ApolloLakeWestCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 46; FirstGroup: 0; GroupCount: 2));
+
+  ApolloLakeSouthwestGroups: array[0..1] of TIntelPadGroup = (
+    (Name: 'southwest 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'southwest 32-42'; RegisterIndex: 1; FirstPad: 32; PadCount: 11; GpioBase: 32));
+
+  ApolloLakeSouthwestCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 42; FirstGroup: 0; GroupCount: 2));
+
+  BroxtonNorthGroups: array[0..2] of TIntelPadGroup = (
+    (Name: 'north 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'north 32-63'; RegisterIndex: 1; FirstPad: 32; PadCount: 32; GpioBase: 32),
+    (Name: 'north 64-82'; RegisterIndex: 2; FirstPad: 64; PadCount: 19; GpioBase: 64));
+
+  BroxtonNorthCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 82; FirstGroup: 0; GroupCount: 3));
+
+  BroxtonNorthwestGroups: array[0..2] of TIntelPadGroup = (
+    (Name: 'northwest 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'northwest 32-63'; RegisterIndex: 1; FirstPad: 32; PadCount: 32; GpioBase: 32),
+    (Name: 'northwest 64-71'; RegisterIndex: 2; FirstPad: 64; PadCount: 8; GpioBase: 64));
+
+  BroxtonNorthwestCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 71; FirstGroup: 0; GroupCount: 3));
+
+  BroxtonWestGroups: array[0..1] of TIntelPadGroup = (
+    (Name: 'west 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'west 32-41'; RegisterIndex: 1; FirstPad: 32; PadCount: 10; GpioBase: 32));
+
+  BroxtonWestCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 41; FirstGroup: 0; GroupCount: 2));
+
+  BroxtonSouthwestGroups: array[0..0] of TIntelPadGroup = (
+    (Name: 'southwest 0-30'; RegisterIndex: 0; FirstPad: 0; PadCount: 31; GpioBase: 0));
+
+  BroxtonSouthwestCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 30; FirstGroup: 0; GroupCount: 1));
+
+  BroxtonSouthGroups: array[0..0] of TIntelPadGroup = (
+    (Name: 'south 0-19'; RegisterIndex: 0; FirstPad: 0; PadCount: 20; GpioBase: 0));
+
+  BroxtonSouthCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 19; FirstGroup: 0; GroupCount: 1));
+
+  GeminiLakeNorthwestGroups: array[0..2] of TIntelPadGroup = (
+    (Name: 'northwest 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'northwest 32-63'; RegisterIndex: 1; FirstPad: 32; PadCount: 32; GpioBase: 32),
+    (Name: 'northwest 64-79'; RegisterIndex: 2; FirstPad: 64; PadCount: 16; GpioBase: 64));
+
+  GeminiLakeNorthwestCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 79; FirstGroup: 0; GroupCount: 3));
+
+  GeminiLakeNorthGroups: array[0..2] of TIntelPadGroup = (
+    (Name: 'north 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'north 32-63'; RegisterIndex: 1; FirstPad: 32; PadCount: 32; GpioBase: 32),
+    (Name: 'north 64-79'; RegisterIndex: 2; FirstPad: 64; PadCount: 16; GpioBase: 64));
+
+  GeminiLakeNorthCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 79; FirstGroup: 0; GroupCount: 3));
+
+  GeminiLakeAudioGroups: array[0..0] of TIntelPadGroup = (
+    (Name: 'audio 0-19'; RegisterIndex: 0; FirstPad: 0; PadCount: 20; GpioBase: 0));
+
+  GeminiLakeAudioCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 19; FirstGroup: 0; GroupCount: 1));
+
+  GeminiLakeSccGroups: array[0..1] of TIntelPadGroup = (
+    (Name: 'SCC 0-31'; RegisterIndex: 0; FirstPad: 0; PadCount: 32; GpioBase: 0),
+    (Name: 'SCC 32-34'; RegisterIndex: 1; FirstPad: 32; PadCount: 3; GpioBase: 32));
+
+  GeminiLakeSccCommunity: array[0..0] of TIntelCommunity = (
+    (FirstPad: 0; LastPad: 34; FirstGroup: 0; GroupCount: 2));
+
+  Socs: array[0..14] of TIntelGpioSoc = (
     (Name: 'Tiger Lake-LP / Alder Lake-P';
      Registers: (PadOwnership: $020; PadLock: $080; HostOwnership: $0B0; InterruptStatus: $100;
        InterruptEnable: $120);
@@ -220,20 +337,102 @@ const
      Registers: (PadOwnership: $0B0; PadLock: $110; HostOwnership: $140; InterruptStatus: $200;
        InterruptEnable: $210);
      CommunityCount: Length(MeteorLakePCommunities); Communities: @MeteorLakePCommunities[0];
-     GroupCount: Length(MeteorLakePGroups); Groups: @MeteorLakePGroups[0]));
+     GroupCount: Length(MeteorLakePGroups); Groups: @MeteorLakePGroups[0]),
+    (Name: 'Apollo Lake north community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @ApolloLakeNorthCommunity[0];
+     GroupCount: Length(ApolloLakeNorthGroups); Groups: @ApolloLakeNorthGroups[0]),
+    (Name: 'Apollo Lake northwest community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @ApolloLakeNorthwestCommunity[0];
+     GroupCount: Length(ApolloLakeNorthwestGroups); Groups: @ApolloLakeNorthwestGroups[0]),
+    (Name: 'Apollo Lake west community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @ApolloLakeWestCommunity[0];
+     GroupCount: Length(ApolloLakeWestGroups); Groups: @ApolloLakeWestGroups[0]),
+    (Name: 'Apollo Lake southwest community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @ApolloLakeSouthwestCommunity[0];
+     GroupCount: Length(ApolloLakeSouthwestGroups); Groups: @ApolloLakeSouthwestGroups[0]),
+    (Name: 'Broxton north community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @BroxtonNorthCommunity[0];
+     GroupCount: Length(BroxtonNorthGroups); Groups: @BroxtonNorthGroups[0]),
+    (Name: 'Broxton northwest community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @BroxtonNorthwestCommunity[0];
+     GroupCount: Length(BroxtonNorthwestGroups); Groups: @BroxtonNorthwestGroups[0]),
+    (Name: 'Broxton west community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @BroxtonWestCommunity[0];
+     GroupCount: Length(BroxtonWestGroups); Groups: @BroxtonWestGroups[0]),
+    (Name: 'Broxton southwest community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @BroxtonSouthwestCommunity[0];
+     GroupCount: Length(BroxtonSouthwestGroups); Groups: @BroxtonSouthwestGroups[0]),
+    (Name: 'Broxton south community';
+     Registers: (PadOwnership: $020; PadLock: $060; HostOwnership: $080; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @BroxtonSouthCommunity[0];
+     GroupCount: Length(BroxtonSouthGroups); Groups: @BroxtonSouthGroups[0]),
+    (Name: 'Gemini Lake northwest community';
+     Registers: (PadOwnership: $020; PadLock: $080; HostOwnership: $0B0; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @GeminiLakeNorthwestCommunity[0];
+     GroupCount: Length(GeminiLakeNorthwestGroups); Groups: @GeminiLakeNorthwestGroups[0]),
+    (Name: 'Gemini Lake north community';
+     Registers: (PadOwnership: $020; PadLock: $080; HostOwnership: $0B0; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @GeminiLakeNorthCommunity[0];
+     GroupCount: Length(GeminiLakeNorthGroups); Groups: @GeminiLakeNorthGroups[0]),
+    (Name: 'Gemini Lake audio community';
+     Registers: (PadOwnership: $020; PadLock: $080; HostOwnership: $0B0; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @GeminiLakeAudioCommunity[0];
+     GroupCount: Length(GeminiLakeAudioGroups); Groups: @GeminiLakeAudioGroups[0]),
+    (Name: 'Gemini Lake SCC community';
+     Registers: (PadOwnership: $020; PadLock: $080; HostOwnership: $0B0; InterruptStatus: $100;
+       InterruptEnable: $110);
+     CommunityCount: 1; Communities: @GeminiLakeSccCommunity[0];
+     GroupCount: Length(GeminiLakeSccGroups); Groups: @GeminiLakeSccGroups[0]));
 
 type
   TSocId = record
     Id: PChar;
+    { The _UID it needs, AnyUniqueId if none. }
+    UniqueId: QWord;
     Soc: Integer;
   end;
 
 const
-  SocIds: array[0..3] of TSocId = (
-    (Id: 'INT34C5'; Soc: 0),
-    (Id: 'INTC1055'; Soc: 0),
-    (Id: 'INTC105E'; Soc: 1),
-    (Id: 'INTC1083'; Soc: 1));
+  AnyUniqueId = 0;
+
+  SocIds: array[0..16] of TSocId = (
+    (Id: 'INT34C5'; UniqueId: 0; Soc: 0),
+    (Id: 'INTC1055'; UniqueId: 0; Soc: 0),
+    (Id: 'INTC105E'; UniqueId: 0; Soc: 1),
+    (Id: 'INTC1083'; UniqueId: 0; Soc: 1),
+    (Id: 'INT3452'; UniqueId: 1; Soc: 2),
+    (Id: 'INT3452'; UniqueId: 2; Soc: 3),
+    (Id: 'INT3452'; UniqueId: 3; Soc: 4),
+    (Id: 'INT3452'; UniqueId: 4; Soc: 5),
+    (Id: 'INT34D1'; UniqueId: 1; Soc: 6),
+    (Id: 'INT34D1'; UniqueId: 2; Soc: 7),
+    (Id: 'INT34D1'; UniqueId: 3; Soc: 8),
+    (Id: 'INT34D1'; UniqueId: 4; Soc: 9),
+    (Id: 'INT34D1'; UniqueId: 5; Soc: 10),
+    (Id: 'INT3453'; UniqueId: 1; Soc: 11),
+    (Id: 'INT3453'; UniqueId: 2; Soc: 12),
+    (Id: 'INT3453'; UniqueId: 3; Soc: 13),
+    (Id: 'INT3453'; UniqueId: 4; Soc: 14));
 
 function UpperCase(Character: Char): Char;
 begin
@@ -257,6 +456,19 @@ begin
   Result := First[Index] = Second[Index];
 end;
 
+function FindIntelGpioSocOfUnique(HardwareId: PChar; UniqueId: QWord): PIntelGpioSoc;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  if HardwareId = nil then
+    Exit;
+  for Index := Low(SocIds) to High(SocIds) do
+    if IdIsEqual(HardwareId, SocIds[Index].Id) and
+       ((SocIds[Index].UniqueId = AnyUniqueId) or (SocIds[Index].UniqueId = UniqueId)) then
+      Exit(@Socs[SocIds[Index].Soc]);
+end;
+
 function FindIntelGpioSoc(HardwareId: PChar): PIntelGpioSoc;
 var
   Index: Integer;
@@ -265,7 +477,7 @@ begin
   if HardwareId = nil then
     Exit;
   for Index := Low(SocIds) to High(SocIds) do
-    if IdIsEqual(HardwareId, SocIds[Index].Id) then
+    if IdIsEqual(HardwareId, SocIds[Index].Id) and (SocIds[Index].UniqueId = AnyUniqueId) then
       Exit(@Socs[SocIds[Index].Soc]);
 end;
 

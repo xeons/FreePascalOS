@@ -75,9 +75,11 @@ uses
   Io.Startup,
   Io.BootLogFile,
   Io.AcpiSleep,
+  Io.RestartRoutines,
   Processes.Thread,
   Processes.Termination,
   Processes.EndRequests,
+  Firmware.Capsules,
   Debug.Output;
 
 const
@@ -199,6 +201,8 @@ begin
   else
     Report('halting');
   end;
+  { capsule_reboot_notify: no capsule from here on. }
+  StopCapsules;
   LetCoordinatorFinish;
   EndUserProcesses;
   FinishBootLogFile;
@@ -209,7 +213,10 @@ begin
     PowerActionOff:
       EnterSleepState(5);
     PowerActionReboot:
-      ResetMachine;
+      begin
+        RunRestartRoutines;
+        ResetMachine;
+      end;
   end;
   Report('it is now safe to turn the machine off');
   HaltForever;

@@ -47,7 +47,9 @@ uses
   Firmware.IvrsTable,
   Firmware.DmarTable,
   Io.IovaAllocator,
-  Iommu.PageTables;
+  Iommu.PageTables,
+  Firmware.ViotTable,
+  DeviceTree.Blob;
 
 var
   Failures: Integer = 0;
@@ -466,12 +468,303 @@ begin
   FakePages.Free;
 end;
 
+
+{ --- VIOT and the device tree's virtio IOMMU bindings ----------------------------- }
+
+procedure PutNode(var Bytes: TBytes; Offset: Integer; Kind: Byte; Length: Word);
+begin
+  Bytes[Offset] := Kind;
+  Put16(Bytes, Offset + 2, Length);
+end;
+
+{ QEMU's VIOT for q35 with virtio-iommu-pci at 00:02.0, plus an MMIO
+  endpoint, a node of an unknown type and a range naming no IOMMU. }
+procedure TestMadeViot;
+var
+  Table: TBytes;
+  Information: TViotInformation;
+  Iommu: Integer;
+  Endpoint: LongWord;
+  Segment: Word;
+  RequesterId: Word;
+begin
+  SetLength(Table, 48 + 24 + 16 + 24 + 8 + 24 + 24);
+  FillChar(Table[0], Length(Table), 0);
+  Move(PChar('VIOT')^, Table[0], 4);
+  Put32(Table, 4, Length(Table));
+  Put16(Table, 36, 6);
+  Put16(Table, 38, 48);
+  { 48: PCI range, all of segment 0 to the IOMMU at 72. }
+  PutNode(Table, 48, ViotNodePciRange, 24);
+  Put32(Table, 52, 0);
+  Put16(Table, 56, 0);
+  Put16(Table, 58, 0);
+  Put16(Table, 60, 0);
+  Put16(Table, 62, $FFFF);
+  Put16(Table, 64, 72);
+  { 72: the IOMMU, 00:02.0. }
+  PutNode(Table, 72, ViotNodeVirtioIommuPci, 16);
+  Put16(Table, 76, 0);
+  Put16(Table, 78, $0010);
+  { 88: an MMIO endpoint. }
+  PutNode(Table, 88, ViotNodeMmio, 24);
+  Put32(Table, 92, 5);
+  Put64(Table, 96, $FEB00000);
+  Put16(Table, 104, 72);
+  { 112: a type of the future. }
+  PutNode(Table, 112, 9, 8);
+  { 120: a range whose output node is not an IOMMU (the first range). }
+  PutNode(Table, 120, ViotNodePciRange, 24);
+  Put16(Table, 128, 1);
+  Put16(Table, 130, 1);
+  Put16(Table, 136, 48);
+  { 144: segments 1 and 2, ids 100h-1FFh from endpoint 1000. }
+  PutNode(Table, 144, ViotNodePciRange, 24);
+  Put32(Table, 148, 1000);
+  Put16(Table, 152, 1);
+  Put16(Table, 154, 2);
+  Put16(Table, 156, $100);
+  Put16(Table, 158, $1FF);
+  Put16(Table, 160, 72);
+  Check(ParseViot(@Table[0], Length(Table), Information), 'VIOT read');
+  CheckNumber(Information.IommuCount, 1, 'VIOT: one IOMMU (read once though named three times)');
+  Check((Information.Iommus[0].Kind = ViotIommuPci) and (Information.Iommus[0].Bdf = $10), 'VIOT: the IOMMU at 00:02.0');
+  CheckNumber(Information.PciRangeCount, 2, 'VIOT: two PCI ranges (the one naming no IOMMU left out)');
+  CheckNumber(Information.MmioEndpointCount, 1, 'VIOT: one MMIO endpoint');
+  CheckNumber(Information.ProblemCount, 2, 'VIOT: two problems');
+  Check(StrComp(Information.Problems[0], 'unsupported node type') = 0, 'VIOT: the unknown node');
+  Check(StrComp(Information.Problems[1], 'no IOMMU node found') = 0, 'VIOT: the range without an IOMMU');
+  Check(ViotPciEndpoint(Information, 0, $0008, Iommu, Endpoint) and (Iommu = 0) and (Endpoint = 8),
+    'VIOT: 00:01.0 is endpoint 8');
+  Check(not ViotPciEndpoint(Information, 0, $0010, Iommu, Endpoint), 'VIOT: the IOMMU does not translate itself');
+  Check(ViotPciEndpoint(Information, 2, $105, Iommu, Endpoint) and (Endpoint = (1 shl 16) + 5 + 1000),
+    'VIOT: segment and id offsets (viot_pci_dev_iommu_init)');
+  Check(not ViotPciEndpoint(Information, 3, $105, Iommu, Endpoint), 'VIOT: a segment no range has');
+  Check(ViotPciRequester(Information, 0, (1 shl 16) + 5 + 1000, Segment, RequesterId) and (Segment = 2) and
+    (RequesterId = $105), 'VIOT: an endpoint back to its requester');
+  Check(ViotPciRequester(Information, 0, 8, Segment, RequesterId) and (Segment = 0) and (RequesterId = 8),
+    'VIOT: endpoint 8 back to 00:01.0');
+  Check(ViotMmioEndpoint(Information, $FEB00000, Iommu, Endpoint) and (Endpoint = 5), 'VIOT: the MMIO endpoint');
+
+  { Broken tables: what was read before stays. }
+  Put16(Table, 38, 48);
+  Put16(Table, 36, 7);
+  Check(ParseViot(@Table[0], Length(Table), Information), 'VIOT with a node too many read');
+  Check(StrComp(Information.Problems[Information.ProblemCount - 1], 'node pointer overflows') = 0,
+    'VIOT: a node past the end');
+  CheckNumber(Information.PciRangeCount, 2, 'VIOT: the ranges before it kept');
+  Put16(Table, 36, 6);
+  PutNode(Table, 144, ViotNodePciRange, 20);
+  Check(ParseViot(@Table[0], Length(Table), Information) and
+    (StrComp(Information.Problems[Information.ProblemCount - 1], 'invalid PCI node size') = 0),
+    'VIOT: a PCI range too short');
+  PutNode(Table, 48, ViotNodePciRange, 2);
+  Check(ParseViot(@Table[0], Length(Table), Information) and (Information.PciRangeCount = 0) and
+    (StrComp(Information.Problems[0], 'empty node') = 0), 'VIOT: an empty node ends the reading');
+  Check(not ParseViot(@Table[0], 40, Information), 'VIOT: too short for its header');
+end;
+
+{ A flattened device tree written here (big endian, as dtc writes). }
+type
+  TTreeWriter = record
+    Structure: TBytes;
+    Strings: TBytes;
+  end;
+
+procedure AppendBig32(var Bytes: TBytes; Value: LongWord);
+var
+  At: Integer;
+begin
+  At := Length(Bytes);
+  SetLength(Bytes, At + 4);
+  Bytes[At] := Byte(Value shr 24);
+  Bytes[At + 1] := Byte(Value shr 16);
+  Bytes[At + 2] := Byte(Value shr 8);
+  Bytes[At + 3] := Byte(Value);
+end;
+
+procedure AppendPadded(var Bytes: TBytes; const Data: RawByteString);
+var
+  At: Integer;
+begin
+  At := Length(Bytes);
+  SetLength(Bytes, At + ((Length(Data) + 3) and not 3));
+  FillChar(Bytes[At], Length(Bytes) - At, 0);
+  if Length(Data) > 0 then
+    Move(Data[1], Bytes[At], Length(Data));
+end;
+
+procedure BeginTreeNode(var Writer: TTreeWriter; const Name: RawByteString);
+begin
+  AppendBig32(Writer.Structure, 1);
+  AppendPadded(Writer.Structure, Name + #0);
+end;
+
+procedure EndTreeNode(var Writer: TTreeWriter);
+begin
+  AppendBig32(Writer.Structure, 2);
+end;
+
+procedure TreeProperty(var Writer: TTreeWriter; const Name, Value: RawByteString);
+var
+  At: Integer;
+begin
+  At := Length(Writer.Strings);
+  SetLength(Writer.Strings, At + Length(Name) + 1);
+  Move(Name[1], Writer.Strings[At], Length(Name));
+  Writer.Strings[At + Length(Name)] := 0;
+  AppendBig32(Writer.Structure, 3);
+  AppendBig32(Writer.Structure, Length(Value));
+  AppendBig32(Writer.Structure, At);
+  AppendPadded(Writer.Structure, Value);
+end;
+
+function Cells(const Values: array of LongWord): RawByteString;
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := 0 to High(Values) do
+    Result := Result + Chr(Values[Index] shr 24) + Chr((Values[Index] shr 16) and 255) +
+      Chr((Values[Index] shr 8) and 255) + Chr(Values[Index] and 255);
+end;
+
+function FinishTree(var Writer: TTreeWriter): TBytes;
+var
+  Header: TBytes;
+  StructureOffset: LongWord;
+begin
+  AppendBig32(Writer.Structure, 9);
+  Header := nil;
+  StructureOffset := 40 + 16;
+  AppendBig32(Header, $D00DFEED);
+  AppendBig32(Header, StructureOffset + LongWord(Length(Writer.Structure)) + LongWord(Length(Writer.Strings)));
+  AppendBig32(Header, StructureOffset);
+  AppendBig32(Header, StructureOffset + LongWord(Length(Writer.Structure)));
+  AppendBig32(Header, 40);
+  AppendBig32(Header, 17);
+  AppendBig32(Header, 16);
+  AppendBig32(Header, 0);
+  AppendBig32(Header, Length(Writer.Strings));
+  AppendBig32(Header, Length(Writer.Structure));
+  SetLength(Header, 56);
+  FillChar(Header[40], 16, 0);
+  Result := Concat(Header, Writer.Structure, Writer.Strings);
+end;
+
+procedure TestDeviceTreeViot;
+var
+  Writer: TTreeWriter;
+  Blob: TBytes;
+  Tree: TDeviceTree;
+  Information: TViotInformation;
+  Iommu: Integer;
+  Endpoint: LongWord;
+begin
+  Writer.Structure := nil;
+  Writer.Strings := nil;
+  BeginTreeNode(Writer, '');
+  TreeProperty(Writer, '#address-cells', Cells([2]));
+  TreeProperty(Writer, '#size-cells', Cells([2]));
+  { QEMU's virt with virtio-iommu-pci at 00:01.0 (the binding's
+    example): ids 0-7 and 9-FFFFh to it, 8 (itself) not. }
+  BeginTreeNode(Writer, 'pcie@10000000');
+  TreeProperty(Writer, 'device_type', 'pci'#0);
+  TreeProperty(Writer, 'compatible', 'pci-host-ecam-generic'#0);
+  TreeProperty(Writer, 'iommu-map', Cells([0, 1, 0, 8, 9, 1, 9, $FFF7]));
+  BeginTreeNode(Writer, 'iommu@1,0');
+  TreeProperty(Writer, 'compatible', 'pci1af4,1057'#0);
+  TreeProperty(Writer, 'reg', Cells([$800, 0, 0, 0, 0]));
+  TreeProperty(Writer, '#iommu-cells', Cells([1]));
+  TreeProperty(Writer, 'phandle', Cells([1]));
+  EndTreeNode(Writer);
+  EndTreeNode(Writer);
+  { A second host bridge, segment 1, ids masked to their device. }
+  BeginTreeNode(Writer, 'pcie@20000000');
+  TreeProperty(Writer, 'device_type', 'pci'#0);
+  TreeProperty(Writer, 'linux,pci-domain', Cells([1]));
+  TreeProperty(Writer, 'iommu-map', Cells([0, 1, $100, $10000]));
+  TreeProperty(Writer, 'iommu-map-mask', Cells([$FFF8]));
+  EndTreeNode(Writer);
+  { A broken map: not whole entries. }
+  BeginTreeNode(Writer, 'pcie@30000000');
+  TreeProperty(Writer, 'device_type', 'pci'#0);
+  TreeProperty(Writer, 'iommu-map', Cells([0, 1, 0]));
+  EndTreeNode(Writer);
+  { A platform device behind it. }
+  BeginTreeNode(Writer, 'ethernet@a000000');
+  TreeProperty(Writer, 'reg', Cells([0, $A000000, 0, $200]));
+  TreeProperty(Writer, 'iommus', Cells([1, $20]));
+  EndTreeNode(Writer);
+  EndTreeNode(Writer);
+  Blob := FinishTree(Writer);
+  Check(OpenDeviceTree(@Blob[0], Tree), 'device tree made');
+  Check(ReadDeviceTreeViot(Tree, Information), 'device tree: a virtio IOMMU');
+  CheckNumber(Information.IommuCount, 1, 'device tree: one IOMMU');
+  Check((Information.Iommus[0].Kind = ViotIommuPci) and (Information.Iommus[0].Bdf = 8) and
+    (Information.Iommus[0].Segment = 0), 'device tree: the IOMMU at 00:01.0 from its reg');
+  CheckNumber(Information.PciRangeCount, 3, 'device tree: three iommu-map entries');
+  CheckNumber(Information.ProblemCount, 1, 'device tree: one problem');
+  Check(StrComp(Information.Problems[0], 'bad iommu-map length') = 0, 'device tree: the broken map');
+  Check(not ViotPciEndpoint(Information, 0, 8, Iommu, Endpoint), 'device tree: id 8, the IOMMU, not mapped');
+  Check(ViotPciEndpoint(Information, 0, 7, Iommu, Endpoint) and (Endpoint = 7), 'device tree: id 7');
+  Check(ViotPciEndpoint(Information, 0, $10, Iommu, Endpoint) and (Endpoint = $10), 'device tree: id 10h');
+  Check(ViotPciEndpoint(Information, 1, $0F, Iommu, Endpoint) and (Endpoint = $108),
+    'device tree: iommu-map-mask (of_map_id)');
+  Check(ViotMmioEndpoint(Information, $A000000, Iommu, Endpoint) and (Endpoint = $20) and (Iommu = 0),
+    'device tree: a platform node''s iommus');
+end;
+
+procedure TestNextMapping;
+var
+  Table: TIommuPageTable;
+  Start: QWord;
+  Physical: QWord;
+  Bytes: QWord;
+  Access: Byte;
+  Index: Integer;
+begin
+  FakePages := TList.Create;
+  Check(CreateIommuPageTable(Table, IommuTableIntelSecondLevel, 4, nil, @AllocateTestPage, @FreeTestPage,
+    @TestPageAddress, nil), 'mapping walk: table made');
+  Check(not NextIommuMapping(Table, 0, 0, Start, Physical, Bytes, Access), 'mapping walk: nothing mapped');
+  MapIommuRange(Table, $1000, $5000, $2000, IommuAccessRead or IommuAccessWrite);
+  MapIommuRange(Table, $3000, $9000, $1000, IommuAccessRead or IommuAccessWrite);
+  MapIommuRange(Table, $4000, $A000, $1000, IommuAccessRead);
+  Table.AllowLargePages := True;
+  MapIommuRange(Table, QWord($40000000), QWord($80000000), $200000, IommuAccessRead or IommuAccessWrite);
+  MapIommuRange(Table, QWord(1) shl 40, $7000, $1000, IommuAccessWrite);
+  Check(NextIommuMapping(Table, 0, 0, Start, Physical, Bytes, Access) and (Start = $1000) and
+    (Physical = $5000) and (Bytes = $2000) and (Access = 3), 'mapping walk: the first run, two pages');
+  Check(NextIommuMapping(Table, $2000, 0, Start, Physical, Bytes, Access) and (Start = $2000) and
+    (Physical = $6000) and (Bytes = $1000), 'mapping walk: from inside a run');
+  Check(NextIommuMapping(Table, $3000, 0, Start, Physical, Bytes, Access) and (Start = $3000) and
+    (Bytes = $1000), 'mapping walk: a page whose next one has other access');
+  Check(NextIommuMapping(Table, $4000, 0, Start, Physical, Bytes, Access) and (Bytes = $1000) and
+    (Access = IommuAccessRead), 'mapping walk: and where the access changes');
+  Check(NextIommuMapping(Table, $5000, 0, Start, Physical, Bytes, Access) and (Start = $40000000) and
+    (Physical = $80000000) and (Bytes = $200000), 'mapping walk: a 2 MiB page, empty tables skipped');
+  Check(NextIommuMapping(Table, $40001000, $1000, Start, Physical, Bytes, Access) and (Start = $40001000) and
+    (Physical = $80001000) and (Bytes = $1000), 'mapping walk: one page of it (a limit)');
+  Check(NextIommuMapping(Table, $40200000, 0, Start, Physical, Bytes, Access) and (Start = QWord(1) shl 40) and
+    (Physical = $7000), 'mapping walk: a page far away');
+  Check(not NextIommuMapping(Table, (QWord(1) shl 40) + $1000, 0, Start, Physical, Bytes, Access),
+    'mapping walk: nothing after it');
+  DestroyIommuPageTable(Table);
+  for Index := 0 to FakePages.Count - 1 do
+    FreeMem(FakePages[Index]);
+  FakePages.Free;
+end;
+
 begin
   TestFrameworkIvrs;
   TestMadeIvrs;
   TestMadeDmar;
   TestIovaAllocator;
   TestPageTables;
+  TestMadeViot;
+  TestDeviceTreeViot;
+  TestNextMapping;
   if Failures > 0 then
   begin
     WriteLn('IOMMU TEST FAILED: ', Failures, ' of ', Checks, ' checks');

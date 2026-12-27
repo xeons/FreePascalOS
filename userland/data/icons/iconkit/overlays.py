@@ -18,12 +18,14 @@
 clear except in a corner: shortcut (a curved arrow on a white tile, at
 the bottom left), locked (a padlock), synced (a green tick), updating
 (chasing arrows) and attention (a red exclamation), at the bottom
-right. Each overlay's mark grows a little at the small sizes so it
+right; and the Device Manager's device states: waiting (an orange
+clock), failed (a red cross), disabled (a grey bar) and no driver (a
+gold question mark). Each overlay's mark grows a little at the small sizes so it
 stays readable."""
 
 from .catalog import icon, group
 from .shapes import (badge, padlock, rect_path, glyph_check, glyph_arrows_round, glyph_exclamation, glyph_shortcut,
-                     BLUE, BLUE_DEEP, GREEN, RED, ORANGE, INK, GOLD)
+                     glyph_cross, glyph_question, BLUE, BLUE_DEEP, GREEN, RED, ORANGE, INK, GOLD, GOLD_DEEP)
 
 group('Overlays')
 
@@ -64,3 +66,40 @@ def draw_updating(pen):
 @icon('overlay-attention', 'Attention')
 def draw_attention(pen):
     corner_badge(pen, RED, glyph_exclamation)
+
+
+def glyph_clock(pen, x, y, r, colour=(1, 1, 1)):
+    ctx = pen.ctx
+    ctx.new_path()
+    ctx.move_to(x, y - r * 0.5)
+    ctx.line_to(x, y)
+    ctx.line_to(x + r * 0.38, y + r * 0.22)
+    pen.stroke(colour, r * 0.26)
+
+
+def glyph_bar(pen, x, y, r, colour=(1, 1, 1)):
+    ctx = pen.ctx
+    ctx.new_path()
+    ctx.move_to(x - r * 0.48, y)
+    ctx.line_to(x + r * 0.48, y)
+    pen.stroke(colour, r * 0.32)
+
+
+@icon('overlay-waiting', 'Waiting')
+def draw_waiting(pen):
+    corner_badge(pen, ORANGE, glyph_clock)
+
+
+@icon('overlay-failed', 'Failed')
+def draw_failed(pen):
+    corner_badge(pen, RED, glyph_cross)
+
+
+@icon('overlay-disabled', 'Disabled')
+def draw_disabled(pen):
+    corner_badge(pen, '#7d8591', glyph_bar)
+
+
+@icon('overlay-no-driver', 'No driver')
+def draw_no_driver(pen):
+    corner_badge(pen, GOLD_DEEP, glyph_question)

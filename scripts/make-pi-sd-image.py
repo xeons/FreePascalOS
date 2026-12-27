@@ -29,6 +29,7 @@ The image has an MBR partition table with a bootable FAT32 partition
         the device trees and overlays, firmware/),
     EFI/BOOT/BOOTAA64.EFI (the loader),
     FreePascalOS/kernel.elf (used only when the network boot fails),
+    FreePascalOS/boot/ (the boot set: the boot-set file and its modules),
     FreePascalOS/options.txt: netboot=http://SERVER:PORT/ and
         netlog=HOST, so the Pi loads everything else from
         scripts/netboot-serve.py on the build machine.
@@ -253,6 +254,13 @@ def main():
         os.makedirs(os.path.join(staging_directory, "FreePascalOS"), exist_ok=True)
         shutil.copyfile(loader, os.path.join(staging_directory, "EFI", "BOOT", "BOOTAA64.EFI"))
         shutil.copyfile(kernel, os.path.join(staging_directory, "FreePascalOS", "kernel.elf"))
+        # The boot set (docs/architecture/boot-set.md): the boot-set file,
+        # empty of modules when every one is built in (arm64's default),
+        # and the modules it names. Without it the loader says the boot
+        # volume lost its boot set and waits 3 seconds at every boot.
+        boot_set = os.path.join(arguments.esp, "FreePascalOS", "boot")
+        if os.path.isdir(boot_set):
+            shutil.copytree(boot_set, os.path.join(staging_directory, "FreePascalOS", "boot"))
         with open(os.path.join(staging_directory, "FreePascalOS", "options.txt"), "w") as options_file:
             options_file.write("\n".join(options) + "\n")
         size = build_image(arguments, staging_directory)

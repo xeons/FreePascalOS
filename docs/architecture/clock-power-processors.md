@@ -70,6 +70,17 @@ Part of the architecture notes; the index of every section is in
   are used in 32-bit mode, one-shot (at least 192 ticks ahead, written
   again further on while the counter may already be past it) or
   periodic (value-set, first match then period). `hpet=off` ignores it.
+  Where it stops counting in package C-state 10 it is left off, as
+  Linux's `hpet_is_pc10_damaged` does: an Intel processor whose MWAIT
+  lists C7 sub-states and whose package C-state limit (MSR E2h bits 0-3)
+  is 8 or more (the Celeron N4020's HPET counted 11% short over a
+  second); calibration then uses the ACPI PM timer and the boot
+  processor wakes the others. `hpet=force` keeps it. On Bay Trail
+  (host bridge 8086:0F00, Linux's early quirk `force_disable_hpet`) it
+  is left off whatever the option: the CPU model (Silvermont 37h) is
+  checked first, then the host bridge read through configuration
+  mechanism 1 (ports CF8h/CFCh), since the PCI functions are not found
+  yet when the HPET starts.
   Suspend to RAM loses its configuration: `SaveHpetState` and
   `RestoreHpetState` (before the clock continues) keep the general
   configuration, each comparator's configuration, value and FSB route.
@@ -313,18 +324,49 @@ cannot fall between the check and the wait and leave a processor
 asleep with work to steal. The table is shared and read without a lock;
 a sequence number (odd while `SetFirmwareIdleStates` changes it) makes
 a reader take its copy again if it changed meanwhile.
-- x86-64: state 0 is HLT. MWAIT C-states come from CPUID leaf 5 (the
-  sub-states of each C-state; hint `(n - 1) shl 4`) with typical exit
-  latencies, or from ACPI's `_CST` once the namespace is loaded
-  (`Firmware.AcpiProcessorIdle`): functional fixed hardware entries
-  (class 2, whose address is the hint) and I/O port entries (the read of
-  the chipset's P_LVLx port enters the state, with interrupts off; the
-  next interrupt ends it). Before `_CST` every processor object is told
+- x86-64: state 0 is HLT. Deeper states follow Linux's intel_idle.
+  Intel family 6 models it lists (`Kernel.Arch.IntelIdleModels`: Nehalem
+  to Panther Lake, the Atoms from Bonnell to Crestmont, the Xeons and
+  Xeon Phi; the tables in `Kernel.Arch.IntelIdleClientTables`,
+  `...AtomTables`, `...ServerTables`, with Linux's hints, exit latencies,
+  target residencies and flags) use their table from the start; C1
+  (MWAIT 00h) is left to HLT. `Kernel.Arch.IntelIdleSelection` (pure,
+  host-tested by `make intel-idle-test`) first makes the model's
+  start-up update: Goldmont's IRTL MSRs give C6 to C10's latency and
+  residency where set; Sky Lake S/H (5Eh) drops C8 and C9 where PC10 is
+  the package limit and SGX is off; Sky Lake Xeon and Sapphire Rapids
+  take core C6 figures where the package limit stops short of PC6, and
+  Granite Rapids and Sierra/Clearwater Forest drop their PC6-only state
+  there; Ivy Town takes the table for its package count (counted again
+  when `_CST` is read). It then leaves out states marked unusable (Alder
+  Lake's C1), those whose C-state CPUID leaf 5 lists no sub-states for,
+  those past `maxcstate=` (by C-state number), and C3 and deeper (hint
+  20h and up) where the clock stops in them; for the models that check
+  against the firmware (servers, mostly: `use_acpi`), once `_CST` is read
+  a state whose hint it does not list is left out unless always enabled
+  (Granite Rapids and Sierra Forest match without the sub-state), and
+  only where every `_CST` state is entered with MWAIT; other models
+  ignore `_CST`. Models intel_idle does not list (Tiger Lake, Comet,
+  Rocket and Raptor Lake, ...), Tremont (listed without a table), AMD
+  and the rest have HLT only until ACPI's `_CST` gives the firmware's
+  states (`Firmware.AcpiProcessorIdle`): nothing is guessed from CPUID
+  leaf 5. Every processor, as it starts and as it wakes from sleep
+  (`ArchPrepareIdleOnThisProcessor`), clears the model's auto-demotion
+  enables (Nehalem's C1/C3, Lincroft's C6 in `MSR_PKG_CST_CONFIG_CONTROL`)
+  and, where the model says so, C1E promotion (`MSR_IA32_POWER_CTL` bit
+  1); Tremont does so once its `_CST` is taken (every processor then
+  through `RunOnEveryProcessor`); Bay and Cherry Trail's C6 demotion
+  policies (MSRs 668h, 669h) are cleared once at start. `_CST`'s
+  functional fixed hardware entries are class 2, whose address is the
+  hint; its I/O port entries (the read of the chipset's P_LVLx port
+  enters the state, with interrupts off; the next interrupt ends it)
+  are taken too. Before `_CST` every processor object is told
   what the kernel can do (`Firmware.AcpiProcessorControl`: `_OSC` with
   the processor UUID, else `_PDC`; Intel's capability bits for MWAIT
   C-states, P-states through the MSR, software coordination), since
   firmware loads its per-processor tables and answers only then. The
-  deep states are used where the counter is invariant, CPUID 5 states
+  firmware's deep states, and a table's C3 and deeper, are used where
+  the counter is invariant (or the clock is the HPET), CPUID 5 states
   its line size and the interrupt break (MWAIT), and not under a
   hypervisor (QEMU's emulated MWAIT does not sleep with several
   processors) unless `idle=mwait` (`idle=port` for port states). Where
@@ -401,9 +443,21 @@ KVM's in-kernel interrupt controller has no route for input 2 (it sends
 ISA IRQ 0 there instead), so under KVM the check moves on to legacy
 replacement. `hpetroute=message|ioapic|legacy` forces one way.
 
-Where the event timer runs, `StartBroadcastDevice` makes it the
+Where the event timer runs and an idle state needs a broadcast
+(`IdleStatesNeedBroadcast`: a state that stops the timer, i.e. no ARAT,
+or `idlebroadcast=force`), `StartBroadcastDevice` makes it the
 broadcast timer (`broadcasttimer=boot` keeps the boot processor's
-clock): a single shared comparator rather than one per processor (that
+clock). With ARAT nothing needs it, so it is not the broadcast device
+at all and the log says `Broadcast timer: boot processor (no idle state
+stops the local timer: ...)`, as Linux, which uses tick-broadcast only
+for CPUs entering a `CPUIDLE_FLAG_TIMER_STOP` state and makes no HPET
+clockevents with ARAT (`hpet_select_clockevents`). Apollo Lake and
+Gemini Lake laptops (Pentium N4200, Celeron N4020) showed why: their
+HPET misbehaves in deep package states, and the forced boot processor
+broadcast check hung or panicked the boot there. The firmware's `_CST`
+states, taken later by `Io.AcpiPower`, call `StartBroadcastDevice`
+again, which starts the device then if one of them stops the timer
+(and arms it for any processor already waiting). It is a single shared comparator rather than one per processor (that
 would take as many comparators with FSB delivery as processors, which
 few chipsets have, and saves only the wake-up's inter-processor
 interrupt). `EnterBroadcastIdle` writes the slot, then (under a lock)
@@ -416,9 +470,14 @@ from slot 0 on) and sets the comparator for the next due time. The boot
 processor then may enter states whose timer stops too, and its clock no
 longer takes the others' due times. Deferred ticks are covered the same
 way: the due time handed over is the clock interrupt time, the residual
-tick included. The HPET self test (`Kernel.Arch.TimerSelfTest`) pins a
-thread to the boot processor with the broadcast forced and checks ten
-20 ms sleeps there; it also checks the counter against the clock over
+tick included. The HPET self test (`Kernel.Arch.TimerSelfTest`), where
+the HPET is the broadcast timer, pins a thread to the boot processor
+with the broadcast forced and checks ten 20 ms sleeps there, each
+bounded: the processors' own timers stay set 250 ms after each due time
+(`SetForcedBroadcastRescue`), so a broadcast that never comes makes a
+sleep late rather than endless, the first such sleep ends the check,
+and on a real machine the lateness is a warning (`CheckStrictOnly`,
+`CheckTiming`); it also checks the counter against the clock over
 50 ms (2%), a fresh measurement of the counter's rate against the
 reference (the median of three measurements, within 2%, and the same
 figure 5% too fast or too slow must not agree), a one-shot 5 ms ahead (under 40 ms late) and the
@@ -483,11 +542,18 @@ the Raspberry Pi's clock governor below.
   hottest trip point reached until the zone is 3 degrees below it, and
   the zone's routine runs the devices of that trip point and of every
   cooler one (`Io.AcpiPower`: each device once in `Power.Cooling`,
-  running while any zone wants it; `Firmware.AcpiFans`: `_FSL` 100 or 0
-  for a fan with fine control, else its power resources' `_ON`/`_OFF`
-  and `_PS0`/`_PS3`; its speed from `_FST` or the power resource's
-  `_STA`). `CallListCoolingDevices` lists them with their zone and trip
-  point.
+  running while any zone wants it; `Firmware.AcpiFans`: an ACPI 4.0 fan
+  (`_FST`, `_FIF`, `_FPS`, `_FSL`) at its highest or lowest state, else
+  its power resources' `_ON`/`_OFF` and `_PS0`/`_PS3`; its speed from
+  `_FST` or the power resource's `_STA`). A cooling device a driver
+  registered (`CoolingAcpiDevice`: the fan driver's, a DPTF charger's) is
+  driven by the zones only if some `_ALx` lists it. `CallListCoolingDevices`
+  lists them with their zone and trip point.
+- **Show-only zones.** A zone with `ShowOnly` (the INT340x zones of Intel's
+  DPTF, `docs/architecture/laptop-platform.md`) is read and shown with its
+  trip points, and nothing acts on them: Linux binds no cooling to those
+  zones and only logs their critical temperature, leaving them to the
+  thermal daemon. Up to 16 zones.
 - **Notifications.** A Notify on a zone reaches the policy (it only
   notes it: AML is running): 0x80 reads the zone at once, 0x81 and 0x82
   read its trip points (and fans) again first.
@@ -567,6 +633,26 @@ firmware's least; the firmware's own 85 C limit stays beneath).
   full speed, which errs on the cool side. `fan=on` keeps it at full
   speed, `fan=off` leaves it alone. It is the cooling device "fan".
 
+**The time and alarm device** (`Drivers.AcpiTimeAlarm`, module
+`acpi-tad`, ACPI000E; `Io.TimeAlarmDevices`). The wake alarm is the
+CMOS clock's (`Hal.RealTimeClock`) unless the FADT says the machine has
+no CMOS clock (IAPC_BOOT_ARCH bit 5, as Linux then registers no
+rtc-cmos) or `wake_alarm=tad` is given: then an ACPI time and alarm
+device with the real time capability takes it, as Linux's acpi-tad
+would be rtc0. Its alarm is `_STV` on the AC timer and, with DC wake,
+the DC timer (seconds from now; FFFFFFFFh turns it off), its wake
+device armed with it whatever its own setting and RTC_EN left off;
+after waking `_GWS` says whether it fired and `_CWS` clears it. The
+wall clock is set from its `_GRT` when it registers and written by
+`_SRT` when the wall clock is set (a wall clock step routine), in the
+hardware clock's offset as the CMOS clock is. The CMOS alarm: within a
+day, or a month with the FADT's day of month alarm register, or a year
+with its month alarm register too (Linux's `cmos_validate_alarm`); the
+FADT's century register replaces 32h where it names one. `make
+time-alarm-qemu-test` boots q35 with an SSDT's time and alarm device:
+the clock read from it, `date -s` written to it, `suspend -t 6` setting
+both timers, the wake read and the timers turned off (16 checks).
+
 **Calls and tools.** `CallGetProcessorPower` (154) gives the clock
 source, whether idle is tickless, the idle states and, per processor,
 clock interrupts, busy and idle time and idle state entries, the clock
@@ -636,6 +722,59 @@ replaces it.
   halts instead of joining. On AArch64, a processor that starts or
   wakes first turns on a GICv3's system register interface, since its
   priority level lives in ICC_PMR_EL1.
+- **Processor errata fixes** (`Kernel.Arch.ProcessorFixes`), on every
+  processor as it starts (right after its interrupt table) and again
+  when it wakes from suspend to RAM, as Linux's `identify_cpu` runs
+  `init_amd` and `x86_init_rdrand` per processor. AMD's
+  (`Kernel.Arch.AmdZenFixes`, decided by `Kernel.Arch.AmdZenModels`
+  from family, model, stepping and the boot processor's microcode
+  revision, MSR 8Bh; `make amd-zen-fixes-test`), from Linux 7.3.7's
+  `arch/x86/kernel/cpu/amd.c`:
+  - Zen 1: MSR_AMD64_FP_CFG (C001_1028h) bit 9 (FPDSS); X86_BUG_DIV0:
+    every way back to user mode (interrupt and system call return, the
+    first entry of a thread, fork's child) divides 0 by 1 first
+    (`ArchClearDividerOnUserReturn`), so a program's division by zero
+    cannot see the kernel's last quotient (SMT stays on: Linux too only
+    advises turning it off).
+  - Zen 2, not under a hypervisor: MSR_ZEN2_SPECTRAL_CHICKEN
+    (C001_10E3h) bit 1, MSR_ZEN4_BP_CFG (C001_102Eh) bit 33, and with
+    AVX Zenbleed's chicken bit MSR_AMD64_DE_CFG (C001_1029h) bit 9 set
+    while the microcode is older than `amd_zenbleed_microcode`'s entry
+    for the model (an unlisted model counts as older), cleared
+    otherwise. Cyan Skillfish (model 47h stepping 0): RDSEED hidden
+    (MSR_AMD64_CPUID_FN_7, C001_1002h, bit 18) and not used.
+  - Zen 4, not under a hypervisor: MSR_ZEN4_BP_CFG bit 5 (the shared
+    BTB fix; the Framework 16's Phoenix, family 19h model 74h).
+  - Zen 5 with microcode older than `zen5_rdseed_microcode`'s (or
+    unlisted): RDSEED hidden and not used.
+  - Families 15h and 16h (Bulldozer, Jaguar), whose firmware may not
+    restore RDRAND after waking: RDRAND hidden (MSR_AMD64_CPUID_FN_1,
+    C001_1004h, bit 62) on every processor, also after waking, so
+    programs see none either, unless `rdrand=force`; under a hypervisor
+    without the register it stays.
+  Left out, as they change nothing here: erratum 1386 (XSAVES; the
+  kernel saves with XSAVE), erratum 1054 and the IRPERF enable (the
+  kernel does not read the instructions retired counter, C000_00E9h), erratum 1076's CPB
+  bit, Zen 2's INVLPGB and Zen 5's TLBI (no INVLPGB), Zen 3's BTC_NO and
+  TSA's VERW_CLEAR (no speculation mitigations chosen from them; TSA
+  and `init_amd`'s LFENCE, TCE and AutoIBRS settings are outside the
+  Zen functions), Zen
+  4's VMSAVE/VMLOAD (no hypervisor), and Zenbleed's recheck after a
+  late microcode load (none is loaded). Every register goes through the
+  safe accessors (`Kernel.Arch.ModelSpecificAccess`, like Linux's
+  `msr_set_bit`): a #GP inside `ModelSpecificAccess.s` is recovered by
+  the exception handler as a failed access, so a hypervisor lacking one
+  (KVM raises it; QEMU's emulator ignores writes) costs nothing. Then,
+  on any vendor, Linux's RDRAND sanity check
+  (`Kernel.Arch.HardwareRandomSamples`): eight reads, each must succeed
+  and at least five must differ from the one before, or the kernel
+  stops using RDRAND and RDSEED on every processor. The boot
+  processor's start-up writes one `[cpu]` line with what was done; the
+  wake path writes nothing. `make topology-test`, `suspend-idle-test`
+  and `clock-sources-test` take `QEMU_CPU` (`EPYC`, `EPYC-Rome`,
+  `EPYC-Genoa`, `EPYC-Turin`; with `ACCEL=kvm` add
+  `vendor=AuthenticAMD`, and `-hypervisor` for the gated fixes) to run
+  on an AMD model.
 - **Publishing a block.** A new block is in the table before the count
   of started processors is raised (release store; `ProcessorTotal` is
   an acquire load), and set up before `IsOnline`: AArch64 orders

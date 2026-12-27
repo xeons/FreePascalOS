@@ -1,0 +1,58 @@
+# The Parity tab's file of the rtw88 driver (RTL8821CE). Kept in step
+# with docs/architecture/wireless-rtw88.md, "rtw88 against Linux".
+driver = "rtw88"
+module = "rtw88"
+reference = "Linux 7.3.7 drivers/net/wireless/realtek/rtw88 (rtw8821c, pci)"
+license = "dual GPL-2.0/BSD, translated"
+audit = "docs/architecture/wireless-rtw88.md"
+checked = "2026-12"
+
+[[feature]]
+name = "Power on, firmware download and the probe order"
+state = "implemented"
+note = "rtw_pci_probe, rtw_power_on as Linux orders them"
+
+[[feature]]
+name = "Rate adaptation reports, power tracking, CCK PD, RRSR"
+state = "implemented"
+note = "added in the first comparison"
+
+[[feature]]
+name = "Bluetooth coexistence (run_coex, TDMA, tables)"
+state = "implemented"
+note = "the whole run_coex tree, compared function by function"
+
+[[feature]]
+name = "Leisure and inactive power save (LPS, IPS)"
+state = "implemented"
+note = "the watchdog's order of leave and enter"
+
+[[feature]]
+name = "Firmware trigger recovery"
+state = "implemented"
+note = "FW_TRIGGER starts a recovery; the 802.11 layer joins again instead of ieee80211_restart_hw"
+
+[[feature]]
+name = "Holding a TID's frames while an ADDBA is out"
+state = "partial"
+note = "they go out as single MPDUs meanwhile"
+
+[[feature]]
+name = "Block ack session idle timeout"
+state = "missing"
+note = "the AP's timeout is 0 in practice"
+
+[[feature]]
+name = "Driver unbind (rtw_pci_remove)"
+state = "missing"
+note = "the framework has no stop for this bus driver yet"
+
+[[feature]]
+name = "Beacon filter and hardware scan offload"
+state = "not-applicable"
+note = "the RTL8821C firmware has neither feature"
+
+[[feature]]
+name = "WoWLAN, SAR, beamformee sounding, CFO tracking, DPK"
+state = "not-applicable"
+note = "not needed for a station on these machines, or no 8821C ops in Linux"

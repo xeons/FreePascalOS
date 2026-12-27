@@ -130,6 +130,23 @@ begin
   Result := nil;
 end;
 
+{ The first service Service starts after that is still on its way up
+  (wanted, not yet running, not failed); nil if none. }
+function FirstUnfinishedAfter(Service: TService): TService;
+var
+  Index: LongInt;
+  Before: TService;
+begin
+  for Index := 0 to High(Service.Definition.After) do
+  begin
+    Before := FindService(Service.Definition.After[Index]);
+    if (Before <> nil) and Before.Wanted and ((Before.State = ServiceStateStopped) or
+       (Before.State = ServiceStateWaiting) or (Before.State = ServiceStateStarting)) then
+      Exit(Before);
+  end;
+  Result := nil;
+end;
+
 procedure BecomeReady(Service: TService);
 begin
   Service.State := ServiceStateRunning;
@@ -177,6 +194,8 @@ begin
     if (Service.State <> ServiceStateStopped) and (Service.State <> ServiceStateWaiting) then
       Continue;
     Missing := FirstUnreadyNeed(Service);
+    if Missing = nil then
+      Missing := FirstUnfinishedAfter(Service);
     if Missing <> nil then
     begin
       Service.State := ServiceStateWaiting;

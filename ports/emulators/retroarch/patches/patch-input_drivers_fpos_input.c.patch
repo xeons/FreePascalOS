@@ -77,7 +77,7 @@
 +   fpos_input_t *fpos         = (fpos_input_t*)data;
 +   fpos_window_data_t *window = fpos->window;
 +
-+   fpos_window_data_pump(window);
++   fpos_window_data_poll(window);
 +
 +   fpos->mouse_delta_x  = window->mouse_delta_x;
 +   fpos->mouse_delta_y  = window->mouse_delta_y;

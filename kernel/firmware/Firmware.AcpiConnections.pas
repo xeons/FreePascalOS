@@ -85,6 +85,12 @@ const
   SerialBusSpi = 2;
   SerialBusUart = 3;
 
+  { TAcpiGpioConnection.IoRestriction (ACPI 6.5, 6.4.3.8.1). }
+  AcpiGpioIoNone = 0;
+  AcpiGpioIoInputOnly = 1;
+  AcpiGpioIoOutputOnly = 2;
+  AcpiGpioIoNoneAndPreserve = 3;
+
 type
   TAcpiSourceText = array[0..AcpiSourceLength - 1] of Char;
 
@@ -96,6 +102,8 @@ type
     Shared: Boolean;
     WakeCapable: Boolean;
     PinConfiguration: Byte;
+    { GpioIo's IoRestriction (AcpiGpioIo*): what the line may be. }
+    IoRestriction: Byte;
     { Hundredths of a millisecond. }
     DebounceTimeout: Word;
     PinCount: Integer;
@@ -171,6 +179,8 @@ begin
     Connection.Polarity := (Flags shr 1) and 3;
     Connection.WakeCapable := (Flags and $10) <> 0;
   end;
+  if not Connection.IsInterrupt then
+    Connection.IoRestriction := Flags and 3;
   Connection.Shared := (Flags and 8) <> 0;
   Connection.PinConfiguration := Descriptor[9];
   Connection.DebounceTimeout := ReadWord(Descriptor + 12);

@@ -46,8 +46,8 @@ unit Drivers.VirtioNet;
 
 interface
 
-{ Starts every virtio network card found on PCI; returns how many. }
-function InitializeVirtioNetDevices: Integer;
+{ The driver of virtio network devices on PCI (modern and transitional). }
+procedure RegisterVirtioNetDriver;
 
 implementation
 
@@ -69,14 +69,23 @@ uses
   Drivers.NetworkBuffers,
   Drivers.VirtioPci,
   Drivers.VirtioUsedRing,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Io.SubFunctionMatching,
+  Abi.SystemCalls;
 
 const
   TransitionalNetworkDeviceId = $1000;
   FeatureMac = 5;
   FeatureStatus = 16;
-  { struct virtio_net_hdr with num_buffers (always there in virtio 1.0). }
-  NetHeaderBytes = 12;
+  { struct virtio_net_hdr with num_buffers (always there in virtio 1.0);
+    a legacy device (virtio-mmio version 1) without
+    VIRTIO_NET_F_MRG_RXBUF has the 10 bytes before num_buffers. }
+  ModernNetHeaderBytes = 12;
+  LegacyNetHeaderBytes = 10;
   ReceiveQueueIndex = 0;
   TransmitQueueIndex = 1;
   BufferBytes = NetworkBufferBytes;
@@ -91,6 +100,8 @@ type
   PVirtioNetCard = ^TVirtioNetCard;
   TVirtioNetCard = record
     Virtio: TVirtioDevice;
+    { ModernNetHeaderBytes or LegacyNetHeaderBytes. }
+    NetHeaderBytes: LongWord;
     ReceiveQueue: TVirtqueue;
     TransmitQueue: TVirtqueue;
     ReceiveBuffers: TBufferSet;
@@ -198,11 +209,11 @@ begin
     { Head is one of the queue's descriptors (TakeVirtqueueUsedChain
       skips others); the length the card reports is clamped to the
       buffer, so a faulty card cannot make this read past it. }
-    if UsedPayloadLength(Length, BufferBytes, NetHeaderBytes, FrameLength) and (FrameLength > 0) and
+    if UsedPayloadLength(Length, BufferBytes, Card^.NetHeaderBytes, FrameLength) and (FrameLength > 0) and
        (Card^.Adapter <> nil) then
     begin
-      FinishReceiveBuffer(Card^.Virtio.Dma, Card^.ReceiveBuffers[Head], NetHeaderBytes + FrameLength);
-      NetworkFrameReceived(Card^.Adapter, Card^.ReceiveBuffers[Head].Data + NetHeaderBytes, FrameLength);
+      FinishReceiveBuffer(Card^.Virtio.Dma, Card^.ReceiveBuffers[Head], Card^.NetHeaderBytes + FrameLength);
+      NetworkFrameReceived(Card^.Adapter, Card^.ReceiveBuffers[Head].Data + Card^.NetHeaderBytes, FrameLength);
     end;
     PrepareReceiveBuffer(Card^.Virtio.Dma, Card^.ReceiveBuffers[Head]);
     OfferVirtqueueChain(Card^.ReceiveQueue, Head);
@@ -282,18 +293,18 @@ begin
   Head := Card^.TransmitFree[Card^.TransmitFreeCount];
   Card^.TransmitInFlight[Head] := True;
   Buffer := Card^.TransmitBuffers[Head].Data;
-  FillMemory(Buffer, NetHeaderBytes, 0);
-  CopyMemory(Buffer + NetHeaderBytes, Frame, Length);
+  FillMemory(Buffer, Card^.NetHeaderBytes, 0);
+  CopyMemory(Buffer + Card^.NetHeaderBytes, Frame, Length);
   FrameLength := Length;
   if FrameLength < MinimumFrameBytes then
   begin
-    FillMemory(Buffer + NetHeaderBytes + Length, MinimumFrameBytes - Length, 0);
+    FillMemory(Buffer + Card^.NetHeaderBytes + Length, MinimumFrameBytes - Length, 0);
     FrameLength := MinimumFrameBytes;
   end;
-  PrepareTransmitBuffer(Card^.Virtio.Dma, Card^.TransmitBuffers[Head], NetHeaderBytes + FrameLength);
+  PrepareTransmitBuffer(Card^.Virtio.Dma, Card^.TransmitBuffers[Head], Card^.NetHeaderBytes + FrameLength);
   Descriptor := @Card^.TransmitQueue.Descriptors[Head];
   Descriptor^.Address := Card^.TransmitBuffers[Head].DeviceAddress;
-  Descriptor^.Length := NetHeaderBytes + FrameLength;
+  Descriptor^.Length := Card^.NetHeaderBytes + FrameLength;
   Descriptor^.Flags := 0;
   Descriptor^.Next := 0;
   OfferVirtqueueChain(Card^.TransmitQueue, Head);
@@ -353,6 +364,51 @@ begin
   NetworkTransmitReady(Card^.Adapter);
 end;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ Nothing reaches the card any more: transmits refused, the poll and
+  the completion cancelled, the device reset and its interrupt taken
+  away. }
+procedure StopCard(Card: PVirtioNetCard);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Card^.TransmitLock);
+  Card^.Suspended := True;
+  ReleaseSpinLock(Card^.TransmitLock, PreviousLevel);
+  CancelTimer(Card^.PollTimer);
+  CancelDeferredCall(Card^.PollCall);
+  CancelTimer(Card^.PollTimer);
+  StopVirtioDevice(Card^.Virtio, @HandleVirtioNetInterrupt, Card);
+  { After the interrupt is gone: nothing queues it again. }
+  CancelDeferredCall(Card^.Completion);
+end;
+
+{ What SetUpCard took (any part of it). }
+procedure FreeCard(Card: PVirtioNetCard);
+begin
+  FreeNetworkBuffers(@Card^.ReceiveBuffers[0], MaximumQueueSize);
+  FreeNetworkBuffers(@Card^.TransmitBuffers[0], MaximumQueueSize);
+  FreeVirtqueue(Card^.ReceiveQueue);
+  FreeVirtqueue(Card^.TransmitQueue);
+  CloseVirtioDevice(Card^.Virtio);
+  FreeKernelMemory(Card);
+end;
+
+function StopVirtioNetDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  StopCard(PVirtioNetCard(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveVirtioNetDevice(Node: PDeviceNode);
+begin
+  { The adapter is the network layer's: held or failing (Io.NetworkAdapters)
+    until a driver registers on this node again. }
+  FreeCard(PVirtioNetCard(Node^.DriverContext));
+  Node^.DriverContext := nil;
+end;
+
 procedure ReadAddress(Card: PVirtioNetCard; Accepted: QWord);
 var
   Index: Integer;
@@ -374,13 +430,13 @@ begin
   Card^.Address[5] := Byte(Random shr 16);
 end;
 
-function SetUpCard(Card: PVirtioNetCard; Pci: PPciDevice): Boolean;
+function SetUpCard(Card: PVirtioNetCard; Node: PDeviceNode): Boolean;
 var
   Accepted: QWord;
   Queues: array[0..1] of PVirtqueue;
 begin
   Result := False;
-  if not OpenVirtioDevice(Pci, Card^.Virtio) then
+  if not OpenVirtioNodeDevice(Node, Card^.Virtio) then
     Exit;
   if not NegotiateVirtioFeatures(Card^.Virtio, (QWord(1) shl FeatureMac) or (QWord(1) shl FeatureStatus),
        Accepted) or
@@ -393,6 +449,10 @@ begin
     Exit;
   end;
   Card^.HasStatus := (Accepted and (QWord(1) shl FeatureStatus)) <> 0;
+  if VirtioDeviceIsLegacy(Card^.Virtio) then
+    Card^.NetHeaderBytes := LegacyNetHeaderBytes
+  else
+    Card^.NetHeaderBytes := ModernNetHeaderBytes;
   ReadAddress(Card, Accepted);
   InitializeSpinLock(Card^.TransmitLock);
   InitializeSpinLock(Card^.ReceiveLock);
@@ -410,7 +470,7 @@ begin
   Result := True;
 end;
 
-function StartCard(Pci: PPciDevice): Boolean;
+function StartCard(Node: PDeviceNode): Boolean;
 var
   Card: PVirtioNetCard;
   Routines: TNetworkDriverRoutines;
@@ -419,8 +479,11 @@ begin
   Card := PVirtioNetCard(AllocateZeroedKernelMemory(SizeOf(TVirtioNetCard)));
   if Card = nil then
     Exit;
-  if not SetUpCard(Card, Pci) then
+  if not SetUpCard(Card, Node) then
+  begin
+    FreeCard(Card);
     Exit;
+  end;
   Routines.Transmit := @TransmitFrame;
   Routines.LinkUp := @ReportLink;
   Routines.Kind := NetworkAdapterKindEthernet;
@@ -430,15 +493,20 @@ begin
   if Card^.Adapter = nil then
   begin
     FailVirtioDevice(Card^.Virtio);
+    StopCard(Card);
+    FreeCard(Card);
     Exit;
   end;
+  Node^.DriverContext := Card;
   if not Card^.Virtio.UsesInterrupts then
     SetTimer(Card^.PollTimer, PollMilliseconds, Card^.PollCall);
 
   DebugBeginMessage;
   DebugWriteTag('virtio');
   DebugWrite(@Card^.Adapter^.Name[0]);
-  if Card^.Virtio.UsesInterrupts then
+  if Card^.Virtio.UsesInterrupts and (Card^.Virtio.Transport = VirtioTransportMmio) then
+    DebugWrite(': network card, interrupts by its virtio-mmio line')
+  else if Card^.Virtio.UsesInterrupts then
     DebugWrite(': network card, interrupts by MSI-X')
   else
     DebugWrite(': network card, polled');
@@ -451,22 +519,36 @@ begin
   Result := True;
 end;
 
-function InitializeVirtioNetDevices: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  VirtioNetMatches: array[0..2] of TDeviceMatch;
+  VirtioNetDescription: TDriverDescription;
+  MmioMatches: array[0..1] of TDeviceMatch;
+  MmioDescription: TDriverDescription;
+
+function StartVirtioNetDevice(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> VirtioVendorId) or
-       ((Pci^.DeviceId <> VirtioModernDeviceIdBase + VirtioDeviceTypeNetwork) and
-        (Pci^.DeviceId <> TransitionalNetworkDeviceId)) then
-      Continue;
-    if StartCard(Pci) then
-      Inc(Result);
-  end;
+  if StartCard(Node) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterVirtioNetDriver;
+begin
+  VirtioNetMatches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeNetwork, nil);
+  VirtioNetMatches[1] := PciDeviceMatch(VirtioVendorId, TransitionalNetworkDeviceId, nil);
+  VirtioNetMatches[2] := EndOfMatches;
+  RegisterPciDriver(VirtioNetDescription, 'virtio-net', @VirtioNetMatches[0], DeviceServiceIoSystem,
+    @StartVirtioNetDevice);
+  VirtioNetDescription.StopDevice := @StopVirtioNetDevice;
+  VirtioNetDescription.RemoveDevice := @RemoveVirtioNetDevice;
+  { The same cards behind virtio-mmio (Drivers.VirtioMmioBus). }
+  MmioMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'virtio-mmio.net', 0, nil);
+  MmioMatches[1] := EndOfMatches;
+  RegisterBusDriver(MmioDescription, DeviceBusSubFunction, 'virtio-net-mmio', @MmioMatches[0],
+    DeviceServiceIoSystem, @StartVirtioNetDevice);
+  MmioDescription.StopDevice := @StopVirtioNetDevice;
+  MmioDescription.RemoveDevice := @RemoveVirtioNetDevice;
 end;
 
 end.

@@ -39,7 +39,14 @@
   After a native boot the device tree names the block itself: the
   Raspberry Pi 5's "brcm,bcm2712-pm" (at 10_7D20_0000), or a Pi 3 or 4
   tree's "brcm,bcm2835-pm"/"brcm,bcm2835-pm-wdt"; the same registers,
-  armed by default too.
+  armed by default too. That block is a device node with this driver
+  (bcm2835-wdt), started with the platform's devices: its start arms
+  the watchdog (StartWatchdogPolicy) at once, and the driver is
+  registered before the PCIe hosts', so it guards their bring-up.
+
+  Its stop unregisters the watchdog (Io.Watchdog stops it and hands its
+  timeout to the next one registered: the driver started again is armed
+  at once); its removal unmaps the block.
 }
 unit Drivers.Bcm2835Watchdog;
 
@@ -47,20 +54,25 @@ unit Drivers.Bcm2835Watchdog;
 
 interface
 
-{ Registers the watchdog if this is a Raspberry Pi 3, 4 or 5. }
+{ Registers the watchdog if this is a Raspberry Pi 3 or 4 found from
+  the mailbox (the device tree's block is its node's, below). }
 function InitializeBcm2835Watchdog: Boolean;
-{ Only the device tree's power manager block (no mailbox needed): early
-  enough to guard the Pi 5's PCIe bring-up. }
-function InitializeBcm2835WatchdogFromDeviceTree: Boolean;
+{ The driver of the device tree's power manager block. }
+procedure RegisterBcm2835WatchdogDriver;
 
 implementation
 
 uses
   Runtime.Atomic,
   Kernel.Arch.Cpu,
-  Hal.Platform,
+  Kernel.Clock,
   Memory.DeviceMapping,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeBus,
+  Io.DeviceTreeDrivers,
   Drivers.VideoCoreMailbox,
   Io.Watchdog,
   Debug.Output;
@@ -137,8 +149,8 @@ var
 begin
   ArmForTicks(ImmediateTicks);
   { 10 ticks are 150 microseconds. }
-  Deadline := HalClockNanoseconds + WaitNanoseconds;
-  while HalClockNanoseconds < Deadline do
+  Deadline := ClockNanoseconds + WaitNanoseconds;
+  while ClockNanoseconds < Deadline do
     CpuRelax;
 end;
 
@@ -154,9 +166,11 @@ begin
   Result := (Processor = ProcessorBcm2837) or (Processor = ProcessorBcm2711);
 end;
 
-procedure RegisterDevice(Physical: QWord; Name: PChar; Source: PChar);
 var
+  { What was registered (for the unregistration). }
   Device: TWatchdogDevice;
+
+procedure RegisterDevice(Physical: QWord; Name: PChar; Source: PChar);
 begin
   Device.Routines.Start := @StartWatchdog;
   Device.Routines.Pet := @PetWatchdog;
@@ -184,41 +198,67 @@ begin
   DebugEndMessage;
 end;
 
-{ The device tree's power manager block, if there is one. }
-function InitializeFromDeviceTree: Boolean;
 const
-  Ids: array[0..2] of PChar = ('brcm,bcm2712-pm', 'brcm,bcm2835-pm', 'brcm,bcm2835-pm-wdt');
+  WatchdogIds: array[0..2] of PChar = ('brcm,bcm2712-pm', 'brcm,bcm2835-pm', 'brcm,bcm2835-pm-wdt');
+
 var
-  IdIndex: Integer;
-  Index: Integer;
+  WatchdogMatches: array[0..3] of TDeviceMatch;
+  WatchdogDescription: TDriverDescription;
+
+function StartWatchdogDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
   Device: PPlatformDevice;
   Physical: QWord;
   Length: QWord;
 begin
-  Result := False;
-  for IdIndex := 0 to High(Ids) do
+  Device := PlatformDeviceOfNode(Node);
+  if WatchdogIsPresent then
   begin
-    Index := FindPlatformDevice(Ids[IdIndex], 0);
-    if Index < 0 then
-      Continue;
-    Device := PlatformDeviceAt(Index);
-    if not PlatformMemoryRange(Device, 0, Physical, Length) or (Length < WatchdogCount + 4) then
-      Continue;
-    Registers := PByte(MapDeviceMemory(Physical, RegisterSpan));
-    if Registers = nil then
-      Continue;
-    Device^.DriverName := 'watchdog';
-    if IdIndex = 0 then
-      RegisterDevice(Physical, 'BCM2712 PM watchdog', Ids[IdIndex])
-    else
-      RegisterDevice(Physical, 'BCM2835 PM watchdog', Ids[IdIndex]);
-    Exit(True);
+    SetNodeReason(Node, 'another watchdog is in use');
+    Exit(DeviceStartDeclined);
   end;
+  if not PlatformMemoryRange(Device, 0, Physical, Length) or (Length < WatchdogCount + 4) then
+  begin
+    SetNodeReason(Node, 'its registers are missing or too short');
+    Exit(DeviceStartFailed);
+  end;
+  Registers := PByte(MapDeviceMemory(Physical, RegisterSpan));
+  if Registers = nil then
+  begin
+    SetNodeReason(Node, 'its registers could not be mapped');
+    Exit(DeviceStartFailed);
+  end;
+  NoteDeviceTaken(Node);
+  if PlatformDeviceHasId(Device, 'brcm,bcm2712-pm') then
+    RegisterDevice(Physical, 'BCM2712 PM watchdog', 'brcm,bcm2712-pm')
+  else
+    RegisterDevice(Physical, 'BCM2835 PM watchdog', @Device^.HardwareId[0]);
+  { Armed now, before the buses' bring-up that could hang the machine. }
+  StartWatchdogPolicy;
+  Result := DeviceStartOk;
 end;
 
-function InitializeBcm2835WatchdogFromDeviceTree: Boolean;
+function StopWatchdogDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
 begin
-  Result := WatchdogIsPresent or InitializeFromDeviceTree;
+  UnregisterWatchdog(Device);
+  Result := True;
+end;
+
+procedure RemoveWatchdogDevice(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+  if Registers <> nil then
+    UnmapDeviceMemory(Registers, RegisterSpan);
+  Registers := nil;
+end;
+
+procedure RegisterBcm2835WatchdogDriver;
+begin
+  FillCompatibleMatches(WatchdogMatches, WatchdogIds);
+  RegisterDeviceTreeDriver(WatchdogDescription, 'bcm2835-wdt', @WatchdogMatches[0], DeviceServicePlatform,
+    @StartWatchdogDevice);
+  WatchdogDescription.StopDevice := @StopWatchdogDevice;
+  WatchdogDescription.RemoveDevice := @RemoveWatchdogDevice;
 end;
 
 function InitializeBcm2835Watchdog: Boolean;
@@ -226,7 +266,7 @@ var
   MailboxAddress: QWord;
   PeripheralBase: QWord;
 begin
-  Result := InitializeFromDeviceTree;
+  Result := WatchdogIsPresent;
   if Result then
     Exit;
   MailboxAddress := VideoCoreMailboxPhysicalAddress;

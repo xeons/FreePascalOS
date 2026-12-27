@@ -51,6 +51,12 @@
     watchdog=SECONDS, panicreset=SECONDS
                 The hardware watchdog and the reset after a panic
                 (Io.Watchdog).
+    mce=off|no_cmci|no_lmce|bootlog|nobootlog, mce.interval=SECONDS,
+    einj=on, pcie_ports=native|compat
+                Hardware errors as Linux's options (machine checks: the
+                longest corrected error poll, 300 by default; error
+                injection through the firmware; who drives PCIe AER and
+                DPC): docs/architecture/hardware-errors.md.
     netboot=URL The loader's: boot from this server (Loader.NetworkBoot);
                 a network boot puts it first, with the base URL the files
                 came from, and its system image is the RAM disk
@@ -145,6 +151,9 @@ function KernelOptionIsSet(Name: PChar): Boolean;
 { Copies the value of a name=value option into Value. Returns False if
   the option is absent. }
 function GetKernelOptionValue(Name: PChar; Value: PChar; ValueCapacity: PtrUInt): Boolean;
+{ The value of the Occurrence'th (from 0) name=value option called Name,
+  for options given more than once (Linux's virtio_mmio.device=). }
+function GetKernelOptionValueAt(Name: PChar; Occurrence: LongWord; Value: PChar; ValueCapacity: PtrUInt): Boolean;
 { The value of option Name as a decimal number; False if the option is
   missing or its value is not a number. }
 function GetKernelOptionNumber(Name: PChar; out Number: QWord): Boolean;
@@ -170,8 +179,9 @@ begin
 end;
 
 { Finds the word that starts with Name, followed by Terminator or by the
-  end of the word. Returns a pointer just past the name, or nil. }
-function FindOption(Name: PChar; AllowValue: Boolean): PChar;
+  end of the word, the Skip'th such word (from 0). Returns a pointer
+  just past the name, or nil. }
+function FindOptionAt(Name: PChar; AllowValue: Boolean; Skip: LongWord): PChar;
 var
   WordStart: PChar;
   NameLength: PtrUInt;
@@ -201,10 +211,12 @@ begin
     if Matches then
     begin
       AfterName := WordStart[NameLength];
-      if (AfterName = #0) or (AfterName = ' ') then
-        Exit(@WordStart[NameLength]);
-      if AllowValue and (AfterName = '=') then
-        Exit(@WordStart[NameLength]);
+      if ((AfterName = #0) or (AfterName = ' ')) or (AllowValue and (AfterName = '=')) then
+      begin
+        if Skip = 0 then
+          Exit(@WordStart[NameLength]);
+        Dec(Skip);
+      end;
     end;
 
     while (WordStart^ <> ' ') and (WordStart^ <> #0) do
@@ -212,6 +224,11 @@ begin
   end;
 
   Result := nil;
+end;
+
+function FindOption(Name: PChar; AllowValue: Boolean): PChar;
+begin
+  Result := FindOptionAt(Name, AllowValue, 0);
 end;
 
 function GetKernelOptionNumber(Name: PChar; out Number: QWord): Boolean;
@@ -242,6 +259,11 @@ begin
 end;
 
 function GetKernelOptionValue(Name: PChar; Value: PChar; ValueCapacity: PtrUInt): Boolean;
+begin
+  Result := GetKernelOptionValueAt(Name, 0, Value, ValueCapacity);
+end;
+
+function GetKernelOptionValueAt(Name: PChar; Occurrence: LongWord; Value: PChar; ValueCapacity: PtrUInt): Boolean;
 var
   AfterName: PChar;
   Length: PtrUInt;
@@ -250,7 +272,7 @@ begin
   if ValueCapacity = 0 then
     Exit;
 
-  AfterName := FindOption(Name, True);
+  AfterName := FindOptionAt(Name, True, Occurrence);
   if (AfterName = nil) or (AfterName^ <> '=') then
     Exit;
   Inc(AfterName);

@@ -51,6 +51,13 @@
   interface and a mouse interface (a boot mouse, or reports with ids:
   the mouse, consumer control, system control); each is a HID interface
   of its own, each driven here, each with its interrupt IN endpoint.
+
+  The driver stops (docs/architecture/stop-and-start.md): keys and
+  buttons held are released, the interrupt pipe was closed
+  (Drivers.UsbInterfaces), and the keyboard and pointer wait in their
+  pools; the next start on the same interface node takes the same
+  keyboard again (usbkeyboardN keeps its name and its readers). The
+  keyboard is an input device of the node for the input class's hold.
 }
 unit Drivers.UsbHid;
 
@@ -68,16 +75,27 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
-  Drivers.Xhci,
+  Kernel.LedgerOwners,
+  Io.InputClassHolds,
+  Abi.SystemCalls,
+  Kernel.Clock,
+  Io.EventLatency,
+  Drivers.UsbCore,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.HidReports,
   Drivers.HidControlReports,
   Drivers.UsbControlKeys,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
+  Io.InputEvents,
   Drivers.UsbPointer,
-  Drivers.QmkKeyboardBacklight,
+  Drivers.UsbPower,
+  Io.RuntimePowerEngine,
+  Io.RuntimePower,
   Debug.Output;
 
 const
@@ -110,6 +128,10 @@ type
     ControlKeys: PUsbControlKeys;
     HasLights: Boolean;
     Lights: THidLightsLayout;
+    { A light is on (usbhid's ledcount): no autosuspend meanwhile. }
+    LightsOn: Boolean;
+    { Its interface node (the ledger owner of its probe). }
+    NodeId: LongWord;
   end;
 
 { --- Reports ------------------------------------------------------------------ }
@@ -129,18 +151,26 @@ begin
     HandleUsbControlReport(Hid^.ControlKeys, Data, Length);
 end;
 
+var
+  { The kernel-mode interrupt to event latency of boot keyboards
+    (Io.EventLatency), from the report to its keys queued. }
+  KeyboardLatencyPath: LongInt = NoLatencyPath;
+
 procedure HandleReport(Device: PUsbDevice; Data: PByte; Length: LongWord; Context: Pointer);
 var
   Hid: PHidInterface;
   Boot: TBootKeyboardReport;
+  Stamp: QWord;
 begin
   Hid := PHidInterface(Context);
   case Hid^.Mode of
     HidModeBootKeyboard:
       if (Length >= BootKeyboardReportSize) and (Hid^.Keyboard <> nil) then
       begin
+        Stamp := ClockNanoseconds div 1000;
         CopyMemory(@Boot[0], Data, BootKeyboardReportSize);
         HandleUsbKeyboardReport(Hid^.Keyboard, Boot);
+        RecordLatency(KeyboardLatencyPath, MicrosecondsSince(Stamp));
       end;
     HidModeBootMouse:
       if Hid^.Pointer <> nil then
@@ -163,6 +193,26 @@ begin
   Length := BuildLightsReport(Hid^.Lights, Lights, @Report[0], SizeOf(Report));
   Result := (Length > 0) and UsbControlTransfer(Hid^.Usb, ClassRequestToInterface, RequestSetReport,
     (ReportTypeOutput shl 8) or Hid^.Lights.ReportId, Hid^.InterfaceNumber, @Report[0], Length);
+  if Result then
+    Hid^.LightsOn := Lights <> 0;
+end;
+
+{ hid_suspend for an autosuspend: not while a light is on or a key is
+  held (the device marked busy instead, usbhid_mark_busy). }
+function SuspendHidAtRuntime(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Hid: PHidInterface;
+begin
+  Hid := PHidInterface(Node^.DriverContext);
+  if (Hid = nil) or (Hid^.Usb = nil) then
+    Exit(RuntimePowerDone);
+  if Hid^.LightsOn or ((Hid^.Keyboard <> nil) and UsbKeyboardHasKeysDown(Hid^.Keyboard)) then
+  begin
+    if Hid^.Usb^.Node <> nil then
+      MarkDevicePowerBusy(Hid^.Usb^.Node);
+    Exit(RuntimePowerBusy);
+  end;
+  Result := RuntimePowerDone;
 end;
 
 { Where the keyboard's lights are, if it has any. }
@@ -218,13 +268,10 @@ begin
   ChooseProtocol(Hid);
 end;
 
-{ Unplugged: a held key must not go on repeating, a held button not
-  stay down; the keyboard and pointer are left for the next device. }
-procedure RemoveHidInterface(Usb: PUsbDevice; Context: Pointer);
-var
-  Hid: PHidInterface;
+{ A held key must not go on repeating, a held button not stay down;
+  the keyboard and pointer are left for the next device. }
+procedure StopConsumers(Hid: PHidInterface);
 begin
-  Hid := PHidInterface(Context);
   if Hid^.Keyboard <> nil then
     StopUsbKeyboard(Hid^.Keyboard);
   if Hid^.Pointer <> nil then
@@ -233,6 +280,38 @@ begin
   Hid^.Keyboard := nil;
   Hid^.Pointer := nil;
   Hid^.ControlKeys := nil;
+end;
+
+{ Unplugged: its consumers stop, and the interface's record is freed. }
+procedure RemoveHidInterface(Usb: PUsbDevice; Context: Pointer);
+var
+  Hid: PHidInterface;
+begin
+  Hid := PHidInterface(Context);
+  StopConsumers(Hid);
+  UnregisterInputClassDevices(Hid^.NodeId);
+  { Nothing calls it with Hid any more: its reports stopped with the
+    slot, its lights routine was taken back (waiting for one being
+    sent), and a gone device is not woken. }
+  FreeKernelMemory(Hid);
+end;
+
+{ The driver stops: as an unplug, the record kept for the removal. }
+function StopHidInterface(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Hid: PHidInterface;
+begin
+  Hid := PHidInterface(Context);
+  if Hid^.Keyboard <> nil then
+    ReleaseUsbKeyboardKeys(Hid^.Keyboard);
+  StopConsumers(Hid);
+  Result := True;
+end;
+
+procedure FreeHidInterface(Usb: PUsbDevice; Context: Pointer);
+begin
+  FreeKernelMemory(Context);
 end;
 
 { The interface's report descriptor, parsed. Asked for after SET_IDLE
@@ -396,6 +475,20 @@ end;
 
 { --- Taking an interface ---------------------------------------------------------- }
 
+{ The keyboard is an input device of the interface's node (the input
+  class lets its keys go when the driver stops, and lists it). }
+procedure RegisterInputs(Hid: PHidInterface);
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  if (Hid^.Keyboard = nil) or (Hid^.NodeId = LedgerOwnerKernel) then
+    Exit;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  RegisterInputClassDevice(Hid^.NodeId, @Hid^.Keyboard^.Lights.Name[0], nil, @ReleaseUsbKeyboardKeys,
+    Hid^.Keyboard);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
 function ProbeUsbHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Hid: PHidInterface;
@@ -409,9 +502,6 @@ begin
   if (UsbInterface^.InterfaceClass <> UsbClassHid) or
      not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, True, Endpoint) then
     Exit;
-  { A Framework keyboard module's raw HID interface: its backlight. }
-  if ProbeQmkRawHid(Usb, UsbInterface) then
-    Exit(True);
   Parsed := ReadReportDescriptor(Usb, UsbInterface, Description, Controls);
   Mode := ChooseHidMode(UsbInterface^.Subclass, UsbInterface^.Protocol, Parsed, Description);
   { Only control keys (a media key interface): its reports. }
@@ -434,6 +524,7 @@ begin
   Hid^.Mode := Mode;
   Hid^.Description := Description;
   Hid^.Controls := Controls;
+  Hid^.NodeId := CurrentLedgerOwner;
   if not CreateConsumers(Hid) then
   begin
     WriteNotTaken(Usb, UsbInterface^.Number, 'HID left alone: too many keyboards or pointers');
@@ -445,14 +536,41 @@ begin
   ChooseLights(Hid);
   UsbAddResumeHandler(Usb, @ResumeHidInterface, Hid);
   UsbAddRemovalHandler(Usb, @RemoveHidInterface, Hid);
+  UsbSetInterfaceContext(Usb, Hid);
+  { usbhid_open's: the input is always open here. }
+  UsbInterfaceNeedsRemoteWakeup(Usb, True);
+  RegisterInputs(Hid);
   WriteHidSummary(Hid);
   if not UsbStartInterruptIn(Usb, Endpoint.Address, Endpoint.MaximumPacket, Endpoint.Interval, @HandleReport, Hid) then
     WriteNotTaken(Usb, UsbInterface^.Number, 'its interrupt IN endpoint could not be started');
 end;
 
+var
+  HidMatches: array[0..1] of TDeviceMatch;
+  HidDriver: TDriverDescription;
+
+{ usbhid's hid_usb_ids: every HID interface. }
 procedure RegisterUsbHidDriver;
 begin
-  RegisterUsbClassDriver('hid', @ProbeUsbHid);
+  KeyboardLatencyPath := FindLatencyPath('usb-keyboard', EventLatencyKernelMode);
+  { Linux's hid-generic: every HID interface, but the last choice
+    (DeviceRankGenericFallback): a driver with a rule for the device
+    (the game pads', a Framework module's backlight) is tried first
+    whichever registered first, and one registered later takes the
+    interface from it (Modules.Requests, as hid_bus's reprobe does). }
+  HidMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
+  HidMatches[0].Rank := DeviceRankGenericFallback;
+  HidMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);
+  SetUsbInterfaceDriverStop(HidDriver, @StopHidInterface, @FreeHidInterface);
+  { hid_driver's supports_autosuspend and suspend (its resume restarts
+    the input pipe, which the USB core does here). }
+  HidDriver.Flags := HidDriver.Flags or DriverFlagUsbSupportsAutosuspend;
+  HidDriver.RuntimeSuspend := @SuspendHidAtRuntime;
+  { The input test's counts (Io.Startup.WriteKeyboardSummary). }
+  SetKeyboardCounter(KeyboardCounterUsbKeys, @UsbKeyboardKeyCount);
+  SetKeyboardCounter(KeyboardCounterUsbRepeats, @UsbKeyboardRepeatCount);
+  SetKeyboardCounter(KeyboardCounterLightsReports, @LightsReportsSent);
 end;
 
 end.

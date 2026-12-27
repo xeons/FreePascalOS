@@ -37,6 +37,19 @@ it fired and its I/O APIC entry as it reads now (mask, Remote IRR,
 send pending, destination: `Hal.IoApic.ReadGlobalInterruptEntry`); read
 it before a log message is begun.
 
+**Exclusive lines** (`ConnectExclusiveGlobalInterrupt`,
+`ConnectPlatformExclusiveInterrupt`): a level line one handler has to
+itself and masks while a thread serves the device, Linux's
+`IRQF_ONESHOT` without `IRQF_SHARED` (an I2C HID device's line, which
+only an I2C read quiets). The connect is refused if another handler is
+on the line, and no sharer is let on while it is connected.
+`SetExclusiveGlobalInterruptMasked` sets only the entry's mask bit
+(`Hal.IoApic.SetGlobalInterruptMasked`, under the register lock with
+interrupts off, so from the handler too; the remapped entry format has
+the bit in the same place). The handler gone, the line stays masked
+until the next handler connects. Only x86-64 masks lines this way
+(`GlobalInterruptLinesCanBeMasked`); on arm64 the connect is refused.
+
 **Interrupt remapping** (`Hal.InterruptRemapping`; `Hal.IntelRemapping`
 for VT-d's DMAR, `Hal.AmdRemapping` for AMD-Vi's IVRS). Each route takes
 an entry of the IOMMU's table holding the vector and the full
@@ -175,14 +188,16 @@ for now the routing of PCI interrupt lines.
   first; index fields go through their index and data fields; buffer
   fields go into a buffer. A PCI configuration region finds its device
   from the `_ADR` above it and its bus from `_BBN`. Fields are at most
-  4 KiB, accesses stay inside their region, buffer fields inside their
+  64 KiB (ACPICA has no limit; Acer's WMI mailbox field is 4132 bytes), accesses stay inside their region, buffer fields inside their
   buffer, fields through fields nest at most 8 deep, and index and bank
   fields over names that are not fields are left out. Unaligned memory
   accesses go a byte at a time (AArch64 device memory faults on them).
 - **Loading** (`Io.AcpiNamespace`) gives the interpreter the kernel as
   its host and loads the DSDT (through the FADT) and every SSDT. It then
   runs the devices' `_STA` and `_INI`, builds the routing and records
-  the platform devices (`Io.AcpiDevices`, see "Platform devices"). The
+  the platform devices (`Io.AcpiDevices`, see "Platform devices"),
+  which then become device nodes bound by their drivers (`Io.AcpiBus`,
+  [device-nodes.md](device-nodes.md), "ACPI"). The
   interpreter recurses as the AML nests, so it runs on a thread with a
   256 KiB stack (`CreateSystemThread` takes a stack size; a kernel
   thread's exit event is signalled when its routine returns, so it can
@@ -215,8 +230,11 @@ for now the routing of PCI interrupt lines.
 
   Only GPEs with a method are ever enabled. The AML's `Notify` reaches
   the kernel through `AmlHost.Notify`. 0x80 to a power or sleep button
-  device (`PNP0C0C`, `PNP0C0E`: buttons with control methods) is a
-  press; other notifications are logged. Button presses go to the power
+  device the `button` driver has (`PNP0C0C`, `PNP0C0E`: buttons with
+  control methods) is a press; other notifications are logged. The
+  fixed buttons are enabled when the `button` driver has their nodes
+  (`LNXPWRBN`, `LNXSLPBN`, made from the FADT's flags), so
+  `driver.disable=button` leaves the power button alone. Button presses go to the power
   policy `Kernel.Startup` gives: the power button powers off. The
   interpreter is not reentrant, so all AML after loading runs under one
   lock (`LockAmlInterpreter`).

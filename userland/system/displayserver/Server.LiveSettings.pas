@@ -26,6 +26,8 @@
                                       it has already is left alone, so
                                       the server's own remembering
                                       changes nothing
+    Display/RotationLock              the first display keeps the way it
+                                      is turned (Server.AutoRotation)
     Appearance/Theme                  the theme (Windowing.ThemeSettings):
                                       every frame is drawn again in it
     Mouse/..., Keyboard/...,          each value the server still has
@@ -82,6 +84,7 @@ uses
   Server.MouseSettings,
   Server.KeyboardSettings,
   Server.RememberedSettings,
+  Server.AutoRotation,
   Server.Composer;
 
 const
@@ -117,6 +120,8 @@ begin
   for Index := 0 to ScreenCount - 1 do
     if ChangesInclude(Changes, DisplayGroup + '/' + IntToStr(Screens[Index].Number)) then
       ApplyScreenSettings(Watcher.Settings, @Screens[Index]);
+  if ChangesInclude(Changes, DisplayGroup + '/RotationLock') then
+    SetRotationLock(Watcher.Settings.ReadBoolean(DisplayGroup + '/RotationLock', False));
 end;
 
 procedure FollowMouse;

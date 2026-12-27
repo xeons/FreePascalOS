@@ -29,7 +29,8 @@
   OpRegion, the memory map and the displays.
 
   ReadHardwareRecord fills a record of the kind's type; ReadHardwareBytes
-  reads an item of any size whole, in pieces. Both give the error code
+  reads an item of any size whole, in pieces; ReadLiveHardwareBytes an
+  item made at each read, in one go. Both give the error code
   (ErrorNotFound past the end of a list, ErrorNotPermitted for what only
   root may read).
 }
@@ -48,6 +49,11 @@ function ReadHardwareRecord(Kind, Index: QWord; out Destination; Size: QWord): L
 
 { Item Index of Kind, all of it. Returns ErrorNone or an error code. }
 function ReadHardwareBytes(Kind, Index: QWord; out Bytes: TBytes): LongInt;
+
+{ An item the kernel makes afresh at each read (a codec dump, a USB
+  descriptor asked for now): read once into Capacity bytes, so it is
+  asked only once; Bytes holds what came (at most Capacity). }
+function ReadLiveHardwareBytes(Kind, Index, Capacity: QWord; out Bytes: TBytes): LongInt;
 
 implementation
 
@@ -100,6 +106,23 @@ begin
     end;
     Inc(Offset, Piece);
   end;
+  Result := ErrorNone;
+end;
+
+function ReadLiveHardwareBytes(Kind, Index, Capacity: QWord; out Bytes: TBytes): LongInt;
+var
+  Answer: Int64;
+begin
+  Bytes := nil;
+  SetLength(Bytes, Capacity);
+  Answer := ReadPiece(Kind, Index, @Bytes[0], Capacity, 0);
+  if Answer < 0 then
+  begin
+    Bytes := nil;
+    Exit(LongInt(-Answer));
+  end;
+  if QWord(Answer) < Capacity then
+    SetLength(Bytes, Answer);
   Result := ErrorNone;
 end;
 

@@ -1,0 +1,18 @@
+# The Raspberry Pis' Bluetooth patches, which linux-firmware does not
+# have, from Raspberry Pi's bluez-firmware repository
+# (https://github.com/RPi-Distro/bluez-firmware, Raspberry Pi OS's
+# bluez-firmware package). Not in this repository:
+# scripts/fetch-gpu-firmware.sh downloads them into
+# ~/Downloads/sources/bluez-firmware-rpi (make bluetooth-firmware), and
+# scripts/make-system-disk.sh copies them into /lib/firmware on the
+# system disk under the names the package installs
+# (debian/bluez-firmware.install: debian/firmware/broadcom/* to
+# /lib/firmware/brcm/).
+#
+# One file a line: its path in the repository, the name under
+# /lib/firmware, the licence file. hci_bcm (Drivers.BroadcomBluetooth)
+# asks for brcm/BCM4345C0.raspberrypi,5-model-b.hcd, then
+# brcm/BCM4345C0.hcd (the package links the first to the second).
+
+# The Pi 3B+, 3A+, 4, 400's predecessor, 5 and CM4/CM5's CYW43455.
+debian/firmware/broadcom/BCM4345C0.hcd      brcm/BCM4345C0.hcd      debian/firmware/broadcom/LICENSE.cypress

@@ -35,6 +35,11 @@
 
   Both run in a thread that may wait (the USB port watcher), never at
   dispatch level.
+
+  What arrival makes (partitions, /dev devices, mounted volumes) is the
+  system's, not the disk driver's (the resource ledger,
+  docs/architecture/resource-ledger.md): made as the kernel's, given
+  back on removal.
 }
 unit Io.DiskArrival;
 
@@ -50,7 +55,8 @@ procedure EnableDiskArrival;
   announces it. }
 function DiskArrivalIsEnabled: Boolean;
 
-{ Disk is registered (RegisterBlockDevice) and ready. }
+{ Disk is registered (RegisterBlockDevice) and ready; nothing for a
+  disk its driver registered again after a stop. }
 procedure AnnounceDiskArrival(Disk: PBlockDevice);
 { Disk is gone; its driver fails its requests already. }
 procedure AnnounceDiskRemoval(Disk: PBlockDevice);
@@ -58,6 +64,7 @@ procedure AnnounceDiskRemoval(Disk: PBlockDevice);
 implementation
 
 uses
+  Kernel.LedgerOwners,
   Io.Partitions,
   Io.LiveMedium,
   Io.BlockCache,
@@ -88,13 +95,24 @@ begin
 end;
 
 procedure AnnounceDiskArrival(Disk: PBlockDevice);
+var
+  PreviousOwner: TLedgerOwner;
 begin
+  { Back with its driver after a stop: its partitions, /dev devices and
+    volumes never went. }
+  if Disk^.CameBack then
+  begin
+    Disk^.CameBack := False;
+    Exit;
+  end;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   ReportDisk(Disk, ': plugged in');
   ScanPartitions(Disk);
   CreateDiskDevicesOf(Disk);
   { A live medium that came late gets its overlay before it is mounted. }
   PrepareLiveDisk(Disk);
   MountVolumesOfDisk(Disk);
+  LeaveLedgerOwner(PreviousOwner);
 end;
 
 { Drops what the block cache holds of Disk and its partitions. }

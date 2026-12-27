@@ -42,6 +42,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Power.PlatformProfiles,
   Runtime.Text,
   Runtime.Memory,
   Hal.Platform,
@@ -52,7 +53,7 @@ uses
   Kernel.IdleStates,
   Firmware.AcpiBatteries,
   Io.AcpiPower,
-  Drivers.FrameworkEc,
+  Power.PlatformProviders,
   Power.Performance,
   Power.ThermalZones,
   Kernel.ProcessorPerformance,
@@ -72,6 +73,8 @@ begin
   if CurrentProcess^.Credentials.EffectiveUserId <> RootUserId then
     Exit(-Int64(ErrorNotPermitted));
   SetPowerProfile(LongWord(Profile));
+  { The platform's limits follow (AMD's PMF, a vendor's EC modes). }
+  ApplyPlatformProfile;
   Result := 0;
 end;
 
@@ -153,14 +156,22 @@ end;
 function PerformListThermalZones(BufferAddress, Capacity: QWord): Int64;
 var
   Index: Integer;
+  Listed: Integer;
   Zone: TThermalZone;
   Record_: TAbiThermalZone;
   Error: LongInt;
 begin
   Index := 0;
+  Listed := 0;
   while GetThermalZone(Index, Zone) do
   begin
-    if QWord(Index) < Capacity then
+    { A zone whose driver stopped is not there. }
+    if Zone.Detached then
+    begin
+      Inc(Index);
+      Continue;
+    end;
+    if QWord(Listed) < Capacity then
     begin
       ZeroMemory(@Record_, SizeOf(Record_));
       CopyText(@Record_.Name[0], @Zone.Name[0], AbiThermalZoneNameCapacity);
@@ -170,13 +181,14 @@ begin
       Record_.CriticalMilliCelsius := Zone.CriticalMilliCelsius;
       Record_.LimitPercent := Zone.LimitPercent;
       Record_.PollMilliseconds := Zone.PollMilliseconds;
-      Error := CopyToUser(BufferAddress + QWord(Index) * SizeOf(Record_), @Record_, SizeOf(Record_));
+      Error := CopyToUser(BufferAddress + QWord(Listed) * SizeOf(Record_), @Record_, SizeOf(Record_));
       if Error <> 0 then
         Exit(-Int64(Error));
     end;
+    Inc(Listed);
     Inc(Index);
   end;
-  Result := Index;
+  Result := Listed;
 end;
 
 function Known(Value: LongWord): LongWord;
@@ -227,58 +239,35 @@ begin
   end;
 end;
 
-{ The embedded controller's battery, as ACPI's would be described;
-  False without one. }
-function DescribeControllerBattery(out Record_: TAbiBattery): Boolean;
-var
-  Ec: TFrameworkEcState;
-begin
-  ZeroMemory(@Record_, SizeOf(Record_));
-  GetFrameworkEcState(Ec);
-  if not Ec.Present or not Ec.Battery.Present or Ec.Battery.Invalid then
-    Exit(False);
-  CopyText(@Record_.Name[0], 'embedded controller', AbiBatteryTextCapacity);
-  CopyText(@Record_.Model[0], @Ec.Battery.Model[0], AbiBatteryTextCapacity);
-  CopyText(@Record_.Serial[0], @Ec.Battery.Serial[0], AbiBatteryTextCapacity);
-  CopyText(@Record_.Technology[0], @Ec.Battery.Chemistry[0], AbiBatteryTextCapacity);
-  Record_.Present := 1;
-  Record_.PowerUnit := BatteryUnitCurrent;
-  Record_.DesignCapacity := Ec.Battery.DesignCapacity;
-  Record_.FullChargeCapacity := Ec.Battery.LastFullCapacity;
-  Record_.RemainingCapacity := Ec.Battery.RemainingCapacity;
-  Record_.PresentRate := Ec.Battery.Rate;
-  Record_.PresentVoltage := Ec.Battery.Voltage;
-  Record_.DesignVoltage := Ec.Battery.DesignVoltage;
-  Record_.CycleCount := Ec.Battery.CycleCount;
-  if Ec.Battery.Discharging then
-    Record_.State := Record_.State or BatteryDischarging;
-  if Ec.Battery.Charging then
-    Record_.State := Record_.State or BatteryCharging;
-  if Ec.Battery.Critical then
-    Record_.State := Record_.State or BatteryCritical;
-  Record_.Percent := BatteryValueUnknown;
-  if Ec.Battery.LastFullCapacity > 0 then
-  begin
-    Record_.Percent := LongWord(QWord(Ec.Battery.RemainingCapacity) * 100 div Ec.Battery.LastFullCapacity);
-    if Record_.Percent > 100 then
-      Record_.Percent := 100;
-  end;
-  Result := True;
-end;
-
 { An ACPI battery whose firmware does not count its cycles (_BIF, or
   _BIX without the figure): the embedded controller's count, where it
   has one and there is only the one battery it can be about. }
 procedure AddControllerCycleCount(var Record_: TAbiBattery);
 var
-  Ec: TFrameworkEcState;
+  Controller: TPlatformControllerOperations;
+  Count: LongWord;
 begin
   if (Record_.CycleCount <> BatteryValueUnknown) or (AcpiBatteryCount <> 1) then
     Exit;
-  GetFrameworkEcState(Ec);
-  if Ec.Present and Ec.Battery.Present and not Ec.Battery.Invalid and
-     (Ec.Battery.CycleCount <> AcpiBatteryUnknown) then
-    Record_.CycleCount := Ec.Battery.CycleCount;
+  if not AcquirePlatformController(Controller) then
+    Exit;
+  if Assigned(Controller.ReadBatteryCycleCount) and Controller.ReadBatteryCycleCount(Count) and
+     (Count <> AcpiBatteryUnknown) then
+    Record_.CycleCount := Count;
+  ReleasePlatformController(Controller);
+end;
+
+{ The controller's battery as battery 0 (False without one). }
+function ControllerDescribesBattery(out Record_: TAbiBattery): Boolean;
+var
+  Controller: TPlatformControllerOperations;
+begin
+  Result := False;
+  ZeroMemory(@Record_, SizeOf(Record_));
+  if not AcquirePlatformController(Controller) then
+    Exit;
+  Result := Assigned(Controller.DescribeBattery) and Controller.DescribeBattery(Record_);
+  ReleasePlatformController(Controller);
 end;
 
 function PerformListBatteries(BufferAddress, Capacity: QWord): Int64;
@@ -301,7 +290,7 @@ begin
     end;
     Inc(Index);
   end;
-  if (Index = 0) and DescribeControllerBattery(Record_) then
+  if (Index = 0) and ControllerDescribesBattery(Record_) then
   begin
     if Capacity > 0 then
     begin

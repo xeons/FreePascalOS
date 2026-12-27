@@ -50,6 +50,7 @@ const
   SdhciHostControl2 = $3E;
   SdhciCapabilities = $40;
   SdhciCapabilities1 = $44;
+  SdhciMaximumCurrent = $48;
   SdhciAdmaErrorStatus = $54;
   SdhciAdmaAddress = $58;
   SdhciAdmaAddressHigh = $5C;
@@ -83,10 +84,14 @@ const
   PresentCardInserted = LongWord(1) shl 16;
   PresentCardStable = LongWord(1) shl 17;
   PresentWriteEnabled = LongWord(1) shl 19;
+  { DAT[0]'s level (SDHCI_DATA_0_LVL_MASK). }
+  PresentData0Level = LongWord(1) shl 20;
 
   { Host control 1. }
   HostControlFourBitBus = $02;
   HostControlHighSpeed = $04;
+  { SDHCI_CTRL_8BITBUS (version 3.00 and later). }
+  HostControlEightBitBus = $20;
   HostControlDmaMask = $18;
   HostControlAdma32 = $10;
 
@@ -95,6 +100,9 @@ const
   PowerVoltage33 = $0E;
   PowerVoltage30 = $0C;
   PowerVoltage18 = $0A;
+  { Intel's eMMC reset line, in the power control register
+    (sdhci_pci_int_hw_reset). }
+  PowerIntelHardwareReset = $10;
 
   { Clock control. }
   ClockInternalEnable = $0001;
@@ -139,15 +147,54 @@ const
 
   { Host control 2. }
   HostControl2SignalVoltage18 = $0008;
+  { The UHS mode select (SDHCI_CTRL_UHS_MASK, _SDR12 .. _DDR50). }
+  HostControl2UhsMask = $0007;
+  HostControl2UhsSdr12 = $0000;
+  HostControl2UhsSdr25 = $0001;
+  HostControl2UhsSdr50 = $0002;
+  HostControl2UhsSdr104 = $0003;
+  HostControl2UhsDdr50 = $0004;
+  { Driver strength (SDHCI_CTRL_DRV_TYPE_MASK; B is 0). }
+  HostControl2DriverTypeMask = $0030;
+  HostControl2DriverTypeB = $0000;
+  HostControl2ExecuteTuning = $0040;
+  HostControl2TunedClock = $0080;
   HostControl2PresetValueEnable = $8000;
 
   { Capabilities. }
   CapabilityBaseClockShift = 8;
   CapabilityAdma2 = LongWord(1) shl 19;
+  { SDHCI_MAX_BLOCK_MASK, _SHIFT: 512 << n bytes (3 reserved). }
+  CapabilityMaximumBlockShift = 16;
+  CapabilityMaximumBlockMask = $3;
   CapabilityHighSpeed = LongWord(1) shl 21;
   CapabilityVoltage33 = LongWord(1) shl 24;
   CapabilityVoltage30 = LongWord(1) shl 25;
   CapabilityVoltage18 = LongWord(1) shl 26;
+
+  { Capabilities 1 (version 3.00 and later). }
+  Capability1Sdr50 = LongWord($00000001);
+  Capability1Sdr104 = LongWord($00000002);
+  Capability1Ddr50 = LongWord($00000004);
+  Capability1DriverTypeA = LongWord($00000010);
+  Capability1DriverTypeC = LongWord($00000020);
+  Capability1DriverTypeD = LongWord($00000040);
+  { SDHCI_RETUNING_TIMER_COUNT_MASK (bits 11-8), SDHCI_USE_SDR50_TUNING,
+    SDHCI_RETUNING_MODE_MASK (bits 15-14). }
+  Capability1RetuningTimerShift = 8;
+  Capability1RetuningTimerMask = $F;
+  Capability1Sdr50Tuning = LongWord($00002000);
+  Capability1RetuningModeShift = 14;
+  Capability1RetuningModeMask = $3;
+  { SDHCI_TUNING_MODE_1: re-tuning by the timer. }
+  TuningMode1 = 0;
+
+  { Maximum current (SDHCI_MAX_CURRENT_330/300/180_MASK, in units of
+    SDHCI_MAX_CURRENT_MULTIPLIER mA). }
+  MaximumCurrent330Shift = 0;
+  MaximumCurrent300Shift = 8;
+  MaximumCurrent180Shift = 16;
+  MaximumCurrentMultiplier = 4;
 
   { Host version: the specification version in the low byte. }
   SpecificationVersion200 = 1;
@@ -163,36 +210,65 @@ const
     bits). }
   AdmaPieceBytes = 32 * 1024;
 
-  { --- SD commands --- }
-  SdGoIdleState = 0;
-  SdAllSendCid = 2;
-  SdSendRelativeAddress = 3;
-  SdSwitchFunction = 6;
-  SdSelectCard = 7;
-  SdSendInterfaceCondition = 8;
-  SdSendCsd = 9;
-  SdStopTransmission = 12;
-  SdSendStatus = 13;
-  SdSetBlockLength = 16;
-  SdReadSingleBlock = 17;
-  SdReadMultipleBlocks = 18;
-  SdWriteSingleBlock = 24;
-  SdWriteMultipleBlocks = 25;
-  SdApplicationCommand = 55;
-  { After SdApplicationCommand. }
-  SdAppSetBusWidth = 6;
-  SdAppSendOperatingCondition = 41;
-  SdAppSendScr = 51;
+const
+  { The OCR's voltage windows (mmc.h's MMC_VDD_*). }
+  OcrVdd165To195 = LongWord($00000080);
+  OcrVdd29To31 = LongWord($00060000);
+  OcrVdd32To34 = LongWord($00300000);
 
-  { CMD8's argument: 2.7-3.6 V and the check pattern. }
-  InterfaceConditionArgument = $1AA;
-  { ACMD41: high capacity supported, and 2.7-3.6 V. }
-  OperatingConditionHighCapacity = LongWord(1) shl 30;
-  OperatingConditionVoltages = LongWord($00FF8000);
-  OperatingConditionReady = LongWord(1) shl 31;
-
-  SdBlockSize = 512;
+{ sdhci_setup_host's ocr_avail: the OCR windows of the voltages the
+  capabilities name (3.3 V MMC_VDD_32_33 | MMC_VDD_33_34, 3.0 V
+  MMC_VDD_29_30 | MMC_VDD_30_31, 1.8 V MMC_VDD_165_195); 3.3 V alone for
+  Only33 (a slot whose capabilities name no voltage) or capabilities
+  that name none. }
+function VoltageWindowsOfCapabilities(Capabilities: LongWord; Only33: Boolean): LongWord;
+{ sdhci_get_vdd_value: the power control register's voltage for the OCR
+  bit Vdd (PowerVoltage18, 30 or 33), 0 for a bit SDHCI has none for. }
+function BusPowerOfVdd(Vdd: Integer): Byte;
+{ fls(Windows) - 1, as mmc_power_up makes ios.vdd (0 for none). }
+function HighestVddOf(Windows: LongWord): Integer;
 
 implementation
+
+function VoltageWindowsOfCapabilities(Capabilities: LongWord; Only33: Boolean): LongWord;
+begin
+  Result := 0;
+  if Only33 then
+    Exit(OcrVdd32To34);
+  if (Capabilities and CapabilityVoltage33) <> 0 then
+    Result := Result or OcrVdd32To34;
+  if (Capabilities and CapabilityVoltage30) <> 0 then
+    Result := Result or OcrVdd29To31;
+  if (Capabilities and CapabilityVoltage18) <> 0 then
+    Result := Result or OcrVdd165To195;
+  { Linux refuses such a host ("Hardware doesn't report any support
+    voltages"); this driver has always given it 3.3 V. }
+  if Result = 0 then
+    Result := OcrVdd32To34;
+end;
+
+function BusPowerOfVdd(Vdd: Integer): Byte;
+begin
+  case Vdd of
+    { MMC_VDD_165_195; MMC_VDD_20_21 (no 2.0 V in SDHCI: 1.8 V). }
+    7, 8:
+      Result := PowerVoltage18;
+    { MMC_VDD_29_30, MMC_VDD_30_31. }
+    17, 18:
+      Result := PowerVoltage30;
+    { MMC_VDD_32_33, MMC_VDD_33_34, MMC_VDD_34_35, MMC_VDD_35_36. }
+    20, 21, 22, 23:
+      Result := PowerVoltage33;
+  else
+    Result := 0;
+  end;
+end;
+
+function HighestVddOf(Windows: LongWord): Integer;
+begin
+  Result := 31;
+  while (Result > 0) and ((Windows and (LongWord(1) shl Result)) = 0) do
+    Dec(Result);
+end;
 
 end.

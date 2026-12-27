@@ -89,7 +89,8 @@ uses
   Processes.SignalDescriptors,
   Processes.EventPolls,
   Processes.EventDescriptorCalls,
-  Processes.DebugPorts;
+  Processes.DebugPorts,
+  Relay.Interrupts;
 
 var
   { Signaled from the start and never reset: what files wait on. }
@@ -112,7 +113,11 @@ begin
   if OpenFile^.IsDirectory then
     Exit(nil);
   if ((OpenFile^.OpenFlags and OpenRead) = 0) and ((OpenFile^.OpenFlags and OpenWrite) <> 0) then
-    Result := PEvent(OpenFile^.Device^.WritableEvent)
+  begin
+    Result := PEvent(OpenFile^.WritableEvent);
+    if Result = nil then
+      Result := PEvent(OpenFile^.Device^.WritableEvent);
+  end
   else if OpenFile^.ReadyEvent <> nil then
     Result := PEvent(OpenFile^.ReadyEvent)
   else
@@ -152,6 +157,8 @@ begin
     HandleKindSignalDescriptor: Result := @PSignalDescriptor(ObjectBody)^.Ready;
     HandleKindEventPoll: Result := @PEventPoll(ObjectBody)^.Ready;
     HandleKindWatchGroup: Result := @PWatchGroup(ObjectBody)^.Ready;
+    { Interrupts counted and not taken (or cut off). }
+    HandleKindInterrupt: Result := @PInterruptObject(ObjectBody)^.Event;
   else
     Result := nil;
   end;

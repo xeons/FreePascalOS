@@ -152,7 +152,15 @@ refused its streaming setting`, `the controller would not open the
 streaming endpoint (bandwidth?)`). Linux's drivers/media/usb/uvc
 (GPL-2.0-only) was read for behaviour only.
 
-QEMU has no USB video device, so the driver is checked on the host:
+The driver is dual mode (`usb-video`, user mode by default): its
+user-mode build is the `usb-video` package, which shares the pure
+units above and streams through its grant's bus ring into the camera's
+frame buffers through the camera class relay, the device ABI unchanged
+([user-mode drivers: U2 as built](driver-framework-user-mode-u2.md));
+`drivers mode usb-video kernel` selects this build.
+
+QEMU has no USB video device, so the driver is checked on the host
+(and in QEMU against the relay's virtual camera, `make usb-camera-test`):
 `make camera-test` reads a UVC 1.1 webcam's descriptors modelled on the
 specification's example camera with the high-bandwidth alternate
 settings of real webcams (every field, the endpoint contexts each
@@ -216,3 +224,9 @@ Huffman tables when a frame has none) and saves PNG, or JPEG for `.jpg`.
 stream's counts:
 
     /dev/camera0: 1280 x 720 MJPG, frame 11 of 61234 bytes, 0 bad, 0 dropped, 0 packets lost -> shot.png
+
+`camera stream SECONDS` streams and counts: frames and the rate, damaged
+frames, sequence gaps, the camera's counts and how busy the processors
+were; `-n` checks frames that carry their number (the virtual camera's),
+and a failed wait (a driver restart that could not take the stream up
+again) stops and starts the stream, counted.

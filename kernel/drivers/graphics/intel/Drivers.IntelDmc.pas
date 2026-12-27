@@ -45,7 +45,8 @@
 {
   Loading the display microcontroller's main program (docs/architecture/intel-graphics.md,
   "Bring-up order", step 4) with intel.dmc=on: the file (adlp_dmc.bin,
-  else adlp_dmc_ver2_16.bin; tgl_dmc_ver2_12.bin) parsed and checked
+  else adlp_dmc_ver2_16.bin; tgl_dmc_ver2_12.bin; glk_dmc_ver1_04.bin,
+  bxt_dmc_ver1_07.bin) parsed and checked
   (Drivers.IntelDmcFirmware), the DMC's event handlers turned off, its
   program written to its memory, its start-up MMIO writes made (Tiger
   Lake's flip queue and HRR events left off, as Linux does), the first
@@ -62,8 +63,13 @@ interface
 uses
   Drivers.IntelGpuState;
 
-{ Loads the main DMC (logged either way). }
+{ Loads the main DMC (logged either way); its program is kept for
+  ReloadIntelDmc. }
 procedure LoadIntelDmc(Gpu: PIntelGpu);
+{ intel_dmc_load_program after the display core lost the DMC's memory
+  (DC9, suspend): the kept program written again; Gpu^.DmcLoaded says
+  whether it read back. Not logged (the display power lock is held). }
+procedure ReloadIntelDmc(Gpu: PIntelGpu);
 
 implementation
 
@@ -100,6 +106,10 @@ type
     Size: QWord;
   end;
   PArrival = ^TArrival;
+
+var
+  KeptData: PByte;
+  KeptFirmware: TIntelDmcProgram;
 
 procedure Arrived(Context: Pointer; Data: PByte; Size: QWord);
 var
@@ -170,14 +180,14 @@ var
   Index: Integer;
   Program_: PLongWord;
 begin
-  FlushBootLogFile(BootLogFlushMilliseconds);
-  IntelModify32(Gpu^.Mmio, DcStateDebug, DcStateDebugMaskCores or DcStateDebugMaskMemoryUp,
-    DcStateDebugMaskCores or DcStateDebugMaskMemoryUp);
-  for Index := 0 to EventHandlers - 1 do
-  begin
-    IntelWrite32(Gpu^.Mmio, EventControlFirst + Index * 4, EventTypeEdge01 or (EventFalse shl EventIdShift));
-    IntelWrite32(Gpu^.Mmio, EventHandlerAddressFirst + Index * 4, 0);
-  end;
+  { disable_all_event_handlers: display 12 on (the Gen9 LP DMC's own
+    MMIO writes set its handlers up). }
+  if Gpu^.Facts.DisplayVersion >= 12 then
+    for Index := 0 to EventHandlers - 1 do
+    begin
+      IntelWrite32(Gpu^.Mmio, EventControlFirst + Index * 4, EventTypeEdge01 or (EventFalse shl EventIdShift));
+      IntelWrite32(Gpu^.Mmio, EventHandlerAddressFirst + Index * 4, 0);
+    end;
   Program_ := PLongWord(Data + Firmware.ProgramOffset);
   for Index := 0 to Firmware.ProgramDwords - 1 do
     IntelWrite32(Gpu^.Mmio, Firmware.LoadAddress + Index * 4, Program_[Index]);
@@ -185,6 +195,10 @@ begin
     IntelWrite32(Gpu^.Mmio, Firmware.MmioAddresses[Index],
       StartupValue(Gpu, Firmware.MmioAddresses[Index], Firmware.MmioValues[Index]));
   Gpu^.DmcLoaded := IntelRead32(Gpu^.Mmio, Firmware.LoadAddress) = Program_[0];
+  { intel_dmc_load_program: gen9_set_dc_state_debugmask once the
+    programs are in. }
+  IntelModify32(Gpu^.Mmio, DcStateDebug, DcStateDebugMaskCores or DcStateDebugMaskMemoryUp,
+    DcStateDebugMaskCores or DcStateDebugMaskMemoryUp);
 end;
 
 function TryFile(Gpu: PIntelGpu; Name: PChar): Boolean;
@@ -209,6 +223,14 @@ begin
     FreeKernelMemory(Data);
     Exit;
   end;
+  { parse_dmc_fw_header: a payload above the platform's size is refused. }
+  if QWord(Firmware.ProgramDwords) * 4 > Gpu^.Facts.DmcMaximumBytes then
+  begin
+    DebugWriteLine(' refused: its program is larger than the platform''s DMC memory');
+    DebugEndMessage;
+    FreeKernelMemory(Data);
+    Exit;
+  end;
   DebugWrite(': DMC ');
   DebugWriteDecimal(Firmware.Version shr 16);
   DebugWrite('.');
@@ -217,13 +239,29 @@ begin
   DebugWriteDecimal(Firmware.ProgramDwords);
   DebugWriteLine(' dwords; loading');
   DebugEndMessage;
+  FlushBootLogFile(BootLogFlushMilliseconds);
   Load(Gpu, Data, Firmware);
-  FreeKernelMemory(Data);
   if Gpu^.DmcLoaded then
+  begin
+    KeptData := Data;
+    KeptFirmware := Firmware;
+  end
+  else
+    FreeKernelMemory(Data);
+  if Gpu^.DmcLoaded and Gpu^.Facts.IsGen9LowPower then
+    Log('the main DMC is loaded (DC5 when the display power wells are all off)')
+  else if Gpu^.DmcLoaded then
     Log('the main DMC is loaded (display C states stay off)')
   else
     Log('the main DMC''s program did not read back: the DMC is not used');
   Result := True;
+end;
+
+procedure ReloadIntelDmc(Gpu: PIntelGpu);
+begin
+  if KeptData = nil then
+    Exit;
+  Load(Gpu, KeptData, KeptFirmware);
 end;
 
 procedure LoadIntelDmc(Gpu: PIntelGpu);

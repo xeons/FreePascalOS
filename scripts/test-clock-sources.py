@@ -42,7 +42,8 @@ alarm wakes it (suspend -t 5) with the timers working after waking
 
     test-clock-sources.py <esp-directory> <system-disk-image>
 
-Exits with 0 when every check passed.
+QEMU_CPU picks another processor model for every configuration (EPYC
+for AMD's Zen 1, say). Exits with 0 when every check passed.
 """
 import os
 import shutil
@@ -101,7 +102,8 @@ def run_machine(name, options, machine, kvm, extra, clock_lines, log_lines, susp
     shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
     for suffix in ('.in', '.out'):
         os.mkfifo(os.path.join(work, 'serial' + suffix))
-    acceleration = ['-accel', 'kvm', '-cpu', 'host'] if kvm else ['-cpu', 'max']
+    acceleration = (['-accel', 'kvm', '-cpu', os.environ.get('QEMU_CPU', 'host')] if kvm else
+                    ['-cpu', os.environ.get('QEMU_CPU', 'max')])
     qemu = subprocess.Popen(
         ['qemu-system-x86_64', '-machine', machine] + acceleration + ['-m', '512M', '-smp', '2',
          '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,

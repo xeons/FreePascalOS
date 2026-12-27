@@ -29,9 +29,16 @@
        efficient ones);
     2. a core with every hardware thread idle, over an idle SMT sibling
        of a busy core (the sibling shares the core's execution units);
-    3. the processor it ran on last, more so while it is cache hot
+    3. the processor making it ready, when that one is idle and awake (a
+       device's interrupt or deferred call that came on its idle
+       thread): it runs the thread as soon as the call ends, where any
+       other idle processor must first leave its idle state - an
+       inter-processor interrupt and the state's exit latency, tens of
+       microseconds from a deep C-state, more in a virtual machine
+       (the wake of a user-mode driver's host by its device's report);
+    4. the processor it ran on last, more so while it is cache hot
        (it ran there within CacheHotNanoseconds);
-    4. one sharing the level 2 cache with that processor, then the
+    5. one sharing the level 2 cache with that processor, then the
        level 3, then its memory node.
 
   Taking work from another processor (stealing) goes to the nearest
@@ -70,6 +77,9 @@ type
   TPlacementCandidate = record
     { Every hardware thread of its core idle (itself included). }
     WholeCoreIdle: Boolean;
+    { The processor placing the thread, idle (on its idle thread, in an
+      interrupt or deferred call): awake already. }
+    IsAwakeWaker: Boolean;
     IsLastProcessor: Boolean;
     { The thread ran on its last processor within CacheHotNanoseconds. }
     LastIsHot: Boolean;
@@ -111,6 +121,9 @@ implementation
 const
   WeightPreferredCore = 256;
   WeightWholeCoreIdle = 64;
+  { More than the last processor hot with all it shares (16 + 32 + 8 +
+    4 + 2). }
+  WeightAwakeWaker = 64;
   WeightHotLast = 32;
   WeightLast = 16;
   WeightLevel2 = 8;
@@ -125,6 +138,8 @@ begin
     Inc(Result, WeightPreferredCore);
   if Candidate.WholeCoreIdle then
     Inc(Result, WeightWholeCoreIdle);
+  if Candidate.IsAwakeWaker then
+    Inc(Result, WeightAwakeWaker);
   if Candidate.IsLastProcessor then
   begin
     Inc(Result, WeightLast);

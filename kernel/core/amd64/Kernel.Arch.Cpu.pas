@@ -69,6 +69,17 @@ procedure EnableInterruptsAndHalt;
 { Hint to the processor that the caller is in a spin-wait loop. }
 procedure CpuRelax;
 
+{ Zeroes the dead part of the running stack below the caller: from the
+  stack pointer down by at most MaximumBytes, not below Base, when the
+  stack pointer is inside [Base, Top) (else nothing). Interrupts off
+  (an interrupt would push its frame into the bytes being cleared).
+  What an interrupt handler or a driver's routine left there would
+  otherwise lie in the uninitialized slots of the frames built over it
+  next, and the module unloader's stack scan would take them for a
+  reference (as Linux's stack erasing, KSTACK_ERASE, clears what a
+  system call left). x86-64 only; nothing elsewhere. }
+procedure EraseDeadStack(Base, Top, MaximumBytes: QWord);
+
 { AArch64 opens a window for asynchronous aborts (SError) with these;
   x86-64 reports machine checks by itself, so they do nothing. }
 procedure EnableAsynchronousAborts;
@@ -114,6 +125,11 @@ function ReadHardwareRandom(out Value: QWord): Boolean;
 { A number straight from the entropy source (RDSEED), for seeding a
   generator; False if it failed or is not there. }
 function ReadHardwareSeed(out Value: QWord): Boolean;
+{ Stops the kernel using RDRAND, or RDSEED, for good (on every
+  processor): a processor's errata or a failed sanity check said it
+  cannot be trusted (Kernel.Arch.ProcessorFixes). Takes no lock. }
+procedure WithdrawHardwareRandom;
+procedure WithdrawHardwareSeed;
 
 function ReadStackPointer: QWord;
 function ReadFramePointer: QWord;
@@ -156,6 +172,37 @@ end;
 procedure HaltProcessor; assembler; nostackframe;
 asm
   hlt
+end;
+
+procedure EraseDeadStack(Base, Top, MaximumBytes: QWord); assembler; nostackframe;
+asm
+  { RSP names this routine's return address: below it nothing is live. }
+  mov rax, rsp
+  cmp rax, rdi
+  jbe @Done
+  cmp rax, rsi
+  jae @Done
+  { The start: RSP - MaximumBytes, or Base if that is lower. }
+  mov rcx, rax
+  sub rcx, rdx
+  jb @FromBase
+  cmp rcx, rdi
+  jae @Aligned
+@FromBase:
+  mov rcx, rdi
+@Aligned:
+  add rcx, 7
+  and rcx, -8
+  cmp rcx, rax
+  jae @Done
+  mov rdi, rcx
+  mov rcx, rax
+  sub rcx, rdi
+  shr rcx, 3
+  xor eax, eax
+  cld
+  rep stosq
+@Done:
 end;
 
 procedure EnableInterruptsAndHalt; assembler; nostackframe;
@@ -447,6 +494,16 @@ function ReadHardwareSeed(out Value: QWord): Boolean;
 begin
   Value := 0;
   Result := HardwareSeedIsAvailable and SeedInstruction(@Value);
+end;
+
+procedure WithdrawHardwareRandom;
+begin
+  RdrandAnswer := FeatureAbsent;
+end;
+
+procedure WithdrawHardwareSeed;
+begin
+  RdseedAnswer := FeatureAbsent;
 end;
 
 procedure InvalidateTlbEntry(VirtualAddress: QWord); assembler; nostackframe;

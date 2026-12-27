@@ -73,6 +73,9 @@ type
     Repeats: QWord;
     IsGone: Boolean;
     Lights: TKeyboardLights;
+    { The ledger owner (an interface node) that last had it: one taken
+      again by the same node (its driver's restart) is its own. }
+    Owner: LongWord;
   end;
 
 { A keyboard with its input device (usbkeyboardN), attached to the
@@ -88,8 +91,15 @@ procedure ResetUsbKeyboard(Keyboard: PUsbKeyboard);
 { Unplugged: the repeat stops, and the keyboard (with its input
   device) waits to be taken again by CreateUsbKeyboard. }
 procedure StopUsbKeyboard(Keyboard: PUsbKeyboard);
+{ Every key held counts as released (a release event each): its
+  driver stops (Io.InputClassHolds' release routine; Context the
+  keyboard). Passive level. }
+procedure ReleaseUsbKeyboardKeys(Context: Pointer);
 { How the keyboard's lights are set (nil: it has none). }
 procedure SetUsbKeyboardLightsRoutine(Keyboard: PUsbKeyboard; Routine: TSendLightsRoutine; Context: Pointer);
+{ Whether a key (or modifier) is held in the keyboard's last report
+  (usbhid's HID_KEYS_PRESSED: no autosuspend meanwhile). }
+function UsbKeyboardHasKeysDown(Keyboard: PUsbKeyboard): Boolean;
 { Keys pressed on every USB keyboard so far. }
 function UsbKeyboardKeyCount: QWord;
 { Repeated presses of held keys on every USB keyboard so far. }
@@ -102,11 +112,15 @@ uses
   Runtime.Text,
   Kernel.PriorityLevel,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
+  Abi.SystemCalls,
   Drivers.KeyboardRepeat,
   Io.Manager,
   Io.InputDevice,
   Io.ConsoleInput,
   Io.IdleWake,
+  Io.DeviceNodes,
   Debug.Output;
 
 const
@@ -153,6 +167,16 @@ var
   KeyboardDriver: PDriverObject;
   Keyboards: array[0..MaximumKeyboards - 1] of PUsbKeyboard;
   KeyboardCount: Integer;
+
+function UsbKeyboardHasKeysDown(Keyboard: PUsbKeyboard): Boolean;
+var
+  Index: Integer;
+begin
+  Result := Keyboard^.Previous[0] <> 0;
+  for Index := 2 to BootKeyboardReportSize - 1 do
+    if Keyboard^.Previous[Index] <> 0 then
+      Result := True;
+end;
 
 function UsbKeyboardKeyCount: QWord;
 var
@@ -321,12 +345,19 @@ end;
 procedure StopUsbKeyboard(Keyboard: PUsbKeyboard);
 var
   PreviousLevel: TPriorityLevel;
+  WasGone: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(Keyboard^.Lock);
+  WasGone := Keyboard^.IsGone;
   Keyboard^.IsGone := True;
   StopRepeat(Keyboard);
   ReleaseSpinLock(Keyboard^.Lock, PreviousLevel);
   SetSendLightsRoutine(@Keyboard^.Lights, nil, nil);
+  if not WasGone then
+  begin
+    DetachLockLights(@Keyboard^.Lights);
+    LedgerGive(DeviceLedgerInput, PtrUInt(Keyboard));
+  end;
 end;
 
 procedure SetUsbKeyboardLightsRoutine(Keyboard: PUsbKeyboard; Routine: TSendLightsRoutine; Context: Pointer);
@@ -360,16 +391,29 @@ end;
   keyboard that comes and goes (a laptop's keyboard module, a stick
   re-plugged, a device set up again after failing) keeps its name and
   never uses up the slots. Called by the port watcher thread only. }
-function ReuseGoneKeyboard: PUsbKeyboard;
+function ReuseGoneKeyboard(Owner: LongWord): PUsbKeyboard;
 var
   Index: Integer;
   Keyboard: PUsbKeyboard;
   PreviousLevel: TPriorityLevel;
+  Pass: Integer;
 begin
   Result := nil;
-  for Index := 0 to KeyboardCount - 1 do
+  { The owner's own first (a restart keeps its keyboard), then any. }
+  Pass := 0;
+  Index := 0;
+  while (Result = nil) and (Pass < 2) do
   begin
+    if Index = KeyboardCount then
+    begin
+      Inc(Pass);
+      Index := 0;
+      Continue;
+    end;
     Keyboard := Keyboards[Index];
+    Inc(Index);
+    if (Pass = 0) and (Keyboard^.Owner <> Owner) then
+      Continue;
     PreviousLevel := AcquireSpinLock(Keyboard^.Lock);
     if Keyboard^.IsGone then
     begin
@@ -380,8 +424,6 @@ begin
       Result := Keyboard;
     end;
     ReleaseSpinLock(Keyboard^.Lock, PreviousLevel);
-    if Result <> nil then
-      Break;
   end;
   if Result = nil then
     Exit;
@@ -410,14 +452,16 @@ begin
   Name[Length + 1] := #0;
 end;
 
-function CreateUsbKeyboard: PUsbKeyboard;
+{ A new keyboard of the pool, with its input device, its console input
+  and its lights (all the pool's: kept for the next keyboard). }
+function CreatePoolKeyboard: PUsbKeyboard;
 var
   Keyboard: PUsbKeyboard;
   Input: PInputDevice;
   Name: array[0..15] of Char;
 begin
-  Result := ReuseGoneKeyboard;
-  if (Result <> nil) or (KeyboardCount = MaximumKeyboards) then
+  Result := nil;
+  if KeyboardCount = MaximumKeyboards then
     Exit;
   Keyboard := PUsbKeyboard(AllocateZeroedKernelMemory(SizeOf(TUsbKeyboard)));
   if Keyboard = nil then
@@ -445,6 +489,45 @@ begin
   DebugWriteLine(@Name[0]);
   DebugEndMessage;
   Result := Keyboard;
+end;
+
+function CreateUsbKeyboard: PUsbKeyboard;
+var
+  PreviousOwner: TLedgerOwner;
+  Owner: TLedgerOwner;
+begin
+  Owner := CurrentLedgerOwner;
+  Result := ReuseGoneKeyboard(Owner);
+  if Result = nil then
+  begin
+    PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+    Result := CreatePoolKeyboard;
+    LeaveLedgerOwner(PreviousOwner);
+  end;
+  { The interface holds the pool's keyboard until it is unplugged. }
+  if Result <> nil then
+  begin
+    Result^.Owner := Owner;
+    LedgerTakeFor(Owner, DeviceLedgerInput, PtrUInt(Result), 0, @Result^.Lights.Name[0]);
+    { Its lock lights under the node that took it (the HID interface's;
+      a Bluetooth keyboard's are the system's). }
+    if Owner = LedgerOwnerKernel then
+      AttachLockLights(@Result^.Lights, nil)
+    else
+      AttachLockLights(@Result^.Lights, FindDeviceNode(Owner));
+  end;
+end;
+
+procedure ReleaseUsbKeyboardKeys(Context: Pointer);
+var
+  Keyboard: PUsbKeyboard;
+  Released: TBootKeyboardReport;
+begin
+  Keyboard := PUsbKeyboard(Context);
+  if (Keyboard = nil) or Keyboard^.IsGone then
+    Exit;
+  FillMemory(@Released[0], SizeOf(Released), 0);
+  HandleUsbKeyboardReport(Keyboard, Released);
 end;
 
 end.

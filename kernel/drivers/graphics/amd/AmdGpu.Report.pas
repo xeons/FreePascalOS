@@ -51,6 +51,9 @@ function ReadAmdGpuDiscovery(DeviceIndex: Integer; Offset: QWord; Buffer: Pointe
   out Copied: QWord): Int64;
 function ReadAmdGpuRegisters(DeviceIndex: Integer; Offset: QWord; Buffer: Pointer; Count: QWord;
   out Copied: QWord): Int64;
+{ Io.BuiltinDrivers: the readers above as the graphics reports
+  (Io.HardwareReports). }
+procedure RegisterAmdGpuReports;
 
 implementation
 
@@ -73,7 +76,8 @@ uses
   AmdGpu.ChipFamilies,
   AmdGpu.Reg.Mp110,
   AmdGpu.Reg.Mp1302,
-  AmdGpu.Reg.Mp1402;
+  AmdGpu.Reg.Mp1402,
+  Io.HardwareReports;
 
 const
   PciClassDisplay = $03;
@@ -382,6 +386,15 @@ begin
   if Snapshot = nil then
     Exit(-ErrorNotFound);
   Result := CopyPart(PByte(Snapshot^.Text), Snapshot^.TextBytes, Offset, Buffer, Count, Copied);
+end;
+
+procedure RegisterAmdGpuReports;
+var
+  Operations: TGraphicsReportOperations;
+begin
+  Operations.ReadAmdGpuDiscovery := @ReadAmdGpuDiscovery;
+  Operations.ReadAmdGpuRegisters := @ReadAmdGpuRegisters;
+  RegisterGraphicsReports(Operations);
 end;
 
 end.

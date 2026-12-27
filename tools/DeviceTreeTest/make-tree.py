@@ -25,7 +25,8 @@
 # ranges, the firmware's bootargs, an initrd, an alias as stdout-path, a
 # memory reservation), plus a generic ECAM PCI host bridge with an
 # interrupt-map as QEMU's virt machine has, a node using
-# interrupts-extended and a disabled node with a child.
+# interrupts-extended and a disabled node with a child, and a graph of
+# ports and endpoints (a receiver, a camera, a bridge with in-ports).
 #
 # Below the RP1 root complex (pcie2, as bcm2712-rpi-5-b.dtb has it): its
 # three inbound windows (RP1's own BAR, all RAM at 10_0000_0000, the
@@ -48,6 +49,11 @@ MIP = 4
 PHY = 5
 BROKEN_PARENT = 6
 HOSTILE_NEXUS = 7
+CSI_ENDPOINT0 = 8
+CSI_ENDPOINT1 = 9
+CSI_ENDPOINT2 = 10
+CAMERA_ENDPOINT = 11
+BRIDGE_ENDPOINT = 12
 
 
 def cells(*values):
@@ -301,6 +307,35 @@ TREE = node('', [
     node('hostile-device', [
         ('interrupt-parent', cells(HOSTILE_NEXUS)),
         ('interrupts', cells(1)),
+    ]),
+    # A graph (of_graph): a receiver with two ports below "ports" (and a
+    # "portal" that is no port), a camera with one bare port, and a
+    # bridge whose port is below "in-ports".
+    node('csi@0', [('compatible', text('test,csi'))], [
+        node('ports', [('#address-cells', cells(1)), ('#size-cells', cells(0))], [
+            node('port@0', [('reg', cells(0))], [
+                node('endpoint@0', [('reg', cells(0)), ('remote-endpoint', cells(CAMERA_ENDPOINT)),
+                                    ('phandle', cells(CSI_ENDPOINT0))]),
+                node('endpoint@1', [('reg', cells(1)), ('remote-endpoint', cells(BRIDGE_ENDPOINT)),
+                                    ('phandle', cells(CSI_ENDPOINT1))]),
+            ]),
+            node('portal', [('reg', cells(2))], [node('endpoint', [])]),
+            node('port@1', [('reg', cells(1))], [
+                node('endpoint', [('phandle', cells(CSI_ENDPOINT2))]),
+            ]),
+        ]),
+    ]),
+    node('camera', [('compatible', text('test,camera'))], [
+        node('port', [], [
+            node('endpoint', [('remote-endpoint', cells(CSI_ENDPOINT0)), ('phandle', cells(CAMERA_ENDPOINT))]),
+        ]),
+    ]),
+    node('bridge', [('compatible', text('test,bridge'))], [
+        node('in-ports', [], [
+            node('port@3', [('reg', cells(3))], [
+                node('endpoint', [('remote-endpoint', cells(CSI_ENDPOINT1)), ('phandle', cells(BRIDGE_ENDPOINT))]),
+            ]),
+        ]),
     ]),
 ])
 

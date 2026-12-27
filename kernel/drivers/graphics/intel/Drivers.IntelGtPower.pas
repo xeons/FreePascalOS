@@ -54,10 +54,11 @@
     directly, forcewake let go), so the GT sleeps in RC6 between bursts.
     What touches GT registers outside a busy time holds forcewake for
     the register's domains (Drivers.IntelForcewakeRanges).
-  - RC6 (render standby), as gen11_rc6_enable programs it for a GT
-    without the GuC: wake rate limits, evaluation interval, idle
-    hysteresis, power gating of render, media and the video boxes.
-  - RPS (host-driven frequencies): the fuses' RP0/RP1/RPn, the
+  - RC6 (render standby), Drivers.IntelRc6: gen11_rc6_enable's or, on
+    Gen9 LP, gen9_rc6_enable's program once the firmware's setup checks
+    out.
+  - RPS (host-driven frequencies): the fuses' RP0/RP1/RPn (Gen9 LP's
+    from BXT_RP_STATE_CAP, already in 16.67 MHz units), the
     up/down threshold interrupts of the GT's PM source stepping the
     frequency (Drivers.IntelRpsPolicy) in the worker, the soft limits
     from the system's power profile (Power saver caps the GT at RP1).
@@ -90,6 +91,13 @@ procedure RunIntelGtPowerHousekeeping(Gpu: PIntelGpu);
   the awake GT's). }
 procedure SuspendIntelGtPower(Gpu: PIntelGpu);
 procedure ResumeIntelGtPower(Gpu: PIntelGpu);
+{ The resume in intel_gt_resume's order (forcewake held): RC6 sanitized
+  first (intel_rc6_sanitize), RPS enabled after the GT's registers
+  (intel_rps_enable), RC6 enabled after the engines (intel_rc6_enable;
+  the BIOS's RC6 setup is not checked again), and the GT awake. }
+procedure SanitizeIntelGtPowerForResume(Gpu: PIntelGpu);
+procedure EnableIntelRpsForResume(Gpu: PIntelGpu);
+procedure FinishIntelGtPowerResume(Gpu: PIntelGpu);
 { A GT register read with its forcewake domains held for the read. }
 function ReadIntelGtRegister(Gpu: PIntelGpu; Offset: LongWord): LongWord;
 { The GT's frequencies in MHz (actual, requested, soft limits, RP0, RPn)
@@ -124,32 +132,13 @@ uses
   Drivers.IntelEngineTypes,
   Drivers.IntelContextStatus,
   Drivers.IntelInterrupts,
-  Drivers.IntelRpsPolicy;
+  Drivers.IntelRpsPolicy,
+  Drivers.IntelGen9PowerMap,
+  Drivers.IntelGen9Power,
+  Drivers.IntelRc6;
 
 const
   ParkDelayNanoseconds = 100 * 1000000;
-  { RC6 (intel_gt_regs.h). }
-  Gen6RcControl = $A090;
-  Gen6RcState = $A094;
-  Gen6Rc6WakeRateLimit = $A09C;
-  Gen10MediaWakeRateLimit = $A0A0;
-  Gen6RcEvaluationInterval = $A0A8;
-  Gen6RcIdleHysteresis = $A0AC;
-  Gen6RcSleep = $A0B0;
-  Gen6Rc6Threshold = $A0B8;
-  Gen9MediaPgIdleHysteresis = $A0C4;
-  Gen9RenderPgIdleHysteresis = $A0C8;
-  Gen9PgEnable = $A210;
-  RingMaxIdle = $54;
-  GucMaxIdleCount = $C3E4;
-  RcControlRc6Enable = 1 shl 18;
-  RcControlEiMode1 = 1 shl 27;
-  RcControlHwEnable = LongWord(1) shl 31;
-  PgRenderEnable = 1 shl 0;
-  PgMediaEnable = 1 shl 1;
-  PgMediaSamplerEnable = 1 shl 2;
-  RcSoftwareTargetShift = 16;
-  Rc6Target = 4;
   Gen6GtCoreStatus = $138060;
   Gen6GtGfxRc6 = $138108;
   { RPS. }
@@ -163,17 +152,25 @@ const
   Gen6RpIdleHysteresis = $A070;
   Gen6PmInterruptMask = $A168;
   RpControlValue = (2 shl 9) or (1 shl 8) or (1 shl 7) or (2 shl 3) or (2 shl 0);
+  { GEN6_RP_MEDIA_TURBO, up to Gen9. }
+  RpControlMediaTurbo = 1 shl 11;
   Gen6RpStateCap = $145998;
   Gen10FrequencyInfo = $145EF0;
   Gen12RpStat1CagfShift = 11;
   Gen12RpStat1CagfMask = $1FF;
+  { Gen9 LP: BXT_RP_STATE_CAP, GEN6_RC_VIDEO_FREQ, GEN6_RPSTAT1's
+    GEN9_CAGF (bits 31:23). }
+  BroxtonRpStateCap = $138170;
+  Gen6RcVideoFrequency = $A00C;
+  Gen6RpStatus1 = $A01C;
+  Gen9RpStat1CagfShift = 23;
+  Gen9RpStat1CagfMask = $1FF;
 
 var
   PowerLock: TMutex;
   Rps: TIntelRps;
   RpsEnabled: Boolean;
-  Rc6Enabled: Boolean;
-  Rc6ControlBusy: LongWord;
+  Rc6: TIntelRc6;
   HoldForever: Boolean;
   Awake: Boolean;
   BootHeld: Boolean;
@@ -201,7 +198,10 @@ var
   Mask: LongWord;
   Domain: TIntelForcewakeDomain;
 begin
-  Mask := ForcewakeMaskOf(Offset);
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    Mask := Gen9ForcewakeMaskOf(Offset)
+  else
+    Mask := ForcewakeMaskOf(Offset);
   Domains := [];
   for Domain := Low(TIntelForcewakeDomain) to High(TIntelForcewakeDomain) do
     if (Mask and (LongWord(1) shl Ord(Domain))) <> 0 then
@@ -211,53 +211,6 @@ begin
   Result := IntelRead32(Gpu^.Mmio, Offset);
   if Domains <> [] then
     ReleaseIntelForcewakeDomains(Gpu, Domains);
-end;
-
-{ --- RC6 ------------------------------------------------------------------------- }
-
-procedure EnableRc6(Gpu: PIntelGpu);
-var
-  Index: LongInt;
-  PowerGating: LongWord;
-begin
-  Write32(Gpu, Gen6Rc6WakeRateLimit, (54 shl 16) or 85);
-  Write32(Gpu, Gen10MediaWakeRateLimit, 150);
-  { 125000 x 1280 ns = 160 ms; 25 x 1280 ns. }
-  Write32(Gpu, Gen6RcEvaluationInterval, 125000);
-  Write32(Gpu, Gen6RcIdleHysteresis, 25);
-  for Index := 0 to MaximumIntelEngines - 1 do
-    if Gpu^.Engines[Index].Present then
-      Write32(Gpu, Gpu^.Engines[Index].Base + RingMaxIdle, 10);
-  Write32(Gpu, GucMaxIdleCount, $A);
-  Write32(Gpu, Gen6RcSleep, 0);
-  Write32(Gpu, Gen6Rc6Threshold, 50000);
-  Write32(Gpu, Gen9MediaPgIdleHysteresis, 60);
-  Write32(Gpu, Gen9RenderPgIdleHysteresis, 60);
-  PowerGating := PgRenderEnable or PgMediaEnable or PgMediaSamplerEnable;
-  { VDN_HCP/MFX_POWERGATE_ENABLE(n) for the video boxes present. }
-  if Gpu^.Engines[IntelEngineVideo0Index].Present then
-    PowerGating := PowerGating or (1 shl 3) or (1 shl 4);
-  if Gpu^.Engines[IntelEngineVideo2Index].Present then
-    PowerGating := PowerGating or (1 shl 7) or (1 shl 8);
-  Write32(Gpu, Gen9PgEnable, PowerGating);
-  Rc6ControlBusy := RcControlHwEnable or RcControlRc6Enable or RcControlEiMode1;
-  Write32(Gpu, Gen6RcControl, Rc6ControlBusy);
-  Rc6Enabled := True;
-end;
-
-procedure ParkRc6(Gpu: PIntelGpu);
-begin
-  if not Rc6Enabled then
-    Exit;
-  { The hardware timers off; straight to RC6. }
-  Write32(Gpu, Gen6RcControl, RcControlRc6Enable);
-  Write32(Gpu, Gen6RcState, Rc6Target shl RcSoftwareTargetShift);
-end;
-
-procedure UnparkRc6(Gpu: PIntelGpu);
-begin
-  if Rc6Enabled then
-    Write32(Gpu, Gen6RcControl, Rc6ControlBusy);
 end;
 
 { --- RPS ------------------------------------------------------------------------- }
@@ -276,7 +229,10 @@ begin
   Write32(Gpu, Gen6RpUpThreshold, RpsPmInterval(QWord(Up) * RpsUpThresholdPercent * 10, Clock));
   Write32(Gpu, Gen6RpDownEi, RpsPmInterval(QWord(Down) * 1000, Clock));
   Write32(Gpu, Gen6RpDownThreshold, RpsPmInterval(QWord(Down) * RpsDownThresholdPercent * 10, Clock));
-  Write32(Gpu, Gen6RpControl, RpControlValue);
+  if Gpu^.Facts.GraphicsVersion > 9 then
+    Write32(Gpu, Gen6RpControl, RpControlValue)
+  else
+    Write32(Gpu, Gen6RpControl, RpControlValue or RpControlMediaTurbo);
   Rps.PowerMode := Mode;
 end;
 
@@ -308,20 +264,34 @@ begin
 end;
 
 procedure EnableRps(Gpu: PIntelGpu);
+var
+  StateCap: LongWord;
 begin
-  DecodeRpsCaps(IntelRead32(Gpu^.Mmio, Gen6RpStateCap), IntelRead32(Gpu^.Mmio, Gen10FrequencyInfo), Rps);
+  if Gpu^.Facts.IsGen9LowPower then
+  begin
+    StateCap := IntelRead32(Gpu^.Mmio, BroxtonRpStateCap);
+    DecodeGen9LowPowerRpsCaps(StateCap, Rps);
+  end
+  else
+  begin
+    StateCap := IntelRead32(Gpu^.Mmio, Gen6RpStateCap);
+    DecodeRpsCaps(StateCap, IntelRead32(Gpu^.Mmio, Gen10FrequencyInfo), Rps);
+  end;
   if (Rps.Rp0 = 0) or (Rps.Rpn = 0) then
   begin
     DebugBeginMessage;
     DebugWriteTag('intel');
     DebugWrite('RPS: the frequency fuses read 0x');
-    DebugWriteHex(IntelRead32(Gpu^.Mmio, Gen6RpStateCap), 8);
+    DebugWriteHex(StateCap, 8);
     DebugWriteLine('; the GT stays at the firmware''s frequency');
     DebugEndMessage;
     Exit;
   end;
   ApplyRpsProfile(Rps, CurrentPowerProfile);
   AppliedProfile := CurrentPowerProfile;
+  { gen9_rps_enable. }
+  if Gpu^.Facts.GraphicsVersion = 9 then
+    Write32(Gpu, Gen6RcVideoFrequency, RpsRequest(Rps.Rp1));
   Write32(Gpu, Gen6RpIdleHysteresis, $A);
   { rps_reset: from RPn, the power mode forced. }
   Rps.PowerMode := -1;
@@ -391,26 +361,52 @@ end;
 
 function ActualMegahertz(Gpu: PIntelGpu): LongWord;
 begin
+  if Gpu^.Facts.GraphicsVersion < 12 then
+    Exit(RpsMegahertz(LongInt((IntelRead32(Gpu^.Mmio, Gen6RpStatus1) shr Gen9RpStat1CagfShift) and
+      Gen9RpStat1CagfMask)));
   Result := RpsMegahertz(LongInt((IntelRead32(Gpu^.Mmio, Gen12RpStatus1) shr Gen12RpStat1CagfShift) and
     Gen12RpStat1CagfMask));
 end;
 
+{ __gt_unpark / __gt_park: the display's GT_IRQ domain (its interrupt
+  path) held while awake, given back 100 ms after parking. }
+procedure AcquireDisplayGtInterrupts(Gpu: PIntelGpu);
+begin
+  if Gpu^.Gen9.GtInterruptsHeld or not Gen9PowerReady(Gpu) then
+    Exit;
+  AcquireGen9Power(Gpu, Gen9DomainGtInterrupts);
+  Gpu^.Gen9.GtInterruptsHeld := True;
+end;
+
+procedure ReleaseDisplayGtInterrupts(Gpu: PIntelGpu);
+begin
+  if not Gpu^.Gen9.GtInterruptsHeld then
+    Exit;
+  Gpu^.Gen9.GtInterruptsHeld := False;
+  ReleaseGen9PowerLater(Gpu, Gen9DomainGtInterrupts);
+end;
+
 procedure StartIntelGtPower(Gpu: PIntelGpu);
+var
+  Megahertz: LongWord;
 begin
   InitializeMutex(PowerLock);
   HoldForever := Gpu^.ForcewakeHeldForGood;
   if Gpu^.Rc6Allowed then
-    EnableRc6(Gpu)
+    EnableIntelRc6(Gpu, Rc6)
   else
     Log('intel.rc6=off: no render standby');
   if Gpu^.RpsAllowed then
     EnableRps(Gpu)
   else
     Log('intel.rps=off: the GT stays at the firmware''s frequency');
+  Megahertz := ActualMegahertz(Gpu);
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite('GT power: RC6 ');
-  if Rc6Enabled then
+  if Rc6.Enabled and (Rc6.BusyControl = 0) then
+    DebugWrite('on when parked (the RC6 context workaround)')
+  else if Rc6.Enabled then
     DebugWrite('on')
   else
     DebugWrite('off');
@@ -431,7 +427,7 @@ begin
   else
     DebugWrite(', RPS off');
   DebugWrite('; now ');
-  DebugWriteDecimal(ActualMegahertz(Gpu));
+  DebugWriteDecimal(Megahertz);
   DebugWrite(' MHz');
   if HoldForever then
     DebugWrite(' (intel.forcewake=hold: the GT never sleeps)');
@@ -442,7 +438,8 @@ begin
   Awake := True;
   BootHeld := True;
   LastBusy := ClockNanoseconds;
-  UnparkRc6(Gpu);
+  AcquireDisplayGtInterrupts(Gpu);
+  UnparkIntelRc6(Gpu, Rc6);
   UnparkRps(Gpu);
   GtPowerReady := True;
 end;
@@ -469,7 +466,8 @@ begin
     if AcquireIntelForcewake(Gpu) then
     begin
       Awake := True;
-      UnparkRc6(Gpu);
+      AcquireDisplayGtInterrupts(Gpu);
+      UnparkIntelRc6(Gpu, Rc6);
       UnparkRps(Gpu);
     end
     else
@@ -520,8 +518,9 @@ begin
      EnginesIdle(Gpu) then
   begin
     ParkRps(Gpu);
-    ParkRc6(Gpu);
+    ParkIntelRc6(Gpu, Rc6);
     ReleaseIntelForcewake(Gpu);
+    ReleaseDisplayGtInterrupts(Gpu);
     Awake := False;
   end;
   ReleaseMutex(PowerLock);
@@ -535,11 +534,65 @@ begin
   if Awake then
   begin
     ParkRps(Gpu);
-    ParkRc6(Gpu);
+    ParkIntelRc6(Gpu, Rc6);
+    ReleaseDisplayGtInterrupts(Gpu);
+    { intel_gt_suspend_late: RC6 and RPS off (forcewake still held). }
+    if Gpu^.Facts.IsGen9LowPower then
+    begin
+      DisableIntelRc6(Gpu, Rc6);
+      if RpsEnabled then
+      begin
+        { gen6_rps_disable after rps_disable_interrupts. }
+        SetIntelPmInterrupts(Gpu, 0);
+        Write32(Gpu, Gen6PmInterruptMask, $FFFFFFFF);
+        Write32(Gpu, Gen6RpControl, 0);
+        Rps.PowerMode := -1;
+      end;
+    end;
     ReleaseIntelForcewake(Gpu);
     Awake := False;
   end;
   BootHeld := False;
+  ReleaseMutex(PowerLock);
+end;
+
+procedure SanitizeIntelGtPowerForResume(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+    Exit;
+  AcquireMutex(PowerLock);
+  SanitizeIntelRc6(Gpu, Rc6);
+  ReleaseMutex(PowerLock);
+end;
+
+procedure EnableIntelRpsForResume(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+    Exit;
+  AcquireMutex(PowerLock);
+  if RpsEnabled then
+  begin
+    RpsEnabled := False;
+    EnableRps(Gpu);
+  end;
+  ReleaseMutex(PowerLock);
+end;
+
+procedure FinishIntelGtPowerResume(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+  begin
+    ReleaseIntelForcewake(Gpu);
+    Exit;
+  end;
+  AcquireMutex(PowerLock);
+  if Rc6.Supported then
+    EnableIntelRc6(Gpu, Rc6);
+  Awake := True;
+  LastBusy := ClockNanoseconds;
+  AcquireDisplayGtInterrupts(Gpu);
+  UnparkIntelRc6(Gpu, Rc6);
+  UnparkRps(Gpu);
   ReleaseMutex(PowerLock);
 end;
 
@@ -551,8 +604,8 @@ begin
     Exit;
   end;
   AcquireMutex(PowerLock);
-  if Rc6Enabled then
-    EnableRc6(Gpu);
+  if Rc6.Enabled then
+    EnableIntelRc6(Gpu, Rc6);
   if RpsEnabled then
   begin
     RpsEnabled := False;
@@ -560,7 +613,7 @@ begin
   end;
   Awake := True;
   LastBusy := ClockNanoseconds;
-  UnparkRc6(Gpu);
+  UnparkIntelRc6(Gpu, Rc6);
   UnparkRps(Gpu);
   ReleaseMutex(PowerLock);
 end;

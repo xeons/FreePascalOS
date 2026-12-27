@@ -29,6 +29,7 @@ var
 
 procedure Check(Condition: Boolean; const What: string);
 procedure CheckNumber(Actual, Expected: QWord; const What: string);
+procedure CheckText(const Actual, Expected, What: string);
 
 implementation
 
@@ -48,6 +49,11 @@ end;
 procedure CheckNumber(Actual, Expected: QWord; const What: string);
 begin
   Check(Actual = Expected, What + ' is ' + IntToStr(Actual) + ', expected ' + IntToStr(Expected));
+end;
+
+procedure CheckText(const Actual, Expected, What: string);
+begin
+  Check(Actual = Expected, What + ': "' + Actual + '", expected "' + Expected + '"');
 end;
 
 end.

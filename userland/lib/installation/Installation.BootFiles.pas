@@ -35,6 +35,17 @@
     \FreePascalOS\kernel.elf       the kernel (and the rest of the
                                    folder, but the live medium's
                                    options.txt, menu.txt and reports)
+    \FreePascalOS\boot\            the boot set: the storage, USB and
+                                   PS/2 modules the loader reads with
+                                   the kernel (docs/architecture/
+                                   boot-set.md), copied with the
+                                   folder; boot-set is then written
+                                   for this machine from the devices
+                                   it has (Devices.BootSets), the
+                                   copied one kept as boot-set.generic
+    \FreePascalOS\menu.txt         this machine's set at once, the
+                                   generic one as the boot menu's
+                                   second choice (bootset=generic)
     \FreePascalOS\options.txt      rootpartition=GUID (the new system
                                    volume, so a second system's disk
                                    plugged in is never taken for it),
@@ -71,8 +82,33 @@ implementation
 
 uses
   SysUtils,
+  Devices.ManagerKernel,
+  Devices.BootSets,
   Installation.Files,
   Installation.LiveSystem;
+
+const
+  DeviceManagerFile = '/dev/devices';
+
+{ This machine's boot set from the devices the live system drives (the
+  disk being installed to among them); the generic one stays the boot
+  set when that cannot be decided. }
+procedure ChooseMachineBootSetFor(const TargetBootFolder: string; Reporter: TInstallationReporter);
+var
+  Reader: TKernelDeviceManagerReader;
+  Update: TBootSetUpdate;
+begin
+  Reader := TKernelDeviceManagerReader.Create(DeviceManagerFile);
+  try
+    if UpdateMachineBootSet(TargetBootFolder, 'the installer', Reader, False, Update) then
+      Reporter.Log('this machine''s boot set: ' + string.Join(' ', Update.Modules) + '; left out: ' +
+        string.Join(' ', Update.LeftOut) + ' (the generic one is boot-set.generic, the boot menu''s second choice)')
+    else
+      Reporter.Log('the boot set stays the generic one: ' + Update.Problem);
+  finally
+    Reader.Free;
+  end;
+end;
 
 const
   LiveOnlyFiles: array[0..2] of string = ('options.txt', 'menu.txt', 'reports');
@@ -106,6 +142,8 @@ begin
   if not CopyFolderInto(SourceFolder + '/' + BootFolderName, TargetFolder + '/' + BootFolderName, LiveOnlyFiles,
        Reporter) then
     Exit;
+  Reporter.StepProgress(0.8);
+  ChooseMachineBootSetFor(TargetFolder + '/' + BootFolderName, Reporter);
   Reporter.StepProgress(0.9);
   Options := NewSystemKernelOptions(Plan, SystemPartitionGuid);
   if not WriteTextFile(TargetFolder + '/' + BootFolderName + '/' + OptionsFileName, Options + #10, Problem) then

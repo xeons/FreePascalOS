@@ -122,6 +122,7 @@ uses
   Processes.UserProcess,
   Processes.AlternateSignalStacks,
   Processes.FloatingPointRecords,
+  Kernel.Clock,
   Debug.Output;
 
 const
@@ -254,6 +255,22 @@ begin
     Thread^.OpenedStackReserve := Thread^.UserStackStart;
 end;
 
+{ What the program's dispatcher was handed, kept for a crash report its
+  runtime may write after it (Processes.CrashRecords): a copy into the
+  thread's own record, nothing else. }
+procedure NoteDispatchedFault(Frame: PTrapFrame; Code: LongWord; FaultAddress: QWord);
+var
+  Thread: PThread;
+begin
+  Thread := CurrentThreadObject;
+  if Thread = nil then
+    Exit;
+  Thread^.LastFault.Frame := Frame^;
+  Thread^.LastFault.Code := Code;
+  Thread^.LastFault.FaultAddress := FaultAddress;
+  Thread^.LastFault.At := UptimeMilliseconds;
+end;
+
 function DispatchUserException(Frame: PTrapFrame; FaultAddress: QWord): Boolean;
 var
   Code: LongWord;
@@ -281,6 +298,7 @@ begin
     Code := RefineExceptionCode(Frame, Code);
     FaultAddress := 0;
   end;
+  NoteDispatchedFault(Frame, Code, FaultAddress);
   DisableInterrupts;
   Result := DeliverException(Frame, Code, Access, FaultAddress, True);
 end;

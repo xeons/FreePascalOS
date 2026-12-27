@@ -54,6 +54,15 @@ procedure WriteProcessModules(Process: PProcess; Tag: PChar);
   module is freed only when the process ends. }
 procedure WriteModuleOfAddress(Process: PProcess; Address: QWord);
 
+type
+  { One module for a crash record: its name, where it lies and its file
+    as Process sees it (empty if it cannot). The texts last only for the
+    call, made under the process's lock: the visitor must not wait. }
+  TModuleVisitor = procedure(Context: Pointer; Name: PChar; Base, Limit: QWord; UserPath: PChar);
+
+{ Hands each module of Process to Visitor. Takes the process's lock. }
+procedure VisitProcessModules(Process: PProcess; Visitor: TModuleVisitor; Context: Pointer);
+
 implementation
 
 uses
@@ -64,6 +73,7 @@ uses
   Processes.ImageLoader,
   Processes.Thread,
   Processes.UserAccess,
+  Processes.Paths,
   Debug.Output;
 
 function Failure(Error: LongInt): Int64;
@@ -136,6 +146,28 @@ begin
       DebugWriteAddress(Module^.Limit);
       DebugWriteLine('');
       DebugEndMessage;
+    end;
+  ReleaseMutex(Process^.Lock);
+end;
+
+procedure VisitProcessModules(Process: PProcess; Visitor: TModuleVisitor; Context: Pointer);
+var
+  List: PModuleList;
+  Index: Integer;
+  Module: PLoadedModule;
+  Path: array[0..ProcessPathCapacity - 1] of Char;
+begin
+  AcquireMutex(Process^.Lock);
+  List := ModulesOf(Process);
+  if List <> nil then
+    for Index := 0 to List^.Count - 1 do
+    begin
+      Module := List^.Modules[Index];
+      if Module = nil then
+        Continue;
+      if ProcessViewOfKernelPath(Process, @Module^.KernelPath[0], @Path[0], ProcessPathCapacity) <> ErrorNone then
+        Path[0] := #0;
+      Visitor(Context, @Module^.Name[0], Module^.Base, Module^.Limit, @Path[0]);
     end;
   ReleaseMutex(Process^.Lock);
 end;

@@ -61,6 +61,12 @@ procedure InitializeSectionObjects;
 { A section of Length bytes (rounded up to pages); nil if memory ran out
   or Length is 0 or too large. }
 function CreateSectionObject(Length: QWord): PSectionObject;
+{ A section of pages that exist already (Count physical addresses of
+  4 KiB pages: a camera's frame buffers handed to a user-mode driver),
+  each taken with a reference of its own, so the pages live as long as
+  the section or any mapping of it does. nil if memory ran out or
+  Count is 0 or too large. }
+function CreateSectionOverPages(Pages: PQWord; Count: QWord): PSectionObject;
 
 implementation
 
@@ -138,6 +144,30 @@ begin
       DereferenceObject(Result);
       Exit(nil);
     end;
+  end;
+end;
+
+function CreateSectionOverPages(Pages: PQWord; Count: QWord): PSectionObject;
+var
+  Index: QWord;
+begin
+  Result := nil;
+  if (Pages = nil) or (Count = 0) or (Count > MaximumSectionBytes shr PageShift) then
+    Exit;
+  Result := PSectionObject(CreateObject(SectionObjectType, nil));
+  if Result = nil then
+    Exit;
+  Result^.PageCount := Count;
+  Result^.Pages := AllocateZeroedKernelMemory(Count * SizeOf(TPhysicalAddress));
+  if Result^.Pages = nil then
+  begin
+    DereferenceObject(Result);
+    Exit(nil);
+  end;
+  for Index := 0 to Count - 1 do { unsigned-loop: Count >= 1 (0 refused above) }
+  begin
+    ReferencePhysicalPage(Pages[Index]);
+    Result^.Pages[Index] := Pages[Index];
   end;
 end;
 

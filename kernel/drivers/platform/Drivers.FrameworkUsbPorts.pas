@@ -61,8 +61,11 @@ uses
   Kernel.PriorityLevel,
   Drivers.ChromeEcCommands,
   Drivers.ChromeEcPowerDelivery,
+  Drivers.ChromeEcCells,
   Drivers.FrameworkEc,
   Io.KeyboardBacklight,
+  Drivers.ChromeEcUsbPdCharger,
+  Drivers.ChromeEcTypec,
   Debug.Output;
 
 const
@@ -139,10 +142,19 @@ var
   Info: TEcPdPowerInfo;
   Control: TEcPdControl;
   Mux: Byte;
+  HasInfo, HasControl, HasMux: Boolean;
 begin
   ZeroMemory(@Record_, SizeOf(Record_));
-  if HasPowerInfo and AskPowerInfo(Port, Info) then
+  ZeroMemory(@Info, SizeOf(Info));
+  ZeroMemory(@Control, SizeOf(Control));
+  Mux := 0;
+  HasInfo := HasPowerInfo and AskPowerInfo(Port, Info);
+  HasControl := False;
+  HasMux := False;
+  if HasInfo then
   begin
+    { The cros-usbpd-charger cell's supply of the port. }
+    UpdateUsbPdCharger(Port, Info);
     Record_.ChargerType := Info.ChargerType;
     case Info.Role of
       PdPowerSource:
@@ -160,7 +172,8 @@ begin
       Record_.MaximumPowerMilliwatts := Info.MaximumPower div 1000;
     end;
   end;
-  if AskControl(Port, Control) then
+  HasControl := AskControl(Port, Control);
+  if HasControl then
   begin
     if (Control.Enabled and PdControlConnected) <> 0 then
       Record_.Flags := Record_.Flags or UsbCPortConnected;
@@ -170,7 +183,8 @@ begin
       Record_.Flags := Record_.Flags or UsbCPortDataHost;
     CopyText(@Record_.StateName[0], @Control.StateName[0], AbiPlatformNameCapacity);
   end;
-  if AskMux(Port, Mux) then
+  HasMux := AskMux(Port, Mux);
+  if HasMux then
   begin
     if (Mux and PdMuxUsbEnabled) <> 0 then
       Record_.Flags := Record_.Flags or UsbCPortUsb;
@@ -181,6 +195,8 @@ begin
     if (Mux and PdMuxThunderboltEnabled) <> 0 then
       Record_.Flags := Record_.Flags or UsbCPortThunderbolt;
   end;
+  { The Type-C connector class's port, partner, cable and modes. }
+  UpdateChromeEcTypec(Port, HasInfo, Info, HasControl, Control, HasMux, Mux);
 end;
 
 procedure WritePort(Port: LongWord; constref Record_: TAbiUsbCPort);
@@ -256,6 +272,9 @@ var
   Enabled: Boolean;
 begin
   Percent := 0;
+  { Its cell's driver stopped (cros-keyboard-leds): not asked. }
+  if not EcCellIsRunning(EcCellKeyboardLeds) then
+    Exit(False);
   Result := (SendFrameworkEcCommand(EcCommandGetKeyboardBacklight, 0, nil, 0, @Answer[0], SizeOf(Answer),
     Length) = EcResultSuccess) and DecodeKeyboardBacklight(@Answer[0], Length, Level, Enabled);
   if Result then
@@ -268,6 +287,8 @@ var
   Answer: array[0..7] of Byte;
   Length: LongWord;
 begin
+  if not EcCellIsRunning(EcCellKeyboardLeds) then
+    Exit(False);
   EncodeKeyboardBacklight(Percent, @Parameters[0]);
   Result := SendFrameworkEcCommand(EcCommandSetKeyboardBacklight, 0, @Parameters[0], 1, @Answer[0],
     SizeOf(Answer), Length) = EcResultSuccess;
@@ -377,7 +398,9 @@ var
   PreviousLevel: TPriorityLevel;
   Total: LongWord;
 begin
-  if not Known then
+  { Its cell's driver stopped (cros-usbpd-charger): the last reading
+    stays, not asked again. }
+  if not Known or not EcCellIsRunning(EcCellUsbPdCharger) then
     Exit;
   Total := 0;
   for Index := 0 to PortCount - 1 do
@@ -408,7 +431,7 @@ var
 begin
   Count := 0;
   InputMilliwatts := 0;
-  if not Known then
+  if not Known or not EcCellIsRunning(EcCellUsbPdCharger) then
     Exit(False);
   PreviousLevel := AcquireSpinLock(Lock);
   Count := PortCount;

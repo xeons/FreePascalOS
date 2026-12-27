@@ -76,6 +76,8 @@ uses
 procedure CreateAhciDriver;
 { Creates Port's device object (Port^.Device). False if memory is short. }
 function CreateAhciDevice(Port: PAhciPort): Boolean;
+{ A driver's stop: see the implementation. }
+function QuiescePort(Port: PAhciPort; Milliseconds: QWord): Boolean;
 { Switches Port to interrupt driven requests; its interrupts must be on. }
 procedure UseInterruptsForPort(Port: PAhciPort);
 { The controller's interrupt handler; Context is the PAhciController. }
@@ -85,10 +87,10 @@ implementation
 
 uses
   Runtime.Atomic,
+  Drivers.AhciAtapi,
   Runtime.Memory,
   Abi.SystemCalls,
   Memory.Layout,
-  Memory.Arch.PageTables,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
   Kernel.Mutex,
@@ -225,7 +227,7 @@ var
   Packet: TPacket;
 begin
   MakeRead10Packet(Packet, LongWord(Lba), Word(BlockCount));
-  Result := ExecutePacketCommand(Port, Packet, ByteCount);
+  Result := RunAtapiCommand(Port, Packet, ByteCount);
 end;
 
 function TransferPolled(Port: PAhciPort; var Request: TIoRequest): LongInt;
@@ -292,7 +294,6 @@ function DescribeBuffer(Port: PAhciPort; Buffer: PByte; ByteCount: QWord; out Se
   out SegmentCount: Integer): Boolean;
 var
   Address: QWord;
-  Physical: TPhysicalAddress;
   BusAddress: QWord;
   Chunk: QWord;
 begin
@@ -306,8 +307,7 @@ begin
     Chunk := PageSize - (Address and (PageSize - 1));
     if Chunk > ByteCount then
       Chunk := ByteCount;
-    if not TranslateVirtualAddress(Address, Physical) or
-       not TranslateDmaAddress(Port^.Dma, Physical, Chunk, BusAddress) then
+    if not TranslateDmaVirtualAddress(Port^.Dma, Address, Chunk, BusAddress) then
       Exit(False);
     if (SegmentCount > 0) and
        (Segments[SegmentCount - 1].BusAddress + Segments[SegmentCount - 1].Length = BusAddress) then
@@ -748,6 +748,11 @@ begin
   while True do
   begin
     WaitForEventWithOptions(Port^.RecoveryNeeded, InfiniteTimeout, False);
+    if Port^.Stopping then
+    begin
+      SignalEvent(Port^.RecoveryEnded);
+      Exit;
+    end;
     TimedOut := Port^.CommandTimedOut;
     Recovered := RecoverPort(Port);
     if TimedOut then
@@ -854,6 +859,41 @@ begin
   AhciDriver := CreateDriver('ahci', Dispatch);
 end;
 
+{ A driver's stop (docs/architecture/stop-and-start.md): True once the
+  port has no command running and none waiting (the block class drained
+  its transfers before), within Milliseconds; then its recovery thread
+  ends, its timer and deferred calls are cancelled. }
+function QuiescePort(Port: PAhciPort; Milliseconds: QWord): Boolean;
+var
+  GiveUpAt: QWord;
+  PreviousLevel: TPriorityLevel;
+  Busy: Boolean;
+begin
+  GiveUpAt := ClockTickCount + MillisecondsToTicks(Milliseconds);
+  repeat
+    PreviousLevel := AcquireSpinLock(Port^.StateLock);
+    Busy := (Port^.ActiveSlots <> 0) or (Port^.Held <> nil) or Port^.Recovering or
+      not RequestQueueIsEmpty(Port^.Waiting);
+    ReleaseSpinLock(Port^.StateLock, PreviousLevel);
+    if not Busy then
+      Break;
+    if ClockTickCount > GiveUpAt then
+      Exit(False);
+    SleepMilliseconds(5);
+  until False;
+  if Port^.HasRecoveryThread then
+  begin
+    Port^.Stopping := True;
+    SignalEvent(Port^.RecoveryNeeded);
+    WaitForEventWithOptions(Port^.RecoveryEnded, Milliseconds, False);
+    Port^.HasRecoveryThread := False;
+  end;
+  CancelTimer(Port^.Timeout);
+  CancelDeferredCall(Port^.TimeoutCall);
+  CancelDeferredCall(Port^.FinishCommand);
+  Result := True;
+end;
+
 function CreateAhciDevice(Port: PAhciPort): Boolean;
 const
   NobodyMayOpen = 0;
@@ -874,10 +914,12 @@ end;
 procedure UseInterruptsForPort(Port: PAhciPort);
 begin
   InitializeEvent(Port^.RecoveryNeeded, EventKindSynchronization, False);
+  InitializeEvent(Port^.RecoveryEnded, EventKindNotification, False);
   { Interrupt driven requests need the recovery thread: without it the
     port keeps polling (and recovers in place). }
   if CreateSystemThread(@RunPortRecovery, Port, DefaultThreadPriority + 4, 'AhciRecovery', False) = nil then
     Exit;
+  Port^.HasRecoveryThread := True;
   { Wait for a polled request that is still running. }
   AcquireMutex(Port^.PollingLock);
   Port^.InterruptDriven := True;

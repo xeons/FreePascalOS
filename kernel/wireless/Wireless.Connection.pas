@@ -54,7 +54,9 @@ interface
 
 uses
   Abi.SystemCalls,
-  Wireless.Devices;
+  Wireless.Devices,
+  Wireless.DeviceTransmit,
+  Wireless.DeviceProtection;
 
 function StartConnect(Device: PWirelessDevice; const Request: TAbiWirelessConnect): LongInt;
 function SendExternalAuthentication(Device: PWirelessDevice; const Frame: TAbiWirelessAuthentication): LongInt;
@@ -76,7 +78,10 @@ implementation
 uses
   Runtime.Memory,
   Runtime.Atomic,
+  Kernel.PriorityLevel,
+  Kernel.SpinLock,
   Kernel.Clock,
+  Wireless.RadioSwitch,
   Network.ChangeWatchers,
   Wireless.Definitions,
   Wireless.Adapters,
@@ -94,6 +99,10 @@ const
   StepTimeoutMilliseconds = 400;
   StepAttempts = 3;
   ExternalAuthenticationTimeoutMilliseconds = 10000;
+  { A FullMAC firmware's own join (its scan of the channel, the
+    authentication and the association): the firmware reports the end,
+    this only bounds a silent one. }
+  FullMacConnectTimeoutMilliseconds = 15000;
   { The service's handshake: an associated port not authorized by then
     is left. }
   HandshakeTimeoutMilliseconds = 15000;
@@ -186,6 +195,13 @@ end;
 
 { mac80211's ieee80211_set_disassoc, its start: the driver told before
   the frame (Deauthenticating: one follows) that the association ends. }
+{ The firmware authenticates and associates (Wireless.Adapters'
+  TWirelessDriverExtensions.Connect). }
+function IsFullMac(Device: PWirelessDevice): Boolean; inline;
+begin
+  Result := Assigned(Device^.Extensions.Connect);
+end;
+
 procedure StartDisassociation(Device: PWirelessDevice; Deauthenticating: Boolean);
 begin
   if (Device^.Phase in [PhaseAssociated, PhaseConnected]) and Assigned(Device^.Extensions.Disassociating) then
@@ -255,6 +271,13 @@ var
   Length: Integer;
 begin
   StartDisassociation(Device, True);
+  if IsFullMac(Device) then
+  begin
+    { cfg80211's disconnect: the firmware sends the frame. }
+    if Assigned(Device^.Extensions.Disconnect) then
+      Device^.Extensions.Disconnect(Device^.Context, Reason);
+    Exit;
+  end;
   Length := BuildLeaveFrame(@Frame[0], FrameDeauthentication, Device^.Current.Bssid, Device^.Address, Reason,
     NextSequence(Device));
   TransmitRobust(Device, @Frame[0], Length);
@@ -411,6 +434,51 @@ begin
   Device^.Deadline := UptimeMilliseconds + StepTimeoutMilliseconds;
 end;
 
+{ cfg80211's connect for a FullMAC driver: the firmware is given the
+  network and does the rest; WirelessConnectDone ends the step (and for
+  SAE the firmware asks for the service's authentication first). }
+procedure ConnectFullMac(Device: PWirelessDevice; Entry: PBssEntry);
+var
+  Parameters: TWirelessConnectParameters;
+begin
+  FillMemory(@Parameters, SizeOf(Parameters), 0);
+  Parameters.SsidLength := Entry^.SsidLength;
+  CopyMemory(@Parameters.Ssid[0], @Entry^.Ssid[0], Entry^.SsidLength);
+  Parameters.Bssid := Entry^.Bssid;
+  Parameters.Frequency := Entry^.Frequency;
+  Parameters.Band := Entry^.Band;
+  Parameters.Algorithm := Device^.Target.Algorithm;
+  Parameters.KeyManagement := Device^.Target.KeyManagement;
+  Parameters.PairwiseCipher := Device^.Target.PairwiseCipher;
+  Parameters.GroupCipher := Device^.Target.GroupCipher;
+  Parameters.Privacy := (Entry^.Capability and CapabilityPrivacy) <> 0;
+  Parameters.Elements := @Device^.AssociationElements[0];
+  Parameters.ElementsLength := Device^.AssociationElementsLength;
+  Parameters.BssElements := @Device^.Current.Elements[0];
+  Parameters.BssElementsLength := Device^.Current.ElementsLength;
+  Device^.FastTransition := False;
+  if not Device^.Extensions.Connect(Device^.Context, Parameters) then
+  begin
+    FailConnect(Device, 0, WirelessFailedAdapter, 'the driver could not join');
+    Exit;
+  end;
+  Device^.Attempts := 1;
+  Device^.LastBeacon := UptimeMilliseconds;
+  if Device^.Target.Algorithm = WirelessAuthenticationSae then
+  begin
+    { The service is asked when the firmware asks
+      (WirelessExternalAuthenticationRequested). }
+    Device^.Phase := PhaseExternalAuthentication;
+    Device^.Deadline := UptimeMilliseconds + ExternalAuthenticationTimeoutMilliseconds;
+  end
+  else
+  begin
+    Device^.Phase := PhaseAssociating;
+    Device^.Deadline := UptimeMilliseconds + FullMacConnectTimeoutMilliseconds;
+  end;
+  NoteNetworkChange;
+end;
+
 procedure JoinBss(Device: PWirelessDevice; Entry: PBssEntry; Reassociating: Boolean);
 var
   Join: TWirelessJoin;
@@ -447,6 +515,11 @@ begin
   { Data from this access point is looked for from now on (EAPOL may
     come right behind the association response); the path opens then. }
   SetDataPath(Device, False, False, Entry^.Bssid);
+  if IsFullMac(Device) then
+  begin
+    ConnectFullMac(Device, Entry);
+    Exit;
+  end;
   if not Device^.Routines.Join(Device^.Context, Join) then
   begin
     FailConnect(Device, 0, WirelessFailedAdapter, 'the driver could not join');
@@ -568,6 +641,8 @@ begin
     Exit(ErrorInvalidArgument);
   if Status <> 0 then
   begin
+    if IsFullMac(Device) and Assigned(Device^.Extensions.ExternalAuthenticationDone) then
+      Device^.Extensions.ExternalAuthenticationDone(Device^.Context, Status, Device^.Current.Bssid, nil, 0);
     FailConnect(Device, Status, WirelessFailedAuthentication, 'SAE authentication failed');
     Exit(ErrorNone);
   end;
@@ -577,6 +652,24 @@ begin
       Exit(ErrorInvalidArgument);
     CopyMemory(@Device^.AssociationElements[0], Elements, Length);
     Device^.AssociationElementsLength := Length;
+  end;
+  if IsFullMac(Device) then
+  begin
+    { cfg80211's external_auth: the firmware associates now. }
+    Say(Device, 'SAE authenticated with ');
+    SayBssid(Device^.Current.Bssid);
+    SayEnd;
+    if not Assigned(Device^.Extensions.ExternalAuthenticationDone) or
+      not Device^.Extensions.ExternalAuthenticationDone(Device^.Context, 0, Device^.Current.Bssid,
+      @Device^.AssociationElements[0], Device^.AssociationElementsLength) then
+    begin
+      FailConnect(Device, 0, WirelessFailedAdapter, 'the driver could not take the SAE result');
+      Exit(ErrorNone);
+    end;
+    Device^.Phase := PhaseAssociating;
+    Device^.Deadline := UptimeMilliseconds + FullMacConnectTimeoutMilliseconds;
+    NoteNetworkChange;
+    Exit(ErrorNone);
   end;
   if Device^.FastTransition then
     Say(Device, 'FT authenticated with ')
@@ -649,6 +742,7 @@ begin
   Event.Flags := WirelessAdapterFlags(Device);
   Post(Device, Event, nil, 0);
   NoteNetworkChange;
+  NoteWirelessRadio(Device);
   Result := ErrorNone;
 end;
 
@@ -855,31 +949,22 @@ begin
   Bytes[1] := (Value shr 8) and $FF;
 end;
 
-procedure HandleAssociationResponse(Device: PWirelessDevice; Frame: PQueuedFrame);
+{ The association made (the response's AID, capability and elements):
+  the driver told, the data path opened for EAPOL, the service told. }
+procedure CompleteAssociation(Device: PWirelessDevice; AssociationId, Capability: Word; Response: PByte;
+  ResponseElementsLength: Integer);
 var
-  Bytes: PByte;
-  Status: Word;
   Association: TWirelessAssociation;
   Summary: TElementSummary;
   Event: TWirelessEventHeader;
   Data: array[0..WirelessEventDataCapacity - 1] of Byte;
   RequestLength, ResponseLength, BssLength: Integer;
 begin
-  Bytes := @Frame^.Bytes[0];
-  if (Device^.Phase <> PhaseAssociating) or (Frame^.Length < 30) or
-    not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
-    Exit;
-  Status := Bytes[26] or (Word(Bytes[27]) shl 8);
-  if Status <> StatusSuccess then
-  begin
-    FailConnect(Device, Status, WirelessFailedAssociation, 'association refused');
-    Exit;
-  end;
-  ParseElements(Bytes + 30, Frame^.Length - 30, Summary);
+  ParseElements(Response, ResponseElementsLength, Summary);
   FillMemory(@Association, SizeOf(Association), 0);
   Association.Bssid := Device^.Current.Bssid;
-  Association.AssociationId := (Bytes[28] or (Word(Bytes[29]) shl 8)) and $3FFF;
-  Association.Capability := Bytes[24] or (Word(Bytes[25]) shl 8);
+  Association.AssociationId := AssociationId and $3FFF;
+  Association.Capability := Capability;
   Association.Frequency := Device^.Current.Frequency;
   Association.Band := Device^.Current.Band;
   Association.BeaconInterval := Device^.Current.BeaconInterval;
@@ -890,8 +975,8 @@ begin
   Association.UseManagementProtection := Device^.ManagementProtection;
   Association.BssElements := @Device^.Current.Elements[0];
   Association.BssElementsLength := Device^.Current.ElementsLength;
-  Association.ResponseElements := Bytes + 30;
-  Association.ResponseElementsLength := Frame^.Length - 30;
+  Association.ResponseElements := Response;
+  Association.ResponseElementsLength := ResponseElementsLength;
   Association.BasicRates := RateBits(Device, Device^.Current, True);
   Association.SupportedRates := RateBits(Device, Device^.Current, False);
   Device^.AssociationId := Association.AssociationId;
@@ -925,7 +1010,7 @@ begin
   { The data path opens for EAPOL; for an open network the port too. }
   SetDataPath(Device, True, False, Device^.Current.Bssid);
   RequestLength := Device^.AssociationElementsLength;
-  ResponseLength := Frame^.Length - 30;
+  ResponseLength := ResponseElementsLength;
   BssLength := Device^.Current.ElementsLength;
   if 6 + RequestLength + ResponseLength > WirelessEventDataCapacity then
     ResponseLength := WirelessEventDataCapacity - 6 - RequestLength;
@@ -935,7 +1020,7 @@ begin
   PutLength(@Data[2], ResponseLength);
   PutLength(@Data[4], BssLength);
   CopyMemory(@Data[6], @Device^.AssociationElements[0], RequestLength);
-  CopyMemory(@Data[6 + RequestLength], Bytes + 30, ResponseLength);
+  CopyMemory(@Data[6 + RequestLength], Response, ResponseLength);
   CopyMemory(@Data[6 + RequestLength + ResponseLength], @Device^.Current.Elements[0], BssLength);
   Event := NewEvent(Device, WirelessEventAssociated);
   Post(Device, Event, @Data[0], 6 + RequestLength + ResponseLength + BssLength);
@@ -950,6 +1035,25 @@ begin
   end
   else
     NoteNetworkChange;
+end;
+
+procedure HandleAssociationResponse(Device: PWirelessDevice; Frame: PQueuedFrame);
+var
+  Bytes: PByte;
+  Status: Word;
+begin
+  Bytes := @Frame^.Bytes[0];
+  if (Device^.Phase <> PhaseAssociating) or (Frame^.Length < 30) or
+    not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
+    Exit;
+  Status := Bytes[26] or (Word(Bytes[27]) shl 8);
+  if Status <> StatusSuccess then
+  begin
+    FailConnect(Device, Status, WirelessFailedAssociation, 'association refused');
+    Exit;
+  end;
+  CompleteAssociation(Device, Bytes[28] or (Word(Bytes[29]) shl 8), Bytes[24] or (Word(Bytes[25]) shl 8), Bytes + 30,
+    Frame^.Length - 30);
 end;
 
 procedure HandleLeave(Device: PWirelessDevice; Frame: PQueuedFrame);
@@ -1142,12 +1246,96 @@ end;
 
 { --- Notifications and time ---------------------------------------------- }
 
+{ A FullMAC driver's reports (Wireless.Devices' WirelessConnectDone and
+  the others), as cfg80211's SME takes them. }
+procedure HandleFullMacReports(Device: PWirelessDevice; Pending: PtrUInt);
+var
+  PreviousLevel: TPriorityLevel;
+  Status, Reason: Word;
+  LocallyGenerated: Boolean;
+  Bssid: TWirelessAddress;
+  Length: Integer;
+  Response: array[0..FullMacResponseCapacity - 1] of Byte;
+  Event: TWirelessEventHeader;
+  Entry: PBssEntry;
+begin
+  PreviousLevel := AcquireSpinLock(Device^.ReportLock);
+  Status := Device^.ReportStatus;
+  Reason := Device^.ReportReason;
+  LocallyGenerated := Device^.ReportLocallyGenerated;
+  Bssid := Device^.ReportBssid;
+  Length := Device^.ReportResponseLength;
+  if Length > 0 then
+    CopyMemory(@Response[0], @Device^.ReportResponse[0], Length);
+  ReleaseSpinLock(Device^.ReportLock, PreviousLevel);
+  if ((Pending and PendingExternalAuthentication) <> 0) and (Device^.Phase = PhaseExternalAuthentication) then
+  begin
+    { cfg80211_external_auth_request: the service runs SAE now. }
+    Device^.Deadline := UptimeMilliseconds + ExternalAuthenticationTimeoutMilliseconds;
+    Event := NewEvent(Device, WirelessEventAuthenticationNeeded);
+    Event.Status := WirelessAuthenticationSae;
+    Post(Device, Event, @Device^.Current.Elements[0], Device^.Current.ElementsLength);
+  end;
+  if ((Pending and PendingConnectDone) <> 0) and
+    (Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication, PhaseAssociating]) then
+  begin
+    if Status <> StatusSuccess then
+      FailConnect(Device, Status, WirelessFailedAssociation, 'the firmware could not join')
+    else
+    begin
+      if not AddressesEqual(Bssid, Device^.Current.Bssid) then
+      begin
+        Entry := FindBss(Device^.Table^, Bssid);
+        if Entry <> nil then
+          Device^.Current := Entry^
+        else
+          Device^.Current.Bssid := Bssid;
+        SetDataPath(Device, False, False, Bssid);
+      end;
+      CompleteAssociation(Device, 0, Device^.Current.Capability, @Response[0], Length);
+    end;
+  end;
+  if ((Pending and PendingRoamed) <> 0) and (Device^.Phase in [PhaseAssociated, PhaseConnected]) then
+  begin
+    { cfg80211_roamed: the firmware moved to another access point of the
+      network; the keys are made again (the port closes until then). }
+    Say(Device, 'the firmware roamed from ');
+    SayBssid(Device^.Current.Bssid);
+    DebugWrite(' to ');
+    SayBssid(Bssid);
+    SayEnd;
+    Entry := FindBss(Device^.Table^, Bssid);
+    if Entry <> nil then
+      Device^.Current := Entry^
+    else
+      Device^.Current.Bssid := Bssid;
+    Inc(Device^.Roams);
+    SetDataPath(Device, False, False, Bssid);
+    ClearDeviceKeys(Device);
+    Device^.Phase := PhaseAssociating;
+    CompleteAssociation(Device, 0, Device^.Current.Capability, @Response[0], Length);
+  end;
+  if (Pending and PendingDisconnected) <> 0 then
+  begin
+    if Device^.Phase in [PhaseAssociated, PhaseConnected] then
+    begin
+      if LocallyGenerated then
+        LoseConnection(Device, Reason, WirelessDisconnectLocal, False)
+      else
+        LoseConnection(Device, Reason, 0, False);
+    end
+    else if Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication, PhaseAssociating] then
+      FailConnect(Device, Reason, WirelessFailedAuthentication, 'the access point sent us away');
+  end;
+end;
+
 procedure HandlePendingNotifications(Device: PWirelessDevice);
 var
   Pending: PtrUInt;
   Purpose: TScanPurpose;
   Event: TWirelessEventHeader;
 begin
+  ServeWirelessRadioSwitch(Device);
   Pending := AtomicExchange(Device^.Pending, 0);
   if Pending = 0 then
     Exit;
@@ -1185,6 +1373,8 @@ begin
         ConsiderRoaming(Device);
     end;
   end;
+  if (Pending and (PendingConnectDone or PendingExternalAuthentication or PendingRoamed or PendingDisconnected)) <> 0 then
+    HandleFullMacReports(Device, Pending);
   if (Pending and PendingConnectionLost) <> 0 then
     if Device^.Phase in [PhaseAssociated, PhaseConnected] then
     begin
@@ -1218,6 +1408,7 @@ begin
     else
       Say(Device, 'the radio switch is on');
     SayEnd;
+    NoteWirelessRadio(Device);
     Event := NewEvent(Device, WirelessEventRadioChanged);
     Event.Flags := WirelessAdapterFlags(Device);
     Post(Device, Event, nil, 0);
@@ -1244,6 +1435,11 @@ begin
     PhaseAuthenticating, PhaseAssociating:
       if Now >= Device^.Deadline then
       begin
+        if IsFullMac(Device) then
+        begin
+          FailConnect(Device, WirelessStatusTimedOut, WirelessFailedAssociation, 'the firmware did not join');
+          Exit;
+        end;
         if Device^.Attempts >= StepAttempts then
         begin
           if Device^.Phase = PhaseAuthenticating then
@@ -1294,7 +1490,8 @@ begin
             if Info.SignalDbm <> 0 then
               Device^.Current.SignalDbm := Info.SignalDbm;
           end;
-          if ((Device^.Options and WirelessOptionRoaming) <> 0) and
+          { A FullMAC firmware roams itself (WirelessRoamed). }
+          if ((Device^.Options and WirelessOptionRoaming) <> 0) and not IsFullMac(Device) and
             ((Device^.Target.Flags and WirelessConnectNoRoaming) = 0) and
             (Device^.Current.SignalDbm < RoamSignalThreshold) and not Device^.ScanRunning and
             (Now > Device^.LastScanEnded + RoamScanSpacingMilliseconds) then

@@ -135,12 +135,14 @@ uses
   ControlPanel.BluetoothPage,
   ControlPanel.UsersPage,
   ControlPanel.LockPage,
+  ControlPanel.ProblemReportsPage,
   ControlPanel.AppearancePage,
   ControlPanel.BackgroundPage,
   ControlPanel.PowerPage,
   ControlPanel.LaptopPage,
   ControlPanel.Usb4Page,
   ControlPanel.ProcessorsPage,
+  ControlPanel.DevicesPage,
   ControlPanel.Report;
 
 const
@@ -276,6 +278,8 @@ begin
   AddPage(TLaptopPage.CreatePage(FPageArea, Self, 'Laptop'));
   AddPage(TUsb4Page.CreatePage(FPageArea, Self, 'Thunderbolt and USB4'));
   AddPage(TProcessorsPage.CreatePage(FPageArea, Self, 'Processors'));
+  AddPage(TDevicesPage.CreatePage(FPageArea, Self, 'Devices and drivers'));
+  AddPage(TProblemReportsPage.CreatePage(FPageArea, Self, 'Problem Reports'));
   FPageList.OnChange := @PageChosen;
   DefaultControl := FOkButton;
   CancelControl := FCancelButton;

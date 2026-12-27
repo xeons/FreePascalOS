@@ -133,8 +133,11 @@ not posted, nothing more is done) and logs, as Linux's
 BIOS's ASIC init (bit 9 of `BIOS_SCRATCH_7`, the scratch registers
 being where the firmware information table's
 `bios_scratch_reg_startaddr` says): a laptop's firmware may leave a
-discrete GPU that drives no display unposted, which Linux would post
-with the ATOM interpreter this driver does not have.
+discrete GPU that drives no display unposted, and stage 4 posts it as
+Linux does: `AmdGpu.AtomInterpreter` (Linux's `atom.c`) runs the video
+BIOS's ASIC_Init table through `AmdGpu.AsicInit`
+(`amdgpu_device_asic_init`; on GC 11 and later after the PSP's
+bootloader is ready).
 
 ### Memory: VRAM, the GART, GPU addresses
 
@@ -361,7 +364,7 @@ laptop):
    usb-image`, write `build/amd64/usb.img` to the stick (README), Secure
    Boot off.
 2. Boot "Write a hardware report" once: the report folder
-   (`FreePascalOS/reports/report-DATE-TIME`) gets, besides what it had,
+   (`FreePascalOS/reports/report-DATE-TIME-MACHINE`) gets, besides what it had,
    `amdgpu-discovery-BUS-DEV.FN.bin` (the IP discovery binary, read
    through `MM_INDEX`/`MM_DATA` only) and `amdgpu-registers-BUS-DEV.FN.txt`
    (the registers the driver reads first: memory size, the PSP's
@@ -489,6 +492,6 @@ Next, in this order:
 7. Mesa's radeonsi and RADV with libdrm_amdgpu (the ports' changes,
    built once the kernel side can run them);
 8. two-stage memory training and PSP 14's firmware reservation update,
-   if the logs show the cards need them; posting an unposted card (the
-   ATOM interpreter's ASIC init), if a laptop's log says `ASIC init NOT
-   done by the firmware`.
+   if the logs show the cards need them; posting an unposted card is built
+   (stage 4, `AmdGpu.AsicInit`); confirm it on a laptop whose log says
+   `ASIC init NOT done by the firmware`.

@@ -52,6 +52,9 @@
 #                  changes as an administrator; Control Panel, task manager)
 #                  libsystem <- libcss (the style engine; cssdump, libweb)
 #                  libsystem <- libjson (JSON reading and writing; jsonformat)
+#                  libcoreutils, libjson <- libdevices (the machine's devices
+#                  and the hardware report; devices, hwreport, the Device
+#                  Manager)
 #                  libcryptography <- libwireless (Wi-Fi security: the 4-way
 #                  handshake, SAE, OWE, EAP over libtls; the wireless
 #                  service, wifisim)
@@ -161,6 +164,8 @@ QUIC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/quic
 HTTP_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/http
 CSS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/css
 JSON_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/json
+DEVICES_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/devices
+DRIVER_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/driver
 WIRELESS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/wireless
 LOGGING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/logging
 SVG_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/svg
@@ -200,6 +205,13 @@ QUIC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libquic.so
 HTTP_LIBRARY := $(USER_LIBRARY_OUTPUT)/libhttp.so
 CSS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcss.so
 JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
+DEVICES_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdevices.so
+DRIVER_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdriver.so
+# User-mode driver packages (/lib/drivers/<name>/<name>.so and its
+# driver.toml), loaded by /bin/driverhost.
+USER_DRIVER_OUTPUT := $(USER_LIBRARY_OUTPUT)/drivers
+USER_DRIVER_FOLDERS := $(patsubst %/,%,$(wildcard userland/lib/drivers/*/))
+USER_DRIVERS := $(addprefix $(USER_DRIVER_OUTPUT)/,$(addsuffix .so,$(notdir $(USER_DRIVER_FOLDERS))))
 WIRELESS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwireless.so
 LOGGING_LIBRARY := $(USER_LIBRARY_OUTPUT)/liblogging.so
 SVG_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsvg.so
@@ -343,7 +355,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(INSTALLATION_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(DEVICES_LIBRARY) $(DRIVER_LIBRARY) $(USER_DRIVERS) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(INSTALLATION_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP) $(TIME_ZONE_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -384,7 +396,7 @@ endif
 $(SYSTEM_LIBRARY): $(RTL_USER_DIRECTORY)/si_prc.ppu $(wildcard userland/lib/system/*.pas) \
 		shared/Runtime.Memory.pas shared/Runtime.Text.pas shared/Runtime.Time.pas shared/Abi.SystemCalls.pas \
 		shared/AddressSelection.pas shared/SerialLineSettings.pas shared/Abi.Graphics.pas \
-		shared/CharacterColumns.pas $(wildcard shared/Abi.*.inc)
+		shared/CharacterColumns.pas shared/DriverRings.pas shared/SensorOrientation.pas $(wildcard shared/Abi.*.inc)
 	@rm -rf $(SYSTEM_LIBRARY_OBJECTS)
 	@mkdir -p $(SYSTEM_LIBRARY_OBJECTS) $(USER_LIBRARY_OUTPUT)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fushared -Fuuserland/lib/system \
@@ -496,11 +508,12 @@ $(FONT_LIBRARY): $(DRAWING_LIBRARY) $(wildcard userland/lib/font/*.pas)
 		$(FONT_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ldrawing -lsystem
 
 # libconfiguration: settings, the user's over the system's, in files.
-$(CONFIGURATION_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/configuration/*.pas)
+$(CONFIGURATION_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/configuration/*.pas) \
+		userland/system/printservice/Print.Client.pas userland/system/printservice/Print.Protocol.pas
 	@rm -rf $(CONFIGURATION_LIBRARY_OBJECTS)
 	@mkdir -p $(CONFIGURATION_LIBRARY_OBJECTS)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/configuration \
-		-FU$(CONFIGURATION_LIBRARY_OBJECTS) userland/lib/configuration/Configuration.Contents.pas
+		-Fuuserland/system/printservice -FU$(CONFIGURATION_LIBRARY_OBJECTS) userland/lib/configuration/Configuration.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libconfiguration.so -o $@ \
 		$(CONFIGURATION_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
 
@@ -590,6 +603,77 @@ $(JSON_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/json/*.pas)
 		-FU$(JSON_LIBRARY_OBJECTS) userland/lib/json/Json.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libjson.so -o $@ \
 		$(JSON_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+
+# libdevices: the machine's devices as a tree (PCI, USB, ACPI and device
+# tree, I2C, displays, USB4, class devices, interrupts) read from the
+# hardware data, its views, JSON and text, and the hardware report.
+$(DEVICES_LIBRARY): $(CORE_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/devices/*.pas)
+	@rm -rf $(DEVICES_LIBRARY_OBJECTS)
+	@mkdir -p $(DEVICES_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
+		-Fu$(CORE_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) -Fuuserland/lib/devices \
+		-FU$(DEVICES_LIBRARY_OBJECTS) userland/lib/devices/Devices.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdevices.so -o $@ \
+		$(DEVICES_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ljson -lcoreutils -lcryptography -lsystem
+
+# libdriver: what user-mode drivers are built on (the device bus over a
+# grant, recorded or replayed; the driver object layer; the request
+# stream and the host's dispatcher). The kernel's MMC/SD core
+# (kernel/drivers/mmc, Io.MmcCardRegisters) is built into it with
+# DRIVER_LIBRARY, over Driver.MmcPlatform; the modelled PCI function
+# (Driver.PciModel, with the kernel's configuration policy,
+# Relay.PciPolicy) for test drivers on a model, such as rtsxtest.
+DRIVER_LIBRARY_MMC_SOURCES := $(filter-out %/Drivers.Mmc.Block.pas,$(wildcard kernel/drivers/mmc/Drivers.Mmc.*.pas)) \
+	kernel/io/Io.MmcCardRegisters.pas
+$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas) $(DRIVER_LIBRARY_MMC_SOURCES) \
+		kernel/relay/Relay.PciPolicy.pas
+	@rm -rf $(DRIVER_LIBRARY_OBJECTS)
+	@mkdir -p $(DRIVER_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -dDRIVER_LIBRARY -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/driver -Fukernel/drivers/mmc -Fukernel/io -Fukernel/relay \
+		-FU$(DRIVER_LIBRARY_OBJECTS) userland/lib/driver/Driver.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdriver.so -o $@ \
+		$(DRIVER_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+
+# Each user-mode driver package, userland/lib/drivers/<name>/: its
+# library, library.pas (or <name>.pas; a Free Pascal "library" exporting
+# driver_create), built with libdriver and the pure protocol units the
+# kernel's builds of dual-mode drivers share (kernel/drivers/gamepads,
+# Drivers.QmkVia), and its manifest, driver.toml, copied beside it as
+# <name>.toml (installed as /lib/drivers/<name>/driver.toml).
+# kernel/io for Drivers.UsbFunctionInterfaces (a pure parser, in the
+# kernel's core since the relay's streams parse with it), which usb-video's
+# Drivers.UvcMetadata and the isochronous test driver use.
+DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fukernel/drivers/hid -Fukernel/io
+# The print service's protocol, which the USB printer driver speaks.
+DRIVER_EXTRA_UNITS_usb-printer := -Fuuserland/system/printservice
+$(USER_DRIVER_OUTPUT)/usb-printer.so: $(wildcard userland/system/printservice/Print.Protocol.pas)
+# The smart card service's messages, which the CCID reader driver
+# speaks.
+DRIVER_EXTRA_UNITS_usb-ccid := -Fuuserland/system/smartcardservice
+$(USER_DRIVER_OUTPUT)/usb-ccid.so: $(wildcard userland/system/smartcardservice/Smartcard.Messages.pas)
+# The fingerprint service's messages, which the Goodix reader's driver
+# speaks.
+DRIVER_EXTRA_UNITS_goodix-fingerprint := -Fuuserland/system/fingerprintservice
+$(USER_DRIVER_OUTPUT)/goodix-fingerprint.so: $(wildcard userland/system/fingerprintservice/Fingerprint.Messages.pas)
+# The HID sensor hub's descriptor parsing and sensor units, shared with
+# the kernel's build (a change there, such as the power states' values,
+# must rebuild the user-mode driver too).
+$(USER_DRIVER_OUTPUT)/hid-sensor-hub.so: kernel/drivers/hid/Drivers.HidSensors.pas \
+	kernel/drivers/hid/Drivers.HidFieldTable.pas
+# The card reader's test driver: rtsx-pci's units on the reader model.
+DRIVER_EXTRA_UNITS_rtsxtest := -Fuuserland/lib/drivers/rtsx-pci
+$(USER_DRIVER_OUTPUT)/rtsxtest.so: $(wildcard userland/lib/drivers/rtsx-pci/*.pas)
+$(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas) $$(wildcard userland/lib/drivers/$$*/driver.toml)
+	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
+	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(DRIVER_LIBRARY_OBJECTS) \
+		$(DRIVER_SHARED_UNITS) $(DRIVER_EXTRA_UNITS_$*) \
+		-Fuuserland/lib/drivers/$* -FU$(USER_BUILD_DIRECTORY)/drivers/$* -FE$(USER_BUILD_DIRECTORY)/drivers/$* \
+		$(firstword $(wildcard userland/lib/drivers/$*/library.pas) userland/lib/drivers/$*/$*.pas)
+	@if [ -f userland/lib/drivers/$*/driver.toml ]; then cp userland/lib/drivers/$*/driver.toml $(USER_DRIVER_OUTPUT)/$*.toml; fi
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname $*.so -init FPC_SHARED_LIB_START -fini FPC_LIB_EXIT \
+		-o $@ $(USER_BUILD_DIRECTORY)/drivers/$*/*.o $(RTL_USER_DIRECTORY)/si_dll.o -L$(USER_LIBRARY_OUTPUT) -ldriver -lsystem
 
 # libwasm: the WebAssembly engine (decoder, validator, compiler to slot
 # code, interpreter, store and instantiation); nothing links it yet.
@@ -701,7 +785,7 @@ $(CONTENT_BLOCKING_COMPILER): tools/ContentBlockingCompile/ContentBlockingCompil
 		$(wildcard userland/lib/contentblocking/*.pas) userland/lib/http/Http.PublicSuffixes.pas \
 		$(wildcard userland/lib/javascript/*.pas)
 	@mkdir -p build/tools/content-blocking-compile-units
-	fpc -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Fuuserland/lib/contentblocking -Fuuserland/lib/javascript -Fuuserland/lib/http \
+	$(HOST_FPC) -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Fuuserland/lib/contentblocking -Fuuserland/lib/javascript -Fuuserland/lib/http \
 		-FUbuild/tools/content-blocking-compile-units -o$@ tools/ContentBlockingCompile/ContentBlockingCompile.pas
 
 $(CONTENT_BLOCKING_STAMP): $(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) \
@@ -738,7 +822,7 @@ $(TIME_ZONE_STAMP): $(wildcard $(addprefix $(TIME_ZONE_SOURCE)/,$(TIME_ZONE_FILE
 $(CMAP_COMPILER): $(wildcard tools/CMapCompile/*.pas) $(wildcard userland/lib/pdf/*.pas) $(wildcard userland/lib/pdf/*.inc) \
 		$(wildcard userland/lib/compression/*.pas)
 	@mkdir -p build/tools/cmap-compile-units
-	fpc -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Futools/CMapCompile -Fuuserland/lib/pdf -Fuuserland/lib/compression \
+	$(HOST_FPC) -B -Mobjfpc -O2 $(HOST_TOOL_FLAGS) -vew -Futools/CMapCompile -Fuuserland/lib/pdf -Fuuserland/lib/compression \
 		-Fuuserland/lib/cryptography -Fuuserland/lib/image -Fuuserland/lib/font -Fuuserland/lib/drawing \
 		-Fushared -Fishared -FUbuild/tools/cmap-compile-units -o$@ tools/CMapCompile/CMapCompile.pas
 
@@ -825,17 +909,18 @@ $(FORMATTING_LIBRARY): $(SYSTEM_LIBRARY) $(PARTITIONS_LIBRARY) $(wildcard userla
 # libinstallation: an installation of the running system onto a disk
 # from a plan (partitioning, formatting, the copy, the boot files and
 # entry, fstab, settings, the user); setup and the installer.
-$(INSTALLATION_LIBRARY): $(FORMATTING_LIBRARY) $(CONFIGURATION_LIBRARY) $(CORE_LIBRARY) \
+$(INSTALLATION_LIBRARY): $(FORMATTING_LIBRARY) $(CONFIGURATION_LIBRARY) $(CORE_LIBRARY) $(DEVICES_LIBRARY) \
 		$(wildcard userland/lib/installation/*.pas)
 	@rm -rf $(INSTALLATION_LIBRARY_OBJECTS)
 	@mkdir -p $(INSTALLATION_LIBRARY_OBJECTS)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
 		-Fu$(CORE_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
-		-Fu$(PARTITIONS_LIBRARY_OBJECTS) -Fu$(FORMATTING_LIBRARY_OBJECTS) -Fuuserland/lib/installation \
+		-Fu$(PARTITIONS_LIBRARY_OBJECTS) -Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
+		-Fu$(DEVICES_LIBRARY_OBJECTS) -Fuuserland/lib/installation \
 		-FU$(INSTALLATION_LIBRARY_OBJECTS) userland/lib/installation/Installation.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libinstallation.so -o $@ \
 		$(INSTALLATION_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lformatting -lpartitions -lconfiguration \
-		-lcompression -lcoreutils -lcryptography -lsystem
+		-lcompression -ldevices -ljson -lcoreutils -lcryptography -lsystem
 
 # libxml: XML 1.0 and Namespaces in XML (a pull reader, SAX and a DOM
 # over one parser; push parsing, encodings, DTDs and validation, limits
@@ -983,7 +1068,7 @@ $(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURC
 # Programs that need more libraries than the usual three.
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
-GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest) \
+GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest crashtest) \
 	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlgallery terminal calculator imageviewer)
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage -lcompression \
 	-ldrawing
@@ -1010,13 +1095,13 @@ $(GRAPHICAL_SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS
 $(GRAPHICAL_SOUND_PROGRAMS): $(CONTROLS_LIBRARY) $(AUDIO_LIBRARY)
 # The desktop asks Bluetooth's pairing questions with libsystempanels'
 # dialogs (SystemPanels.BluetoothPairing).
-$(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_LIBRARIES := -lsystempanels -lcontrols -lwindowing -lconfiguration -lfont \
-	-limage -lcompression -ldrawing -laudio
+$(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_LIBRARIES := -lsystempanels -llogging -ljson -lcontrols -lwindowing \
+	-lconfiguration -lfont -limage -lcompression -ldrawing -laudio
 $(USER_PROGRAM_OUTPUT)/desktop: EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) \
-	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS)
-$(USER_PROGRAM_OUTPUT)/desktop: $(SYSTEM_PANELS_LIBRARY)
+	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS) -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
+$(USER_PROGRAM_OUTPUT)/desktop: $(SYSTEM_PANELS_LIBRARY) $(LOGGING_LIBRARY)
 # The Control Panel and the task manager share libsystempanels (the
 # Control Panel sets the sound outputs too).
 SYSTEM_PANEL_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,controlpanel taskmanager)
@@ -1070,18 +1155,19 @@ $(FORMATTING_PROGRAMS): $(FORMATTING_LIBRARY)
 # setup installs the system on a disk through libinstallation.
 INSTALLATION_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,setup)
 $(INSTALLATION_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -linstallation -lformatting -lpartitions -lconfiguration \
-	-lcompression
+	-lcompression -ldevices -ljson
 $(INSTALLATION_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
-	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS)
+	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS) \
+	-Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
 $(INSTALLATION_PROGRAMS): $(INSTALLATION_LIBRARY)
 # The graphical installer: libinstallation under libcontrols.
 INSTALLER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,installer)
 $(INSTALLER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -linstallation -lformatting -lpartitions -lcontrols -lwindowing \
-	-lconfiguration -lfont -limage -lcompression -ldrawing
+	-lconfiguration -lfont -limage -lcompression -ldrawing -ldevices -ljson
 $(INSTALLER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
 	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
 	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
-	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS)
+	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
 $(INSTALLER_PROGRAMS): $(INSTALLATION_LIBRARY) $(CONTROLS_LIBRARY)
 # pkg installs packages (tar.zst, read by libarchive) and fetches
 # repositories through libhttp; its units are in userland/commands/pkg.
@@ -1154,6 +1240,56 @@ $(LOGGING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lconfiguration
 $(LOGGING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(LOGGING_PROGRAMS): $(LOGGING_LIBRARY) $(CONFIGURATION_LIBRARY)
+# Smart cards: the smart card service and the smartcard command share
+# its messages and client (userland/system/smartcardservice).
+SMARTCARD_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,smartcardservice smartcard)
+$(SMARTCARD_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/smartcardservice
+$(SMARTCARD_PROGRAMS): $(wildcard userland/system/smartcardservice/*.pas)
+# Fingerprints: the fingerprint service, the fingerprint command and
+# login (which verifies a user with fingers enrolled) share its messages
+# and client (userland/system/fingerprintservice).
+FINGERPRINT_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,fingerprintservice fingerprint login)
+$(FINGERPRINT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/fingerprintservice
+$(FINGERPRINT_PROGRAMS): $(wildcard userland/system/fingerprintservice/*.pas)
+# Printing and scanning: the print service renders documents through
+# libpdf and libimage; print and scan speak its protocol and share its
+# IPP, HTTP and raster units (userland/system/printservice).
+PRINTING_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,printservice print scan)
+$(PRINTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lpdf -lfont -limage -ltls -lcompression -ldrawing
+$(PRINTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/printservice -Fu$(PDF_LIBRARY_OBJECTS) \
+	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS)
+$(PRINTING_PROGRAMS): $(PDF_LIBRARY) $(IMAGE_LIBRARY) $(TLS_LIBRARY) $(wildcard userland/system/printservice/*.pas)
+# The devices command and hwreport read the machine's devices and write
+# the hardware report through libdevices; the driver service keeps each
+# boot's devices with it, and drivers is the devices command's other half.
+DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport drivers)
+$(DEVICES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson
+$(DEVICES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
+$(DEVICES_PROGRAMS): $(DEVICES_LIBRARY)
+# The Device Manager shows them.
+DEVICE_MANAGER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,devicemanager)
+# Its actions are made as an administrator through libsystempanels.
+$(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson -lsystempanels -lcontrols -lwindowing \
+	-lconfiguration -lfont -limage -lcompression -ldrawing
+$(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
+	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
+	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+	-Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS)
+$(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY) $(SYSTEM_PANELS_LIBRARY)
+# The driver host runs a user-mode driver with libdriver, the driver
+# service reads the packages' manifests with it (Driver.Manifest); the
+# drivers command and drivertest only need the Abi.
+DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost)
+$(DRIVER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver
+$(DRIVER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS)
+$(DRIVER_PROGRAMS): $(DRIVER_LIBRARY)
+# The driver service also keeps each boot's devices (libdevices).
+DRIVER_SERVICE_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverservice)
+$(DRIVER_SERVICE_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver -ldevices -ljson
+$(DRIVER_SERVICE_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS) -Fu$(DEVICES_LIBRARY_OBJECTS) \
+	-Fu$(JSON_LIBRARY_OBJECTS)
+$(DRIVER_SERVICE_PROGRAMS): $(DRIVER_LIBRARY) $(DEVICES_LIBRARY)
 # jsonformat checks and prints JSON through libjson.
 JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
 $(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson
@@ -1204,9 +1340,12 @@ $(CLIPBOARD_PROGRAMS): $(CONTROLS_LIBRARY) $(IMAGE_LIBRARY)
 # The system settings service keeps what it changes in the settings and
 # sets the sound outputs.
 SYSTEM_SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,systemsettings)
-$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration
-$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS)
-$(SYSTEM_SETTINGS_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
+# The Device Manager's kept actions (libdevices) are made here for
+# anyone but root.
+$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration -ldevices -ljson
+$(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
+	-Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
+$(SYSTEM_SETTINGS_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY) $(DEVICES_LIBRARY)
 # The wireless service and the simulated access points use libwireless
 # (WPA2, SAE, OWE).
 WIRELESS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,wireless wifisim)
@@ -1215,10 +1354,15 @@ $(WIRELESS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WIRELESS_LIBRARY_OBJECTS) -Fu$
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(WIRELESS_PROGRAMS): $(WIRELESS_LIBRARY) $(CONFIGURATION_LIBRARY)
 # The Bluetooth service moves the default sound output to Bluetooth
-# headphones while they play (libaudio's Audio.Outputs).
+# headphones while they play (libaudio's Audio.Outputs). Its profiles
+# share the stack's pure units with the kernel (kernel/bluetooth: the
+# packet reader and writer, the SBC codec information and AVDTP's
+# numbers), as the host tests do.
 $(USER_PROGRAM_OUTPUT)/bluetoothservice: EXTRA_PROGRAM_LIBRARIES := -laudio
-$(USER_PROGRAM_OUTPUT)/bluetoothservice: EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS)
-$(USER_PROGRAM_OUTPUT)/bluetoothservice: $(AUDIO_LIBRARY)
+$(USER_PROGRAM_OUTPUT)/bluetoothservice: EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fukernel/bluetooth
+$(USER_PROGRAM_OUTPUT)/bluetoothservice: $(AUDIO_LIBRARY) kernel/bluetooth/Bluetooth.A2dpCodec.pas \
+	kernel/bluetooth/Bluetooth.Packets.pas kernel/bluetooth/Bluetooth.SbcFrames.pas \
+	kernel/bluetooth/Bluetooth.SbcTables.pas kernel/bluetooth/Bluetooth.Definitions.pas
 # mediaplay plays and checks media files through libmedia, on the audio
 # device of libaudio, with libvideo's VP8 and VP9 decoders.
 MEDIA_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,mediaplay)
@@ -1266,6 +1410,12 @@ $(ARCADE_GAME_PROGRAMS): $(CONTROLS_LIBRARY) $(AUDIO_LIBRARY) $(wildcard userlan
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS)
 $(SOUND_PROGRAMS): $(AUDIO_LIBRARY)
+# equalizer: the outputs' equalizers, with the user's own presets
+# (libconfiguration).
+EQUALIZER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,equalizer)
+$(EQUALIZER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration
+$(EQUALIZER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS)
+$(EQUALIZER_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
 
 # Compiles program $* from $< (its other units in PROGRAM_FOLDER_$*) and
 # links it as $@: a /bin program or a program folder's executable.
@@ -1340,9 +1490,16 @@ $(FIRST_BOOT_STAMP):
 	@rm -f $(BUILD_DIRECTORY)/first-boot-yes.stamp $(BUILD_DIRECTORY)/first-boot-no.stamp
 	@touch $@
 
-$(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
+# The kernel's modules go on the system volume (/lib/modules/VERSION): the
+# stamp changes when one of them does (scripts/build-modules.py).
+$(MODULE_DIRECTORY)/modules.stamp: $(KERNEL_ELF) ;
+
+$(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh \
+		$(MODULE_DIRECTORY)/modules.stamp $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
-		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS)
+		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS) \
+		$(wildcard kernel/parity/*.toml)
 	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
 		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" FIRST_BOOT="$(FIRST_BOOT)" PORTS_IMAGE_ROOT="$(SYSTEM_DISK_PORTS_ROOT)" \
+		KERNEL_MODULE_DIRECTORY="$(MODULE_DIRECTORY)/lib/modules" \
 		scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@

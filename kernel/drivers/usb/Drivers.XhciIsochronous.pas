@@ -62,33 +62,10 @@ interface
 uses
   Io.Dma,
   Drivers.XhciTrbs,
+  Drivers.UsbIsochronous,
   Drivers.XhciIsochronousTracking;
 
-const
-  { An audio output's packets in flight (one a millisecond). }
-  PacketsInFlight = 24;
-  MaximumPacketPieces = 2;
-
 type
-  TIsochronousPacket = record
-    PieceCount: Integer;
-    { Each piece's physical address (for the cache maintenance of OUT
-      pieces) and the address the controller is given (from the
-      buffer's DeviceAddress: a device address of its own where the
-      IOMMU translates). }
-    Physical: array[0..MaximumPacketPieces - 1] of QWord;
-    DeviceAddress: array[0..MaximumPacketPieces - 1] of QWord;
-    Length: array[0..MaximumPacketPieces - 1] of LongWord;
-    Tag: QWord;
-  end;
-
-  TIsochronousRoutines = record
-    { Fills Packet with the next one; False if there is none now. }
-    NextPacket: function(Context: Pointer; out Packet: TIsochronousPacket): Boolean;
-    { A packet finished: Length bytes moved (IN: arrived). }
-    PacketDone: procedure(Context: Pointer; Tag: QWord; Status: TIsochronousPacketStatus; Length: LongWord);
-  end;
-
   { What the stream needs of its endpoint. }
   TIsochronousShape = record
     IsInput: Boolean;
@@ -133,12 +110,17 @@ procedure FinishStoppedIsochronousStream(var Stream: TIsochronousStream);
 { The controller dropped what was queued (a reset, waking from suspend):
   forgotten, nobody told, and the stream stops. }
 procedure ForgetIsochronousStream(var Stream: TIsochronousStream);
+{ The stream is closed (after FinishStoppedIsochronousStream): its
+  owner's routines and context are forgotten, so that nothing names a
+  driver's module that may be unloaded. }
+procedure ReleaseIsochronousStream(var Stream: TIsochronousStream);
 
 implementation
 
 uses
   Runtime.Memory,
-  Memory.Layout;
+  Memory.Layout,
+  Drivers.XhciTransfers;
 
 const
   { Start the transfer descriptor as soon as possible. }
@@ -181,9 +163,16 @@ var
   Total: LongWord;
   BurstCount: LongWord;
   LastBurstPacketCount: LongWord;
+  Before: LongWord;
+  InterfaceVersion: Word;
 begin
   Result := 0;
   Total := 0;
+  Before := 0;
+  if Stream.Shape.IsVersionOneOrLater then
+    InterfaceVersion := $100
+  else
+    InterfaceVersion := $96;
   for Piece := 0 to Packet.PieceCount - 1 do
     Total := Total + Packet.Length[Piece];
   IsochronousBurstFields(Stream.Shape.IsSuperSpeed, Stream.Shape.IsVersionOneOrLater, Stream.Shape.MaximumPacket,
@@ -205,10 +194,13 @@ begin
       if ((Stream.Queued + 1) mod QWord(Stream.Shape.InterruptEvery)) <> 0 then
         Control := Control or TrbBlockEventInterrupt;
     end;
-    { TD Size 0: no packets follow this TRB's in the descriptor beyond
-      what its own length says (the last TRB's is always 0). }
+    { TD Size: the packets still to come after this TRB's bytes
+      (xhci_td_remainder; a packet split over two pieces has one left
+      after the first, and a 0.96 controller counts bytes over 1 KiB). }
     Result := EnqueueTrb(Stream.Ring^, PreparePiece(Stream, Packet.Physical[Piece], Packet.DeviceAddress[Piece], Packet.Length[Piece]),
-      Packet.Length[Piece], Control);
+      Packet.Length[Piece] or XhciTdSizeField(InterfaceVersion, Total, Before, Packet.Length[Piece],
+      Stream.Shape.MaximumPacket, Piece = Packet.PieceCount - 1), Control);
+    Before := Before + Packet.Length[Piece];
   end;
   Inc(Stream.Queued);
 end;
@@ -252,6 +244,13 @@ procedure FinishStoppedIsochronousStream(var Stream: TIsochronousStream);
 begin
   Stream.Streaming := False;
   StopIsochronousPackets(Stream.Tracking, @PacketFinished, @Stream);
+end;
+
+procedure ReleaseIsochronousStream(var Stream: TIsochronousStream);
+begin
+  Stream.Streaming := False;
+  ZeroMemory(@Stream.Routines, SizeOf(Stream.Routines));
+  Stream.Context := nil;
 end;
 
 procedure ForgetIsochronousStream(var Stream: TIsochronousStream);

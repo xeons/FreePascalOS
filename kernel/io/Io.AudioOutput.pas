@@ -66,6 +66,37 @@
   driver's interrupt queues a deferred call that calls
   AudioPeriodsElapsed (a spin lock and events), the rest is threads.
 
+  An output whose device goes (a USB headset unplugged) is unregistered
+  (UnregisterAudioOutput): the hardware is left alone from then on, its
+  ring is freed and /dev/audioN leaves /dev; the streams that follow
+  the default move to another output, if there is one, and writes on
+  the others fail (ErrorNoDevice). Its place, records and monitor stay
+  for the next output registered, which takes them again (audioN once
+  more): what an output's driver holds (its ring, its /dev entry and
+  the audio ledger entry) is given back, the rest is the system's (the
+  resource ledger, docs/architecture/resource-ledger.md).
+
+  Kept across a restart or a swap (migration phase 7, the design's open
+  question 4: docs/architecture/driver-framework-recovery.md, "As built
+  (phase 7)"): when its node stops to start again (a restart, a
+  recovery, a module's reload) the output is held (the class hold,
+  Io.DeviceClassHolds) before its driver's removal unregisters it. A held
+  output that goes keeps everything but the driver's: its streams stay
+  on it (/dev/audio's too: the default does not move), its /dev entry
+  stays listed, writes wait instead of failing, and the next output the
+  same node registers takes it back (same number, streams, volume and
+  monitor) and plays on from the streams' queues. If the node's start
+  does not register it again (SettleClassDevicesOfNode), it goes as
+  above: the streams that follow the default move, the others fail.
+
+  Equalizer. Each output has an equalizer for each of its routes
+  (AudioRoute*: an HD Audio codec's speakers, headphones and line out;
+  the main route for an output with one), off until the system settings
+  service gives the one kept (ControlAudioSetEqualizer); the driver
+  says which route sounds now (SetAudioOutputRoute: headphones plugged
+  in) and the mixer runs that route's equalizer (Io.AudioEqualizer) on
+  the sum of the streams, before the output's volume and the clip.
+
   Everyone may change the volumes, the mute and the default, as anyone
   at the machine could turn its knobs; the system settings service
   gives the remembered ones at start, and the Bluetooth service makes
@@ -138,18 +169,61 @@ type
   nil if memory is short. }
 function RegisterAudioOutput(const Routines: TAudioDriverRoutines; Context: Pointer;
   Dma: PDmaAttributes = nil): PAudioOutput;
+{ The output's device went (its driver's removal; passive level): see
+  the unit's comment. The driver's routines are not called once this
+  returns, so its context may be freed. }
+procedure UnregisterAudioOutput(Output: PAudioOutput);
 { One zeroed page of a ring, with or without Dma as RegisterAudioOutput
   says (Io.AudioInput's rings too). False if memory is short. }
 function AllocateAudioPeriod(Dma: PDmaAttributes; out Address: PByte; out Physical: QWord;
   out DeviceAddress: QWord): Boolean;
+{ Gives back a page AllocateAudioPeriod took (IsDma: it was given Dma). }
+procedure FreeAudioPeriod(IsDma: Boolean; Address: PByte; Physical, DeviceAddress: QWord);
 { For the driver, at dispatch level or below: the hardware went on (it
   interrupted). }
 procedure AudioPeriodsElapsed(Output: PAudioOutput);
-{ How many outputs registered (they do while the system starts). }
+{ For a driver that reads the ring itself as its clock goes (Bluetooth):
+  how many frames the mixer has written since the output started (it
+  must not read past them: the ring holds older sound there). }
+function AudioFramesMixed(Output: PAudioOutput): QWord;
+{ How many outputs registered. }
 function AudioOutputCount: Integer;
 { The mixer: a system thread runs this, if there are outputs; it never
   returns. }
 procedure RunAudioMixer(Context: Pointer);
+
+type
+  TAudioThreadKind = (AudioThreadMixer, AudioThreadCapture);
+  TAudioThreadStarter = procedure(Kind: TAudioThreadKind);
+
+{ The start-up's (Kernel.Startup), once threads can be made: starts the
+  mixer if there are outputs and the capture thread if there are
+  inputs; an output or input registered later (its driver a module
+  loaded once the system volume is there, a Bluetooth headset) has its
+  thread started as it registers. }
+procedure SetAudioThreadStarter(Starter: TAudioThreadStarter);
+{ For Io.AudioInput: Kind's thread runs, if threads can be made yet. }
+procedure AskForAudioThread(Kind: TAudioThreadKind);
+{ The sound registration lock (docs/architecture/sound.md, "Registering
+  and its lock"), as Linux's sound_mutex over snd_minors[]: it keeps the
+  outputs' and inputs' tables, their numbers and the /dev names that
+  move with them (/dev/audioN, audiomonitorN, audioinN) one
+  registration's at a time. RegisterAudioOutput, UnregisterAudioOutput,
+  RegisterAudioInput and DetachAudioInput take it; an open takes it to
+  find its device's output or input. It nests inside the binding lock
+  (a driver's start registers under it) and outside the device table's
+  and namespace's locks and every lock of the mixer and the capture
+  thread (the placement lock, an output's or input's streams lock),
+  which never take it. Recursive (an output's registration makes its
+  monitor input under it). The start-up's, before any driver starts. }
+procedure InitializeAudioRegistration;
+procedure AcquireAudioRegistration;
+procedure ReleaseAudioRegistration;
+{ For the driver: where the output sounds now (AudioRoute*), so the
+  mixer runs that route's equalizer. At dispatch level or below. }
+procedure SetAudioOutputRoute(Output: PAudioOutput; Route: LongWord);
+{ For the driver: what the hardware is (ControlAudioGetHardwareId). }
+procedure SetAudioOutputHardwareId(Output: PAudioOutput; HardwareId: QWord);
 
 implementation
 
@@ -161,15 +235,22 @@ uses
   Memory.Layout,
   Memory.PhysicalPages,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Threads,
   Kernel.Events,
   Kernel.PriorityBoosts,
   Kernel.Mutex,
+  Runtime.Atomic,
   Io.AudioStreams,
   Io.AudioInput,
   Io.AudioVolume,
+  Io.AudioEqualizer,
+  Io.Lights,
+  Io.RuntimePower,
+  Io.DeviceClassHolds,
   Debug.Output;
 
 type
@@ -196,6 +277,9 @@ type
     Played: QWord;      { periods the hardware moved past }
     Mixed: QWord;       { periods written }
     IsPlaying: Boolean;
+    { The node of the driver that registered it (its ledger owner):
+      held while the output plays (runtime power). }
+    OwnerNode: LongWord;
     SilentPeriods: LongWord;
     PeriodDone: TEvent;
     MasterVolume: LongWord;
@@ -205,12 +289,37 @@ type
     Monitor: PAudioInput;
     { N of /dev/audioN. }
     Number: Integer;
+    { Its device went (UnregisterAudioOutput): nothing plays, its place
+      is taken by the next output registered. }
+    IsGone: Boolean;
+    { Its node stopped to start again: gone, it waits for that node's
+      next registration (see the unit's comment). }
+    Held: Boolean;
+    { The ring's pages are DMA buffers (registered with attributes). }
+    RingIsDma: Boolean;
+    { Guards Equalizers, Route and EqualizerChanged (the controls and the
+      driver against the mixer). }
+    EqualizerLock: TSpinLock;
+    { What each route's equalizer is set to. }
+    Equalizers: array[0..AudioRouteCount - 1] of TAbiAudioEqualizer;
+    Route: LongWord;
+    { The mixer is to load the route's equalizer (it, or the route,
+      changed); RouteChanged: start it afresh. }
+    EqualizerChanged: Boolean;
+    RouteChanged: Boolean;
+    HardwareId: QWord;
+    { The mixer's own: the equalizer that runs. }
+    Equalizer: TAudioEqualizerState;
   end;
 
 var
   AudioDriver: PDriverObject;
   Outputs: array[0..MaximumOutputs - 1] of PAudioOutput;
-  OutputCount: Integer;
+  { How many of Outputs are there (OutputCount): the mixer, suspend and
+    the controls read it without the registration lock, so it is stored
+    with release once the entry and its records are written, and read
+    with acquire (Linux's smp_store_release / smp_load_acquire). }
+  PublishedOutputCount: PtrUInt;
   MixerWake: TEvent;
   { Suspend to RAM: the mixer leaves the hardware alone meanwhile. }
   MixingSuspended: Boolean;
@@ -222,6 +331,30 @@ var
   PlacementLock: TMutex;
   { The monitor of what plays on /dev/audio (/dev/audiomonitor). }
   DefaultMonitor: PAudioInput;
+  RegistrationLock: TMutex;
+
+function OutputCount: Integer;
+begin
+  Result := Integer(AtomicLoad(PublishedOutputCount));
+end;
+
+procedure RegisterOutputHolds; forward;
+
+procedure InitializeAudioRegistration;
+begin
+  InitializeMutex(RegistrationLock);
+  RegisterOutputHolds;
+end;
+
+procedure AcquireAudioRegistration;
+begin
+  AcquireMutex(RegistrationLock);
+end;
+
+procedure ReleaseAudioRegistration;
+begin
+  ReleaseMutex(RegistrationLock);
+end;
 
 function StateOf(Output: PAudioOutput): POutputState;
 begin
@@ -275,6 +408,35 @@ begin
   SignalEvent(MixerWake);
 end;
 
+function AudioFramesMixed(Output: PAudioOutput): QWord;
+begin
+  { Written by the mixer only; a 64-bit read is whole. }
+  Result := StateOf(Output)^.Mixed * AudioPeriodFrames;
+end;
+
+{ Takes the route's equalizer into the one the mixer runs, if it or the
+  route changed. On the mixer's thread. }
+procedure FollowEqualizer(State: POutputState);
+var
+  PreviousLevel: TPriorityLevel;
+  Settings: TAbiAudioEqualizer;
+  Changed, Restart: Boolean;
+begin
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  Changed := State^.EqualizerChanged;
+  Restart := State^.RouteChanged;
+  if Changed then
+    Settings := State^.Equalizers[State^.Route];
+  State^.EqualizerChanged := False;
+  State^.RouteChanged := False;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+  if not Changed then
+    Exit;
+  LoadAudioEqualizer(State^.Equalizer, Settings);
+  if Restart then
+    ResetAudioEqualizer(State^.Equalizer);
+end;
+
 { Mixes every stream into period Index of the ring. Caller holds the
   streams lock. }
 procedure MixPeriod(Output: PAudioOutput; Index: QWord);
@@ -303,6 +465,8 @@ begin
     SignalEventWithBoost(Stream^.SpaceFreed, BoostSound);
     Stream := Stream^.Next;
   end;
+  FollowEqualizer(State);
+  RunAudioEqualizer(State^.Equalizer, State^.Mix, AudioPeriodFrames);
   Samples := PSmallInt(Output^.Periods[Index mod AudioPeriodCount]);
   { Hardware without a volume control: the master volume scales the
     sum, by the curve every output's volume follows (Io.AudioVolume). }
@@ -350,10 +514,18 @@ end;
 procedure SetPlaying(State: POutputState; Playing: Boolean);
 var
   PreviousLevel: TPriorityLevel;
+  Changed: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(State^.Lock);
+  Changed := State^.IsPlaying <> Playing;
   State^.IsPlaying := Playing;
   ReleaseSpinLock(State^.Lock, PreviousLevel);
+  { A stream playing holds the device. }
+  if Changed then
+    if Playing then
+      HoldDeviceForClass(State^.OwnerNode)
+    else
+      ReleaseDeviceForClass(State^.OwnerNode);
 end;
 
 { Keeps the ring ahead of the hardware; starts and stops it. }
@@ -364,6 +536,13 @@ var
 begin
   State := StateOf(Output);
   AcquireMutex(State^.StreamsLock);
+  { Its driver went while the mixer came here (UnregisterAudioOutput
+    freed the ring under this lock): nothing to mix into. }
+  if State^.IsGone then
+  begin
+    ReleaseMutex(State^.StreamsLock);
+    Exit;
+  end;
   if not State^.IsPlaying then
   begin
     if AnyStreamHasData(State) then
@@ -371,6 +550,8 @@ begin
       State^.Played := 0;
       State^.Mixed := 0;
       State^.SilentPeriods := 0;
+      { What the filters held from the last time is long past. }
+      ResetAudioEqualizer(State^.Equalizer);
       while State^.Mixed < MixAheadPeriods do
       begin
         MixPeriod(Output, State^.Mixed);
@@ -484,7 +665,8 @@ begin
     begin
       FollowDefaultOutput;
       for Index := 0 to OutputCount - 1 do
-        ServiceOutput(Outputs[Index]);
+        if not StateOf(Outputs[Index])^.IsGone then
+          ServiceOutput(Outputs[Index]);
     end;
   end;
 end;
@@ -556,8 +738,8 @@ begin
     { Moved meanwhile: wait on the new output. }
     if PAudioOutput(Stream^.Output) <> Output then
       Continue;
-    { A paused stream would never empty. }
-    if Stream^.Paused then
+    { A paused stream would never empty, nor one whose output went. }
+    if Stream^.Paused or (State^.IsGone and not State^.Held) then
       Exit;
     if (StreamQueuedBytes(Stream) = 0) and
        (not State^.IsPlaying or (State^.Played > Stream^.LastSoundPeriod)) then
@@ -598,8 +780,12 @@ begin
   Stream := CreateAudioStream(AudioOutputRate);
   if Stream = nil then
     Exit(ErrorOutOfMemory);
-  AcquireMutex(PlacementLock);
+  { /dev/audioN is found once CreateDevice listed it, before its
+    registration gave it its output (and let go of this lock). }
+  AcquireAudioRegistration;
   Output := OutputOfDevice(Device);
+  ReleaseAudioRegistration;
+  AcquireMutex(PlacementLock);
   Stream^.FollowsDefault := Output = nil;
   if Output = nil then
     Output := Outputs[DefaultOutput];
@@ -650,6 +836,25 @@ begin
   Result := ErrorNone;
   while Done + Stream^.BytesPerFrame <= Request.Length do
   begin
+    { Its output went (a stream of /dev/audio is moved off it by the
+      mixer, if there is another output). }
+    if StateOf(OutputOfStream(Stream))^.IsGone then
+    begin
+      { Held for its node's next driver: the write waits for it. }
+      if StateOf(OutputOfStream(Stream))^.Held then
+      begin
+        if WaitForEventWithOptions(Stream^.SpaceFreed, 100, True) = WaitAlerted then
+        begin
+          if Done = 0 then
+            Result := ErrorInterrupted;
+          Break;
+        end;
+        Continue;
+      end;
+      if Done = 0 then
+        Result := ErrorNoDevice;
+      Break;
+    end;
     ResetEvent(Stream^.SpaceFreed);
     Taken := QueueStreamData(Stream, PByte(Request.Buffer) + Done, Request.Length - Done);
     Done := Done + Taken;
@@ -662,6 +867,35 @@ begin
     end;
   end;
   Request.Information := Int64(Done);
+end;
+
+{ ControlAudioGetEqualizer and ...Set: the record is the request's
+  buffer. }
+function ControlEqualizer(State: POutputState; var Request: TIoRequest): LongInt;
+var
+  Settings: PAbiAudioEqualizer;
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Request.Buffer = nil) or (Request.Length <> SizeOf(TAbiAudioEqualizer)) then
+    Exit(ErrorInvalidArgument);
+  Settings := PAbiAudioEqualizer(Request.Buffer);
+  if Settings^.Route >= AudioRouteCount then
+    Exit(ErrorInvalidArgument);
+  if Request.ControlCode = ControlAudioGetEqualizer then
+  begin
+    PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+    Settings^ := State^.Equalizers[Settings^.Route];
+    ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+    Exit(ErrorNone);
+  end;
+  if not AudioEqualizerSettingsValid(Settings^) then
+    Exit(ErrorInvalidArgument);
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  State^.Equalizers[Settings^.Route] := Settings^;
+  if Settings^.Route = State^.Route then
+    State^.EqualizerChanged := True;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+  Result := ErrorNone;
 end;
 
 function ControlAudioDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
@@ -711,8 +945,12 @@ begin
       else
       begin
         State^.MasterVolume := LongWord(Argument);
+        { Under the streams lock: an output being unregistered no longer
+          calls its driver. }
+        AcquireMutex(State^.StreamsLock);
         if Assigned(Output^.Routines.SetVolume) then
           Output^.Routines.SetVolume(Output^.Context, State^.MasterVolume);
+        ReleaseMutex(State^.StreamsLock);
       end;
     ControlAudioGetMute:
       Request.Information := Ord(State^.Muted);
@@ -720,11 +958,15 @@ begin
       if Argument > 1 then
         Result := ErrorInvalidArgument
       else
+      begin
         State^.Muted := Argument = 1;
+        { ledtrig-audio's audio-mute: the mute lights follow it. }
+        SetLightTriggerState('audio-mute', State^.Muted);
+      end;
     ControlAudioGetDefaultOutput:
       Request.Information := DefaultOutput;
     ControlAudioSetDefaultOutput:
-      if Argument >= QWord(OutputCount) then
+      if (Argument >= QWord(OutputCount)) or StateOf(Outputs[Argument])^.IsGone then
         Result := ErrorNotFound
       else
       begin
@@ -736,6 +978,12 @@ begin
       Request.Information := State^.Number;
     ControlAudioGetKind:
       Request.Information := Output^.Routines.Kind;
+    ControlAudioGetEqualizer, ControlAudioSetEqualizer:
+      Result := ControlEqualizer(State, Request);
+    ControlAudioGetRoute:
+      Request.Information := State^.Route;
+    ControlAudioGetHardwareId:
+      Request.Information := Int64(State^.HardwareId);
     ControlAudioGetQueued:
       Request.Information := StreamQueuedBytes(Stream);
     ControlAudioGetPosition:
@@ -760,7 +1008,378 @@ begin
   end;
 end;
 
-function RegisterAudioOutput(const Routines: TAudioDriverRoutines; Context: Pointer;
+{ An output's records and the mixer's buffer (nil if memory is short). }
+function CreateOutputRecords: PAudioOutput;
+var
+  State: POutputState;
+begin
+  State := POutputState(AllocateZeroedKernelMemory(SizeOf(TOutputState)));
+  Result := PAudioOutput(AllocateZeroedKernelMemory(SizeOf(TAudioOutput)));
+  if State <> nil then
+    State^.Mix := PInt64(AllocateKernelMemory(AudioPeriodFrames * 2 * SizeOf(Int64)));
+  if (State = nil) or (Result = nil) or (State^.Mix = nil) then
+  begin
+    if State <> nil then
+      FreeKernelMemory(State^.Mix);
+    FreeKernelMemory(State);
+    FreeKernelMemory(Result);
+    Exit(nil);
+  end;
+  Result^.State := State;
+end;
+
+{ Routines for an output whose device went: nothing to call. }
+procedure DoNothing(Context: Pointer);
+begin
+end;
+
+function NoPosition(Context: Pointer): LongWord;
+begin
+  Result := 0;
+end;
+
+procedure FreeAudioPeriod(IsDma: Boolean; Address: PByte; Physical, DeviceAddress: QWord);
+var
+  Buffer: TDmaBuffer;
+begin
+  if IsDma then
+  begin
+    ZeroMemory(@Buffer, SizeOf(Buffer));
+    Buffer.Address := Address;
+    Buffer.Physical := Physical;
+    Buffer.DeviceAddress := DeviceAddress;
+    Buffer.SizeInBytes := AudioPeriodBytes;
+    FreeDmaBuffer(Buffer);
+  end
+  else
+    FreePhysicalPage(Physical);
+end;
+
+{ The ring's pages given back (as AllocateAudioPeriod took them). }
+procedure FreeAudioRing(Output: PAudioOutput; IsDma: Boolean);
+var
+  Index: Integer;
+begin
+  for Index := 0 to AudioPeriodCount - 1 do
+  begin
+    if Output^.Periods[Index] = nil then
+      Continue;
+    FreeAudioPeriod(IsDma, Output^.Periods[Index], Output^.PeriodsPhysical[Index],
+      Output^.PeriodsDeviceAddress[Index]);
+    Output^.Periods[Index] := nil;
+    Output^.PeriodsPhysical[Index] := 0;
+    Output^.PeriodsDeviceAddress[Index] := 0;
+  end;
+end;
+
+procedure FinishGoneOutput(Output: PAudioOutput); forward;
+
+procedure UnregisterAudioOutputLocked(Output: PAudioOutput);
+var
+  State: POutputState;
+begin
+  State := StateOf(Output);
+  AcquireMutex(PlacementLock);
+  AcquireMutex(State^.StreamsLock);
+  if State^.IsGone then
+  begin
+    ReleaseMutex(State^.StreamsLock);
+    ReleaseMutex(PlacementLock);
+    Exit;
+  end;
+  if State^.IsPlaying then
+  begin
+    Output^.Routines.Stop(Output^.Context);
+    SetPlaying(State, False);
+  end;
+  State^.IsGone := True;
+  Output^.Routines.Start := @DoNothing;
+  Output^.Routines.Stop := @DoNothing;
+  Output^.Routines.Position := @NoPosition;
+  Output^.Routines.SetVolume := nil;
+  Output^.Routines.PeriodWritten := nil;
+  Output^.Context := nil;
+  FreeAudioRing(Output, State^.RingIsDma);
+  ReleaseMutex(State^.StreamsLock);
+  ReleaseMutex(PlacementLock);
+  LedgerGive(DeviceLedgerAudio, PtrUInt(Output));
+  if State^.Held then
+  begin
+    { Its streams and /dev entry wait for its node's next driver: the
+      entry is the kernel's meanwhile (the check after the removal
+      finds nothing of the node's left), the next driver's again. }
+    if Output^.Device <> nil then
+      LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Output^.Device), LedgerOwnerKernel);
+    DebugBeginMessage;
+    DebugWriteTag('audio');
+    DebugWrite('audio');
+    DebugWriteDecimal(State^.Number);
+    DebugWriteLine(' held for its driver''s return');
+    DebugEndMessage;
+    Exit;
+  end;
+  FinishGoneOutput(Output);
+end;
+
+{ What follows an output's going (the registration lock held): the
+  default moves, /dev/audioN leaves, its streams' writes fail. }
+procedure FinishGoneOutput(Output: PAudioOutput);
+var
+  State: POutputState;
+  Index: Integer;
+begin
+  State := StateOf(Output);
+  AcquireMutex(PlacementLock);
+  { The default moves to another output (the mixer moves the streams of
+    /dev/audio to it at its next pass). }
+  if Outputs[DefaultOutput] = Output then
+    for Index := 0 to OutputCount - 1 do
+      if not StateOf(Outputs[Index])^.IsGone then
+      begin
+        DefaultOutput := Index;
+        Break;
+      end;
+  ReleaseMutex(PlacementLock);
+  if Output^.Device <> nil then
+    UnlistDevice(Output^.Device);
+  Output^.Device := nil;
+  SignalEvent(State^.PeriodDone);
+  SignalEvent(MixerWake);
+  DebugBeginMessage;
+  DebugWriteTag('audio');
+  DebugWrite('audio');
+  DebugWriteDecimal(State^.Number);
+  DebugWriteLine(' went');
+  DebugEndMessage;
+end;
+
+procedure UnregisterAudioOutput(Output: PAudioOutput);
+begin
+  if Output = nil then
+    Exit;
+  AcquireAudioRegistration;
+  UnregisterAudioOutputLocked(Output);
+  ReleaseAudioRegistration;
+end;
+
+{ The place of an output that went, -1 if none. }
+function GoneOutputPlace: Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to OutputCount - 1 do
+    if StateOf(Outputs[Index])^.IsGone and not StateOf(Outputs[Index])^.Held then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ The place of an output held for Node, -1 if none. }
+function HeldOutputPlace(Node: LongWord): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to OutputCount - 1 do
+    if StateOf(Outputs[Index])^.IsGone and StateOf(Outputs[Index])^.Held and
+       (StateOf(Outputs[Index])^.OwnerNode = Node) then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ The class hold (Io.DeviceClassHolds): for a restart, Node's outputs are
+  held (their going keeps their streams); for an unbind nothing changes
+  (they go when the driver's removal unregisters them). }
+function HoldOutputsOfNode(Node: LongWord; Mode: TClassHoldMode; Milliseconds: QWord): Boolean;
+var
+  Index: Integer;
+begin
+  Result := True;
+  if Mode <> ClassHoldWait then
+    Exit;
+  AcquireAudioRegistration;
+  for Index := 0 to OutputCount - 1 do
+    if not StateOf(Outputs[Index])^.IsGone and (StateOf(Outputs[Index])^.OwnerNode = Node) then
+      StateOf(Outputs[Index])^.Held := True;
+  ReleaseAudioRegistration;
+end;
+
+{ Node's driver started (or none will): an output still held for it
+  goes as an unplugged one; one its driver kept (it did not go) is no
+  longer held. }
+procedure SettleOutputsOfNode(Node: LongWord);
+var
+  Index: Integer;
+  State: POutputState;
+begin
+  AcquireAudioRegistration;
+  for Index := 0 to OutputCount - 1 do
+  begin
+    State := StateOf(Outputs[Index]);
+    if not State^.Held or (State^.OwnerNode <> Node) then
+      Continue;
+    State^.Held := False;
+    if State^.IsGone then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('audio');
+      DebugWrite('audio');
+      DebugWriteDecimal(State^.Number);
+      DebugWriteLine(': its node''s driver did not register it again');
+      DebugEndMessage;
+      FinishGoneOutput(Outputs[Index]);
+    end;
+  end;
+  ReleaseAudioRegistration;
+end;
+
+const
+  OutputHoldRoutines: TClassHoldRoutines = (
+    Name: 'audio outputs';
+    Hold: @HoldOutputsOfNode;
+    Settle: @SettleOutputsOfNode;
+    DescribeUsers: nil;
+    Flush: nil);
+
+procedure RegisterOutputHolds;
+begin
+  RegisterClassHolds(@OutputHoldRoutines);
+end;
+
+{ Every route's equalizer off, the main route sounding. }
+procedure ResetEqualizers(State: POutputState);
+var
+  PreviousLevel: TPriorityLevel;
+  Route: LongWord;
+begin
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  for Route := 0 to AudioRouteCount - 1 do
+  begin
+    ZeroMemory(@State^.Equalizers[Route], SizeOf(TAbiAudioEqualizer));
+    State^.Equalizers[Route].Route := Route;
+    State^.Equalizers[Route].Preamp := LongWord(1) shl AudioEqualizerGainShift;
+  end;
+  State^.Route := AudioRouteMain;
+  State^.HardwareId := 0;
+  State^.EqualizerChanged := True;
+  State^.RouteChanged := True;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+end;
+
+procedure SetAudioOutputRoute(Output: PAudioOutput; Route: LongWord);
+var
+  State: POutputState;
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Output = nil) or (Route >= AudioRouteCount) then
+    Exit;
+  State := StateOf(Output);
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  if State^.Route <> Route then
+  begin
+    State^.Route := Route;
+    State^.EqualizerChanged := True;
+    State^.RouteChanged := True;
+  end;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+end;
+
+procedure SetAudioOutputHardwareId(Output: PAudioOutput; HardwareId: QWord);
+var
+  State: POutputState;
+  PreviousLevel: TPriorityLevel;
+begin
+  if Output = nil then
+    Exit;
+  State := StateOf(Output);
+  PreviousLevel := AcquireSpinLock(State^.EqualizerLock);
+  State^.HardwareId := HardwareId;
+  ReleaseSpinLock(State^.EqualizerLock, PreviousLevel);
+end;
+
+{ An output that went takes the new one's routines and ring (its
+  streams lock held, so the mixer is not in it). False if memory is
+  short (it stays gone). }
+function TakeGoneOutput(Output: PAudioOutput; const Routines: TAudioDriverRoutines; Context: Pointer;
+  Dma: PDmaAttributes): Boolean;
+var
+  State: POutputState;
+  Index: Integer;
+begin
+  State := StateOf(Output);
+  Result := True;
+  for Index := 0 to AudioPeriodCount - 1 do
+    if Result and not AllocateAudioPeriod(Dma, Output^.Periods[Index], Output^.PeriodsPhysical[Index],
+         Output^.PeriodsDeviceAddress[Index]) then
+      Result := False;
+  State^.RingIsDma := Dma <> nil;
+  if not Result then
+  begin
+    FreeAudioRing(Output, State^.RingIsDma);
+    Exit;
+  end;
+  Output^.Routines := Routines;
+  Output^.Context := Context;
+  State^.Played := 0;
+  State^.Mixed := 0;
+  State^.SilentPeriods := 0;
+  { Another device: its driver says its route and what it is; its
+    equalizers are given again by the settings service. }
+  ResetEqualizers(State);
+  State^.IsGone := False;
+end;
+
+{ A new output in a place an output that went left (audioN again). }
+function ReuseGoneOutput(Place: Integer; const Routines: TAudioDriverRoutines; Context: Pointer;
+  Dma: PDmaAttributes): PAudioOutput;
+const
+  EveryoneReadWrite = $1B6; { rw-rw-rw- }
+var
+  Output: PAudioOutput;
+  State: POutputState;
+  Taken: Boolean;
+  WasHeld: Boolean;
+  Name: array[0..15] of Char;
+begin
+  Result := nil;
+  Output := Outputs[Place];
+  State := StateOf(Output);
+  AcquireMutex(State^.StreamsLock);
+  WasHeld := State^.Held;
+  Taken := TakeGoneOutput(Output, Routines, Context, Dma);
+  if Taken then
+  begin
+    State^.OwnerNode := CurrentLedgerOwner;
+    State^.Held := False;
+  end;
+  ReleaseMutex(State^.StreamsLock);
+  if not Taken then
+    Exit;
+  if WasHeld and (Output^.Device <> nil) then
+  begin
+    { Its /dev entry stayed: the streams on it play on. }
+    LedgerHandOver(DeviceLedgerDeviceFile, PtrUInt(Output^.Device), CurrentLedgerOwner);
+    if Assigned(Routines.SetVolume) then
+      Routines.SetVolume(Context, State^.MasterVolume);
+    DebugBeginMessage;
+    DebugWriteTag('audio');
+    DebugWrite('audio');
+    DebugWriteDecimal(State^.Number);
+    DebugWriteLine(' taken back by its node''s driver');
+    DebugEndMessage;
+    SignalEvent(MixerWake);
+    Exit(Output);
+  end;
+  CopyText(@Name[0], 'audio', SizeOf(Name));
+  Name[5] := Char(Ord('0') + Place);
+  Name[6] := #0;
+  Output^.Device := CreateDevice(AudioDriver, @Name[0], DeviceKindCharacter, EveryoneReadWrite, 0);
+  if Output^.Device <> nil then
+    Output^.Device^.Extension := Output;
+  if Assigned(Routines.SetVolume) then
+    Routines.SetVolume(Context, State^.MasterVolume);
+  Result := Output;
+end;
+
+function RegisterAudioOutputLocked(const Routines: TAudioDriverRoutines; Context: Pointer;
   Dma: PDmaAttributes): PAudioOutput;
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }
@@ -769,9 +1388,12 @@ var
   State: POutputState;
   Index: Integer;
   Name: array[0..15] of Char;
+  Owner: TLedgerOwner;
+  PreviousOwner: TLedgerOwner;
 begin
   Result := nil;
-  if OutputCount = MaximumOutputs then
+  Owner := CurrentLedgerOwner;
+  if (OutputCount = MaximumOutputs) and (GoneOutputPlace < 0) and (HeldOutputPlace(Owner) < 0) then
     Exit;
   if AudioDriver = nil then
   begin
@@ -784,35 +1406,55 @@ begin
     InitializeEvent(MixerWake, EventKindSynchronization, False);
     InitializeMutex(PlacementLock);
   end;
+  if HeldOutputPlace(Owner) >= 0 then
+  begin
+    Result := ReuseGoneOutput(HeldOutputPlace(Owner), Routines, Context, Dma);
+    if Result <> nil then
+      LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
+    Exit;
+  end;
+  if GoneOutputPlace >= 0 then
+  begin
+    Result := ReuseGoneOutput(GoneOutputPlace, Routines, Context, Dma);
+    if Result <> nil then
+      LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
+    Exit;
+  end;
+  { The records, the mixer's buffer and the monitor are the system's
+    (kept for the next output in this place); the ring and /dev/audioN
+    are the driver's node's. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := CreateOutputRecords;
+  LeaveLedgerOwner(PreviousOwner);
+  if Result = nil then
+    Exit;
+  State := StateOf(Result);
   { audio0, audio1, ... (MaximumOutputs is under ten). }
   CopyText(@Name[0], 'audio', SizeOf(Name));
   Name[5] := Char(Ord('0') + OutputCount);
   Name[6] := #0;
-  State := POutputState(AllocateZeroedKernelMemory(SizeOf(TOutputState)));
-  Result := PAudioOutput(AllocateZeroedKernelMemory(SizeOf(TAudioOutput)));
-  if (State = nil) or (Result = nil) then
-    Exit(nil);
-  State^.Mix := PInt64(AllocateKernelMemory(AudioPeriodFrames * 2 * SizeOf(Int64)));
-  if State^.Mix = nil then
-    Exit(nil);
+  State^.RingIsDma := Dma <> nil;
   for Index := 0 to AudioPeriodCount - 1 do
     if not AllocateAudioPeriod(Dma, Result^.Periods[Index], Result^.PeriodsPhysical[Index],
          Result^.PeriodsDeviceAddress[Index]) then
       Exit(nil);
   Result^.Routines := Routines;
   Result^.Context := Context;
-  Result^.State := State;
   InitializeMutex(State^.StreamsLock);
   InitializeSpinLock(State^.Lock);
+  InitializeSpinLock(State^.EqualizerLock);
+  ResetEqualizers(State);
   InitializeEvent(State^.PeriodDone, EventKindNotification, False);
   State^.MasterVolume := DefaultMasterVolume;
   State^.Number := OutputCount;
+  State^.OwnerNode := Owner;
   Result^.Device := CreateDevice(AudioDriver, @Name[0], DeviceKindCharacter, EveryoneReadWrite, 0);
   if Result^.Device = nil then
     Exit(nil);
   Result^.Device^.Extension := Result;
   if Assigned(Routines.SetVolume) then
     Routines.SetVolume(Context, DefaultMasterVolume);
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   State^.Monitor := RegisterAudioMonitor(OutputCount);
   Outputs[OutputCount] := Result;
   if OutputCount = 0 then
@@ -824,7 +1466,50 @@ begin
     CreateDevice(AudioDriver, 'audio', DeviceKindCharacter, EveryoneReadWrite, 0);
     DefaultMonitor := RegisterDefaultAudioMonitor;
   end;
-  Inc(OutputCount);
+  LeaveLedgerOwner(PreviousOwner);
+  { Last: whoever reads the count then sees the entry, its records,
+    the monitor and, for the first, /dev/audio's. }
+  AtomicStore(PublishedOutputCount, PtrUInt(OutputCount + 1));
+  LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
+  AskForAudioThread(AudioThreadMixer);
+end;
+
+{ Two at once (a Bluetooth headset's from its thread, an HDMI port's from
+  a driver's start) would take the same number and place. }
+function RegisterAudioOutput(const Routines: TAudioDriverRoutines; Context: Pointer;
+  Dma: PDmaAttributes): PAudioOutput;
+begin
+  AcquireAudioRegistration;
+  Result := RegisterAudioOutputLocked(Routines, Context, Dma);
+  ReleaseAudioRegistration;
+end;
+
+var
+  ThreadStarter: TAudioThreadStarter;
+  ThreadStarted: array[TAudioThreadKind] of PtrUInt;
+
+{ The thread is the system's, not the node's whose driver registered
+  the first output (its stop must not find it in its ledger). }
+procedure AskForAudioThread(Kind: TAudioThreadKind);
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  if not Assigned(ThreadStarter) then
+    Exit;
+  if AtomicExchange(ThreadStarted[Kind], 1) <> 0 then
+    Exit;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  ThreadStarter(Kind);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
+procedure SetAudioThreadStarter(Starter: TAudioThreadStarter);
+begin
+  ThreadStarter := Starter;
+  if AudioOutputCount > 0 then
+    AskForAudioThread(AudioThreadMixer);
+  if AudioInputCount > 0 then
+    AskForAudioThread(AudioThreadCapture);
 end;
 
 end.

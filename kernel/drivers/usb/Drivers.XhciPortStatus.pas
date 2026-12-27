@@ -79,6 +79,9 @@ const
   LinkStateRecovery = 8;
   LinkStateHotReset = 9;
   LinkStateCompliance = 10;
+  { A USB 2 port's resume signaling (a device's remote wakeup), and the
+    value written to start it (xHCI 4.15.2). }
+  LinkStateResume = 15;
 
 type
   TRootPortAction = (

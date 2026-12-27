@@ -69,6 +69,11 @@ type
   (no fixed hardware). }
 function InitializeAcpiHardware: Boolean;
 function AcpiHardware: TAcpiHardware;
+{ What the FADT says of the buttons, without setting anything up: True
+  and whether the power and sleep buttons are fixed hardware (not
+  control method devices); False without an FADT or when it is
+  hardware reduced. }
+function ReadFixedButtons(out PowerButton, SleepButton: Boolean): Boolean;
 { Moves the machine from legacy mode into ACPI mode (SCI_EN). }
 function EnableAcpiMode: Boolean;
 
@@ -79,6 +84,12 @@ procedure WritePm1Enable(Bits: Word);
 { Writes the sleep types into the PM1a and PM1b control registers, then
   the same with SLP_EN: the machine enters that state. }
 procedure WriteSleepControl(TypeA, TypeB: Byte);
+{ Hardware-reduced ACPI's sleep (QEMU's microvm, and machines without
+  fixed hardware): the FADT's sleep status register's wake status
+  cleared, then SLP_TYP (bits 2-4) with SLP_EN (bit 5) written to its
+  sleep control register (Linux's acpi_hw_extended_sleep). False if the
+  FADT has no sleep control register; needs no InitializeAcpiHardware. }
+function WriteExtendedSleepControl(SleepType: Byte): Boolean;
 
 { GPE Number's status and enable bits (EnableGpe also from interrupt
   handlers). }
@@ -138,6 +149,13 @@ const
   OffsetExtendedPm1bControl = 184;
   OffsetExtendedGpe0 = 220;
   OffsetExtendedGpe1 = 232;
+  OffsetSleepControl = 244;
+  OffsetSleepStatus = 256;
+
+  ExtendedSleepTypeShift = 2;
+  ExtendedSleepTypeMask = $1C;
+  ExtendedSleepEnable = $20;
+  ExtendedWakeStatus = $80;
 
   FlagControlMethodPowerButton = 1 shl 4;
   FlagControlMethodSleepButton = 1 shl 5;
@@ -296,6 +314,30 @@ begin
   WriteRegister(Pm1bControl, 0, 2, ControlB or ControlSleepEnable);
 end;
 
+function WriteExtendedSleepControl(SleepType: Byte): Boolean;
+var
+  Table: PByte;
+  Saved: PByte;
+  Control: TRegister;
+  Status: TRegister;
+begin
+  Result := False;
+  Table := PByte(FindAcpiTable('FACP', 0));
+  if (Table = nil) or (PAcpiTableHeader(Table)^.Length < OffsetSleepStatus + 12) then
+    Exit;
+  Saved := Fadt;
+  Fadt := Table;
+  Control := FindRegister(OffsetSleepControl, 0);
+  Status := FindRegister(OffsetSleepStatus, 0);
+  Fadt := Saved;
+  if not RegisterPresent(Control) then
+    Exit;
+  WriteRegister(Status, 0, 1, ExtendedWakeStatus);
+  WriteRegister(Control, 0, 1, ((LongWord(SleepType) shl ExtendedSleepTypeShift) and ExtendedSleepTypeMask) or
+    ExtendedSleepEnable);
+  Result := True;
+end;
+
 { --- GPEs ------------------------------------------------------------------------ }
 
 { The block, and byte and bit in its status half, of GPE Number. }
@@ -375,6 +417,25 @@ begin
 end;
 
 { --- Setting up ------------------------------------------------------------------- }
+
+function ReadFixedButtons(out PowerButton, SleepButton: Boolean): Boolean;
+var
+  Table: PByte;
+  Flags: LongWord;
+begin
+  PowerButton := False;
+  SleepButton := False;
+  Result := False;
+  Table := PByte(FindAcpiTable('FACP', 0));
+  if (Table = nil) or (PAcpiTableHeader(Table)^.Length < OffsetFlags + 4) then
+    Exit;
+  Flags := PLongWord(Table + OffsetFlags)^;
+  if (Flags and FlagHardwareReduced) <> 0 then
+    Exit;
+  PowerButton := (Flags and FlagControlMethodPowerButton) = 0;
+  SleepButton := (Flags and FlagControlMethodSleepButton) = 0;
+  Result := True;
+end;
 
 function InitializeAcpiHardware: Boolean;
 var

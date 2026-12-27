@@ -15,7 +15,7 @@
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-  The table is Linux's __gen12_fw_ranges from
+  The tables are Linux's __gen12_fw_ranges and __gen9_fw_ranges from
   drivers/gpu/drm/i915/intel_uncore.c:
 
   Copyright 2013 Intel Corporation
@@ -41,8 +41,9 @@
 }
 
 {
-  Which forcewake domain a Gen12 register needs (docs/architecture/intel-graphics.md,
-  "Power"): with RC6 on, a register of a sleeping domain reads as zero
+  Which forcewake domain a Gen12 or Gen9 register needs
+  (docs/architecture/intel-graphics.md, "Power"; intel-graphics-gen9.md,
+  "The GT"): with RC6 on, a register of a sleeping domain reads as zero
   and drops writes, so an access outside the GT's busy time wakes the
   domains its offset lies in. Offsets above the table's end (the
   display, the interrupt registers at 190000h) and the "always on"
@@ -61,9 +62,12 @@ const
   ForcewakeMaskVideo0 = 4;
   ForcewakeMaskVideo2 = 8;
   ForcewakeMaskVideoEnhancement0 = 16;
+  ForcewakeMaskMedia = 32;
 
-{ The domains (mask) register Offset needs; 0: none. }
+{ The domains (mask) Gen12 register Offset needs; 0: none. }
 function ForcewakeMaskOf(Offset: LongWord): LongWord;
+{ The same for Gen9 (render, GT and media domains). }
+function Gen9ForcewakeMaskOf(Offset: LongWord): LongWord;
 
 implementation
 
@@ -80,6 +84,7 @@ const
   V0 = ForcewakeMaskVideo0;
   V2 = ForcewakeMaskVideo2;
   E0 = ForcewakeMaskVideoEnhancement0;
+  M = ForcewakeMaskMedia;
 
   RangeCount = 43;
   Gen12Ranges: array[0..RangeCount - 1] of TForcewakeRange = (
@@ -127,26 +132,70 @@ const
     (First: $1CC000; Last: $1CFFFF; Mask: V0),
     (First: $1D0000; Last: $1D3FFF; Mask: V2));
 
+  Gen9RangeCount = 32;
+  Gen9Ranges: array[0..Gen9RangeCount - 1] of TForcewakeRange = (
+    (First: $0; Last: $AFF; Mask: G),
+    (First: $B00; Last: $1FFF; Mask: 0),
+    (First: $2000; Last: $26FF; Mask: R),
+    (First: $2700; Last: $2FFF; Mask: G),
+    (First: $3000; Last: $3FFF; Mask: R),
+    (First: $4000; Last: $51FF; Mask: G),
+    (First: $5200; Last: $7FFF; Mask: R),
+    (First: $8000; Last: $812F; Mask: G),
+    (First: $8130; Last: $813F; Mask: M),
+    (First: $8140; Last: $815F; Mask: R),
+    (First: $8160; Last: $82FF; Mask: G),
+    (First: $8300; Last: $84FF; Mask: R),
+    (First: $8500; Last: $87FF; Mask: G),
+    (First: $8800; Last: $89FF; Mask: M),
+    (First: $8A00; Last: $8BFF; Mask: G),
+    (First: $8C00; Last: $8CFF; Mask: R),
+    (First: $8D00; Last: $93FF; Mask: G),
+    (First: $9400; Last: $97FF; Mask: R or M),
+    (First: $9800; Last: $AFFF; Mask: G),
+    (First: $B000; Last: $B47F; Mask: R),
+    (First: $B480; Last: $CFFF; Mask: G),
+    (First: $D000; Last: $D7FF; Mask: M),
+    (First: $D800; Last: $DFFF; Mask: G),
+    (First: $E000; Last: $E8FF; Mask: R),
+    (First: $E900; Last: $11FFF; Mask: G),
+    (First: $12000; Last: $13FFF; Mask: M),
+    (First: $14000; Last: $19FFF; Mask: G),
+    (First: $1A000; Last: $1E9FF; Mask: M),
+    (First: $1EA00; Last: $243FF; Mask: G),
+    (First: $24400; Last: $247FF; Mask: R),
+    (First: $24800; Last: $2FFFF; Mask: G),
+    (First: $30000; Last: $3FFFF; Mask: M));
 
-function ForcewakeMaskOf(Offset: LongWord): LongWord;
+function Search(const Ranges: array of TForcewakeRange; Offset: LongWord): LongWord;
 var
   Low: LongInt;
   High: LongInt;
   Middle: LongInt;
 begin
   Low := 0;
-  High := RangeCount - 1;
+  High := System.High(Ranges);
   while Low <= High do
   begin
     Middle := (Low + High) div 2;
-    if Offset < Gen12Ranges[Middle].First then
+    if Offset < Ranges[Middle].First then
       High := Middle - 1
-    else if Offset > Gen12Ranges[Middle].Last then
+    else if Offset > Ranges[Middle].Last then
       Low := Middle + 1
     else
-      Exit(Gen12Ranges[Middle].Mask);
+      Exit(Ranges[Middle].Mask);
   end;
   Result := 0;
+end;
+
+function ForcewakeMaskOf(Offset: LongWord): LongWord;
+begin
+  Result := Search(Gen12Ranges, Offset);
+end;
+
+function Gen9ForcewakeMaskOf(Offset: LongWord): LongWord;
+begin
+  Result := Search(Gen9Ranges, Offset);
 end;
 
 end.

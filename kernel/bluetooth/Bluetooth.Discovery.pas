@@ -57,6 +57,7 @@ uses
   Bluetooth.Controller,
   Bluetooth.Devices,
   Bluetooth.AdvertisingData,
+  Bluetooth.ConnectRules,
   Bluetooth.UserEvents;
 
 const
@@ -141,9 +142,18 @@ end;
 
 procedure StopScan;
 begin
+  { hci_stop_discovery_sync: the inquiry, the LE scan, and a name
+    request that is paging (the controller pages one device at a time,
+    so a Create Connection behind it waits or times out). }
   if InquiryRunning then
     QueueCommand(OpInquiryCancel, nil, 0);
   InquiryRunning := False;
+  if NameAsked <> nil then
+  begin
+    QueueCommand(OpRemoteNameRequestCancel, @NameAsked^.Address[0], 6);
+    NameAsked^.NameAsked := False;
+    NameAsked := nil;
+  end;
   if LeScanning then
     SetLeScan(False);
   FinishScan;
@@ -169,7 +179,8 @@ begin
     Exit;
   Device^.ClassOfDevice := ClassOfDevice;
   Device^.PageScanRepetition := PageScanRepetition;
-  Device^.ClockOffset := ClockOffset or $8000;
+  Device^.ClockOffset := ClockOffset;
+  Device^.InquiryAt := UptimeMilliseconds;
   Device^.Rssi := Rssi;
   ClassifyByClassOfDevice(Device);
   if EirLength > 0 then
@@ -330,7 +341,7 @@ begin
       Move(Device^.Address[0], Parameters[0], 6);
       Parameters[6] := Device^.PageScanRepetition;
       Parameters[7] := 0;
-      WriteWordAt(@Parameters[8], Device^.ClockOffset);
+      WriteWordAt(@Parameters[8], Device^.ClockOffset or ClockOffsetValid);
       QueueCommand(OpRemoteNameRequest, @Parameters[0], 10);
       NameAsked := Device;
       NameAskedTime := UptimeMilliseconds;

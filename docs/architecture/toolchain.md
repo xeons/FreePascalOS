@@ -88,6 +88,29 @@ Break, Continue, or-ed with others). A loop whose count cannot be 0 for a
 reason further away carries a reviewed exemption on its header line that
 says why: `{ unsigned-loop: Count >= 1 (checked above) }`.
 
+## Inline routines and incremental builds
+
+Free Pascal 3.2 keeps an inline routine's node tree out of every `.ppu`
+checksum (`tprocdef.ppuwrite`, `compiler/symdef.pas`: the tree is
+written with `do_crc` off), so changing only the body leaves the units
+that inlined it compiled with the old body; FPC's `-vu` output shows the
+unit's checksums unchanged and the users loaded from their `.ppu`. The
+`.ppu` bytes themselves do change (FPC writes identical bytes for an
+unchanged interface and inline bodies, even after a touch or a changed
+ordinary body), but nothing in FPC compares them.
+
+The build works around it before each compile with
+`scripts/invalidate-stale-units.py`: the kernel with its unit folders,
+the loaders and the host tools and tests through
+`INCREMENTAL_FPC`/`HOST_FPC` (`--compile`, folders from the run's
+options). A unit with inline routines is hashed whole, so even a comment
+in it recompiles its users (about 1100 kernel units for
+Kernel.ProcessorTopology, 11 s instead of 6); a `.ppu`-byte comparison
+after the compile would be exact but needs a second compiler run, and was
+left for later. The userland groups rebuild their unit folders whole. See
+docs/Building.md, "Incremental builds and inline routines", and
+`make incremental-inline-check`.
+
 ## Checked builds
 
 The compiler warns about neither a wrapped loop bound nor any other

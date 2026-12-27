@@ -57,6 +57,10 @@ function DescribeUsb4Domain(Index: Integer; out Item: TAbiUsb4Domain): Boolean;
 { Index counts every domain's routers (tunnels), domain 0's first. }
 function DescribeUsb4Router(Index: Integer; out Item: TAbiUsb4Router): Boolean;
 function DescribeUsb4Tunnel(Index: Integer; out Item: TAbiUsb4Tunnel): Boolean;
+{ Io.BuiltinDrivers: the readers above as the USB4 reports
+  (Io.HardwareReports). }
+procedure RegisterUsb4Reports;
+
 procedure CopyReportText(var Target: array of Char; Text: PChar);
 
 implementation
@@ -64,7 +68,8 @@ implementation
 uses
   Runtime.Memory,
   Kernel.SpinLock,
-  Kernel.PriorityLevel;
+  Kernel.PriorityLevel,
+  Io.HardwareReports;
 
 var
   Lock: TSpinLock;
@@ -176,6 +181,16 @@ begin
     Target[Index] := #0;
     Inc(Index);
   end;
+end;
+
+procedure RegisterUsb4Reports;
+var
+  Operations: TUsb4ReportOperations;
+begin
+  Operations.DescribeDomain := @DescribeUsb4Domain;
+  Operations.DescribeRouter := @DescribeUsb4Router;
+  Operations.DescribeTunnel := @DescribeUsb4Tunnel;
+  Io.HardwareReports.RegisterUsb4Reports(Operations);
 end;
 
 end.

@@ -31,8 +31,8 @@ passed.
 
     test-suspend-idle.py <esp-directory> <system-disk-image>
 
-Environment: ACCEL=kvm to use KVM (the default is TCG). Exits with 0
-when every round passed.
+Environment: ACCEL=kvm to use KVM (the default is TCG), QEMU_CPU for another
+processor model. Exits with 0 when every round passed.
 """
 import os
 import shutil
@@ -71,7 +71,8 @@ for suffix in ('.in', '.out'):
 kvm = os.environ.get('ACCEL') == 'kvm'
 qemu = subprocess.Popen([
     'qemu-system-x86_64', '-machine', 'q35',
-    *(['-accel', 'kvm', '-cpu', 'host'] if kvm else ['-cpu', 'max']),
+    *(['-accel', 'kvm', '-cpu', os.environ.get('QEMU_CPU', 'host')] if kvm else
+        ['-cpu', os.environ.get('QEMU_CPU', 'max')]),
     '-m', '512M', '-smp', '4',
     '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
     '-drive', 'if=pflash,format=raw,file=' + os.path.join(work, 'vars.fd'),

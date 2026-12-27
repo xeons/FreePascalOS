@@ -268,6 +268,15 @@ def draw_log_viewer(pen):
     warning_triangle(pen, 33.0, 34.0, 18.0 if not pen.small else 22.0)
 
 
+@icon('app-device-manager', 'Device manager')
+def draw_device_manager(pen):
+    # A processor chip looked at through a magnifying glass: the
+    # machine's parts, examined.
+    from .devices import draw_processor
+    draw_processor(pen)
+    magnifier(pen, 31.0, 31.0, 7.0 if not pen.small else 8.0, 0.8)
+
+
 @icon('app-volume-control', 'Volume control')
 def draw_volume_control(pen):
     projection = Projection(5.0, 44.0)

@@ -41,6 +41,27 @@
   platform's clock). Then the DesignWare setup proper: the firmware's
   SSCN/FMCN/FPCN counts if the companion has them, else computed.
 
+  Runtime power (docs/architecture/driver-framework-runtime-power.md):
+  Linux has two devices, the LPSS PCI function (intel-lpss-pci: allowed,
+  no delay of its own; its runtime routines save the 64 private
+  registers and hold the function in reset, and on resume let it out
+  and write them back) and the DesignWare platform device below it
+  (1000 ms autosuspend; disabled on suspend, i2c_dw_init on resume).
+  Here they are one node, the PCI function's: 1000 ms, allowed; its
+  suspend disables the DesignWare controller and then does
+  intel_lpss_suspend, its resume intel_lpss_resume and then sets the
+  DesignWare controller up again; the PCI bus saves and restores the
+  configuration and the D-state around them. Transfers hold the node
+  (Io.I2cBuses), so the touchpad's reads resume it.
+
+  Stopping (docs/architecture/stop-and-start.md; Linux's
+  intel_lpss_remove): the devices on the bus stop first, then the
+  DesignWare side is stopped (bus unregistered, its devices' nodes
+  removed, controller disabled, interrupt disconnected), the function
+  held in reset; the removal frees the records and unmaps BAR 0. The
+  companion's platform device stays (the namespace's); started again,
+  the function is probed as at boot.
+
   Behaviour after Linux's intel-lpss and intel-lpss-pci (read for how
   the hardware behaves, not translated).
 }
@@ -51,8 +72,9 @@ unit Drivers.IntelLpssI2c;
 
 interface
 
-{ Binds every Intel LPSS I2C function; returns how many. }
-function InitializeIntelLpssI2cControllers: Integer;
+{ The driver of Intel's LPSS I2C functions (by device ID): each becomes
+  a DesignWare I2C controller of its ACPI companion. }
+procedure RegisterIntelLpssI2cDriver;
 
 implementation
 
@@ -74,9 +96,15 @@ uses
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Drivers.IntelLpssPlatforms,
-  Drivers.DesignWareI2c,
+  Drivers.DesignWareI2cCore,
   Drivers.DesignWareI2cTransfers,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.RuntimePowerEngine,
+  Io.RuntimePower,
+  Io.PciBus;
 
 const
   PciCapabilityPowerManagement = $01;
@@ -85,6 +113,10 @@ const
   { The PCI power management specification's D3hot to D0 recovery. }
   PowerUpMilliseconds = 10;
   AllOnes = $FFFFFFFF;
+  { LPSS_PRIV_REG_COUNT: the private registers intel_lpss_suspend saves. }
+  LpssPrivateRegisterCount = $100 div 4;
+  { The DesignWare platform device's autosuspend delay (dw_i2c_plat_probe). }
+  AutosuspendMilliseconds = 1000;
 
 type
   TLpssInterruptKind = (LpssInterruptNone, LpssInterruptMessage, LpssInterruptLine);
@@ -98,6 +130,8 @@ type
     BarLength: QWord;
     Controller: PDesignWareI2c;
     InterruptKind: TLpssInterruptKind;
+    { intel_lpss's priv_ctx. }
+    PrivateContext: array[0..LpssPrivateRegisterCount - 1] of LongWord;
   end;
 
 function ReadLpss(Lpss: PLpssI2c; Offset: LongWord): LongWord;
@@ -181,6 +215,19 @@ begin
     Lpss^.InterruptKind := LpssInterruptLine;
   ReportInterrupt(Lpss);
   Result := Lpss^.InterruptKind <> LpssInterruptNone;
+end;
+
+function DisconnectLpssInterrupt(Context: Pointer; Device: PPlatformDevice; Index: Integer;
+  Handler: TInterruptHandler; HandlerContext: Pointer): Boolean;
+var
+  Lpss: PLpssI2c;
+begin
+  Lpss := PLpssI2c(Context);
+  Result := False;
+  if (Index <> 0) or (Lpss^.InterruptKind = LpssInterruptNone) then
+    Exit;
+  Result := DisconnectPciInterrupt(Lpss^.Pci, Handler, HandlerContext);
+  Lpss^.InterruptKind := LpssInterruptNone;
 end;
 
 { --- Setting the function up ------------------------------------------------------ }
@@ -326,6 +373,7 @@ begin
   Result^.Resources.Interrupts[0].ActiveLow := True;
   Result^.Resources.Interrupts[0].Shared := True;
   Result^.InterruptConnect := @ConnectLpssInterrupt;
+  Result^.InterruptDisconnect := @DisconnectLpssInterrupt;
   Result^.InterruptController := Lpss;
   Result^.DriverName := 'intel-lpss-i2c';
 end;
@@ -373,7 +421,7 @@ begin
   DebugEndMessage;
 end;
 
-function ProbeLpss(Pci: PPciDevice; constref Platform: TLpssI2cPlatform): Boolean;
+function ProbeLpss(Pci: PPciDevice; PciNode: PDeviceNode; constref Platform: TLpssI2cPlatform): Boolean;
 var
   Lpss: PLpssI2c;
   Bar: TPciBar;
@@ -410,6 +458,8 @@ begin
   if Device = nil then
   begin
     ReportFound(Lpss, nil, nil, PowerState, Capabilities);
+    UnmapDeviceMemory(Lpss^.Registers, Lpss^.BarLength);
+    FreeKernelMemory(Lpss);
     Exit;
   end;
   ReportFound(Lpss, Node, @Device^.Path[0], PowerState, Capabilities);
@@ -417,28 +467,176 @@ begin
   Timing.SdaHoldNanoseconds := Platform.SdaHoldNanoseconds;
   Timing.SdaFallNanoseconds := Platform.SdaFallNanoseconds;
   Timing.SclFallNanoseconds := Platform.SclFallNanoseconds;
-  Lpss^.Controller := RegisterDesignWareController(Device, Lpss^.Registers, Bar.PhysicalAddress, Timing);
+  { Its platform hook set before the bus is registered: a device on it
+    may be started (and prepare it) from inside the registration. }
+  Lpss^.Controller := RegisterDesignWareController(Device, PciNode, Lpss^.Registers, Bar.PhysicalAddress, Timing,
+    @PrepareLpssFunction, Lpss);
   if Lpss^.Controller = nil then
+  begin
+    UnmapDeviceMemory(Lpss^.Registers, Lpss^.BarLength);
+    FreeKernelMemory(Lpss);
     Exit;
-  Lpss^.Controller^.PreparePlatform := @PrepareLpssFunction;
-  Lpss^.Controller^.PlatformContext := Lpss;
+  end;
+  if PciNode <> nil then
+    PciNode^.DriverContext := Lpss;
   Result := True;
 end;
 
-function InitializeIntelLpssI2cControllers: Integer;
+{ i2c_dw_runtime_suspend, then intel_lpss_suspend: the context saved and,
+  an I2C function being no UART, the function held in reset. }
+function SuspendLpssI2cDevice(Node: PDeviceNode): TRuntimePowerAnswer;
 var
-  Index: Integer;
+  Lpss: PLpssI2c;
+  Index: LongInt;
+begin
+  Result := RuntimePowerDone;
+  Lpss := PLpssI2c(Node^.DriverContext);
+  if Lpss = nil then
+    Exit;
+  SuspendDesignWareController(Lpss^.Controller);
+  for Index := 0 to LpssPrivateRegisterCount - 1 do
+    Lpss^.PrivateContext[Index] := ReadLpss(Lpss, LpssPrivateOffset + LongWord(Index) * 4);
+  WriteLpss(Lpss, LpssResets, 0);
+end;
+
+{ intel_lpss_resume (out of reset, the context written back), then
+  i2c_dw_runtime_resume. }
+function ResumeLpssI2cDevice(Node: PDeviceNode): TRuntimePowerAnswer;
+var
+  Lpss: PLpssI2c;
+  Index: LongInt;
+begin
+  Result := RuntimePowerDone;
+  Lpss := PLpssI2c(Node^.DriverContext);
+  if Lpss = nil then
+    Exit;
+  WriteLpss(Lpss, LpssResets, LpssResetsReleased);
+  for Index := 0 to LpssPrivateRegisterCount - 1 do
+    WriteLpss(Lpss, LpssPrivateOffset + LongWord(Index) * 4, Lpss^.PrivateContext[Index]);
+  ResumeDesignWareController(Lpss^.Controller);
+end;
+
+function StopLpssI2cDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Lpss: PLpssI2c;
+begin
+  Lpss := PLpssI2c(Node^.DriverContext);
+  if Lpss = nil then
+    Exit(True);
+  Result := StopDesignWareController(Lpss^.Controller);
+  if not Result then
+    Exit;
+  { Held in reset (the function and its DMA engine), as the next start's
+    prepare finds it. }
+  if ReadLpss(Lpss, LpssCapabilities) <> AllOnes then
+    WriteLpss(Lpss, LpssResets, 0);
+end;
+
+procedure RemoveLpssI2cDevice(Node: PDeviceNode);
+var
+  Lpss: PLpssI2c;
+begin
+  Lpss := PLpssI2c(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  if Lpss = nil then
+    Exit;
+  FreeDesignWareController(Lpss^.Controller);
+  UnmapDeviceMemory(Lpss^.Registers, Lpss^.BarLength);
+  FreeKernelMemory(Lpss);
+end;
+
+const
+  MaximumLpssIds = 192;
+
+var
+  LpssMatches: array[0..MaximumLpssIds] of TDeviceMatch;
+  LpssDescription: TDriverDescription;
+
+procedure AppendText(Destination: PChar; Source: PChar; Capacity: PtrUInt);
+var
+  Used: PtrUInt;
+begin
+  Used := TextLength(Destination);
+  if Used + 1 < Capacity then
+    CopyText(Destination + Used, Source, Capacity - Used);
+end;
+
+{ An HS-UART or SPI function: declined, saying what it is (the device
+  manager shows the reason). }
+function DeclineOtherFunction(Node: PDeviceNode; constref Found: TLpssOtherFunction): TDeviceStartStatus;
+const
+  ReasonLength = 160;
+var
+  Reason: array[0..ReasonLength - 1] of Char;
+  Number: TNumberText;
+begin
+  CopyText(@Reason[0], 'an LPSS ', ReasonLength);
+  if Found.FunctionType = LpssTypeUart then
+    AppendText(@Reason[0], 'HS-UART ', ReasonLength)
+  else
+    AppendText(@Reason[0], 'SPI ', ReasonLength);
+  AppendText(@Reason[0], FormatDecimal(Found.Number, Number), ReasonLength);
+  AppendText(@Reason[0], ' function of ', ReasonLength);
+  AppendText(@Reason[0], Found.Name, ReasonLength);
+  if Found.FunctionType = LpssTypeUart then
+    AppendText(@Reason[0], ': no driver drives LPSS UARTs yet (Linux: 8250_dw through intel-lpss)', ReasonLength)
+  else
+    AppendText(@Reason[0], ': no SPI controller driver yet (Linux: spi-pxa2xx through intel-lpss)', ReasonLength);
+  SetNodeReason(Node, @Reason[0]);
+  Result := DeviceStartDeclined;
+end;
+
+function StartLpssI2cDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
   Pci: PPciDevice;
   Platform: TLpssI2cPlatform;
+  Other: TLpssOtherFunction;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
+  Pci := PciOfNode(Node);
+  if FindLpssOtherFunction(Pci^.DeviceId, Other) then
+    Exit(DeclineOtherFunction(Node, Other));
+  if not FindLpssI2cPlatform(Pci^.DeviceId, Platform) then
+    Exit(DeviceStartDeclined);
+  if ProbeLpss(Pci, Node, Platform) then
   begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId = IntelVendorId) and FindLpssI2cPlatform(Pci^.DeviceId, Platform) and
-       ProbeLpss(Pci, Platform) then
-      Inc(Result);
+    { intel_lpss_pci_probe's pm_runtime_put and pm_runtime_allow, with
+      the DesignWare device's delay. }
+    SetDevicePowerDelay(Node, AutosuspendMilliseconds);
+    AllowDevicePowerDown(Node);
+    DeviceSupportsRuntimePower(Node);
+    Exit(DeviceStartOk);
   end;
+  SetNodeReason(Node, 'no ACPI companion, or its controller could not be registered');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterIntelLpssI2cDriver;
+var
+  Index: Integer;
+  Count: Integer;
+begin
+  Count := 0;
+  for Index := 0 to LpssI2cIdCount - 1 do
+    if Count < MaximumLpssIds then
+    begin
+      LpssMatches[Count] := PciDeviceMatch(IntelVendorId, LpssI2cIdAt(Index), nil);
+      Inc(Count);
+    end;
+  for Index := 0 to LpssOtherIdCount - 1 do
+    if Count < MaximumLpssIds then
+    begin
+      LpssMatches[Count] := PciDeviceMatch(IntelVendorId, LpssOtherIdAt(Index), nil);
+      Inc(Count);
+    end;
+  LpssMatches[Count] := EndOfMatches;
+  RegisterPciDriver(LpssDescription, 'intel-lpss-i2c', @LpssMatches[0], DeviceServiceIoSystem, @StartLpssI2cDevice);
+  { docs/architecture/stop-and-start.md }
+  LpssDescription.StopDevice := @StopLpssI2cDevice;
+  LpssDescription.RemoveDevice := @RemoveLpssI2cDevice;
+  LpssDescription.RuntimeSuspend := @SuspendLpssI2cDevice;
+  { intel_lpss_prepare answers 0: resumed for every system sleep. }
+  LpssDescription.Flags := LpssDescription.Flags or DriverFlagNoDirectComplete;
+  LpssDescription.RuntimeResume := @ResumeLpssI2cDevice;
 end;
 
 end.

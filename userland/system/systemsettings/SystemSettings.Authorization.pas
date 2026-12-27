@@ -44,9 +44,11 @@ function IsAdministratorPassword(UserId: LongWord; Password: PChar): Boolean;
 implementation
 
 uses
+  SysUtils,
   Sys.Kernel,
   Util.Accounts,
-  Util.Passwords;
+  Util.Passwords,
+  SystemSettings.Devices;
 
 const
   WrongPasswordPauseMilliseconds = 1500;
@@ -87,6 +89,23 @@ begin
   Result := FindUserName(Peer.UserId, Name) and (Name = string(PChar(@Request.UserName[0])));
 end;
 
+{ The Device Manager design's Permissions: what the session's user may
+  do without a password (Sys.SystemSettings, SystemRequestDeviceAction). }
+function SessionUserMay(const Request: TSystemSettingsRequest): Boolean;
+begin
+  Result := False;
+  if Request.Code <> SystemRequestDeviceAction then
+    Exit;
+  case Request.PlatformValue of
+    DeviceActionEject:
+      Result := True;
+    DeviceActionPowerPolicy:
+      Result := StrPas(PChar(@Request.Text[0])) = 'auto';
+    DeviceActionRestart:
+      Result := FailedDeviceOfUsersClass(Request.ProcessId);
+  end;
+end;
+
 function AuthorizeRequest(const Peer: TAbiChannelPeer; const Request: TSystemSettingsRequest): LongInt;
 var
   Password: PChar;
@@ -95,11 +114,14 @@ begin
   if Peer.UserId = RootId then
     Exit(ErrorNone);
   case Request.Code of
-    SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetTheme, SystemRequestSetAccent,
+    SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetEqualizer, SystemRequestSetTheme,
+    SystemRequestSetAccent,
     SystemRequestSetPowerProfile, SystemRequestSetBrightness, SystemRequestSetChargeLimit,
     SystemRequestSetLidAction, SystemRequestSetKeyboardBacklight, SystemRequestSetAutoBrightness:
       Exit(ErrorNone);
   end;
+  if SessionUserMay(Request) then
+    Exit(ErrorNone);
   Password := @Request.Authorization[0];
   { One's own password and full name, with one's own password. }
   if (Request.Code in [SystemRequestSetPassword, SystemRequestSetFullName]) and AboutTheCaller(Peer, Request) then

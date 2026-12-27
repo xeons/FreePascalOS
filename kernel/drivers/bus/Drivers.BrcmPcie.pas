@@ -53,6 +53,17 @@
 
   Every step logs a line tagged "pcie"; failures say "FAILED at step N"
   with the registers on the next line.
+
+  Stopping (docs/architecture/stop-and-start.md, Linux's
+  brcm_pcie_remove): the functions' drivers stop first (the root bus's
+  node is the host's child, RP1's below it); the removal removes the
+  segment's functions and their nodes and the root bus's, and gives the
+  message controller back (its vectors were given back by RP1's stop).
+  The link is left up, as the firmware leaves it at boot: the next start
+  takes it over the same way (a kept link), and the functions get nodes
+  anew. The host's record and register mapping are kept (the kernel's):
+  Io.Pci's removed entries for the segment still point into its
+  configuration window.
 }
 unit Drivers.BrcmPcie;
 
@@ -61,14 +72,20 @@ unit Drivers.BrcmPcie;
 
 interface
 
-{ Brings up every enabled brcm,bcm2712-pcie root complex and adds the
-  functions behind it to Io.Pci; returns how many links are up. }
-function InitializeBrcmPcieHosts: Integer;
+{ The driver of the brcm,bcm2712-pcie nodes (brcm-pcie), started with
+  the platform's devices, before the PCI functions get nodes: each
+  start brings the root complex up and adds the functions behind it to
+  Io.Pci. A link that does not come up leaves the host down, and its
+  node failed with the reason. }
+procedure RegisterBrcmPcieDriver;
+{ How many links are up. }
+function BrcmPcieLinksUp: Integer;
 
 implementation
 
 uses
   Runtime.Atomic,
+  Kernel.LedgerOwners,
   Memory.KernelHeap,
   Kernel.Options,
   DeviceTree.Blob,
@@ -77,7 +94,13 @@ uses
   Firmware.DeviceTreePci,
   Io.Pci,
   Io.PciMessageInterrupts,
+  Io.PciBus,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeBus,
+  Io.DeviceTreeDrivers,
   Io.Watchdog,
   Kernel.Arch.Cpu,
   Drivers.BrcmPcie.Registers,
@@ -404,8 +427,9 @@ begin
     Exit;
   end;
   Mip := OpenMipController(Node);
+  Host^.Mip := Mip;
   if Mip <> nil then
-    RegisterPciMessageController(Host^.PciHost.Segment, @ConnectMipVector, Mip);
+    RegisterPciMessageController(Host^.PciHost.Segment, @ConnectMipVector, @DisconnectMipVector, Mip);
 end;
 
 { --- Probing ---------------------------------------------------------------------------- }
@@ -459,25 +483,72 @@ begin
         Host^.PciHost.Windows[Index].Size, Host^.PciHost.Windows[Index].PhysicalAddress);
 end;
 
+const
+  MaximumHosts = 4;
+
+var
+  { Every host started once, kept (with its register mapping) for the
+    next start after a removal. }
+  Hosts: array[0..MaximumHosts - 1] of PBrcmPcieHost;
+  HostCount: Integer;
+
+function FindKeptHost(Device: PPlatformDevice): PBrcmPcieHost;
+var
+  Index: Integer;
+begin
+  for Index := 0 to HostCount - 1 do
+    if Hosts[Index]^.Device = Device then
+      Exit(Hosts[Index]);
+  Result := nil;
+end;
+
+{ The host's record and register mapping, the kernel's (made once). }
+function KeptHostOf(Device: PPlatformDevice): PBrcmPcieHost;
+var
+  Previous: TLedgerOwner;
+  Length: QWord;
+begin
+  Result := FindKeptHost(Device);
+  if Result <> nil then
+    Exit;
+  if HostCount = MaximumHosts then
+    Exit;
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := PBrcmPcieHost(AllocateZeroedKernelMemory(SizeOf(TBrcmPcieHost)));
+  if Result <> nil then
+  begin
+    Result^.Device := Device;
+    Result^.Node := Device^.DeviceTreeNode;
+    Result^.Name := NodeName(SystemDeviceTree^, Result^.Node);
+    Result^.Registers := PByte(MapPlatformMemory(Device, 0, Length));
+    if (Result^.Registers <> nil) and (Length < BrcmPcieRegisterBytes) then
+    begin
+      ReportHost(Result, 'FAILED: registers too short, length', Int64(Length));
+      Result^.Registers := nil;
+    end;
+    Hosts[HostCount] := Result;
+    Inc(HostCount);
+  end;
+  LeaveLedgerOwner(Previous);
+end;
+
 function ProbeBrcmPcie(Device: PPlatformDevice): Boolean;
 var
   Host: PBrcmPcieHost;
-  Length: QWord;
   Status: LongWord;
   Generation: LongWord;
   Endpoint: PPciDevice;
 begin
   Result := False;
-  Host := PBrcmPcieHost(AllocateZeroedKernelMemory(SizeOf(TBrcmPcieHost)));
+  Host := KeptHostOf(Device);
   if Host = nil then
     Exit;
-  Host^.Device := Device;
-  Host^.Node := Device^.DeviceTreeNode;
-  Host^.Name := NodeName(SystemDeviceTree^, Host^.Node);
-  Host^.Registers := PByte(MapPlatformMemory(Device, 0, Length));
-  if (Host^.Registers = nil) or (Length < BrcmPcieRegisterBytes) then
+  Host^.KeptFirmwareLink := False;
+  Host^.LinkCounted := False;
+  Host^.Mip := nil;
+  if Host^.Registers = nil then
   begin
-    ReportHost(Host, 'FAILED: registers missing or too short, length', Int64(Length));
+    ReportHost(Host, 'FAILED: registers missing or too short', -1);
     Exit;
   end;
   DescribeDeviceTreePciHost(Host^.Node, 0, Host^.PciHost);
@@ -519,6 +590,7 @@ begin
   ReadLinkState(Host);
   ReportLink(Host);
   Inc(LinksUp);
+  Host^.LinkCounted := True;
 
   ConfigureRootPort(Host);
   AddTranslations(Host);
@@ -530,20 +602,84 @@ begin
 end;
 
 const
-  BrcmPcieIds: array[0..1] of PChar = ('brcm,bcm2712-pcie', nil);
-  BrcmPcieDriver: TPlatformDriver = (
-    Name: 'brcm-pcie';
-    Ids: @BrcmPcieIds[0];
-    Probe: @ProbeBrcmPcie);
+  BrcmPcieIds: array[0..0] of PChar = ('brcm,bcm2712-pcie');
 
-function InitializeBrcmPcieHosts: Integer;
+var
+  BrcmPcieMatches: array[0..1] of TDeviceMatch;
+  BrcmPcieDescription: TDriverDescription;
+
+function StartBrcmPcieDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Before: Integer;
 begin
-  LinksUp := 0;
+  Before := LinksUp;
+  { Only the probe pets the watchdog meanwhile, so a stalled bus resets
+    the board; an asynchronous abort panics with its syndrome. }
   SuspendWatchdogTimerPets;
   EnableAsynchronousAborts;
-  BindPlatformDriver(BrcmPcieDriver);
+  if not ProbeBrcmPcie(PlatformDeviceOfNode(Node)) then
+  begin
+    DisableAsynchronousAborts;
+    ResumeWatchdogTimerPets;
+    SetNodeReason(Node, 'its registers are missing or too short');
+    Exit(DeviceStartFailed);
+  end;
   DisableAsynchronousAborts;
   ResumeWatchdogTimerPets;
+  NoteDeviceTaken(Node);
+  Node^.DriverContext := FindKeptHost(PlatformDeviceOfNode(Node));
+  if LinksUp = Before then
+  begin
+    SetNodeReason(Node, 'the link did not come up (the host is left down)');
+    Exit(DeviceStartFailed);
+  end;
+  { Started again: the functions found get nodes (at boot the PCI bus
+    makes them all after the platform's devices). }
+  if Node^.StopCount > 0 then
+    CreatePciDeviceNodes(True);
+  Result := DeviceStartOk;
+end;
+
+{ The functions behind it stopped first (its children): nothing of the
+  host's own stops (its link stays up). }
+function StopBrcmPcieDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := True;
+end;
+
+procedure RemoveBrcmPcieDevice(Node: PDeviceNode);
+var
+  Host: PBrcmPcieHost;
+begin
+  Host := PBrcmPcieHost(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  NoteDeviceLetGo(Node);
+  if Host = nil then
+    Exit;
+  RemovePciSegmentNodes(Host^.PciHost.Segment);
+  if Host^.Mip <> nil then
+  begin
+    UnregisterPciMessageController(Host^.PciHost.Segment);
+    CloseMipController(PMipController(Host^.Mip));
+    Host^.Mip := nil;
+  end;
+  if Host^.LinkCounted and (LinksUp > 0) then
+    Dec(LinksUp);
+  Host^.LinkCounted := False;
+end;
+
+procedure RegisterBrcmPcieDriver;
+begin
+  LinksUp := 0;
+  FillCompatibleMatches(BrcmPcieMatches, BrcmPcieIds);
+  RegisterDeviceTreeDriver(BrcmPcieDescription, 'brcm-pcie', @BrcmPcieMatches[0], DeviceServicePlatform,
+    @StartBrcmPcieDevice);
+  BrcmPcieDescription.StopDevice := @StopBrcmPcieDevice;
+  BrcmPcieDescription.RemoveDevice := @RemoveBrcmPcieDevice;
+end;
+
+function BrcmPcieLinksUp: Integer;
+begin
   Result := LinksUp;
 end;
 

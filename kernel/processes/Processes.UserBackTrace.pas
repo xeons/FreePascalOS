@@ -60,9 +60,33 @@ const
   { The largest .debug_frame read from a module file. }
   DebugFrameReadLimit = 8 * 1024 * 1024;
 
+type
+  { One frame of a back trace, as a crash record takes it
+    (Processes.CrashRecords): ModuleName nil for an address in no
+    module, SymbolName nil where no routine was found. The texts last
+    only for the call. }
+  TBackTraceFrame = record
+    Index: Integer;
+    Pc: QWord;
+    ModuleName: PChar;
+    ModuleOffset: QWord;
+    SymbolName: PChar;
+    SymbolOffset: QWord;
+  end;
+  TBackTraceSink = procedure(Context: Pointer; constref Frame: TBackTraceFrame);
+
 { Writes the back trace of the program Frame interrupted (a thread of
-  Process, the current one) under Tag. }
-procedure WriteUserBackTrace(Process: PProcess; Frame: PTrapFrame; Tag: PChar);
+  Process, the current one) under Tag, and hands each frame to Sink as
+  well (when given). }
+procedure WriteUserBackTrace(Process: PProcess; Frame: PTrapFrame; Tag: PChar;
+  Sink: TBackTraceSink = nil; Context: Pointer = nil);
+
+{ Names Count addresses of the current process (a back trace its
+  runtime took: the first where it stopped, the others return
+  addresses) as frames for Sink, as a kernel back trace would; nothing
+  for a program that may not be read. }
+procedure NameUserAddresses(Process: PProcess; Addresses: PQWord; Count: Integer;
+  Sink: TBackTraceSink; Context: Pointer);
 
 implementation
 
@@ -340,6 +364,47 @@ begin
   FreeKernelMemory(Matches);
 end;
 
+{ The frame as Sink takes it; Readable holds its routine's name. }
+procedure DescribeFrame(Trace: PTrace; Index: Integer; Readable: PChar; ReadableCapacity: PtrUInt;
+  out Description: TBackTraceFrame);
+var
+  Frame: ^TTraceFrame;
+  Module: PTraceModule;
+begin
+  Frame := @Trace^.Frames[Index];
+  Description.Index := Index;
+  Description.Pc := Frame^.Pc;
+  Description.ModuleName := nil;
+  Description.ModuleOffset := 0;
+  Description.SymbolName := nil;
+  Description.SymbolOffset := 0;
+  if Frame^.ModuleIndex = NoModule then
+    Exit;
+  Module := @Trace^.Modules[Frame^.ModuleIndex];
+  Description.ModuleName := @Module^.Name[0];
+  Description.ModuleOffset := Frame^.Pc - Module^.Base;
+  if not Frame^.Symbol.Found then
+    Exit;
+  ReadableSymbolName(@Frame^.Symbol.Name[0], Readable, ReadableCapacity);
+  Description.SymbolName := Readable;
+  Description.SymbolOffset := Frame^.Pc - Module^.Base - Frame^.Symbol.Value;
+end;
+
+procedure HandFrames(Trace: PTrace; Sink: TBackTraceSink; Context: Pointer);
+var
+  Index: Integer;
+  Readable: array[0..SymbolNameCapacity - 1] of Char;
+  Description: TBackTraceFrame;
+begin
+  if not Assigned(Sink) then
+    Exit;
+  for Index := 0 to Trace^.FrameCount - 1 do
+  begin
+    DescribeFrame(Trace, Index, @Readable[0], SizeOf(Readable), Description);
+    Sink(Context, Description);
+  end;
+end;
+
 procedure WriteFrames(Trace: PTrace; Tag: PChar);
 var
   Index: Integer;
@@ -408,7 +473,47 @@ begin
   DebugEndMessage;
 end;
 
-procedure WriteUserBackTrace(Process: PProcess; Frame: PTrapFrame; Tag: PChar);
+function StartTrace(Process: PProcess): PTrace;
+begin
+  Result := PTrace(AllocateZeroedKernelMemory(SizeOf(TTrace)));
+  if Result = nil then
+    Exit;
+  GetUnwindArchitecture(Result^.Architecture);
+  Result^.Memory.Read := @ReadUserMemory;
+  Result^.Memory.Context := nil;
+  TakeModules(Process, Result);
+end;
+
+procedure NameUserAddresses(Process: PProcess; Addresses: PQWord; Count: Integer;
+  Sink: TBackTraceSink; Context: Pointer);
+var
+  Trace: PTrace;
+  Index: Integer;
+  LookupPc: QWord;
+begin
+  if (Process = nil) or (Addresses = nil) or not ProcessImageIsReadable(Process) then
+    Exit;
+  Trace := StartTrace(Process);
+  if Trace = nil then
+    Exit;
+  for Index := 0 to Count - 1 do
+  begin
+    if Trace^.FrameCount >= UserBackTraceDepth then
+      Break;
+    LookupPc := Addresses[Index];
+    if (Index > 0) and (LookupPc > 0) then
+      Dec(LookupPc);
+    Trace^.Frames[Trace^.FrameCount].Pc := Addresses[Index];
+    Trace^.Frames[Trace^.FrameCount].ModuleIndex := ModuleOfAddress(Trace, LookupPc);
+    Inc(Trace^.FrameCount);
+  end;
+  NameFrames(Process, Trace);
+  HandFrames(Trace, Sink, Context);
+  ReleaseTrace(Trace);
+end;
+
+procedure WriteUserBackTrace(Process: PProcess; Frame: PTrapFrame; Tag: PChar;
+  Sink: TBackTraceSink; Context: Pointer);
 var
   Trace: PTrace;
 begin
@@ -419,16 +524,13 @@ begin
     WriteTraceWithheld(Tag);
     Exit;
   end;
-  Trace := PTrace(AllocateZeroedKernelMemory(SizeOf(TTrace)));
+  Trace := StartTrace(Process);
   if Trace = nil then
     Exit;
-  GetUnwindArchitecture(Trace^.Architecture);
-  Trace^.Memory.Read := @ReadUserMemory;
-  Trace^.Memory.Context := nil;
-  TakeModules(Process, Trace);
   CollectFrames(Process, Frame, Trace);
   NameFrames(Process, Trace);
   WriteFrames(Trace, Tag);
+  HandFrames(Trace, Sink, Context);
   ReleaseTrace(Trace);
 end;
 

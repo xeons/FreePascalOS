@@ -61,6 +61,9 @@ function BringUpPluggedProcessor(ApicId: LongWord): Boolean;
 implementation
 
 uses
+  {$ifdef CPUX86_64}
+  Kernel.Arch.MachineChecks,
+  {$endif}
   Runtime.Text,
   Kernel.ProcessorTopology,
   Runtime.Atomic,
@@ -77,6 +80,7 @@ uses
   Kernel.Scheduler,
   Kernel.Clock,
   Kernel.Timers,
+  Kernel.IdleStates,
   Processes.Thread,
   Debug.Output;
 
@@ -100,6 +104,12 @@ begin
       HaltProcessor;
     end;
   InitializeThisSecondaryProcessor(Processor);
+  {$ifdef CPUX86_64}
+  InitializeProcessorMachineChecks;
+  {$endif}
+  { The idle settings the boot processor made for itself (the model's
+    C-state MSRs), before this one first idles. }
+  PrepareIdleOnThisProcessor;
   DescribeThisProcessor(Processor^.Index);
   InitializeProcessorTimers(Processor);
   StartSchedulingOnThisProcessor(Processor^.IdleThread);

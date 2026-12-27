@@ -35,8 +35,18 @@ uses
   Io.Dma,
   Drivers.NvmeQueues;
 
+type
+  { What a queue pair's memory is (for freeing it). }
+  TNvmeQueueMemory = record
+    Submissions: TDmaBuffer;
+    Completions: TDmaBuffer;
+  end;
+
 function AllocateQueuePair(constref Dma: TDmaAttributes; Identifier: Word; Registers: PByte;
-  DoorbellStride: LongWord; out Pair: TNvmeQueuePair): Boolean;
+  DoorbellStride: LongWord; out Pair: TNvmeQueuePair; out Memory: TNvmeQueueMemory): Boolean;
+
+{ A driver's removal (the controller disabled): the queues' memory. }
+procedure FreeQueuePair(var Pair: TNvmeQueuePair; var Memory: TNvmeQueueMemory);
 
 { Submits Command and waits up to TimeoutMilliseconds for its own
   completion (a late one of an earlier command is dropped). True if it
@@ -55,15 +65,20 @@ const
   DoorbellBase = $1000;
 
 function AllocateQueuePair(constref Dma: TDmaAttributes; Identifier: Word; Registers: PByte;
-  DoorbellStride: LongWord; out Pair: TNvmeQueuePair): Boolean;
+  DoorbellStride: LongWord; out Pair: TNvmeQueuePair; out Memory: TNvmeQueueMemory): Boolean;
 var
   Submissions: TDmaBuffer;
   Completions: TDmaBuffer;
 begin
   FillMemory(@Pair, SizeOf(Pair), 0);
   Pair.Identifier := Identifier;
+  FillMemory(@Submissions, SizeOf(Submissions), 0);
+  FillMemory(@Completions, SizeOf(Completions), 0);
   Result := AllocateDmaBuffer(Dma, NvmeQueueEntries * NvmeCommandSize, DmaShared, Submissions) and
     AllocateDmaBuffer(Dma, NvmeQueueEntries * NvmeCompletionSize, DmaShared, Completions);
+  { Kept even when one failed: FreeQueuePair frees what was taken. }
+  Memory.Submissions := Submissions;
+  Memory.Completions := Completions;
   if not Result then
     Exit;
   Pair.Submissions := PNvmeCommand(Submissions.Address);
@@ -73,6 +88,14 @@ begin
   Pair.SubmissionDoorbell := PLongWord(Registers + DoorbellBase + (2 * Identifier) * DoorbellStride);
   Pair.CompletionDoorbell := PLongWord(Registers + DoorbellBase + (2 * Identifier + 1) * DoorbellStride);
   Pair.ExpectedPhase := NvmeCompletionPhaseBit;
+end;
+
+procedure FreeQueuePair(var Pair: TNvmeQueuePair; var Memory: TNvmeQueueMemory);
+begin
+  FreeDmaBuffer(Memory.Submissions);
+  FreeDmaBuffer(Memory.Completions);
+  Pair.Submissions := nil;
+  Pair.Completions := nil;
 end;
 
 function ExecuteCommand(var Pair: TNvmeQueuePair; var Command: TNvmeCommand;

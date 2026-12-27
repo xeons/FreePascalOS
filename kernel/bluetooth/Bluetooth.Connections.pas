@@ -74,13 +74,11 @@ type
     NextIdentifier: Byte;
     Reassembly: TL2capReassembly;
     ReassemblyBuffer: array[0..ReassemblyBytes - 1] of Byte;
-    { The LE peer's pairing (Bluetooth.Smp), ATT client
-      (Bluetooth.Gatt), HID host, audio stream, SDP query. }
+    { The LE peer's pairing (Bluetooth.Smp), the HID host, the A2DP
+      media stream. }
     Smp: Pointer;
-    Gatt: Pointer;
     Hid: Pointer;
     Audio: Pointer;
-    SdpQuery: Pointer;
     ConnectedTime: QWord;
     RemoteIoCapability: Byte;
     { Read Remote Supported Features (page 0), read when the link came
@@ -124,13 +122,11 @@ uses
   Bluetooth.Controller,
   Bluetooth.L2cap,
   Bluetooth.Smp,
-  Bluetooth.Gatt,
-  Bluetooth.HidHost,
+  Bluetooth.ProfileDrivers,
   Bluetooth.Audio,
   Bluetooth.Sco,
   Bluetooth.Rfcomm,
   Bluetooth.HandsFree,
-  Bluetooth.Sdp,
   Bluetooth.UserEvents,
   Debug.Output;
 
@@ -226,16 +222,17 @@ end;
 procedure RemoveConnection(Connection: PConnection; Reason: Byte);
 var
   Controller: PBluetoothController;
+  Hid: THidProfileOperations;
 begin
   Controller := BluetoothController;
   StopAudioOnConnection(Connection);
   StopHandsFreeOnConnection(Connection);
   StopScoOnConnection(Connection);
   StopRfcommOnConnection(Connection);
-  StopHidOnConnection(Connection);
-  StopGattOnConnection(Connection);
+  Hid := HidProfile;
+  if Assigned(Hid.StopClassic) then
+    Hid.StopClassic(Connection);
   StopSmpOnConnection(Connection);
-  StopSdpOnConnection(Connection);
   CloseConnectionChannels(Connection);
   if Controller <> nil then
     ForgetAclHandle(Controller, Connection^.Handle);

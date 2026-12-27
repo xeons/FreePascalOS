@@ -220,6 +220,11 @@ begin
     SerialKind16550: Result := '16550';
     SerialKindPl011: Result := 'PL011';
     SerialKindDesignWare: Result := 'DesignWare';
+    SerialKindUsbCdcAcm: Result := 'USB ACM';
+    SerialKindUsbFtdi: Result := 'USB FTDI';
+    SerialKindUsbCp210x: Result := 'USB CP210x';
+    SerialKindUsbCh34x: Result := 'USB CH34x';
+    SerialKindUsbPl2303: Result := 'USB PL2303';
   else
     Result := 'unknown';
   end;

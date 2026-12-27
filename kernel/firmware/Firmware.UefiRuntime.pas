@@ -19,7 +19,11 @@
 {
   The firmware's UEFI runtime services after boot: the variable
   services (GetVariable, GetNextVariableName, SetVariable), for
-  Firmware.UefiVariables.
+  Firmware.UefiVariables; ResetSystem, UpdateCapsule and
+  QueryCapsuleCapabilities for capsule updates (Firmware.Capsules),
+  each only where the firmware's EFI_RT_PROPERTIES_TABLE says it has it
+  (efi_rt_services_supported) and, for the capsule services, the table
+  is UEFI 2.0 or later (Linux 7.3.7's runtime-wrappers.c).
 
   The loader never calls SetVirtualAddressMap, so the services keep
   their physical addresses and are called through a 1:1 mapping: an
@@ -49,6 +53,7 @@ interface
 
 uses
   Boot.Information,
+  Boot.FirmwareResources,
   Firmware.Arch.UefiCallTypes;
 
 const
@@ -64,7 +69,14 @@ const
   UefiOutOfResources = UefiErrorBit or 9;
   UefiNotFound = UefiErrorBit or 14;
   UefiAccessDenied = UefiErrorBit or 15;
+  UefiAborted = UefiErrorBit or 21;
   UefiSecurityViolation = UefiErrorBit or 26;
+
+  { EFI_RESET_TYPE. }
+  UefiResetCold = 0;
+  UefiResetWarm = 1;
+  UefiResetShutdown = 2;
+  UefiResetPlatformSpecific = 3;
 
 { Maps the runtime ranges; once, after the kernel's page tables and
   heap are up. }
@@ -78,6 +90,19 @@ function CallUefiGetVariable(Name: PWideChar; Vendor: Pointer; Attributes: PLong
 function CallUefiGetNextVariableName(var NameSize: QWord; Name: PWideChar; Vendor: Pointer): TUefiStatus;
 function CallUefiSetVariable(Name: PWideChar; Vendor: Pointer; Attributes: LongWord; DataSize: QWord;
   Data: Pointer): TUefiStatus;
+
+{ Whether the firmware has the services of Mask (RuntimeSupported* of
+  Boot.FirmwareResources), all of them. }
+function UefiRuntimeSupports(Mask: LongWord): Boolean;
+{ ResetSystem(ResetType, EFI_SUCCESS, 0, NULL): returns only if the
+  firmware has no ResetSystem or it did not reset. }
+procedure CallUefiResetSystem(ResetType: LongWord);
+{ CapsuleHeaders: kernel addresses of CapsuleCount capsule headers;
+  ScatterGatherList: the physical address of the first block
+  descriptor. }
+function CallUefiUpdateCapsule(CapsuleHeaders: PPointer; CapsuleCount: QWord; ScatterGatherList: QWord): TUefiStatus;
+function CallUefiQueryCapsuleCapabilities(CapsuleHeaders: PPointer; CapsuleCount: QWord;
+  out MaximumCapsuleSize: QWord; out ResetType: LongWord): TUefiStatus;
 
 implementation
 
@@ -97,6 +122,11 @@ const
   OffsetGetVariable = 24 + 6 * 8;
   OffsetGetNextVariableName = 24 + 7 * 8;
   OffsetSetVariable = 24 + 8 * 8;
+  OffsetResetSystem = 24 + 10 * 8;
+  OffsetUpdateCapsule = 24 + 11 * 8;
+  OffsetQueryCapsuleCapabilities = 24 + 12 * 8;
+  { EFI_2_00_SYSTEM_TABLE_REVISION: the capsule services came with 2.0. }
+  Revision20 = $00020000;
   MinimumTableSize = 24 + 14 * 8;
   CachingUncached = 1;
   CachingWriteCombining = 2;
@@ -119,6 +149,11 @@ var
   GetVariableService: TUefiGetVariable;
   GetNextVariableNameService: TUefiGetNextVariableName;
   SetVariableService: TUefiSetVariable;
+  ResetSystemService: TUefiResetSystem;
+  UpdateCapsuleService: TUefiUpdateCapsule;
+  QueryCapsuleCapabilitiesService: TUefiQueryCapsuleCapabilities;
+  RuntimeRevision: LongWord;
+  SupportedServices: LongWord;
   CallMutex: TMutex;
   SavedFpuArea, FirmwareFpuArea: TFpuArea;
 
@@ -204,6 +239,11 @@ begin
   GetVariableService := TUefiGetVariable(PPointer(Table + OffsetGetVariable)^);
   GetNextVariableNameService := TUefiGetNextVariableName(PPointer(Table + OffsetGetNextVariableName)^);
   SetVariableService := TUefiSetVariable(PPointer(Table + OffsetSetVariable)^);
+  ResetSystemService := TUefiResetSystem(PPointer(Table + OffsetResetSystem)^);
+  UpdateCapsuleService := TUefiUpdateCapsule(PPointer(Table + OffsetUpdateCapsule)^);
+  QueryCapsuleCapabilitiesService := TUefiQueryCapsuleCapabilities(PPointer(Table + OffsetQueryCapsuleCapabilities)^);
+  RuntimeRevision := PLongWord(Table + 8)^;
+  SupportedServices := BootInformation.FirmwareRuntimeSupported;
   if (Pointer(GetVariableService) = nil) or (Pointer(GetNextVariableNameService) = nil) or
     (Pointer(SetVariableService) = nil) then
     Exit;
@@ -215,7 +255,11 @@ begin
   DebugWriteAddress(BootInformation.FirmwareRuntimeServices);
   DebugWrite(', ');
   DebugWriteDecimal(BootInformation.FirmwareRuntimeRangeCount);
-  DebugWriteLine(' runtime ranges mapped 1:1 for variable calls');
+  DebugWrite(' runtime ranges mapped 1:1 for variable calls; services supported ');
+  DebugWriteHex(SupportedServices, 4);
+  DebugWrite('h, revision ');
+  DebugWriteHex(RuntimeRevision, 8);
+  DebugWriteLine('h');
   DebugEndMessage;
 end;
 
@@ -274,6 +318,52 @@ begin
     Exit(UefiUnsupported);
   EnterFirmware(Call);
   Result := SetVariableService(Name, Vendor, Attributes, DataSize, Data);
+  LeaveFirmware(Call);
+end;
+
+function UefiRuntimeSupports(Mask: LongWord): Boolean;
+begin
+  Result := Available and ((SupportedServices and Mask) = Mask);
+end;
+
+procedure CallUefiResetSystem(ResetType: LongWord);
+var
+  Call: TFirmwareCall;
+begin
+  if not UefiRuntimeSupports(RuntimeSupportedResetSystem) or (Pointer(ResetSystemService) = nil) then
+    Exit;
+  EnterFirmware(Call);
+  ResetSystemService(ResetType, UefiSuccess, 0, nil);
+  LeaveFirmware(Call);
+end;
+
+function CapsuleServicesUsable(Mask: LongWord; Service: Pointer): Boolean;
+begin
+  Result := UefiRuntimeSupports(Mask) and (Service <> nil) and (RuntimeRevision >= Revision20);
+end;
+
+function CallUefiUpdateCapsule(CapsuleHeaders: PPointer; CapsuleCount: QWord; ScatterGatherList: QWord): TUefiStatus;
+var
+  Call: TFirmwareCall;
+begin
+  if not CapsuleServicesUsable(RuntimeSupportedUpdateCapsule, Pointer(UpdateCapsuleService)) then
+    Exit(UefiUnsupported);
+  EnterFirmware(Call);
+  Result := UpdateCapsuleService(CapsuleHeaders, CapsuleCount, ScatterGatherList);
+  LeaveFirmware(Call);
+end;
+
+function CallUefiQueryCapsuleCapabilities(CapsuleHeaders: PPointer; CapsuleCount: QWord;
+  out MaximumCapsuleSize: QWord; out ResetType: LongWord): TUefiStatus;
+var
+  Call: TFirmwareCall;
+begin
+  MaximumCapsuleSize := 0;
+  ResetType := 0;
+  if not CapsuleServicesUsable(RuntimeSupportedQueryCapsuleCapabilities, Pointer(QueryCapsuleCapabilitiesService)) then
+    Exit(UefiUnsupported);
+  EnterFirmware(Call);
+  Result := QueryCapsuleCapabilitiesService(CapsuleHeaders, CapsuleCount, @MaximumCapsuleSize, @ResetType);
   LeaveFirmware(Call);
 end;
 

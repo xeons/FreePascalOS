@@ -155,7 +155,8 @@ uses
   Processes.DebugPorts,
   Processes.DebugEvents,
   Processes.DebugCalls,
-  SystemVersion;
+  SystemVersion,
+  Processes.CrashDevice;
 
 const
   SystemName = 'FreePascalOS';
@@ -636,6 +637,8 @@ var
   ModulesBefore: Integer;
 begin
   Process := CurrentProcess;
+  if CallerRestricted(RestrictAllFiles) then
+    Exit(Failure(ErrorAccessDenied));
   Error := CopyStringFromUser(PathAddress, @UserPath[0], ProcessPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
@@ -1236,6 +1239,7 @@ begin
   SetReserveAccessQuery(@CurrentThreadMayUseMemoryReserve);
   InitializeSystemCommitLimit;
   InitializeUserProcesses;
+  InitializeCrashDevice;
   InitializeProcessTermination;
   InitializeThreadCalls;
   InitializeWaitCalls;

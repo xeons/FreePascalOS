@@ -1,0 +1,581 @@
+# The kernel programming interface (KPI): the kernel units a driver may
+# use (docs/architecture/driver-framework.md, "The kernel programming
+# interface"). Every kernel unit not listed here is internal to the
+# kernel. scripts/check-kpi.py (make kpi-check) fails a driver unit
+# (kernel/drivers/) that uses anything else, and a kernel unit outside
+# kernel/drivers/ that uses any driver unit (library units too) but the
+# built-in table, Io.BuiltinDrivers: the core reaches drivers only
+# through what they register.
+#
+#   [subject NAME]   KPI units, grouped as the design groups them
+#   Unit.Name        the unit's whole interface is in the KPI
+#   Unit.Name: A B   only the routines and variables A and B are (the
+#                    rest of the unit is the kernel's own); its types and
+#                    constants are free, as a C header's are. Nothing
+#                    after the colon: types and constants only.
+#   [library NAME]   driver units other driver groups may use: the
+#                    design's library modules (a group is a directory
+#                    under kernel/drivers/, the module it will become)
+#
+# A unit joins the KPI when a driver needs it and it has a shape worth
+# keeping; a driver that reaches for an internal gets a KPI routine or
+# uses an existing one instead (driver-framework-status.md, phase 4).
+
+[subject runtime]
+Runtime.Memory
+Runtime.Text
+Runtime.Atomic
+Runtime.Time
+Io.TextBuffers
+Io.ViewText
+Io.DiagnosticFiles
+
+[subject definitions]
+# Records and constants shared with programs and the boot loader.
+Abi.SystemCalls
+Abi.Graphics
+Boot.Information:
+BacklightLevels
+SerialLineSettings
+
+[subject memory]
+Memory.KernelHeap: AllocateKernelMemory AllocateZeroedKernelMemory FreeKernelMemory SetKernelMemoryOwner KernelHeapArenaOf
+Memory.DeviceMapping: MapDeviceMemory UnmapDeviceMemory
+Memory.Layout: PhysicalToVirtual RoundUpToPage RoundDownToPage PagesForBytes
+Memory.PhysicalPages: AllocatePhysicalPage AllocateZeroedPhysicalPage AllocateZeroedPhysicalPageBelow AllocateZeroedContiguousPhysicalPages FreePhysicalPage GetPhysicalMemoryStatistics MappedFilePageCount
+Memory.Pressure: RegisterOutOfMemoryNotifier UnregisterOutOfMemoryNotifier
+
+[subject synchronization]
+Kernel.SpinLock: InitializeSpinLock AcquireSpinLock ReleaseSpinLock AcquireSpinLockAtLevel AcquireSpinLockAtCurrentLevel ReleaseSpinLockAtCurrentLevel TryAcquireSpinLockAtCurrentLevel
+Kernel.Mutex: InitializeMutex AcquireMutex TryAcquireMutex ReleaseMutex
+Kernel.Events: InitializeEvent SignalEvent SignalEventWithBoost ResetEvent EventIsSignaled WaitForEvent WaitForEventWithOptions WaitForAnyEvent AcquireEventLock ReleaseEventLock SignalEventLocked ResetEventLocked
+Kernel.PriorityLevel
+
+[subject threads, timers and deferred work]
+Kernel.Threads:
+Processes.Thread: CreateSystemThread CurrentProcess
+Kernel.Scheduler: SleepMilliseconds SleepAlertable YieldExecution
+Kernel.Timers: InitializeTimer SetTimer CancelTimer
+Kernel.DeferredCalls: InitializeDeferredCall QueueDeferredCall CancelDeferredCall
+Kernel.Clock: ClockNanoseconds ClockTickCount UptimeMilliseconds MillisecondsToTicks
+Kernel.LedgerOwners: CurrentLedgerOwner EnterLedgerOwner LeaveLedgerOwner
+
+[subject processors]
+Kernel.Arch.ModelSpecificAccess: ReadModelSpecificRegisterSafely
+Kernel.Arch.Cpu: CpuRelax SaveAndDisableInterrupts RestoreInterrupts ExecuteCpuid ReadModelSpecificRegister WriteModelSpecificRegister DisableAsynchronousAborts EnableAsynchronousAborts
+Kernel.Processors: CurrentProcessorIndex OnlineProcessorCount
+Kernel.ProcessorPerformance: CurrentPowerProfile
+Kernel.PerformancePolicy:
+Kernel.PriorityBoosts:
+# The processor latency limit (cpu_latency_qos).
+Kernel.LatencyLimits
+Power.EveryProcessor
+# A board's clock driver (cpufreq): its performance limiter, the clock it
+# reports, the processors' load it governs by, its line in the summary.
+Power.Performance: SetPerformanceLimiter ReportProcessorClock
+Power.ProcessorLoad: StartLoadSample BusiestProcessorPercent
+Power.Summary: SetBoardPowerSummary
+
+[subject interrupts]
+Kernel.Arch.TrapFrame
+Kernel.Interrupts:
+Io.InterruptRouting
+Io.PciMessageInterrupts
+Io.PciLineInterrupts
+Io.PciLinkStates
+
+[subject the device manager]
+Io.DeviceNodes
+Io.RestartRoutines
+Io.DeviceManager
+Io.DeviceMatching
+Io.DeviceComposites
+Io.FirmwareGraph: GetFirmwareGraphEndpoint FirmwareGraphRemoteDevice
+Io.DeviceEvents: PostDeviceEvent
+Io.SubFunctions
+Io.SubFunctionMatching
+Io.DeviceQueues
+Io.DeviceQueueRules
+Io.DriverRecords
+Io.ResourceLedger: LedgerTake LedgerTakeFor LedgerGive LedgerHandOver
+Io.Manager
+Io.Requester
+Io.PowerManagement
+Io.IdleWake: RequestIdleWake
+Io.EventLatency
+# Start routines at the start-up's stages (initcall levels).
+Io.DriverStartup
+# Runtime power (driver-framework-runtime-power.md): a driver's holds,
+# delays and policy; the engine's types and constants.
+Io.RuntimePower: DeviceSupportsRuntimePower HoldDevicePower HoldDevicePowerAsync HoldDevicePowerNoResume HoldDevicePowerIfActive ReleaseDevicePower ReleaseDevicePowerIdle ReleaseDevicePowerNoIdle MarkDevicePowerBusy SetDevicePowerDelay AllowDevicePowerDown ForbidDevicePowerDown SetDevicePowerIgnoresChildren SetDevicePowerNoCallbacks SetDevicePowerActive SetDevicePowerSuspended EnableDevicePower DisableDevicePower RequestDevicePowerIdle RequestDevicePowerResume DevicePowerIsSuspended DevicePowerIsActive CallDriverRuntimeSuspend CallDriverRuntimeResume CallDriverRuntimeIdle DriverTakesPartInRuntimePower ReadRuntimePowerRecord DescribeRuntimePower OnRuntimePowerThread RegisterRuntimePowerBus HoldDeviceForClass ReleaseDeviceForClass AddDeviceLatencyRequest UpdateDeviceLatencyRequest RemoveDeviceLatencyRequest DeviceResumeLatency
+Io.RuntimePowerEngine:
+# Recovery (driver-framework-recovery.md): a driver's failure reports,
+# a bus's reset; the policies' types and constants.
+Io.DeviceRecovery: ReportDeviceFailure RegisterBusRecovery DescribeNodeRecovery NodeRecoveryGaveUp
+Io.RecoveryPolicy: DeviceFailureKindName RecoveryResetKindName
+Io.HealthReporters: RegisterHealthReporter UnregisterHealthReporter ReportHealth FindHealthReporter HealthReporterCount HealthReporterAt DiagnoseHealthReporter
+Io.HealthPolicy:
+Io.FaultInjection: FaultInjectionIsActive CountInjectionEvent SayInjection
+Io.FaultInjectionRules:
+Io.RequestWatchdog: RegisterRequestWatch RequestLimitFor ReportRequestHang
+
+[subject the DMA service]
+Io.Dma
+Io.NodeDma
+Io.DmaRemapping: RequestDirectDma DmaRemappingIsActive DmaRemappingFlushIsLazy SetDmaRemappingFlushLazy MapDmaPages UnmapDmaPages SetDmaFaultHandler FenceDmaDevice UnfenceDmaDevice RegisterVirtualIommuStarter StartDmaRemapping CreateDomainPageTable ReserveDmaRange ReportDmaFault
+# The virtio IOMMU's driver: its domains' own page tables, and where the
+# firmware says it is (VIOT, the device tree).
+Iommu.PageTables: DestroyIommuPageTable IommuTableSpan NextIommuMapping
+Firmware.ViotTable
+
+[subject the firmware service]
+Io.Firmware
+
+[subject cryptography]
+# Pure digests a driver checks a firmware file with (r8152's SHA-256).
+Cryptography.Sha256
+
+[subject the PCI bus]
+Io.Pci
+Io.PciBus
+Io.PciSizes
+Io.PciExpansionRom
+Io.PciHotplug
+Io.PciReset: PciResetMethodsOf ResetPciFunction PciResetMethodName DescribePciResetMethods
+Io.PciPower: PciPowerStateOf PciFunctionSuspendState PciBridgeD3Possible SetUpPciPortRuntimePower PciPortMaySuspend WakePciFunctionFromD3 PciFunctionRunWake PciStateName
+
+[subject other buses]
+Hal.PortIo: ReadPortByte ReadPortWord ReadPortLongWord WritePortByte WritePortWord WritePortLongWord WaitForPortIo PortIoNeedsWindow UsePortIoWindow SetPortIoWindow
+Hal.SerialPort: SerialConsoleLocation SerialPortInterrupt
+Io.UsbMatching
+Io.I2cBuses
+Io.GpioControllers
+Io.HidFunctions
+# A USB function's interfaces and alternate settings from its
+# configuration descriptor (the relay's streams use it too).
+Drivers.UsbFunctionInterfaces
+Io.PlatformDevices
+Io.PlatformConnections
+Io.PlatformProperties
+
+[subject ACPI]
+Io.AcpiNamespace
+Io.AcpiMatching
+Io.AcpiPlatformDrivers
+Io.AcpiPciDevices
+Io.AcpiDeviceNotify
+Io.AcpiEvents: RegisterNotifyHandler
+Io.AcpiCoreDrivers: AcpiDriverDevice SetAcpiCoreDriverHooks
+Io.AcpiEmbeddedController: ReadEmbeddedControllerAddress WriteEmbeddedControllerAddress
+Io.AcpiVideoKeys: AcpiVideoHandlesBrightnessKeys
+Io.AcpiDevicePower: AcpiDevicePowerManageable AcpiDeviceStateValid AcpiDeviceUsesPowerResources AcpiDevicePowerState SetAcpiDevicePower ChooseAcpiDeviceState AcpiDeviceCanWake AcpiDeviceWakeState SetAcpiDeviceWake AcpiDeviceHasMethod AcpiStateName CountAcpiPowerResources
+Firmware.Acpi
+Firmware.WdatTable
+Firmware.AcpiConnections
+Firmware.AcpiDeviceFunctions
+Firmware.AcpiDeviceWalk
+Firmware.AcpiFans
+Firmware.AcpiFanStates
+Firmware.AcpiLpat
+Firmware.AcpiProperties
+Firmware.AcpiResourceList
+Firmware.AmlInterpreter
+Firmware.AmlNamespace
+Firmware.AmlValues
+Firmware.LegacyIrqOverrides
+Firmware.DptfTables
+Firmware.WmiGuidBlocks
+
+[subject the device tree]
+DeviceTree.Blob
+DeviceTree.Addresses
+Firmware.DeviceTree
+Firmware.DeviceTreeInterrupts
+Firmware.DeviceTreeMachine
+Firmware.DeviceTreePci
+Firmware.DeviceTreeRp1
+Io.DeviceTreeBus
+Io.DeviceTreeDrivers
+Io.DeviceTreeMatching
+
+[subject system identity]
+Firmware.SystemIdentity
+Firmware.SmbiosStrings
+Firmware.ReportTables
+Firmware.TpmCommands
+# A board driver's model when the device tree names none.
+Drivers.MachineModel: SetMachineModelSource
+
+[subject block devices and SCSI]
+Io.BlockDevice
+Io.DiskArrival
+Io.ScsiDevices
+Io.ScsiSense
+Io.MemoryCards
+Io.MmcCardRegisters
+# Shared folders: a 9P or FUSE transport registers its channels by tag.
+FileSystem.TransportChannels: RegisterTransportChannel UnregisterTransportChannel TransportChannelInUse
+
+[subject network adapters and wireless]
+Io.NetworkAdapters
+Wireless.Adapters
+Wireless.AdapterRemoval
+Wireless.Definitions
+Wireless.Devices
+Wireless.Elements
+Wireless.EventQueues
+Wireless.Frames
+Wireless.Regulatory
+Wireless.SimulatorHooks
+
+[subject Bluetooth]
+Bluetooth.Controller
+Bluetooth.Definitions
+Bluetooth.Packets
+Bluetooth.Thread
+# The stack's side for profile drivers (the HID host; /dev/uhid's HID
+# devices a process carries): links, devices, L2CAP channels, the
+# user's events, the frame queue of a reader.
+Bluetooth.Connections: DisconnectLink SendL2capFrame
+Bluetooth.Devices: IsPaired
+Bluetooth.L2cap: ChannelIsOpen OpenL2capChannel RegisterL2capServer SendOnChannel
+Bluetooth.UserEvents: PostBluetoothEvent
+Bluetooth.FrameQueue
+Bluetooth.ProfileDrivers: RegisterHidProfile
+
+[subject serial ports]
+# The serial class's rings, opens and wait, shared by the kernel's ports
+# and the user-mode serial class.
+Drivers.SerialRing
+Drivers.SerialPortOpens
+
+[subject sound]
+Io.AudioOutput
+Io.AudioInput
+Io.AudioVolume
+Io.AudioResampler
+
+[subject input]
+Io.InputDevice
+Io.InputEvents
+Io.InputClassHolds
+Io.ConsoleInput
+Io.PointerDevices
+Io.Gamepads
+Io.SparseKeymaps
+Io.PlatformKeys
+Drivers.KeyboardLayouts
+Drivers.KeyboardRepeat
+Drivers.KeyboardTranslation
+
+[subject graphics and displays]
+Graphics.BufferFences
+Graphics.BufferObjects
+Graphics.DeviceUnplug
+Graphics.Devices
+Graphics.DisplayAudio
+Graphics.DisplayEmulation
+Graphics.DisplayLinks
+Graphics.ConnectorHotplug
+Graphics.DpMstMessages
+Graphics.DpMstTopology
+Graphics.DpMstAtomic
+Graphics.DpMstConnectors
+Graphics.Eld
+Graphics.Fences
+Graphics.KmsObjects
+Graphics.KmsState
+Graphics.KmsVblank
+Graphics.MemoryManager
+Graphics.RangeAllocator
+Graphics.Scheduler
+Graphics.SchedulerQueues
+Graphics.Sharing
+Graphics.SyncObjects
+Graphics.Types
+Drivers.DisplayDevice
+Drivers.DisplayHolds
+Drivers.CeaModes
+Drivers.DisplayModes
+Drivers.Edid
+Drivers.EdidCta
+Drivers.HdmiInfoframes
+Drivers.FirmwareConsole
+Drivers.GraphicsOptions
+Io.GraphicsOpRegion
+Io.Backlight
+Debug.FramebufferConsole: ConsoleRedraw SetConsoleDisplayLost
+
+[subject cameras]
+Io.Cameras
+
+[subject platform classes]
+Io.PowerSupplies
+Io.PowerSupplyProperties
+Io.HardwareMonitors
+Io.HardwareMonitorChannels
+Io.Lights
+Io.LightColors
+Io.KeyboardBacklight
+Io.AmbientLight
+# IIO devices (an accelerometer's mount matrix and place: the machine's
+# hwdb entry or its firmware's, Io.SensorPlacement).
+Io.Sensors
+Io.SensorMountMatrix
+Io.SensorPlacement
+Io.RadioSwitches
+Io.TypecConnectors
+Io.TypecStates
+Io.UcsiProtocol
+# The alternate mode bus, the DisplayPort alternate mode driver, UCSI's
+# alternate modes (docs/architecture/usb-typec-displayport.md).
+Io.UsbPdVdo
+Io.TypecAltModes
+Io.TypecDisplayPort
+Io.UcsiAltModes
+Io.EntropySources
+Io.Watchdog
+Io.TimeAlarmDevices
+Power.ThermalZones
+Power.Cooling
+# A laptop's embedded controller, low-power idle device and USB4
+# controls, as the platform thread and the power calls use them.
+# Drivers that set the platform's limits per profile (AMD's PMF).
+Power.PlatformProfiles: RegisterPlatformProfileHandler UnregisterPlatformProfileHandler CurrentPlatformProfile PlatformProfileName
+Power.PlatformProviders: RegisterPlatformController UnregisterPlatformController RegisterLowPowerIdleDevice RegisterUsb4Controls
+
+[subject options, the log and device files]
+Kernel.Options: KernelOptionIsSet GetKernelOptionValue GetKernelOptionValueAt GetKernelOptionNumber
+Kernel.Panic:
+Kernel.Random: FillRandom RandomQWord
+Debug.Output: DebugBeginMessage DebugEndMessage DebugWrite DebugWriteCharacter DebugWriteDecimal DebugWriteSignedDecimal DebugWriteHex DebugWriteSize DebugWriteLine DebugWriteTag
+# Linux's dump_stack: the caller's back trace in the log, a module's
+# routines named with their module.
+Debug.StackTrace: WriteCurrentStackTrace
+Io.BootLogFile
+Objects.Manager: ReferenceObject DereferenceObject
+# A driver's command in the kernel debug shell (netcards, board).
+Kernel.DebugShell: RegisterDebugShellCommand
+# Drivers' readers for the hardware report and the Device Manager.
+Io.HardwareReports: RegisterUsbReports RegisterUsb4Reports RegisterCodecReports RegisterGraphicsReports
+
+[subject user-mode drivers]
+Relay.Index
+Relay.HidCollections
+# A dual-mode PCI driver's user-mode side (U5): its function bound to a
+# relay instead of the kernel's probe.
+Relay.PciDevices: BindPciNodeToRelay StopPciRelayBinding NodeIsBoundToPciRelay
+Relay.Admin: SetGpioSimulatorPull
+# What a bus's side of the relay (USB's: interfaces bound to relays,
+# raw access, rematching, the tests' virtual devices) builds on: the
+# relay's records, making a relay, its bus ring and grants, the worker's
+# end of a program's relay, the USB request policy, the buses' table.
+Relay.Types:
+Relay.Registry:
+Relay.Devices: BlankRelaySetup CreateRelayFromSetup
+Relay.BusRing: MarkBusGone
+Relay.Grants: CreateDeviceGrant
+Relay.Worker: ProgramRelayEnded
+Relay.UsbPolicy: UsbIntervalBytes
+Io.DeviceStopping: NodeCanStop RunDeviceAction
+Processes.Handles: InsertHandle
+Processes.Process:
+Relay.Buses: RegisterRelayUsbBus AddRelayNodeLookup RelayOfNode
+
+[subject modules]
+# Linux's request_module: a module loaded by name, for what needs a
+# driver no device brought (the tests' virtual camera).
+Modules.Requests: RequestModule
+# Supervisor protection keys (pks=on): whether they are on, and the
+# recovery test's quadword in the kernel's tagged data.
+Modules.ProtectionKeys: ModuleProtectionKeysAreOn ProtectionKeyProbeAddress ProtectionKeyFaultsOpenedCount
+
+[library usb-core]
+# The USB host stack the USB function drivers outside kernel/drivers/usb
+# use (Bluetooth, the Realtek card reader): the bus, descriptors,
+# interfaces, the core's transfers and isochronous packets (every host
+# controller driver's: Drivers.UsbCore).
+Drivers.UsbBus
+Drivers.UsbDescriptors
+Drivers.UsbInterfaces
+Drivers.UsbCore
+Drivers.UsbIsochronous
+# Device speeds and locations the class drivers read.
+Drivers.UsbTopology
+# The vendor configurations the core chooses (r8152's cfgselector) and
+# the table and chip versions the driver shares with it.
+Drivers.UsbVendorConfigurations
+# Whether an interface asks for remote wakeup (the HID driver's).
+Drivers.UsbPower
+
+[library usb-relay]
+# The relay's USB side the class drivers hand interfaces to when their
+# user-mode twin runs them (dual-mode drivers), its raw access and the
+# rematching after the driver index.
+Relay.UsbDevices
+Relay.UsbRaw
+Relay.Rematching
+
+[library designware-i2c-core]
+# The DesignWare I2C controller as a bus master (Linux's
+# i2c-designware-core), which the ACPI controllers' driver and Intel's
+# LPSS PCI driver both register their controllers with.
+Drivers.DesignWareI2cCore
+Drivers.DesignWareI2cTransfers
+Drivers.DesignWareI2cRegisters
+Drivers.DesignWareI2cTiming
+Drivers.DesignWareI2cWaiting
+
+[library hid-sensor-core]
+# HID sensor usages and report fields (Linux's hid-sensor-iio-common),
+# which I2C-HID (finding a sensor hub's collections) and the sensor hub
+# driver share.
+Drivers.HidFieldTable
+Drivers.HidSensors
+
+[library amd-fch-pm]
+# The AMD FCH's power management registers (the CD6h/CD7h index pair and
+# FED80300h), whose turn i2c-piix4 and sp5100-tco share.
+Drivers.AmdFchPm
+
+[library intel-p2sb]
+# Intel's P2SB bridge BAR (Linux's built-in p2sb_bar), which the i801's
+# TCO cell (Sunrise Point's NO_REBOOT) and other PCH drivers reach the
+# sideband registers through.
+Drivers.IntelP2sb
+
+[library sound-machines]
+# The sound machine tables (Linux's snd_soc_acpi_*_machines) and their
+# composites, which the HD Audio controller (Intel's DSPs) and the AMD
+# ACP drivers both describe their boards with.
+Drivers.SoundMachines
+Drivers.SoundMachineNodes
+
+[library ethernet-phy]
+# The Ethernet PHY's management (Linux's phylib), which the GENET and
+# Cadence GEM drivers share.
+Drivers.EthernetPhy
+
+[library qmk-via]
+# QMK's VIA protocol (the raw HID commands a Framework keyboard module's
+# backlight takes), which the backlight driver and the tests' virtual
+# QMK keyboard share.
+Drivers.QmkVia
+
+[library uvc-core]
+# The USB video class's descriptors, controls, modes and payload
+# assembly, which the kernel's camera driver and the tests' virtual
+# camera share.
+Drivers.UvcControls
+Drivers.UvcDescriptors
+Drivers.UvcModes
+Drivers.UvcPayload
+
+[library hid-core]
+# The HID report descriptor parser and the report decoders the USB, I2C
+# and Bluetooth transports share.
+Drivers.HidReports
+Drivers.HidControlReports
+Drivers.UsbPointer
+# The keyboard and consumer control decoders the USB and Bluetooth HID
+# drivers share.
+Drivers.UsbKeyboard
+Drivers.UsbControlKeys
+# The keyboards' lock lights (sent through each transport's routine).
+Drivers.UsbKeyboardLights
+
+[library gamepad-core]
+# What every game controller transport shares: the protocols and their
+# decoders, the hosts and their messages.
+Drivers.GamepadHosts
+Drivers.GamepadMessages
+Drivers.GamepadProtocols
+Drivers.PlayStationReports
+
+[library mmc-core]
+# The MMC/SD core and the Memory Stick core the card hosts drive.
+Drivers.Mmc.Block
+Drivers.Mmc.Commands
+Drivers.Mmc.Host
+Drivers.Mmc.Rescan
+Drivers.Mmc.SdCard
+Drivers.Mmc.Sdio
+Drivers.Mmc.SdioBus
+Drivers.Mmc.SdioInterrupts
+Drivers.Mmc.SlotPower
+Drivers.Mmc.Transfer
+Drivers.Memstick.Core
+Drivers.Memstick.Disk
+Drivers.Memstick.Host
+Drivers.Memstick.LegacyFormat
+Drivers.Memstick.Protocol
+
+[library ethernet-core]
+# What every network card driver shares: descriptor rings and frame
+# buffers, the adapter's registration and link.
+Drivers.NetworkBuffers
+Drivers.NetworkCards
+
+[library usbnet]
+# What the USB network minidrivers share: usbnet and the framings.
+Drivers.UsbNet
+Drivers.UsbNetFraming
+
+[library virtio-pci]
+# The virtio transports (PCI, and virtio-mmio's register block), and the
+# used ring's checks every virtio driver's queues make.
+Drivers.VirtioPci
+Drivers.VirtioUsedRing
+
+[library i8042]
+# The PS/2 controller and keyboard the laptop platform drivers filter.
+Drivers.Ps2Controller
+Drivers.Ps2Keyboard
+
+[library videocore-firmware]
+# The Raspberry Pi firmware's mailbox (clocks, power, the board).
+Drivers.VideoCoreMailbox
+
+[library bcm2712-dma]
+# The Raspberry Pi 5's DMA channels.
+Drivers.Bcm2712Dma
+
+[library realtek-gigabit]
+# What the r8169 family's drivers share (RTL8111/8168 and RTL8125): the
+# registers, the descriptor rings and the chip's common start.
+Drivers.RealtekGigabit
+Drivers.RealtekGigabit.Registers
+Drivers.RealtekGigabit.Rings
+
+[library wireless-helpers]
+# The byte helpers and the MediaTek block-ack, reorder and message
+# units the Wi-Fi drivers of several vendors share.
+IntelWireless.Bytes
+MediatekWireless.Messages
+MediatekWireless.BlockAckCommands
+MediatekWireless.Reorder
+
+[library qualcomm-mhi]
+# The Modem Host Interface host (Linux's drivers/bus/mhi/host), the IPC
+# router and the QMI message encoding (net/qrtr, drivers/soc/qcom
+# qmi_encdec.c and qmi_interface.c) the Qualcomm Wi-Fi drivers (ath11k,
+# ath12k) run their firmware over.
+Mhi.Definitions
+Mhi.Host
+Qualcomm.QmiEncoding
+Qualcomm.Qrtr
+
+[library tpm-core]
+# The TPM command transport and chip layer the CRB and TIS interfaces
+# share.
+Drivers.TpmTransport
+Drivers.TpmChips
+
+[library wmi-core]
+# The WMI data blocks the WMI bus and its drivers share.
+Drivers.WmiBlocks
+
+[library int340x]
+# The INT340x thermal zones the sensor and processor thermal drivers
+# share.
+Drivers.Int340xZones

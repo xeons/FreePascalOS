@@ -33,6 +33,14 @@
   parts that changed to the screen's framebuffer once a frame is
   complete, with the pointer over them when the device does not draw
   it.
+
+  A screen can be turned (Rotation: a convertible held with its left
+  side, right side or bottom up, Server.AutoRotation): its back buffer
+  and its place on the desktop are then the picture's size as the user
+  sees it (a 1366 x 768 panel held upright is 768 x 1366), and
+  Server.Presentation turns the picture on its way to the panel.
+  PanelRectangle and ScreenPointOfPanel map between the two
+  (Server.Rotation).
 }
 unit Server.Screen;
 
@@ -44,6 +52,7 @@ interface
 uses
   Sys.Display,
   Font.Faces,
+  Server.Rotation,
   Drawing.Rectangles,
   Drawing.Regions,
   Drawing.Surfaces;
@@ -52,6 +61,7 @@ const
   MaximumScreens = 8;
 
 type
+
   PScreen = ^TScreen;
   TScreen = record
     Number: LongInt;
@@ -90,6 +100,8 @@ type
     HardwareCursorKey: LongWord;
     HardwareCursorX: LongInt;
     HardwareCursorY: LongInt;
+    { How its picture is turned on the panel. }
+    Rotation: TScreenRotation;
   end;
 
 var
@@ -109,6 +121,18 @@ procedure ArrangeScreens;
 { Sets the display to Width x Height and gives it a back buffer of that
   size; the caller arranges the screens again. ErrorNone or an error. }
 function SetScreenMode(Screen: PScreen; Width, Height: LongInt): LongInt;
+{ Turns Screen's picture (a back buffer of the turned size); the caller
+  arranges the screens again and damages it. ErrorNone or an error. }
+function SetScreenRotation(Screen: PScreen; Rotation: TScreenRotation): LongInt;
+{ Screen's size as the user sees it (its back buffer's, its pixels on
+  the desktop): the panel's, turned. }
+function ScreenWidth(Screen: PScreen): LongInt;
+function ScreenHeight(Screen: PScreen): LongInt;
+{ The panel's pixels a rectangle of the screen's (from its top left)
+  shows on. }
+function PanelRectangle(Screen: PScreen; const Rectangle: TRectangle): TRectangle;
+{ The screen's pixel (from its top left) a panel pixel shows. }
+procedure ScreenPointOfPanel(Screen: PScreen; PanelX, PanelY: LongInt; out X, Y: LongInt);
 
 implementation
 
@@ -183,9 +207,9 @@ begin
   for Index := 0 to ScreenCount - 1 do
   begin
     Screen := @Screens[Index];
-    Screen^.Bounds := MakeRectangle(PixelLeft, 0, Screen^.Device.Width, Screen^.Device.Height);
-    Screen^.LogicalBounds := MakeRectangle(LogicalLeft, 0, PixelsToLogical(Screen^.Device.Width, Screen^.ScalePercent),
-      PixelsToLogical(Screen^.Device.Height, Screen^.ScalePercent));
+    Screen^.Bounds := MakeRectangle(PixelLeft, 0, ScreenWidth(Screen), ScreenHeight(Screen));
+    Screen^.LogicalBounds := MakeRectangle(LogicalLeft, 0, PixelsToLogical(ScreenWidth(Screen), Screen^.ScalePercent),
+      PixelsToLogical(ScreenHeight(Screen), Screen^.ScalePercent));
     PixelLeft := Screen^.Bounds.Right;
     LogicalLeft := Screen^.LogicalBounds.Right;
     if Index = 0 then
@@ -195,13 +219,72 @@ begin
   end;
 end;
 
+function ScreenWidth(Screen: PScreen): LongInt;
+begin
+  if RotationIsQuarter(Screen^.Rotation) then
+    Result := Screen^.Device.Height
+  else
+    Result := Screen^.Device.Width;
+end;
+
+function ScreenHeight(Screen: PScreen): LongInt;
+begin
+  if RotationIsQuarter(Screen^.Rotation) then
+    Result := Screen^.Device.Width
+  else
+    Result := Screen^.Device.Height;
+end;
+
+function PanelRectangle(Screen: PScreen; const Rectangle: TRectangle): TRectangle;
+begin
+  Result := TurnedRectangle(Screen^.Rotation, Screen^.Device.Width, Screen^.Device.Height, Rectangle);
+end;
+
+procedure ScreenPointOfPanel(Screen: PScreen; PanelX, PanelY: LongInt; out X, Y: LongInt);
+begin
+  PicturePointOfPanel(Screen^.Rotation, Screen^.Device.Width, Screen^.Device.Height, PanelX, PanelY, X, Y);
+end;
+
+function SetScreenRotation(Screen: PScreen; Rotation: TScreenRotation): LongInt;
+var
+  NewBuffer: TSurface;
+  Width: LongInt;
+  Height: LongInt;
+begin
+  if Rotation = Screen^.Rotation then
+    Exit(ErrorNone);
+  Width := Screen^.Device.Width;
+  Height := Screen^.Device.Height;
+  if RotationIsQuarter(Rotation) then
+  begin
+    Width := Screen^.Device.Height;
+    Height := Screen^.Device.Width;
+  end;
+  if not CreateSurface(NewBuffer, Width, Height, ColorBlack) then
+    Exit(ErrorOutOfMemory);
+  FreeSurface(Screen^.BackBuffer);
+  Screen^.BackBuffer := NewBuffer;
+  Screen^.Rotation := Rotation;
+  { The device's cursor cannot be turned: the server draws it now
+    (Server.PointerPresenting), and tells its place again after. }
+  Screen^.HardwareCursorX := Low(LongInt);
+  Result := ErrorNone;
+end;
+
 function SetScreenMode(Screen: PScreen; Width, Height: LongInt): LongInt;
 var
   NewBuffer: TSurface;
 begin
   if (Width <= 0) or (Height <= 0) then
     Exit(ErrorInvalidArgument);
-  if not CreateSurface(NewBuffer, Width, Height, ColorBlack) then
+  { The mode is the panel's; the back buffer is turned with the
+    picture. }
+  if RotationIsQuarter(Screen^.Rotation) then
+  begin
+    if not CreateSurface(NewBuffer, Height, Width, ColorBlack) then
+      Exit(ErrorOutOfMemory);
+  end
+  else if not CreateSurface(NewBuffer, Width, Height, ColorBlack) then
     Exit(ErrorOutOfMemory);
   Result := SetDisplayMode(Screen^.Device, Width, Height);
   if (Result <> ErrorNone) or (Screen^.Device.Pixels = nil) then

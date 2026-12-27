@@ -1,0 +1,12 @@
+# Raw USB access (libusb programs, lsusb access): which groups' programs
+# may open a USB interface no driver has. The driver service reads this
+# file each time a program asks (docs/architecture/driver-framework-
+# user-mode-u3.md, "Raw access").
+#
+#   WHAT GROUP
+#
+# WHAT is VID:PID (hexadecimal), VID:* (every product of the vendor),
+# class=XX (an interface of that class) or * (any device). Root needs no
+# rule. Hubs, storage, HID keyboards and pointers, audio, video,
+# networking and wireless interfaces are refused whatever this says.
+* usb

@@ -59,12 +59,17 @@
 #                   libgcc_s, libstdc++, the C.UTF-8 locale in
 #                   /usr/lib/locale) and the C test programs (from
 #                   <user-build-directory>/usr, see toolchain/c-runtime.mk)
-#   /lib/firmware   firmware devices load (from firmware/, with its
-#                   vendors' licences and WHENCE; and the graphics
-#                   firmware of scripts/gpu-firmware.list and the Wi-Fi
-#                   firmware of scripts/wifi-firmware.list from a
-#                   linux-firmware download, LINUX_FIRMWARE_DIRECTORY,
-#                   when there is one: scripts/fetch-gpu-firmware.sh)
+#   /lib/firmware   firmware devices load: the graphics, Wi-Fi,
+#                   Bluetooth and Ethernet firmware of
+#                   scripts/gpu-firmware.list, wifi-firmware.list,
+#                   bluetooth-firmware.list and ethernet-firmware.list
+#                   from a linux-firmware download,
+#                   LINUX_FIRMWARE_DIRECTORY, when there is one
+#                   (scripts/fetch-gpu-firmware.sh), with linux-firmware's
+#                   licences and a WHENCE for each list
+#   /lib/modules/VERSION  the kernel's modules (KERNEL_MODULE_DIRECTORY,
+#                   build/ARCH/modules/lib/modules: scripts/build-modules.py),
+#                   the signed .fmod files and their modules.index
 #   /tmp, /home
 #
 # The image is a whole disk with a GPT partition table and one partition,
@@ -114,6 +119,36 @@ if [[ -n "${AUTHORIZED_KEYS:-}" ]]; then
 fi
 cp "$user_build_directory"/bin/* "$staging_directory/bin/"
 cp "$user_build_directory"/lib/*.so "$staging_directory/lib/"
+# The kernel's modules (/lib/modules/<version>/).
+if [[ -n "${KERNEL_MODULE_DIRECTORY:-}" && -d "$KERNEL_MODULE_DIRECTORY" ]]; then
+    mkdir -p "$staging_directory/lib/modules"
+    cp -r "$KERNEL_MODULE_DIRECTORY"/. "$staging_directory/lib/modules/"
+fi
+# User-mode driver packages (/lib/drivers/<name>/: the library, which
+# /bin/driverhost loads, and its manifest, driver.toml, which the driver
+# service reads into the driver index).
+if [[ -d "$user_build_directory/lib/drivers" ]]; then
+    mkdir -p "$staging_directory/lib/drivers"
+    for driver_library in "$user_build_directory"/lib/drivers/*.so; do
+        driver_name=$(basename "$driver_library" .so)
+        mkdir -p "$staging_directory/lib/drivers/$driver_name"
+        cp "$driver_library" "$staging_directory/lib/drivers/$driver_name/"
+        if [[ -f "$user_build_directory/lib/drivers/$driver_name.toml" ]]; then
+            cp "$user_build_directory/lib/drivers/$driver_name.toml" \
+                "$staging_directory/lib/drivers/$driver_name/driver.toml"
+        fi
+    done
+fi
+# The parity files (kernel/parity/<driver>.toml: what of the Linux
+# driver it follows is done, partly done or missing), as
+# /lib/drivers/<driver>/parity.toml for the Device Manager's Parity tab
+# and drivers show.
+for parity_file in "$source_directory"/kernel/parity/*.toml; do
+    [[ -f "$parity_file" ]] || continue
+    driver_name=$(basename "$parity_file" .toml)
+    mkdir -p "$staging_directory/lib/drivers/$driver_name"
+    cp "$parity_file" "$staging_directory/lib/drivers/$driver_name/parity.toml"
+done
 # The C runtime and the C test programs (/usr/lib, /usr/bin), when the
 # C toolchain is built (make c-runtime).
 if [[ -d "$user_build_directory/usr" ]]; then
@@ -201,14 +236,9 @@ if [[ -f "$user_build_directory/zoneinfo/tzdata.zi" ]]; then
     mkdir -p "$staging_directory/usr/share/zoneinfo"
     cp "$user_build_directory"/zoneinfo/* "$staging_directory/usr/share/zoneinfo/"
 fi
-# Firmware that drivers load into their devices, laid out as
-# linux-firmware is, licences and WHENCE included.
-if [[ -d "$source_directory/firmware" ]]; then
-    mkdir -p "$staging_directory/lib/firmware"
-    cp -r "$source_directory"/firmware/* "$staging_directory/lib/firmware/"
-fi
-# The graphics and Wi-Fi firmware scripts/gpu-firmware.list and
-# scripts/wifi-firmware.list name, from a
+# The firmware drivers load into their devices (the graphics, Wi-Fi,
+# Bluetooth and Ethernet firmware the scripts/*-firmware.list files
+# name), from a
 # linux-firmware download (scripts/fetch-gpu-firmware.sh) when
 # LINUX_FIRMWARE_DIRECTORY names one that is there: never part of this
 # repository, so skipped without a word otherwise.
@@ -260,6 +290,39 @@ if [[ -n "${LINUX_FIRMWARE_DIRECTORY:-}" && -d "${LINUX_FIRMWARE_DIRECTORY:-}" ]
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/gpu-firmware.list" Graphics WHENCE.gpu
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/wifi-firmware.list" Wi-Fi WHENCE.wifi
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/bluetooth-firmware.list" Bluetooth WHENCE.bluetooth
+    copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/ethernet-firmware.list" Ethernet WHENCE.ethernet
+fi
+# The Raspberry Pis' Bluetooth patches (scripts/bluetooth-firmware-rpi.list)
+# from Raspberry Pi's bluez-firmware download beside linux-firmware's
+# (scripts/fetch-gpu-firmware.sh), under the names its package installs.
+rpi_bluetooth_directory="${RPI_BLUETOOTH_FIRMWARE_DIRECTORY:-}"
+if [[ -z "$rpi_bluetooth_directory" && -n "${LINUX_FIRMWARE_DIRECTORY:-}" ]]; then
+    rpi_bluetooth_directory="$(dirname "$LINUX_FIRMWARE_DIRECTORY")/bluez-firmware-rpi"
+fi
+if [[ -n "$rpi_bluetooth_directory" && -d "$rpi_bluetooth_directory" ]]; then
+    rpi_copied=0
+    rpi_licences=()
+    while read -r path name licence; do
+        [[ -z "$path" || "$path" == \#* ]] && continue
+        [[ -f "$rpi_bluetooth_directory/$path" ]] || continue
+        mkdir -p "$staging_directory/lib/firmware/$(dirname "$name")"
+        cp "$rpi_bluetooth_directory/$path" "$staging_directory/lib/firmware/$name"
+        rpi_copied=$((rpi_copied + 1))
+        if [[ -f "$rpi_bluetooth_directory/$licence" ]]; then
+            cp "$rpi_bluetooth_directory/$licence" "$staging_directory/lib/firmware/$(dirname "$name")/$(basename "$licence")"
+            [[ " ${rpi_licences[*]} " == *" $(basename "$licence") "* ]] || rpi_licences+=("$(basename "$licence")")
+        fi
+    done < "$source_directory/scripts/bluetooth-firmware-rpi.list"
+    if (( rpi_copied > 0 )); then
+        {
+            echo "Raspberry Pi Bluetooth firmware, copied unmodified from Raspberry Pi's bluez-firmware"
+            echo "(https://github.com/RPi-Distro/bluez-firmware,"
+            echo "commit $(git -C "$rpi_bluetooth_directory" log -1 --format='%H, %cs' 2> /dev/null || echo unknown))."
+            echo "It is not part of FreePascalOS and not covered by its licence: it is"
+            echo "distributed under its vendor's terms, in ${rpi_licences[*]} beside the files."
+        } > "$staging_directory/lib/firmware/WHENCE.bluetooth-rpi"
+        echo "Raspberry Pi Bluetooth firmware: $rpi_copied files from $rpi_bluetooth_directory"
+    fi
 fi
 # The native Free Pascal compiler (/bin/fpc, /bin/ppcx64 or ppca64,
 # /etc/fpc.cfg, the units in /usr/lib/fpc), when it was built

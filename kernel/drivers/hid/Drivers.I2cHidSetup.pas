@@ -43,15 +43,16 @@ uses
   Drivers.HidReports,
   Drivers.UsbPointer,
   Drivers.Touchpad,
-  Drivers.HidAmbientLight,
+  Io.HidFunctions,
   Drivers.I2cHidDevice;
 
 type
   THidConsumers = record
     Touchpad: PTouchpad;
     Pointer: PUsbPointer;
-    { A sensor hub's ambient light sensor. }
-    Light: PHidLightSensor;
+    { A sensor hub: its sensor collections handed to the hid-sensor-hub
+      driver (a function sub-node, Io.HidFunctions). }
+    SensorHub: PHidFunction;
     Description: THidDescription;
     InputsLogged: LongWord;
     Resets: LongWord;
@@ -67,11 +68,21 @@ function DispatchHidInput(Hid: PI2cHidDevice; var Consumers: THidConsumers): Boo
   on). On the device's thread. }
 procedure PutHidDeviceToSleep(Hid: PI2cHidDevice; var Consumers: THidConsumers);
 procedure WakeHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+{ Every finger lifted and every button let go (the input class hold of
+  a stop). On the device's thread. }
+procedure ReleaseHidInputs(var Consumers: THidConsumers);
+{ Its driver stops (Linux's i2c_hid_core_remove): its inputs let go of,
+  the touchpad parked, the pointer and light sensor given back, the
+  device put to sleep. On the device's thread. }
+procedure ShutDownHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
 
 implementation
 
 uses
   Runtime.Memory,
+  Runtime.Text,
+  Io.DriverRecords,
+  Abi.SystemCalls,
   Kernel.Events,
   Kernel.Threads,
   Kernel.Scheduler,
@@ -84,7 +95,14 @@ uses
   Io.PlatformConnections,
   Io.I2cBuses,
   Drivers.HidFieldTable,
+  Drivers.HidSensors,
+  Io.SensorMountMatrix,
   Drivers.HidDigitizer,
+  Firmware.AmlValues,
+  Firmware.AmlInterpreter,
+  Io.DeviceNodes,
+  Io.SubFunctions,
+  Io.SubFunctionMatching,
   Drivers.I2cHidProtocol,
   Debug.Output;
 
@@ -208,6 +226,7 @@ var
   Payload: PByte;
   PayloadLength: LongWord;
   Waited: QWord;
+  Attended: Boolean;
 begin
   if not SetHidPower(Hid, HidI2cPowerOn) then
     SayFailure(Hid, 'power on');
@@ -226,16 +245,37 @@ begin
   begin
     Deadline := ResetMilliseconds;
     Waited := 0;
+    Attended := False;
     repeat
       WaitForEventWithOptions(Hid^.Attended, 10, False);
       ResetEvent(Hid^.Attended);
       Inc(Waited, 10);
-      if ReadHidInput(Hid) and
+      { A level interrupt's device is read when it fired (Linux waits
+        for the reset's interrupt), and the line unmasked after. }
+      if Hid^.Attention = AttentionLevelInterrupt then
+      begin
+        if not HidAttentionAsserted(Hid) then
+          Continue;
+        Attended := True;
+        if ReadHidInput(Hid) and
+           (DecodeInput(@Hid^.Input[0], Hid^.InputLength, Payload, PayloadLength) = HidI2cInputReset) then
+          Break;
+        RearmHidAttention(Hid);
+      end
+      else if ReadHidInput(Hid) and
          (DecodeInput(@Hid^.Input[0], Hid^.InputLength, Payload, PayloadLength) = HidI2cInputReset) then
         Break;
     until Waited >= Deadline;
     RearmHidAttention(Hid);
-    if Waited >= Deadline then
+    if (Hid^.Attention = AttentionLevelInterrupt) and not Attended then
+    begin
+      { The line never fired: read by polling instead (the reset's
+        answer read now). }
+      DisconnectHidAttention(Hid);
+      Say(Hid, 'its level interrupt did not fire for the reset: read every 10 ms instead');
+      ReadHidInput(Hid);
+    end
+    else if Waited >= Deadline then
       Say(Hid, 'the device did not say its reset finished within a second; going on');
   end;
   if not HidI2cPowerOnAfterReset(Hid^.Descriptor.VendorId) then
@@ -337,6 +377,192 @@ begin
   Consumers.Touchpad := CreateTouchpad(Layout, PadType, ContactCountMaximum, @Hid^.Device^.Path[0]);
 end;
 
+{ --- The sensor hub's collections -------------------------------------------------- }
+
+function HubGetReport(Context: Pointer; Kind, Id: Byte; Buffer: PByte; Capacity: LongWord): LongWord;
+begin
+  Result := GetHidReport(PI2cHidDevice(Context), Kind, Id, Buffer, Capacity);
+end;
+
+function HubSetReport(Context: Pointer; Kind, Id: Byte; Buffer: PByte; Length: LongWord): Boolean;
+begin
+  Result := SetHidReport(PI2cHidDevice(Context), Kind, Id, Buffer, Length);
+end;
+
+{ A string element's text, cut to Capacity - 1 characters; False if it
+  is no string. }
+function ElementText(constref Element: TAmlValue; Text: PChar; Capacity: LongWord): Boolean;
+var
+  Length: LongWord;
+  Index: LongInt;
+begin
+  Result := False;
+  Text[0] := #0;
+  if Element.Kind <> AmlString then
+    Exit;
+  Length := ValueLength(Element);
+  if Length >= Capacity then
+    Length := Capacity - 1;
+  for Index := 0 to Length - 1 do
+    Text[Index] := Char(ValueData(Element)[Index]);
+  Text[Length] := #0;
+  Result := True;
+end;
+
+{ The accelerometer's mount matrix from the device's firmware, as
+  Linux's IIO reads it: the "mount-matrix" device property (nine
+  strings, iio_read_mount_matrix), else the ROTM method (three strings,
+  iio_read_acpi_mount_matrix). }
+procedure ReadFirmwareMountMatrix(Hid: PI2cHidDevice; Fn: PHidFunction);
+var
+  Value: TAmlValue;
+  Rows: array[0..8, 0..15] of Char;
+  Items: array[0..8] of PChar;
+  Index: LongWord;
+  Found: Boolean;
+begin
+  Found := False;
+  if FindDeviceProperty(Hid^.Device^.Properties, 'mount-matrix', Value) and (Value.Kind = AmlPackage) and
+     (Value.Package^.Count = 9) then
+  begin
+    Found := True;
+    for Index := 0 to 8 do
+    begin
+      Items[Index] := @Rows[Index][0];
+      if not ElementText(Value.Package^.Elements[Index], @Rows[Index][0], SizeOf(Rows[Index])) then
+        Found := False;
+    end;
+    if Found and MountMatrixFromStrings(Items, @Fn^.FirmwareMountMatrix[0], SizeOf(Fn^.FirmwareMountMatrix)) then
+      CopyText(@Fn^.FirmwareMountMatrixSource[0], 'acpi mount-matrix', SizeOf(Fn^.FirmwareMountMatrixSource))
+    else
+      Found := False;
+  end;
+  if Found or (Hid^.Device^.Node = nil) or not AcpiNamespaceIsLoaded then
+    Exit;
+  LockAmlInterpreter;
+  if EvaluatePath(PAmlNode(Hid^.Device^.Node), 'ROTM', nil, 0, Value) then
+  begin
+    if (Value.Kind = AmlPackage) and (Value.Package^.Count = 3) and
+       ElementText(Value.Package^.Elements[0], @Rows[0][0], SizeOf(Rows[0])) and
+       ElementText(Value.Package^.Elements[1], @Rows[1][0], SizeOf(Rows[1])) and
+       ElementText(Value.Package^.Elements[2], @Rows[2][0], SizeOf(Rows[2])) and
+       MountMatrixFromRows(@Rows[0][0], @Rows[1][0], @Rows[2][0], @Fn^.FirmwareMountMatrix[0],
+         SizeOf(Fn^.FirmwareMountMatrix)) then
+      CopyText(@Fn^.FirmwareMountMatrixSource[0], 'acpi ROTM', SizeOf(Fn^.FirmwareMountMatrixSource));
+    ReleaseValue(Value);
+  end;
+  UnlockAmlInterpreter;
+end;
+
+{ The hub's sensors in the log, each with the driver Linux would give
+  it (hid-sensor-hub's HID-SENSOR-<usage> cells). }
+procedure SayHubSensors(Hid: PI2cHidDevice; constref Table: THidFieldTable);
+var
+  List: THidSensorCollections;
+  Index: Integer;
+  Accelerometer: TAccelerometerSensor;
+  Light: TAmbientLightSensor;
+  Usage: Word;
+begin
+  ListHidSensorCollections(Table, List);
+  for Index := 0 to List.Count - 1 do
+  begin
+    Usage := List.Items[Index].Usage;
+    DebugBeginMessage;
+    DebugWriteTag('i2c-hid');
+    DebugWrite(@Hid^.Device^.Path[0]);
+    DebugWrite(': sensor HID-SENSOR-20');
+    DebugWriteHex(Usage, 4);
+    DebugWrite(' (');
+    if List.Items[Index].Kind = HidCollectionPhysical then
+      DebugWrite('physical')
+    else
+      DebugWrite('application');
+    DebugWrite(' collection ');
+    DebugWriteDecimal(List.Items[Index].Collection);
+    DebugWrite('): ');
+    if FindAccelerometer(Table, List.Items[Index].Collection, Accelerometer) then
+    begin
+      DebugWrite(SensorIioName(Usage));
+      DebugWrite(', report ');
+      DebugWriteDecimal(Accelerometer.Common.ReportId);
+    end
+    else if (Usage = SensorTypeAmbientLight) and FindAmbientLightSensor(Table, Light) then
+    begin
+      DebugWrite('als, report ');
+      DebugWriteDecimal(Light.ReportId);
+    end
+    else if Usage = SensorTypeOtherCustom then
+      DebugWrite('a custom sensor: Linux''s hid-sensor-custom (raw fields, no IIO device); not used')
+    else if Usage = SensorTypeCollection then
+      DebugWrite('the hub''s collection')
+    else
+      DebugWrite('not used');
+    DebugWriteLine('');
+    DebugEndMessage;
+  end;
+end;
+
+{ A function sub-node for the sensor collections (the whole device: a
+  sensor hub is nothing else), as Linux's i2c-hid hands the device to
+  hid-sensor-hub. }
+function MakeSensorHub(Hid: PI2cHidDevice; Descriptor: PByte; Length: LongWord;
+  constref Table: THidFieldTable): PHidFunction;
+var
+  Fn: PHidFunction;
+  Identity: TSubFunctionIdentity;
+  Index: LongInt;
+  NameText: PChar;
+begin
+  Result := nil;
+  Fn := PHidFunction(AllocateZeroedKernelMemory(SizeOf(THidFunction)));
+  if Fn = nil then
+    Exit;
+  Fn^.Descriptor := PByte(AllocateKernelMemory(Length));
+  if Fn^.Descriptor = nil then
+  begin
+    FreeKernelMemory(Fn);
+    Exit;
+  end;
+  CopyMemory(Fn^.Descriptor, Descriptor, Length);
+  InitializeHidFunction(Fn^);
+  Fn^.DescriptorLength := Length;
+  Fn^.Context := Hid;
+  Fn^.GetReport := @HubGetReport;
+  Fn^.SetReport := @HubSetReport;
+  Fn^.BusType := HidBusI2c;
+  Fn^.Vendor := Hid^.Descriptor.VendorId;
+  Fn^.Product := Hid^.Descriptor.ProductId;
+  Fn^.Version := Hid^.Descriptor.VersionId;
+  Fn^.NumberedReports := Table.UsesReportIds;
+  Fn^.Application := (LongWord(HidPageSensor) shl 16) or 1;
+  Fn^.MaximumInput := Hid^.Descriptor.MaximumInputLength;
+  for Index := 0 to Table.FieldCount - 1 do
+    AddHidFunctionReportId(Fn^, Table.Fields[Index].ReportId);
+  CopyText(@Fn^.Location[0], @Hid^.Device^.Path[0], SizeOf(Fn^.Location));
+  ReadFirmwareMountMatrix(Hid, Fn);
+  FillMemory(@Identity, SizeOf(Identity), 0);
+  NameText := HidSensorHubFunction;
+  CopyText(@Identity.Name[0], NameText, SizeOf(Identity.Name));
+  if CreateSubFunctionNode(PDeviceNode(Hid^.Node), 'sensor-hub', Identity, 'HID sensor hub', Fn) = nil then
+  begin
+    FreeKernelMemory(Fn^.Descriptor);
+    FreeKernelMemory(Fn);
+    Exit;
+  end;
+  Result := Fn;
+end;
+
+procedure FreeSensorHub(var Fn: PHidFunction);
+begin
+  if Fn = nil then
+    Exit;
+  SetHidInputSink(Fn, nil, nil);
+  FreeKernelMemory(Fn^.Descriptor);
+  FreeKernelMemory(Fn);
+  Fn := nil;
+end;
+
 { The report descriptor read and parsed; its consumers made. }
 function TakeReportDescriptor(Hid: PI2cHidDevice; var Consumers: THidConsumers): Boolean;
 var
@@ -358,6 +584,7 @@ begin
     else
     begin
       WriteHexLines(Hid, 'report descriptor', Descriptor, Length);
+      AddDriverRecord(DriverRecordI2cHidReportDescriptor, @Hid^.Device^.Path[0], nil, Descriptor, Length);
       ParseHidDescription(Descriptor, Length, Consumers.Description);
       TableBuilt := BuildHidFieldTable(Descriptor, Length, Table^);
       if TableBuilt and FindTouchpadLayout(Table^, Layout^) then
@@ -367,13 +594,15 @@ begin
       else
       begin
         if TableBuilt then
-          Consumers.Light := CreateHidLightSensor(Table^, @Hid^.Device^.Path[0]);
-        if Consumers.Light <> nil then
-          SetHidLightSensorPower(Hid, Consumers.Light, True)
+          SayHubSensors(Hid, Table^);
+        if TableBuilt and HasDrivenHidSensor(Table^) then
+          Consumers.SensorHub := MakeSensorHub(Hid, Descriptor, Length, Table^);
+        if Consumers.SensorHub <> nil then
+          Say(Hid, 'a sensor hub: its collections are hid-sensor-hub''s')
         else
-          Say(Hid, 'neither a touchpad, a pointer nor a light sensor: not used');
+          Say(Hid, 'neither a touchpad, a pointer nor a sensor driven here: not used');
       end;
-      Result := (Consumers.Touchpad <> nil) or (Consumers.Pointer <> nil) or (Consumers.Light <> nil);
+      Result := (Consumers.Touchpad <> nil) or (Consumers.Pointer <> nil) or (Consumers.SensorHub <> nil);
     end;
   end;
   if Descriptor <> nil then
@@ -469,8 +698,8 @@ begin
   else if (Consumers.Pointer <> nil) and
      (HidTargetPointer in HidReportTargets(Consumers.Description, Payload, PayloadLength)) then
     HandleUsbPointerReport(Consumers.Pointer, Payload, PayloadLength)
-  else if IsHidLightReport(Consumers.Light, Payload, PayloadLength) then
-    HandleHidLightReport(Consumers.Light, Payload, PayloadLength);
+  else if (Consumers.SensorHub <> nil) and HidFunctionTakesReport(Consumers.SensorHub^, Payload, PayloadLength) then
+    DeliverHidInput(Consumers.SensorHub, Payload, PayloadLength);
   Result := True;
 end;
 
@@ -478,8 +707,7 @@ end;
 
 procedure PutHidDeviceToSleep(Hid: PI2cHidDevice; var Consumers: THidConsumers);
 begin
-  if Consumers.Light <> nil then
-    SetHidLightSensorPower(Hid, Consumers.Light, False);
+  TellHidFunctionPower(Consumers.SensorHub, False);
   if Consumers.Touchpad <> nil then
     ReleaseTouchpadContacts(Consumers.Touchpad);
   if not SetHidPower(Hid, HidI2cPowerSleep) then
@@ -499,8 +727,33 @@ begin
     SayFailure(Hid, 'power on after the suspend');
   if Consumers.Touchpad <> nil then
     SetTouchpadMode(Hid, Consumers.Touchpad^.Assembler.Layout);
-  if Consumers.Light <> nil then
-    SetHidLightSensorPower(Hid, Consumers.Light, True);
+  TellHidFunctionPower(Consumers.SensorHub, True);
+end;
+
+procedure ReleaseHidInputs(var Consumers: THidConsumers);
+begin
+  if Consumers.Touchpad <> nil then
+    ReleaseTouchpadContacts(Consumers.Touchpad);
+  if Consumers.Pointer <> nil then
+    ResetUsbPointer(Consumers.Pointer);
+end;
+
+procedure ShutDownHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+begin
+  { Its sub-node's driver stopped before this one. }
+  FreeSensorHub(Consumers.SensorHub);
+  if Consumers.Touchpad <> nil then
+  begin
+    ParkTouchpad(Consumers.Touchpad);
+    Consumers.Touchpad := nil;
+  end;
+  if Consumers.Pointer <> nil then
+  begin
+    StopUsbPointer(Consumers.Pointer);
+    Consumers.Pointer := nil;
+  end;
+  if not SetHidPower(Hid, HidI2cPowerSleep) then
+    SayFailure(Hid, 'power to sleep as its driver stops');
 end;
 
 end.

@@ -59,10 +59,13 @@ def write_options(esp, text):
 
 class SerialMachine:
     def __init__(self, work, name, drive_arguments, memory='512M', keep_variables=False, prompt='fpos:/$ ',
-                 log_name='serial.log'):
+                 log_name='serial.log', machine='q35', firmware=None):
         """keep_variables: start with the variable store an earlier
         machine in work left (vars.fd), not a fresh one; prompt: what
-        the shell's prompt ends with."""
+        the shell's prompt ends with; machine: QEMU's -machine value;
+        firmware: one combined firmware image given as -bios (a copy in
+        work: QEMU's microvm takes OVMF's MICROVM.4m.fd) instead of
+        OVMF's code and variables as flash."""
         self.work = work
         self.name = name
         self.prompt = prompt
@@ -79,12 +82,19 @@ class SerialMachine:
                 os.remove(path)
             os.mkfifo(path)
         accelerated = os.environ.get('ACCEL', 'kvm') == 'kvm' and os.path.exists('/dev/kvm')
+        if firmware:
+            firmware_copy = os.path.join(work, 'firmware.fd')
+            if not (keep_variables and os.path.exists(firmware_copy)):
+                shutil.copy(firmware, firmware_copy)
+            firmware_arguments = ['-bios', firmware_copy, '-nodefaults']
+        else:
+            firmware_arguments = ['-drive', 'if=pflash,format=raw,readonly=on,file=' + code,
+                                  '-drive', 'if=pflash,format=raw,file=' + self.variables]
         self.qemu = subprocess.Popen([
-            'qemu-system-x86_64', '-machine', 'q35',
+            'qemu-system-x86_64', '-machine', machine,
             *(['-accel', 'kvm', '-cpu', 'host'] if accelerated else ['-cpu', 'max']),
             '-m', memory, '-smp', '2',
-            '-drive', 'if=pflash,format=raw,readonly=on,file=' + code,
-            '-drive', 'if=pflash,format=raw,file=' + self.variables,
+            *firmware_arguments,
             *drive_arguments,
             '-serial', 'pipe:' + os.path.join(work, 'serial'),
             '-display', 'none'],
@@ -171,16 +181,20 @@ class SerialMachine:
         if not condition and detail:
             print('  ' + name + ': ' + detail.strip()[-1500:])
 
-    def power_off(self):
+    def power_off(self, expect_off=True):
+        """Types poweroff. expect_off False: a machine with nothing to
+        power off by (QEMU's microvm without ACPI) is ended after a while
+        without a check."""
         self.type_text(b'poweroff\r')
         try:
-            self.qemu.wait(timeout=90)
+            self.qemu.wait(timeout=90 if expect_off else 15)
             powered_off = True
         except subprocess.TimeoutExpired:
             powered_off = False
             self.qemu.kill()
             self.qemu.wait()
-        self.check('poweroff ends the machine', powered_off)
+        if expect_off:
+            self.check('poweroff ends the machine', powered_off)
         self.save_log()
 
     def finish(self):

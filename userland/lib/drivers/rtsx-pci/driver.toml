@@ -1,0 +1,32 @@
+# The Realtek PCI Express card reader in user mode (U5): rtsx_pcr with
+# its chips and the SD/MMC slot, cards as disks of the block class
+# (Relay.BlockClass). User mode only.
+name = "rtsx-pci"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "Linux 7.3.7 drivers/misc/cardreader/rtsx_pcr.c, rts5209.c, rts5229.c, rtl8411.c, rts5227.c, rts5249.c, rts5260.c, rts5261.c, rts5228.c, rts5264.c, drivers/mmc/host/rtsx_pci_sdmmc.c"
+mode = ["user"]
+protocol = "1.5"
+host = "per-device"
+memory-limit = "16M"
+
+# rtsx_pci_ids: vendor 0x10EC, class PCI_CLASS_OTHERS << 16 under
+# 0xFF0000.
+[[match]]
+bus = "pci"
+id = ["pci:v10ECd5209", "pci:v10ECd5229", "pci:v10ECd5289", "pci:v10ECd5227", "pci:v10ECd522A", "pci:v10ECd5249", "pci:v10ECd5287", "pci:v10ECd5286", "pci:v10ECd524A", "pci:v10ECd525A", "pci:v10ECd5260", "pci:v10ECd5261", "pci:v10ECd5228", "pci:v10ECd5264"]
+pci-class = "FF0000/FF0000"
+
+# The configuration writes of rtsx_pcr.c and the chips: link control's
+# ASPM and clock request (aspm); 0x70F (rtsx_pci_init_hw), 0x718
+# (the RTS5249 family and the RTS5264's version B), PCR_SETTING_REG4
+# and REG5 at 0x818 and 0x81C (the RTS5261 and RTS5264 from eFuse),
+# 0x80E (sdmmc_init_sd_express on the RTS5264).
+[grant]
+kind = "pci-function"
+dma = true
+aspm = true
+config-write = ["0x70F", "0x718-0x71B", "0x80E", "0x818-0x81F"]
+
+[publishes]
+classes = ["block"]

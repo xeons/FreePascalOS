@@ -46,9 +46,12 @@
 
 {
   The display engine's registers on display versions 12 and 13 (Tiger
-  Lake, Alder Lake-P), as the Intel driver uses them (docs/architecture/intel-graphics.md,
+  Lake, Alder Lake-P), and 9 and 10 (Broxton, Gemini Lake: the same
+  blocks, with an eDP transcoder and Gen9's DDI function fields), as the
+  Intel driver uses them (docs/architecture/intel-graphics.md,
   "The Intel driver"). From display version 12 on, pipe N feeds
-  transcoder N (there is no eDP transcoder), so one index names both;
+  transcoder N (there is no eDP transcoder); before, a pipe's readout
+  names its transcoder (IntelTranscoderEdp for eDP's);
   the functions give each register's offset for a pipe, transcoder,
   plane or port index (pipe A = 0, the first universal plane = 0, port
   A = 0, as Linux's enums).
@@ -87,6 +90,23 @@ const
   { The port, plus one (0: none), in bits 30:27 (display 12+). }
   DdiFunctionPortShift = 27;
   DdiFunctionPortMask = $F;
+  { Before display 12: the port itself in bits 30:28 (TRANS_DDI_PORT_MASK),
+    and the eDP transcoder's input pipe in 14:12 (TRANS_DDI_EDP_INPUT_*:
+    0 A always on, 4 A, 5 B, 6 C, 7 D). }
+  DdiFunctionGen9PortShift = 28;
+  DdiFunctionGen9PortMask = $7;
+  DdiFunctionEdpInputShift = 12;
+  DdiFunctionEdpInputMask = $7;
+  DdiEdpInputAOn = 0;
+  DdiEdpInputAOnOff = 4;
+  DdiEdpInputBOnOff = 5;
+  DdiEdpInputCOnOff = 6;
+  DdiEdpInputDOnOff = 7;
+
+  { The eDP transcoder of display 9 to 11 as a transcoder index: its
+    registers are at 6F000h (TRANSCODER_EDP_OFFSET) and its TRANSCONF at
+    7F008h (PIPE_EDP_OFFSET), 0Fh blocks of 1000h on from A's. }
+  IntelTranscoderEdp = $F;
   DdiFunctionModeShift = 24;
   DdiFunctionModeMask = $7;
   DdiModeHdmi = 0;
@@ -124,6 +144,14 @@ const
   PlaneFormatMask = $1F;
   { PLANE_CTL_FORMAT_XRGB_8888 is 4 in bits 27:24, so 8 in 27:23. }
   PlaneFormatXrgb8888 = 8;
+  { Before display 11 the format is bits 27:24 only
+    (PLANE_CTL_FORMAT_MASK_SKL); bit 23 is the pipe CSC's enable
+    (PLANE_CTL_PIPE_CSC_ENABLE, display 9) and 30 the pipe gamma's, and
+    display 9 has no PLANE_COLOR_CTL: its alpha is PLANE_CTL's bits 5:4
+    (PLANE_CTL_ALPHA_MASK, the same values as PLANE_COLOR_CTL's). }
+  PlaneFormatSkylakeShift = 24;
+  PlaneFormatSkylakeMask = $F;
+  PlaneControlAlphaMask = $00000030;
   PlaneOrderRgbx = $00100000;
   PlaneTilingShift = 10;
   PlaneTilingMask = $7;
@@ -239,6 +267,8 @@ const
   FuseDownloadDone = LongWord($80000000);
   DcStateEnable = $45504;
   DcStateEnableMask = $00000003;
+  DcStateEnableUpToDc5 = $00000001;
+  DcStateEnableDc9 = $00000008;
   DbufSlice1Control = $45008;
   DbufSlice2Control = $44FE8;
   DbufPowerRequest = LongWord($80000000);

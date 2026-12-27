@@ -60,6 +60,20 @@
   broadcast is all that wakes them on time: the test of it on machines
   without such states (QEMU); idlebroadcast=off keeps to states whose
   timer runs.
+
+  The platform's broadcast timer (the HPET's comparator) is started only
+  where something needs it (IdleStatesNeedBroadcast): a state in the
+  table stops the timer, or idlebroadcast=force asks for the test. With
+  ARAT (CPUID 6 EAX bit 2) no state stops it, so the broadcast is never
+  used, as Linux uses tick-broadcast only for CPUs that enter a
+  CPUIDLE_FLAG_TIMER_STOP state (and hpet_select_clockevents makes no
+  per-CPU HPET clockevents with ARAT).
+
+  The processor latency limit (Kernel.LatencyLimits, Linux's
+  cpu_latency_qos) bounds the choice: no state whose exit latency is past
+  it, as the menu and teo governors stop at the first such state; with a
+  limit of 0 the halt only. Suspend to idle's deepest state ignores it
+  (cpuidle_enter_s2idle).
 }
 unit Kernel.IdleStates;
 
@@ -72,6 +86,10 @@ uses
 
 { On the boot processor, once the HAL is ready. }
 procedure InitializeIdleStates;
+{ The executing processor's own idle settings (the model's MSRs on
+  x86-64): each processor other than the boot processor as it starts,
+  every processor as it wakes from sleep. Interrupts disabled. }
+procedure PrepareIdleOnThisProcessor;
 { One wait of the executing processor (the idle thread's), until an
   interrupt. Interrupts are enabled before and after. }
 procedure IdleProcessor;
@@ -91,6 +109,16 @@ function BroadcastIdleEntryCount: QWord;
 procedure SetDeepestIdleRequested(On: Boolean);
 procedure SetForcedBroadcast(On: Boolean);
 function ForcedBroadcastIsOn: Boolean;
+{ For the self test of a forced broadcast: while non-zero, a processor
+  in a forced broadcast wait still has its own timer set, this long
+  after its due time, so a broadcast that never comes makes its wait
+  late by this much rather than endless (0: the timer at its longest,
+  as idlebroadcast=force has it). }
+procedure SetForcedBroadcastRescue(Nanoseconds: QWord);
+{ Whether a broadcast timer is needed: some state in the table stops
+  the timer (no ARAT), or idlebroadcast=force; never with
+  idlebroadcast=off. }
+function IdleStatesNeedBroadcast: Boolean;
 
 type
   { Runs in the idle thread between the check for work and the wait,
@@ -116,6 +144,7 @@ uses
   Kernel.Clock,
   Kernel.Arch.IdleStates,
   Kernel.BroadcastTimer,
+  Kernel.LatencyLimits,
   Kernel.Options,
   Runtime.Text,
   Hal.Platform,
@@ -129,6 +158,10 @@ var
   TableSequence: PtrUInt = 0;
   ChangeLock: TSpinLock;
   ForceBroadcast: Boolean = False;
+  { idlebroadcast=force, as given (ForceBroadcast also follows the self
+    test). }
+  ForceBroadcastOption: Boolean = False;
+  ForcedRescueNanoseconds: QWord = 0;
   BroadcastOff: Boolean = False;
   BroadcastEntries: Int64 = 0;
   IdleWindowHook: TIdleWindowHook = nil;
@@ -155,6 +188,31 @@ begin
   Result := ForceBroadcast;
 end;
 
+procedure SetForcedBroadcastRescue(Nanoseconds: QWord);
+begin
+  ForcedRescueNanoseconds := Nanoseconds;
+  FullMemoryBarrier;
+end;
+
+function IdleStatesNeedBroadcast: Boolean;
+var
+  Index: Integer;
+  State: TIdleState;
+begin
+  if BroadcastOff then
+    Exit(False);
+  if ForceBroadcastOption then
+    Exit(True);
+  Index := 1;
+  while GetIdleState(Index, State) do
+  begin
+    if (State.Flags and IdleStateStopsTimer) <> 0 then
+      Exit(True);
+    Inc(Index);
+  end;
+  Result := False;
+end;
+
 procedure ReadBroadcastOption;
 var
   Value: array[0..15] of Char;
@@ -162,6 +220,7 @@ begin
   if not GetKernelOptionValue('idlebroadcast', @Value[0], SizeOf(Value)) then
     Exit;
   ForceBroadcast := TextIsEqual(@Value[0], 'force');
+  ForceBroadcastOption := ForceBroadcast;
   BroadcastOff := TextIsEqual(@Value[0], 'off');
 end;
 
@@ -176,8 +235,9 @@ begin
 end;
 
 { The deepest state worth entering for a stay of Expected nanoseconds
-  (only states whose timer runs, unless TimerMayStop). }
-function ChooseState(Expected: QWord; TimerMayStop: Boolean): Integer;
+  (only states whose timer runs, unless TimerMayStop), none whose exit
+  latency is past LatencyLimit (nanoseconds). }
+function ChooseState(Expected: QWord; TimerMayStop: Boolean; LatencyLimit: QWord): Integer;
 var
   Count: Integer;
   Index: Integer;
@@ -187,6 +247,10 @@ begin
   Index := 1;
   while Index < Count do
   begin
+    { menu_select: the states are in order; the first too slow to
+      leave ends the search. }
+    if States[Index].ExitLatencyNanoseconds > LatencyLimit then
+      Break;
     if (States[Index].TargetResidencyNanoseconds <= Expected) and
        (TimerMayStop or ((States[Index].Flags and IdleStateStopsTimer) = 0)) then
       Result := Index;
@@ -196,7 +260,7 @@ end;
 
 { A consistent copy of the state worth entering for a stay of Expected
   nanoseconds, and its number. }
-function TakeState(Expected: QWord; TimerMayStop: Boolean; out State: TIdleState): Integer;
+function TakeState(Expected: QWord; TimerMayStop: Boolean; LatencyLimit: QWord; out State: TIdleState): Integer;
 var
   Sequence: PtrUInt;
 begin
@@ -207,7 +271,7 @@ begin
       CpuRelax;
       Continue;
     end;
-    Result := ChooseState(Expected, TimerMayStop);
+    Result := ChooseState(Expected, TimerMayStop, LatencyLimit);
     State := States[Result];
     FullMemoryBarrier;
   until AtomicLoad(TableSequence) = Sequence;
@@ -229,6 +293,7 @@ var
   State: TIdleState;
   TimerMayStop: Boolean;
   StopsTimer: Boolean;
+  LatencyLimit: QWord;
 begin
   { The idle thread never leaves its processor. }
   Processor := CurrentProcessor;
@@ -265,18 +330,28 @@ begin
     if Expected > SiblingBusyStayNanoseconds then
       Expected := SiblingBusyStayNanoseconds;
   end;
+  LatencyLimit := ProcessorLatencyLimitNanoseconds;
   if DeepestRequested and (Expected > 0) then
+  begin
     Expected := High(QWord);
-  Chosen := TakeState(Expected, TimerMayStop, State);
+    LatencyLimit := High(QWord);
+  end;
+  Chosen := TakeState(Expected, TimerMayStop, LatencyLimit, State);
   Inc(Processor^.IdleStateEntries[Chosen]);
   StopsTimer := TimerMayStop and (ForceBroadcast or ((State.Flags and IdleStateStopsTimer) <> 0));
   if StopsTimer then
   begin
     AtomicIncrement(BroadcastEntries);
     EnterBroadcastIdle(Processor);
-    { The test: as if the timer had stopped. }
+    { The test: as if the timer had stopped (or, for the self test,
+      late by the rescue time). }
     if ForceBroadcast then
-      HalSetClockInterruptIn(NeverDue);
+    begin
+      if (ForcedRescueNanoseconds <> 0) and (Due - Now < NeverDue - ForcedRescueNanoseconds) then
+        HalSetClockInterruptIn(Due - Now + ForcedRescueNanoseconds)
+      else
+        HalSetClockInterruptIn(NeverDue);
+    end;
   end;
   if Assigned(IdleWindowHook) then
     IdleWindowHook(Processor^.Index);
@@ -290,6 +365,11 @@ procedure SetIdleWindowHookForTest(Hook: TIdleWindowHook);
 begin
   IdleWindowHook := Hook;
   FullMemoryBarrier;
+end;
+
+procedure PrepareIdleOnThisProcessor;
+begin
+  ArchPrepareIdleOnThisProcessor;
 end;
 
 function IdleStateCount: Integer;

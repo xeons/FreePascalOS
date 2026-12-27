@@ -70,13 +70,17 @@ uses
   Drivers.IntelRegisters,
   Drivers.IntelMmio,
   Drivers.IntelGttEntries,
+  Drivers.IntelCacheRules,
   Drivers.IntelEngineRegisters,
   Drivers.IntelRingCommands,
   Drivers.IntelEngines,
   Drivers.IntelExeclists,
   Drivers.IntelEngineReset,
   Drivers.IntelGgttObjects,
-  Drivers.IntelHardwareContexts;
+  Drivers.IntelHardwareContexts,
+  Drivers.IntelCacheFlush,
+  Drivers.IntelGen8RingCommands,
+  Drivers.IntelGen9RenderState;
 
 const
   StoreDwordValue = LongWord($C0FFEE01);
@@ -111,13 +115,25 @@ var
   Fault: LongWord;
   Data0: LongWord;
   Data1: LongWord;
+  FaultRegister: LongWord;
+  Data0Register: LongWord;
+  Data1Register: LongWord;
 begin
-  Fault := IntelRead32(Gpu^.Mmio, Gen12RingFault);
+  FaultRegister := Gen12RingFault;
+  Data0Register := Gen12FaultTlbData0;
+  Data1Register := Gen12FaultTlbData1;
+  if Gpu^.Facts.GraphicsVersion < 12 then
+  begin
+    FaultRegister := Gen8RingFault;
+    Data0Register := Gen8FaultTlbData0;
+    Data1Register := Gen8FaultTlbData1;
+  end;
+  Fault := IntelRead32(Gpu^.Mmio, FaultRegister);
   Result := (Fault and RingFaultValid) <> 0;
   if not Result then
     Exit;
-  Data0 := IntelRead32(Gpu^.Mmio, Gen12FaultTlbData0);
-  Data1 := IntelRead32(Gpu^.Mmio, Gen12FaultTlbData1);
+  Data0 := IntelRead32(Gpu^.Mmio, Data0Register);
+  Data1 := IntelRead32(Gpu^.Mmio, Data1Register);
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite('GT page fault ');
@@ -139,7 +155,7 @@ begin
   DebugWriteDecimal((Fault shr 1) and 3);
   DebugWriteLine(')');
   DebugEndMessage;
-  IntelWrite32(Gpu^.Mmio, Gen12RingFault, Fault and not LongWord(RingFaultValid));
+  IntelWrite32(Gpu^.Mmio, FaultRegister, Fault and not LongWord(RingFaultValid));
 end;
 
 { Submits Count dwords on the engine's kernel context and waits a second
@@ -202,13 +218,38 @@ begin
   end;
 end;
 
+{ __engines_record_defaults on Gen9's render engine: the golden render
+  state run in the kernel context's first job (after its context
+  workarounds, before the store), so the default image holds it. False
+  (and nothing emitted) if there is no room for it. }
+function EmitGen9RenderState(Gpu: PIntelGpu; var Writer: TRingWriter; out Batch: TIntelGgttObject): Boolean;
+var
+  State: TGen9RenderState;
+begin
+  Result := CreateGgttObject(Gpu, Gen9RenderStateBytes, Batch);
+  if not Result then
+    Exit;
+  Result := BuildGen9RenderState(GgttObjectAddress(Batch), Batch.Address, Gpu^.Topology.HasPooledEu, State);
+  if not Result then
+  begin
+    FreeGgttObject(Gpu, Batch);
+    Exit;
+  end;
+  FlushCacheRange(GgttObjectAddress(Batch), Gen9RenderStateBytes);
+  EmitGen8SecureBatchStart(Writer, Batch.Address + State.BatchOffset);
+  if State.AuxiliaryBytes > 8 then
+    EmitGen8SecureBatchStart(Writer, Batch.Address + State.AuxiliaryOffset);
+end;
+
 function TestIntelEngineStoreDword(Gpu: PIntelGpu; Engine: PIntelEngine; Ppgtt: PIntelPpgtt): Boolean;
 var
-  Commands: array[0..15] of LongWord;
+  Commands: array[0..31] of LongWord;
   Writer: TRingWriter;
   Microseconds: QWord;
   Finished: Boolean;
   Stored: LongWord;
+  RenderState: TIntelGgttObject;
+  RenderStateEmitted: Boolean;
 begin
   Result := False;
   Engine^.KernelContext := CreateHardwareContext(Gpu, Engine, Ppgtt);
@@ -216,8 +257,23 @@ begin
     Exit;
   GgttObjectAddress(Engine^.StatusPage)[StatusPageSelfTestOffset div 4] := 0;
   BeginRingWriter(Writer, @Commands[0], Length(Commands));
+  Writer.Gen9 := Engine^.Gen9;
+  RenderStateEmitted := False;
+  if Engine^.Gen9 and (Engine^.EngineClass = IntelRenderClass) then
+  begin
+    RenderStateEmitted := EmitGen9RenderState(Gpu, Writer, RenderState);
+    if not RenderStateEmitted then
+    begin
+      WriteEngineTag(Engine);
+      DebugWriteLine('no room for the golden render state: contexts start without it');
+      DebugEndMessage;
+    end;
+  end;
   EmitStoreDword(Writer, Engine^.StatusPage.Address + StatusPageSelfTestOffset, StoreDwordValue);
   Finished := SubmitAndWait(Gpu, Engine, @Commands[0], Writer.Count, Microseconds);
+  { Done with it once the job finished (left in place if it did not). }
+  if RenderStateEmitted and Finished then
+    FreeGgttObject(Gpu, RenderState);
   Stored := GgttObjectAddress(Engine^.StatusPage)[StatusPageSelfTestOffset div 4];
   Result := Finished and (Stored = StoreDwordValue);
   if not Result then
@@ -237,7 +293,10 @@ begin
   WriteEngineTag(Engine);
   DebugWrite('started with execlists, store-dword self test passed in ');
   DebugWriteDecimal(Microseconds);
-  DebugWriteLine(' us');
+  if RenderStateEmitted then
+    DebugWriteLine(' us (with the golden render state)')
+  else
+    DebugWriteLine(' us');
   DebugEndMessage;
 end;
 
@@ -248,7 +307,9 @@ begin
   if not Result then
     Exit;
   ZeroMemory(GgttObjectAddress(Area), TestPages * GttPageSize);
-  Result := MapPpgttPages(Ppgtt, TestAreaAddress, Area.Pages, TestPages, IntelPatWriteBack, False);
+  { Cached (snooped without an LLC): the processor reads the results. }
+  Result := MapPpgttPages(Ppgtt, TestAreaAddress, Area.Pages, TestPages,
+    IntelPatIndexOfLevel(Gpu^.CachePlatform, IntelCacheLlc), False);
   if not Result then
     FreeGgttObject(Gpu, Area);
 end;
@@ -305,6 +366,7 @@ begin
     Exit;
   end;
   BeginRingWriter(Writer, @Commands[0], Length(Commands));
+  Writer.Gen9 := Engine^.Gen9;
   EmitInvalidate(Writer, Engine^.EngineClass, Engine^.AuxRegister);
   EmitColorBlit(Writer, PageAddress(SourcePage), GttPageSize, PixelsPerRow, 1, BlitColor);
   EmitFlush(Writer);
@@ -368,6 +430,7 @@ begin
   EmitDword(Batch, MiBatchBufferEnd);
   EmitDword(Batch, MiNoop);
   BeginRingWriter(Writer, @Commands[0], Length(Commands));
+  Writer.Gen9 := Engine^.Gen9;
   EmitInvalidate(Writer, Engine^.EngineClass, Engine^.AuxRegister);
   EmitBatchStart(Writer, PageAddress(BatchPage));
   Finished := not Writer.Overflowed and SubmitAndWait(Gpu, Engine, @Commands[0], Writer.Count, Microseconds);

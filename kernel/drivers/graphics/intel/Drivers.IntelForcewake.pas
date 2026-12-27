@@ -51,6 +51,8 @@
   first), and let sleep by clearing the request. Holds are counted per
   domain; the first wakes, the last lets sleep. The media boxes' domains
   are only touched when their engines are present (Gpu^.EngineMask).
+  Gen9 has the render and GT domains at the same registers and a single
+  media domain (FORCEWAKE_MEDIA_GEN9) in place of the media boxes'.
   Passive level.
 }
 unit Drivers.IntelForcewake;
@@ -100,7 +102,8 @@ const
     (Name: 'vdbox0'; Request: ForcewakeVideoRequestBase; Acknowledge: ForcewakeVideoAcknowledgeBase),
     (Name: 'vdbox2'; Request: ForcewakeVideoRequestBase + 2 * 4; Acknowledge: ForcewakeVideoAcknowledgeBase + 2 * 4),
     (Name: 'vebox0'; Request: ForcewakeVideoEnhancementRequestBase;
-      Acknowledge: ForcewakeVideoEnhancementAcknowledgeBase));
+      Acknowledge: ForcewakeVideoEnhancementAcknowledgeBase),
+    (Name: 'media'; Request: Gen9ForcewakeMediaRequest; Acknowledge: Gen9ForcewakeMediaAcknowledge));
 
 procedure LogTimeout(Domain: TIntelForcewakeDomain; What: PChar; Gpu: PIntelGpu);
 begin
@@ -139,6 +142,10 @@ end;
 function PresentIntelForcewakeDomains(Gpu: PIntelGpu): TIntelForcewakeDomains;
 begin
   Result := [ForcewakeRender, ForcewakeGt];
+  { intel_uncore_fw_domains_init: Gen9 and Gen10 have render, GT and one
+    media domain whatever engines the fuses leave. }
+  if Gpu^.Facts.GraphicsVersion < 11 then
+    Exit(Result + [ForcewakeMedia]);
   if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
     Include(Result, ForcewakeVideo0);
   if (Gpu^.EngineMask and IntelEngineVideo2) <> 0 then

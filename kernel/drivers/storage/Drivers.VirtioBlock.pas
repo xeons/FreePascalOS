@@ -36,8 +36,10 @@
   always resident kernel memory (Io.Manager; user data comes through
   the kernel's transfer buffers, and only user addresses are paged).
 
-  One request runs at a time; others wait in a queue. Completion comes by
-  MSI-X interrupt, finished by a deferred call; a device without MSI-X
+  One request runs at a time; others wait in the disk's sequential
+  device queue (Io.DeviceQueues), which a stop holds or fails (the
+  driver stops and starts: docs/architecture/stop-and-start.md).
+  Completion comes by MSI-X interrupt, finished by a deferred call; a device without MSI-X
   is polled. A polled request that times out resets the device before
   anything else is sent, so it cannot finish late into pages (and a
   used ring) a later request uses; if the reset fails, the disk fails
@@ -54,8 +56,8 @@ unit Drivers.VirtioBlock;
 
 interface
 
-{ Starts every virtio block device found on PCI; returns how many. }
-function InitializeVirtioBlockDevices: Integer;
+{ The driver of virtio block devices on PCI (modern and transitional). }
+procedure RegisterVirtioBlockDriver;
 
 implementation
 
@@ -75,9 +77,17 @@ uses
   Io.Pci,
   Io.Manager,
   Io.BlockDevice,
+  Io.DeviceQueueRules,
+  Io.DeviceQueues,
+  Objects.Manager,
   Io.Dma,
   Drivers.VirtioPci,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Io.SubFunctionMatching;
 
 const
   TransitionalBlockDeviceId = $1001;
@@ -135,7 +145,7 @@ type
     BounceMemory: array[0..BouncePageCount - 1] of TDmaBuffer;
     { Interrupt driven requests. }
     StateLock: TSpinLock;
-    Waiting: TRequestQueue;
+    Requests: TDeviceQueue;
     Current: PIoRequest;
     CurrentDone: QWord;
     CurrentPiece: QWord;
@@ -396,11 +406,10 @@ begin
   else
     Status := ErrorIo;
   Request^.Information := Int64(Disk^.CurrentDone);
-  Disk^.Current := TakeQueuedRequest(Disk^.Waiting);
-  if Disk^.Current <> nil then
-    BeginRequestLocked(Disk, Disk^.Current);
+  Disk^.Current := nil;
   ReleaseSpinLock(Disk^.StateLock, PreviousLevel);
-  CompleteRequest(Request^, Status);
+  { The queue gives the next one (StartQueuedRequest). }
+  CompleteDeviceRequest(Disk^.Requests, Request^, Status);
 end;
 
 procedure HandleVirtioBlockInterrupt(Frame: PTrapFrame; Context: Pointer);
@@ -408,17 +417,22 @@ begin
   QueueDeferredCall(PVirtioDisk(Context)^.FinishCommand);
 end;
 
-function TransferWithInterrupts(Disk: PVirtioDisk; var Request: TIoRequest): LongInt;
+{ The queue's start routine: one request at a time (sequential). }
+function StartQueuedRequest(Queue: PDeviceQueue; Request: PIoRequest): LongInt;
 var
+  Disk: PVirtioDisk;
   PreviousLevel: TPriorityLevel;
 begin
-  Result := StatusPending;
+  Disk := PVirtioDisk(Queue^.Context);
   PreviousLevel := AcquireSpinLock(Disk^.StateLock);
-  if Disk^.Current = nil then
-    BeginRequestLocked(Disk, @Request)
-  else if not QueueRequest(Disk^.Waiting, Request) then
-    Result := ErrorInterrupted;
+  BeginRequestLocked(Disk, Request);
   ReleaseSpinLock(Disk^.StateLock, PreviousLevel);
+  Result := StatusPending;
+end;
+
+function TransferWithInterrupts(Disk: PVirtioDisk; var Request: TIoRequest): LongInt;
+begin
+  Result := SubmitDeviceRequest(Disk^.Requests, Request);
 end;
 
 { --- The driver -------------------------------------------------------------- }
@@ -505,7 +519,45 @@ begin
   RestartVirtioDevice(Disk^.Virtio, Disk^.Queue);
 end;
 
-function StartDisk(Pci: PPciDevice): Boolean;
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ The block class drained the disk's transfers before (its gate): the
+  queue is held, what is still in the driver waited for, the device
+  reset and its interrupt taken away. }
+function StopVirtioBlockDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Disk: PVirtioDisk;
+begin
+  Disk := PVirtioDisk(Node^.DriverContext);
+  HoldDeviceQueue(Disk^.Requests);
+  Result := DrainDeviceQueue(Disk^.Requests, PollTimeoutMilliseconds);
+  if not Result then
+    Exit;
+  AcquireMutex(Disk^.PollingLock);
+  StopVirtioDevice(Disk^.Virtio, @HandleVirtioBlockInterrupt, Disk);
+  ReleaseMutex(Disk^.PollingLock);
+  CancelDeferredCall(Disk^.FinishCommand);
+end;
+
+procedure RemoveVirtioBlockDevice(Node: PDeviceNode);
+var
+  Disk: PVirtioDisk;
+begin
+  Disk := PVirtioDisk(Node^.DriverContext);
+  { Whatever still waits in the queue fails. }
+  FailDeviceQueue(Disk^.Requests);
+  FreeVirtqueue(Disk^.Queue);
+  FreeDiskPages(Disk);
+  CloseVirtioDevice(Disk^.Virtio);
+  { The block device is the block class's (held for the next driver);
+    its device object goes. }
+  Disk^.Device^.Extension := nil;
+  DereferenceObject(Disk^.Device);
+  FreeKernelMemory(Disk);
+  Node^.DriverContext := nil;
+end;
+
+function StartDisk(Node: PDeviceNode): Boolean;
 var
   Disk: PVirtioDisk;
   Accepted: QWord;
@@ -516,7 +568,7 @@ begin
   Disk := PVirtioDisk(AllocateZeroedKernelMemory(SizeOf(TVirtioDisk)));
   if Disk = nil then
     Exit;
-  if not OpenVirtioDevice(Pci, Disk^.Virtio) then
+  if not OpenVirtioNodeDevice(Node, Disk^.Virtio) then
   begin
     FreeKernelMemory(Disk);
     Exit;
@@ -550,7 +602,7 @@ begin
 
   InitializeSpinLock(Disk^.StateLock);
   InitializeMutex(Disk^.PollingLock);
-  InitializeRequestQueue(Disk^.Waiting);
+  InitializeDeviceQueue(Disk^.Requests, 'virtio-blk', DeviceQueueSequential, 1, @StartQueuedRequest, Disk);
   InitializeDeferredCall(Disk^.FinishCommand, @FinishCommand, Disk);
   ConnectVirtioInterrupt(Disk^.Virtio, Disk^.Queue, @HandleVirtioBlockInterrupt, Disk);
   StartVirtioDevice(Disk^.Virtio);
@@ -578,7 +630,9 @@ begin
   DebugBeginMessage;
   DebugWriteTag('virtio');
   DebugWrite(@Name[0]);
-  if Disk^.Virtio.UsesInterrupts then
+  if Disk^.Virtio.UsesInterrupts and (Disk^.Virtio.Transport = VirtioTransportMmio) then
+    DebugWrite(': interrupts by its virtio-mmio line')
+  else if Disk^.Virtio.UsesInterrupts then
     DebugWrite(': interrupts by MSI-X')
   else
     DebugWrite(': polled');
@@ -589,26 +643,41 @@ begin
   DebugWriteLine('');
   DebugEndMessage;
   RegisterPowerHandler('virtio block', PowerStageDevices, nil, @ResumeDisk, Disk);
+  Node^.DriverContext := Disk;
   Result := True;
 end;
 
-function InitializeVirtioBlockDevices: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  VirtioBlockMatches: array[0..2] of TDeviceMatch;
+  VirtioBlockDescription: TDriverDescription;
+  MmioMatches: array[0..1] of TDeviceMatch;
+  MmioDescription: TDriverDescription;
+
+function StartVirtioBlockDevice(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> VirtioVendorId) or
-       ((Pci^.DeviceId <> VirtioModernDeviceIdBase + VirtioDeviceTypeBlock) and
-        (Pci^.DeviceId <> TransitionalBlockDeviceId)) then
-      Continue;
-    CreateVirtioBlockDriver;
-    if StartDisk(Pci) then
-      Inc(Result);
-  end;
+  CreateVirtioBlockDriver;
+  if StartDisk(Node) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterVirtioBlockDriver;
+begin
+  VirtioBlockMatches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeBlock, nil);
+  VirtioBlockMatches[1] := PciDeviceMatch(VirtioVendorId, TransitionalBlockDeviceId, nil);
+  VirtioBlockMatches[2] := EndOfMatches;
+  RegisterPciDriver(VirtioBlockDescription, 'virtio-blk', @VirtioBlockMatches[0], DeviceServiceIoSystem,
+    @StartVirtioBlockDevice);
+  VirtioBlockDescription.StopDevice := @StopVirtioBlockDevice;
+  VirtioBlockDescription.RemoveDevice := @RemoveVirtioBlockDevice;
+  { The same disks behind virtio-mmio (Drivers.VirtioMmioBus). }
+  MmioMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'virtio-mmio.block', 0, nil);
+  MmioMatches[1] := EndOfMatches;
+  RegisterBusDriver(MmioDescription, DeviceBusSubFunction, 'virtio-blk-mmio', @MmioMatches[0],
+    DeviceServiceIoSystem, @StartVirtioBlockDevice);
+  MmioDescription.StopDevice := @StopVirtioBlockDevice;
+  MmioDescription.RemoveDevice := @RemoveVirtioBlockDevice;
 end;
 
 end.

@@ -37,6 +37,16 @@
   Suspend to RAM: waking resets the device, so the queues are given
   again and every resource made again on the pages it had; the framework
   then commits the whole state again, which shows everything anew.
+
+  Stopping is virtio_gpu_remove: the queues released (commands dropped
+  from then on), the graphics device unplugged and everything turned
+  off (drm_dev_unplug, drm_atomic_helper_shutdown; its displays were
+  held first by the display layer), then virtio_gpu_deinit: the cursor
+  timers cancelled, the device reset and its interrupt disconnected.
+  The removal frees the host resources' records and device addresses,
+  the queues, the register mappings and the record (kept, as the
+  kernel's, while a buffer a program shares outlives it). Started again
+  on the same node, its card and displays are the ones it had.
 }
 unit Drivers.VirtioGpu;
 
@@ -44,13 +54,11 @@ unit Drivers.VirtioGpu;
 
 interface
 
-uses
-  Boot.Information;
-
-{ Registers every virtio GPU but one holding Framebuffer as a graphics
-  device and shows its outputs as display devices; returns how many
-  displays that made. }
-function RegisterVirtioGpuDisplays(const Framebuffer: TFramebufferInformation): LongInt;
+{ The driver of virtio GPUs (1af4:1050): each but one holding the
+  firmware's framebuffer (virtio-vga's, which stays the firmware's
+  display) becomes a graphics device with its outputs as display
+  devices. }
+procedure RegisterVirtioGpuDriver;
 
 implementation
 
@@ -78,7 +86,18 @@ uses
   Graphics.KmsState,
   Graphics.KmsObjects,
   Graphics.Devices,
-  Graphics.DisplayEmulation;
+  Graphics.DeviceUnplug,
+  Graphics.DisplayEmulation,
+  Kernel.Timers,
+  Kernel.DeferredCalls,
+  Kernel.LedgerOwners,
+  Io.Dma,
+  Boot.Information,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.FirmwareConsole;
 
 const
   VgaFramebufferBar = 0;
@@ -326,7 +345,7 @@ begin
   Graphics^.Context := Gpu;
 end;
 
-function StartDevice(Pci: PPciDevice): LongInt;
+function StartDevice(Node: PDeviceNode; Pci: PPciDevice): LongInt;
 var
   Gpu: PVirtioGpu;
   Accepted: QWord;
@@ -380,6 +399,7 @@ begin
     Exit;
   end;
   RegisterPowerHandler('virtio GPU', PowerStageDevices, @SuspendGpu, @ResumeGpu, Gpu);
+  Node^.DriverContext := Gpu;
   Result := StartDisplayEmulation(@Gpu^.Graphics);
 end;
 
@@ -392,21 +412,101 @@ begin
   Operations.DirtyFramebuffer := @GpuDirtyFramebuffer;
 end;
 
-function RegisterVirtioGpuDisplays(const Framebuffer: TFramebufferInformation): LongInt;
 var
-  Index: LongInt;
+  VirtioGpuMatches: array[0..1] of TDeviceMatch;
+  VirtioGpuDescription: TDriverDescription;
+
+function StartVirtioGpu(Node: PDeviceNode): TDeviceStartStatus;
+var
   Pci: PPciDevice;
 begin
-  Result := 0;
-  SetOperations;
-  for Index := 0 to PciDeviceCount - 1 do
+  Pci := PciOfNode(Node);
+  if HoldsFramebuffer(Pci, FirmwareFramebuffer.PhysicalBase) then
   begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> VirtioVendorId) or (Pci^.DeviceId <> VirtioModernDeviceIdBase + VirtioDeviceTypeGpu) or
-       HoldsFramebuffer(Pci, Framebuffer.PhysicalBase) or not GraphicsDriverMayStart(GraphicsDriverVirtioGpu, Pci) then
-      Continue;
-    Result := Result + StartDevice(Pci);
+    SetNodeReason(Node, 'holds the firmware''s framebuffer, which stays the firmware''s display');
+    Exit(DeviceStartDeclined);
   end;
+  if not GraphicsDriverMayStart(GraphicsDriverVirtioGpu, Pci) then
+  begin
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
+  end;
+  if StartDevice(Node, Pci) > 0 then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'not set up, or no output');
+  Result := DeviceStartFailed;
+end;
+
+const
+  UnplugMilliseconds = 5000;
+
+function StopVirtioGpu(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Gpu: PVirtioGpu;
+  Index: LongInt;
+begin
+  Result := True;
+  Gpu := PVirtioGpu(Node^.DriverContext);
+  if Gpu = nil then
+    Exit;
+  ReleaseGpuQueues(@Gpu^.Gpu);
+  Result := UnplugGraphicsDevice(@Gpu^.Graphics, UnplugMilliseconds);
+  { virtio_gpu_deinit. }
+  UnregisterPowerHandlersWith(Gpu);
+  for Index := 0 to Gpu^.ScanoutCount - 1 do
+  begin
+    CancelTimer(Gpu^.Scanouts[Index].RestTimer);
+    CancelDeferredCall(Gpu^.Scanouts[Index].RestCall);
+    CancelTimer(Gpu^.Scanouts[Index].RestTimer);
+  end;
+  StopGpuQueues(@Gpu^.Gpu);
+end;
+
+procedure RemoveVirtioGpu(Node: PDeviceNode);
+var
+  Gpu: PVirtioGpu;
+  Resource: PGpuResource;
+begin
+  Gpu := PVirtioGpu(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  if Gpu = nil then
+    Exit;
+  { The host forgot its resources with the reset: what is left of them
+    here goes (a buffer still shared keeps no driver data). }
+  while Gpu^.Resources <> nil do
+  begin
+    Resource := Gpu^.Resources;
+    Gpu^.Resources := Resource^.Next;
+    if Resource^.Buffer <> nil then
+      Resource^.Buffer^.DriverData := nil;
+    if Resource^.MappedBytes <> 0 then
+      UnmapDmaPhysical(Gpu^.Gpu.Virtio.Dma, Resource^.MappedAddress, Resource^.MappedBytes);
+    FreeKernelMemory(Resource);
+  end;
+  FreeGpuQueues(@Gpu^.Gpu);
+  CloseVirtioDevice(Gpu^.Gpu.Virtio);
+  if GraphicsDeviceIsIdle(@Gpu^.Graphics) then
+    FreeKernelMemory(Gpu)
+  else
+  begin
+    { drm_dev_put leaves the device to its last user: a buffer a program
+      shares still names it. }
+    SetKernelMemoryOwner(Gpu, LedgerOwnerKernel);
+    DebugBeginMessage;
+    DebugWriteTag('virtio-gpu');
+    DebugWriteLine('a shared buffer outlives the device: its record is kept as the kernel''s');
+    DebugEndMessage;
+  end;
+end;
+
+procedure RegisterVirtioGpuDriver;
+begin
+  SetOperations;
+  VirtioGpuMatches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeGpu, nil);
+  VirtioGpuMatches[1] := EndOfMatches;
+  RegisterPciDriver(VirtioGpuDescription, 'virtio-gpu', @VirtioGpuMatches[0], DeviceServiceDisplays, @StartVirtioGpu);
+  VirtioGpuDescription.StopDevice := @StopVirtioGpu;
+  VirtioGpuDescription.RemoveDevice := @RemoveVirtioGpu;
 end;
 
 end.

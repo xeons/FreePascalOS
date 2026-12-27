@@ -1,0 +1,11 @@
+# The print service: network printers (IPP, added with print add) and
+# USB printers (IPP over USB or legacy, registered by the usb-printer
+# driver), the print queue in /var/spool/print, and the scanners of the
+# same devices (eSCL) for the scan command.
+description   = Printing and scanning
+program       = /bin/printservice
+modes         = text graphical
+restart       = always
+restart-limit = 5
+restart-delay = 1
+stop-timeout  = 5

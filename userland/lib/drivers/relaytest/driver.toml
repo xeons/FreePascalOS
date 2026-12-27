@@ -1,0 +1,12 @@
+# The relay test device's driver (driver.test=on, make
+# user-mode-driver-test). Its device is made by the kernel
+# (Relay.TestDevice), not matched: no [[match]] tables.
+name = "relaytest"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+mode = ["user"]
+protocol = "1"
+test = true
+
+[publishes]
+classes = ["test"]

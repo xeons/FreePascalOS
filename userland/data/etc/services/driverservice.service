@@ -1,0 +1,11 @@
+# The driver service (/bin/driverservice): starts the hosts of user-mode
+# drivers (/bin/driverhost, as the user "driver", confined) when the
+# kernel's relays ask for them. Without it a user-mode driven device
+# waits; when it comes back the relays ask again.
+description   = User-mode driver hosts
+program       = /bin/driverservice
+modes         = text graphical
+restart       = always
+restart-limit = 5
+restart-delay = 1
+stop-timeout  = 2

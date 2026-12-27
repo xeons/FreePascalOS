@@ -83,6 +83,17 @@ procedure ConsoleClearScreen;
 function ConsoleColumnCount: LongWord;
 function ConsoleRowCount: LongWord;
 
+{ The screen in pixels (0 when there is no framebuffer console). }
+function ConsoleWidthInPixels: LongWord;
+function ConsoleHeightInPixels: LongWord;
+{ A filled rectangle in Color, clipped to the screen; for pictures such
+  as the panic screen's. Takes no lock and allocates nothing. }
+procedure ConsoleFillPixels(Left, Top, Width, Height: LongWord; const Color: TColor);
+{ Text starts Left pixels from the screen's left edge from now on (the
+  panic screen keeps its picture to the left of the text); the columns
+  are counted again. }
+procedure ConsoleSetTextLeft(Left: LongWord);
+
 { Gives the console a copy of the screen in ordinary memory (Shadow,
   Width x Height pixels), once the kernel heap can provide one; from then
   on scrolling moves the copy and only writes the framebuffer. }
@@ -95,6 +106,13 @@ procedure ConsoleRedraw;
 procedure SuspendConsoleDrawing;
 procedure ResumeConsoleDrawing;
 function ConsoleDrawingIsSuspended: Boolean;
+{ The console's display has no driver (Drivers.DisplayHolds: its driver
+  stops and its framebuffer may go): the console draws into its shadow
+  only, as if a program had the screen; Lost False draws the screen
+  again from it when no program has it. The console itself goes on
+  (what is written is kept and shown once there is a display again). }
+procedure SetConsoleDisplayLost(Lost: Boolean);
+function ConsoleDisplayIsLost: Boolean;
 { Called by ResumeConsoleDrawing before drawing again: the display
   driver sets the boot mode back if the program changed it, as the
   console draws at that size. }
@@ -138,8 +156,13 @@ type
     { The copy of the screen, WidthInPixels pixels per line; nil before
       StartFramebufferShadow. }
     Shadow: PLongWord;
-    { A program has the screen: only the shadow is drawn. }
+    { A program has the screen, or the display has no driver
+      (ProgramHasScreen or DisplayLost): only the shadow is drawn. }
     DrawingSuspended: Boolean;
+    ProgramHasScreen: Boolean;
+    DisplayLost: Boolean;
+    { Where text starts: ConsoleMargin unless ConsoleSetTextLeft moved it. }
+    TextLeft: LongWord;
     Columns: LongWord;
     Rows: LongWord;
     CursorColumn: LongWord;
@@ -302,6 +325,7 @@ begin
   Console.HeightInPixels := Framebuffer.Height;
   Console.PixelFormat := Framebuffer.PixelFormat;
   Console.Shadow := nil;
+  Console.TextLeft := ConsoleMargin;
   Console.Columns := (Framebuffer.Width - 2 * ConsoleMargin) div ConsoleFontWidth;
   Console.Rows := (Framebuffer.Height - 2 * ConsoleMargin) div ConsoleFontHeight;
   Console.DefaultForegroundPixel := EncodePixel(ColorLightGray);
@@ -358,9 +382,15 @@ begin
       Console.WidthInPixels);
 end;
 
+procedure UpdateDrawingSuspended;
+begin
+  Console.DrawingSuspended := Console.ProgramHasScreen or Console.DisplayLost;
+end;
+
 procedure SuspendConsoleDrawing;
 begin
-  Console.DrawingSuspended := True;
+  Console.ProgramHasScreen := True;
+  UpdateDrawingSuspended;
 end;
 
 procedure SetConsoleModeRestorer(Restorer: TConsoleModeRestorer);
@@ -370,22 +400,81 @@ end;
 
 procedure ResumeConsoleDrawing;
 begin
-  if not Console.DrawingSuspended then
+  if not Console.ProgramHasScreen then
     Exit;
-  if ModeRestorer <> nil then
+  { Without a display there is no mode to give back: the display layer
+    sets it when the display's driver comes back. }
+  if (ModeRestorer <> nil) and not Console.DisplayLost then
     ModeRestorer;
-  Console.DrawingSuspended := False;
+  Console.ProgramHasScreen := False;
+  UpdateDrawingSuspended;
   ConsoleRedraw;
 end;
 
 function ConsoleDrawingIsSuspended: Boolean;
 begin
-  Result := Console.DrawingSuspended;
+  Result := Console.ProgramHasScreen;
+end;
+
+procedure SetConsoleDisplayLost(Lost: Boolean);
+begin
+  Console.DisplayLost := Lost;
+  UpdateDrawingSuspended;
+  if not Lost then
+    ConsoleRedraw;
+end;
+
+function ConsoleDisplayIsLost: Boolean;
+begin
+  Result := Console.DisplayLost;
 end;
 
 function FramebufferConsoleIsAvailable: Boolean;
 begin
   Result := Console.IsAvailable;
+end;
+
+function ConsoleWidthInPixels: LongWord;
+begin
+  if Console.IsAvailable then
+    Result := Console.WidthInPixels
+  else
+    Result := 0;
+end;
+
+function ConsoleHeightInPixels: LongWord;
+begin
+  if Console.IsAvailable then
+    Result := Console.HeightInPixels
+  else
+    Result := 0;
+end;
+
+procedure ConsoleFillPixels(Left, Top, Width, Height: LongWord; const Color: TColor);
+begin
+  if not Console.IsAvailable then
+    Exit;
+  if (Left >= Console.WidthInPixels) or (Top >= Console.HeightInPixels) then
+    Exit;
+  if Width > Console.WidthInPixels - Left then
+    Width := Console.WidthInPixels - Left;
+  if Height > Console.HeightInPixels - Top then
+    Height := Console.HeightInPixels - Top;
+  if (Width = 0) or (Height = 0) then
+    Exit;
+  FillRectangle(Left, Top, Width, Height, EncodePixel(Color));
+end;
+
+procedure ConsoleSetTextLeft(Left: LongWord);
+begin
+  if not Console.IsAvailable then
+    Exit;
+  if (Left < ConsoleMargin) or (Left + ConsoleMargin + ConsoleFontWidth > Console.WidthInPixels) then
+    Left := ConsoleMargin;
+  Console.TextLeft := Left;
+  Console.Columns := (Console.WidthInPixels - Left - ConsoleMargin) div ConsoleFontWidth;
+  if Console.CursorColumn >= Console.Columns then
+    Console.CursorColumn := Console.Columns - 1;
 end;
 
 function ConsoleColumnCount: LongWord;
@@ -466,7 +555,7 @@ begin
     InkPixel := Console.ForegroundPixel;
     PaperPixel := Console.BackgroundPixel;
   end;
-  PixelLeft := ConsoleMargin + Column * ConsoleFontWidth;
+  PixelLeft := Console.TextLeft + Column * ConsoleFontWidth;
   PixelTop := ConsoleMargin + Row * ConsoleFontHeight;
   for GlyphRow := 0 to ConsoleFontHeight - 1 do
   begin
@@ -484,7 +573,7 @@ procedure ClearCells(Row, FirstColumn, LastColumn: LongWord);
 begin
   if FirstColumn > LastColumn then
     Exit;
-  FillRectangle(ConsoleMargin + FirstColumn * ConsoleFontWidth, ConsoleMargin + Row * ConsoleFontHeight,
+  FillRectangle(Console.TextLeft + FirstColumn * ConsoleFontWidth, ConsoleMargin + Row * ConsoleFontHeight,
     (LastColumn - FirstColumn + 1) * ConsoleFontWidth, ConsoleFontHeight, Console.BackgroundPixel);
 end;
 

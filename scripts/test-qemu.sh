@@ -203,11 +203,12 @@ if [[ -n "$system_disk_image" ]]; then
 fi
 
 # Sound: an HD Audio controller with an output codec (/dev/audio0, the
-# default output /dev/audio starts as) and a microphone codec
-# (/dev/audioin, fed silence by the "none" backend), an AC'97 controller
-# (/dev/audio1) and a USB audio device on the xHCI controller
-# (/dev/audio2); each output is recorded into a WAV file that the host
-# checks afterwards.
+# default output /dev/audio starts as) and a microphone codec (its
+# speaker /dev/audio1, its microphone /dev/audioin, on the "none"
+# backend: each codec is a sub-node with its own output and input), an
+# AC'97 controller (/dev/audio2) and a USB audio device on the xHCI
+# controller (/dev/audio3); the outputs but the second are recorded
+# into WAV files that the host checks afterwards.
 audio_recording="$build_directory/test-audio.wav"
 ac97_recording="$build_directory/test-audio-ac97.wav"
 usb_audio_recording="$build_directory/test-audio-usb.wav"

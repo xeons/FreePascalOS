@@ -23,9 +23,10 @@
 
   Once the namespace is loaded a thread ("AcpiPower", with the large
   stack AML needs) reads:
-  - every processor object is told what the kernel can do (_OSC, else
+  - every processor object the processor driver has (Io.AcpiCoreDrivers)
+    is told what the kernel can do (_OSC, else
     _PDC: Firmware.AcpiProcessorControl), first;
-  - the thermal zones (Firmware.AcpiThermal), each registered with the
+  - the thermal zones the thermal driver has (Firmware.AcpiThermal), each registered with the
     thermal policy (Power.ThermalZones) with its passive, critical and
     active trip points; their _TMP is read by the policy's thread, which
     has a large stack too, under the interpreter's lock, and so are the
@@ -39,7 +40,7 @@
     (Power.PerformanceStates), unless the processor has hardware
     P-states;
   - the wake devices (Io.AcpiWake);
-  - the batteries (Firmware.AcpiBatteries), then again every 10
+  - the batteries the battery driver has (Firmware.AcpiBatteries), then again every 10
     seconds, kept for the system call that lists them
     (CallListBatteries) so that no AML runs on a caller's small stack.
   Then it waits for work the firmware's notifications bring (noted by
@@ -50,6 +51,15 @@
   thermal policy (0x80 read now, 0x81 trip points read again).
   Machines without these (QEMU's) simply have none; everything here
   copes with their absence.
+
+  The battery, thermal and processor drivers can stop and start again
+  (docs/architecture/stop-and-start.md): their lists change
+  (Io.AcpiCoreDrivers), and this thread, told so, lists the batteries
+  again (a stopped battery is not read or listed), detaches a stopped
+  zone from the thermal policy and registers a started one again
+  (Power.ThermalZones), and tells the processors the capabilities
+  again. The thread is the kernel's, for every one of them; it is
+  driven per node, not ended.
 }
 unit Io.AcpiPower;
 
@@ -73,6 +83,7 @@ procedure WriteAcpiPowerSummary;
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
   Runtime.Text,
   Runtime.Memory,
   Abi.SystemCalls,
@@ -81,6 +92,7 @@ uses
   Kernel.Scheduler,
   Kernel.IdleStateDefinitions,
   Kernel.IdleStates,
+  Kernel.BroadcastTimer,
   Kernel.Arch.IdleStates,
   Kernel.Events,
   Kernel.Clock,
@@ -96,7 +108,10 @@ uses
   Processes.Thread,
   Power.Cooling,
   Power.ThermalZones,
+  Power.AcpiSupplies,
   Power.PerformanceStates,
+  Power.EveryProcessor,
+  Kernel.Arch.Cpu,
   Debug.Output;
 
 const
@@ -136,6 +151,16 @@ var
   IdleStatesChanged: Boolean = False;
   BatteryNotified: Boolean = False;
   FirstProcessor: PAmlNode = nil;
+  { A driver's list changed (an administrator's action): noted by the
+    drivers' hooks for the thread. }
+  BoundDevicesChanged: Boolean = False;
+  ProcessorsChanged: Boolean = False;
+  { Each change noted and the last one the thread followed: the hook
+    waits for its own (a stop and the start after it must not be
+    followed as one, which would see nothing change). }
+  ChangesNoted: LongWord = 0;
+  ChangesFollowed: LongWord = 0;
+  ThreadStarted: Boolean = False;
 
 function ReadAcpiZone(Zone: PThermalZone; out MilliCelsius: LongInt): Boolean;
 var
@@ -156,6 +181,16 @@ begin
     Result := NoTripPoint
   else
     Result := DeciKelvinToMilliCelsius(DeciKelvin);
+end;
+
+procedure SayZone(Index: Integer; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('thermal');
+  DebugWrite(@AcpiZones[Index].Path[0]);
+  DebugWrite(': ');
+  DebugWriteLine(Text);
+  DebugEndMessage;
 end;
 
 { --- Fans ------------------------------------------------------------------------- }
@@ -222,6 +257,19 @@ begin
   end;
 end;
 
+{ Whether some ACPI zone's _ALx lists Device at all. }
+function DeviceListed(Device: PAmlNode): Boolean;
+var
+  ZoneIndex, Trip, Index: Integer;
+begin
+  Result := False;
+  for ZoneIndex := 0 to AcpiZoneTotal - 1 do
+    for Trip := 0 to AcpiZones[ZoneIndex].ActiveCount - 1 do
+      for Index := 0 to AcpiZones[ZoneIndex].ActiveDeviceCount[Trip] - 1 do
+        if AcpiZones[ZoneIndex].ActiveDevices[Trip, Index] = Device then
+          Exit(True);
+end;
+
 { Power.ThermalZones' active cooling routine: every ACPI fan set by
   what all the zones ask (a fan two zones list runs while either needs
   it). The zone's new level is already in the policy's table. }
@@ -237,7 +285,9 @@ begin
   while GetCoolingDevice(Index, Device) do
   begin
     Node := PAmlNode(CoolingDeviceContext(Index));
-    if (Device.Kind = CoolingAcpiFan) and (Node <> nil) then
+    { A device its driver registered is the zones' only if they list it. }
+    if ((Device.Kind = CoolingAcpiFan) or ((Device.Kind = CoolingAcpiDevice) and (Node <> nil) and
+        DeviceListed(Node))) and (Node <> nil) then
     begin
       if DeviceWanted(Node, ZoneNumber, TripLevel) then
         SetCoolingDeviceSpeed(Index, 100, ZoneNumber, TripLevel)
@@ -269,26 +319,26 @@ begin
     end;
 end;
 
-procedure RegisterZones;
+{ Zone Index is one the thermal driver has (driver.disable=thermal
+  leaves them all out; a stopped driver its zone). }
+function ZoneIsBound(Index: Integer): Boolean;
+begin
+  Result := AcpiDriverHasNode(AcpiDriverThermal, AcpiZones[Index].Node);
+end;
+
+{ Registers zone Index with the policy (again after its driver
+  started again). }
+procedure RegisterOneZone(Index: Integer);
 var
-  Count: Integer;
-  Index: Integer;
   Level: Integer;
   Zone: TThermalZone;
 begin
-  LockAmlInterpreter;
-  Count := ListAcpiThermalZones(AcpiZones);
-  for Index := 0 to Count - 1 do
-    RegisterZoneFans(AcpiZones[Index]);
-  UnlockAmlInterpreter;
-  AcpiZoneTotal := Count;
-  for Index := 0 to Count - 1 do
-  begin
     ZeroMemory(@Zone, SizeOf(Zone));
     CopyText(@Zone.Name[0], @AcpiZones[Index].Path[0], ThermalZoneNameCapacity);
     Zone.Kind := ThermalZoneAcpi;
     Zone.Read := @ReadAcpiZone;
     Zone.Context := AcpiZones[Index].Node;
+    Zone.Node := AcpiDriverDeviceNodeOf(AcpiDriverThermal, AcpiZones[Index].Node);
     Zone.PassiveMilliCelsius := TripMilliCelsius(AcpiZones[Index].PassiveDeciKelvin);
     Zone.CriticalMilliCelsius := TripMilliCelsius(AcpiZones[Index].CriticalDeciKelvin);
     Zone.PollMilliseconds := AcpiZones[Index].PollDeciseconds * DecisecondsToMilliseconds;
@@ -300,54 +350,139 @@ begin
     Zone.ReadTrips := @ReadAcpiZoneTrips;
     if RegisterThermalZone(Zone) then
       Inc(ThermalZoneTotal);
+end;
+
+procedure RegisterZones;
+var
+  Count: Integer;
+  Index: Integer;
+  Bound: array[0..MaximumZones - 1] of Boolean;
+begin
+  { Every zone is kept (a zone whose driver starts later is registered
+    then); only the bound ones are registered and their fans known. }
+  LockAmlInterpreter;
+  Count := ListAcpiThermalZones(AcpiZones);
+  for Index := 0 to Count - 1 do
+  begin
+    Bound[Index] := ZoneIsBound(Index);
+    if Bound[Index] then
+      RegisterZoneFans(AcpiZones[Index]);
+  end;
+  UnlockAmlInterpreter;
+  AcpiZoneTotal := Count;
+  for Index := 0 to Count - 1 do
+    if Bound[Index] then
+      RegisterOneZone(Index);
+end;
+
+{ After the thermal driver's list changed: a zone it no longer has
+  leaves the policy, one it has again comes back. }
+procedure FollowBoundZones;
+var
+  Index: Integer;
+  Bound: Boolean;
+  Registered: Boolean;
+begin
+  for Index := 0 to AcpiZoneTotal - 1 do
+  begin
+    LockAmlInterpreter;
+    Bound := ZoneIsBound(Index);
+    if Bound then
+      RegisterZoneFans(AcpiZones[Index]);
+    UnlockAmlInterpreter;
+    Registered := FindThermalZone(AcpiZones[Index].Node) >= 0;
+    if Bound and not Registered then
+    begin
+      LockAmlInterpreter;
+      ReadAcpiZoneTripPoints(AcpiZones[Index]);
+      UnlockAmlInterpreter;
+      if ThermalZoneTotal > 0 then
+        Dec(ThermalZoneTotal);
+      RegisterOneZone(Index);
+      SayZone(Index, 'its driver started: the thermal policy has it again');
+    end
+    else if not Bound and Registered then
+    begin
+      DetachThermalZone(AcpiZones[Index].Node);
+      SayZone(Index, 'its driver stopped: left out of the thermal policy');
+    end;
   end;
 end;
 
-function EntryParameter(constref State: TAcpiIdleState): LongWord;
+function FirmwareEntryOf(constref State: TAcpiIdleState): TFirmwareIdleEntry;
 begin
+  Result.CStateType := State.CStateType;
+  Result.LatencyMicroseconds := State.LatencyMicroseconds;
   if State.Entry = AcpiIdleEntryPortRead then
-    Result := State.Port
+  begin
+    Result.Entry := FirmwareIdleEntryPortRead;
+    Result.Parameter := State.Port;
+  end
   else
-    Result := State.MonitorWaitHint;
+  begin
+    Result.Entry := FirmwareIdleEntryMonitorWait;
+    Result.Parameter := State.MonitorWaitHint;
+  end;
+end;
+
+procedure PrepareIdleOnProcessor(Context: Pointer);
+var
+  InterruptsWereEnabled: Boolean;
+begin
+  InterruptsWereEnabled := SaveAndDisableInterrupts;
+  PrepareIdleOnThisProcessor;
+  RestoreInterrupts(InterruptsWereEnabled);
 end;
 
 procedure TakeFirmwareIdleStates;
 var
   Listed: array[0..MaximumAcpiIdleStates - 1] of TAcpiIdleState;
+  Entries: array[0..MaximumAcpiIdleStates - 1] of TFirmwareIdleEntry;
   States: array[0..MaximumAcpiIdleStates - 1] of TIdleState;
   Count: Integer;
   Index: Integer;
+  PrepareProcessorsAgain: Boolean;
 begin
   LockAmlInterpreter;
   Count := ReadAcpiIdleStates(Listed);
   UnlockAmlInterpreter;
-  FirmwareIdleStateTotal := 0;
   for Index := 0 to Count - 1 do
-    if ArchIdleStateFromFirmware(Listed[Index].CStateType, Listed[Index].Entry, EntryParameter(Listed[Index]),
-       Listed[Index].LatencyMicroseconds, States[FirmwareIdleStateTotal]) then
-      Inc(FirmwareIdleStateTotal);
-  if FirmwareIdleStateTotal > 0 then
+    Entries[Index] := FirmwareEntryOf(Listed[Index]);
+  if not ArchIdleStatesFromFirmware(Entries, Count, States, FirmwareIdleStateTotal, PrepareProcessorsAgain) then
+    FirmwareIdleStateTotal := 0
+  else
   begin
     SetFirmwareIdleStates(States, FirmwareIdleStateTotal);
     WriteIdleStates;
+    { A state of the firmware's that stops the timer needs the
+      platform's broadcast timer (started now if it was not needed). }
+    StartBroadcastDevice;
   end;
+  { The model's settings that came with the firmware's states, on the
+    processors running already (those starting later make them as they
+    start). }
+  if PrepareProcessorsAgain then
+    RunOnEveryProcessor(@PrepareIdleOnProcessor, nil);
 end;
 
 procedure ReadBatteries;
 var
-  Reading: TAcpiBattery;
+  Readings: array[0..MaximumAcpiBatteries - 1] of TAcpiBattery;
   Index: Integer;
   PreviousLevel: TPriorityLevel;
 begin
   for Index := 0 to BatteryTotal - 1 do
   begin
     LockAmlInterpreter;
-    ReadAcpiBattery(BatteryNodes[Index], Reading);
+    ReadAcpiBattery(BatteryNodes[Index], Readings[Index]);
     UnlockAmlInterpreter;
     PreviousLevel := AcquireSpinLock(BatteryLock);
-    Batteries[Index] := Reading;
+    Batteries[Index] := Readings[Index];
     ReleaseSpinLock(BatteryLock, PreviousLevel);
   end;
+  { The power supply class's batteries (one per device the driver
+    lists; outside the interpreter's lock). }
+  SyncAcpiBatterySupplies(@BatteryNodes[0], @Readings[0], BatteryTotal);
 end;
 
 { --- Processors ---------------------------------------------------------------------- }
@@ -371,6 +506,7 @@ begin
   LockAmlInterpreter;
   Count := ListAcpiProcessors(Nodes);
   for Index := 0 to Count - 1 do
+    if AcpiDriverHasNode(AcpiDriverProcessor, Nodes[Index]) then
     case TellProcessorCapabilities(Nodes[Index], Capabilities) of
       CapabilitiesByOsc: Inc(ByOsc);
       CapabilitiesByPdc: Inc(ByPdc);
@@ -401,6 +537,20 @@ begin
   UnlockAmlInterpreter;
   if Found then
     UseFirmwarePerformanceStates(Performance);
+end;
+
+{ The batteries the battery driver has. }
+function ListBoundBatteries: Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to AcpiDriverDeviceCount(AcpiDriverBattery) - 1 do
+    if Result < MaximumAcpiBatteries then
+    begin
+      BatteryNodes[Result] := PAmlNode(AcpiDriverDevice(AcpiDriverBattery, Index)^.Node);
+      Inc(Result);
+    end;
 end;
 
 function IsListedBattery(Node: PAmlNode): Boolean;
@@ -493,6 +643,115 @@ begin
     BringUpPluggedProcessor(ApicId);
 end;
 
+{ After the battery driver's list changed: listed and read again. }
+procedure FollowBoundBatteries;
+var
+  Count: Integer;
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+begin
+  LockAmlInterpreter;
+  Count := ListBoundBatteries;
+  PreviousLevel := AcquireSpinLock(BatteryLock);
+  for Index := Count to MaximumAcpiBatteries - 1 do
+    ZeroMemory(@Batteries[Index], SizeOf(TAcpiBattery));
+  BatteryTotal := Count;
+  ReleaseSpinLock(BatteryLock, PreviousLevel);
+  UnlockAmlInterpreter;
+  ReadBatteries;
+  DebugBeginMessage;
+  DebugWriteTag('battery');
+  DebugWriteDecimal(Count);
+  DebugWriteLine(' batteries now (the battery driver''s list changed)');
+  DebugEndMessage;
+end;
+
+procedure FollowBoundDevices;
+var
+  PreviousLevel: TPriorityLevel;
+  Devices: Boolean;
+  Processors: Boolean;
+  Noted: LongWord;
+begin
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  Devices := BoundDevicesChanged;
+  Processors := ProcessorsChanged;
+  BoundDevicesChanged := False;
+  ProcessorsChanged := False;
+  Noted := ChangesNoted;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+  if Devices then
+  begin
+    FollowBoundBatteries;
+    FollowBoundZones;
+  end;
+  if Processors then
+    TellProcessors;
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  ChangesFollowed := Noted;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+end;
+
+{ Until the thread followed change Noted (or a while passed). }
+procedure WaitUntilFollowed(Noted: LongWord);
+const
+  FollowMilliseconds = 3000;
+var
+  Deadline: QWord;
+  PreviousLevel: TPriorityLevel;
+  Followed: LongWord;
+begin
+  if not ThreadStarted then
+    Exit;
+  Deadline := UptimeMilliseconds + FollowMilliseconds;
+  repeat
+    PreviousLevel := AcquireSpinLock(PendingLock);
+    Followed := ChangesFollowed;
+    ReleaseSpinLock(PendingLock, PreviousLevel);
+    {$push}{$Q-}{$R-} { the counts wrap; their difference does not }
+    if LongInt(Followed - Noted) >= 0 then
+      Exit;
+    {$pop}
+    SleepMilliseconds(10);
+  until UptimeMilliseconds >= Deadline;
+end;
+
+{ The battery and thermal drivers' hook (Io.AcpiCoreDrivers): their list
+  changed. Any thread. }
+procedure NoteBoundDevicesChanged;
+var
+  PreviousLevel: TPriorityLevel;
+  Noted: LongWord;
+begin
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  BoundDevicesChanged := True;
+  {$push}{$Q-}{$R-} { a count that wraps }
+  Inc(ChangesNoted);
+  {$pop}
+  Noted := ChangesNoted;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+  if ThreadStarted then
+    SignalEvent(WorkArrived);
+  WaitUntilFollowed(Noted);
+end;
+
+procedure NoteProcessorsChanged;
+var
+  PreviousLevel: TPriorityLevel;
+  Noted: LongWord;
+begin
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  ProcessorsChanged := True;
+  {$push}{$Q-}{$R-} { a count that wraps }
+  Inc(ChangesNoted);
+  {$pop}
+  Noted := ChangesNoted;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+  if ThreadStarted then
+    SignalEvent(WorkArrived);
+  WaitUntilFollowed(Noted);
+end;
+
 procedure DoPendingWork;
 var
   PreviousLevel: TPriorityLevel;
@@ -500,6 +759,7 @@ var
   Performance: Boolean;
   Idle: Boolean;
 begin
+  FollowBoundDevices;
   repeat
     Node := nil;
     PreviousLevel := AcquireSpinLock(PendingLock);
@@ -562,7 +822,7 @@ begin
   TakePerformanceStates;
   LockAmlInterpreter;
   InitializeAcpiWake;
-  BatteryTotal := ListAcpiBatteries(BatteryNodes);
+  BatteryTotal := ListBoundBatteries;
   UnlockAmlInterpreter;
   WriteWakeSources;
   ReadBatteries;
@@ -594,12 +854,22 @@ begin
 end;
 
 procedure StartAcpiPower;
+var
+  Hooks: TAcpiCoreHooks;
 begin
   if not AcpiNamespaceIsLoaded then
     Exit;
   InitializeEvent(WorkArrived, EventKindSynchronization, False);
   RegisterNotifyHandler(@NoteNotify);
-  CreateSystemThread(@RunAcpiPower, nil, AcpiPowerPriority, 'AcpiPower', False, AcpiPowerStackSize);
+  Hooks.Stop := nil;
+  Hooks.Started := nil;
+  Hooks.Changed := @NoteBoundDevicesChanged;
+  SetAcpiCoreDriverHooks(AcpiDriverBattery, Hooks);
+  SetAcpiCoreDriverHooks(AcpiDriverThermal, Hooks);
+  Hooks.Changed := @NoteProcessorsChanged;
+  SetAcpiCoreDriverHooks(AcpiDriverProcessor, Hooks);
+  ThreadStarted := CreateSystemThread(@RunAcpiPower, nil, AcpiPowerPriority, 'AcpiPower', False,
+    AcpiPowerStackSize) <> nil;
 end;
 
 function AcpiBatteryCount: Integer;

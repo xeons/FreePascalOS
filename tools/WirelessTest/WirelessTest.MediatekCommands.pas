@@ -266,6 +266,17 @@ begin
   CheckByte(MtkAt_mt7921_mcu_set_rxfilter_data_mode, 2, 'rxfilter mode (bitmap)');
   CheckLong(MtkAt_mt7921_mcu_set_rxfilter_data_bit_map, $800, 'rxfilter bit_map');
   CheckByte(MtkAt_mt7921_mcu_set_rxfilter_data_bit_op, RxFilterBitSet, 'rxfilter bit_op');
+  { mt7921_configure_filter for a station interface: mode 1 (fif set),
+    fif MT7921_FILTER_ENABLE (BIT(31)), no bit_map or bit_op. }
+  Clear;
+  CheckSize(BuildRxFilter(@Buffer[0], RxFilterEnable, 0, 0), MtkSize_mt7921_mcu_set_rxfilter_data,
+    'SET_RX_FILTER (configure_filter)');
+  CheckByte(MtkAt_mt7921_mcu_set_rxfilter_data_mode, 1, 'configure_filter mode (fif)');
+  CheckLong(MtkAt_mt7921_mcu_set_rxfilter_data_fif, $80000000, 'configure_filter fif: MT7921_FILTER_ENABLE');
+  CheckLong(MtkAt_mt7921_mcu_set_rxfilter_data_bit_map, 0, 'configure_filter bit_map');
+  CheckByte(MtkAt_mt7921_mcu_set_rxfilter_data_bit_op, 0, 'configure_filter bit_op');
+  Check((RxFilterFcsFail = 1 shl 2) and (RxFilterControl = 1 shl 5) and (RxFilterOtherBss = 1 shl 6),
+    'MT7921_FILTER_FCSFAIL, _CONTROL, _OTHER_BSS');
   Clear;
   CheckSize(BuildEdca(@Buffer[0], 0, 0, True), MtkSize_mt7921_mcu_set_tx_req, 'SET_EDCA_PARMS');
   CheckWord(MtkAt_mt7921_mcu_set_tx_req_edca_1, 3, 'edca[1] (VO) cw_min');

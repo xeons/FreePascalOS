@@ -148,7 +148,8 @@ uses
   Processes.PosixTimers,
   Processes.TimerSchedules,
   Processes.Arch.UserContext,
-  Processes.SignalDescriptors;
+  Processes.SignalDescriptors,
+  Processes.CrashRecords;
 
 const
   { Neither blocked nor handled: SIGKILL and SIGSTOP. }
@@ -214,6 +215,11 @@ begin
   if Process^.TerminationRequested then
     Exit;
   Process^.Posix.EndSignal := Signal;
+  { A crash signal a program sends itself (abort(), a failed assert()):
+    the thread that sent it makes a crash record as it leaves the kernel,
+    from where it called. }
+  if SignalIsCrash(Signal) and (Process = CurrentProcess) then
+    NotePendingCrashLocked(Process, CrashKindSignal, Signal, CurrentThreadObject, 0);
   RequestProcessTerminationLocked(Process, 128 + Signal);
 end;
 

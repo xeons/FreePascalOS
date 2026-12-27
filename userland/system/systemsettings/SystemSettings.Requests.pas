@@ -57,6 +57,8 @@ uses
   SystemSettings.Processors,
   SystemSettings.Platform,
   SystemSettings.Clock,
+  SystemSettings.Devices,
+  SystemSettings.Equalizers,
   SystemSettings.Report;
 
 function TextOf(const Field: array of Char): string;
@@ -227,6 +229,7 @@ begin
     SystemRequestSetTimeZone: Result := SetTimeZone(Request);
     SystemRequestSetClock: Result := SetClock(Request);
     SystemRequestSetVolume: Result := SetVolume(Request);
+    SystemRequestSetEqualizer: Result := SetEqualizerRequest(Request);
     SystemRequestSetDefaultOutput: Result := SetDefaultOutput(Request);
     SystemRequestAddUser: Result := AddAccount(Request);
     SystemRequestRemoveUser: Result := RemoveAccount(Peer, Request);
@@ -256,6 +259,8 @@ begin
     SystemRequestApproveUsb4Device: Result := ApproveUsb4DeviceRequest(Request);
     SystemRequestSetTimeSync: Result := SetTimeSyncRequest(Request);
     SystemRequestSetHardwareClockLocalTime: Result := SetHardwareClockLocalTimeRequest(Request);
+    SystemRequestDeviceAction: Result := DeviceActionRequest(Peer, Request);
+    SystemRequestModuleAction: Result := ModuleActionRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

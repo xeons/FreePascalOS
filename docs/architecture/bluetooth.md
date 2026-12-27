@@ -1,6 +1,6 @@
 # Bluetooth
 
-<!-- summary: USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID, HOGP, A2DP, the Bluetooth service, tests, limits -->
+<!-- summary: USB transport, Intel firmware setup, HCI, L2CAP (LE credit channels), pairing (SSP, LE SC), the profiles in the Bluetooth service as BlueZ has them (SDP, AVDTP, AVRCP, the HFP AT layer, GATT, HOGP over /dev/uhid) on /dev/l2cap and /dev/rfcomm, the kernel's A2DP media stream, voice links and classic HID, restart recovery, tests, limits -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -10,27 +10,35 @@ Part of the architecture notes; the index of every section is in
 Bluetooth from the USB adapter to the desktop: a USB transport and
 Intel's firmware setup (`kernel/drivers/bluetooth`), the host stack
 in the kernel (`kernel/bluetooth`, units `Bluetooth.*`: HCI, L2CAP,
-pairing, SDP, HID, HID over GATT, A2DP), `/dev/bluetooth` for the
-Bluetooth service in user mode (`/bin/bluetoothservice`), which keeps
-the bonds and serves the programs people use (`bluetooth`, the Control
-Panel's Bluetooth page, the taskbar's Bluetooth icon).
+pairing, RFCOMM, voice links, classic HID, the A2DP media stream),
+`/dev/bluetooth` for the Bluetooth service in user mode
+(`/bin/bluetoothservice`), which keeps the bonds, runs the profiles
+(SDP, AVDTP, AVRCP, the hands-free AT layer, GATT and HOGP) on the
+kernel's channel devices as BlueZ's bluetoothd runs them on Linux's
+sockets ("Profiles in the service"), and serves the programs people
+use (`bluetooth`, the Control Panel's Bluetooth page, the taskbar's
+Bluetooth icon).
 
 ```
   bluetooth   Control Panel (Bluetooth)   taskbar (Desktop.BluetoothIndicator/Popup)
         \___________ port "bluetooth" (Sys.BluetoothService) ___________/
-  Bluetooth service: bonds in /etc/bluetooth/devices, power, questions, sound routing
-=========== /dev/bluetooth: controls 700-710, read = TAbiBluetoothEvent (Abi.Bluetooth.inc) ===========
+  Bluetooth service: bonds and HID descriptors in /etc/bluetooth/devices, power, questions,
+  sound routing; profiles: SDP, AVDTP (A2DP setup), AVRCP, HFP/HSP AT, GATT, battery, HOGP
+==== /dev/bluetooth: controls 700-716, events | /dev/l2cap | /dev/rfcomm | /dev/uhid ====
   Bluetooth.Thread       one thread per controller: setup, events, timers, audio, sending
   Bluetooth.Events       HCI events          Bluetooth.Discovery  inquiry + LE scan
   Bluetooth.Profiles     connecting devices, bringing up their profiles when secured
   Bluetooth.Pairing      BR/EDR: SSP, PIN, link keys      Bluetooth.Smp  LE security manager
   Bluetooth.Connections  ACL links, reassembly            Bluetooth.L2cap  channels, signalling
-  Bluetooth.Sdp          SDP server and client      Bluetooth.HidHost  HID (BR/EDR)
-  Bluetooth.Gatt         ATT client (HOGP), small server       Bluetooth.Audio  A2DP source (AVDTP, SBC)
+  Bluetooth.L2capDevice  /dev/l2cap        Bluetooth.RfcommDevice  /dev/rfcomm
+  Drivers.UserHid        /dev/uhid (HID devices a process carries)
+  Bluetooth.HidHost      HID (BR/EDR)      Bluetooth.Audio  A2DP media stream (SBC)
+  Bluetooth.HandsFree    the voice link bound to the service's AT state
   Bluetooth.HidInput     reports into the HID stack (keyboards, pointers, keys, gamepads)
   Bluetooth.Controller   command queue and credits, ACL queue, receive ring
 =========== transport routines (Bluetooth.Controller.TBluetoothTransport) ===========
-  Drivers.BluetoothUsb (class E0/01/01, Intel ids)      IntelBluetooth.Setup (firmware download)
+  Drivers.BluetoothUsb (class E0/01/01, Intel ids)      IntelBluetooth.Setup (firmware download),
+                                                         QualcommBluetooth.Setup (ROME rampatch, NVM)
 ```
 
 The pure parts are separate units with no kernel dependencies, tested on
@@ -44,7 +52,9 @@ Version answers, firmware names) and `IntelBluetooth.SecureSend` (the
 firmware file cut into Secure Send fragments).
 
 Licensing: Linux's `net/bluetooth` and `drivers/bluetooth` are
-GPL-2.0-only, so nothing is translated from them. What Intel's
+GPL-2.0-only and BlueZ is GPL-2.0-or-later, so no code is translated
+from them; their behaviour (the split, the order of requests, the
+values in their headers) is followed. What Intel's
 controllers expect (the vendor commands, their order, the firmware's
 naming) was taken as behaviour, the rest from the Bluetooth Core
 Specification 5.4, the HID, HOGP, A2DP, AVDTP and GAVDP profiles and
@@ -196,6 +206,112 @@ of the same generations), fetched by `make bluetooth-firmware` into
 `~/Downloads/sources/linux-firmware` and copied to the system disk's
 `/lib/firmware/intel` with `LICENCE.ibt-firmware`; never committed.
 
+## Qualcomm ROME setup
+
+btusb's `BTUSB_QCA_ROME` ids (twenty of them: QCA6174 and QCA9377 combo
+cards' Bluetooth, e.g. 04CA:3015 on the Acer Spin SP111-31) get
+`QualcommBluetooth.Setup` (btusb_main.c's `btusb_setup_qca`) before the
+standard initialization: the target version by vendor request 09h
+(`struct qca_version`, 20 bytes), its ROM in `qca_devices_table`
+(`QualcommBluetooth.Rules`; an unknown ROM with a high half needs
+nothing, any other is refused), the status by vendor request 05h, then
+without `QCA_PATCH_UPDATED` (80h) `qca/rampatch_usb_<rom>.bin` -
+refused unless its `qca_rampatch_version` names the same ROM and a
+patch no older than the controller's - and without `QCA_SYSCFG_UPDATED`
+(40h) `qca/nvm_usb_<rom>[_gf][_<board>].bin` (the board id when the
+flag says multi-NVM; QCA2066's subdirectory). A file goes down as
+`btusb_setup_qca_download_fw` sends it: its header (28 bytes for ROM
+0302h's rampatch, 4 for an NVM) by vendor request 01h on endpoint 0,
+20 ms, then 4 KiB packets on bulk OUT 02h with 3 s each. Quirks:
+wideband speech, simultaneous discovery, and the enhanced synchronous
+connection setup broken (`HCI_QUIRK_BROKEN_ENHANCED_SETUP_SYNC_CONN`:
+SCO falls back to Setup Synchronous Connection, `EnhancedSetupUsable`).
+Closing sends HCI Reset (`btusb_shutdown_qca`). Differences: btusb runs
+it at every open (`setup_on_usb`), here at each start, resume and USB
+reset (a radio off and on keeps the patch: the status bits say so); the
+rampatch's size is checked before its version is read; no `set_bdaddr`,
+no bt_en GPIO reset (USB cards have none). Before December 2026 the
+controller ran from its ROM, unpatched. The files
+(`rampatch_usb_00000302.bin`, `nvm_usb_00000302.bin`,
+`LICENSE.QualcommAtheros-ath10k`) are in `scripts/bluetooth-firmware.list`.
+
+## Broadcom over the UART (hci_bcm, the Raspberry Pi 5)
+
+The Pi 5's CYW43455 has its Bluetooth on a UART, not USB:
+`Drivers.BroadcomBluetooth` is Linux's `hci_bcm.c` with the serdev and
+8250 parts it needs, and `BroadcomBluetooth.Setup` is btbcm.c's
+initialization and patchram download with hci_bcm's speed changes
+(pure logic over hooks, so `bluetooth-test` runs it against a modelled
+chip). Built in on arm64; also a module (`hci-bcm`, rule
+`dt:brcm,bcm7271-uart`).
+
+- **The UART.** `brcm,bcm7271-uart` (the BCM2712's 8250, PORT_BCM7271:
+  a 32-byte FIFO loaded 32 at a time, FCR ENABLE_FIFO | R_TRIG_01 (40h),
+  auto flow control), `reg-shift` 2, 32-bit access, the clock from
+  `clock-frequency` (96 MHz). The driver declines a UART without a
+  child of hci_bcm's compatibles (13 of them). The divisor is
+  8250's rounded one, (clock + speed * 8) / (speed * 16).
+- **The child.** `brcm,bcm43438-bt`: `max-speed` 3000000, no
+  `brcm,requires-autobaud-mode`, `shutdown-gpios` on gio 29 (BT_ON),
+  no host wake. `drive_rts_on_open` as Linux sets it for bcm43438-bt
+  and bcm4349-bt. If the GPIO controller has no driver yet the setup
+  waits for it for up to 10 s (Linux defers the probe), then says
+  `shutdown-gpios' controller (BT_ON) has no driver`.
+- **Open and setup** (hci_uart_setup and bcm_setup), in order: flow
+  control and RTS off, power on (BT_ON high, 100 ms), flow control and
+  RTS on; host 115200 Bd; Broadcom's Update UART Baud Rate (FC18) to
+  the operating speed (above 3 Mbd FC45 sets the UART clock to 48 MHz
+  first), the host to it; btbcm_initialize: Reset (0C03, 100 ms),
+  Read Local Version (1001), Read Verbose Config (FC79), Read
+  Controller Features (FC6E), Read Local Name (0C14); the chip name from
+  the UART subversion table (6119h is BCM4345C0); the patch, tried as
+  `brcm/BCM4345C0.raspberrypi,5-model-b.hcd`, `brcm/BCM4345C0.hcd`,
+  then `brcm/BCM.<board>.hcd` and `brcm/BCM.hcd`; Download Minidrive
+  (FC2E), 50 ms, the file's records, 250 ms; host back to 115200, FC18
+  again, host at speed; btbcm_finalize: the initialization again, Read
+  BD_ADDR (1009) checked against Broadcom's default addresses (a
+  default one gets `INVALID_BDADDR`: `BCM: Using default device
+  address`), the strict duplicate filter quirk. A corrupt patch fails
+  the second initialization, as on Linux.
+- **Receive.** The interrupt only moves the FIFO into an 8 KiB ring
+  (the head published after a barrier) and queues a deferred call; the
+  ring full, it masks the receive interrupt until drained. The deferred
+  call feeds the H4 parser (h4_recv_buf's table: ACL, SCO, events, ISO,
+  and Broadcom's LM_DIAG (07h, 63 bytes) and the null, 31h and 34h
+  vendor packets) and hands whole packets to the HCI core. A byte no
+  packet type starts is counted and dropped, as h4_recv_buf drops it.
+- **Transmit**: polled on THRE, 32 bytes per FIFO load, 1 s until `the
+  UART did not send (CTS held off)`.
+- **Firmware**: `BCM4345C0.hcd` is not in linux-firmware. `make
+  bluetooth-firmware`'s fetch (scripts/fetch-gpu-firmware.sh) takes it
+  from the RPi-Distro bluez-firmware repository (a shallow sparse clone
+  into `~/Downloads/sources/bluez-firmware-rpi`; that repository's
+  links name `BCM4345C0.raspberrypi,5-model-b.hcd` as the same file),
+  and `scripts/bluetooth-firmware-rpi.list` puts it on the system disk
+  as `/lib/firmware/brcm/BCM4345C0.hcd` with `LICENSE.cypress` and a
+  `WHENCE.bluetooth-rpi`; never committed.
+
+What a Pi 5 logs:
+```
+[hci_bcm] the Bluetooth UART, operating speed (Bd) 3000000
+[hci_bcm] chip BCM4345C0
+[hci_bcm] loaded brcm/BCM4345C0.hcd
+[hci_bcm] local name BCM4345C0 ...
+```
+then the HCI core's lines as for USB controllers. Failures: `BCM:
+firmware Patch file not found` (the ROM runs; the system disk lacks
+the file), `BCM: Patch failed` / `the patch failed: the controller runs
+its ROM`, `Failed to set baudrate` (the UART stays at 115200),
+`BCM: Download Minidrv command failed`, `No reset resource, using
+default baud rate`, and a command timeout from the HCI core when the
+chip does not answer at all (BT_ON, or the UART's pins).
+
+Differences from Linux: no runtime power management or host wake (the
+Pi 5 has no host-wake line), no ACPI and no `brcm,bt-pcm-*` settings
+(the Pi 5 routes no PCM), the UART is driven by the Bluetooth driver
+itself rather than a serdev tty, and stopping the driver is refused
+(the controller is kept).
+
 ## HCI core
 
 `Bluetooth.Controller` holds a controller: the transport's routines,
@@ -299,6 +415,11 @@ term key requests, the controller's P-256 key and DH key), and a
 hardware error (the vendor's part, then close and open).
 
 ## Voice links and the hands-free audio gateway
+
+Since the profiles moved ("Profiles in the service"), the RFCOMM
+channel's AT dialogue and the SDP lookups below are the service's;
+the kernel keeps the voice link, its codecs and the audio input, bound
+to the service's AT state.
 
 A headset's microphone is a sound input (`/dev/audioinN`, registered
 when the Bluetooth stack starts): while something records from it, the
@@ -516,9 +637,11 @@ source (A2DP 1.3, AVDTP 1.3, L2CAP PSM 19h), handle 00010001h, so
 that headphones can connect back. Long answers are cut into parts
 named by a continuation state (the byte offset).
 
-`Bluetooth.Sdp` serves PSM 1 and asks a HID device for its record (its
+The service serves PSM 1 and asks a HID device for its record (its
 report descriptor) the first time it connects; the descriptor is kept
-with the device (and in its bond, so a reconnection does not ask).
+with the bond, so a reconnection does not ask ("Profiles in the
+service"). Our records are the audio source, the hands-free gateway
+and the AVRCP target (handle 00010003h).
 
 ## HID over BR/EDR and HOGP
 
@@ -528,7 +651,8 @@ report descriptor from SDP, and hands its input reports (DATA|INPUT,
 A1h) to `Bluetooth.HidInput`. Output reports (keyboard lights) go back
 as SET_REPORT on the control channel.
 
-`Bluetooth.Gatt` is the ATT client for LE devices (HID over GATT):
+The ATT client for LE devices (HID over GATT) is the service's now
+(`BluetoothService.Gatt`, "Profiles in the service"); what it does:
 Exchange MTU, then the primary services (Read By Group Type), the HID
 service's characteristics (Read By Type) and descriptors (Find
 Information), the Report Map (Read and Read Blob), each Report's
@@ -558,6 +682,10 @@ Log:
 
 ## A2DP source
 
+Since the profiles moved ("Profiles in the service"), AVDTP's
+signalling below is the service's; the kernel keeps the sound output,
+the media channel it is handed and the SBC encoding and pacing.
+
 `Bluetooth.Audio` registers a sound output of kind Bluetooth
 (`Io.AudioOutput`, `AudioOutputKindBluetooth`) when the first
 controller probes (the mixer thread starts only when there are outputs
@@ -574,18 +702,71 @@ moving) until a sink streams.
   channel, 16 blocks, 8 subbands, loudness allocation, the bitpool
   the sink allows up to 53 (high quality, 328 kbit/s).
 - The media: the output's ring is read at the clock's pace (1024
-  frames a period), encoded (`Bluetooth.Sbc`, 128-sample frames) and
-  sent as RTP packets (version 2, payload type 96, sequence, timestamp
-  in samples) with the SBC header (frame count), as many frames as the
-  channel's MTU takes (at most 15). When the ACL queue is short of room
-  (8 slots or fewer), a packet is dropped rather than letting the sound
-  fall behind.
+  frames a period), never past what the mixer has written
+  (`AudioFramesMixed`), encoded (`Bluetooth.Sbc`, 128-sample frames)
+  and sent as RTP packets (version 2, payload type 96, sequence,
+  timestamp in samples) with the SBC header (frame count), as many
+  frames as the channel's MTU takes (at most 15). A service thread held
+  up for more than 250 ms moves its clock on (counted) rather than
+  catching up through periods the mixer has not written yet, which
+  would play stale sound.
+- Pacing (`Bluetooth.MediaPacing`, pure), as PipeWire's media sink
+  (spa/plugins/bluez5/media-sink.c): at most four media packets wait
+  in the ACL queue; past that a packet is dropped and the bitpool
+  goes down by 2, at most every half second, to no lower than the
+  sink's minimum or 12; each second with nothing waiting it goes back
+  up by 1 to the negotiated one. A smaller bitpool makes smaller
+  frames, so a link that cannot carry 328 kbit/s (interference, a
+  busy radio) loses quality instead of chunks of sound.
+- Each Start (the sink's or ours) restarts the encoder at the
+  negotiated bitpool, the RTP sequence at 0 and the pacing; the RTP
+  timestamp keeps counting from the last stream, as PipeWire's does
+  (it was reset to 0 while the sequence went on, so a sink saw the
+  stream go backwards; with the stale periods and the unpaced queue
+  above, one of the likely causes of the distortion heard on a
+  Soundcore speaker the second time a file played, not yet confirmed
+  on it). On Suspend one line sums the stream up:
 - While a device streams, the Bluetooth service makes the Bluetooth
   output the default one (`ControlAudioSetDefaultOutput`) and gives the
   default back when it stops.
 
 ```
 [bluetooth] A2DP 'WH-1000XM4': SBC 48000 Hz joint stereo, 16 blocks, 8 subbands, bitpool 53, 119-byte frames, 7 a packet
+[bluetooth] A2DP stream suspended: 4120 packets, 3 not sent, bitpool 51 (lowered 2, raised 1), clock moved on 0 times
+```
+
+Connecting to a BR/EDR device the user picked (`Bluetooth.Profiles`,
+with the decision in `Bluetooth.ConnectRules`, pure, as Linux's
+`hci_connect_acl` and `hci_conn_complete_evt`): a link to its address
+that is up is used (also one filed only under its address, as an
+incoming link from a device not known yet is); a device whose
+Connection Request we accepted less than 10 s ago is waited for
+instead of paged; otherwise Create Connection pages it. When the
+controller still answers "ACL connection already exists" (0Bh, a
+request of the device's crossing ours), the link is used if it is up,
+or its Connection Complete is waited for within the attempt's 20 s,
+rather than failing the attempt (before, the service reported "pairing
+failed: error 0Bh").
+
+The page itself is `hci_acl_create_conn_sync`'s: the packet types are
+the controller's ACL ones (DM1/DH1, DM3/DH3 with LMP_3SLOT, DM5/DH5
+with LMP_5SLOT, EDR allowed), the page scan repetition mode and clock
+offset (with its valid bit) come from the device's inquiry result when
+it is at most 60 s old (`INQUIRY_ENTRY_AGE_MAX`), otherwise R2 and no
+offset (a paired device after boot has none), and a role switch is
+allowed when the controller has LMP_RSWITCH. The page timeout is the
+controller's default (5.12 s), which Linux and BlueZ leave alone too.
+A running discovery is stopped first, as bluetoothd suspends it before
+bonding (`hci_stop_discovery_sync`): the inquiry, the LE scan, and a
+Remote Name Request that is still paging another device (Remote Name
+Request Cancel). Before, the name request was left running, and the
+controller pages one device at a time; on the Acer Spin 1 two pairing
+attempts, most likely made while names were still being asked after a scan, timed
+out (status 04h, 5.12 s each) and the third, after the names were done,
+connected. One line an attempt gives what was used:
+
+```
+[bluetooth] paging 00:11:22:33:44:55: packet types 0xCC18, page scan R1, clock offset 0x9234 (inquiry 17 s ago), role switch 1, scan stopped first
 ```
 
 The SBC encoder: polyphase analysis filter (the specification's
@@ -594,6 +775,120 @@ prototype filter, fixed point), scale factors, bit allocation
 the frame's CRC-8. Checked by `make bluetooth-sbc-check` against
 ffmpeg's decoder and sbcinfo (from the host when they are there):
 37.7 dB SNR for a 48 kHz joint stereo sweep at bitpool 53.
+
+## Profiles in the service
+
+The profiles moved from the kernel into the Bluetooth service on
+2026-12-26 (open question 7 of the user-mode design, reversing U6's
+decision), with the split Linux and BlueZ have: what parses a remote
+device's bytes runs in a process, what has deadlines or must work
+without the service stays in the kernel.
+
+| Kernel (as `net/bluetooth`) | Service (as bluetoothd) |
+|---|---|
+| HCI, transports, L2CAP with LE credit based channels | SDP server (our records) and client |
+| SMP and BR/EDR pairing, the keys | AVDTP signalling, A2DP setup and SBC negotiation |
+| RFCOMM (`/dev/rfcomm`) | AVRCP target (AVCTP) |
+| SCO voice links (`Bluetooth.HandsFree`) | the HFP and HSP AT layer (`Bluetooth.HandsFreeAt`) |
+| classic HID (`hidp`: `Bluetooth.HidHost`) | GATT client, battery, HOGP |
+| the A2DP media stream and its SBC encoder | which device gets which profile |
+
+**The channel devices.** `/dev/l2cap` (`Bluetooth.L2capDevice`, as
+`l2cap_sock.c`): an open connects (a PSM, basic mode on BR/EDR or LE
+credit based flow control; or the fixed ATT channel of an LE link),
+or listens (a PSM, or ATT: the listener hears of each LE link with its
+first ATT frame) and takes what came with NextIncoming and Attach.
+Security levels are Linux's `BT_SECURITY_*` (SDP 0, low 1, medium 2,
+high 3). Reads return one SDU (`ErrorWouldBlock` while none waits, 0
+bytes once closed), writes send one; GetInfo gives the state, the MTUs
+and the credits. `/dev/rfcomm` (`Bluetooth.RfcommDevice`, as
+`rfcomm/sock.c`) does the same for server channels (incoming ones
+only from paired devices). LE credit based channels follow
+`l2cap_core.c`: MPS the smaller of our MTU and the link's ACL MTU
+less 4, imtu / mps + 1 credits, the SDU length in the first K-frame,
+segments at the peer's MPS, credits given back when they run out,
+and a channel ended on an SDU past our MTU, a K-frame past our MPS,
+or one without a credit (`Bluetooth.LeCredits`, pure).
+
+**Kept channels.** An open can keep its channel under a tag
+(ControlL2capKeep): when the service ends the channel is not closed,
+and ListKept lists it for the next start to attach. The service keeps
+AVDTP's signalling, AVCTP and the hands-free RFCOMM channel by role;
+a media channel handed to the kernel is always kept. After a crash the
+service manager restarts the service (`restart = on-failure`, 2 s),
+which takes them back: AVDTP's stream from ControlL2capGetA2dp (the
+configuration and whether it streams), the hands-free channel bound
+again with CVSD. Classic HID never passes through the service, so a
+keyboard types on while it is down, and the A2DP stream plays on (the
+kernel keeps encoding the mixer); the mixer's Start or Suspend waits
+for the service (MediaWanted is told again every 2 s). An LE
+keyboard or mouse stops with the service, as with bluetoothd: its
+`/dev/uhid` device goes when the open closes, and GATT runs again
+after the restart.
+
+**A2DP.** As initiator (the user connected headphones) or acceptor
+(they connected to us), `BluetoothService.Avdtp` does Discover, Get
+Capabilities, Set Configuration (SBC at 48 kHz, the mixer's rate,
+`Bluetooth.A2dpCodec` choosing), Open; the media channel (the second
+on PSM 25) is handed to the kernel with the configuration
+(ControlL2capHandToA2dp, TAbiA2dpConfiguration), where
+`Bluetooth.Audio` encodes and paces it. When the mixer starts or stops
+the Bluetooth output the kernel tells the service (MediaWanted), which
+sends Start or Suspend and says what was agreed
+(ControlL2capSetStreaming). Errors are avdtp.h's (BAD_ACP_SEID,
+SEP_IN_USE, UNSUPPORTED_CONFIGURATION, BAD_STATE); an unanswered
+command is given up after avdtp.c's REQ_TIMEOUT of 6 s.
+
+**AVRCP** (`BluetoothService.Avrcp`, AVCTP on PSM 23): the target
+record and answers as avrcp.c and avctp.c have them; a headset's play,
+pause, stop, next, previous and volume buttons become consumer control
+usages on a `/dev/uhid` device ("Bluetooth remote control"), which the
+kernel's HID core turns into the media keys the shell acts on, as
+bluetoothd's uinput device does. No track information is offered
+(Get Element Attributes answers none).
+
+**Hands-free.** `BluetoothService.HandsFree` answers the AT lines on
+RFCOMM channel 1 (or the headset's own channel found by SDP) with
+`Bluetooth.HandsFreeAt`; once the service level connection is up it
+binds the kernel's voice link (ControlBluetoothBindVoice: the flags
+and codec), and when something records from the headset (VoiceWanted)
+or the headset asks, proposes the codec (+BCS: mSBC if both can, the
+controller's transparent eSCO given by ControlBluetoothGetVoiceCodecs)
+and asks for the link (ControlBluetoothConnectVoice). mSBC failing on
+the air falls back to CVSD once.
+
+**GATT and HOGP** (`BluetoothService.Gatt`, as gatt-client.c,
+hog-lib.c and profiles/battery): on every secured LE link, Exchange
+MTU (185), the primary services, the characteristics and descriptors
+of HID (1812h), battery (180Fh) and device information (180Ah), then
+reads (PnP ID, report references, the report map with Read Blob, the
+battery level), the HID device made on `/dev/uhid` from the report map
+(bus Bluetooth, the PnP ID's vendor and product), notifications on.
+Input reports get their id put first when UHID_START's flags say the
+input reports are numbered (bt_uhid_input); the keyboard's lights come
+back as output reports and go out by Write Command.
+
+**Classic HID's descriptor.** The kernel's HID host asks for a paired
+device's report descriptor when it lacks one (HidDescriptorWanted);
+the service reads it from the device's SDP record, gives it
+(ControlBluetoothLoadHidDescriptor) and keeps it with the bond, giving
+every stored one when the adapter comes up, so a bonded keyboard is
+taken at boot without the service (`hidp`, as HIDPCONNADD's rd_data).
+
+**Start order.** The service starts in both modes at boot; the login
+(`session` and `console`) is started after it (`after = bluetooth`, the
+service manager's soft ordering, as systemd's After=: a Bluetooth
+service that fails holds nothing up), so the keys are in the kernel
+before anyone logs in.
+
+**Units.** `BluetoothService.Links` (the channel and HID sink classes
+the profiles are written against, pure), `BluetoothService.Channels`
+(the kernel's devices behind them), `BluetoothService.Sdp`,
+`.Avdtp`, `.Avrcp`, `.HandsFree`, `.Gatt` (pure, tested against a
+modelled remote), `BluetoothService.Profiles` (listeners, routing by
+device and role, kept channels, the kernel's events),
+`Bluetooth.SdpServer`, `Bluetooth.SdpElements`, `Bluetooth.HandsFreeAt`
+(moved from the kernel). The ABI is `Abi.Bluetooth.inc`'s (BluetoothAbiVersion 2).
 
 ## The Bluetooth service and its clients
 
@@ -669,6 +964,8 @@ on): HCI command and event packets, ACL reassembly, L2CAP signalling
 (commands, configuration options), SDP (requests, a HID record, our
 record whole and in 16-byte parts with continuation states),
 advertising and EIR data, the A2DP codec choice and media header, the
+A2DP pacing (drops past four waiting packets, the bitpool's steps and
+limits, the ring read no further than mixed) and the connect rules, the
 SMP functions against the specification's sample data (c1, s1, f4, f5,
 f6, g2, ah), the Intel version parsing and firmware names for both
 laptops, the Secure Send fragmenting of the real firmware files when
@@ -693,7 +990,26 @@ the TS 07.10 examples, credits, PN), the hands-free AT dialogue, our
 gateway record, Linux's eSCO tables and command bytes, btusb's
 alternate settings, SCO reassembly and transmit frames, mSBC (a round
 trip through our decoder at about 38 dB), the H2 stream and the
-resampling.
+resampling. The channel devices' pure parts (`BluetoothTest.Channels`:
+LE credit based flow control against l2cap_core.c's rules, the
+readers' frame queue) and the service's profiles against a modelled
+remote (`BluetoothTest.Profiles`: SDP records and a client query cut
+by a continuation state, AVDTP as initiator and acceptor through the
+hand-off, Start and Suspend both ways, the errors and the request
+timeout, a stream restored after a restart, AVRCP's answers and
+pass through to consumer usages, the hands-free AT sequence to an
+mSBC voice link and the CVSD fallback, HSP's button, GATT discovery
+and HOGP's report map to the input device with numbered reports, the
+lights written back and the battery level), and hci_bcm's setup
+(`BluetoothTest.Broadcom`: the firmware names, the exact order of
+commands and speed changes against a modelled BCM4345C0, the path
+without a patch, a corrupt patch, the 4 Mbd clock command, the H4
+parser, and the real `BCM4345C0.hcd` parsed when it was fetched).
+581 checks in all.
+
+The kernel's channel devices, the hand-off and the restart run only
+on hardware (no controller in QEMU): see "Profiles in the service"
+for what to check.
 
 No emulator has a Bluetooth controller (QEMU dropped its usb-bt-dongle),
 so the stack itself runs only on real machines: the log lines above
@@ -705,11 +1021,18 @@ Left for later:
 - calls over the hands-free profile (the gateway only records), our
   audio to the headset over the voice link, HFP's HF indicators and
   echo cancelling;
-- file transfer (OBEX), AVRCP (media keys, absolute volume), PAN;
+- file transfer (OBEX), AVRCP's absolute volume and track information,
+  PAN;
+- EATT (enhanced ATT over LE credit based channels: the channels are
+  there, the service does not open them yet);
+- the hands-free channel after a service restart is bound with CVSD
+  (the AT state, and with it the mSBC choice, is not kept);
 - resampling for sinks without 48 kHz, AAC and other codecs;
 - the peripheral role and advertising (our GATT server is a stub);
 - a GATT attribute cache (HOGP discovers on every connection);
 - the PlayStation controllers' Bluetooth report modes (their USB
   modes work);
 - Intel's ROM parts (variants 07h/08h), other vendors' firmware setup
-  (Realtek, MediaTek), more than one controller.
+  (Realtek, MediaTek), more than one controller;
+- hci_bcm's runtime power management and host wake, its ACPI ids, and
+  the PCM settings (`brcm,bt-pcm-*`).
