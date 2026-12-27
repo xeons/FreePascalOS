@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/gfx/drivers_context/fpos_ctx.c
-@@ -0,0 +1,384 @@
+@@ -0,0 +1,398 @@
 +/*  RetroArch - A frontend for libretro.
 + *  Copyright (C) 2026 - Brandon Scott
 + *
@@ -23,12 +23,16 @@
 + * the window getting a surface of the new size. */
 +
 +#include <stdint.h>
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
 +
 +#ifdef HAVE_CONFIG_H
 +#include "../../config.h"
 +#endif
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
 +
 +#include "../common/egl_common.h"
 +#include "../common/fpos_common.h"
@@ -193,6 +197,16 @@
 +   }
 +   egl_set_swap_interval(&fpos->egl, fpos->egl.interval);
 +   fpos->context_made = true;
++   {
++      /* Which of Mesa's drivers draws, on the standard error (the
++       * session's log keeps it without --verbose) */
++      PFNEGLGETDISPLAYDRIVERNAMEPROC get_driver_name =
++         (PFNEGLGETDISPLAYDRIVERNAMEPROC)eglGetProcAddress("eglGetDisplayDriverName");
++      const char *driver = get_driver_name ? get_driver_name(fpos->egl.dpy) : NULL;
++      fprintf(stderr, "retroarch: %s through EGL on Mesa's %s, %ux%u\n",
++            fpos_api == GFX_CTX_OPENGL_ES_API ? "OpenGL ES" : "OpenGL",
++            driver ? driver : "unknown", width, height);
++   }
 +   return true;
 +}
 +

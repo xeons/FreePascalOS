@@ -814,7 +814,11 @@ and EGL's platform gains GPU buffers (below).
   the PCI information) asks `DRM_IOCTL_FPOS_GET_NODE` (from
   `<freepascalos/drm/fpos_drm.h>`, installed with the C library) and
   tries the card nodes `/dev/dri/card0` and up instead of reading
-  sysfs; ioctls go through mlibc's `ioctl`, `mmap` maps buffers. Built
+  sysfs, a device whose card node it may not open (rw-rw----, the
+  `video` group's) by its render node `renderD(128+N)` (so EGL finds the
+  EGLDevice of the render node it draws on for any user; before, a user
+  outside the group got `freepascalos: no EGLDevice for
+  /dev/dri/renderD128`); ioctls go through mlibc's `ioctl`, `mmap` maps buffers. Built
   static, as the ports are; `drmtest` (`ports/graphics/drmtest`, on the
   system disk) checks it on a device.
 - **Mesa**: iris and ANV on an i915 render node, presenting by copying

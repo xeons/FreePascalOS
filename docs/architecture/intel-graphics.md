@@ -336,8 +336,35 @@ modifier field, ANV's `VK_FPOS_window_surface`, the hardware paths of
 EGL and the WSI below.
 
 **Presenting GPU frames.** EGL's `freepascalos` platform takes the first
-render node whose driver is iris (`LIBGL_ALWAYS_SOFTWARE=1` keeps
-software): the driver renders into images of its own (the image loader),
+render node whose driver is iris and whose screen draws
+(`LIBGL_ALWAYS_SOFTWARE=1` keeps software). The draw check
+(`fpos_screen_draws`) runs once per display at `eglInitialize`: a 64x64
+image made as a window's back buffer is filled with 123456h through a
+map and read back (the CPU's path alone: maps, staging copies, caches),
+cleared on the GPU to 3399CCh (`clear_texture`, BLORP's 3D pipeline on
+iris), the context flushed and its fence waited for (2 s at most), and
+five pixels read back through the map `eglSwapBuffers` uses. When that
+image fails, a linear one is checked the same way and both results go
+into the warning, so one boot's log says which part loses the pixels:
+the maps (writes lost before any draw), a hang (the fence), tiling (the
+linear image draws, the tiled one not) or the GPU's drawing itself
+(neither draws). A GPU that draws keeps iris; only one whose screen does
+not start or does not draw falls back, since its windows would otherwise
+stay blank. A screen that fails is torn down and the next node, then llvmpipe, is
+tried, with one warning naming what was read (`freepascalos: the iris
+driver on /dev/dri/renderD128 does not draw: a clear to 0x3399CC read
+back 0x123456 at (0, 0), the image's earlier contents: nothing was
+drawn; a linear image: ...; falling back to software`); `FPOS_EGL_SKIP_DRAW_CHECK=1` takes the
+screen anyway, to work on the driver. So every EGL program (RetroArch,
+GLFW and SDL programs, the GL demos, LWJGL) falls back cleanly on a GPU
+whose engines the kernel starts while Mesa's draws do not land: an Acer
+with Apollo Lake (Gen9 LP, HD 505) passed every GT self test at boot
+(store-dword, blit, render batch), iris made its screen, and every
+OpenGL window, RetroArch's among them, stayed blank.
+`FPOS_EGL_TEST_GPU_DROPS_DRAWS=1` tries, before the render nodes, a test
+GPU that starts and draws nothing (llvmpipe's screen with the clear left
+out) and refuses it the same way; `make retroarch-test` runs it. ANV
+(Vulkan) has no such check yet. The driver renders into images of its own (the image loader),
 and at `eglSwapBuffers` the back image is mapped for reading and copied
 into the window's shared surface, which the display server is told is
 damaged; resized windows get new images at the next frame; pbuffers get

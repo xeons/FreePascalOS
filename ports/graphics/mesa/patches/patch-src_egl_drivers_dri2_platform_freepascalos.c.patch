@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/egl/drivers/dri2/platform_freepascalos.c
-@@ -0,0 +1,637 @@
+@@ -0,0 +1,905 @@
 +/*
 + * Copyright © 2026 Brandon Scott
 + *
@@ -41,6 +41,11 @@
 +#include "util/u_debug.h"
 +#include "main/glconfig.h"
 +#include "util/format/u_formats.h"
++#include "util/box.h"
++#include "util/macros.h"
++#include "pipe/p_context.h"
++#include "pipe/p_defines.h"
++#include "pipe/p_state.h"
 +
 +static struct fpos_window *
 +fpos_surface_window(struct dri2_egl_surface *dri2_surf)
@@ -544,17 +549,279 @@
 +   .query_buffer_age = fpos_query_hardware_buffer_age,
 +};
 +
++/* The check each hardware screen passes before a display uses it: a clear
++ * drawn by its driver into an image made as a window's back buffer is
++ * (fpos_alloc_image's format, the driver's own layout), read back through
++ * the map eglSwapBuffers uses. The image is filled with another value
++ * first, so a GPU that draws nothing, or a read that does not see what
++ * the GPU wrote (caches, a mapping that is not coherent), leaves it. A
++ * kernel driver can start a GPU's engines and pass its own tests while
++ * the 3D pipeline Mesa drives still draws nothing (Gen9 LP's GT came up
++ * so on an Apollo Lake laptop, and every OpenGL window stayed blank). */
++#define FPOS_CHECK_SIZE 64
++#define FPOS_CHECK_FILL 0x00123456u
++#define FPOS_CHECK_CLEAR 0xFF3399CCu
++#define FPOS_CHECK_TIMEOUT_NANOSECONDS 2000000000ull
++
++static uint32_t
++fpos_check_pixel(const char *map, unsigned stride, int x, int y)
++{
++   uint32_t pixel;
++
++   memcpy(&pixel, map + (size_t)y * stride + (size_t)x * 4, 4);
++   return pixel;
++}
++
++/* What one image's check found (fpos_check_image) */
++enum fpos_check_result {
++   FPOS_CHECK_DRAWN,
++   FPOS_CHECK_NO_IMAGE,
++   FPOS_CHECK_NO_WRITE_MAP,
++   FPOS_CHECK_WRITE_LOST,
++   FPOS_CHECK_TIMED_OUT,
++   FPOS_CHECK_NO_READ_MAP,
++   FPOS_CHECK_CLEAR_LOST,
++};
++
++/* Reads the check's points: true when all are wanted (X's byte is
++ * undefined); else the first other one in *pixel, *x, *y. */
++static bool
++fpos_check_points(struct pipe_context *pipe, struct pipe_resource *texture,
++                  const struct pipe_box *box, uint32_t wanted,
++                  uint32_t *pixel, int *x, int *y, bool *mapped)
++{
++   static const int points[][2] = {
++      {0, 0}, {FPOS_CHECK_SIZE - 1, 0}, {FPOS_CHECK_SIZE / 2, FPOS_CHECK_SIZE / 2},
++      {0, FPOS_CHECK_SIZE - 1}, {FPOS_CHECK_SIZE - 1, FPOS_CHECK_SIZE - 1},
++   };
++   struct pipe_transfer *transfer;
++   bool same = true;
++   char *map;
++
++   map = pipe->texture_map(pipe, texture, 0, PIPE_MAP_READ, box, &transfer);
++   *mapped = map != NULL;
++   if (!map)
++      return false;
++   for (unsigned i = 0; i < ARRAY_SIZE(points); i++) {
++      uint32_t value = fpos_check_pixel(map, transfer->stride, points[i][0],
++                                        points[i][1]) & 0x00FFFFFFu;
++      if (value != (wanted & 0x00FFFFFFu)) {
++         *pixel = value;
++         *x = points[i][0];
++         *y = points[i][1];
++         same = false;
++         break;
++      }
++   }
++   pipe->texture_unmap(pipe, transfer);
++   return same;
++}
++
++/* One image of the check, made with the DRI use flags given: filled
++ * through a map and read back (the CPU's path alone: maps, staging
++ * copies, caches), then cleared on the GPU and read back. */
++static enum fpos_check_result
++fpos_check_image(struct dri_screen *screen, struct pipe_context *pipe,
++                 unsigned use, bool drop_draws, uint32_t *pixel, int *x, int *y)
++{
++   struct pipe_screen *pscreen = screen->base.screen;
++   struct pipe_transfer *transfer;
++   struct pipe_fence_handle *fence = NULL;
++   enum fpos_check_result result = FPOS_CHECK_DRAWN;
++   const uint32_t clear = FPOS_CHECK_CLEAR;
++   struct dri_image *image;
++   struct pipe_box box;
++   bool mapped;
++   char *map;
++
++   image = dri_create_image(screen, FPOS_CHECK_SIZE, FPOS_CHECK_SIZE,
++                            PIPE_FORMAT_BGRX8888_UNORM, NULL, 0, use, NULL);
++   if (!image)
++      return FPOS_CHECK_NO_IMAGE;
++   u_box_2d(0, 0, FPOS_CHECK_SIZE, FPOS_CHECK_SIZE, &box);
++
++   map = pipe->texture_map(pipe, image->texture, 0, PIPE_MAP_WRITE, &box,
++                           &transfer);
++   if (!map) {
++      result = FPOS_CHECK_NO_WRITE_MAP;
++      goto out;
++   }
++   for (int row = 0; row < FPOS_CHECK_SIZE; row++)
++      for (int column = 0; column < FPOS_CHECK_SIZE; column++) {
++         const uint32_t fill = FPOS_CHECK_FILL;
++         memcpy(map + (size_t)row * transfer->stride + (size_t)column * 4, &fill, 4);
++      }
++   pipe->texture_unmap(pipe, transfer);
++   if (!fpos_check_points(pipe, image->texture, &box, FPOS_CHECK_FILL, pixel,
++                          x, y, &mapped)) {
++      result = mapped ? FPOS_CHECK_WRITE_LOST : FPOS_CHECK_NO_READ_MAP;
++      goto out;
++   }
++
++   if (!drop_draws)
++      pipe->clear_texture(pipe, image->texture, 0, &box, &clear);
++   pipe->flush(pipe, &fence, 0);
++   if (fence) {
++      bool finished = pscreen->fence_finish(pscreen, NULL, fence,
++                                            FPOS_CHECK_TIMEOUT_NANOSECONDS);
++      pscreen->fence_reference(pscreen, &fence, NULL);
++      if (!finished) {
++         result = FPOS_CHECK_TIMED_OUT;
++         goto out;
++      }
++   }
++   if (!fpos_check_points(pipe, image->texture, &box, clear, pixel, x, y,
++                          &mapped))
++      result = mapped ? FPOS_CHECK_CLEAR_LOST : FPOS_CHECK_NO_READ_MAP;
++
++out:
++   dri2_destroy_image(image);
++   return result;
++}
++
++/* A check's result in words, for the warning */
++static void
++fpos_describe_check(enum fpos_check_result result, uint32_t pixel, int x,
++                    int y, char *text, size_t size)
++{
++   switch (result) {
++   case FPOS_CHECK_DRAWN:
++      snprintf(text, size, "drawn");
++      break;
++   case FPOS_CHECK_NO_IMAGE:
++      snprintf(text, size, "no image could be made");
++      break;
++   case FPOS_CHECK_NO_WRITE_MAP:
++      snprintf(text, size, "the image could not be mapped to write");
++      break;
++   case FPOS_CHECK_NO_READ_MAP:
++      snprintf(text, size, "the image could not be mapped to read");
++      break;
++   case FPOS_CHECK_WRITE_LOST:
++      snprintf(text, size, "0x%06X written through a map read back 0x%06X at (%d, %d) "
++               "before any draw (the maps or their copies lose writes)",
++               FPOS_CHECK_FILL, pixel, x, y);
++      break;
++   case FPOS_CHECK_TIMED_OUT:
++      snprintf(text, size, "the GPU did not finish a clear in %llu ms",
++               FPOS_CHECK_TIMEOUT_NANOSECONDS / 1000000ull);
++      break;
++   case FPOS_CHECK_CLEAR_LOST:
++      snprintf(text, size, "a clear to 0x%06X read back 0x%06X at (%d, %d)%s",
++               FPOS_CHECK_CLEAR & 0x00FFFFFFu, pixel, x, y,
++               pixel == FPOS_CHECK_FILL ?
++                  ", the image's earlier contents: nothing was drawn" : "");
++      break;
++   }
++}
++
++/* True when the clear was read back at every pixel looked at, on an image
++ * made as a window's back buffer is; else why not in reason. When that
++ * image fails, a linear one is tried too and its result added (a driver
++ * whose linear images draw and tiled ones do not points at tiling or the
++ * copies the maps make). drop_draws leaves the clear out: a GPU that draws
++ * nothing, for the tests. */
++static bool
++fpos_screen_draws(struct dri_screen *screen, bool drop_draws,
++                  char *reason, size_t reason_size)
++{
++   struct pipe_screen *pscreen = screen->base.screen;
++   enum fpos_check_result result, linear;
++   struct pipe_context *pipe;
++   char first[160], second[160];
++   uint32_t pixel = 0;
++   int x = 0, y = 0;
++
++   pipe = pscreen->context_create(pscreen, NULL, 0);
++   if (!pipe) {
++      snprintf(reason, reason_size, "no context could be made");
++      return false;
++   }
++   if (!pipe->clear_texture) {
++      snprintf(reason, reason_size, "the driver has no clear_texture");
++      pipe->destroy(pipe);
++      return false;
++   }
++   result = fpos_check_image(screen, pipe, 0, drop_draws, &pixel, &x, &y);
++   if (result != FPOS_CHECK_DRAWN) {
++      fpos_describe_check(result, pixel, x, y, first, sizeof(first));
++      linear = fpos_check_image(screen, pipe, __DRI_IMAGE_USE_LINEAR,
++                                drop_draws, &pixel, &x, &y);
++      fpos_describe_check(linear, pixel, x, y, second, sizeof(second));
++      snprintf(reason, reason_size, "%s; a linear image: %s", first, second);
++   }
++   pipe->destroy(pipe);
++   return result == FPOS_CHECK_DRAWN;
++}
++
++/* Gives up the screen being tried and what it was made with (its device,
++ * the driver's name), so another can be made on the display. */
++static void
++fpos_discard_screen(struct dri2_egl_display *dri2_dpy)
++{
++   if (dri2_dpy->dri_screen_render_gpu) {
++      driDestroyScreen(dri2_dpy->dri_screen_render_gpu);
++      dri2_dpy->dri_screen_render_gpu = NULL;
++      dri2_dpy->dri_screen_display_gpu = NULL;
++   }
++   if (dri2_dpy->driver_configs) {
++      driDestroyConfigs(dri2_dpy->driver_configs);
++      dri2_dpy->driver_configs = NULL;
++   }
++   dri2_dpy->own_dri_screen = false;
++   free(dri2_dpy->driver_name);
++   dri2_dpy->driver_name = NULL;
++   if (dri2_dpy->fd_render_gpu >= 0)
++      close(dri2_dpy->fd_render_gpu);
++   dri2_dpy->fd_render_gpu = -1;
++   dri2_dpy->fd_display_gpu = -1;
++   dri2_dpy->swrast = false;
++   dri2_dpy->swrast_not_kms = false;
++   dri2_dpy->kopper = false;
++}
++
++/* FPOS_EGL_TEST_GPU_DROPS_DRAWS=1, for the tests: before the render
++ * nodes, a GPU that starts and draws nothing is tried and refused as a
++ * real one is (llvmpipe's screen with the check's clear left out), so
++ * the screen's teardown and the fallback run where there is no GPU. */
++static void
++fpos_try_test_gpu(_EGLDisplay *disp)
++{
++   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
++   char reason[400];
++
++   dri2_dpy->driver_name = strdup("swrast");
++   if (!dri2_dpy->driver_name)
++      return;
++   dri2_detect_swrast_kopper(disp);
++   dri2_dpy->loader_funcs = &fpos_loader_funcs;
++   if (!dri2_create_screen(disp)) {
++      fpos_discard_screen(dri2_dpy);
++      return;
++   }
++   if (!fpos_screen_draws(dri2_dpy->dri_screen_render_gpu, true, reason,
++                          sizeof(reason)))
++      _eglLog(_EGL_WARNING, "freepascalos: the test GPU (FPOS_EGL_TEST_GPU_DROPS_DRAWS) "
++              "does not draw: %s; falling back to software", reason);
++   fpos_discard_screen(dri2_dpy);
++}
++
 +/* A render node whose driver the loader knows (iris for an i915 GPU of
-+ * Gen12): the display's screen made with it. LIBGL_ALWAYS_SOFTWARE=1 or
-+ * no such node: false, and the software path is used. */
++ * Gen8 and later) and whose screen draws (fpos_screen_draws): the
++ * display's screen made with it. LIBGL_ALWAYS_SOFTWARE=1, no such node or
++ * a screen that does not draw: false, and the software path is used.
++ * FPOS_EGL_SKIP_DRAW_CHECK=1 takes the screen without the check (to work
++ * on a driver that does not draw yet). */
 +static bool
 +fpos_initialize_hardware(_EGLDisplay *disp)
 +{
 +   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
-+   char path[64];
++   char path[64], reason[400];
 +
 +   if (debug_get_bool_option("LIBGL_ALWAYS_SOFTWARE", false))
 +      return false;
++   if (debug_get_bool_option("FPOS_EGL_TEST_GPU_DROPS_DRAWS", false))
++      fpos_try_test_gpu(disp);
 +   for (int minor = 128; minor < 136; minor++) {
 +      snprintf(path, sizeof(path), "/dev/dri/renderD%d", minor);
 +      int fd = loader_open_device(path);
@@ -571,24 +838,25 @@
 +      dri2_dpy->fd_display_gpu = fd;
 +      dri2_dpy->driver_name = driver_name;
 +      dri2_dpy->loader_funcs = &fpos_image_loader_funcs;
-+      if (dri2_create_screen(disp) &&
-+          dri2_dpy->dri_screen_render_gpu->base.screen->caps.graphics) {
-+         if (!dri2_setup_device(disp, EGL_FALSE))
-+            _eglLog(_EGL_WARNING, "freepascalos: no EGLDevice for %s", path);
-+         return true;
++      if (!dri2_create_screen(disp) ||
++          !dri2_dpy->dri_screen_render_gpu->base.screen->caps.graphics) {
++         _eglLog(_EGL_WARNING, "freepascalos: the %s driver did not start on %s; "
++                 "falling back to software", driver_name, path);
++         fpos_discard_screen(dri2_dpy);
++         continue;
 +      }
-+      _eglLog(_EGL_WARNING, "freepascalos: the %s driver did not start on %s; "
-+              "falling back to software", driver_name, path);
-+      if (dri2_dpy->dri_screen_render_gpu) {
-+         driDestroyScreen(dri2_dpy->dri_screen_render_gpu);
-+         dri2_dpy->dri_screen_render_gpu = NULL;
-+         dri2_dpy->dri_screen_display_gpu = NULL;
++      if (!debug_get_bool_option("FPOS_EGL_SKIP_DRAW_CHECK", false) &&
++          !fpos_screen_draws(dri2_dpy->dri_screen_render_gpu, false, reason,
++                             sizeof(reason))) {
++         _eglLog(_EGL_WARNING, "freepascalos: the %s driver on %s does not draw: %s; "
++                 "falling back to software (FPOS_EGL_SKIP_DRAW_CHECK=1 uses it)",
++                 driver_name, path, reason);
++         fpos_discard_screen(dri2_dpy);
++         continue;
 +      }
-+      free(dri2_dpy->driver_name);
-+      dri2_dpy->driver_name = NULL;
-+      close(fd);
-+      dri2_dpy->fd_render_gpu = -1;
-+      dri2_dpy->fd_display_gpu = -1;
++      if (!dri2_setup_device(disp, EGL_FALSE))
++         _eglLog(_EGL_DEBUG, "freepascalos: no EGLDevice for %s", path);
++      return true;
 +   }
 +   return false;
 +}

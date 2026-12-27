@@ -918,6 +918,12 @@ state, the self tests, GETPARAM). Still to do, in order:
    states and suspend"); fix what the hardware says.
 2. The GT on the laptops: boot, check the log lines above, then run
    Mesa iris and ANV (glxgears/vkcube-class tests) and fix what the
-   hardware says.
+   hardware says. On the Acer (Apollo Lake, 8086:5A84) every GT self
+   test passed and iris made its screen, but OpenGL windows (RetroArch's)
+   stayed blank; EGL now refuses a screen whose test clear does not read
+   back (intel-graphics.md, "Presenting GPU frames") and its warning says
+   what was read. Next: `intel-gpu-check` and the session's log for that
+   warning, then `FPOS_EGL_SKIP_DRAW_CHECK=1 gltest` to work on iris's
+   3D path (BLORP's clear, the no-LLC staging maps).
 3. PSR (DC5 with the panel lit), runtime suspend (DC9 when idle), HDMI
    deep colour, DP link retraining on a short pulse.
