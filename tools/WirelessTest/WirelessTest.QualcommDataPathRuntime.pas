@@ -44,7 +44,8 @@ uses
   QualcommWireless.HalDefinitions,
   QualcommWireless.Hal,
   QualcommWireless.DataPath,
-  QualcommWireless.DataPathTransmit;
+  QualcommWireless.DataPathTransmit,
+  QualcommWireless.DataPathReceive;
 
 {$I WirelessTest.QualcommDpRuntimeTrace.inc}
 
@@ -416,10 +417,76 @@ begin
   Ath11kHalRelease(Hal);
 end;
 
+{ ath11k_dp_rx_h_undecap_nwifi: a unicast QoS MSDU the chip decrypted
+  (IV stripped) gets the received header back with the A-MSDU bit off;
+  a group frame keeps its CCMP header; a middle A-MSDU subframe gets a
+  rebuilt QoS header. }
+procedure Undecap;
+var
+  Work: array[0..255] of Byte;
+  Received: array[0..63] of Byte;
+  Data: PByte;
+  Length: LongWord;
+  Index: Integer;
+begin
+  Check((Ath11kIeee80211HeaderLength($0088) = 26) and (Ath11kIeee80211HeaderLength($0388) = 32) and
+    (Ath11kIeee80211HeaderLength($8088) = 30) and (Ath11kIeee80211HeaderLength($0008) = 24) and
+    (Ath11kIeee80211HeaderLength($0308) = 30), 'ath11k dp rx: ieee80211_hdrlen of data frames');
+  Check((Ath11kDpCryptoParameterLength(HalEncryptTypeCcmp128) = 8) and
+    (Ath11kDpCryptoMicLength(HalEncryptTypeCcmp256) = 16) and (Ath11kDpCryptoIcvLength(HalEncryptTypeTkipMic) = 4) and
+    (Ath11kDpCryptoParameterLength(HalEncryptTypeOpen) = 0), 'ath11k dp rx: the crypto lengths');
+  { The received header: QoS data from the DS (addr1 us, addr2 BSSID,
+    addr3 SA), QoS control TID 3 with the A-MSDU bit, then a CCMP header. }
+  FillChar(Received, SizeOf(Received), 0);
+  Received[0] := $88;
+  Received[1] := $42;
+  for Index := 4 to 21 do
+    Received[Index] := Index;
+  Received[24] := $83;
+  for Index := 26 to 33 do
+    Received[Index] := $E0 + Index - 26;
+  { The chip's native Wi-Fi header (no QoS) with its own DA and SA. }
+  FillChar(Work, SizeOf(Work), 0);
+  Data := @Work[128];
+  Data[0] := $08;
+  Data[1] := $02;
+  for Index := 0 to 5 do
+  begin
+    Data[4 + Index] := $D0 + Index;
+    Data[16 + Index] := $50 + Index;
+  end;
+  Data[24] := $AA;
+  Data[25] := $BB;
+  Length := 26;
+  Ath11kDpUndecapNativeWifi(Data, Length, @Received[0], True, 3, False, HalEncryptTypeCcmp128, True);
+  Check((Length = 28) and (Data = @Work[128 - 2]) and (Data[0] = $88) and (Data[24] = $03) and (Data[4] = $D0) and
+    (Data[16] = $50) and (Data[10] = 10) and (Data[26] = $AA), 'ath11k dp rx: the first MSDU with the received ' +
+    'header, its DA and SA, the A-MSDU bit off, no IV');
+  Received[24] := $83;
+  Data := @Work[128];
+  Data[0] := $08;
+  Data[1] := $02;
+  Data[24] := $AA;
+  Length := 26;
+  Ath11kDpUndecapNativeWifi(Data, Length, @Received[0], True, 3, False, HalEncryptTypeCcmp128, False);
+  Check((Length = 36) and (Data[26] = $E0) and (Data[33] = $E7) and (Data[34] = $AA),
+    'ath11k dp rx: a group frame keeps its CCMP header');
+  Data := @Work[128];
+  FillChar(Work, SizeOf(Work), 0);
+  Data[0] := $08;
+  Data[1] := $02;
+  Data[24] := $AA;
+  Length := 26;
+  Ath11kDpUndecapNativeWifi(Data, Length, @Received[0], False, 5, False, HalEncryptTypeOpen, True);
+  Check((Length = 28) and (Data[0] = $88) and (Data[24] = 5) and (Data[25] = 0) and (Data[26] = $AA),
+    'ath11k dp rx: a middle subframe with a rebuilt QoS header');
+end;
+
 procedure TestQualcommDataPathRuntime;
 begin
   CompareLinux;
   ModelledTransmit;
+  Undecap;
 end;
 
 end.
