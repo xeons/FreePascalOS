@@ -88,6 +88,11 @@ procedure NoteDisplayDriverModule(Display: PDisplay);
   display on the same screen. False (nothing done) otherwise. Passive
   level. }
 function RemoveConflictingFirmwareDisplay(Node: PDeviceNode): Boolean;
+{ aperture_remove_all_conflicting_devices: the same for a display whose
+  framebuffer is in system memory, not in the device (a device tree
+  display such as the Raspberry Pi's: the firmware's framebuffer is
+  RAM it set aside); held whatever its address. }
+function RemoveAnyFirmwareDisplay(Node: PDeviceNode): Boolean;
 { The driver Node's firmware display was held for did not take it: the
   firmware's framebuffer is the console's display again, as it was. }
 procedure GiveFirmwareDisplayBack(Node: PDeviceNode);
@@ -351,7 +356,7 @@ var
   FirmwareAdapter: TDisplayAdapter;
   FirmwareHeldFor: LongWord;
 
-function RemoveConflictingFirmwareDisplay(Node: PDeviceNode): Boolean;
+function HoldFirmwareDisplay(Node: PDeviceNode; AnyAddress: Boolean): Boolean;
 var
   Display: PDisplay;
   PreviousOwner: TLedgerOwner;
@@ -360,7 +365,7 @@ begin
   if not FirmwareDisplayIsUntaken then
     Exit;
   Display := Displays[0];
-  if not NodeHoldsAddress(Node, Display^.Adapter.FramebufferPhysical) then
+  if not AnyAddress and not NodeHoldsAddress(Node, Display^.Adapter.FramebufferPhysical) then
     Exit;
   FirmwareAdapter := Display^.Adapter;
   FirmwareHeldFor := LongWord(Node^.Id);
@@ -381,6 +386,16 @@ begin
   LeaveLedgerOwner(PreviousOwner);
   SayDisplay(Display, ': the firmware''s framebuffer, held for the driver of the device that holds it');
   Result := True;
+end;
+
+function RemoveConflictingFirmwareDisplay(Node: PDeviceNode): Boolean;
+begin
+  Result := HoldFirmwareDisplay(Node, False);
+end;
+
+function RemoveAnyFirmwareDisplay(Node: PDeviceNode): Boolean;
+begin
+  Result := HoldFirmwareDisplay(Node, True);
 end;
 
 procedure GiveFirmwareDisplayBack(Node: PDeviceNode);

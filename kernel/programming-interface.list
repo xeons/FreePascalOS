@@ -275,6 +275,7 @@ Graphics.DeviceUnplug
 Graphics.Devices
 Graphics.DisplayAudio
 Graphics.DisplayEmulation
+Graphics.DisplayLinks
 Graphics.ConnectorHotplug
 Graphics.DpMstMessages
 Graphics.DpMstTopology
@@ -294,6 +295,7 @@ Graphics.SyncObjects
 Graphics.Types
 Drivers.DisplayDevice
 Drivers.DisplayHolds
+Drivers.CeaModes
 Drivers.DisplayModes
 Drivers.Edid
 Drivers.EdidCta

@@ -96,7 +96,9 @@ begin
 end;
 
 { The first PCI node whose chosen driver has Flag and
-  (WithFramebuffer) whose memory holds the framebuffer; nil if none. }
+  (WithFramebuffer) whose memory holds the framebuffer; nil if none.
+  Without WithFramebuffer a device tree node too (a display such as the
+  Raspberry Pi's, whose firmware framebuffer is in system memory). }
 function FindConsoleNode(Flag: LongWord; WithFramebuffer: Boolean; Physical: QWord): PDeviceNode;
 var
   Index: LongInt;
@@ -106,7 +108,8 @@ begin
   for Index := 0 to DeviceNodeCount - 1 do
   begin
     Node := DeviceNodeAt(Index);
-    if (Node^.Bus <> DeviceBusPci) or ((Node^.State <> DeviceStateFound) and (Node^.State <> DeviceStateWaiting)) then
+    if ((Node^.Bus <> DeviceBusPci) and (WithFramebuffer or (Node^.Bus <> DeviceBusDeviceTree))) or
+       ((Node^.State <> DeviceStateFound) and (Node^.State <> DeviceStateWaiting)) then
       Continue;
     Driver := ChosenDriverOf(Node);
     if (Driver = nil) or ((Driver^.Flags and Flag) = 0) then

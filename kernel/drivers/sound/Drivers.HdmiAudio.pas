@@ -114,6 +114,7 @@ uses
   Drivers.HdmiAudio.Format,
   Drivers.HdmiAudio.Port,
   Drivers.HdmiAudio.Link,
+  Graphics.DisplayLinks,
   Debug.Output;
 
 const
@@ -942,6 +943,45 @@ begin
   end;
 end;
 
+{ The display driver (vc4) set a mode on the port: its TMDS rate may
+  differ and its packet RAM was cleared, so N, CTS and the audio
+  InfoFrame are set again for the new link (steps 5 to 7 and the link's
+  part of step 9), as vc4_hdmi's audio does after a mode set. The MAI
+  and the DMA keep going. }
+procedure RelinkPort(Context: Pointer; Up: Boolean);
+var
+  Port: PAudioPort;
+  Hdmi: PHdmiPort;
+  Sent: Boolean;
+begin
+  Port := PAudioPort(Context);
+  Hdmi := @Port^.Hdmi;
+  if not Up then
+  begin
+    BeginPortLine(Hdmi);
+    DebugWriteLine('the display went dark: no audio until it shows again');
+    DebugEndMessage;
+    Exit;
+  end;
+  if not CheckLink(Port) or not MeasureLink(Port) then
+    Exit;
+  WriteCore(Hdmi, HdmiClockRegenerationConfig, ClockRegenerationExternalCts or
+    (Port^.Regeneration.N and ClockRegenerationNMask));
+  WriteCore(Hdmi, HdmiCts0, Port^.Regeneration.Cts);
+  WriteCore(Hdmi, HdmiCts1, Port^.Regeneration.Cts);
+  Sent := SendAudioInfoFrame(Port);
+  BeginPortLine(Hdmi);
+  DebugWrite('the display''s mode changed: N ');
+  DebugWriteDecimal(Port^.Regeneration.N);
+  DebugWrite(', CTS ');
+  DebugWriteDecimal(Port^.Regeneration.Cts);
+  if Sent then
+    DebugWriteLine(', audio InfoFrame sent again')
+  else
+    DebugWriteLine(', audio InfoFrame NOT sending (packet 4 never started)');
+  DebugEndMessage;
+end;
+
 { What the port took goes back: the slots, the DMA channel (to
   bcm2712-dma), the register mappings, its place in the table. }
 procedure FreePort(Port: PAudioPort);
@@ -949,6 +989,7 @@ var
   Index: Integer;
   Last: Integer;
 begin
+  UnregisterDisplayLinkListener(Port);
   FreeDmaBuffer(Port^.Buffer);
   ReleaseDmaChannel(Port^.Channel);
   UnmapPortRegisters(@Port^.Hdmi);
@@ -977,6 +1018,7 @@ begin
   Port := PAudioPort(Node^.DriverContext);
   if Port <> nil then
   begin
+    UnregisterDisplayLinkListener(Port);
     UnregisterAudioOutput(Port^.Output);
     QuietPort(Port);
     Port^.Output := nil;
@@ -1030,6 +1072,12 @@ begin
   end;
   Node^.DriverContext := Port;
   NoteDeviceTaken(Node);
+  if not RegisterDisplayLinkListener(Port^.Hdmi.Node, @RelinkPort, Port) then
+  begin
+    BeginPortLine(@Port^.Hdmi);
+    DebugWriteLine('no room to hear of the display''s mode sets: audio may stop after one');
+    DebugEndMessage;
+  end;
   Result := DeviceStartOk;
 end;
 

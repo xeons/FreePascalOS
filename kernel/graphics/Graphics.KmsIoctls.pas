@@ -608,6 +608,8 @@ begin
   Pitch := (QWord(Request^.Width) * ((Request^.Bpp + 7) div 8) + Alignment - 1) div Alignment * Alignment;
   if Device^.Kms.ScanoutInDeviceMemory then
     Result := CreateBufferObject(Device, Pitch * Request^.Height, BufferDumb or BufferDeviceMemory, Buffer)
+  else if Device^.Kms.ScanoutContiguous then
+    Result := CreateBufferObject(Device, Pitch * Request^.Height, BufferDumb or BufferContiguous, Buffer)
   else
     Result := CreateBufferObject(Device, Pitch * Request^.Height, BufferDumb, Buffer);
   if Result <> ErrorNone then

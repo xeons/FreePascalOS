@@ -29,7 +29,8 @@
     gpu.only=NAME[,NAME]      only these drivers start
 
   The names are the drivers' (GraphicsDriver*): "bochs" (QEMU's standard
-  VGA and bochs-display), "virtio-gpu", and those to come, "amdgpu" and
+  VGA and bochs-display), "virtio-gpu", "vc4" (the Raspberry Pi 5's
+  display), and those to come, "amdgpu" and
   "intel". gpu=safe wins over the others, gpu.disable over gpu.only.
 
   A native driver asks GraphicsDriverMayStart once it has found a device
@@ -54,6 +55,7 @@ const
   GraphicsDriverVirtioGpu = 'virtio-gpu';
   GraphicsDriverAmd = 'amdgpu';
   GraphicsDriverIntel = 'intel';
+  GraphicsDriverVc4 = 'vc4';
 
 { Whether driver DriverName may take Device (nil: a device of no bus);
   logs the refusal. }
