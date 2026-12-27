@@ -169,6 +169,7 @@ type
     SupportsFirmwareMacSequence: Boolean;
     SupportsDualStations: Boolean;
     PdevSuspend: Boolean;
+    HalDescriptorSize: LongWord;
   end;
   PAth11kHardwareParameters = ^TAth11kHardwareParameters;
 
@@ -310,7 +311,8 @@ const
      M3FirmwareSupport: False; FixedBoardDataAddress: True; FixedMemoryRegion: True; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: False;
      SupportsMultipleBssid: False; SramDumpStart: $0; SramDumpEnd: $0; TclRingRetry: True; Smp2pWowExit: False;
-     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False),
+     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False;
+     HalDescriptorSize: $180),
     (Name: 'ipq6018 hw1.0'; FirmwareDirectory: 'IPQ6018/hw1.0'; RegisterTable: 0; HardwareRevision: $2;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $2; BoardDataAddress: $4ABC0000;
      InternalSleepClock: False; QmiServiceInstance: $2; CopyEngineCount: $C; TargetCopyEngineCount: $B;
@@ -325,7 +327,8 @@ const
      M3FirmwareSupport: False; FixedBoardDataAddress: True; FixedMemoryRegion: True; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: False;
      SupportsMultipleBssid: False; SramDumpStart: $0; SramDumpEnd: $0; TclRingRetry: True; Smp2pWowExit: False;
-     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False),
+     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False;
+     HalDescriptorSize: $180),
     (Name: 'qca6390 hw2.0'; FirmwareDirectory: 'QCA6390/hw2.0'; RegisterTable: 1; HardwareRevision: $1;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $3; BoardDataAddress: $4B0C0000;
      InternalSleepClock: True; QmiServiceInstance: $1; CopyEngineCount: $9; TargetCopyEngineCount: $9;
@@ -339,7 +342,8 @@ const
      M3FirmwareSupport: True; FixedBoardDataAddress: False; FixedMemoryRegion: False; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: True;
      SupportsMultipleBssid: True; SramDumpStart: $1400000; SramDumpEnd: $171FFFF; TclRingRetry: True;
-     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False),
+     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False;
+     HalDescriptorSize: $180),
     (Name: 'qcn9074 hw1.0'; FirmwareDirectory: 'QCN9074/hw1.0'; RegisterTable: 2; HardwareRevision: $3;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $1; BoardDataAddress: $0;
      InternalSleepClock: False; QmiServiceInstance: $7; CopyEngineCount: $6; TargetCopyEngineCount: $9;
@@ -354,7 +358,8 @@ const
      M3FirmwareSupport: True; FixedBoardDataAddress: False; FixedMemoryRegion: False; StaticWindowMap: True;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: False;
      SupportsMultipleBssid: False; SramDumpStart: $0; SramDumpEnd: $0; TclRingRetry: True; Smp2pWowExit: False;
-     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False),
+     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False;
+     HalDescriptorSize: $180),
     (Name: 'wcn6855 hw2.0'; FirmwareDirectory: 'WCN6855/hw2.0'; RegisterTable: 3; HardwareRevision: $4;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $3; BoardDataAddress: $4B0C0000;
      InternalSleepClock: True; QmiServiceInstance: $1; CopyEngineCount: $9; TargetCopyEngineCount: $9;
@@ -368,7 +373,8 @@ const
      M3FirmwareSupport: True; FixedBoardDataAddress: False; FixedMemoryRegion: False; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: True;
      SupportsMultipleBssid: True; SramDumpStart: $1400000; SramDumpEnd: $177FFFF; TclRingRetry: True;
-     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False),
+     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False;
+     HalDescriptorSize: $188),
     (Name: 'wcn6855 hw2.1'; FirmwareDirectory: 'WCN6855/hw2.1'; RegisterTable: 3; HardwareRevision: $5;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $3; BoardDataAddress: $4B0C0000;
      InternalSleepClock: True; QmiServiceInstance: $1; CopyEngineCount: $9; TargetCopyEngineCount: $9;
@@ -382,7 +388,8 @@ const
      M3FirmwareSupport: True; FixedBoardDataAddress: False; FixedMemoryRegion: False; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: True;
      SupportsMultipleBssid: True; SramDumpStart: $1400000; SramDumpEnd: $177FFFF; TclRingRetry: True;
-     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False),
+     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False;
+     HalDescriptorSize: $188),
     (Name: 'wcn6750 hw1.0'; FirmwareDirectory: 'WCN6750/hw1.0'; RegisterTable: 4; HardwareRevision: $6;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $1; BoardDataAddress: $4B0C0000;
      InternalSleepClock: False; QmiServiceInstance: $3; CopyEngineCount: $9; TargetCopyEngineCount: $9;
@@ -396,7 +403,8 @@ const
      M3FirmwareSupport: False; FixedBoardDataAddress: False; FixedMemoryRegion: False; StaticWindowMap: True;
      HybridBusType: True; FixedFirmwareMemory: True; SupportsOffChannelTransmit: True;
      SupportsMultipleBssid: True; SramDumpStart: $0; SramDumpEnd: $0; TclRingRetry: False; Smp2pWowExit: True;
-     SupportsFirmwareMacSequence: True; SupportsDualStations: False; PdevSuspend: True),
+     SupportsFirmwareMacSequence: True; SupportsDualStations: False; PdevSuspend: True;
+     HalDescriptorSize: $180),
     (Name: 'ipq5018 hw1.0'; FirmwareDirectory: 'IPQ5018/hw1.0'; RegisterTable: 5; HardwareRevision: $7;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $1; BoardDataAddress: $4BA00000;
      InternalSleepClock: False; QmiServiceInstance: $2; CopyEngineCount: $6; TargetCopyEngineCount: $9;
@@ -411,7 +419,8 @@ const
      M3FirmwareSupport: False; FixedBoardDataAddress: True; FixedMemoryRegion: True; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: False;
      SupportsMultipleBssid: False; SramDumpStart: $0; SramDumpEnd: $0; TclRingRetry: True; Smp2pWowExit: False;
-     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False),
+     SupportsFirmwareMacSequence: False; SupportsDualStations: False; PdevSuspend: False;
+     HalDescriptorSize: $180),
     (Name: 'qca2066 hw2.1'; FirmwareDirectory: 'QCA2066/hw2.1'; RegisterTable: 3; HardwareRevision: $8;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $3; BoardDataAddress: $4B0C0000;
      InternalSleepClock: True; QmiServiceInstance: $1; CopyEngineCount: $9; TargetCopyEngineCount: $9;
@@ -425,7 +434,8 @@ const
      M3FirmwareSupport: True; FixedBoardDataAddress: False; FixedMemoryRegion: False; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: True;
      SupportsMultipleBssid: True; SramDumpStart: $1400000; SramDumpEnd: $177FFFF; TclRingRetry: True;
-     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False),
+     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False;
+     HalDescriptorSize: $188),
     (Name: 'qca6698aq hw2.1'; FirmwareDirectory: 'QCA6698AQ/hw2.1'; RegisterTable: 3; HardwareRevision: $9;
      BoardSize: $40000; CalibrationOffset: $20000; MaximumRadios: $3; BoardDataAddress: $4B0C0000;
      InternalSleepClock: True; QmiServiceInstance: $1; CopyEngineCount: $9; TargetCopyEngineCount: $9;
@@ -439,7 +449,8 @@ const
      M3FirmwareSupport: True; FixedBoardDataAddress: False; FixedMemoryRegion: False; StaticWindowMap: False;
      HybridBusType: False; FixedFirmwareMemory: False; SupportsOffChannelTransmit: True;
      SupportsMultipleBssid: True; SramDumpStart: $1400000; SramDumpEnd: $177FFFF; TclRingRetry: True;
-     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False));
+     Smp2pWowExit: False; SupportsFirmwareMacSequence: True; SupportsDualStations: True; PdevSuspend: False;
+     HalDescriptorSize: $188));
 
 implementation
 

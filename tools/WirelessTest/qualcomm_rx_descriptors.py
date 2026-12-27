@@ -57,7 +57,7 @@ PASCAL_TYPES = {'bool': 'Boolean', 'u8': 'Byte', 'u16': 'Word', 'u32': 'LongWord
 
 def functions(hw_c):
     found = []
-    pattern = re.compile(r'^static (bool|u8|u16|u32|u8 \*|struct rx_attention \*|void)\s*(%s(\w+?)_'
+    pattern = re.compile(r'^(?:static )?(bool|u8|u16|u32|u8 \*|struct rx_attention \*|void)\s*(%s(\w+?)_'
                          r'(rx_desc_\w+|mpdu_info_get_peerid|tx_mesh_enable))\(([^)]*)\)\s*\{(.*?)^\}' % PREFIX,
                          re.M | re.S)
     for match in pattern.finditer(hw_c):

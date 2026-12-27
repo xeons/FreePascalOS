@@ -105,7 +105,7 @@ static struct sk_buff *ath11k_htc_alloc_skb(struct ath11k_base *ab, int size)
 """
 
 DP_BASE = r"""
-struct ath11k_hw_ops_stub { void (*reo_setup)(struct ath11k_base *); };
+struct ath11k_hw_ops_stub { void (*reo_setup)(struct ath11k_base *); void (*tx_mesh_enable)(struct ath11k_base *, struct hal_tcl_data_cmd *); };
 struct ath11k_dp {
 	struct ath11k_base *ab;
 	int eid;
@@ -139,7 +139,7 @@ struct ath11k_pdev_dp {
 	struct dp_rxdma_ring rx_mon_status_refill_ring[MAX_RXDMA_PER_PDEV];
 	struct ath11k_mon_data mon_data;
 };
-struct ath11k { struct ath11k_base *ab; struct ath11k_pdev_dp dp; };
+struct ath11k { struct ath11k_base *ab; struct ath11k_pdev_dp dp; u8 pdev_idx; };
 struct ath11k_pdev { struct ath11k *ar; };
 struct ath11k_base {
 	struct ath11k_hal hal;
@@ -207,9 +207,11 @@ DP_C = ['ath11k_dp_srng_cleanup', 'ath11k_dp_srng_find_ring_in_mask', 'ath11k_dp
 DP_RX_C = ['ath11k_dp_rxbufs_replenish', 'ath11k_dp_rxdma_ring_buf_setup', 'ath11k_dp_rxdma_pdev_buf_setup',
            'ath11k_dp_pdev_reo_cleanup', 'ath11k_dp_pdev_reo_setup', 'ath11k_dp_rx_pdev_srng_alloc',
            'ath11k_dp_rx_pdev_alloc', 'ath11k_dp_rx_pdev_mon_attach']
-DP_TX_C = ['ath11k_dp_tx_get_ring_id_type', 'ath11k_dp_tx_htt_srng_setup', 'ath11k_dp_tx_htt_rx_filter_setup']
-HAL_RX_C = ['ath11k_hal_reo_init_cmd_ring', 'ath11k_hal_rx_buf_addr_info_set']
-HAL_TX_C = ['ath11k_hal_tx_set_dscp_tid_map', 'ath11k_hal_tx_init_data_ring']
+DP_TX_C = ['ath11k_dp_tx_get_ring_id_type', 'ath11k_dp_tx_htt_srng_setup', 'ath11k_dp_tx_htt_rx_filter_setup',
+           'ath11k_dp_tx_status_parse', 'ath11k_dp_tx_htt_h2t_ppdu_stats_req']
+HAL_RX_C = ['ath11k_hal_reo_init_cmd_ring', 'ath11k_hal_rx_buf_addr_info_set', 'ath11k_hal_reo_set_desc_hdr',
+            'ath11k_hal_reo_qdesc_size', 'ath11k_hal_reo_qdesc_setup']
+HAL_TX_C = ['ath11k_hal_tx_set_dscp_tid_map', 'ath11k_hal_tx_init_data_ring', 'ath11k_hal_tx_cmd_desc_setup']
 HW_C = ['ath11k_hw_ipq8074_reo_setup', 'ath11k_hw_wcn6855_reo_setup', 'ath11k_hw_ipq5018_reo_setup']
 
 # name, register table, shadow registers, ring mask, hal params, reo_setup, rxdma1_enable,
@@ -261,6 +263,106 @@ static void state(struct ath11k_base *ab)
 """
 
 
+# hal_tx_info's fields as the host test sets them: meta_data_flags, ring_id, desc_id, type, encap_type,
+# paddr, data_len, pkt_offset, encrypt_type, flags0, flags1, addr_search_flags, bss_ast_hash, bss_ast_idx,
+# tid, search_type, lmac_id, dscp_tid_tbl_idx, rbm_id.
+TX_INFOS = [
+    (0x0a05, 0, 0x8, 0, 1, 0x40001000, 1514, 0, 7, 0, 0x200000, 2, 0x12, 0x345, 0x10, 0, 0, 0, 4),
+    (0xffff, 0, 0x1fffff, 0, 1, 0x1ffff0800, 60, 0, 7, 0x1f0000, 0x200000, 1, 0xffff, 0xffff, 7, 1, 3, 0x3f, 3),
+    (0x0001, 2, 0x180007, 0, 2, 0xfedcba98, 0xffff, 3, 6, 0x200000, 0, 3, 0, 0, 0, 3, 1, 1, 5),
+]
+# hal_wbm_release_ring's words: buf_addr_info.info0, info1, info0, info1, info2, rate_stats.info0,
+# rate_stats.info1, info3.
+TX_STATUSES = [
+    (0x40001000, 0x00004c00, 0x00000000, 0x05000123, 0x000002b0, 0x00000001, 0x0, 0x00030005),
+    (0x40001000, 0x00004c00, 0x00002000, 0x7fffffff, 0x000003ff, 0x00000000, 0x0, 0xfff7ffff),
+    (0x0, 0x00000800, 0x00000003, 0x0, 0x0, 0x0, 0x0, 0x0),
+    (0x0, 0x00000800, 0x00000002, 0x0, 0x0, 0x0, 0x0, 0x0),
+]
+PEER_MAPS = [(0x01020304, 0x0506), (0xaabbccdd, 0xeeff)]
+PPDU_REQUESTS = [(0, 1, 0xe67), (1, 2, 0xffff)]
+# tid, ba_window_size, start_seq, pn type (ath11k_hal_reo_qdesc_setup), the size from qdesc_size.
+QUEUES = [(0, 1, 0, 0), (16, 1, 0, 0), (5, 256, 0x123, 1), (7, 64, 0x1000, 0), (16, 0, 0xfff, 1), (3, 210, 5, 1)]
+
+RUNTIME_HELPERS = r"""
+static void runtime_dump(const char *name, const void *p, int n)
+{
+	const u8 *b = p; int i;
+	printf("RUNTIME %s ", name);
+	for (i = 0; i < n; i++) printf("%02x", b[i]);
+	printf("\n");
+}
+static void runtime_hex(const void *p, int n)
+{
+	const u8 *b = p; int i;
+	for (i = 0; i < n; i++) printf("%02x", b[i]);
+	printf("\n");
+}
+"""
+
+
+def runtime_main():
+    lines = ['{ static struct ath11k_base abv; struct ath11k_base *ab = &abv; static struct ath11k arv; '
+             'u8 desc[sizeof(struct hal_tcl_data_cmd)]; struct hal_tx_info ti; struct hal_tx_status ts; '
+             'struct hal_wbm_release_ring rel; u8 addr[6];']
+    lines.append('memset(&abv, 0, sizeof(abv)); arv.ab = ab; ab->dp.eid = 2;')
+    for index, info in enumerate(TX_INFOS):
+        lines.append('memset(&ti, 0, sizeof(ti)); memset(desc, 0xcc, sizeof(desc)); '
+                     'ti.meta_data_flags = 0x%x; ti.ring_id = %d; ti.desc_id = 0x%x; ti.type = %d; '
+                     'ti.encap_type = %d; ti.paddr = 0x%xULL; ti.data_len = %d; ti.pkt_offset = %d; '
+                     'ti.encrypt_type = %d; ti.flags0 = 0x%x; ti.flags1 = 0x%x; ti.addr_search_flags = %d; '
+                     'ti.bss_ast_hash = 0x%x; ti.bss_ast_idx = 0x%x; ti.tid = %d; ti.search_type = %d; '
+                     'ti.lmac_id = %d; ti.dscp_tid_tbl_idx = %d; ti.rbm_id = %d; '
+                     'ath11k_hal_tx_cmd_desc_setup(ab, desc, &ti); runtime_dump("tcl%d", desc, sizeof(desc));'
+                     % (info + (index,)))
+    for index, words in enumerate(TX_STATUSES):
+        lines.append('{ u32 w[] = { %s }; memcpy(&rel, w, sizeof(rel)); memset(&ts, 0, sizeof(ts)); '
+                     'ath11k_dp_tx_status_parse(ab, &rel, &ts); printf("RUNTIME status%d %%d %%d %%d %%u %%u %%d %%d '
+                     '%%d %%u %%u\\n", ts.buf_rel_source, ts.status, ts.ack_rssi, ts.flags, ts.ppdu_id, ts.try_cnt, '
+                     'ts.tid, ts.peer_id, ts.rate_stats, FIELD_GET(BUFFER_ADDR_INFO1_SW_COOKIE, rel.buf_addr_info.info1)); }'
+                     % (', '.join('0x%x' % w for w in words), index))
+    for index, (low, high) in enumerate(PEER_MAPS):
+        lines.append('ath11k_dp_get_mac_addr(0x%x, 0x%x, addr); runtime_dump("mac%d", addr, 6);' % (low, high, index))
+    for index, (pdev, per_pdev, mask) in enumerate(PPDU_REQUESTS):
+        lines.append('trace_at = 0; trace[0] = 0; arv.pdev_idx = %d; ab->hw_params.num_rxdma_per_pdev = %d; '
+                     'printf("RUNTIME ppdu%d %%d ", ath11k_dp_tx_htt_h2t_ppdu_stats_req(&arv, 0x%x)); '
+                     'printf("%%s\\n", trace);' % (pdev, per_pdev, index, mask))
+    for index, (tid, ba, ssn, pn) in enumerate(QUEUES):
+        size = 'ath11k_hal_reo_qdesc_size(%s, %d)' % ('DP_BA_WIN_SZ_MAX' if tid != 16 else str(ba), tid)
+        lines.append('{ u8 q[1024]; u32 n = %s; memset(q, 0xcc, sizeof(q)); '
+                     'ath11k_hal_reo_qdesc_setup(q, %d, %d, %d, %d); printf("RUNTIME queue%d %%u ", n); '
+                     'runtime_hex(q, n); }' % (size, tid, ba, ssn, pn, index))
+    lines.append('}')
+    return '\n'.join(lines)
+
+
+
+
+def write_runtime(generator, runtime):
+    out = ['{ Generated by tools/WirelessTest/make-qualcomm-wlan.py: Linux 7.3.7\'s ath11k run-time data path',
+           '  functions compiled on the host: hal_tx.c\'s ath11k_hal_tx_cmd_desc_setup for each hal_tx_info',
+           '  (the 28 bytes of struct hal_tcl_data_cmd), dp_tx.c\'s ath11k_dp_tx_status_parse for each',
+           '  hal_wbm_release_ring (its fields and the SW cookie), dp.h\'s ath11k_dp_get_mac_addr and',
+           '  ath11k_dp_tx_htt_h2t_ppdu_stats_req (its result and HTC messages). Do not edit. }', '', 'const']
+    out.append('  Ath11kRuntimeTransmitInfos: array[0..%d, 0..18] of QWord = (' % (len(TX_INFOS) - 1))
+    out.append(',\n'.join('    (%s)' % ', '.join('$%X' % v for v in info) for info in TX_INFOS) + ');')
+    out.append('  Ath11kRuntimeTransmitStatuses: array[0..%d, 0..7] of LongWord = (' % (len(TX_STATUSES) - 1))
+    out.append(',\n'.join('    (%s)' % ', '.join('$%X' % v for v in words) for words in TX_STATUSES) + ');')
+    out.append('  Ath11kRuntimePeerMaps: array[0..%d, 0..1] of LongWord = (' % (len(PEER_MAPS) - 1))
+    out.append(',\n'.join('    ($%X, $%X)' % pair for pair in PEER_MAPS) + ');')
+    out.append('  Ath11kRuntimePpduRequests: array[0..%d, 0..2] of LongWord = (' % (len(PPDU_REQUESTS) - 1))
+    out.append(',\n'.join('    (%d, %d, $%X)' % row for row in PPDU_REQUESTS) + ');')
+    out.append('  Ath11kRuntimeQueues: array[0..%d, 0..3] of LongWord = (' % (len(QUEUES) - 1))
+    out.append(',\n'.join('    (%d, %d, $%X, %d)' % row for row in QUEUES) + ');')
+    out.append('  Ath11kRuntimeResults: array[0..%d] of string = (' % (len(runtime) - 1))
+    rows = []
+    for line in runtime:
+        line = line.rstrip()
+        rows.append("    '" + "' +\n      '".join(line[i:i + 100] for i in range(0, len(line), 100)) + "'")
+    out.append(',\n'.join(rows) + ');')
+    generator.write(os.path.join(generator.HERE, 'WirelessTest.QualcommDpRuntimeTrace.inc'), out)
+
+
 def dp_trace(generator, linux):
     base = os.path.join(linux, generator.BASE)
     program = generator.Program()
@@ -281,12 +383,14 @@ def dp_trace(generator, linux):
     core_h = generator.strip_comments(open(os.path.join(base, 'core.h')).read())
     for define in re.findall(r'^#define (?:MAX_RADIOS)\b.*$', core_h, re.M):
         program.add(None, define)
+    program.add(None, 'enum wme_ac { WME_AC_BE, WME_AC_BK, WME_AC_VI, WME_AC_VO, WME_NUM_AC };')
+    program.add(None, qualcomm_wmi_trace.function_text(core_h, 'ath11k_tid_to_ac'))
     dp_h = generator.strip_comments(open(os.path.join(base, 'dp.h')).read())
     for item in generator.parse_file(os.path.join(base, 'dp.h'), 'dp.h'):
         if item.kind in ('define', 'enum'):
             program.add(item, item.text)
     for struct in ['dp_srng', 'dp_rxdma_ring', 'dp_tx_ring', 'dp_link_desc_bank', 'htt_srng_setup_cmd',
-                   'htt_rx_ring_selection_cfg_cmd', 'htt_rx_ring_tlv_filter']:
+                   'htt_rx_ring_selection_cfg_cmd', 'htt_rx_ring_tlv_filter', 'htt_ppdu_stats_cfg_cmd']:
         program.add(None, re.search(r'^struct %s \{.*?^\};' % struct, dp_h, re.M | re.S).group(0))
     hw_c = generator.strip_comments(open(os.path.join(base, 'hw.c')).read())
     for define in re.findall(r'^#define ATH11K_\w+\s.*$', hw_c, re.M):
@@ -318,6 +422,8 @@ def dp_trace(generator, linux):
         text = generator.strip_comments(open(os.path.join(base, path)).read())
         for name in names:
             program.add(None, qualcomm_wmi_trace.function_text(text, name))
+    program.add(None, '#define swab32(x) (x)\n#define swab16(x) (x)')
+    program.add(None, qualcomm_wmi_trace.function_text(dp_h, 'ath11k_dp_get_mac_addr'))
     program.add(None, STATE)
     main = ['int main(void) {']
     for index, scenario in enumerate(SCENARIOS):
@@ -345,12 +451,16 @@ def dp_trace(generator, linux):
                     'arv[0].dp.rx_mon_status_refill_ring[0].refill_buf_ring.ring_id, 0, HAL_RXDMA_MONITOR_STATUS, '
                     'DP_RXDMA_REFILL_RING_SIZE, &f));')
         main.append('state(ab); printf("TRACE %d %%s\\n", trace); }' % index)
+    main.append(runtime_main())
     main.append('return 0; }')
+    program.add(None, RUNTIME_HELPERS)
     program.add(None, '\n'.join(main))
     with tempfile.TemporaryDirectory() as scratch:
         binary = generator.compile_until_clean(program, scratch)
         output = subprocess.run([binary], check=True, capture_output=True, text=True).stdout.splitlines()
     traces = {}
+    runtime = [line[8:] for line in output if line.startswith('RUNTIME ')]
+    write_runtime(generator, runtime)
     for line in output:
         if line.startswith('TRACE '):
             _, index, trace = line.split(' ', 2)

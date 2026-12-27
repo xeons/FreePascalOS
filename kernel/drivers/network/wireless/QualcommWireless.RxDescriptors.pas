@@ -64,6 +64,7 @@ type
     RxDescSetMsduLen: procedure(Descriptor: PByte; Length: Word);
     RxDescMacAddr2Valid: function(Descriptor: PByte): Boolean;
     RxDescMpduStartAddr2: function(Descriptor: PByte): PByte;
+    RxDescGetAttention: function(Descriptor: PByte): PByte;
     RxDescGetMsduPayload: function(Descriptor: PByte): PByte;
     MpduInfoGetPeerid: function(MpduInfo: PByte): Word;
   end;
@@ -229,6 +230,11 @@ begin
   Result := Descriptor + 198;
 end;
 
+function Ipq8074RxDescGetAttention(Descriptor: PByte): PByte;
+begin
+  Result := Descriptor + 76;
+end;
+
 function Ipq8074RxDescGetMsduPayload(Descriptor: PByte): PByte;
 begin
   Result := Descriptor + 384;
@@ -359,6 +365,11 @@ end;
 procedure Qcn9074RxDescSetMsduLen(Descriptor: PByte; Length: Word);
 begin
   PLongWord(Descriptor + 96)^ := (PLongWord(Descriptor + 96)^ and not LongWord($3FFF)) or ((LongWord(Length) shl 0) and $3FFF);
+end;
+
+function Qcn9074RxDescGetAttention(Descriptor: PByte): PByte;
+begin
+  Result := Descriptor + 76;
 end;
 
 function Qcn9074RxDescGetMsduPayload(Descriptor: PByte): PByte;
@@ -498,6 +509,11 @@ begin
   PLongWord(Descriptor + 104)^ := (PLongWord(Descriptor + 104)^ and not LongWord($3FFF)) or ((LongWord(Length) shl 0) and $3FFF);
 end;
 
+function Wcn6855RxDescGetAttention(Descriptor: PByte): PByte;
+begin
+  Result := Descriptor + 84;
+end;
+
 function Wcn6855RxDescGetMsduPayload(Descriptor: PByte): PByte;
 begin
   Result := Descriptor + 392;
@@ -563,6 +579,7 @@ const
       RxDescSetMsduLen: @Qcn9074RxDescSetMsduLen;
       RxDescMacAddr2Valid: @Ipq9074RxDescMacAddr2Valid;
       RxDescMpduStartAddr2: @Ipq9074RxDescMpduStartAddr2;
+      RxDescGetAttention: @Qcn9074RxDescGetAttention;
       RxDescGetMsduPayload: @Qcn9074RxDescGetMsduPayload;
       MpduInfoGetPeerid: @Ipq8074MpduInfoGetPeerid),
     { ipq6018_ops } (TxMeshEnable: @Ipq8074TxMeshEnable;
@@ -593,6 +610,7 @@ const
       RxDescSetMsduLen: @Ipq8074RxDescSetMsduLen;
       RxDescMacAddr2Valid: @Ipq8074RxDescMacAddr2Valid;
       RxDescMpduStartAddr2: @Ipq8074RxDescMpduStartAddr2;
+      RxDescGetAttention: @Ipq8074RxDescGetAttention;
       RxDescGetMsduPayload: @Ipq8074RxDescGetMsduPayload;
       MpduInfoGetPeerid: @Ipq8074MpduInfoGetPeerid),
     { ipq8074_ops } (TxMeshEnable: @Ipq8074TxMeshEnable;
@@ -623,6 +641,7 @@ const
       RxDescSetMsduLen: @Ipq8074RxDescSetMsduLen;
       RxDescMacAddr2Valid: @Ipq8074RxDescMacAddr2Valid;
       RxDescMpduStartAddr2: @Ipq8074RxDescMpduStartAddr2;
+      RxDescGetAttention: @Ipq8074RxDescGetAttention;
       RxDescGetMsduPayload: @Ipq8074RxDescGetMsduPayload;
       MpduInfoGetPeerid: @Ipq8074MpduInfoGetPeerid),
     { qca6390_ops } (TxMeshEnable: @Ipq8074TxMeshEnable;
@@ -653,6 +672,7 @@ const
       RxDescSetMsduLen: @Ipq8074RxDescSetMsduLen;
       RxDescMacAddr2Valid: @Ipq8074RxDescMacAddr2Valid;
       RxDescMpduStartAddr2: @Ipq8074RxDescMpduStartAddr2;
+      RxDescGetAttention: @Ipq8074RxDescGetAttention;
       RxDescGetMsduPayload: @Ipq8074RxDescGetMsduPayload;
       MpduInfoGetPeerid: @Ipq8074MpduInfoGetPeerid),
     { qcn9074_ops } (TxMeshEnable: @Qcn9074TxMeshEnable;
@@ -683,6 +703,7 @@ const
       RxDescSetMsduLen: @Qcn9074RxDescSetMsduLen;
       RxDescMacAddr2Valid: @Ipq9074RxDescMacAddr2Valid;
       RxDescMpduStartAddr2: @Ipq9074RxDescMpduStartAddr2;
+      RxDescGetAttention: @Qcn9074RxDescGetAttention;
       RxDescGetMsduPayload: @Qcn9074RxDescGetMsduPayload;
       MpduInfoGetPeerid: @Qcn9074MpduInfoGetPeerid),
     { wcn6750_ops } (TxMeshEnable: @Qcn9074TxMeshEnable;
@@ -713,6 +734,7 @@ const
       RxDescSetMsduLen: @Qcn9074RxDescSetMsduLen;
       RxDescMacAddr2Valid: @Ipq9074RxDescMacAddr2Valid;
       RxDescMpduStartAddr2: @Ipq9074RxDescMpduStartAddr2;
+      RxDescGetAttention: @Qcn9074RxDescGetAttention;
       RxDescGetMsduPayload: @Qcn9074RxDescGetMsduPayload;
       MpduInfoGetPeerid: @Ipq8074MpduInfoGetPeerid),
     { wcn6855_ops } (TxMeshEnable: @Wcn6855TxMeshEnable;
@@ -743,6 +765,7 @@ const
       RxDescSetMsduLen: @Wcn6855RxDescSetMsduLen;
       RxDescMacAddr2Valid: @Wcn6855RxDescMacAddr2Valid;
       RxDescMpduStartAddr2: @Wcn6855RxDescMpduStartAddr2;
+      RxDescGetAttention: @Wcn6855RxDescGetAttention;
       RxDescGetMsduPayload: @Wcn6855RxDescGetMsduPayload;
       MpduInfoGetPeerid: @Wcn6855MpduInfoGetPeerid));
 

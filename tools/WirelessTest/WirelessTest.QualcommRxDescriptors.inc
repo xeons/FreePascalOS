@@ -18,7 +18,7 @@ type
   end;
 
 const
-  RxDescriptorCases: array[0..89] of TRxDescriptorCase = (
+  RxDescriptorCases: array[0..92] of TRxDescriptorCase = (
     (Name: 'ath11k_hw_ipq8074_tx_mesh_enable'; Operation: 1; Member: 0; Kind: 3; Expected: (3879089562, 298612412, 3192379822, 3509403308)),
     (Name: 'ath11k_hw_qcn9074_tx_mesh_enable'; Operation: 0; Member: 0; Kind: 3; Expected: (3879089562, 731503692, 3492939262, 862215100)),
     (Name: 'ath11k_hw_wcn6855_tx_mesh_enable'; Operation: 6; Member: 0; Kind: 3; Expected: (3879089562, 731503692, 3492939262, 862215100)),
@@ -49,7 +49,8 @@ const
     (Name: 'ath11k_hw_ipq8074_rx_desc_set_msdu_len'; Operation: 1; Member: 25; Kind: 5; Expected: (2322363797, 2069774269, 3232933929, 4156638400)),
     (Name: 'ath11k_hw_ipq8074_rx_desc_mac_addr2_valid'; Operation: 1; Member: 26; Kind: 0; Expected: (0, 1, 1, 0)),
     (Name: 'ath11k_hw_ipq8074_rx_desc_mpdu_start_addr2'; Operation: 1; Member: 27; Kind: 1; Expected: (198, 198, 198, 198)),
-    (Name: 'ath11k_hw_ipq8074_rx_desc_get_msdu_payload'; Operation: 1; Member: 28; Kind: 1; Expected: (384, 384, 384, 384)),
+    (Name: 'ath11k_hw_ipq8074_rx_desc_get_attention'; Operation: 1; Member: 28; Kind: 1; Expected: (76, 76, 76, 76)),
+    (Name: 'ath11k_hw_ipq8074_rx_desc_get_msdu_payload'; Operation: 1; Member: 29; Kind: 1; Expected: (384, 384, 384, 384)),
     (Name: 'ath11k_hw_qcn9074_rx_desc_get_first_msdu'; Operation: 0; Member: 1; Kind: 0; Expected: (1, 0, 0, 0)),
     (Name: 'ath11k_hw_qcn9074_rx_desc_get_last_msdu'; Operation: 0; Member: 2; Kind: 0; Expected: (0, 1, 1, 1)),
     (Name: 'ath11k_hw_qcn9074_rx_desc_get_l3_pad_bytes'; Operation: 0; Member: 3; Kind: 0; Expected: (2, 0, 1, 2)),
@@ -75,7 +76,8 @@ const
     (Name: 'ath11k_hw_qcn9074_rx_desc_get_mpdu_start_tag'; Operation: 0; Member: 23; Kind: 0; Expected: (125, 509, 509, 509)),
     (Name: 'ath11k_hw_qcn9074_rx_desc_get_mpdu_ppdu_id'; Operation: 0; Member: 24; Kind: 0; Expected: (4499, 5181, 6119, 6545)),
     (Name: 'ath11k_hw_qcn9074_rx_desc_set_msdu_len'; Operation: 0; Member: 25; Kind: 5; Expected: (2322363797, 2069774269, 3232933929, 4156638400)),
-    (Name: 'ath11k_hw_qcn9074_rx_desc_get_msdu_payload'; Operation: 0; Member: 28; Kind: 1; Expected: (384, 384, 384, 384)),
+    (Name: 'ath11k_hw_qcn9074_rx_desc_get_attention'; Operation: 0; Member: 28; Kind: 1; Expected: (76, 76, 76, 76)),
+    (Name: 'ath11k_hw_qcn9074_rx_desc_get_msdu_payload'; Operation: 0; Member: 29; Kind: 1; Expected: (384, 384, 384, 384)),
     (Name: 'ath11k_hw_ipq9074_rx_desc_mac_addr2_valid'; Operation: 0; Member: 26; Kind: 0; Expected: (1, 0, 0, 1)),
     (Name: 'ath11k_hw_ipq9074_rx_desc_mpdu_start_addr2'; Operation: 0; Member: 27; Kind: 1; Expected: (202, 202, 202, 202)),
     (Name: 'ath11k_hw_wcn6855_rx_desc_get_first_msdu'; Operation: 6; Member: 1; Kind: 0; Expected: (1, 0, 0, 0)),
@@ -102,12 +104,13 @@ const
     (Name: 'ath11k_hw_wcn6855_rx_desc_get_mpdu_start_tag'; Operation: 6; Member: 23; Kind: 0; Expected: (416, 438, 332, 227)),
     (Name: 'ath11k_hw_wcn6855_rx_desc_get_mpdu_ppdu_id'; Operation: 6; Member: 24; Kind: 0; Expected: (57696, 61366, 64781, 2915)),
     (Name: 'ath11k_hw_wcn6855_rx_desc_set_msdu_len'; Operation: 6; Member: 25; Kind: 5; Expected: (4123697597, 2584144585, 156689667, 61516873)),
-    (Name: 'ath11k_hw_wcn6855_rx_desc_get_msdu_payload'; Operation: 6; Member: 28; Kind: 1; Expected: (392, 392, 392, 392)),
+    (Name: 'ath11k_hw_wcn6855_rx_desc_get_attention'; Operation: 6; Member: 28; Kind: 1; Expected: (84, 84, 84, 84)),
+    (Name: 'ath11k_hw_wcn6855_rx_desc_get_msdu_payload'; Operation: 6; Member: 29; Kind: 1; Expected: (392, 392, 392, 392)),
     (Name: 'ath11k_hw_wcn6855_rx_desc_mac_addr2_valid'; Operation: 6; Member: 26; Kind: 0; Expected: (0, 1, 1, 1)),
     (Name: 'ath11k_hw_wcn6855_rx_desc_mpdu_start_addr2'; Operation: 6; Member: 27; Kind: 1; Expected: (210, 210, 210, 210)),
-    (Name: 'ath11k_hw_ipq8074_mpdu_info_get_peerid'; Operation: 0; Member: 29; Kind: 2; Expected: (28199, 56996, 19746, 48543)),
-    (Name: 'ath11k_hw_qcn9074_mpdu_info_get_peerid'; Operation: 4; Member: 29; Kind: 2; Expected: (29136, 20907, 12677, 4447)),
-    (Name: 'ath11k_hw_wcn6855_mpdu_info_get_peerid'; Operation: 6; Member: 29; Kind: 2; Expected: (64838, 42822, 20806, 64325)),
+    (Name: 'ath11k_hw_ipq8074_mpdu_info_get_peerid'; Operation: 0; Member: 30; Kind: 2; Expected: (28199, 56996, 19746, 48543)),
+    (Name: 'ath11k_hw_qcn9074_mpdu_info_get_peerid'; Operation: 4; Member: 30; Kind: 2; Expected: (29136, 20907, 12677, 4447)),
+    (Name: 'ath11k_hw_wcn6855_mpdu_info_get_peerid'; Operation: 6; Member: 30; Kind: 2; Expected: (64838, 42822, 20806, 64325)),
     (Name: 'ath11k_hw_wcn6855_rx_desc_get_ldpc_support'; Operation: 6; Member: 9; Kind: 0; Expected: (0, 0, 0, 0)));
 
 { Member Member of Operations on the four buffers, as the C side prints it. }
@@ -144,7 +147,8 @@ begin
     25: Operations^.RxDescSetMsduLen(Descriptor, Length);
     26: Result := Ord(Operations^.RxDescMacAddr2Valid(Descriptor));
     27: Result := LongWord(Operations^.RxDescMpduStartAddr2(Descriptor) - Descriptor);
-    28: Result := LongWord(Operations^.RxDescGetMsduPayload(Descriptor) - Descriptor);
-    29: Result := Operations^.MpduInfoGetPeerid(MpduInfo);
+    28: Result := LongWord(Operations^.RxDescGetAttention(Descriptor) - Descriptor);
+    29: Result := LongWord(Operations^.RxDescGetMsduPayload(Descriptor) - Descriptor);
+    30: Result := Operations^.MpduInfoGetPeerid(MpduInfo);
   end;
 end;
