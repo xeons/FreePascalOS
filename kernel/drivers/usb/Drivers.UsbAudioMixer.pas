@@ -341,7 +341,12 @@ begin
       end;
     $04953042:
       begin
-        Control.Minimum := Control.Minimum shr 8;
+        { C's >>= 8 on a negative int: an arithmetic shift (FPC's shr
+          is a logical one and made the minimum a huge positive). }
+        if Control.Minimum < 0 then
+          Control.Minimum := -((-(Control.Minimum + 1)) div 256) - 1
+        else
+          Control.Minimum := Control.Minimum div 256;
         Control.Maximum := 0;
         Control.Resolution := 1;
       end;
