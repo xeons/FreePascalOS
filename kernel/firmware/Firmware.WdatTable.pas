@@ -21,7 +21,7 @@
   wdat_wdt.c runs its actions. Plain Pascal (tools/AcpiTableTest).
 
   The table: the 36-byte ACPI header, then header length, PCI segment,
-  bus, device and function (all FFh: not a PCI device, the only kind
+  bus, device and function (segment 00FFh, the rest FFh: not a PCI device, the only kind
   Linux takes), the timer period in ms, the most and least counts, the
   flags (bit 0 enabled, bit 7 stopped in sleep), the entry count; then
   the entries of 28 bytes: action, instruction (bit 7: preserve the
@@ -201,8 +201,10 @@ begin
   Table.Flags := Bytes[60];
   if (Table.Flags and WdatFlagEnabled) = 0 then
     Exit(WdatNotEnabled);
-  if (Bytes[40] <> $FF) or (Bytes[41] <> $FF) or (Bytes[42] <> $FF) or (Bytes[43] <> $FF) or
-     (Bytes[44] <> $FF) then
+  { pci_segment is a u16 compared with 0xff: the segment is 00FFh (as
+    the Acer's and Asus's Gemini Lake tables have it), not FFFFh. }
+  if ((LongWord(Bytes[40]) or (LongWord(Bytes[41]) shl 8)) <> $FF) or (Bytes[42] <> $FF) or
+     (Bytes[43] <> $FF) or (Bytes[44] <> $FF) then
     Exit(WdatPciDevice);
   Count := Read32(Bytes + 64);
   Index := 0;
