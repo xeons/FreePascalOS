@@ -89,6 +89,7 @@ FIELDS = [
     ('support_fw_mac_sequence', 'SupportsFirmwareMacSequence', 'Boolean'),
     ('support_dual_stations', 'SupportsDualStations', 'Boolean'),
     ('pdev_suspend', 'PdevSuspend', 'Boolean'),
+    ('hal_desc_sz', 'HalDescriptorSize', 'LongWord'),
 ]
 
 HEADER = '''{
@@ -212,6 +213,12 @@ def main():
             if match.group(1).startswith('_'):
                 continue
             program.append(match.group(0))
+    # rx_desc.h's structures, for hal_desc_sz (sizeof(struct hal_rx_desc_*)).
+    program += ['typedef uint8_t u8;', 'typedef uint16_t u16;', 'typedef uint64_t u64;', 'typedef uint16_t __le16;',
+                'typedef uint32_t __le32;', 'typedef uint64_t __le64;', '#define __packed __attribute__((packed))',
+                '#define ETH_ALEN 6']
+    rx_desc_h = strip_comments(open(os.path.join(base, 'rx_desc.h')).read())
+    program.append('\n'.join(line for line in rx_desc_h.split('\n') if not line.startswith('#include')))
     program.append('struct ath11k_hw_regs {%s};' % regs_struct)
     for name in regs_tables:
         text, _ = block(hw_c, hw_c.index('const struct ath11k_hw_regs %s = ' % name))
