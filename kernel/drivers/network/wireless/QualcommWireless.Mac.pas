@@ -80,10 +80,10 @@ type
   TAth11kMacReport = procedure(Context: Pointer; Text: PChar; Value: Int64);
   TAth11kMacPump = procedure(Context: Pointer; Milliseconds: LongWord);
   TAth11kMacMilliseconds = function(Context: Pointer): QWord;
-  { ath11k_dp_tx_htt_h2t_ppdu_stats_req and
-    ath11k_mac_config_mon_status_default: the data path's part of
+  { ath11k_dp_tx_htt_h2t_ppdu_stats_req (HTT_PPDU_STATS_TAG_DEFAULT) and
+    ath11k_mac_config_mon_status_default: the data path's parts of
     ath11k_mac_op_start (nil: not done, and said so). }
-  TAth11kMacDataPathStart = function(Context: Pointer): Integer;
+  TAth11kMacDataPathStep = function(Context: Pointer): Integer;
   { get_random_bytes. }
   TAth11kMacRandom = function(Context: Pointer): LongWord;
 
@@ -94,7 +94,8 @@ type
     Report: TAth11kMacReport;
     Pump: TAth11kMacPump;
     Milliseconds: TAth11kMacMilliseconds;
-    DataPathStart: TAth11kMacDataPathStart;
+    PpduStatsRequest: TAth11kMacDataPathStep;
+    MonitorStatusDefault: TAth11kMacDataPathStep;
     Random: TAth11kMacRandom;
   end;
 
@@ -506,19 +507,17 @@ begin
     Say(Mac, 'failed to offload radar detection: ', Result);
     Exit;
   end;
-  { ath11k_dp_tx_htt_h2t_ppdu_stats_req and, after the channel list,
-    ath11k_mac_config_mon_status_default: the data path's. }
-  if Assigned(Mac.Platform.DataPathStart) then
+  if Assigned(Mac.Platform.PpduStatsRequest) then
   begin
-    Result := Mac.Platform.DataPathStart(Mac.Platform.Context);
+    Result := Mac.Platform.PpduStatsRequest(Mac.Platform.Context);
     if Result <> 0 then
     begin
-      Say(Mac, 'failed to req ppdu stats / configure the monitor status ring: ', Result);
+      Say(Mac, 'failed to req ppdu stats: ', Result);
       Exit;
     end;
   end
   else
-    Say(Mac, 'the PPDU stats request and the monitor status ring filter wait for the data path: ', 0);
+    Say(Mac, 'the PPDU stats request waits for the data path at run time: ', 0);
   Result := SetPdev(Mac, WmiPdevParamMeshMcastEnable, 1, 'failed to enable MESH MCAST ENABLE: ');
   if Result <> 0 then
     Exit;
@@ -531,6 +530,17 @@ begin
     Exit;
   { ath11k_reg_update_chan_list's result is not checked. }
   Ath11kMacUpdateChannelList(Mac);
+  if Assigned(Mac.Platform.MonitorStatusDefault) then
+  begin
+    Result := Mac.Platform.MonitorStatusDefault(Mac.Platform.Context);
+    if Result <> 0 then
+    begin
+      Say(Mac, 'failed to configure monitor status ring with default rx_filter: ', Result);
+      Exit;
+    end;
+  end
+  else
+    Say(Mac, 'the monitor status ring''s default filter waits for the data path at run time: ', 0);
   { ath11k_wmi_pdev_lro_cfg with get_random_bytes' seeds (its result is
     not checked). }
   for Index := 0 to High(Seeds4) do
