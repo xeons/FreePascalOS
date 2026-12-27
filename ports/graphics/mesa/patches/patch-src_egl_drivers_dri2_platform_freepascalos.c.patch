@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/egl/drivers/dri2/platform_freepascalos.c
-@@ -0,0 +1,815 @@
+@@ -0,0 +1,905 @@
 +/*
 + * Copyright © 2026 Brandon Scott
 + *
@@ -572,52 +572,91 @@
 +   return pixel;
 +}
 +
-+/* True when the clear was read back at every pixel looked at; else why
-+ * not in reason (a pixel's value when one was wrong). drop_draws leaves
-+ * the clear out: a GPU that draws nothing, for the tests. */
++/* What one image's check found (fpos_check_image) */
++enum fpos_check_result {
++   FPOS_CHECK_DRAWN,
++   FPOS_CHECK_NO_IMAGE,
++   FPOS_CHECK_NO_WRITE_MAP,
++   FPOS_CHECK_WRITE_LOST,
++   FPOS_CHECK_TIMED_OUT,
++   FPOS_CHECK_NO_READ_MAP,
++   FPOS_CHECK_CLEAR_LOST,
++};
++
++/* Reads the check's points: true when all are wanted (X's byte is
++ * undefined); else the first other one in *pixel, *x, *y. */
 +static bool
-+fpos_screen_draws(struct dri_screen *screen, bool drop_draws,
-+                  char *reason, size_t reason_size)
++fpos_check_points(struct pipe_context *pipe, struct pipe_resource *texture,
++                  const struct pipe_box *box, uint32_t wanted,
++                  uint32_t *pixel, int *x, int *y, bool *mapped)
 +{
 +   static const int points[][2] = {
 +      {0, 0}, {FPOS_CHECK_SIZE - 1, 0}, {FPOS_CHECK_SIZE / 2, FPOS_CHECK_SIZE / 2},
 +      {0, FPOS_CHECK_SIZE - 1}, {FPOS_CHECK_SIZE - 1, FPOS_CHECK_SIZE - 1},
 +   };
-+   struct pipe_screen *pscreen = screen->base.screen;
-+   struct pipe_context *pipe;
 +   struct pipe_transfer *transfer;
-+   struct pipe_fence_handle *fence = NULL;
-+   struct dri_image *image;
-+   struct pipe_box box;
-+   const uint32_t clear = FPOS_CHECK_CLEAR;
-+   bool drawn = false;
++   bool same = true;
 +   char *map;
 +
-+   pipe = pscreen->context_create(pscreen, NULL, 0);
-+   if (!pipe) {
-+      snprintf(reason, reason_size, "no context could be made");
++   map = pipe->texture_map(pipe, texture, 0, PIPE_MAP_READ, box, &transfer);
++   *mapped = map != NULL;
++   if (!map)
 +      return false;
++   for (unsigned i = 0; i < ARRAY_SIZE(points); i++) {
++      uint32_t value = fpos_check_pixel(map, transfer->stride, points[i][0],
++                                        points[i][1]) & 0x00FFFFFFu;
++      if (value != (wanted & 0x00FFFFFFu)) {
++         *pixel = value;
++         *x = points[i][0];
++         *y = points[i][1];
++         same = false;
++         break;
++      }
 +   }
++   pipe->texture_unmap(pipe, transfer);
++   return same;
++}
++
++/* One image of the check, made with the DRI use flags given: filled
++ * through a map and read back (the CPU's path alone: maps, staging
++ * copies, caches), then cleared on the GPU and read back. */
++static enum fpos_check_result
++fpos_check_image(struct dri_screen *screen, struct pipe_context *pipe,
++                 unsigned use, bool drop_draws, uint32_t *pixel, int *x, int *y)
++{
++   struct pipe_screen *pscreen = screen->base.screen;
++   struct pipe_transfer *transfer;
++   struct pipe_fence_handle *fence = NULL;
++   enum fpos_check_result result = FPOS_CHECK_DRAWN;
++   const uint32_t clear = FPOS_CHECK_CLEAR;
++   struct dri_image *image;
++   struct pipe_box box;
++   bool mapped;
++   char *map;
++
 +   image = dri_create_image(screen, FPOS_CHECK_SIZE, FPOS_CHECK_SIZE,
-+                            PIPE_FORMAT_BGRX8888_UNORM, NULL, 0, 0, NULL);
-+   if (!image || !pipe->clear_texture) {
-+      snprintf(reason, reason_size, "no image could be made");
-+      goto out;
-+   }
++                            PIPE_FORMAT_BGRX8888_UNORM, NULL, 0, use, NULL);
++   if (!image)
++      return FPOS_CHECK_NO_IMAGE;
 +   u_box_2d(0, 0, FPOS_CHECK_SIZE, FPOS_CHECK_SIZE, &box);
 +
 +   map = pipe->texture_map(pipe, image->texture, 0, PIPE_MAP_WRITE, &box,
 +                           &transfer);
 +   if (!map) {
-+      snprintf(reason, reason_size, "the image could not be mapped to write");
++      result = FPOS_CHECK_NO_WRITE_MAP;
 +      goto out;
 +   }
-+   for (int y = 0; y < FPOS_CHECK_SIZE; y++)
-+      for (int x = 0; x < FPOS_CHECK_SIZE; x++) {
++   for (int row = 0; row < FPOS_CHECK_SIZE; row++)
++      for (int column = 0; column < FPOS_CHECK_SIZE; column++) {
 +         const uint32_t fill = FPOS_CHECK_FILL;
-+         memcpy(map + (size_t)y * transfer->stride + (size_t)x * 4, &fill, 4);
++         memcpy(map + (size_t)row * transfer->stride + (size_t)column * 4, &fill, 4);
 +      }
 +   pipe->texture_unmap(pipe, transfer);
++   if (!fpos_check_points(pipe, image->texture, &box, FPOS_CHECK_FILL, pixel,
++                          x, y, &mapped)) {
++      result = mapped ? FPOS_CHECK_WRITE_LOST : FPOS_CHECK_NO_READ_MAP;
++      goto out;
++   }
 +
 +   if (!drop_draws)
 +      pipe->clear_texture(pipe, image->texture, 0, &box, &clear);
@@ -627,41 +666,92 @@
 +                                            FPOS_CHECK_TIMEOUT_NANOSECONDS);
 +      pscreen->fence_reference(pscreen, &fence, NULL);
 +      if (!finished) {
-+         snprintf(reason, reason_size, "the GPU did not finish a clear in %llu ms",
-+                  FPOS_CHECK_TIMEOUT_NANOSECONDS / 1000000ull);
++         result = FPOS_CHECK_TIMED_OUT;
 +         goto out;
 +      }
 +   }
-+
-+   map = pipe->texture_map(pipe, image->texture, 0, PIPE_MAP_READ, &box,
-+                           &transfer);
-+   if (!map) {
-+      snprintf(reason, reason_size, "the image could not be mapped to read");
-+      goto out;
-+   }
-+   drawn = true;
-+   for (unsigned i = 0; i < ARRAY_SIZE(points); i++) {
-+      uint32_t pixel = fpos_check_pixel(map, transfer->stride, points[i][0],
-+                                        points[i][1]);
-+      /* X's byte is undefined */
-+      if ((pixel & 0x00FFFFFFu) != (clear & 0x00FFFFFFu)) {
-+         snprintf(reason, reason_size,
-+                  "a clear to 0x%06X read back 0x%06X at (%d, %d)%s",
-+                  clear & 0x00FFFFFFu, pixel & 0x00FFFFFFu, points[i][0],
-+                  points[i][1],
-+                  (pixel & 0x00FFFFFFu) == FPOS_CHECK_FILL ?
-+                     ", the image's earlier contents: nothing was drawn" : "");
-+         drawn = false;
-+         break;
-+      }
-+   }
-+   pipe->texture_unmap(pipe, transfer);
++   if (!fpos_check_points(pipe, image->texture, &box, clear, pixel, x, y,
++                          &mapped))
++      result = mapped ? FPOS_CHECK_CLEAR_LOST : FPOS_CHECK_NO_READ_MAP;
 +
 +out:
-+   if (image)
-+      dri2_destroy_image(image);
++   dri2_destroy_image(image);
++   return result;
++}
++
++/* A check's result in words, for the warning */
++static void
++fpos_describe_check(enum fpos_check_result result, uint32_t pixel, int x,
++                    int y, char *text, size_t size)
++{
++   switch (result) {
++   case FPOS_CHECK_DRAWN:
++      snprintf(text, size, "drawn");
++      break;
++   case FPOS_CHECK_NO_IMAGE:
++      snprintf(text, size, "no image could be made");
++      break;
++   case FPOS_CHECK_NO_WRITE_MAP:
++      snprintf(text, size, "the image could not be mapped to write");
++      break;
++   case FPOS_CHECK_NO_READ_MAP:
++      snprintf(text, size, "the image could not be mapped to read");
++      break;
++   case FPOS_CHECK_WRITE_LOST:
++      snprintf(text, size, "0x%06X written through a map read back 0x%06X at (%d, %d) "
++               "before any draw (the maps or their copies lose writes)",
++               FPOS_CHECK_FILL, pixel, x, y);
++      break;
++   case FPOS_CHECK_TIMED_OUT:
++      snprintf(text, size, "the GPU did not finish a clear in %llu ms",
++               FPOS_CHECK_TIMEOUT_NANOSECONDS / 1000000ull);
++      break;
++   case FPOS_CHECK_CLEAR_LOST:
++      snprintf(text, size, "a clear to 0x%06X read back 0x%06X at (%d, %d)%s",
++               FPOS_CHECK_CLEAR & 0x00FFFFFFu, pixel, x, y,
++               pixel == FPOS_CHECK_FILL ?
++                  ", the image's earlier contents: nothing was drawn" : "");
++      break;
++   }
++}
++
++/* True when the clear was read back at every pixel looked at, on an image
++ * made as a window's back buffer is; else why not in reason. When that
++ * image fails, a linear one is tried too and its result added (a driver
++ * whose linear images draw and tiled ones do not points at tiling or the
++ * copies the maps make). drop_draws leaves the clear out: a GPU that draws
++ * nothing, for the tests. */
++static bool
++fpos_screen_draws(struct dri_screen *screen, bool drop_draws,
++                  char *reason, size_t reason_size)
++{
++   struct pipe_screen *pscreen = screen->base.screen;
++   enum fpos_check_result result, linear;
++   struct pipe_context *pipe;
++   char first[160], second[160];
++   uint32_t pixel = 0;
++   int x = 0, y = 0;
++
++   pipe = pscreen->context_create(pscreen, NULL, 0);
++   if (!pipe) {
++      snprintf(reason, reason_size, "no context could be made");
++      return false;
++   }
++   if (!pipe->clear_texture) {
++      snprintf(reason, reason_size, "the driver has no clear_texture");
++      pipe->destroy(pipe);
++      return false;
++   }
++   result = fpos_check_image(screen, pipe, 0, drop_draws, &pixel, &x, &y);
++   if (result != FPOS_CHECK_DRAWN) {
++      fpos_describe_check(result, pixel, x, y, first, sizeof(first));
++      linear = fpos_check_image(screen, pipe, __DRI_IMAGE_USE_LINEAR,
++                                drop_draws, &pixel, &x, &y);
++      fpos_describe_check(linear, pixel, x, y, second, sizeof(second));
++      snprintf(reason, reason_size, "%s; a linear image: %s", first, second);
++   }
 +   pipe->destroy(pipe);
-+   return drawn;
++   return result == FPOS_CHECK_DRAWN;
 +}
 +
 +/* Gives up the screen being tried and what it was made with (its device,
@@ -698,7 +788,7 @@
 +fpos_try_test_gpu(_EGLDisplay *disp)
 +{
 +   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
-+   char reason[160];
++   char reason[400];
 +
 +   dri2_dpy->driver_name = strdup("swrast");
 +   if (!dri2_dpy->driver_name)
@@ -726,7 +816,7 @@
 +fpos_initialize_hardware(_EGLDisplay *disp)
 +{
 +   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
-+   char path[64], reason[160];
++   char path[64], reason[400];
 +
 +   if (debug_get_bool_option("LIBGL_ALWAYS_SOFTWARE", false))
 +      return false;
