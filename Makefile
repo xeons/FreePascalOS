@@ -472,6 +472,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/hwmon \
 	kernel/drivers/graphics/intel \
 	kernel/drivers/graphics/amd \
+	kernel/drivers/graphics/vc4 \
 	kernel/filesystems \
 	kernel/runtime kernel/runtime/$(ARCH) \
 	kernel/debug \
@@ -2382,7 +2383,7 @@ BRCMSTB_I2C_TEST := build/tools/BrcmstbI2cTest
 $(BRCMSTB_I2C_TEST): tools/BrcmstbI2cTest/BrcmstbI2cTest.pas tools/BrcmstbI2cTest/BrcmstbI2cTest.Linux.inc \
 		kernel/drivers/i2c/Drivers.BrcmstbI2c.pas
 	@mkdir -p build/tools/brcmstb-i2c-test-units
-	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/i2c -Futools/BrcmstbI2cTest -Fitools/BrcmstbI2cTest \
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/i2c -Fushared -Futools/BrcmstbI2cTest -Fitools/BrcmstbI2cTest \
 		-FEbuild/tools -FUbuild/tools/brcmstb-i2c-test-units $<
 
 .PHONY: brcmstb-i2c-test

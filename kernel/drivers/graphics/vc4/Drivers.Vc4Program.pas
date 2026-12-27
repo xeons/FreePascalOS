@@ -256,6 +256,9 @@ procedure InstallHvsList(const Hvs: TRegisterAccess; SteppingD: Boolean; Channel
 
 implementation
 
+uses
+  Runtime.Memory;
+
 { VC4_SET_FIELD: the value shifted into the field, what does not fit cut
   off (Linux warns and FIELD_PREP masks). }
 function SetField(Value: QWord; Mask: LongWord): LongWord;
@@ -780,9 +783,9 @@ var
 begin
   if Packet.Length > HdmiPacketStride then
     Exit(-12);
-  FillChar(Buffer, SizeOf(Buffer), 0);
+  ZeroMemory(@Buffer, SizeOf(Buffer));
   if Packet.Length > 0 then
-    Move(Packet.Bytes[0], Buffer[0], Packet.Length);
+    CopyMemory(@Buffer[0], @Packet.Bytes[0], Packet.Length);
   Result := StopHdmiPacket(Hdmi, Packet.Kind, True, Services);
   if Result <> 0 then
     Exit;

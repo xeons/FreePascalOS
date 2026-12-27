@@ -237,6 +237,7 @@ function FlushCrtcList(const HvsAccess, ListAccess: TRegisterAccess; SteppingD: 
 implementation
 
 uses
+  Runtime.Memory,
   Abi.Graphics,
   Drivers.Vc4Registers;
 
@@ -248,6 +249,16 @@ const
   { DRM_MODE_ROTATE_MASK and DRM_MODE_REFLECT_MASK. }
   RotateMask = DrmModeRotate0 or DrmModeRotate90 or DrmModeRotate180 or DrmModeRotate270;
   ReflectMask = DrmModeReflectX or DrmModeReflectY;
+
+{ An arithmetic shift right (C's >> on a signed int; the kernel has no
+  SarLongint). }
+function ShiftRightSigned(Value: LongInt; Count: LongWord): LongInt;
+begin
+  if Value >= 0 then
+    Result := LongInt(LongWord(Value) shr Count)
+  else
+    Result := not LongInt(LongWord(not Value) shr Count);
+end;
 
 function SetField(Value: QWord; Mask: LongWord): LongWord;
 var
@@ -281,7 +292,7 @@ end;
 
 procedure InitializeHvsArea(out Area: THvsArea; Start, Size: QWord);
 begin
-  FillChar(Area, SizeOf(Area), 0);
+  ZeroMemory(@Area, SizeOf(Area));
   { drm_mm_init: the head ends where the area starts. }
   Area.Nodes[0].Start := Start + Size;
   Area.Nodes[0].Size := QWord(0) - Size;
@@ -422,7 +433,7 @@ end;
 
 function InitializeVc4Hvs(out Hvs: TVc4Hvs; SteppingD: Boolean; ListWords: LongWord): Boolean;
 begin
-  FillChar(Hvs, SizeOf(Hvs), 0);
+  ZeroMemory(@Hvs, SizeOf(Hvs));
   Hvs.SteppingD := SteppingD;
   InitializeHvsArea(Hvs.ListArea, HvsBootloaderDisplayListEnd, ListWords);
   InitializeHvsArea(Hvs.LbmArea, 0, HvsLbmWords);
@@ -443,7 +454,7 @@ begin
       Entry := HvsFormats[Index];
       Exit(True);
     end;
-  FillChar(Entry, SizeOf(Entry), 0);
+  ZeroMemory(@Entry, SizeOf(Entry));
   Result := False;
 end;
 
@@ -474,7 +485,7 @@ end;
 
 procedure ResetPlaneState(out State: TVc4PlaneState);
 begin
-  FillChar(State, SizeOf(State), 0);
+  ZeroMemory(@State, SizeOf(State));
   State.Setting.Alpha := AlphaOpaque;
   State.Setting.BlendMode := BlendPremultiplied;
   State.Setting.Rotation := DrmModeRotate0;
@@ -795,7 +806,7 @@ begin
     State.Refusal := 'the scaling is out of range';
     Exit(Vc4ErrorRange);
   end;
-  FillChar(Clip, SizeOf(Clip), 0);
+  ZeroMemory(@Clip, SizeOf(Clip));
   if Crtc.Enabled then
   begin
     Clip.X2 := LongInt(Crtc.Width);
@@ -852,8 +863,8 @@ begin
     Scale := Scale and not LongWord(1);
   end;
   Offset2 := LongInt(Source - Destination * Scale);
-  Offset2 := SarLongint(Offset2, 16 - PhaseBits);
-  Phase := Offset + SarLongint(Offset2, 1);
+  Offset2 := ShiftRightSigned(Offset2, 16 - PhaseBits);
+  Phase := Offset + ShiftRightSigned(Offset2, 1);
   if Phase >= 1 shl PhaseBits then
     Phase := (1 shl PhaseBits) - 1;
   Phase := Phase and LongInt(PpfInitialPhaseMask);

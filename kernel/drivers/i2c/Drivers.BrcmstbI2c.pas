@@ -121,6 +121,9 @@ function ScdcScramblingActive(var Bus: TBscBus): Boolean;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 const
   { offsetof(struct bsc_regs, ...). }
   BscChipAddress = $00;
@@ -245,6 +248,7 @@ var
   Done: LongWord;
   Index: LongWord;
   Byte_: LongWord;
+  Lane: LongInt;
   Word_: LongWord;
   CountMask: LongWord;
 begin
@@ -282,11 +286,11 @@ begin
     while Done < Length do
     begin
       Word_ := 0;
-      for Byte_ := 0 to Bus.DataRegisterBytes - 1 do
+      for Lane := 0 to LongInt(Bus.DataRegisterBytes) - 1 do
       begin
         Word_ := Word_ shr 8;
-        if Done + Byte_ < Length then
-          Word_ := Word_ or (LongWord(Buffer[Done + Byte_]) shl (8 * (Bus.DataRegisterBytes - 1)));
+        if Done + LongWord(Lane) < Length then
+          Word_ := Word_ or (LongWord(Buffer[Done + LongWord(Lane)]) shl (8 * (Bus.DataRegisterBytes - 1)));
       end;
       WriteBsc(Bus, BscDataIn + Index * 4, Word_);
       Inc(Done, Bus.DataRegisterBytes);
@@ -357,7 +361,7 @@ procedure InitializeBscBus(out Bus: TBscBus; const Access: TBscAccess; Hertz, Da
 var
   Index: LongInt;
 begin
-  FillChar(Bus, SizeOf(Bus), 0);
+  ZeroMemory(@Bus, SizeOf(Bus));
   Bus.Access := Access;
   Bus.Hertz := Hertz;
   Bus.DataRegisterBytes := DataRegisterBytes;
@@ -506,7 +510,7 @@ begin
     Exit(BscErrorInvalid);
   Data[0] := Offset;
   if Size > 0 then
-    Move(Buffer^, Data[1], Size);
+    CopyMemory(@Data[1], Buffer, Size);
   Message.Address := ScdcAddress;
   Message.Flags := 0;
   Message.Length := 1 + Size;

@@ -1613,6 +1613,13 @@ arch arm64
 roots Drivers.HdmiAudio
 entry register Drivers.HdmiAudio RegisterHdmiAudioDriver
 
+module vc4
+description The Raspberry Pi 5's display (vc4: HVS, pixel valves, HDMI)
+arch arm64
+roots Drivers.Vc4Kms
+entry register Drivers.Vc4Kms RegisterVc4Driver
+rule dt dt:brcm,bcm2712-vc6
+
 module cadence-gem
 description Cadence GEM Ethernet, RP1's (macb)
 arch arm64

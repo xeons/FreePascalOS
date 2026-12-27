@@ -100,6 +100,9 @@ uses
 {$ifdef BUILTIN_HDMI_AUDIO}
   Drivers.HdmiAudio,
 {$endif}
+{$ifdef BUILTIN_VC4}
+  Drivers.Vc4Kms,
+{$endif}
 {$ifdef BUILTIN_CADENCE_GEM}
   Drivers.CadenceGem,
 {$endif}
@@ -707,6 +710,9 @@ begin
   { A device tree's, after the PCI ones of their kinds. }
 {$ifdef BUILTIN_HDMI_AUDIO}
   RegisterHdmiAudioDriver;
+{$endif}
+{$ifdef BUILTIN_VC4}
+  RegisterVc4Driver;
 {$endif}
 {$ifdef BUILTIN_CADENCE_GEM}
   RegisterCadenceGemDriver;
