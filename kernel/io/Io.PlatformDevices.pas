@@ -69,6 +69,7 @@ const
   { Long enough for device tree compatible strings
     ("raspberrypi,rp1-dwc3"). }
   PlatformIdLength = 48;
+  PlatformDriverNameLength = 32;
   MaximumCompatibleIds = AcpiMaximumCompatibleIds;
   PlatformPathLength = AcpiPathLength;
   MaximumPlatformDevices = 512;
@@ -132,8 +133,13 @@ type
     PowerResourceCount: Integer;
     PowerResources: array[0..AcpiMaximumPowerResources - 1] of array[0..AcpiPathLength - 1] of Char;
     WakeGpe: LongWord;
-    { The driver that took it, or nil. }
+    { The driver that took it, or nil. A name given to AddPlatformDevice
+      is copied into DriverNameText (a module's literal named there
+      would keep the module's memory after its unload: i801's companion
+      device); one set later on the list's record is its driver's,
+      cleared at its removal. }
     DriverName: PChar;
+    DriverNameText: array[0..PlatformDriverNameLength - 1] of Char;
     { Its device node (a PDeviceNode: Io.DeviceTreeBus, Io.AcpiBus or
       Io.I2cBusNodes made one), nil while it has none. A device with a node is bound by the device
       manager, never by BindPlatformDriver. }
@@ -247,6 +253,11 @@ begin
   if Copy = nil then
     Exit;
   Copy^ := Device;
+  if Device.DriverName <> nil then
+  begin
+    CopyText(@Copy^.DriverNameText[0], Device.DriverName, PlatformDriverNameLength);
+    Copy^.DriverName := @Copy^.DriverNameText[0];
+  end;
   Devices[DeviceCount] := Copy;
   Inc(DeviceCount);
   Result := True;

@@ -38,8 +38,9 @@
   and arm64's address table) read only, data read-write. No page of
   the area is ever writable and executable.
 
-  A small first-fit list of free ranges; the loader's mutex is held
-  around every call.
+  A small list of free ranges, taken next fit (a freed copy's addresses
+  wait until the area wraps around before another copy gets them); the
+  loader's mutex is held around every call.
 }
 unit Modules.Area;
 
@@ -93,6 +94,8 @@ var
   FreeRanges: array[0..MaximumFreeRanges - 1] of TFreeRange;
   FreeRangeCount: LongInt;
   PagesInUse: QWord;
+  { Where the next block is looked for first (TakeRange). }
+  NextFit: QWord;
 
 procedure InitializeModuleArea;
 begin
@@ -100,28 +103,76 @@ begin
   FreeRanges[0].PageCount := (ModuleAreaEnd - ModuleAreaBase) div PageSize;
   FreeRangeCount := 1;
   PagesInUse := 0;
+  NextFit := ModuleAreaBase;
 end;
 
+{ Takes PageCount pages from the free range at Index, starting at From
+  (inside it); the pages before From stay free as a range of their own
+  (False, nothing taken, if the table has no room for it). }
+function TakeFromRange(Index: LongInt; From, PageCount: QWord): Boolean;
+var
+  Inner: LongInt;
+  Before: QWord;
+begin
+  Result := False;
+  Before := (From - FreeRanges[Index].Start) div PageSize;
+  if Before > 0 then
+  begin
+    if FreeRangeCount >= MaximumFreeRanges then
+      Exit;
+    for Inner := FreeRangeCount downto Index + 1 do
+      FreeRanges[Inner] := FreeRanges[Inner - 1];
+    Inc(FreeRangeCount);
+    FreeRanges[Index].PageCount := Before;
+    Inc(Index);
+    FreeRanges[Index].Start := From;
+    FreeRanges[Index].PageCount := FreeRanges[Index].PageCount - Before;
+  end;
+  FreeRanges[Index].Start := FreeRanges[Index].Start + PageCount * PageSize;
+  FreeRanges[Index].PageCount := FreeRanges[Index].PageCount - PageCount;
+  if FreeRanges[Index].PageCount = 0 then
+  begin
+    for Inner := Index to FreeRangeCount - 2 do
+      FreeRanges[Inner] := FreeRanges[Inner + 1];
+    Dec(FreeRangeCount);
+    FreeRanges[FreeRangeCount].Start := 0;
+    FreeRanges[FreeRangeCount].PageCount := 0;
+  end;
+  Result := True;
+end;
+
+{ Next fit: from where the last block ended, then (the area used up to
+  its end) from its start again. A freed copy's addresses are so not
+  used again until the area wraps around: a stale value of a freed copy
+  (a return address into its code, left in memory the heap gives out
+  again without clearing it) could otherwise fall into a later copy's
+  data and keep that copy at its unload (recovery-pks-qemu-test: a
+  return address after HandleNvmeInterrupt's QueueDeferredCall in the
+  boot set's nvme kept a later nvme copy placed over it). }
 function TakeRange(PageCount: QWord): QWord;
 var
+  Pass: LongInt;
   Index: LongInt;
-  Inner: LongInt;
+  From: QWord;
+  RangeEnd: QWord;
 begin
   Result := 0;
-  for Index := 0 to FreeRangeCount - 1 do
+  for Pass := 0 to 1 do
   begin
-    if FreeRanges[Index].PageCount < PageCount then
-      Continue;
-    Result := FreeRanges[Index].Start;
-    FreeRanges[Index].Start := FreeRanges[Index].Start + PageCount * PageSize;
-    FreeRanges[Index].PageCount := FreeRanges[Index].PageCount - PageCount;
-    if FreeRanges[Index].PageCount = 0 then
+    for Index := 0 to FreeRangeCount - 1 do
     begin
-      for Inner := Index to FreeRangeCount - 2 do
-        FreeRanges[Inner] := FreeRanges[Inner + 1];
-      Dec(FreeRangeCount);
+      RangeEnd := FreeRanges[Index].Start + FreeRanges[Index].PageCount * PageSize;
+      From := FreeRanges[Index].Start;
+      if (Pass = 0) and (From < NextFit) then
+        From := NextFit;
+      if (From >= RangeEnd) or ((RangeEnd - From) div PageSize < PageCount) then
+        Continue;
+      if not TakeFromRange(Index, From, PageCount) then
+        Continue;
+      Result := From;
+      NextFit := From + PageCount * PageSize;
+      Exit;
     end;
-    Exit;
   end;
 end;
 
@@ -150,6 +201,8 @@ begin
       for Inner := Place to FreeRangeCount - 2 do
         FreeRanges[Inner] := FreeRanges[Inner + 1];
       Dec(FreeRangeCount);
+      FreeRanges[FreeRangeCount].Start := 0;
+      FreeRanges[FreeRangeCount].PageCount := 0;
     end;
     Exit;
   end;

@@ -372,7 +372,8 @@ if shell:
     # controller's table, the WMI bus its drivers' slots).
     # The I/O manager deletes a going module's driver objects (a disk
     # driver's dispatch table named its routines from the kernel's heap).
-    for name in ('bochs', 'framework-platform', 'nvme', 'virtio-blk', 'usb-storage'):
+    # i801's companion platform device names its driver by a copy now.
+    for name in ('bochs', 'framework-platform', 'i801', 'nvme', 'virtio-blk', 'usb-storage'):
         if name in others:
             check('drivers cycle %s: freed, not kept (its framework handed its state back)' % name,
                   not any(line.startswith(name + ' ') for line in kept))

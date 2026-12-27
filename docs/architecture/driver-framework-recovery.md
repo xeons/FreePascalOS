@@ -369,6 +369,15 @@ module-unload-qemu-test run kept `wmi-bmof` by its base address in the
 module area's table of free ranges (`Modules.Area`, a range's start
 left past the count or ending at a live copy): the reference scan skips
 that table now (`ModuleAreaTableBounds`), as it skips the loader's.
+After that, two more: `i801`, kept by its companion platform device's
+`DriverName` (a pointer to its literal 'i801-smbus', in the
+3360-byte record `AddPlatformDevice` makes); a name given to
+`AddPlatformDevice` is copied into the record now (`DriverNameText`),
+and i801 is freed at its unload. And a later nvme copy kept by "its
+data" at an odd address: a stale return address of the boot set's
+freed nvme copy, which the module area's first fit had placed the new
+copy over; the area takes addresses next fit now
+(docs/architecture/module-loader.md, "Loading").
 Refused: `usb-core` (a library its users link against), `i8042`,
 `amd-pmc` and `usb-iso-test` (entries without a driver), `ahci` (the
 system volume's).
