@@ -439,6 +439,11 @@ type
       buffers and the display emulation's framebuffers are made there
       (BufferDeviceMemory). }
     ScanoutInDeviceMemory: Boolean;
+    { Scanout reads one physically contiguous run (a display engine with
+      no page tables of its own, the Raspberry Pi's HVS): dumb buffers
+      are made contiguous (BufferContiguous), as the display
+      emulation's are. }
+    ScanoutContiguous: Boolean;
     AsyncPageFlip: Boolean;
     { A display emulation of the kernel's (Graphics.DisplayEmulation) and
       its state, committed again when the master lets go. }

@@ -184,7 +184,9 @@ handles and atomic modesetting, reached by programs as
 `/dev/dri/cardN` and `/dev/dri/renderD128...` with Linux's ioctls (so
 libdrm and Mesa's drivers run on it). Its design, the user-mode
 interface and how the Intel and AMD drivers plug in are in
-[docs/Graphics.md](Graphics.md); virtio-gpu is its first driver.
+[docs/Graphics.md](Graphics.md); virtio-gpu is its first driver. The
+Raspberry Pi 5's display is the `vc4` driver
+([vc4.md](vc4.md)).
 
 ## The display server
 

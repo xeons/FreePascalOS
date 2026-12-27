@@ -43,3 +43,31 @@ const
   HdmiRgbCsc: array[0..1, 0..11] of Word = (
     ($2000, $0000, $0000, $0000, $0000, $2000, $0000, $0000, $0000, $0000, $2000, $0000),
     ($1B80, $0000, $0000, $0400, $0000, $1B80, $0000, $0400, $0000, $0000, $1B80, $0400));
+  { hvs_formats's one-plane RGB formats: DRM_FORMAT_*, HVS_PIXEL_FORMAT_*,
+    pixel_order_hvs5, and drm_fourcc.c's cpp and has_alpha. }
+  HvsFormatCount = 24;
+  HvsFormats: array[0..HvsFormatCount - 1] of TVc4Format = (
+    (Drm: $34325258; Hvs: 7; Order: 2; BytesPerPixel: 4; HasAlpha: False),
+    (Drm: $34325241; Hvs: 7; Order: 2; BytesPerPixel: 4; HasAlpha: True),
+    (Drm: $34324241; Hvs: 7; Order: 3; BytesPerPixel: 4; HasAlpha: True),
+    (Drm: $34324258; Hvs: 7; Order: 3; BytesPerPixel: 4; HasAlpha: False),
+    (Drm: $36314752; Hvs: 4; Order: 2; BytesPerPixel: 2; HasAlpha: False),
+    (Drm: $36314742; Hvs: 4; Order: 3; BytesPerPixel: 2; HasAlpha: False),
+    (Drm: $35315241; Hvs: 3; Order: 2; BytesPerPixel: 2; HasAlpha: True),
+    (Drm: $35315258; Hvs: 3; Order: 2; BytesPerPixel: 2; HasAlpha: False),
+    (Drm: $34324752; Hvs: 5; Order: 2; BytesPerPixel: 3; HasAlpha: False),
+    (Drm: $34324742; Hvs: 5; Order: 3; BytesPerPixel: 3; HasAlpha: False),
+    (Drm: $30335258; Hvs: 16; Order: 2; BytesPerPixel: 4; HasAlpha: False),
+    (Drm: $30335241; Hvs: 16; Order: 2; BytesPerPixel: 4; HasAlpha: True),
+    (Drm: $30334241; Hvs: 16; Order: 3; BytesPerPixel: 4; HasAlpha: True),
+    (Drm: $30334258; Hvs: 16; Order: 3; BytesPerPixel: 4; HasAlpha: False),
+    (Drm: $38424752; Hvs: 0; Order: 2; BytesPerPixel: 1; HasAlpha: False),
+    (Drm: $38524742; Hvs: 0; Order: 3; BytesPerPixel: 1; HasAlpha: False),
+    (Drm: $32315258; Hvs: 1; Order: 2; BytesPerPixel: 2; HasAlpha: False),
+    (Drm: $32315241; Hvs: 1; Order: 2; BytesPerPixel: 2; HasAlpha: True),
+    (Drm: $32314258; Hvs: 1; Order: 3; BytesPerPixel: 2; HasAlpha: False),
+    (Drm: $32314241; Hvs: 1; Order: 3; BytesPerPixel: 2; HasAlpha: True),
+    (Drm: $32315842; Hvs: 1; Order: 1; BytesPerPixel: 2; HasAlpha: False),
+    (Drm: $32314142; Hvs: 1; Order: 1; BytesPerPixel: 2; HasAlpha: True),
+    (Drm: $32315852; Hvs: 1; Order: 0; BytesPerPixel: 2; HasAlpha: False),
+    (Drm: $32314152; Hvs: 1; Order: 0; BytesPerPixel: 2; HasAlpha: True));
