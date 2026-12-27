@@ -305,6 +305,8 @@ procedure WriteDeviceNodeLine(Node: PDeviceNode);
 implementation
 
 uses
+  { First: the units after it win where a name is in both. }
+  Io.Manager,
   Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
@@ -766,6 +768,13 @@ begin
   end;
   ReleaseMutex(BindLock);
   TellDriversGoing(@Gone[0], GoneCount);
+  { None of its drivers drives a device any more: the driver objects its
+    drivers made for their devices go too (Io.Manager), so no record of
+    the kernel's heap still names the module's routines (a disk driver's
+    transfer routine in its dispatch table kept every old copy of nvme
+    and virtio-blk after a recovery's swap). }
+  if Result = 0 then
+    Io.Manager.DeleteModuleDriverObjects(Module, DriverModuleQuery);
 end;
 
 function FindModuleNodes(Module: LongInt; Nodes: PPDeviceNode; Capacity: LongInt): LongInt;

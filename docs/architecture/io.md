@@ -290,7 +290,24 @@ statistics count discards and their bytes.
 - A **driver** has a name and a dispatch table, one routine per request
   kind: open, close, read, write, control. A missing open or close means
   nothing to do; any other missing routine makes that request
-  unsupported.
+  unsupported. Driver objects are in a list; each device holds a
+  reference on its driver. `DeleteDriver` is a driver object's
+  unregistration: its routines are cleared (a device that outlives it,
+  held open by a handle, fails requests as unsupported instead of calling
+  into a module that is gone), it leaves the list, and it is freed with
+  its last device. When the last of a module's drivers is unregistered
+  (its module goes, `UnregisterModuleDrivers`), the device manager calls
+  `DeleteModuleDriverObjects`: every driver object whose routines are
+  all that module's is deleted. Before that a driver object was kept for
+  good, and its dispatch table, in the kernel's heap, named the module's
+  routines: every old copy of `nvme` and `virtio-blk` was kept at a
+  recovery's swap ("kept by ... (a routine) ... +192 in a heap block of
+  240 bytes": the object header is 144 bytes, the name 32, so read,
+  write, flush and discard are at +192, +200, +216 and +232, all
+  `TransferNvme` or `TransferVirtioBlock`). Every module whose drivers
+  make a driver object (the storage drivers, usb-storage, mmc and
+  memstick block, TPM, MEI, the serial ports, keyboards) is covered
+  without a change of its own.
 - A **device** belongs to a driver and has a name, a kind (character or
   block), an owner, a group and permission bits like a file, a size (block
   devices), and an extension: memory for the driver's state of that device.

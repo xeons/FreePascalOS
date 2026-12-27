@@ -370,7 +370,9 @@ if shell:
     # Frameworks hand a module's state back at its unload (the display
     # layer its held display's routines, the platform layer the
     # controller's table, the WMI bus its drivers' slots).
-    for name in ('bochs', 'framework-platform'):
+    # The I/O manager deletes a going module's driver objects (a disk
+    # driver's dispatch table named its routines from the kernel's heap).
+    for name in ('bochs', 'framework-platform', 'nvme', 'virtio-blk', 'usb-storage'):
         if name in others:
             check('drivers cycle %s: freed, not kept (its framework handed its state back)' % name,
                   not any(line.startswith(name + ' ') for line in kept))

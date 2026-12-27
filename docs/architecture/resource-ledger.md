@@ -208,7 +208,8 @@ something; the fixes:
   volume may still send a request, which fails): the kernel's. One that
   never came up is freed.
 - **Device and block device objects, driver objects** are the
-  kernel's; what the node holds is its /dev entry and its place in the
+  kernel's (a module's driver objects are deleted when its last driver
+  is unregistered, `DeleteModuleDriverObjects`); what the node holds is its /dev entry and its place in the
   block device list, given back by `UnlistDevice` and
   `UnlistBlockDevices`.
 

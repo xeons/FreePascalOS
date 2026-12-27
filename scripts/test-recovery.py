@@ -407,6 +407,14 @@ if shell:
     if disk is not None:
         text, ok = run('head -c 16 /dev/' + disk, 30)
         check('nvme: its disk fails now', not (ok and 'RECOVER-' in text))
+    # A recovery's swap unloads the old copy: freed, not kept by what it
+    # left registered (its driver object's dispatch table, in the
+    # kernel's heap, named its transfer routine until Io.Manager deleted
+    # a going module's driver objects).
+    for name in ('nvme', 'virtio-blk', 'usb-storage'):
+        kept = re.search(r'\[modules\] %s: unloaded, but its memory is kept: ([^\n]*)' % re.escape(name), log())
+        check('%s: its old copies freed at the recovery swaps, not kept%s' %
+              (name, ' (%s)' % kept.group(1) if kept else ''), kept is None)
 
 if qemu.poll() is None:
     qemu.kill()

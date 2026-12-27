@@ -357,6 +357,18 @@ slots reused, each slot's driver owned by the module that registered it
 (`SetDriverOwnerAddress`; without it `wmi-bmof` was refused as "it
 registered no driver"). bochs, framework-platform and wmi-bmof are now
 unloaded and freed at once (module-unload-qemu-test).
+Later, in recovery-pks-qemu-test, every old copy of `nvme` and
+`virtio-blk` was kept at a recovery's swap, by its transfer routine in
+the dispatch table of the driver object it made (`CreateDriver`, a
+record of the kernel's heap that was never deleted). The I/O manager now
+deletes a going module's driver objects (`DeleteModuleDriverObjects`,
+called by `UnregisterModuleDrivers` once none of its drivers is bound;
+docs/architecture/io.md), and test-recovery.py fails on an nvme,
+virtio-blk or usb-storage copy kept at its swaps. The same
+module-unload-qemu-test run kept `wmi-bmof` by its base address in the
+module area's table of free ranges (`Modules.Area`, a range's start
+left past the count or ending at a live copy): the reference scan skips
+that table now (`ModuleAreaTableBounds`), as it skips the loader's.
 Refused: `usb-core` (a library its users link against), `i8042`,
 `amd-pmc` and `usb-iso-test` (entries without a driver), `ahci` (the
 system volume's).
