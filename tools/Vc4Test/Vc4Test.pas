@@ -29,7 +29,11 @@
   lists, LBM and UPM allocations and loads on both steppings, four runs
   of drm_mm's best fit, and commits of up to three planes through
   vc4_plane_atomic_check, vc4_hvs_atomic_check and vc4_hvs_atomic_flush
-  one after the other on the same allocators. The register file reads back
+  one after the other on the same allocators; and the HDMI port's
+  runtime resume and suspend and seven full modesets (vc4_crtc_atomic_enable
+  then vc4_crtc_disable with the encoder's hooks: HDMI and DVI, both
+  ports, both steppings, scrambled 4K), the clocks, SCDC and reset line
+  recorded as writes too. The register file reads back
   the last value written, 0 at first, as the harness's does.
 }
 program Vc4Test;
@@ -121,6 +125,10 @@ procedure AllocatorCase(const Name: string; const Steps: array of TAllocatorStep
   const Expected: array of TRegisterWrite; Count: Integer); forward;
 procedure CommitCase(const Name: string; SteppingD: Boolean; const Plan: array of TTestCommitPlane;
   Commits: LongInt; const Expected: array of TRegisterWrite; Count: Integer); forward;
+function Mode(Clock, Hd, Hss, Hse, Ht, Vd, Vss, Vse, Vt, Flags: LongWord): TVc4Timings; forward;
+procedure ModesetCase(const Name: string; const Timings: TVc4Timings; Port: LongWord; SteppingD, IsHdmi,
+  Scrambles: Boolean; const Expected: array of TRegisterWrite; Count: Integer); forward;
+procedure ResumeCase(const Name: string; const Expected: array of TRegisterWrite; Count: Integer); forward;
 
 {$i Vc4Test.Linux.inc}
 
@@ -476,6 +484,75 @@ begin
     OldActive := True;
     Previous := InCommit;
   end;
+  Compare(Name, Expected, Count);
+end;
+
+{ --- The encoder and CRTC ----------------------------------------------------- }
+
+const
+  ClockNumbers: array[TVc4HdmiClock] of LongWord = (1, 2, 3, 4);
+  OperationNumbers: array[TVc4ClockOperation] of LongWord = (1, 2, 3, 4);
+
+function TestClock(Context: Pointer; Clock: TVc4HdmiClock; Operation: TVc4ClockOperation; Hertz: QWord): Boolean;
+begin
+  Recorded($7E000000 or (ClockNumbers[Clock] shl 8) or OperationNumbers[Operation], LongWord(Hertz div 1000));
+  Result := True;
+end;
+
+procedure TestScdc(Context: Pointer; Ratio, Enable: Boolean);
+begin
+  if Ratio then
+    Recorded($7D000001, Ord(Enable))
+  else
+    Recorded($7D000002, Ord(Enable));
+end;
+
+procedure TestDelay(Context: Pointer; Microseconds: LongWord);
+begin
+end;
+
+procedure TestReset(Context: Pointer);
+begin
+  Recorded($7C000001, 1);
+end;
+
+function TestServices: TVc4HdmiServices;
+begin
+  Result.Context := nil;
+  Result.Clock := @TestClock;
+  Result.Scdc := @TestScdc;
+  Result.Delay := @TestDelay;
+  Result.Reset := @TestReset;
+end;
+
+procedure ModesetCase(const Name: string; const Timings: TVc4Timings; Port: LongWord; SteppingD, IsHdmi,
+  Scrambles: Boolean; const Expected: array of TRegisterWrite; Count: Integer);
+var
+  HdmiMode: TVc4HdmiMode;
+  Scrambling: Boolean;
+begin
+  ResetFile;
+  HdmiMode.Timings := Timings;
+  HdmiMode.TmdsHertz := QWord(Timings.ClockKilohertz) * 1000;
+  if (Timings.Flags and ModeFlagDoubleClock) <> 0 then
+    HdmiMode.TmdsHertz := HdmiMode.TmdsHertz * 2;
+  HdmiMode.BitsPerComponent := 8;
+  HdmiMode.LimitedRange := False;
+  HdmiMode.IsHdmi := IsHdmi;
+  HdmiMode.SupportsScrambling := Scrambles;
+  Scrambling := True;
+  EnableCrtcOutput(Access(BlockHvs), Access(BlockPixelValve), Access(0), SteppingD, Port, 43, Port, HdmiMode,
+    TestPackets, TestServices, Scrambling);
+  DisableCrtcOutput(Access(BlockHvs), Access(BlockPixelValve), Access(0), SteppingD, Port, Port, Scrambling,
+    TestServices);
+  Compare(Name, Expected, Count);
+end;
+
+procedure ResumeCase(const Name: string; const Expected: array of TRegisterWrite; Count: Integer);
+begin
+  ResetFile;
+  ResumeHdmi(Access(0), TestServices);
+  SuspendHdmi(Access(0), TestServices);
   Compare(Name, Expected, Count);
 end;
 

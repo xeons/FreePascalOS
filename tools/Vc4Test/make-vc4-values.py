@@ -30,7 +30,10 @@ C compiler reads it from Linux's own sources (drivers/gpu/drm/vc4):
       register writes of Linux's functions run in scenarios
       (vc6_hdmi_phy_init, vc5_hdmi_set_timings, vc5_hdmi_csc_setup,
       vc4_crtc_config_pv, vc6_hvs_hw_init, vc4_hvs_cob_init,
-      vc6_hvs_init_channel, __vc6_hvs_stop_channel, the kernel upload),
+      vc6_hvs_init_channel, __vc6_hvs_stop_channel, the kernel upload,
+      vc4_hdmi's runtime resume and suspend, and full modesets through
+      vc4_crtc_atomic_enable and vc4_crtc_disable with the encoder's
+      hooks, the clocks, SCDC and reset line recorded as writes),
       the functions copied out of the sources' text and compiled with
       stand-ins that record each write. Reads return what was last
       written (0 at first), as the host test's register file does;
@@ -419,7 +422,7 @@ typedef int32_t s32; typedef int16_t s16;
 #define CRTC_STEREO_DOUBLE (1 << 1)
 #define CRTC_NO_DBLSCAN (1 << 2)
 #define CRTC_NO_VSCAN (1 << 3)
-enum { DRM_OUTPUT_COLOR_FORMAT_RGB444, DRM_OUTPUT_COLOR_FORMAT_YCBCR444, DRM_OUTPUT_COLOR_FORMAT_YCBCR422,
+enum drm_output_color_format { DRM_OUTPUT_COLOR_FORMAT_RGB444, DRM_OUTPUT_COLOR_FORMAT_YCBCR444, DRM_OUTPUT_COLOR_FORMAT_YCBCR422,
        DRM_OUTPUT_COLOR_FORMAT_YCBCR420 };
 enum vc4_gen { VC4_GEN_4, VC4_GEN_5, VC4_GEN_6_C, VC4_GEN_6_D };
 enum vc4_encoder_type { VC4_ENCODER_TYPE_NONE, VC4_ENCODER_TYPE_HDMI0, VC4_ENCODER_TYPE_HDMI1,
@@ -435,14 +438,33 @@ struct drm_display_mode {
 struct drm_device { int unused; };
 struct vc4_dev { struct drm_device base; enum vc4_gen gen; struct vc4_hvs *hvs; };
 struct vc4_hvs { struct vc4_dev *vc4; void *regs; u32 *dlist; };
-struct drm_connector { struct drm_device *dev; };
+struct drm_atomic_commit;
+struct drm_connector_state;
+struct drm_display_info { bool is_hdmi; bool has_hdmi_infoframe;
+  struct { struct { bool supported; struct { bool supported; } scrambling; } scdc; } hdmi; };
+struct drm_connector {
+  struct drm_device *dev; struct drm_connector_state *state; struct drm_display_info display_info;
+};
 struct drm_connector_state {
   struct { unsigned long long tmds_char_rate; unsigned int output_bpc; int output_format; bool is_limited_range; } hdmi;
   int colorspace;
 };
 enum vc4_hdmi_phy_channel { PHY_LANE_0 = 0, PHY_LANE_1, PHY_LANE_2, PHY_LANE_CK };
-struct vc4_hdmi_variant { enum vc4_hdmi_phy_channel phy_lane_mapping[4]; };
-struct vc4_hdmi { const struct vc4_hdmi_variant *variant; struct drm_connector connector; int hw_lock; };
+struct vc4_hdmi;
+struct vc4_hdmi_register;
+struct vc4_hdmi_variant { enum vc4_hdmi_phy_channel phy_lane_mapping[4];
+  void (*csc_setup)(struct vc4_hdmi *, struct drm_connector_state *, const struct drm_display_mode *);
+  void (*reset)(struct vc4_hdmi *);
+  void (*set_timings)(struct vc4_hdmi *, struct drm_connector_state *, const struct drm_display_mode *);
+  void (*phy_init)(struct vc4_hdmi *, struct drm_connector_state *);
+  void (*phy_disable)(struct vc4_hdmi *);
+  const struct vc4_hdmi_register *registers;
+};
+struct clk { int id; };
+struct vc4_hdmi { const struct vc4_hdmi_variant *variant; struct drm_connector connector; int hw_lock;
+  struct drm_display_mode saved_adjusted_mode; unsigned int output_bpc; int output_format; int mutex;
+  struct { int dev; } *pdev; struct clk *hsm_clock, *pixel_clock, *pixel_bvb_clock, *audio_clock;
+  bool packet_ram_enabled, scdc_enabled; int scrambling_work; void *reset; };
 static struct vc4_dev the_vc4;
 static struct drm_device the_drm;
 
@@ -534,11 +556,17 @@ static u32 the_dlist[4096];
     out.append(r'''
 struct vc4_pv_data { unsigned int fifo_depth; u8 pixels_per_clock; };
 struct vc4_crtc_data { u32 hvs_available_channels; int hvs_output; };
-struct drm_crtc_state { struct drm_display_mode adjusted_mode; };
+struct drm_crtc_state { struct drm_display_mode adjusted_mode; struct { int pipe; } *event; };
 struct drm_crtc { struct drm_device *dev; struct drm_crtc_state *state; };
-struct vc4_crtc { struct drm_crtc base; };
+struct vc4_crtc { struct drm_crtc base; int irq_lock; u32 current_dlist; bool feeds_txp; void *event; };
 struct drm_encoder { int unused; };
-struct vc4_encoder { struct drm_encoder base; enum vc4_encoder_type type; u32 clock_select; };
+struct vc4_encoder { struct drm_encoder base; enum vc4_encoder_type type; u32 clock_select;
+  void (*pre_crtc_configure)(struct drm_encoder *, struct drm_atomic_commit *);
+  void (*pre_crtc_enable)(struct drm_encoder *, struct drm_atomic_commit *);
+  void (*post_crtc_enable)(struct drm_encoder *, struct drm_atomic_commit *);
+  void (*post_crtc_disable)(struct drm_encoder *, struct drm_atomic_commit *);
+  void (*post_crtc_powerdown)(struct drm_encoder *, struct drm_atomic_commit *);
+};
 struct drm_atomic_commit { int unused; };
 static struct vc4_pv_data the_pv_data = { 64, 1 };
 static struct vc4_crtc_data the_crtc_data = { 1, 0 };
@@ -573,7 +601,7 @@ static struct vc4_crtc the_crtc;
 struct drm_mm_node { unsigned long start; };
 #define drm_mm_insert_node(mm, node, size) ((node)->start = 32, 0)
 #define drm_err(...) ((void)0)
-struct vc4_crtc_state { struct drm_crtc base; unsigned int assigned_channel; struct drm_mm_node mm; };
+struct vc4_crtc_state { struct drm_crtc base; unsigned int assigned_channel; struct drm_mm_node mm; bool txp_armed; };
 static struct vc4_crtc_state the_crtc_state;
 #define to_vc4_crtc_state(s) (&the_crtc_state)
 ''')
@@ -581,7 +609,112 @@ static struct vc4_crtc_state the_crtc_state;
     out.append(upload)
     out.append(function_text(hvs, 'vc6_hvs_init_channel'))
     out.append(function_text(hvs, '__vc6_hvs_stop_channel'))
+    out.append(encoder_text(linux, hdmi, hvs, crtc))
     out.append(main_text())
+    return ''.join(out)
+
+
+# The infoframes the modeset scenarios send (AVI and SPD as
+# hdmi_infoframe_pack would lay them out: any bytes do for the path).
+TEST_PACKETS = [
+    (0x82, [0x82, 0x02, 0x0D, 0x37, 0x10, 0x28, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+    (0x83, [0x83, 0x01, 0x19, 0x60] + [ord(c) for c in 'FreePascalOS\0\0\0\0Videocore'] + [0x00, 0x00, 0x09]),
+]
+
+# Full modesets: name, mode (as MODES), channel/port, stepping, HDMI or
+# DVI, the sink scrambles.
+MODESETS = [
+    ('Hd1080', 0, 'C', True, False), ('Hd1080', 0, 'D', True, False), ('Hd1080', 1, 'D', True, False),
+    ('Vga', 0, 'C', False, False), ('Uhd2160', 0, 'D', True, True), ('Uhd2160', 1, 'C', True, False),
+    ('Hd720', 1, 'C', True, True),
+]
+
+
+def encoder_text(linux, hdmi, hvs, crtc):
+    """vc4_hdmi's encoder hooks and vc4_crtc's enable and disable,
+    with the clocks, SCDC, reset line and runtime power recorded."""
+    helper = read(os.path.join(linux, 'drivers/gpu/drm/display/drm_hdmi_helper.c'))
+    out = [r'''
+#undef writel
+static void raw_write(uintptr_t address, u32 value)
+{
+  files[(address >> 16) & 15][(address & 0xffff) / 4] = value;
+  printf("W %u %u\n", (unsigned)address, value);
+}
+#define writel(value, address) raw_write((uintptr_t)(address), value)
+#define __vc4_hdmi_get_field_base(h, reg) ((void __iomem *)(uintptr_t)((u32)(reg) << 16))
+static struct clk the_clocks[5] = { { 0 }, { 1 }, { 2 }, { 3 }, { 4 } };
+static int clk_op(struct clk *c, int op, unsigned long long rate)
+{
+  printf("W %u %u\n", 0x7E000000u | (c->id << 8) | op, (u32)(rate / 1000));
+  return 0;
+}
+#define clk_set_min_rate(c, r) clk_op(c, 1, r)
+#define clk_set_rate(c, r) clk_op(c, 2, r)
+#define clk_prepare_enable(c) clk_op(c, 3, 0)
+#define clk_disable_unprepare(c) clk_op(c, 4, 0)
+#define clk_get_rate(c) 1
+static void scdc(int kind, bool on) { printf("W %u %u\n", 0x7D000000u | kind, (u32)on); }
+#define drm_scdc_set_high_tmds_clock_ratio(c, on) scdc(1, on)
+#define drm_scdc_set_scrambling(c, on) scdc(2, on)
+#define reset_control_reset(r) printf("W %u %u\n", 0x7C000001u, 1u)
+#define mutex_lock(m) ((void)0)
+#define mutex_unlock(m) ((void)0)
+#define mdelay(m) ((void)0)
+#define usleep_range(a, b) ((void)0)
+#define wait_for(cond, ms) ({ (void)(cond); 0; })
+#define pm_runtime_resume_and_get(d) 0
+#define pm_runtime_put(d) 0
+#define queue_delayed_work(...) ((void)0)
+#define cancel_delayed_work_sync(w) ((void)0)
+#define msecs_to_jiffies(m) (m)
+#define vc4_hdmi_cec_update_clk_div(h) ((void)0)
+#define encoder_to_vc4_hdmi(e) (&the_hdmi)
+#define connector_to_vc4_hdmi(c) (&the_hdmi)
+#define dev_get_drvdata(d) (&the_hdmi)
+#define drm_atomic_get_new_connector_state(s, c) ((c)->state)
+#define drm_atomic_get_new_crtc_state(s, c) ((c)->state)
+#define drm_match_cea_mode(m) 0
+#define DIV_ROUND_CLOSEST_ULL(x, d) ((unsigned long long)(((unsigned long long)(x) + ((d) / 2)) / (d)))
+#define drm_crtc_vblank_on(c) ((void)0)
+#define require_hvs_enabled(d) ((void)0)
+#define drm_dbg(...) ((void)0)
+#define drm_crtc_index(c) 0
+#define drm_crtc_vblank_get(c) 0
+#define vc4_get_crtc_encoder(c, s) (&the_encoder.base)
+#define __vc4_hvs_stop_channel(h, c) ((void)0)
+#define max_t(t, a, b) ((t)(a) > (t)(b) ? (t)(a) : (t)(b))
+#define div_u64(a, b) ((unsigned long long)(a) / (b))
+enum hdmi_infoframe_type { HDMI_INFOFRAME_TYPE_VENDOR = 0x81, HDMI_INFOFRAME_TYPE_AVI = 0x82,
+  HDMI_INFOFRAME_TYPE_SPD = 0x83, HDMI_INFOFRAME_TYPE_AUDIO = 0x84, HDMI_INFOFRAME_TYPE_DRM = 0x87 };
+int system_percpu_wq;
+static struct vc4_hdmi the_hdmi;
+static int drm_atomic_helper_connector_hdmi_update_infoframes(struct drm_connector *connector,
+                                                              struct drm_atomic_commit *state);
+''']
+    out.append(''.join(line + '\n' for line in hdmi.splitlines()
+                       if re.match(r'#define (HSM_MIN_CLOCK_FREQ|HDMI_14_MAX_TMDS_CLK|SCRAMBLING_POLLING_DELAY_MS)\s',
+                                   line)))
+    out.append(function_text(helper, 'drm_hdmi_compute_mode_clock'))
+    for name in ('vc4_hdmi_supports_scrambling', 'vc4_hdmi_mode_needs_scrambling', 'vc4_hdmi_enable_scrambling',
+                 'vc4_hdmi_disable_scrambling', 'vc4_hdmi_recenter_fifo', 'vc4_hdmi_stop_packet',
+                 'vc4_hdmi_write_infoframe', 'vc5_hdmi_reset', 'vc4_hdmi_runtime_suspend',
+                 'vc4_hdmi_runtime_resume', 'vc4_hdmi_encoder_pre_crtc_configure',
+                 'vc4_hdmi_encoder_pre_crtc_enable', 'vc4_hdmi_encoder_post_crtc_enable',
+                 'vc4_hdmi_encoder_post_crtc_disable', 'vc4_hdmi_encoder_post_crtc_powerdown',
+                 'vc5_hdmi_hp_detect'):
+        out.append(function_text(hdmi, name))
+    packets = []
+    for kind, data in TEST_PACKETS:
+        packets.append('  { static const u8 b[] = { %s }; vc4_hdmi_write_infoframe(connector, 0x%02x, b, sizeof(b)); }\n'
+                       % (', '.join(str(v) for v in data), kind))
+    out.append('static int drm_atomic_helper_connector_hdmi_update_infoframes(struct drm_connector *connector,\n'
+               '                                                              struct drm_atomic_commit *state)\n'
+               '{\n  if (!connector->display_info.is_hdmi) return 0;\n' + ''.join(packets) + '  return 0;\n}\n')
+    for name in ('vc4_hvs_install_dlist', 'vc4_hvs_update_dlist', 'vc4_hvs_atomic_enable', 'vc4_hvs_stop_channel'):
+        out.append(function_text(hvs, name).replace('vc4_hvs_init_channel(vc4->hvs, crtc, mode, oneshot)', '0'))
+    out.append(function_text(crtc, 'vc4_crtc_disable'))
+    out.append(function_text(crtc, 'vc4_crtc_atomic_enable'))
     return ''.join(out)
 
 
@@ -709,7 +842,60 @@ int main(void)
     lines.append('  the_vc4.gen = VC4_GEN_6_C; memset(files, 0, sizeof(files));\n'
                  '  printf("B KernelUpload\\n"); vc4_hvs_upload_linear_kernel(&hvs_record, &space, '
                  'mitchell_netravali_1_3_1_3_kernel); printf("E\\n");\n')
+    lines.append(modeset_text())
     lines.append('  (void)i;\n  return 0;\n}\n')
+    return ''.join(lines)
+
+
+def modeset_text():
+    modes = {entry[0]: entry for entry in MODES}
+    lines = ['''  {
+    static struct vc4_hdmi_variant full = { { PHY_LANE_0, PHY_LANE_1, PHY_LANE_2, PHY_LANE_CK },
+      vc5_hdmi_csc_setup, vc5_hdmi_reset, vc5_hdmi_set_timings, vc6_hdmi_phy_init, vc6_hdmi_phy_disable };
+    static struct drm_connector_state cs;
+    static struct { int dev; } pdev;
+    the_hdmi.variant = &full;
+    the_hdmi.connector.dev = &the_drm;
+    the_hdmi.connector.state = &cs;
+    the_hdmi.pdev = (void *)&pdev;
+    the_hdmi.hsm_clock = &the_clocks[1]; the_hdmi.pixel_clock = &the_clocks[2];
+    the_hdmi.pixel_bvb_clock = &the_clocks[3]; the_hdmi.audio_clock = &the_clocks[4];
+    the_encoder.pre_crtc_configure = vc4_hdmi_encoder_pre_crtc_configure;
+    the_encoder.pre_crtc_enable = vc4_hdmi_encoder_pre_crtc_enable;
+    the_encoder.post_crtc_enable = vc4_hdmi_encoder_post_crtc_enable;
+    the_encoder.post_crtc_disable = vc4_hdmi_encoder_post_crtc_disable;
+    the_encoder.post_crtc_powerdown = vc4_hdmi_encoder_post_crtc_powerdown;
+    the_vc4.hvs = &hvs_record;
+    crtc_state.event = 0;
+''']
+    for gen, step in (('VC4_GEN_6_C', 'C'), ('VC4_GEN_6_D', 'D')):
+        lines.append('    the_vc4.gen = %s; hdmi_fields = vc6_hdmi_hdmi0_fields; full.registers = hdmi_fields;\n'
+                     '    memset(files, 0, sizeof(files));\n'
+                     '    printf("B HdmiResume%s\\n"); vc4_hdmi_runtime_resume(0); vc4_hdmi_runtime_suspend(0); '
+                     'printf("E\\n");\n' % (gen, step))
+    for name, port, step, is_hdmi, scrambles in MODESETS:
+        entry = modes[name]
+        mode = ', '.join(str(v) for v in entry[1:])
+        lines.append('    the_vc4.gen = %s; hdmi_fields = %s; full.registers = hdmi_fields; memset(files, 0, sizeof(files));\n'
+                     % ('VC4_GEN_6_D' if step == 'D' else 'VC4_GEN_6_C',
+                        'vc6_hdmi_hdmi1_fields' if port else 'vc6_hdmi_hdmi0_fields'))
+        lines.append('    set_mode(&crtc_state.adjusted_mode, %s); the_hdmi.saved_adjusted_mode = crtc_state.adjusted_mode;\n'
+                     % mode)
+        lines.append('    memset(&cs, 0, sizeof(cs)); cs.hdmi.output_bpc = 8; '
+                     'cs.hdmi.output_format = DRM_OUTPUT_COLOR_FORMAT_RGB444;\n'
+                     '    cs.hdmi.tmds_char_rate = drm_hdmi_compute_mode_clock(&crtc_state.adjusted_mode, 8, '
+                     'DRM_OUTPUT_COLOR_FORMAT_RGB444);\n'
+                     '    the_hdmi.output_bpc = 8; the_hdmi.output_format = DRM_OUTPUT_COLOR_FORMAT_RGB444; '
+                     'the_hdmi.scdc_enabled = true;\n'
+                     '    the_hdmi.connector.display_info.is_hdmi = %d;\n'
+                     '    the_hdmi.connector.display_info.hdmi.scdc.supported = %d;\n'
+                     '    the_hdmi.connector.display_info.hdmi.scdc.scrambling.supported = %d;\n'
+                     '    the_crtc_state.assigned_channel = %d; the_crtc_state.mm.start = 43;\n'
+                     % (is_hdmi, scrambles, scrambles, port))
+        lines.append('    printf("B Modeset%s%d%s\\n"); vc4_crtc_atomic_enable(&the_crtc.base, 0);\n'
+                     '    vc4_crtc_disable(&the_crtc.base, &the_encoder.base, 0, %d); printf("E\\n");\n'
+                     % (name, port, step, port))
+    lines.append('  }\n')
     return ''.join(lines)
 
 
@@ -808,7 +994,13 @@ FOURCC = {'XRGB8888': 'XR24', 'ARGB8888': 'AR24', 'XBGR8888': 'XB24', 'ABGR8888'
 def plane_inputs_text():
     """What the plane, allocator and commit scenarios set, for the
     Pascal side to set the same."""
-    out = ['  TestModeWidth = %d;\n  TestModeHeight = %d;\n  TestModeClock = %d;\n  TestModeHtotal = %d;\n'
+    out = ['  TestPacketCount = %d;\n  TestPackets: array[0..TestPacketCount - 1] of THdmiPacket = (\n' % len(TEST_PACKETS)]
+    rows = []
+    for kind, data in TEST_PACKETS:
+        padded = data + [0] * (0x24 - len(data))
+        rows.append('    (Kind: $%02X; Length: %d; Bytes: (%s))' % (kind, len(data), ', '.join(str(v) for v in padded)))
+    out.append(',\n'.join(rows) + ');\n')
+    out += ['  TestModeWidth = %d;\n  TestModeHeight = %d;\n  TestModeClock = %d;\n  TestModeHtotal = %d;\n'
            '  TestModeVtotal = %d;\n' % PLANE_MODE]
     out.append('  TestPlaneCount = %d;\n' % len(PLANES))
     out.append('  TestPlanes: array[0..TestPlaneCount - 1] of TTestPlane = (\n')
@@ -850,6 +1042,14 @@ def plane_inputs_text():
         for name, commits in COMMITS:
             out.append("  CommitCase('%s%s', %s, Test%s, Test%sCommits, Linux%s%s, Linux%s%sCount);\n"
                        % (name, step, 'True' if step == 'D' else 'False', name, name, name, step, name, step))
+    for name, port, step, is_hdmi, scrambles in MODESETS:
+        entry = [m for m in MODES if m[0] == name][0]
+        out.append("  ModesetCase('Modeset%s%d%s', Mode(%s), %d, %s, %s, %s, LinuxModeset%s%d%s, LinuxModeset%s%d%sCount);\n"
+                   % (name, port, step, ', '.join(str(v) for v in entry[1:]), port,
+                      'True' if step == 'D' else 'False', 'True' if is_hdmi else 'False',
+                      'True' if scrambles else 'False', name, port, step, name, port, step))
+    for step in ('C', 'D'):
+        out.append("  ResumeCase('HdmiResume%s', LinuxHdmiResume%s, LinuxHdmiResume%sCount);\n" % (step, step, step))
     out.append('end;\n')
     return ''.join(out)
 

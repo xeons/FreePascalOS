@@ -33,6 +33,21 @@
     StartHvsChannel       vc6_hvs_init_channel
     StopHvsChannel        __vc6_hvs_stop_channel
     UploadHvsKernel       vc4_hvs_upload_linear_kernel
+    ResetHdmi             vc5_hdmi_reset (after the reset line)
+    ResumeHdmi, SuspendHdmi  vc4_hdmi_runtime_resume and _suspend
+    ConfigureHdmiBeforeCrtc  vc4_hdmi_encoder_pre_crtc_configure
+    EnableHdmiBeforeCrtc  vc4_hdmi_encoder_pre_crtc_enable
+    EnableHdmiAfterCrtc   vc4_hdmi_encoder_post_crtc_enable
+    DisableHdmiAfterCrtc  vc4_hdmi_encoder_post_crtc_disable
+    PowerDownHdmi         vc4_hdmi_encoder_post_crtc_powerdown
+    WriteHdmiInfoframe    vc4_hdmi_write_infoframe
+    RecenterHdmiFifo      vc4_hdmi_recenter_fifo
+    HdmiSinkPresent       vc5_hdmi_hp_detect
+    EnableCrtcOutput      vc4_crtc_atomic_enable after the vblank's start
+    DisableCrtcOutput     vc4_crtc_disable
+
+  The clocks, the sink's SCDC, the reset line and the sleeps go through
+  a TVc4HdmiServices; CEC is not done (its clock divider is left).
 
   The registers are reached through a TRegisterAccess: the driver's
   reads and writes the memory-mapped blocks, the test's a register file.
@@ -47,7 +62,8 @@ unit Drivers.Vc4Program;
 interface
 
 uses
-  Abi.Graphics;
+  Abi.Graphics,
+  Drivers.Vc4Registers;
 
 const
   { DRM_MODE_FLAG_DBLCLK (not in the ABI's list: no mode programs see
@@ -109,6 +125,52 @@ type
 
 {$i Drivers.Vc4Tables.inc}
 
+type
+  { The HDMI port's clocks (vc4_hdmi's hsm_clock, pixel_clock,
+    pixel_bvb_clock, audio_clock) and what is done to them. }
+  TVc4HdmiClock = (Vc4ClockHsm, Vc4ClockPixel, Vc4ClockPixelBvb, Vc4ClockAudio);
+  TVc4ClockOperation = (Vc4ClockSetMinimum, Vc4ClockSetRate, Vc4ClockEnable, Vc4ClockDisable);
+  { False: the clock refused (Linux logs and gives up the step). }
+  TVc4ClockRoutine = function(Context: Pointer; Clock: TVc4HdmiClock; Operation: TVc4ClockOperation;
+    Hertz: QWord): Boolean;
+  { drm_scdc_set_high_tmds_clock_ratio (Ratio True) or
+    drm_scdc_set_scrambling (Ratio False) over the port's DDC. }
+  TVc4ScdcRoutine = procedure(Context: Pointer; Ratio, Enable: Boolean);
+  TVc4DelayRoutine = procedure(Context: Pointer; Microseconds: LongWord);
+  { reset_control_reset on the port's DVP reset line. }
+  TVc4ResetRoutine = procedure(Context: Pointer);
+  { What the HDMI routines do besides registers: the driver's are the
+    firmware's clocks, the DDC and the kernel's sleeps; the test's
+    record. }
+  TVc4HdmiServices = record
+    Context: Pointer;
+    Clock: TVc4ClockRoutine;
+    Scdc: TVc4ScdcRoutine;
+    Delay: TVc4DelayRoutine;
+    Reset: TVc4ResetRoutine;
+  end;
+
+  { An infoframe as hdmi_infoframe_pack packs it: its type (0x81
+    vendor, 0x82 AVI, 0x83 SPD, 0x84 audio, 0x87 HDR) and bytes. }
+  THdmiPacket = record
+    Kind: Byte;
+    Length: LongWord;
+    Bytes: array[0..HdmiPacketStride - 1] of Byte;
+  end;
+
+  { The mode an HDMI port is set to: the timings, the TMDS character
+    rate (drm_hdmi_compute_mode_clock), the bits per component and
+    range, whether the sink is HDMI (not DVI), and whether it scrambles
+    (vc4_hdmi_supports_scrambling: SCDC and scrambling in its EDID). }
+  TVc4HdmiMode = record
+    Timings: TVc4Timings;
+    TmdsHertz: QWord;
+    BitsPerComponent: LongWord;
+    LimitedRange: Boolean;
+    IsHdmi: Boolean;
+    SupportsScrambling: Boolean;
+  end;
+
 procedure TimingsOfMode(const Mode: TDrmModeModeinfo; out Timings: TVc4Timings);
 { vc6_phy_get_vco_freq: the VCO's rate for a TMDS rate and its divider. }
 function PhyVcoHertz(TmdsHertz: QWord; out Divider: LongWord): QWord;
@@ -135,10 +197,64 @@ function StopHvsChannel(const Hvs: TRegisterAccess; SteppingD: Boolean; Channel:
   dlist_mm gives it the first room after the bootloader's list). }
 procedure UploadHvsKernel(const List: TRegisterAccess; Start: LongWord);
 
-implementation
+{ --- The HDMI encoder (vc4_hdmi.c) ---------------------------------------- }
 
-uses
-  Drivers.Vc4Registers;
+{ vc5_hdmi_reset after the DVP's reset line was pulsed. }
+procedure ResetHdmi(const Hdmi: TRegisterAccess);
+{ vc4_hdmi_runtime_resume without CEC: False if a clock refused. }
+function ResumeHdmi(const Hdmi: TRegisterAccess; const Services: TVc4HdmiServices): Boolean;
+{ vc4_hdmi_runtime_suspend. }
+procedure SuspendHdmi(const Hdmi: TRegisterAccess; const Services: TVc4HdmiServices);
+{ vc4_hdmi_mode_needs_scrambling. }
+function HdmiModeNeedsScrambling(const Mode: TVc4HdmiMode): Boolean;
+{ vc4_hdmi_encoder_pre_crtc_configure: the clocks, scrambling, the PHY,
+  the scheduler and the timings. False if a clock refused (Linux logs
+  and stops there). Scrambling: set when it was turned on. }
+function ConfigureHdmiBeforeCrtc(const Hdmi: TRegisterAccess; const Mode: TVc4HdmiMode;
+  const Services: TVc4HdmiServices; var Scrambling: Boolean): Boolean;
+{ vc4_hdmi_encoder_pre_crtc_enable. }
+procedure EnableHdmiBeforeCrtc(const Hdmi: TRegisterAccess; const Mode: TVc4HdmiMode);
+{ vc4_hdmi_encoder_post_crtc_enable: video on, HDMI or DVI, the
+  infoframes (drm_atomic_helper_connector_hdmi_update_infoframes's
+  order: AVI, audio, HDR, SPD, vendor) and the FIFO recentred. False if
+  the scheduler did not follow (Linux warns). }
+function EnableHdmiAfterCrtc(const Hdmi: TRegisterAccess; Port: LongWord; const Mode: TVc4HdmiMode;
+  const Packets: array of THdmiPacket; const Services: TVc4HdmiServices): Boolean;
+{ vc4_hdmi_encoder_post_crtc_disable. }
+procedure DisableHdmiAfterCrtc(const Hdmi: TRegisterAccess; Port: LongWord; const Services: TVc4HdmiServices);
+{ vc4_hdmi_encoder_post_crtc_powerdown (Scrambling: it was on). }
+procedure PowerDownHdmi(const Hdmi: TRegisterAccess; Port: LongWord; var Scrambling: Boolean;
+  const Services: TVc4HdmiServices);
+{ vc4_hdmi_stop_packet and vc4_hdmi_write_infoframe: 0, or -ETIMEDOUT
+  (110) negated when the packet did not stop or start. }
+function StopHdmiPacket(const Hdmi: TRegisterAccess; Kind: Byte; Poll: Boolean;
+  const Services: TVc4HdmiServices): LongInt;
+function WriteHdmiInfoframe(const Hdmi: TRegisterAccess; const Packet: THdmiPacket;
+  const Services: TVc4HdmiServices): LongInt;
+{ vc4_hdmi_recenter_fifo: False if it did not say it was done. }
+function RecenterHdmiFifo(const Hdmi: TRegisterAccess; const Services: TVc4HdmiServices): Boolean;
+{ vc5_hdmi_hp_detect. }
+function HdmiSinkPresent(const Hdmi: TRegisterAccess): Boolean;
+
+{ --- The CRTC (vc4_crtc.c) ----------------------------------------------- }
+
+{ vc4_crtc_atomic_enable after drm_crtc_vblank_on: vc4_hvs_atomic_enable
+  (the list installed at ListStart, the channel started), the encoder's
+  pre_crtc_configure, the pixel valve set up and enabled, pre_crtc_enable,
+  video on, post_crtc_enable. False when a step refused. Scrambling: the
+  port's vc4_hdmi.scdc_enabled (True after the driver's start, as
+  vc4_hdmi_bind leaves it for a port above HDMI 1.4's rate). }
+function EnableCrtcOutput(const Hvs, PixelValve, Hdmi: TRegisterAccess; SteppingD: Boolean; Channel,
+  ListStart, Port: LongWord; const Mode: TVc4HdmiMode; const Packets: array of THdmiPacket;
+  const Services: TVc4HdmiServices; var Scrambling: Boolean): Boolean;
+{ vc4_crtc_disable: video off, 20 ms, post_crtc_disable, the pixel
+  valve reset, the channel stopped, post_crtc_powerdown. }
+procedure DisableCrtcOutput(const Hvs, PixelValve, Hdmi: TRegisterAccess; SteppingD: Boolean; Channel,
+  Port: LongWord; var Scrambling: Boolean; const Services: TVc4HdmiServices);
+{ vc4_hvs_install_dlist. }
+procedure InstallHvsList(const Hvs: TRegisterAccess; SteppingD: Boolean; Channel, ListStart: LongWord);
+
+implementation
 
 { VC4_SET_FIELD: the value shifted into the field, what does not fit cut
   off (Linux warns and FIELD_PREP masks). }
@@ -527,6 +643,287 @@ begin
       WriteRegister(List, (Start + Index) * 4, HvsFilterKernel[Index])
     else
       WriteRegister(List, (Start + Index) * 4, HvsFilterKernel[HvsKernelWords - Index - 1]);
+end;
+
+{ --- The HDMI encoder ------------------------------------------------------- }
+
+const
+  { vc4_hdmi.c's HSM_MIN_CLOCK_FREQ and HDMI_14_MAX_TMDS_CLK. }
+  HsmMinimumHertz = 120000000;
+  Hdmi14MaximumTmdsHertz = 340 * 1000 * 1000;
+  ErrorTimedOut = -110;
+
+{ wait_for(COND, Milliseconds): polls each millisecond. }
+function WaitForBits(const Access: TRegisterAccess; Register, Mask: LongWord; WantSet: Boolean;
+  Milliseconds: LongWord; const Services: TVc4HdmiServices): Boolean;
+var
+  Waited: LongWord;
+begin
+  Waited := 0;
+  repeat
+    if ((ReadRegister(Access, Register) and Mask) <> 0) = WantSet then
+      Exit(True);
+    if Waited >= Milliseconds then
+      Exit(False);
+    Services.Delay(Services.Context, 1000);
+    Inc(Waited);
+  until False;
+end;
+
+procedure ResetHdmi(const Hdmi: TRegisterAccess);
+begin
+  WriteRegister(Hdmi, HdmiDvpControl, 0);
+  WriteRegister(Hdmi, HdmiClockStop, ReadRegister(Hdmi, HdmiClockStop) or HdmiClockStopPixel);
+end;
+
+function ResumeHdmi(const Hdmi: TRegisterAccess; const Services: TVc4HdmiServices): Boolean;
+begin
+  Result := Services.Clock(Services.Context, Vc4ClockHsm, Vc4ClockEnable, 0);
+  if not Result then
+    Exit;
+  Result := Services.Clock(Services.Context, Vc4ClockAudio, Vc4ClockEnable, 0);
+  if not Result then
+  begin
+    Services.Clock(Services.Context, Vc4ClockHsm, Vc4ClockDisable, 0);
+    Exit;
+  end;
+  Services.Reset(Services.Context);
+  ResetHdmi(Hdmi);
+  WriteRegister(Hdmi, HdmiRamPacketConfig, HdmiRamPacketEnable);
+end;
+
+procedure SuspendHdmi(const Hdmi: TRegisterAccess; const Services: TVc4HdmiServices);
+begin
+  WriteRegister(Hdmi, HdmiRamPacketConfig, 0);
+  Services.Clock(Services.Context, Vc4ClockAudio, Vc4ClockDisable, 0);
+  Services.Clock(Services.Context, Vc4ClockHsm, Vc4ClockDisable, 0);
+end;
+
+function HdmiModeNeedsScrambling(const Mode: TVc4HdmiMode): Boolean;
+var
+  Clock: QWord;
+begin
+  Clock := QWord(Mode.Timings.ClockKilohertz) * 1000;
+  if (Mode.Timings.Flags and ModeFlagDoubleClock) <> 0 then
+    Clock := Clock * 2;
+  Clock := (Clock * Mode.BitsPerComponent + 4) div 8;
+  Result := Clock > Hdmi14MaximumTmdsHertz;
+end;
+
+function ConfigureHdmiBeforeCrtc(const Hdmi: TRegisterAccess; const Mode: TVc4HdmiMode;
+  const Services: TVc4HdmiServices; var Scrambling: Boolean): Boolean;
+var
+  HsmHertz: QWord;
+  BvbHertz: QWord;
+begin
+  HsmHertz := (Mode.TmdsHertz div 100) * 101;
+  if HsmHertz < HsmMinimumHertz then
+    HsmHertz := HsmMinimumHertz;
+  Result := Services.Clock(Services.Context, Vc4ClockHsm, Vc4ClockSetMinimum, HsmHertz) and
+    Services.Clock(Services.Context, Vc4ClockPixel, Vc4ClockSetRate, Mode.TmdsHertz) and
+    Services.Clock(Services.Context, Vc4ClockPixel, Vc4ClockEnable, 0);
+  if not Result then
+    Exit;
+  if Mode.TmdsHertz > 297000000 then
+    BvbHertz := 300000000
+  else if Mode.TmdsHertz > 148500000 then
+    BvbHertz := 150000000
+  else
+    BvbHertz := 75000000;
+  Result := Services.Clock(Services.Context, Vc4ClockPixelBvb, Vc4ClockSetMinimum, BvbHertz) and
+    Services.Clock(Services.Context, Vc4ClockPixelBvb, Vc4ClockEnable, 0);
+  if not Result then
+  begin
+    Services.Clock(Services.Context, Vc4ClockPixel, Vc4ClockDisable, 0);
+    Exit;
+  end;
+  { vc4_hdmi_enable_scrambling. }
+  if Mode.IsHdmi and Mode.SupportsScrambling and HdmiModeNeedsScrambling(Mode) then
+  begin
+    Services.Scdc(Services.Context, True, True);
+    Services.Scdc(Services.Context, False, True);
+    WriteRegister(Hdmi, HdmiScramblerControl, ReadRegister(Hdmi, HdmiScramblerControl) or HdmiScramblerEnable);
+    Scrambling := True;
+  end;
+  ProgramHdmiPhy(Hdmi, Mode.TmdsHertz);
+  WriteRegister(Hdmi, HdmiSchedulerControl, ReadRegister(Hdmi, HdmiSchedulerControl) or HdmiSchedulerManualFormat or
+    HdmiSchedulerIgnoreVsyncPredicts);
+  ProgramHdmiTimings(Hdmi, Mode.Timings, Mode.BitsPerComponent);
+end;
+
+procedure EnableHdmiBeforeCrtc(const Hdmi: TRegisterAccess; const Mode: TVc4HdmiMode);
+begin
+  ProgramHdmiRgbCsc(Hdmi, Mode.LimitedRange);
+  WriteRegister(Hdmi, HdmiFifoControl, HdmiFifoMasterSlaveN);
+end;
+
+function StopHdmiPacket(const Hdmi: TRegisterAccess; Kind: Byte; Poll: Boolean;
+  const Services: TVc4HdmiServices): LongInt;
+var
+  Bit: LongWord;
+begin
+  Result := 0;
+  Bit := LongWord(1) shl ((Kind - $80) and 31);
+  WriteRegister(Hdmi, HdmiRamPacketConfig, ReadRegister(Hdmi, HdmiRamPacketConfig) and not Bit);
+  if Poll and not WaitForBits(Hdmi, HdmiRamPacketStatus, Bit, False, 100, Services) then
+    Result := ErrorTimedOut;
+end;
+
+function WriteHdmiInfoframe(const Hdmi: TRegisterAccess; const Packet: THdmiPacket;
+  const Services: TVc4HdmiServices): LongInt;
+var
+  Identifier: LongWord;
+  Register: LongWord;
+  Next: LongWord;
+  Index: LongWord;
+  Buffer: array[0..HdmiPacketStride + 6] of Byte;
+begin
+  if Packet.Length > HdmiPacketStride then
+    Exit(-12);
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  if Packet.Length > 0 then
+    Move(Packet.Bytes[0], Buffer[0], Packet.Length);
+  Result := StopHdmiPacket(Hdmi, Packet.Kind, True, Services);
+  if Result <> 0 then
+    Exit;
+  Identifier := (Packet.Kind - $80) and 31;
+  Register := HdmiRamPacketStart + HdmiPacketStride * Identifier;
+  Next := HdmiRamPacketStart + HdmiPacketStride * (Identifier + 1);
+  Index := 0;
+  while Index < Packet.Length do
+  begin
+    WriteRegister(Hdmi, Register, Buffer[Index] or LongWord(Buffer[Index + 1]) shl 8 or
+      LongWord(Buffer[Index + 2]) shl 16);
+    Inc(Register, 4);
+    WriteRegister(Hdmi, Register, Buffer[Index + 3] or LongWord(Buffer[Index + 4]) shl 8 or
+      LongWord(Buffer[Index + 5]) shl 16 or LongWord(Buffer[Index + 6]) shl 24);
+    Inc(Register, 4);
+    Inc(Index, 7);
+  end;
+  while Register < Next do
+  begin
+    WriteRegister(Hdmi, Register, 0);
+    Inc(Register, 4);
+  end;
+  WriteRegister(Hdmi, HdmiRamPacketConfig, ReadRegister(Hdmi, HdmiRamPacketConfig) or
+    (LongWord(1) shl Identifier));
+  if not WaitForBits(Hdmi, HdmiRamPacketStatus, LongWord(1) shl Identifier, True, 100, Services) then
+    Result := ErrorTimedOut;
+end;
+
+function RecenterHdmiFifo(const Hdmi: TRegisterAccess; const Services: TVc4HdmiServices): Boolean;
+var
+  Drift: LongWord;
+begin
+  Drift := ReadRegister(Hdmi, HdmiFifoControl) and HdmiFifoValidWriteMask;
+  WriteRegister(Hdmi, HdmiFifoControl, Drift and not HdmiFifoRecenter);
+  WriteRegister(Hdmi, HdmiFifoControl, Drift or HdmiFifoRecenter);
+  Services.Delay(Services.Context, 1000);
+  WriteRegister(Hdmi, HdmiFifoControl, Drift and not HdmiFifoRecenter);
+  WriteRegister(Hdmi, HdmiFifoControl, Drift or HdmiFifoRecenter);
+  Result := WaitForBits(Hdmi, HdmiFifoControl, HdmiFifoRecenterDone, True, 1, Services);
+end;
+
+function EnableHdmiAfterCrtc(const Hdmi: TRegisterAccess; Port: LongWord; const Mode: TVc4HdmiMode;
+  const Packets: array of THdmiPacket; const Services: TVc4HdmiServices): Boolean;
+var
+  Control: LongWord;
+  Index: LongInt;
+begin
+  Control := ReadRegister(Hdmi, HdmiVideoControl(Port)) and not (HdmiVideoVsyncLow or HdmiVideoHsyncLow);
+  Control := Control or HdmiVideoEnable or HdmiVideoClearRgb or HdmiVideoUnderflowEnable or
+    HdmiVideoFrameCounterReset or HdmiVideoBlankInsert;
+  if (Mode.Timings.Flags and DrmModeFlagPvsync) = 0 then
+    Control := Control or HdmiVideoVsyncLow;
+  if (Mode.Timings.Flags and DrmModeFlagPhsync) = 0 then
+    Control := Control or HdmiVideoHsyncLow;
+  WriteRegister(Hdmi, HdmiVideoControl(Port), Control);
+  WriteRegister(Hdmi, HdmiVideoControl(Port), ReadRegister(Hdmi, HdmiVideoControl(Port)) and
+    not HdmiVideoBlankPixels);
+  if Mode.IsHdmi then
+  begin
+    WriteRegister(Hdmi, HdmiSchedulerControl, ReadRegister(Hdmi, HdmiSchedulerControl) or HdmiSchedulerModeHdmi);
+    Result := WaitForBits(Hdmi, HdmiSchedulerControl, HdmiSchedulerHdmiActive, True, 1000, Services);
+    for Index := 0 to High(Packets) do
+      WriteHdmiInfoframe(Hdmi, Packets[Index], Services);
+  end
+  else
+  begin
+    WriteRegister(Hdmi, HdmiSchedulerControl, ReadRegister(Hdmi, HdmiSchedulerControl) and
+      not HdmiSchedulerModeHdmi);
+    Result := WaitForBits(Hdmi, HdmiSchedulerControl, HdmiSchedulerHdmiActive, False, 1000, Services);
+  end;
+  RecenterHdmiFifo(Hdmi, Services);
+end;
+
+procedure DisableHdmiAfterCrtc(const Hdmi: TRegisterAccess; Port: LongWord; const Services: TVc4HdmiServices);
+begin
+  WriteRegister(Hdmi, HdmiRamPacketConfig, HdmiRamPacketEnable);
+  WriteRegister(Hdmi, HdmiVideoControl(Port), ReadRegister(Hdmi, HdmiVideoControl(Port)) or HdmiVideoClearRgb);
+  WriteRegister(Hdmi, HdmiVideoControl(Port), ReadRegister(Hdmi, HdmiVideoControl(Port)) or HdmiVideoBlankPixels);
+  Services.Delay(Services.Context, 1000);
+end;
+
+procedure PowerDownHdmi(const Hdmi: TRegisterAccess; Port: LongWord; var Scrambling: Boolean;
+  const Services: TVc4HdmiServices);
+begin
+  WriteRegister(Hdmi, HdmiVideoControl(Port), ReadRegister(Hdmi, HdmiVideoControl(Port)) or HdmiVideoBlankPixels);
+  ResetHdmiPhy(Hdmi);
+  { vc4_hdmi_disable_scrambling. }
+  if Scrambling then
+  begin
+    Scrambling := False;
+    WriteRegister(Hdmi, HdmiScramblerControl, ReadRegister(Hdmi, HdmiScramblerControl) and not HdmiScramblerEnable);
+    Services.Scdc(Services.Context, False, False);
+    Services.Scdc(Services.Context, True, False);
+  end;
+  Services.Clock(Services.Context, Vc4ClockPixelBvb, Vc4ClockDisable, 0);
+  Services.Clock(Services.Context, Vc4ClockPixel, Vc4ClockDisable, 0);
+end;
+
+function HdmiSinkPresent(const Hdmi: TRegisterAccess): Boolean;
+begin
+  Result := (ReadRegister(Hdmi, HdmiHotplug) and HdmiHotplugConnected) <> 0;
+end;
+
+{ --- The CRTC ------------------------------------------------------------------- }
+
+procedure InstallHvsList(const Hvs: TRegisterAccess; SteppingD: Boolean; Channel, ListStart: LongWord);
+begin
+  WriteRegister(Hvs, HvsChannelRegister(SteppingD, Channel, HvsListPointers(SteppingD)),
+    SetField(ListStart, HvsListPointersHeadMask));
+end;
+
+function EnableCrtcOutput(const Hvs, PixelValve, Hdmi: TRegisterAccess; SteppingD: Boolean; Channel,
+  ListStart, Port: LongWord; const Mode: TVc4HdmiMode; const Packets: array of THdmiPacket;
+  const Services: TVc4HdmiServices; var Scrambling: Boolean): Boolean;
+begin
+  InstallHvsList(Hvs, SteppingD, Channel, ListStart);
+  StartHvsChannel(Hvs, SteppingD, Channel, Mode.Timings, False);
+  Result := ConfigureHdmiBeforeCrtc(Hdmi, Mode, Services, Scrambling);
+  ProgramPixelValve(PixelValve, Mode.Timings);
+  WriteRegister(PixelValve, PixelValveControl, ReadRegister(PixelValve, PixelValveControl) or PixelValveControlEnable);
+  EnableHdmiBeforeCrtc(Hdmi, Mode);
+  WriteRegister(PixelValve, PixelValveVerticalControl, ReadRegister(PixelValve, PixelValveVerticalControl) or
+    PixelValveVerticalVideoEnable);
+  if not EnableHdmiAfterCrtc(Hdmi, Port, Mode, Packets, Services) then
+    Result := False;
+end;
+
+procedure DisableCrtcOutput(const Hvs, PixelValve, Hdmi: TRegisterAccess; SteppingD: Boolean; Channel,
+  Port: LongWord; var Scrambling: Boolean; const Services: TVc4HdmiServices);
+var
+  Waits: TVc4HdmiServices;
+begin
+  WriteRegister(PixelValve, PixelValveVerticalControl, ReadRegister(PixelValve, PixelValveVerticalControl) and
+    not PixelValveVerticalVideoEnable);
+  Waits := Services;
+  WaitForBits(PixelValve, PixelValveVerticalControl, PixelValveVerticalVideoEnable, False, 1, Waits);
+  Services.Delay(Services.Context, 20000);
+  DisableHdmiAfterCrtc(Hdmi, Port, Services);
+  ResetPixelValve(PixelValve);
+  StopHvsChannel(Hvs, SteppingD, Channel);
+  PowerDownHdmi(Hdmi, Port, Scrambling, Services);
 end;
 
 end.
