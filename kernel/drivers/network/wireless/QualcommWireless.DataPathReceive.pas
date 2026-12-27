@@ -301,8 +301,8 @@ begin
   Header := Data;
   FrameControl := ReadWord(Header);
   HeaderLength := Ath11kIeee80211HeaderLength(FrameControl);
-  Move(Header[DestinationOffset(FrameControl)], Destination[0], 6);
-  Move(Header[SourceOffset(FrameControl)], Source[0], 6);
+  MoveMemory(@Destination[0], @Header[DestinationOffset(FrameControl)], 6);
+  MoveMemory(@Source[0], @Header[SourceOffset(FrameControl)], 6);
   { skb_pull of the decapped header. }
   Inc(Data, HeaderLength);
   Dec(Length, HeaderLength);
@@ -328,14 +328,14 @@ begin
     QosControl := Tid;
     if MeshControl then
       QosControl := QosControl or Ieee80211QosControlMeshControlPresent;
-    Move(Header^, DecapHeader[0], HeaderLength);
+    MoveMemory(@DecapHeader[0], Header, HeaderLength);
   end;
   if not IvStripped then
   begin
     CryptoLength := Ath11kDpCryptoParameterLength(EncryptType);
     Dec(Data, CryptoLength);
     Inc(Length, CryptoLength);
-    Move(Header[HeaderLength], Data^, CryptoLength);
+    MoveMemory(Data, @Header[HeaderLength], CryptoLength);
   end;
   if not FirstMsdu then
   begin
@@ -344,17 +344,17 @@ begin
     WriteWord(Data, QosControl);
     Dec(Data, HeaderLength);
     Inc(Length, HeaderLength);
-    Move(DecapHeader[0], Data^, HeaderLength);
+    MoveMemory(Data, @DecapHeader[0], HeaderLength);
     Exit;
   end;
   Dec(Data, HeaderLength);
   Inc(Length, HeaderLength);
-  Move(Header^, Data^, HeaderLength);
+  MoveMemory(Data, Header, HeaderLength);
   { The received header has another DA, and with four addresses maybe
     another SA. }
   FrameControl := ReadWord(Data);
-  Move(Destination[0], Data[DestinationOffset(FrameControl)], 6);
-  Move(Source[0], Data[SourceOffset(FrameControl)], 6);
+  MoveMemory(@Data[DestinationOffset(FrameControl)], @Destination[0], 6);
+  MoveMemory(@Data[SourceOffset(FrameControl)], @Source[0], 6);
 end;
 
 function Attention(var Receive: TAth11kDpReceive; Descriptor: PByte): PRxAttention; inline;
@@ -544,7 +544,7 @@ var
   Length: LongWord;
   Failed: Boolean;
 begin
-  FillChar(Receive.Status, SizeOf(Receive.Status), 0);
+  ZeroMemory(@Receive.Status, SizeOf(Receive.Status));
   Size := Receive.DescriptorSize;
   Index := 0;
   while Index < Receive.BufferCount do
@@ -597,7 +597,7 @@ begin
         end
         else
         begin
-          Move(Descriptor[Size + L3Pad], Data^, MsduLength);
+          MoveMemory(Data, @Descriptor[Size + L3Pad], MsduLength);
           Length := MsduLength;
         end;
       end
@@ -607,7 +607,7 @@ begin
         FirstLength := DpRxBufferSize - (Size + L3Pad);
         if MsduLength <= FirstLength then
         begin
-          Move(Descriptor[Size + L3Pad], Data^, MsduLength);
+          MoveMemory(Data, @Descriptor[Size + L3Pad], MsduLength);
           Length := MsduLength;
         end
         else if MsduLength > Ath11kReceiveWorkSize - Ath11kReceiveHeadRoom then
@@ -621,7 +621,7 @@ begin
           Receive.Buffers[Index].FirstMsdu := Receive.Operations^.RxDescGetFirstMsdu(LastDescriptor);
           Receive.Buffers[Index].LastMsdu := Receive.Operations^.RxDescGetLastMsdu(LastDescriptor);
           Receive.Operations^.RxDescCopyAttnEndTlv(Descriptor, LastDescriptor);
-          Move(Descriptor[Size + L3Pad], Data^, FirstLength);
+          MoveMemory(Data, @Descriptor[Size + L3Pad], FirstLength);
           Length := FirstLength;
           Remaining := MsduLength - FirstLength;
           Part := Index + 1;
@@ -636,7 +636,7 @@ begin
               Failed := True;
               Break;
             end;
-            Move(Receive.Buffers[Part].Data[Size], Data[Length], FirstLength);
+            MoveMemory(@Data[Length], @Receive.Buffers[Part].Data[Size], FirstLength);
             Inc(Length, FirstLength);
             Dec(Remaining, FirstLength);
             Inc(Part);

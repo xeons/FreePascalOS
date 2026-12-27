@@ -93,7 +93,12 @@ uses
   QualcommWireless.WmiCommands,
   QualcommWireless.WmiEvents,
   QualcommWireless.Mac,
+  QualcommWireless.DataPathTransmit,
+  QualcommWireless.DataPathReceive,
+  QualcommWireless.ReceiveQueues,
   Kernel.Mutex,
+  Kernel.SpinLock,
+  Kernel.PriorityLevel,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -184,6 +189,14 @@ type
     Wmi: TAth11kWmi;
     DataPath: TAth11kDataPath;
     ReceiveChunks: array[0..MaximumReceiveChunks - 1] of TReceiveChunk;
+    { The data path at run time (dp_tx.c, dp_rx.c) once the pdevs are
+      allocated; TransmitLock is the TCL rings' and the slots'. }
+    Transmit: TAth11kDpTransmit;
+    Receive: TAth11kDpReceive;
+    TransmitLock: TSpinLock;
+    DataPathRunning: Boolean;
+    HttUnhandled: QWord;
+    PpduStatsMessages: QWord;
     { The radio (mac.c) once WMI is up; a regulatory event that came
       before it, kept (ab->reg_info_store). }
     Mac: TAth11kMac;
@@ -558,7 +571,25 @@ var
 begin
   Device := PQualcommDevice(Context);
   if Handler = Ath11kCopyEngineHandlerHtcRxCompletionHandler then
-    Ath11kHtcReceive(Device^.Htc, Data, Length);
+    Ath11kHtcReceive(Device^.Htc, Data, Length)
+  else if Handler = Ath11kCopyEngineHandlerDpHttHtcT2hMsgHandler then
+    { CE5's recv_cb: ath11k_dp_htt_htc_t2h_msg_handler, no HTC header. }
+    Ath11kHttReceive(Device^.Htt, Data, Length);
+end;
+
+{ ath11k_dp_service_srng for every group of the one MSI: the TCL
+  completion rings, the WBM error ring, the REO destination rings; then
+  the shadow timers. }
+procedure ServiceDataPath(Device: PQualcommDevice);
+var
+  Ring: Integer;
+begin
+  for Ring := 0 to Integer(Device^.DataPath.HalParameters^.TransmitRingCount) - 1 do
+    Ath11kDpTransmitCompletion(Device^.Transmit, Ring);
+  Ath11kDpProcessWbmErrors(Device^.Receive, Ath11kReceiveBudget);
+  for Ring := 0 to DpReoDstRingMax - 1 do
+    Ath11kDpProcessReceive(Device^.Receive, Ring, Ath11kReceiveBudget);
+  Ath11kDpShadowTimers(Device^.Transmit, UptimeMilliseconds);
 end;
 
 function HtcSend(Context: Pointer; Pipe: Integer; Data: PByte; Length: LongWord; TransferId: Word): Integer;
@@ -576,6 +607,8 @@ begin
   QmiPump(Context, Milliseconds);
   if Device^.EnginesReady then
     Ath11kCopyEngineServiceAll(Device^.Engines);
+  if Device^.DataPathRunning then
+    ServiceDataPath(Device);
 end;
 
 procedure HtcPollSendCompleted(Context: Pointer; Pipe: Integer);
@@ -666,6 +699,111 @@ begin
 end;
 
 { ath11k_dp_alloc's ab->dp before the first ring. }
+{ ath11k_dp_htt_htc_t2h_msg_handler's messages other than the
+  version's. }
+procedure HttMessage(Context: Pointer; MessageType: LongWord; Data: PByte; Length: LongWord);
+var
+  Device: PQualcommDevice;
+begin
+  Device := PQualcommDevice(Context);
+  if not Device^.DataPathRunning then
+    Exit;
+  if Ath11kDpHttPeerMessage(Device^.Transmit, MessageType, Data, Length) then
+    Exit;
+  case MessageType of
+    HttT2hMsgTypePpduStatsInd:
+      { ath11k_htt_pull_ppdu_stats: the per-peer rates are not read yet. }
+      Inc(Device^.PpduStatsMessages);
+    HttT2hMsgTypePktlog, HttT2hMsgTypeExtStatsConf, HttT2hMsgTypeBkpressureEventInd:
+      { debugfs, pktlog and the back-pressure report only. };
+  else
+    Inc(Device^.HttUnhandled);
+    ReportNumber(Device, 'htt event not handled: ', MessageType);
+  end;
+end;
+
+function DataPathLock(Context: Pointer): LongWord;
+begin
+  Result := AcquireSpinLock(PQualcommDevice(Context)^.TransmitLock);
+end;
+
+procedure DataPathUnlock(Context: Pointer; Previous: LongWord);
+begin
+  ReleaseSpinLock(PQualcommDevice(Context)^.TransmitLock, TPriorityLevel(Previous));
+end;
+
+function DataPathMilliseconds(Context: Pointer): QWord;
+begin
+  Result := UptimeMilliseconds;
+end;
+
+procedure DataPathRoomAgain(Context: Pointer);
+begin
+  if PQualcommDevice(Context)^.Wireless <> nil then
+    WirelessTransmitReady(PQualcommDevice(Context)^.Wireless);
+end;
+
+procedure DataPathReport(Context: Pointer; Text: PChar; Value: Int64);
+begin
+  ReportNumber(PQualcommDevice(Context), Text, Value);
+end;
+
+{ ath11k_dp_rx_deliver_msdu: the frame to the wireless layer with
+  ieee80211_rx_status's flags as the layer has them. }
+procedure DataPathDeliver(Context: Pointer; Frame: PByte; Length: LongWord; const Info: TAth11kReceiveInfo);
+var
+  Device: PQualcommDevice;
+  Receive: TWirelessReceiveInfo;
+begin
+  Device := PQualcommDevice(Context);
+  if Device^.Wireless = nil then
+    Exit;
+  ZeroMemory(@Receive, SizeOf(Receive));
+  Receive.Frequency := Info.Frequency;
+  if (Info.Flags and Ath11kReceiveDecrypted) <> 0 then
+  begin
+    Receive.Flags := ReceiveDecrypted;
+    if (Info.Flags and Ath11kReceivePnValidated) <> 0 then
+      Receive.Flags := Receive.Flags or ReceiveReplayChecked;
+    if (Info.Flags and Ath11kReceiveIvStripped) = 0 then
+      Receive.Flags := Receive.Flags or ReceiveSecurityHeaderPresent;
+  end;
+  WirelessFrameReceived(Device^.Wireless, Frame, Length, Receive);
+end;
+
+{ The transmit and receive sides of the data path at run time, once the
+  pdevs are allocated. }
+function StartDataPath(Device: PQualcommDevice): Integer;
+var
+  TransmitPlatform: TAth11kDpTransmitPlatform;
+  ReceivePlatform: TAth11kDpReceivePlatform;
+begin
+  InitializeSpinLock(Device^.TransmitLock);
+  ZeroMemory(@TransmitPlatform, SizeOf(TransmitPlatform));
+  TransmitPlatform.Context := Device;
+  TransmitPlatform.Lock := @DataPathLock;
+  TransmitPlatform.Unlock := @DataPathUnlock;
+  TransmitPlatform.Milliseconds := @DataPathMilliseconds;
+  TransmitPlatform.RoomAgain := @DataPathRoomAgain;
+  TransmitPlatform.Report := @DataPathReport;
+  Result := Ath11kDpTransmitInitialize(Device^.Transmit, TransmitPlatform, @Device^.DataPath);
+  if Result <> 0 then
+    Exit;
+  ZeroMemory(@ReceivePlatform, SizeOf(ReceivePlatform));
+  ReceivePlatform.Context := Device;
+  ReceivePlatform.Deliver := @DataPathDeliver;
+  ReceivePlatform.Report := @DataPathReport;
+  Ath11kDpReceiveInitialize(Device^.Receive, ReceivePlatform, @Device^.DataPath, @Device^.Transmit,
+    Device^.Tables^.Operations, Device^.Parameters^.HalDescriptorSize);
+  Device^.DataPathRunning := True;
+  Result := 0;
+end;
+
+function PpduStatsRequest(Context: Pointer): Integer;
+begin
+  Result := Ath11kDpPpduStatsRequest(PQualcommDevice(Context)^.DataPath, 0, HttPpduStatsTagDefault);
+end;
+
 procedure InitializeDataPath(Device: PQualcommDevice);
 var
   Platform: TAth11kDpPlatform;
@@ -764,7 +902,7 @@ var
   Index: Integer;
 begin
   Parameters := Device^.Parameters;
-  Result := Ath11kHttConnect(Device^.Htt, @Device^.Htc, Device, nil);
+  Result := Ath11kHttConnect(Device^.Htt, @Device^.Htc, Device, @HttMessage);
   if Result <> 0 then
   begin
     ReportNumber(Device, 'failed to connect to HTT: ', Result);
@@ -1118,6 +1256,7 @@ begin
   Platform.Pump := @MacPump;
   Platform.Milliseconds := @MacMilliseconds;
   Platform.Random := @MacRandom;
+  Platform.PpduStatsRequest := @PpduStatsRequest;
   Ath11kMacInitialize(Device^.Mac, Platform, @Device^.Wmi, 0, Device^.Parameters^.SinglePdevOnly,
     Device^.Parameters^.IdlePowerSave, Device^.Parameters^.CurrentCountryCodeSupport);
   { ath11k_regd_update: the rules of the initialization. }
@@ -1301,12 +1440,23 @@ end;
 
 { ath11k_pci_power_down. }
 procedure PowerDown(Device: PQualcommDevice);
+var
+  Index: Integer;
 begin
   { ath11k_core_deinit's ath11k_dp_pdev_free, ath11k_dp_pdev_reo_cleanup
     and ath11k_dp_free, after the copy engines stop below. }
   if Device^.EnginesReady then
     Ath11kCopyEngineCleanupPipes(Device^.Engines);
   Device^.EnginesReady := False;
+  { ath11k_dp_free's tx_ring buffers (the slots) with the rings. }
+  if Device^.DataPathRunning then
+  begin
+    Device^.DataPathRunning := False;
+    Ath11kDpTransmitFlush(Device^.Transmit);
+    for Index := 0 to Ath11kMaximumPeers - 1 do
+      Ath11kPeerFreeTids(Device^.Transmit, Device^.Transmit.Peers[Index]);
+    Ath11kDpTransmitFree(Device^.Transmit);
+  end;
   Ath11kDpPdevFree(Device^.DataPath);
   Ath11kDpPdevReoCleanup(Device^.DataPath);
   Ath11kDpFree(Device^.DataPath);
@@ -1437,7 +1587,12 @@ begin
     ReportNumber(Device, 'failed to attach DP pdev: ', Status);
     Exit;
   end;
-  Report(Device, 'the data path at run time (dp_rx.c, dp_tx.c) is not written yet: scanning only');
+  Status := StartDataPath(Device);
+  if Status <> 0 then
+  begin
+    ReportNumber(Device, 'failed to start the data path: ', Status);
+    Exit;
+  end;
   RunStation(Device);
 end;
 

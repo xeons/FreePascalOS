@@ -127,9 +127,32 @@ MHI) are in the generated parameter table but have no bus driver.
   `ath11k_mac_op_add_interface` for a station, `ath11k_mac_op_hw_scan`
   with `ath11k_start_scan`, the stop, abort and timeout, `ath11k_scan_event`'s
   state machine, `ath11k_mgmt_rx_event` into frames for the wireless
-  layer; waits, frames and the scan's end through a platform record).
+  layer; waits, frames and the scan's end through a platform record),
+  `QualcommWireless.DataPathTransmit` (`dp_tx.c` at run time:
+  `ath11k_dp_tx` for native Wi-Fi data frames, each copied into a DMA
+  slot whose index is the descriptor's MSDU id, the QoS control dropped
+  as `ath11k_dp_tx_encap_nwifi` does, `hal_tx.c`'s
+  `ath11k_hal_tx_cmd_desc_setup` after the entry's TLV header, the ring
+  retry, `ath11k_dp_shadow_start_timer`; the completion handler with
+  `ath11k_dp_tx_status_parse` and the HTT completion's statuses; the
+  shadow timers' handler; `ath11k_dp_tx_htt_h2t_ppdu_stats_req`;
+  `ath11k_dp_vdev_tx_attach`'s TCL metadata and address search; the
+  peer list of `peer.c` from HTT's peer map and unmap messages; may be
+  called at dispatch level for a frame: the platform's lock, no logging),
+  `QualcommWireless.DataPathReceive` (`dp_rx.c` at run time:
+  `ath11k_dp_process_rx` over a REO destination ring, the MSDU's buffers
+  by cookie, `ath11k_dp_rx_msdu_coalesce`, `ath11k_dp_rx_h_ppdu`'s band
+  and frequency, `ath11k_dp_rx_h_mpdu`'s encryption type and flags,
+  `ath11k_dp_rx_h_undecap_nwifi`, the replenish; the WBM error ring's
+  buffers taken back and counted), `QualcommWireless.ReceiveQueues`
+  (`hal_rx.c`'s REO queue descriptor size and set-up,
+  `ath11k_peer_rx_tid_setup`'s first set-up, `ath11k_dp_peer_setup`).
 - Kernel: `Drivers.QualcommWireless` (PCI, MSI, DMA, firmware files, the
-  thread).
+  thread; the data path serviced on the thread after the copy engines:
+  TCL completions, WBM errors, the REO destination rings, the shadow
+  timers; CE5's HTT messages to `QualcommWireless.Htt`, its peer
+  messages to the peer list; the received frames to the wireless layer
+  with ieee80211_rx_status's flags as the layer's).
 
 ### Bring-up
 
@@ -201,9 +224,12 @@ MHI) are in the generated parameter table but have no bus driver.
    registered: N + N + N channels; scanning only`) and the thread loops:
    the interrupt's work every 100 ms or on the MSI, the wireless layer's
    requests (its routines wait on the thread: scan, cancel), the scan's
-   timeout. Joining, keys and frames to send are refused with the
-   reason (`join refused: connecting ... is not written yet`) until the
-   data path at run time and the connection are written (below).
+   timeout. Before the radio starts the data path at run time begins
+   (`failed to start the data path` if the slots' DMA is not there):
+   `ath11k_mac_op_start`'s PPDU stats request goes out with
+   HTT_PPDU_STATS_TAG_DEFAULT. Joining, keys and frames to send are
+   refused with the reason (`join refused: connecting ... is not written
+   yet`) until the connection is written (below).
 
 One thread does all of it. The MSI handler only queues a deferred call;
 the deferred call signals the thread's event; every wait of MHI, the
@@ -220,8 +246,6 @@ ath11k 03:00.0 17cb:1103: ath11k: board_id 0xff
 ath11k 03:00.0 17cb:1103: firmware ready: wcn6855 hw2.1, chip_id 0x2, board_id 0xff, fw_version 0x110cffff
 ath11k 03:00.0 17cb:1103: htc ready: 1 credits of 1792 bytes
 ath11k 03:00.0 17cb:1103: wmi ready: xx:xx:xx:xx:xx:xx, radios 1, rf chains 2, htt 3.N
-ath11k 03:00.0 17cb:1103: the data path at run time (dp_rx.c, dp_tx.c) is not written yet: scanning only
-ath11k 03:00.0 17cb:1103: the PPDU stats request waits for the data path at run time: 0
 ath11k 03:00.0 17cb:1103: the monitor status ring's default filter waits for the data path at run time: 0
 ath11k 03:00.0 17cb:1103: adapter registered: N + N + N channels; scanning only (connecting is not written yet)
 ```
@@ -229,7 +253,13 @@ ath11k 03:00.0 17cb:1103: adapter registered: N + N + N channels; scanning only 
 `could not load ath11k/.../amss.bin (make wifi-firmware, then make
 system-disk)` when the firmware is missing; `no board data for` with the
 name it looked for; `firmware crashed: MHI_CB_EE_RDDM` when the firmware
-dies (no recovery yet). On the way after firmware ready a step that
+dies (no recovery yet). The data path's warnings are Linux's
+(`tx completion for unknown msdu_id`, `htt tx completion for unknown
+msdu_id`, `Unknown htt tx status`, `peer-unmap-event: unknown peer id`,
+`frame rx with invalid buf_id`, `msdu len not valid`, `msdu_done bit in
+attention is not set`, `invalid msdu len`) with the number; an HTT
+message the driver does not read says `htt event not handled:` with its
+type. On the way after firmware ready a step that
 fails says what Linux's would (`failed to start firmware`, `failed to
 connect to HTC`, `failed to receive wmi service ready event`, `failed to
 send wmi init cmd`, `failed to receive wmi unified ready event`, `failed
@@ -334,6 +364,22 @@ the repository.
   cancelled one, one past its time that the firmware never answers, one
   never started.
 
+- `WirelessTest.QualcommDataPathRuntime` (`WirelessTest.QualcommDpRuntimeTrace.inc`,
+  made by `qualcomm_dp_trace.py` from Linux's own functions compiled on
+  the host): three TCL data commands of `ath11k_hal_tx_cmd_desc_setup`,
+  four WBM release entries through `ath11k_dp_tx_status_parse`, two
+  peer map addresses of `ath11k_dp_get_mac_addr`, two PPDU stats
+  requests (one and two RXDMAs) and six REO queue descriptors of
+  `ath11k_hal_reo_qdesc_setup` (non-QoS and QoS TIDs, windows 0 to 256,
+  sequence numbers past 4095, WPA PN checks), byte for byte. Then a
+  modelled WCN6855: a QoS data frame enqueued (the TCL entry's fields,
+  the copy without the QoS control), the shadow timer's two passes, a
+  TQM completion acked with its RSSI, every slot taken and one refused,
+  a firmware completion that gives room again, the peer map (twice),
+  unmap and a message that is not the peer list's; the native Wi-Fi
+  undecap of a first MSDU, a group frame with its CCMP header and a
+  middle A-MSDU subframe.
+
 QEMU has none of these chips; the driver itself is only built and
 loaded by the module tests.
 
@@ -341,17 +387,24 @@ loaded by the module tests.
 
 In Linux's order after the unified ready event:
 
-- The data path at run time: the ext IRQ groups of `pcic.c` on the one
-  MSI serviced by the thread (`ath11k_dp_service_srng`: TX completions,
-  `rx_err`, WBM release, REO destination processing into 802.11 frames
-  with the native Wi-Fi decap, the monitor status reap, RXDMA errors,
-  the refill), `dp_tx.c`'s TCL enqueue, HTT's other T2H messages (peer
-  map and unmap, PPDU stats) and the PPDU stats request, the rest of
-  `hal_rx.c` and `hal_tx.c`, the shadow pointer timers; the scatter
-  WBM idle list (`ath11k_dp_scatter_idle_link_desc_setup`, only for
-  idle lists of 2 MiB and more: none of the PCI chips).
-  The RX descriptor accessors are done (`QualcommWireless.RxDescriptors`);
-  `dp_rx.c`'s processing over them is not.
+- The data path at run time, the rest: the REO exception ring
+  (`ath11k_dp_process_rx_err`: link descriptors back to the WBM idle
+  list, fragments), the WBM error ring's frames (`ath11k_dp_rx_h_null_q_desc`
+  delivers frames that came before their queue, TKIP MIC failures; now
+  they are counted and dropped), the RXDMA error rings, the REO status
+  ring and the REO command ring (`ath11k_hal_reo_cmd_send` with its
+  builders: queue update, cache flush; so `ath11k_peer_rx_tid_reo_update`,
+  `ath11k_peer_rx_tid_delete` and `ath11k_dp_peer_rx_pn_replay_config`,
+  which a WPA2 connection needs before its unicast frames are trusted:
+  the receive side reports their PN as checked, as Linux does once the
+  queue has it), the monitor status ring's default filter and its reap
+  (`ath11k_mac_config_mon_status_default`, `mon_reap_timer`: the RSSI
+  and the PPDU's rate), `ath11k_htt_pull_ppdu_stats` (counted now), the
+  per-frame rates of `ath11k_dp_rx_h_rate`, A-MPDU RX sessions (the
+  wireless layer has no ADDBA hook for SoftMAC drivers), and a modelled
+  REO destination ring with chip descriptors in the host test; the
+  scatter WBM idle list (`ath11k_dp_scatter_idle_link_desc_setup`, only
+  for idle lists of 2 MiB and more: none of the PCI chips).
 - `mac.c`, the connection: the builders and the events' readers are
   written and compared with Linux (`WmiPeerCommands`, `WmiEvents`); left
   is `ath11k_mac_op_sta_state` and `bss_info_changed` driving them

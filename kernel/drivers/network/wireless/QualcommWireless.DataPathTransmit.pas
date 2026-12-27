@@ -541,15 +541,15 @@ begin
     if (Frame[0] and FrameControlSubtypeQos) <> 0 then
     begin
       QosOffset := HeaderLength;
-      Move(Frame^, Data^, QosOffset);
+      MoveMemory(Data, Frame, QosOffset);
       Copied := Length - QosOffset - Ieee80211QosControlLength;
-      Move(Frame[QosOffset + Ieee80211QosControlLength], Data[QosOffset], Copied);
+      MoveMemory(@Data[QosOffset], @Frame[QosOffset + Ieee80211QosControlLength], Copied);
       Copied := Copied + QosOffset;
       Data[0] := Data[0] and not FrameControlSubtypeQos;
     end
     else
     begin
-      Move(Frame^, Data^, Length);
+      MoveMemory(Data, Frame, Length);
       Copied := Length;
     end;
     Transmit.Slots[Ring, Slot].Length := Copied;
@@ -739,7 +739,7 @@ begin
       Descriptor := Ath11kHalDestinationNextEntry(StatusRing^);
       if Descriptor = nil then
         Break;
-      Move(Descriptor^, Transmit.Completions[Count], SizeOf(THalWbmReleaseRing));
+      MoveMemory(@Transmit.Completions[Count], Descriptor, SizeOf(THalWbmReleaseRing));
       Inc(Count);
     end;
     Ath11kHalAccessEnd(Dp^.Hal^, StatusRing^);
@@ -877,7 +877,7 @@ begin
       Peer^.PeerId := PeerId;
       Peer^.AstHash := AstHash;
       Peer^.HardwarePeerId := HardwarePeerId;
-      Move(Address[0], Peer^.Address[0], 6);
+      MoveMemory(@Peer^.Address[0], @Address[0], 6);
       Peer^.PdevIndex := -1;
       Peer^.SecurityType := HalEncryptTypeOpen;
       Peer^.SecurityTypeGroup := HalEncryptTypeOpen;
