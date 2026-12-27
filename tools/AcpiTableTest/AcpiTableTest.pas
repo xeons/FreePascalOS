@@ -150,6 +150,8 @@ begin
     Bytes[Index] := 0;
   for Index := 40 to 44 do
     Bytes[Index] := $FF;
+  { pci_segment, a u16: 00FFh when no PCI device. }
+  Bytes[41] := 0;
   Bytes[48] := 100;                  { 100 ms a count }
   Bytes[52] := $FF; Bytes[53] := 3;  { most 1023 }
   Bytes[56] := 4;                    { least 4 }
@@ -199,6 +201,10 @@ begin
   Bytes[42] := 0;
   CheckNumber(Ord(ParseWdatTable(@Bytes[0], 68 + 6 * 24, Table)), Ord(WdatPciDevice), 'wdat: a PCI device refused');
   Bytes[42] := $FF;
+  Bytes[41] := $FF;
+  CheckNumber(Ord(ParseWdatTable(@Bytes[0], 68 + 6 * 24, Table)), Ord(WdatPciDevice),
+    'wdat: segment FFFFh is not 0xff (a u16)');
+  Bytes[41] := 0;
   Bytes[60] := 0;
   CheckNumber(Ord(ParseWdatTable(@Bytes[0], 68 + 6 * 24, Table)), Ord(WdatNotEnabled), 'wdat: not enabled');
   Bytes[60] := 1;
