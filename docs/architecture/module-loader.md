@@ -217,7 +217,16 @@ first two steps:
 3. the manifest: present, one module, the name asked for, this
    kernel's interface version;
 4. the layout (`layout_and_allocate`) and the block, the allocated
-   sections copied, NOBITS left zero;
+   sections copied, NOBITS left zero. The block's addresses are taken
+   next fit in the module area (`Modules.Area.TakeRange`: from where
+   the last block ended, from the area's start again once its end is
+   reached), so a freed copy's addresses are not given to another copy
+   until the area wraps around. With first fit a later copy was placed
+   over a freed one, and a stale value of the freed copy (a return
+   address after `HandleNvmeInterrupt`'s `QueueDeferredCall`, left in a
+   4096-byte heap block that was given out again without clearing) fell
+   into the new copy's data and kept it at its unload
+   (recovery-pks-qemu-test, once in several runs);
 5. the symbols (`simplify_symbols`): every undefined one from the
    export table, then from the library modules its manifest depends on
    (which must be loaded), weak undefined ones to 0, common symbols refused (FPC
