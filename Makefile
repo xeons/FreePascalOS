@@ -2373,6 +2373,22 @@ $(VC4_TEST): tools/Vc4Test/Vc4Test.pas tools/Vc4Test/Vc4Test.Linux.inc kernel/dr
 vc4-test: $(VC4_TEST)
 	$(VC4_TEST)
 
+# The Pi 5's HDMI DDC buses (Drivers.BrcmstbI2c) against Linux's
+# i2c-brcmstb.c in polling mode, drm_do_probe_ddc_edid and the SCDC
+# helpers compiled on the host with a model of the controller, an E-DDC
+# EEPROM and an SCDC sink: every register access and every result
+# (tools/BrcmstbI2cTest/make-brcmstb-i2c-values.py writes the expected side).
+BRCMSTB_I2C_TEST := build/tools/BrcmstbI2cTest
+$(BRCMSTB_I2C_TEST): tools/BrcmstbI2cTest/BrcmstbI2cTest.pas tools/BrcmstbI2cTest/BrcmstbI2cTest.Linux.inc \
+		kernel/drivers/i2c/Drivers.BrcmstbI2c.pas
+	@mkdir -p build/tools/brcmstb-i2c-test-units
+	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/i2c -Futools/BrcmstbI2cTest -Fitools/BrcmstbI2cTest \
+		-FEbuild/tools -FUbuild/tools/brcmstb-i2c-test-units $<
+
+.PHONY: brcmstb-i2c-test
+brcmstb-i2c-test: $(BRCMSTB_I2C_TEST)
+	$(BRCMSTB_I2C_TEST)
+
 # The mixer's sample rate converter (band-limited interpolation) and the
 # output volume curve (Io.AudioResampler, Io.AudioVolume): bit-exact at
 # equal rates, the level of tones from 8 to 192 kHz into 48 kHz, images
