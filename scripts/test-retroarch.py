@@ -24,6 +24,10 @@ firmware's framebuffer alone at 2560x1600:
 - A first start as on a new system: a home with no configuration, no
   content, the default drivers; still running after its first frames,
   the joypad driver started, the menu drawn.
+- The same with a GPU that starts and draws nothing (Mesa's test GPU,
+  FPOS_EGL_TEST_GPU_DROPS_DRAWS=1): EGL refuses it and falls back to
+  llvmpipe, the software video driver chosen and the menu drawn; the gl
+  driver's window shows the test core's colour bars.
 - Its menus: ozone, xmb, rgui and glui each drawn on the OpenGL core
   driver (Mesa through EGL on a display server window), the screen dumped
   and checked to hold the menu (many colours where the desktop was), the
@@ -54,7 +58,7 @@ Screen dumps are kept in build/<arch>/retroarch-test.
 
 Exits with 0 when every check passed, or when the system disk has no
 RetroArch (the ports need the C toolchain). RETROARCH_TESTS picks parts
-(fresh, menus, content, drivers, software, audio, keyboard, gamepad, cores,
+(fresh, broken_gpu, menus, content, drivers, software, audio, keyboard, gamepad, cores,
 libraries;
 all by default).
 """
@@ -285,10 +289,10 @@ def write_config(path, settings):
     run("printf '%s' > %s" % (lines, path))
 
 
-def start_retroarch(settings, content=True, core=TEST_CORE, content_path='/tmp/test.fptest'):
+def start_retroarch(settings, content=True, core=TEST_CORE, content_path='/tmp/test.fptest', environment=''):
     """Starts RetroArch with settings added to its configuration, the
     core and its content (the test core's by default) when content is
-    True."""
+    True; environment is put before the command (NAME=value ...)."""
     base = {
         'pause_nonactive': 'false',
         'config_save_on_exit': 'false',
@@ -309,7 +313,7 @@ def start_retroarch(settings, content=True, core=TEST_CORE, content_path='/tmp/t
     arguments = '--verbose --appendconfig /tmp/retroarch-test.cfg'
     if content:
         arguments += ' -L %s %s' % (core, content_path)
-    run('rm -f %s; retroarch %s > %s 2>&1 &' % (LOG, arguments, LOG))
+    run('rm -f %s; %s retroarch %s > %s 2>&1 &' % (LOG, environment, arguments, LOG))
 
 
 def stop_retroarch():
@@ -346,6 +350,51 @@ def test_fresh():
     text = stop_retroarch()
     check(not re.search(r'SIGSEGV|segmentation', text, re.IGNORECASE), 'fresh: no fault in the log')
     run('rm -rf ' + FRESH_HOME)
+
+
+# A GPU that starts and draws nothing (Mesa's FreePascalOS EGL platform
+# tries a test one before the render nodes): as on an Apollo Lake laptop
+# whose Gen9 GT the kernel starts while iris drew nothing, every OpenGL
+# window blank
+BROKEN_GPU = 'FPOS_EGL_TEST_GPU_DROPS_DRAWS=1'
+BROKEN_GPU_REFUSED = (r'MESA-EGL: warning: freepascalos: the test GPU \(FPOS_EGL_TEST_GPU_DROPS_DRAWS\) does not draw: '
+                      r'a clear to 0x3399CC read back 0x123456 at \(0, 0\), the image\'s earlier contents: '
+                      r'nothing was drawn; falling back to software')
+
+
+def test_broken_gpu():
+    """EGL with a GPU that starts but draws nothing: Mesa's check of each
+    hardware screen (a clear read back through the swaps' map) refuses it
+    and falls back to llvmpipe, so a first start picks the software video
+    driver and draws its menu, and an OpenGL window (the gl driver, the
+    test core) shows its picture rather than staying blank."""
+    desktop = screenshot('broken-gpu-desktop')
+    run('rm -rf %s %s; mkdir -p %s; HOME=%s XDG_CONFIG_HOME=%s/.config %s retroarch --verbose > %s 2>&1 &' %
+        (FRESH_HOME, LOG, FRESH_HOME, FRESH_HOME, FRESH_HOME, BROKEN_GPU, LOG))
+    expect_in_log(BROKEN_GPU_REFUSED, 'broken GPU: EGL refuses the GPU that does not draw', 40)
+    expect_in_log(r'\[FreePascalOS\] Mesa\'s driver: swrast; video driver "freepascalos" by default',
+                  'broken GPU: Mesa falls back to software, so "freepascalos" is the default video driver', 40)
+    expect_in_log(r'\[FreePascalOS\] Software video: the display server scales the frames',
+                  'broken GPU: the freepascalos video driver runs', 20)
+    time.sleep(8)
+    alive = run('kill -0 $! && echo RUNNING-$((40+2))')
+    check('RUNNING-42' in alive, 'broken GPU: RetroArch still runs after its first frames')
+    menu = screenshot('broken-gpu-menu')
+    changed = differing_share(desktop, menu)
+    check(len(colours_in(menu)) > 12 and changed > 0.05,
+          'broken GPU: the menu is drawn, not a blank window (%.0f%% of the screen changed)' % (changed * 100))
+    text = stop_retroarch()
+    check(not re.search(r'SIGSEGV|segmentation', text or '', re.IGNORECASE), 'broken GPU: no fault in the log')
+    run('rm -rf ' + FRESH_HOME)
+
+    start_retroarch({'video_driver': 'gl', 'menu_driver': 'ozone'}, environment=BROKEN_GPU)
+    expect_in_log(BROKEN_GPU_REFUSED, 'broken GPU, gl: EGL refuses the GPU that does not draw', 40)
+    expect_in_log(r'\[GL\] Found GL context: "freepascalos"', 'broken GPU, gl: its context driver', 40)
+    expect_in_log(r'\[testcore\] frame 120', 'broken GPU, gl: the core runs frames', 40)
+    time.sleep(1)
+    shown, counts = colour_bars_shown(screenshot('broken-gpu-gl'))
+    check(shown, 'broken GPU, gl: the colour bars are on the screen, drawn by llvmpipe (%s)' % counts)
+    stop_retroarch()
 
 
 def test_menus():
@@ -579,7 +628,7 @@ try:
     # Content for the test core: 4096 bytes of a known pattern
     run("i=0; : > /tmp/test.fptest; while [ $i -lt 256 ]; do printf '0123456789abcdef' >> /tmp/test.fptest; "
         "i=$((i+1)); done; ls -l /tmp/test.fptest")
-    for test in (test_fresh, test_menus, test_content, test_drivers, test_software, test_audio, test_keyboard, test_gamepad, test_cores,
+    for test in (test_fresh, test_broken_gpu, test_menus, test_content, test_drivers, test_software, test_audio, test_keyboard, test_gamepad, test_cores,
                  test_libraries):
         chosen = os.environ.get('RETROARCH_TESTS', 'all').split(',')
         if 'all' in chosen or test.__name__[5:] in chosen:
