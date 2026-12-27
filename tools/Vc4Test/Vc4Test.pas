@@ -24,7 +24,12 @@
   to those of Linux's functions in the same scenarios (the PHY at ten
   TMDS rates, the HDMI timings and pixel valve for six CEA modes, the
   RGB converter, the HVS's start on both steppings, its channels' start
-  and stop, the filter kernel's upload). The register file reads back
+  and stop, the filter kernel's upload), and Drivers.Vc4Planes next to
+  Linux's vc6_plane_mode_set and allocators: eighteen planes' display
+  lists, LBM and UPM allocations and loads on both steppings, four runs
+  of drm_mm's best fit, and commits of up to three planes through
+  vc4_plane_atomic_check, vc4_hvs_atomic_check and vc4_hvs_atomic_flush
+  one after the other on the same allocators. The register file reads back
   the last value written, 0 at first, as the harness's does.
 }
 program Vc4Test;
@@ -35,12 +40,48 @@ uses
   SysUtils,
   Abi.Graphics,
   Drivers.Vc4Registers,
-  Drivers.Vc4Program;
+  Drivers.Vc4Program,
+  Drivers.Vc4Planes;
 
 type
   TRegisterWrite = record
     Register: LongWord;
     Value: LongWord;
+  end;
+
+  TTestPlane = record
+    Name: string;
+    Format: LongWord;
+    FramebufferWidth: LongWord;
+    FramebufferHeight: LongWord;
+    Pitch: LongWord;
+    Offset: LongWord;
+    Address: QWord;
+    SourceX: LongWord;
+    SourceY: LongWord;
+    SourceWidth: LongWord;
+    SourceHeight: LongWord;
+    CrtcX: LongInt;
+    CrtcY: LongInt;
+    CrtcWidth: LongWord;
+    CrtcHeight: LongWord;
+    Rotation: LongWord;
+  end;
+
+  { An allocator step: an insert of Size into the slot, or (Size 0) the
+    removal of what the slot holds. }
+  TAllocatorStep = record
+    Slot: LongInt;
+    Size: LongWord;
+  end;
+
+  { A plane of a commit: its slot (plane), the TestPlanes entry it is
+    set to, and its normalized zpos. }
+  TTestCommitPlane = record
+    Commit: LongInt;
+    Slot: LongInt;
+    Plane: LongInt;
+    Rank: LongInt;
   end;
 
 
@@ -73,6 +114,13 @@ procedure CheckConstant(const Name: string; Ours, Linux: QWord);
 begin
   Check(Ours = Linux, Format('%s is %d, Linux %d', [Name, Int64(Ours), Int64(Linux)]));
 end;
+
+procedure PlaneCase(const Name: string; Plane: LongInt; SteppingD: Boolean;
+  const Expected: array of TRegisterWrite; Count: Integer); forward;
+procedure AllocatorCase(const Name: string; const Steps: array of TAllocatorStep; Start, Size, Alignment: QWord;
+  const Expected: array of TRegisterWrite; Count: Integer); forward;
+procedure CommitCase(const Name: string; SteppingD: Boolean; const Plan: array of TTestCommitPlane;
+  Commits: LongInt; const Expected: array of TRegisterWrite; Count: Integer); forward;
 
 {$i Vc4Test.Linux.inc}
 
@@ -222,6 +270,215 @@ begin
   Compare(Name, Expected, Count);
 end;
 
+{ --- Planes ------------------------------------------------------------------- }
+
+const
+  PlaneFactBase = $7F000000;
+  PlaneResultBase = $7F100000;
+  ListResultBase = $7F200000;
+
+function TestCrtc: TVc4PlaneCrtc;
+begin
+  Result.Enabled := True;
+  Result.Width := TestModeWidth;
+  Result.Height := TestModeHeight;
+  Result.Refresh := ModeRefresh(TestModeClock, TestModeHtotal, TestModeVtotal, 0, 0);
+end;
+
+procedure SetPlane(var State: TVc4PlaneState; Plane: LongInt);
+begin
+  State.Setting.Enabled := True;
+  State.Setting.Format := TestPlanes[Plane].Format;
+  State.Setting.FramebufferWidth := TestPlanes[Plane].FramebufferWidth;
+  State.Setting.FramebufferHeight := TestPlanes[Plane].FramebufferHeight;
+  State.Setting.Pitch := TestPlanes[Plane].Pitch;
+  State.Setting.Offset := TestPlanes[Plane].Offset;
+  State.Setting.Address := TestPlanes[Plane].Address;
+  State.Setting.SourceX := TestPlanes[Plane].SourceX;
+  State.Setting.SourceY := TestPlanes[Plane].SourceY;
+  State.Setting.SourceWidth := TestPlanes[Plane].SourceWidth;
+  State.Setting.SourceHeight := TestPlanes[Plane].SourceHeight;
+  State.Setting.CrtcX := TestPlanes[Plane].CrtcX;
+  State.Setting.CrtcY := TestPlanes[Plane].CrtcY;
+  State.Setting.CrtcWidth := TestPlanes[Plane].CrtcWidth;
+  State.Setting.CrtcHeight := TestPlanes[Plane].CrtcHeight;
+  State.Setting.Rotation := TestPlanes[Plane].Rotation;
+end;
+
+procedure PlaneCase(const Name: string; Plane: LongInt; SteppingD: Boolean;
+  const Expected: array of TRegisterWrite; Count: Integer);
+var
+  Hvs: TVc4Hvs;
+  State: TVc4PlaneState;
+  Error: LongInt;
+  Index: LongInt;
+  UpmStart: LongWord;
+  Facts: array[0..21] of LongWord;
+begin
+  ResetFile;
+  Check(InitializeVc4Hvs(Hvs, SteppingD, HvsTestListWords), Name + ': the allocators');
+  ResetPlaneState(State);
+  SetPlane(State, Plane);
+  Error := CheckPlane(Hvs, State, False, TestCrtc);
+  if State.Count > 0 then
+    for Index := 0 to State.Count - 1 do
+      Recorded(Index * 4, State.Words[Index]);
+  UpmStart := 0;
+  if State.UpmHandle <> 0 then
+    UpmStart := HvsAreaStart(Hvs.UpmArea, Hvs.Upm[State.UpmHandle].Node);
+  Facts[0] := LongWord(Error);
+  Facts[1] := State.Count;
+  Facts[2] := Ord(State.NeedsBackgroundFill);
+  Facts[3] := State.LbmStart;
+  Facts[4] := State.LbmSize;
+  Facts[5] := UpmStart;
+  Facts[6] := State.UpmHandle;
+  Facts[7] := LongWord(State.HvsLoad);
+  Facts[8] := LongWord(State.HvsLoad shr 32);
+  Facts[9] := LongWord(State.MemoryBusLoad);
+  Facts[10] := LongWord(State.MemoryBusLoad shr 32);
+  Facts[11] := Ord(State.Unity);
+  Facts[12] := LongWord(State.CrtcX);
+  Facts[13] := LongWord(State.CrtcY);
+  Facts[14] := LongWord(State.CrtcWidth);
+  Facts[15] := LongWord(State.CrtcHeight);
+  Facts[16] := State.SourceX;
+  Facts[17] := State.SourceY;
+  Facts[18] := State.SourceWidth[0];
+  Facts[19] := State.SourceHeight[0];
+  Facts[20] := State.LbmOffset;
+  Facts[21] := State.Pointer0Offset;
+  for Index := 0 to High(Facts) do
+    Recorded(PlaneFactBase + LongWord(Index), Facts[Index]);
+  Compare(Name, Expected, Count);
+end;
+
+procedure AllocatorCase(const Name: string; const Steps: array of TAllocatorStep; Start, Size, Alignment: QWord;
+  const Expected: array of TRegisterWrite; Count: Integer);
+var
+  Area: THvsArea;
+  Nodes: array[0..63] of LongInt;
+  Index: LongInt;
+  Error: LongInt;
+begin
+  ResetFile;
+  FillChar(Nodes, SizeOf(Nodes), 0);
+  InitializeHvsArea(Area, Start, Size);
+  for Index := 0 to High(Steps) do
+    if Steps[Index].Size <> 0 then
+    begin
+      Error := InsertHvsArea(Area, Steps[Index].Size, Alignment, Nodes[Steps[Index].Slot]);
+      if Error = 0 then
+        Recorded(LongWord(Index), LongWord(HvsAreaStart(Area, Nodes[Steps[Index].Slot])))
+      else
+        Recorded(LongWord(Index), $FFFFFFFF);
+    end
+    else if Nodes[Steps[Index].Slot] <> 0 then
+    begin
+      RemoveHvsArea(Area, Nodes[Steps[Index].Slot]);
+      Nodes[Steps[Index].Slot] := 0;
+    end;
+  Compare(Name, Expected, Count);
+end;
+
+procedure CommitCase(const Name: string; SteppingD: Boolean; const Plan: array of TTestCommitPlane;
+  Commits: LongInt; const Expected: array of TRegisterWrite; Count: Integer);
+const
+  Slots = 8;
+var
+  Hvs: TVc4Hvs;
+  States: array[0..Slots - 1] of TVc4PlaneState;
+  NewStates: array[0..Slots - 1] of TVc4PlaneState;
+  HasState: array[0..Slots - 1] of Boolean;
+  InCommit: array[0..Slots - 1] of Boolean;
+  Previous: array[0..Slots - 1] of Boolean;
+  Touched: array[0..Slots - 1] of Boolean;
+  Ranks: array[0..Slots - 1] of LongInt;
+  Ordered: array of PVc4PlaneState;
+  Commit: LongInt;
+  Index: LongInt;
+  Slot: LongInt;
+  Rank: LongInt;
+  Error: LongInt;
+  Words: LongWord;
+  Node: LongInt;
+  OldNode: LongInt;
+  OldActive: Boolean;
+  Crtc: TVc4PlaneCrtc;
+begin
+  ResetFile;
+  Check(InitializeVc4Hvs(Hvs, SteppingD, HvsTestListWords), Name + ': the allocators');
+  Crtc := TestCrtc;
+  FillChar(HasState, SizeOf(HasState), 0);
+  FillChar(States, SizeOf(States), 0);
+  FillChar(Ranks, SizeOf(Ranks), 0);
+  FillChar(Previous, SizeOf(Previous), 0);
+  OldNode := 0;
+  OldActive := False;
+  for Commit := 0 to Commits - 1 do
+  begin
+    FillChar(InCommit, SizeOf(InCommit), 0);
+    for Index := 0 to High(Plan) do
+      if Plan[Index].Commit = Commit then
+      begin
+        Slot := Plan[Index].Slot;
+        if HasState[Slot] then
+          DuplicatePlaneState(Hvs, States[Slot], NewStates[Slot])
+        else
+          ResetPlaneState(NewStates[Slot]);
+        SetPlane(NewStates[Slot], Plan[Index].Plane);
+        Ranks[Slot] := Plan[Index].Rank;
+        InCommit[Slot] := True;
+      end;
+    for Slot := 0 to Slots - 1 do
+    begin
+      if Previous[Slot] and not InCommit[Slot] then
+      begin
+        DuplicatePlaneState(Hvs, States[Slot], NewStates[Slot]);
+        NewStates[Slot].Setting.Enabled := False;
+      end;
+      Touched[Slot] := Previous[Slot] or InCommit[Slot];
+    end;
+    for Slot := 0 to Slots - 1 do
+      if Touched[Slot] then
+      begin
+        Error := CheckPlane(Hvs, NewStates[Slot], HasState[Slot] and States[Slot].Setting.Enabled, Crtc);
+        Recorded(PlaneResultBase + LongWord(Slot), LongWord(Error));
+      end;
+    Words := 1;
+    for Slot := 0 to Slots - 1 do
+      if Touched[Slot] and NewStates[Slot].Setting.Enabled then
+        Words := Words + NewStates[Slot].Count;
+    Error := AllocateCrtcList(Hvs, Words, Node);
+    Recorded(ListResultBase, LongWord(Error));
+    Recorded(ListResultBase + 1, LongWord(HvsAreaStart(Hvs.ListArea, Node)));
+    for Slot := 0 to Slots - 1 do
+      if Touched[Slot] then
+      begin
+        if HasState[Slot] then
+          DestroyPlaneState(Hvs, States[Slot]);
+        States[Slot] := NewStates[Slot];
+        HasState[Slot] := True;
+      end;
+    SetLength(Ordered, 0);
+    for Rank := 0 to Slots - 1 do
+      for Slot := 0 to Slots - 1 do
+        if InCommit[Slot] and (Ranks[Slot] = Rank) then
+        begin
+          SetLength(Ordered, Length(Ordered) + 1);
+          Ordered[High(Ordered)] := @States[Slot];
+        end;
+    FlushCrtcList(Access(BlockHvs), Access(BlockList), SteppingD, 1, LongWord(HvsAreaStart(Hvs.ListArea, Node)),
+      Ordered, OldActive);
+    if OldNode <> 0 then
+      RemoveHvsArea(Hvs.ListArea, OldNode);
+    OldNode := Node;
+    OldActive := True;
+    Previous := InCommit;
+  end;
+  Compare(Name, Expected, Count);
+end;
+
 begin
   CheckLinuxConstants;
   CheckConstant('HvsChannelRegister(D, 1, LPTRS)', HvsChannelRegister(True, 1, HvsListPointers(True)), $150);
@@ -297,6 +554,7 @@ begin
   ResetFile;
   UploadHvsKernel(Access(BlockList), HvsBootloaderDisplayListEnd);
   Compare('KernelUpload', LinuxKernelUpload, LinuxKernelUploadCount);
+  RunPlaneCases;
   if Failures = 0 then
     WriteLn('VC4 TEST: ', Checks, ' checks passed')
   else

@@ -2359,11 +2359,12 @@ display-audio-test: $(DISPLAY_AUDIO_TEST)
 # The Raspberry Pi 5's display (Drivers.Vc4Registers, Drivers.Vc4Program)
 # against Linux's vc4 driver compiled on the host: every register value,
 # and the writes of the PHY, HDMI timings, pixel valve, HVS start,
-# channels and filter kernel next to Linux's own functions' in the same
-# scenarios (tools/Vc4Test/make-vc4-values.py writes the expected side).
+# channels, filter kernel, plane lists, allocators and commits next to
+# Linux's own functions' in the same scenarios (tools/Vc4Test/make-vc4-values.py writes the expected side).
 VC4_TEST := build/tools/Vc4Test
 $(VC4_TEST): tools/Vc4Test/Vc4Test.pas tools/Vc4Test/Vc4Test.Linux.inc kernel/drivers/graphics/vc4/Drivers.Vc4Registers.pas \
-		kernel/drivers/graphics/vc4/Drivers.Vc4Program.pas kernel/drivers/graphics/vc4/Drivers.Vc4Tables.inc
+		kernel/drivers/graphics/vc4/Drivers.Vc4Program.pas kernel/drivers/graphics/vc4/Drivers.Vc4Tables.inc \
+		kernel/drivers/graphics/vc4/Drivers.Vc4Planes.pas
 	@mkdir -p build/tools/vc4-test-units
 	$(HOST_FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/graphics/vc4 -Fikernel/drivers/graphics/vc4 -Fushared -Fishared \
 		-Futools/Vc4Test -Fitools/Vc4Test -FEbuild/tools -FUbuild/tools/vc4-test-units $<

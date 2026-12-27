@@ -97,6 +97,16 @@ type
     Lanes: array[0..3] of LongWord;
   end;
 
+  { hvs_formats's entry for a format the planes take: HVS_PIXEL_FORMAT_*,
+    pixel_order_hvs5, and drm_fourcc.c's bytes per pixel and alpha. }
+  TVc4Format = record
+    Drm: LongWord;
+    Hvs: LongWord;
+    Order: LongWord;
+    BytesPerPixel: LongWord;
+    HasAlpha: Boolean;
+  end;
+
 {$i Drivers.Vc4Tables.inc}
 
 procedure TimingsOfMode(const Mode: TDrmModeModeinfo; out Timings: TVc4Timings);
