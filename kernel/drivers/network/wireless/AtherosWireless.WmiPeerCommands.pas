@@ -50,6 +50,7 @@ unit AtherosWireless.WmiPeerCommands;
 interface
 
 uses
+  Wireless.Adapters,
   AtherosWireless.WmiConstants,
   AtherosWireless.WmiCommands;
 
@@ -99,6 +100,15 @@ type
   { In wmi_tlv_vdev_set_wmm_cmd's order: BE, BK, VI, VO. }
   TWmiWmmParameters = array[0..3] of TWmiWmmAccessCategory;
 
+{ ath10k_set_key and ath10k_send_key for a station's key (the ABI's
+  kinds: 1 pairwise, 2 group): WMI_KEY_PAIRWISE with the access point's
+  address (sta->addr), WMI_KEY_GROUP with the BSSID (bss_conf.bssid, sta
+  NULL); the cipher and MIC lengths; Disable: DISABLE_KEY, the pairwise
+  key as WMI_CIPHER_NONE without data, a group key with its data (the
+  caller puts junk there). 0, or -95 for a cipher the firmware does not
+  do, -22 for a key too long. }
+function FillKeyParameters(VdevId: LongWord; const Key: TWirelessKey; const Bssid: TWmiAddress; Disable: Boolean;
+  out Parameters: TWmiKeyParameters): Integer;
 function BuildVdevInstallKey(Buffer: PByte; const Key: TWmiKeyParameters): Integer;
 function BuildPeerCreate(Buffer: PByte; VdevId: LongWord; const Address: TWmiAddress; PeerType: LongWord): Integer;
 function BuildPeerDelete(Buffer: PByte; VdevId: LongWord; const Address: TWmiAddress): Integer;
@@ -120,6 +130,54 @@ implementation
 
 uses
   AtherosWireless.Bytes;
+
+const
+  KeyKindPairwise = 1;
+  CipherSuiteTkip = 2;
+  CipherSuiteCcmp = 4;
+  ErrorInvalid = -22;
+  ErrorNotSupported = -95;
+
+function FillKeyParameters(VdevId: LongWord; const Key: TWirelessKey; const Bssid: TWmiAddress; Disable: Boolean;
+  out Parameters: TWmiKeyParameters): Integer;
+begin
+  FillChar(Parameters, SizeOf(Parameters), 0);
+  Parameters.VdevId := VdevId;
+  Parameters.KeyIndex := Key.KeyIndex;
+  Parameters.KeyLength := Key.KeyLength;
+  if Key.Kind = KeyKindPairwise then
+  begin
+    Parameters.KeyFlags := KeyPairwise;
+    Move(Key.Address, Parameters.Address, 6);
+  end
+  else
+  begin
+    Parameters.KeyFlags := KeyGroup;
+    Parameters.Address := Bssid;
+  end;
+  case Key.Cipher of
+    CipherSuiteCcmp:
+      Parameters.Cipher := CipherAesCcm;
+    CipherSuiteTkip:
+      begin
+        Parameters.Cipher := CipherTkip;
+        Parameters.TransmitMicLength := 8;
+        Parameters.ReceiveMicLength := 8;
+      end;
+  else
+    Exit(ErrorNotSupported);
+  end;
+  if Key.KeyLength > SizeOf(Parameters.Key) then
+    Exit(ErrorInvalid);
+  Parameters.HasKey := True;
+  Move(Key.Key[0], Parameters.Key[0], Key.KeyLength);
+  if Disable and (Key.Kind = KeyKindPairwise) then
+  begin
+    Parameters.Cipher := CipherNone;
+    Parameters.HasKey := False;
+  end;
+  Result := 0;
+end;
 
 function BuildVdevInstallKey(Buffer: PByte; const Key: TWmiKeyParameters): Integer;
 var

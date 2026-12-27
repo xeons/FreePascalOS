@@ -65,6 +65,7 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Events,
+  Debug.Output,
   AtherosWireless.ReceiveDescriptors,
   AtherosWireless.HttMessages,
   AtherosWireless.HttReceive,
@@ -171,6 +172,23 @@ var
 begin
   if not ParseTransmitCompletion(Data, Length, Status, Count, Ids) then
     Exit;
+  if Status <> HttTransmitOk then
+  begin
+    Device^.TransmitLastFailure := Status;
+    if LogDue(Device^.TransmitFailureLogged) then
+    begin
+      SayDevice(Device, 'tx completion: status ');
+      DebugWriteDecimal(Status);
+      DebugWrite(' (1 discarded, 2 not acknowledged, 3 postponed) for ');
+      DebugWriteDecimal(LongWord(Count));
+      DebugWrite(' frames, ');
+      DebugWriteDecimal(Device^.TransmitFailed + LongWord(Count));
+      DebugWrite(' failed so far, ');
+      DebugWriteDecimal(Device^.TransmitAcknowledged);
+      DebugWrite(' acknowledged');
+      SayEnd;
+    end;
+  end;
   for Index := 0 to Count - 1 do
     CompleteTransmit(Device, ReadLe16(Ids + Index * 2), Status = HttTransmitOk);
 end;

@@ -70,7 +70,8 @@ uses
   AtherosWireless.HttReceiveRing,
   AtherosWireless.HttMessages,
   AtherosWireless.StationEvents,
-  AtherosWireless.FirmwareFile;
+  AtherosWireless.FirmwareFile,
+  Debug.Output;
 
 const
   { sizeof(struct htt_rx_offload_msdu). }
@@ -85,6 +86,26 @@ begin
     Result := Device^.ScanFrequency
   else if Device^.VdevStarted then
     Result := Device^.Frequency;
+end;
+
+{ A receive drop in the log, at most one every 10 s: why, a value (the
+  attention flags or the encrypt type) and the drops so far. }
+procedure NoteReceiveDrop(Device: PAtherosDevice; Reason: PChar; Value: LongWord);
+begin
+  if not LogDue(Device^.RxDropLogged) then
+    Exit;
+  SayDevice(Device, 'rx dropped: ');
+  DebugWrite(Reason);
+  DebugWrite(' 0x');
+  DebugWriteHex(Value, 8);
+  DebugWrite(' (');
+  DebugWriteDecimal(Device^.RxDropped);
+  DebugWrite(' dropped, ');
+  DebugWriteDecimal(Device^.RxNotDecrypted);
+  DebugWrite(' not decrypted, ');
+  DebugWriteDecimal(Device^.RxFrames);
+  DebugWrite(' handed on so far)');
+  SayEnd;
 end;
 
 { ath10k_htt_rx_h_ppdu, _filter, _mpdu and _enqueue for the MSDUs of one
@@ -113,11 +134,15 @@ begin
   if Info.Frequency = 0 then
   begin
     Inc(Device^.RxDropped, List.Count);
+    Inc(Device^.RxMalformed, List.Count);
+    NoteReceiveDrop(Device, 'no channel yet, attention', DescriptorAttention(Last));
     Exit;
   end;
   if not ValidAmsdu(First) then
   begin
     Inc(Device^.RxDropped, List.Count);
+    Inc(Device^.RxMalformed, List.Count);
+    NoteReceiveDrop(Device, 'invalid A-MSDU, msdu_end', DescriptorMsduEnd(First));
     Exit;
   end;
   DescribeMpdu(First, Last, KeepCryptoHeader,
@@ -127,8 +152,20 @@ begin
   if Mpdu.FcsError or Mpdu.Management then
   begin
     Inc(Device^.RxDropped, List.Count);
+    if Mpdu.FcsError then
+      Inc(Device^.RxBadCrc, List.Count)
+    else
+      Inc(Device^.RxManagement, List.Count);
     Exit;
   end;
+  { Handed on as Linux does; the layer drops them. }
+  if not Mpdu.Decrypted and (Mpdu.EncryptType <> EncryptNone) then
+  begin
+    Inc(Device^.RxNotDecrypted, List.Count);
+    NoteReceiveDrop(Device, 'not decrypted (the layer drops it), attention', DescriptorAttention(Last));
+  end;
+  if Mpdu.TkipMicError then
+    Inc(Device^.RxBadMic, List.Count);
   for Index := 0 to List.Count - 1 do
   begin
     Descriptor := BufferAddress(Device, List.Buffers[Index]);
@@ -142,26 +179,17 @@ begin
     if not BuildReceivedFrame(Mpdu, Descriptor, Payload, PayloadLength, Device^.RxFrame, OutputLength) then
     begin
       Inc(Device^.RxDropped);
+      Inc(Device^.RxMalformed);
+      NoteReceiveDrop(Device, 'undecap refused, decap format and encrypt type',
+        (DescriptorDecapFormat(Descriptor) shl 8) or Mpdu.EncryptType);
       Continue;
     end;
-    Info.Flags := 0;
+    if (Device^.RxFrame[4] and 1) <> 0 then
+      Inc(Device^.RxGroupData)
+    else
+      Inc(Device^.RxUnicastData);
+    Info.Flags := ReceiveFlagsOf(Mpdu, Index);
     Info.MicBytes := 0;
-    if Mpdu.Decrypted then
-    begin
-      Info.Flags := ReceiveDecrypted;
-      if KeepCryptoHeader then
-        { MIC and ICV stripped, the IV kept: the layer checks its PN. }
-        Info.Flags := Info.Flags or ReceiveSecurityHeaderPresent
-      else
-        { The in-order firmware reorders and checks the PN itself. }
-        Info.Flags := Info.Flags or ReceiveReplayChecked;
-      if Index > 0 then
-        Info.Flags := Info.Flags or ReceiveAllowSamePacketNumber;
-    end
-    else if Mpdu.EncryptType <> EncryptNone then
-      Info.Flags := ReceiveDecryptFailed;
-    if Mpdu.TkipMicError then
-      Info.Flags := Info.Flags or ReceiveDecryptFailed;
     Inc(Device^.RxFrames);
     if Device^.Wireless <> nil then
       WirelessFrameReceived(Device^.Wireless, Device^.RxFrame, OutputLength, Info);

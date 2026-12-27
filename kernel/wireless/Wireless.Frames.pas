@@ -118,6 +118,13 @@ function DataToEthernet(Frame: PByte; Length: Integer; SecurityHeader, Trailer: 
   LLC/SNAP header. }
 function DataEthernetType(Frame: PByte; Length: Integer; SecurityHeader: Integer): Word;
 
+{ mac80211's ieee80211_drop_unencrypted for a data frame past the port:
+  dropped when it came without protection although there is a key for
+  it (KeyForIt), unless the hardware decrypted it (RX_FLAG_DECRYPTED: a
+  driver that strips the CCMP header takes the Protected bit with it, as
+  ath10k does for the frames its firmware reorders). }
+function UnprotectedDataRefused(FrameProtected, HardwareDecrypted, KeyForIt: Boolean): Boolean;
+
 implementation
 
 uses
@@ -401,6 +408,11 @@ begin
   Payload := Frame + HeaderLength + SecurityHeader;
   if HasSnapHeader(Payload, Length - HeaderLength - SecurityHeader) then
     Result := (Word(Payload[6]) shl 8) or Payload[7];
+end;
+
+function UnprotectedDataRefused(FrameProtected, HardwareDecrypted, KeyForIt: Boolean): Boolean;
+begin
+  Result := not HardwareDecrypted and not FrameProtected and KeyForIt;
 end;
 
 { Destination and source, then the payload (with or without its SNAP

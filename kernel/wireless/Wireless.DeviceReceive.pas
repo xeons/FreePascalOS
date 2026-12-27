@@ -60,6 +60,33 @@ uses
   Wireless.DeviceProtection,
   Debug.Output;
 
+const
+  RefusalLogMilliseconds = 10000;
+
+var
+  RefusalLogged: QWord;
+
+{ Where the access point's data dies, in the log at most every 10 s (the
+  layer's counters have the rest). }
+procedure ReportRefusal(Device: PWirelessDevice; Reason: PChar; Count: Int64);
+var
+  Now: QWord;
+begin
+  Now := UptimeMilliseconds;
+  if (RefusalLogged <> 0) and (Now - RefusalLogged < RefusalLogMilliseconds) then
+    Exit;
+  RefusalLogged := Now;
+  DebugBeginMessage;
+  DebugWriteTag('wireless');
+  if Device^.Adapter <> nil then
+    DebugWrite(@Device^.Adapter^.Name[0]);
+  DebugWrite(': data frame dropped: ');
+  DebugWrite(Reason);
+  DebugWrite(' (');
+  DebugWriteDecimal(QWord(Count));
+  DebugWriteLine(' so far)');
+  DebugEndMessage;
+end;
 
 procedure QueueFrame(Device: PWirelessDevice; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
 var
@@ -237,17 +264,14 @@ begin
     AtomicIncrement(Device^.DataBeforePort);
     Exit;
   end;
-  if not WasProtected then
+  if AddressIsGroup(Destination^) then
+    KeyForIt := Device^.GroupKeyInstalled
+  else
+    KeyForIt := Device^.PairwiseKeyInstalled;
+  if UnprotectedDataRefused(WasProtected, (Info.Flags and ReceiveDecrypted) <> 0, KeyForIt) then
   begin
-    if AddressIsGroup(Destination^) then
-      KeyForIt := Device^.GroupKeyInstalled
-    else
-      KeyForIt := Device^.PairwiseKeyInstalled;
-    if KeyForIt then
-    begin
-      AtomicIncrement(Device^.DataUnprotected);
-      Exit;
-    end;
+    ReportRefusal(Device, 'unprotected with a key in place', AtomicIncrement(Device^.DataUnprotected));
+    Exit;
   end;
   PreviousLevel := AcquireSpinLock(Device^.ReceiveLock);
   Handed := DataToEthernet(Frame, Length, SecurityHeader, Trailer, Device^.ReceiveScratch, @HandOnEthernet, Device);
@@ -331,7 +355,7 @@ begin
   end;
   if (Info.Flags and ReceiveDecryptFailed) <> 0 then
   begin
-    AtomicIncrement(Device^.DecryptFailures);
+    ReportRefusal(Device, 'the hardware could not decrypt it', AtomicIncrement(Device^.DecryptFailures));
     Exit;
   end;
   SecurityHeader := 0;
@@ -340,7 +364,7 @@ begin
   begin
     if (Info.Flags and ReceiveDecrypted) = 0 then
     begin
-      AtomicIncrement(Device^.DecryptFailures);
+      ReportRefusal(Device, 'protected and not decrypted', AtomicIncrement(Device^.DecryptFailures));
       Exit;
     end;
     if (Info.Flags and ReceiveSecurityHeaderPresent) <> 0 then

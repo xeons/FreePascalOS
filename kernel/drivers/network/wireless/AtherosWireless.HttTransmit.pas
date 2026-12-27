@@ -367,7 +367,9 @@ begin
     Device^.TransmitBlocked := False;
   end;
   ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
-  if not Acknowledged then
+  if Acknowledged then
+    Inc(Device^.TransmitAcknowledged)
+  else
     Inc(Device^.TransmitFailed);
   if Wake and (Device^.Wireless <> nil) then
     WirelessTransmitReady(Device^.Wireless);

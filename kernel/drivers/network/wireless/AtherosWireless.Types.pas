@@ -310,6 +310,23 @@ type
     RxUnchained: QWord;
     RxDropped: QWord;
     RxFrames: QWord;
+    { What the 802.11 layer's statistics show of the driver (AtherosGetStatistics):
+      data frames handed on by their address 1, management frames HTT
+      brought (WMI brings the station's), dropped for a bad CRC, for a
+      descriptor or frame that did not add up (no channel yet, a bad
+      A-MSDU, an undecap refused), TKIP MIC errors, protected frames the
+      hardware did not decrypt (handed on, the layer drops them). }
+    RxUnicastData: QWord;
+    RxGroupData: QWord;
+    RxManagement: QWord;
+    RxBadCrc: QWord;
+    RxMalformed: QWord;
+    RxBadMic: QWord;
+    RxNotDecrypted: QWord;
+    { UptimeMilliseconds of the last receive drop and transmit failure
+      logged (at most one every 10 s each). }
+    RxDropLogged: QWord;
+    TransmitFailureLogged: QWord;
 
     TransmitMemory: array[0..TransmitSlotCount div 16 - 1] of TDmaBuffer;
     TransmitBusy: array[0..TransmitSlotCount - 1] of Boolean;
@@ -318,6 +335,9 @@ type
     TransmitBlocked: Boolean;
     TransmitFrames: QWord;
     TransmitFailed: QWord;
+    TransmitAcknowledged: QWord;
+    { The HTT status of the last frame not acknowledged (HTT_DATA_TX_STATUS_*). }
+    TransmitLastFailure: QWord;
     { Slots WMI holds by reference (wmi->mgmt_pending_tx, at most
       TARGET_TLV_MGMT_NUM_MSDU_DESC). }
     ManagementSlot: array[0..TransmitSlotCount - 1] of Boolean;
@@ -422,12 +442,29 @@ procedure ReportNumber(Device: PAtherosDevice; Text: PChar; Value: Int64);
 { wait_for_completion_timeout: True when Event came within Milliseconds.
   Passive level. }
 function WaitForSignal(var Event: TEvent; Milliseconds: QWord): Boolean;
+{ Rate limiting of a log line: True (and Last the time now) when the
+  last one was 10 s or more ago. }
+function LogDue(var Last: QWord): Boolean;
 
 implementation
 
 uses
   Kernel.Threads,
+  Kernel.Clock,
   Debug.Output;
+
+const
+  LogIntervalMilliseconds = 10000;
+
+function LogDue(var Last: QWord): Boolean;
+var
+  Now: QWord;
+begin
+  Now := UptimeMilliseconds;
+  Result := (Last = 0) or (Now - Last >= LogIntervalMilliseconds);
+  if Result then
+    Last := Now;
+end;
 
 function WaitForSignal(var Event: TEvent; Milliseconds: QWord): Boolean;
 begin
