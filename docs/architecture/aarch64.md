@@ -719,7 +719,9 @@ that node when the KMS overlay `vc4-kms-v3d-pi5` is loaded: the overlay
 disables the old `bcm2708-fb` node (`/soc@107c000000/fb`) and enables
 the `vc4` display nodes. The firmware then leaves a simple framebuffer
 for the kernel to show its console on until a KMS driver takes over.
-FreePascalOS has no vc4 driver, so that framebuffer stays. Without the
+The `vc4` driver ([vc4.md](vc4.md)) takes the display over from it
+(the console moves to the driver's modes); with `gpu.disable=vc4`, or
+when the driver fails, that framebuffer stays. Without the
 overlay the `bcm2708-fb` node stays enabled and the firmware may add no
 `simple-framebuffer` node at all (Linux would then ask the firmware for a
 framebuffer through the mailbox). `config.txt` therefore loads the

@@ -159,6 +159,7 @@ const
   IommuControlBypass = $00000100;
   { The DVP block: its audio clock gates (MISC_CONFIG bit 3 + port, set:
     stopped). }
+  DvpSoftwareInit = $04;
   DvpMiscConfig = $08;
   DvpAudioGateFirstBit = 3;
   DvpBlockBytes = $10;
@@ -1369,7 +1370,7 @@ function DirtyFramebuffer(Device: PGraphicsDevice; Framebuffer: PKmsFramebuffer;
   ClipCount: LongWord): LongInt;
 var
   Buffer: PGraphicsBufferObject;
-  Index: LongWord;
+  Index: LongInt;
   First: QWord;
   Last: QWord;
   Start: QWord;
@@ -1384,7 +1385,7 @@ begin
     PrepareDmaToDevice(Device^.Dma, Buffer^.ContiguousMemory.Address, Buffer^.Size);
     Exit;
   end;
-  for Index := 0 to ClipCount - 1 do
+  for Index := 0 to LongInt(ClipCount) - 1 do
   begin
     if Clips[Index].Y2 <= Clips[Index].Y1 then
       Continue;
@@ -1508,6 +1509,17 @@ begin
   begin
     Port^.Dvp.Size := DvpBlockBytes;
     Port^.Dvp.Address := PByte(MapDeviceMemory(Port^.Dvp.Physical, Port^.Dvp.Size));
+    { reset-simple with no reset_us: Linux's reset_control_reset does
+      nothing, so a line the firmware holds stays held; told, as the port
+      then shows nothing. }
+    if (Port^.Dvp.Address <> nil) and (Cell < 32) and
+       ((ReadBlock(Port^.Dvp.Address, DvpSoftwareInit) and (LongWord(1) shl Cell)) <> 0) then
+    begin
+      BeginPortLine(Port);
+      WriteHexWord('its DVP reset line is held (SW_INIT', ReadBlock(Port^.Dvp.Address, DvpSoftwareInit));
+      DebugWriteLine('): Linux leaves it so too, the port may stay dark');
+      DebugEndMessage;
+    end;
     Position := StringIndex(Port^.HdmiNode, 'clock-names', 'audio');
     if (Position >= 0) and PhandleEntry(Port^.HdmiNode, 'clocks', '#clock-cells', LongWord(Position), Provider,
        Cell) and NodeIsCompatible(SystemDeviceTree^, Provider, 'brcm,brcm2711-dvp') then

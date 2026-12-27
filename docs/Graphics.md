@@ -757,6 +757,16 @@ laptop side in [docs/architecture/amd-laptop-graphics.md](architecture/amd-lapto
 the Intel driver (Iris Xe, Gen12) in
 [docs/architecture/intel-graphics.md](architecture/intel-graphics.md).
 
+## The Raspberry Pi 5's vc4
+
+The BCM2712's display (the HVS, two pixel valves, two HDMI ports) is
+the `vc4` driver, KMS only (V3D is to come):
+[docs/architecture/vc4.md](architecture/vc4.md). Its scanout reads one
+physically contiguous run, so it sets `TKmsDevice.ScanoutContiguous`
+and the framework makes its dumb buffers contiguous; it is a device
+tree display, so the console step also tries device tree nodes, and
+the firmware's display is held for it whatever its address.
+
 ## virtio-gpu, the first driver
 
 `Drivers.VirtioGpu*` is a KMS and GEM driver on the framework (written

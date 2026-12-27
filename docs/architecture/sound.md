@@ -464,7 +464,10 @@ not start, its enable register 0x...`).
 The Pi 5 has no analogue output: HDMI is its only built-in sound.
 `Drivers.HdmiAudio` binds the tree's `brcm,bcm2712-hdmi0` and `-hdmi1`
 (enabled by `dtoverlay=vc4-kms-v3d-pi5`). Written from Linux's
-`vc4_hdmi.c`, untested on the board.
+`vc4_hdmi.c`, untested on the board. When the `vc4` display driver
+([vc4.md](vc4.md)) sets a mode on the port, `Graphics.DisplayLinks`
+tells it and N, CTS and the audio InfoFrame are set again for the new
+link.
 
 **The link stays the firmware's.** The firmware brought HDMI up for its
 framebuffer; audio rides on that link, so no mode, PHY or clock is

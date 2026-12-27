@@ -646,6 +646,7 @@ GPU framework: GEM, VM binding, command submission, KMS, the Intel and AMD drive
 - [How drivers plug in](Graphics.md#how-drivers-plug-in)
   - [Order of work for the Intel and AMD drivers](Graphics.md#order-of-work-for-the-intel-and-amd-drivers)
 - [The AMD and Intel drivers](Graphics.md#the-amd-and-intel-drivers)
+- [The Raspberry Pi 5's vc4](Graphics.md#the-raspberry-pi-5s-vc4)
 - [virtio-gpu, the first driver](Graphics.md#virtio-gpu-the-first-driver)
   - virgl (3D) ([in virtio-gpu, the first driver](Graphics.md#virtio-gpu-the-first-driver))
 - [User mode](Graphics.md#user-mode)
@@ -2538,6 +2539,18 @@ DisplayPort over USB-C: the Type-C alternate mode bus, the DisplayPort alternate
 - [What each target does](architecture/usb-typec-displayport.md#what-each-target-does)
 - [Tests](architecture/usb-typec-displayport.md#tests)
 - [Left](architecture/usb-typec-displayport.md#left)
+
+### [The Raspberry Pi 5's display (vc4)](architecture/vc4.md)
+
+the vc4 KMS driver on the BCM2712: the units, the HVS display lists and allocators, the HDMI encoder and CRTC order, brcmstb-i2c DDC and SCDC, the bind order, atomic commits, vblank and hotplug, the firmware hand-over and the HVS IOMMU, HDMI audio's link hook, the tests, what the driver logs on a Pi 5 and what is left
+
+- [The units](architecture/vc4.md#the-units)
+- [Binding](architecture/vc4.md#binding)
+- [Commits](architecture/vc4.md#commits)
+- [The firmware and the IOMMU](architecture/vc4.md#the-firmware-and-the-iommu)
+- [Tests](architecture/vc4.md#tests)
+- [What the driver logs on a Pi 5](architecture/vc4.md#what-the-driver-logs-on-a-pi-5)
+- [What is left](architecture/vc4.md#what-is-left)
 
 ### [Versions](architecture/versions.md)
 
