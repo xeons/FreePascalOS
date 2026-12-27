@@ -83,6 +83,7 @@ uses
   WirelessTest.QualcommQmiFlow,
   WirelessTest.QualcommWlan,
   WirelessTest.QualcommDataPath,
+  WirelessTest.QualcommDataPathRuntime,
   WirelessTest.QualcommWmiCommands,
   WirelessTest.QualcommWmiEvents,
   WirelessTest.QualcommRxDescriptors,
@@ -437,6 +438,7 @@ begin
   TestQualcommQmiFlow(FirmwareFolder);
   TestQualcommWlan;
   TestQualcommDataPath;
+  TestQualcommDataPathRuntime;
   TestQualcommWmiCommands;
   TestQualcommWmiEvents;
   TestQualcommRxDescriptors;
