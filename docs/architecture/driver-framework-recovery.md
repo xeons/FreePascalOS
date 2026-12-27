@@ -1033,7 +1033,9 @@ port, its disk back); the recovery test module's start faulting in its
 own code (a write past its heap block onto the guard page, its blocks
 in its own arena; unwound at its point, the mapping it left on the fence
 page reading all ones, started again by the ladder); its thread and
-deferred call faulting; virtio-rng's start faulting and its stop
+deferred call faulting; its thread returning 400 ms after it tells the
+driver it is done, with nothing left after the removal (the check waits
+for a removed owner's threads, Io.LedgerScans); virtio-rng's start faulting and its stop
 hanging (disabled, DEVICE-DISABLED/DRIVER-HUNG), virtio-blk's 4th
 request faulting, virtio-net's first allocation failing, e1000's stop
 faulting (its port range fenced, then started again), `devices reset

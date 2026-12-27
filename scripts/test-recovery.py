@@ -39,7 +39,11 @@ limit at 3 s (request.watchdog=3000):
   is there and reads;
 - a fault in module code: the recovery test driver's start faults
   (fault-in=start, once) and is unwound at its recovery point; the
-  ladder starts it again and it runs.
+  ladder starts it again and it runs;
+- a thread ending late: the test driver's thread returns 400 ms after
+  it tells the driver it is done; the check after its removal waits for
+  it and finds nothing left (as NVMe's recovery thread, which signals
+  and then returns).
 
     test-recovery.py <esp-directory> <system-disk-image>
 
@@ -334,6 +338,11 @@ if shell:
           wait_for_pattern(r'a fault in its deferred call', 30))
     check('thread and deferred: restarted, both run',
           wait_for_pattern(r'\[recovery-test\][^\n]*its deferred call ran', 90))
+    # Its thread returns 400 ms after it says it is done (what the stop
+    # waits for): the check after the removal waits for it.
+    check('a thread returning after its driver heard it end: nothing left after the removal',
+          wait_for_pattern(r"\(recovery-test\): nothing left after its driver's removal", 30) and
+          re.search(r"\(recovery-test\): left after[^\n]*thread", log()) is None)
     check('fault-in=start: virtio-rng\'s start faulted and was unwound',
           wait_for_pattern(r"inject\][^\n]*virtio-rng: fault-in: start", 30) and
           wait_for_pattern(r"recovered from a fault in its driver's start", 30))
