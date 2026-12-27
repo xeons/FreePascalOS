@@ -29,6 +29,10 @@
   makes a thread, which queues a deferred call: with driver.inject=
   recovery-test:fault-in=thread,fault-in=deferred they fault on purpose
   (Kernel.RecoveryPoints), are unwound, and the ladder restarts it.
+  Its thread says it is done (what the stop waits for) LateExitMilliseconds
+  before its routine returns: the check after each removal waits for
+  it, and must find nothing left (a thread that signalled its driver
+  and has not yet returned, as NVMe's recovery thread).
 
   Unloading and swapping (make module-unload-qemu-test, migration phase
   7): with driver.test=recoveryunload the device's starts and stops,
@@ -99,6 +103,8 @@ var
 
 const
   HangSeconds = 25;
+  { Under the ledger's wait for a removed owner's threads. }
+  LateExitMilliseconds = 400;
   { recoveryunload's script (the counts at which each happens). }
   FailingStart = 2;
   LeakingStop = 2;
@@ -165,6 +171,8 @@ begin
   else
     Say(Node, 'its deferred call did not run');
   ThreadDone := True;
+  { Still in this module's code after the stop has heard it is done. }
+  SleepMilliseconds(LateExitMilliseconds);
 end;
 
 { recoveryunload's count Name of Node, counted one more. }

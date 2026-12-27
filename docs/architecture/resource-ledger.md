@@ -103,6 +103,19 @@ named through the kernel's symbols:
 and posts `DeviceEventLedgerLeak` on the device event stream. A
 leak is reported, not freed.
 
+A thread counts as running until its routine has returned (its
+`ExitEvent` signalled by `RunSystemThread`); what is left of it after
+that is the kernel's end of a thread. Before it scans, the check gives
+the owner's threads up to 1000 ms in all to return
+(`AwaitOwnerThreadsEnd`, `ThreadEndWaitMilliseconds` in
+`Io.LedgerReports`): a stopped driver's thread signals its driver
+("ended") and then returns, and the device manager checks a stopped
+driver's removal at once, so without the wait a thread between the two
+was reported (NVMe's recovery thread after a recovery's removal). This
+is the kernel's `kthread_stop`: it waits for the thread's exit, so no
+driver needs a join of its own. A thread still in its routine after the
+wait is reported as before.
+
 ### Checking mode
 
 `driver.check=NAME[,NAME...]` (or `all`) puts drivers in checking

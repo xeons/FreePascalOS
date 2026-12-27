@@ -66,6 +66,10 @@ uses
 const
   EntryBatch = 8;
   MaximumListedEntries = 24;
+  { How long the check waits for the owner's threads to return from
+    their routines (a thread that signalled its driver ends in far
+    less; one still working after this is a leak). }
+  ThreadEndWaitMilliseconds = 1000;
 
 procedure DescribeCodeAddress(Address: QWord; Text: PChar; Capacity: PtrUInt);
 var
@@ -273,6 +277,9 @@ var
   Text: array[0..DeviceEventTextLength - 1] of Char;
 begin
   Node := FindDeviceNode(Owner);
+  { Its threads told to end may be on their way out (signalled their
+    driver, not yet returned): they are given a while. }
+  AwaitOwnerThreadsEnd(Owner, ThreadEndWaitMilliseconds);
   ScanLedgerOwner(Owner, Scan);
   CopyLedgerTotals(Owner, Totals);
   TableCount := 0;

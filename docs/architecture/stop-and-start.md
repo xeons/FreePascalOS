@@ -243,7 +243,8 @@ the system volume is done only with force. The dependents stop first
    the node dropped (`UnregisterPowerHandlersOf`), the node marked
    removed in the ledger and checked at once
    (`CheckRemovedOwner(Owner, 'its driver''s removal')`, logging
-   "nothing left after its driver's removal" or what is left), and
+   "nothing left after its driver's removal" or what is left, once its
+   threads have had up to 1000 ms to return from their routines), and
    what is left reclaimed where the kernel can
    (`Io.LedgerReclaim`: heap blocks, firmware files, device memory
    mappings, interrupt vectors; logged as a leak).
@@ -641,7 +642,17 @@ block devices are never taken away.
 - **A thread that ends must leave its node first.** The ledger's thread
   scan skips ended threads, but a thread between signaling "ended" and
   ending is still the node's: the i2c-hid and USB4 domain threads
-  switch to the kernel before they say so.
+  switch to the kernel before they say so. Most drivers' threads (about
+  60: NVMe's recovery thread, xHCI's, the wireless workers, virtio's)
+  signal and return, and NVMe's recovery thread was once reported
+  "still running" after a recovery's removal (it had signalled
+  `RecoveryEnded` and not yet returned). The check after removal now
+  waits for them itself: `CheckRemovedOwner` first gives the owner's
+  threads up to 1000 ms (`ThreadEndWaitMilliseconds`) to return from
+  their routines (`AwaitOwnerThreadsEnd`, each thread's `ExitEvent`,
+  as Linux's `kthread_stop` waits for the exit), and the scan counts a
+  thread whose routine has returned as ended. One still in its routine
+  after the wait is reported as before.
 - **Child nodes are made again, with new Ids.** Device nodes are never
   freed; an I2C controller's restart removes its devices' nodes and
   makes new ones, so records keyed by node Id (input class devices,
