@@ -1261,7 +1261,10 @@ connected, and when the connection ends. Read them from the radio up:
   stopped (the December 2026 padding bug showed as replays growing
   with every unicast frame).
 - layer `dropped: unprotected with a key in place` (mac80211's
-  ieee80211_drop_unencrypted) and `EAPOL to another address`
+  ieee80211_drop_unencrypted: a frame the hardware decrypted passes
+  without its Protected bit, as ath10k's in-order frames come;
+  `UnprotectedDataRefused`, logged at most every 10 s as `data frame
+  dropped: ...`) and `EAPOL to another address`
   (ieee80211_frame_allowed); `fragments: frames put together,
   fragments refused` (Wireless.Defragment: a lost or out-of-order
   fragment, a packet number not one above the last, a group-addressed

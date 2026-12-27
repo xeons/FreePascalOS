@@ -85,15 +85,10 @@ const
   CcmpMicBytes = 8;
   ManagementHeaderBytes = 24;
   MaximumManagementFrame = 2304;
-  CipherSuiteTkip = 2;
-  CipherSuiteCcmp = 4;
   KeyKindPairwise = 1;
   KeyKindGroup = 2;
   KeyKindManagementGroup = 3;
   FrameControlProtected = $40;
-  QosDataSubtype = $80;
-  TypeMask = $0C;
-  TypeData = $08;
   { Public (4), HT (7), ... : the action categories that are not robust. }
   NonRobustCategories = [4, 7, 11, 15, 20, 21, 22, 127];
 
@@ -211,7 +206,6 @@ function AtherosTransmitData(Context: Pointer; Frame: PByte; Length: Integer; Fl
 var
   Device: PAtherosDevice;
   Copy: array[0..MaximumManagementFrame - 1] of Byte;
-  HeaderLength: Integer;
   Tid: LongWord;
   NoEncrypt: Boolean;
 begin
@@ -222,27 +216,10 @@ begin
   if Device^.TransmitPaused <> 0 then
     Exit;
   Move(Frame^, Copy[0], Length);
-  if Device^.PairwiseKey and ((Flags and TransmitNoEncryption) = 0) then
-    Copy[1] := Copy[1] or FrameControlProtected;
-  { ath10k_mac_tx_h_fill_cb: a frame that is not protected goes with
-    NO_ENCRYPT. }
-  NoEncrypt := (Copy[1] and FrameControlProtected) = 0;
-  Tid := TidNonQosMulticast;
-  if ((Copy[0] and TypeMask) = TypeData) and ((Copy[0] and QosDataSubtype) <> 0) then
-  begin
-    { ath10k_tx_h_nwifi: the QoS control (after the 24- or 30-byte header)
-      dropped; a QoS null function goes as a plain one, without QoS. }
-    HeaderLength := 24;
-    if (Copy[1] and 3) = 3 then
-      HeaderLength := 30;
-    if Length < HeaderLength + 2 then
-      Exit;
-    if (Copy[0] and $F0) <> $C0 then
-      Tid := Copy[HeaderLength] and $0F;
-    Move(Copy[HeaderLength + 2], Copy[HeaderLength], Length - HeaderLength - 2);
-    Dec(Length, 2);
-    Copy[0] := Copy[0] and not QosDataSubtype;
-  end;
+  Length := PrepareNativeWifiData(@Copy[0], Length, Device^.PairwiseKey and ((Flags and TransmitNoEncryption) = 0),
+    NoEncrypt, Tid);
+  if Length = 0 then
+    Exit;
   Result := HttTransmitFrame(Device, @Copy[0], Length, TransmitModeNativeWifi, NoEncrypt, Tid, 0);
 end;
 
@@ -261,45 +238,12 @@ function SendKey(Device: PAtherosDevice; const Key: TWirelessKey; Disable: Boole
 var
   Parameters: TWmiKeyParameters;
 begin
-  FillChar(Parameters, SizeOf(Parameters), 0);
-  Parameters.VdevId := Device^.VdevId;
-  Parameters.KeyIndex := Key.KeyIndex;
-  Parameters.KeyLength := Key.KeyLength;
-  if Key.Kind = KeyKindPairwise then
-  begin
-    Parameters.KeyFlags := KeyPairwise;
-    Move(Key.Address, Parameters.Address, 6);
-  end
-  else
-  begin
-    Parameters.KeyFlags := KeyGroup;
-    Parameters.Address := Device^.Bssid;
-  end;
-  case Key.Cipher of
-    CipherSuiteCcmp:
-      Parameters.Cipher := CipherAesCcm;
-    CipherSuiteTkip:
-      begin
-        Parameters.Cipher := CipherTkip;
-        Parameters.TransmitMicLength := 8;
-        Parameters.ReceiveMicLength := 8;
-      end;
-  else
-    Exit(ErrorNotSupported);
-  end;
-  Parameters.HasKey := True;
-  if Key.KeyLength > SizeOf(Parameters.Key) then
-    Exit(ErrorInvalid);
-  Move(Key.Key[0], Parameters.Key[0], Key.KeyLength);
-  if Disable then
-    if Key.Kind = KeyKindPairwise then
-    begin
-      Parameters.Cipher := CipherNone;
-      Parameters.HasKey := False;
-    end
-    else
-      { Not all firmware removes group keys well: a junk key replaces it. }
-      FillRandom(@Parameters.Key[0], Key.KeyLength);
+  Result := FillKeyParameters(Device^.VdevId, Key, Device^.Bssid, Disable, Parameters);
+  if Result <> 0 then
+    Exit;
+  { Not all firmware removes group keys well: a junk key replaces it. }
+  if Disable and (Key.Kind <> KeyKindPairwise) then
+    FillRandom(@Parameters.Key[0], Key.KeyLength);
   Result := InstallKey(Device, Parameters);
 end;
 

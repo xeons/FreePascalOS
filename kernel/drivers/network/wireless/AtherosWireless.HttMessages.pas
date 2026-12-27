@@ -161,6 +161,17 @@ procedure BuildManagementTransmit(Buffer: PByte; FrameAddress, DescriptorId, Len
 procedure BuildTransmitBuffer(Buffer: PByte; const Description: TTransmitDescription);
 { What ath10k_htt_tx_32's prefetch is for a frame of Length bytes. }
 function PrefetchLength(Length: LongWord): Word;
+{ A data frame for TX_FRM in native wifi mode, changed in place, as
+  mac80211 and ath10k_mac_op_tx make it: the Protected bit when Protect
+  (a hardware key: mac80211 puts in no CCMP header with
+  IEEE80211_KEY_FLAG_GENERATE_IV unset, ieee80211_tx_set_protected),
+  ath10k_mac_tx_h_fill_cb's NO_HWCRYPT for a frame without it
+  (NoEncrypt) and ATH10K_SKB_F_QOS, ath10k_tx_h_nwifi (the QoS control
+  dropped, a QoS null function as a plain one), ath10k_htt_tx_get_tid
+  (the QoS TID, else NON_QOS_MCAST_BCAST). The new length; 0 for a
+  frame too short. }
+function PrepareNativeWifiData(Frame: PByte; Length: Integer; Protect: Boolean; out NoEncrypt: Boolean;
+  out Tid: LongWord): Integer;
 
 { The number of MPDUs of an RX_IND (the message from its type byte). }
 function ReceiveIndicationMpdus(Message: PByte; Length: Integer): Integer;
@@ -268,6 +279,42 @@ begin
   if Copy > HttManagementHeaderBytes then
     Copy := HttManagementHeaderBytes;
   Move(Frame^, Buffer[20], Copy);
+end;
+
+function PrepareNativeWifiData(Frame: PByte; Length: Integer; Protect: Boolean; out NoEncrypt: Boolean;
+  out Tid: LongWord): Integer;
+const
+  FrameControlProtected = $40;
+  QosDataSubtype = $80;
+  TypeMask = $0C;
+  TypeData = $08;
+  QosNullSubtype = $C0;
+var
+  HeaderLength: Integer;
+begin
+  NoEncrypt := True;
+  Tid := TidNonQosMulticast;
+  Result := 0;
+  if Length < 24 then
+    Exit;
+  if Protect then
+    Frame[1] := Frame[1] or FrameControlProtected;
+  NoEncrypt := (Frame[1] and FrameControlProtected) = 0;
+  if ((Frame[0] and TypeMask) = TypeData) and ((Frame[0] and QosDataSubtype) <> 0) then
+  begin
+    { ieee80211_get_qos_ctl: after the 24- or 30-byte header. }
+    HeaderLength := 24;
+    if (Frame[1] and 3) = 3 then
+      HeaderLength := 30;
+    if Length < HeaderLength + 2 then
+      Exit;
+    if (Frame[0] and $F0) <> QosNullSubtype then
+      Tid := Frame[HeaderLength] and $0F;
+    Move(Frame[HeaderLength + 2], Frame[HeaderLength], Length - HeaderLength - 2);
+    Dec(Length, 2);
+    Frame[0] := Frame[0] and not QosDataSubtype;
+  end;
+  Result := Length;
 end;
 
 function PrefetchLength(Length: LongWord): Word;

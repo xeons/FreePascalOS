@@ -72,6 +72,7 @@ procedure RegisterAtherosWirelessDriver;
 implementation
 
 uses
+  Abi.SystemCalls,
   AtherosWireless.Bytes,
   Memory.KernelHeap,
   Memory.DeviceMapping,
@@ -172,6 +173,26 @@ begin
   Caps^.FirmwareVersion[High(Caps^.FirmwareVersion)] := #0;
 end;
 
+{ What the layer's statistics show of the driver (any level; no wait). }
+procedure AtherosGetStatistics(Context: Pointer; out Counters: TAbiWirelessDriverCounters);
+var
+  Device: PAtherosDevice;
+begin
+  Device := PAtherosDevice(Context);
+  FillChar(Counters, SizeOf(Counters), 0);
+  Counters.ReceivedUnicastData := Device^.RxUnicastData;
+  Counters.ReceivedGroupData := Device^.RxGroupData;
+  Counters.ReceivedManagement := Device^.RxManagement;
+  Counters.DroppedBadCrc := Device^.RxBadCrc;
+  Counters.DroppedMalformed := Device^.RxMalformed;
+  Counters.DroppedBadMic := Device^.RxBadMic;
+  Counters.NotDecrypted := Device^.RxNotDecrypted;
+  Counters.TransmitData := Device^.TransmitFrames;
+  Counters.TransmitAcknowledged := Device^.TransmitAcknowledged;
+  Counters.TransmitFailed := Device^.TransmitFailed;
+  Counters.TransmitLastFailure := Device^.TransmitLastFailure;
+end;
+
 procedure RegisterAdapter(Device: PAtherosDevice);
 var
   Routines: TWirelessDriverRoutines;
@@ -191,6 +212,7 @@ begin
   Routines.SetRadio := @AtherosSetRadio;
   Routines.SetPowerSave := @AtherosSetPowerSave;
   Routines.GetLinkInfo := @AtherosGetLinkInfo;
+  Routines.GetStatistics := @AtherosGetStatistics;
   Move(Device^.MacAddress, Address, 6);
   Device^.Running := True;
   Device^.Wireless := RegisterWirelessAdapter(Routines, Device, Address, Device^.Chip^.Name, Device^.Capabilities);
@@ -341,6 +363,12 @@ begin
     DebugWrite(', INTx')
   else
     DebugWrite(', polled');
+  { WMI_SERVICE_RX_FULL_REORDER: frames come by the in-order indication,
+    decrypted with the IV stripped and the Protected bit cleared. }
+  if Device^.InOrder then
+    DebugWrite(', rx in order')
+  else
+    DebugWrite(', rx indications');
   SayEnd;
   if Device^.Stage <= StageServices then
   begin

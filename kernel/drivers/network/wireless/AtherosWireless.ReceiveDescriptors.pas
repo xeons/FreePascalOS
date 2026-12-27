@@ -167,11 +167,40 @@ function ValidAmsdu(First: PByte): Boolean;
   dropped (as the WARN_ONs of the undecap routines return). }
 function BuildReceivedFrame(const Mpdu: TAtherosMpdu; Descriptor, Payload: PByte; Length: LongWord;
   Output: PByte; out OutputLength: LongWord): Boolean;
+{ ath10k_htt_rx_h_mpdu's status flags for the 802.11 layer
+  (TWirelessReceiveInfo.Flags) of the MSDU Index of the MPDU: decrypted
+  (RX_FLAG_DECRYPTED) with the IV kept (MIC and ICV stripped, the layer
+  checks the PN) or stripped (the in-order firmware checked it); a
+  frame of a cipher the hardware could not decrypt, or a TKIP MIC error,
+  as a decrypt failure. }
+function ReceiveFlagsOf(const Mpdu: TAtherosMpdu; Index: Integer): LongWord;
 
 implementation
 
 uses
+  Wireless.Adapters,
   AtherosWireless.Bytes;
+
+function ReceiveFlagsOf(const Mpdu: TAtherosMpdu; Index: Integer): LongWord;
+begin
+  Result := 0;
+  if Mpdu.Decrypted then
+  begin
+    Result := ReceiveDecrypted;
+    if Mpdu.KeepCryptoHeader then
+      { MIC and ICV stripped, the IV kept: the layer checks its PN. }
+      Result := Result or ReceiveSecurityHeaderPresent
+    else
+      { The in-order firmware reorders and checks the PN itself. }
+      Result := Result or ReceiveReplayChecked;
+    if Index > 0 then
+      Result := Result or ReceiveAllowSamePacketNumber;
+  end
+  else if Mpdu.EncryptType <> EncryptNone then
+    Result := ReceiveDecryptFailed;
+  if Mpdu.TkipMicError then
+    Result := Result or ReceiveDecryptFailed;
+end;
 
 const
   FrameControlToDs = $0100;

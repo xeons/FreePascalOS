@@ -50,7 +50,8 @@ uses
   WirelessTest.AtherosRules,
   WirelessTest.AtherosLayouts,
   WirelessTest.AtherosHtc,
-  WirelessTest.AtherosAudit;
+  WirelessTest.AtherosAudit,
+  WirelessTest.AtherosJoin;
 
 function LoadFile(const Path: string; out Data: TBytes): Boolean;
 var
@@ -422,6 +423,7 @@ begin
   TestAtherosLayouts;
   TestAtherosHtc;
   TestAtherosAudit;
+  TestAtherosJoin;
 end;
 
 end.

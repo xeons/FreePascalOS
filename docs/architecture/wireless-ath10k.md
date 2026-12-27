@@ -213,6 +213,29 @@ put back together (`ath10k_htt_rx_h_unchain`); other chains are dropped
 as in Linux. Offloaded in-order frames (`htt_rx_offload_msdu` before a
 native wifi frame) are delivered with the Protected bit cleared.
 
+Decrypted frames, as `ath10k_htt_rx_h_mpdu` hands them on
+(`ReceiveFlagsOf`): firmware with WMI_SERVICE_RX_FULL_REORDER (the
+QCA6174 and QCA9377 firmware; the `up` line says `rx in order`) sends
+every frame by the in-order indication, where `fill_crypt_header` is
+false: the IV is stripped, the PN was checked by the firmware, and the
+Protected bit is cleared (RX_FLAG_DECRYPTED, IV_STRIPPED,
+MMIC_STRIPPED: the layer's ReceiveDecrypted and ReceiveReplayChecked).
+RX_IND keeps the CCMP header and the Protected bit (MIC and ICV
+stripped; ReceiveSecurityHeaderPresent, the layer checks the PN). A
+frame of a cipher the hardware did not decrypt goes on as a decrypt
+failure, as Linux passes it to mac80211 to drop.
+
+The December 2026 Acer (QCA9377 hw1.1) bug: the WPA2 handshake
+completed but no data came in afterwards (four DHCPDISCOVERs, no offer,
+`rx 0 to stack` with every shown drop counter at 0). The in-order
+frames arrived decrypted with the Protected bit cleared, as in Linux,
+and the 802.11 layer's `DeliverData` dropped every one as unprotected
+data with a key in place: it applied `ieee80211_drop_unencrypted`
+without its first rule, that a frame the hardware decrypted
+(RX_FLAG_DECRYPTED) passes. The layer's `UnprotectedDataRefused`
+(Wireless.Frames) now has it. EAPOL passed before (the port lets it
+through ahead of that check), which is why the handshake worked.
+
 ### Firmware files
 
 `scripts/wifi-firmware.list` names the three directories' `*.bin`
@@ -294,6 +317,30 @@ event parsers (service ready and available, ready, scan, management
 receive, vdev start response, kickout, roam, echo, management transmit
 completions).
 
+`tools/WirelessTest/make-ath10k-join.py` compiles Linux's own functions
+on the host over the same headers (stand-ins only for locks, DMA, the HIF
+and the completion): mac.c's `ath10k_set_key` (with
+`ath10k_install_key`, `ath10k_send_key`, `ath10k_set_key_h_def_keyidx`),
+wmi-tlv.c's `ath10k_wmi_tlv_op_gen_vdev_install_key` with
+`wmi_tlv_key_cipher_suites` and `wmi_tlv_peer_param_map`, mac.c's
+`ath10k_mac_tx_h_fill_cb` and `ath10k_tx_h_nwifi`, htt_tx.c's
+`ath10k_htt_tx_32`, and htt.c's prefetch length, and writes the bytes to
+`WirelessTest.AtherosJoinLinux.inc` (`python3 -I
+tools/WirelessTest/make-ath10k-join.py [linux [linux-7.3.7.tar.xz]]`;
+mac80211.h and nl80211.h are read from the tarball). `WirelessTest.AtherosJoin`
+(97 checks in `make wireless-test`) runs a WPA2 station's data path on
+it: the CCMP pairwise key (the access point's address, then the peer's
+authorize), group keys (the BSSID), a TKIP key and the pairwise
+DISABLE_KEY byte for byte; a protected QoS frame, EAPOL before the key
+(NO_ENCRYPT, TID 7) and a protected non-QoS frame through
+`PrepareNativeWifiData` and `BuildTransmitBuffer` against the frame and
+the 40-byte `ath10k_htt_txbuf_32` Linux sends; then CCMP unicast and
+broadcast frames in, with the receive descriptor the firmware writes
+for native wifi decap, on the in-order and RX_IND paths, through the
+driver's undecap and flags and the layer's rules to the Ethernet frame
+the stack gets (and a decrypt error and an unprotected frame dropped).
+With the layer's old rule the in-order unicast and broadcast checks fail.
+
 What the audit changed: the HTC record header (2 bytes, Linux's is 4:
 the credit fix above), the endpoint count, SETUP_COMPLETE_EX's length,
 and the receive descriptor's chained-buffer count, which read
@@ -338,6 +385,24 @@ the extended bitmap (the port reads only the four mapped with
 - `firmware crashed!` and the register dump, then `firmware restarted,
   restart N` (or `device is wedged, will not restart`): send the log.
 - `Limiting TX power to N dBm as advertised by the access point`.
+- `up, ..., rx in order` (or `rx indications`): which receive path the
+  firmware uses (WMI_SERVICE_RX_FULL_REORDER).
+- `rx dropped: REASON 0x... (N dropped, M not decrypted, K handed on so
+  far)`, at most one every 10 s: `no channel yet`, `invalid A-MSDU`,
+  `undecap refused` (the decap format and encrypt type), `not decrypted
+  (the layer drops it)` with the attention flags (0x20000000 the
+  firmware's decrypt error: the key in the firmware is wrong or missing).
+- `tx completion: status S (1 discarded, 2 not acknowledged, 3
+  postponed) for N frames, F failed so far, A acknowledged`, at most one
+  every 10 s: frames the firmware could not deliver (status 2 for EAPOL
+  during a handshake: the access point did not hear us).
+- The 802.11 layer's `wlan0: data frame dropped: unprotected with a key
+  in place` / `protected and not decrypted` / `the hardware could not
+  decrypt it (N so far)`, at most one every 10 s.
+- The wireless service's statistics now carry the driver's part
+  (`driver rx U unicast G group ... tx D data A acked F failed (last
+  0x..)`): received unicast and group data, CRC and MIC drops, frames
+  sent, acknowledged and failed.
 - `started again after resume`, `suspend timed out - target pause event
   never came`.
 
