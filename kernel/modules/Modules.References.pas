@@ -32,7 +32,8 @@
   or its heap (Modules.Lifetime.ValueKeepsModule). A value in the middle
   of its code is a return address kept for a report (a fault's back
   trace, a recovery point's address): it is not called, so it does not
-  keep the copy. Skipped: the loader's own table of copies, the heap's
+  keep the copy. Skipped: the loader's own table of copies, the module
+  area's table of free ranges, the heap's
   arena tables, the copy's own symbol and export tables (freed with it),
   the boot interrupt stacks, the processors' idle stacks and every
   thread's kernel stack (what is live there the stack scan reads; the
@@ -94,6 +95,7 @@ uses
   Memory.Layout,
   Memory.Arch.PageTables,
   Memory.KernelHeap,
+  Modules.Area,
   Modules.Loader,
   Processes.Process,
   Processes.Thread,
@@ -355,6 +357,8 @@ begin
   Work^.SkipCount := 0;
   AddSkip(Work^, QWord(Work), QWord(Work) + SizeOf(TScanWork));
   ModuleTableBounds(First, Limit);
+  AddSkip(Work^, First, Limit);
+  ModuleAreaTableBounds(First, Limit);
   AddSkip(Work^, First, Limit);
   KernelHeapTablesBounds(First, Limit);
   AddSkip(Work^, First, Limit);

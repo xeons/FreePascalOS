@@ -196,7 +196,12 @@ type
     { A missing open or close routine means "nothing to do"; any other
       missing routine makes that request unsupported. }
     Dispatch: TDispatchTable;
+    { In the list of driver objects not yet deleted (DeleteDriver). }
+    Link: TListEntry;
   end;
+
+  { The module (its slot + 1) an address is in; 0 for the kernel's. }
+  TRoutineModuleQuery = function(Address: QWord): LongInt;
 
   TDeviceObject = record
     { Empty for a device that is not listed under /dev. }
@@ -272,6 +277,19 @@ type
 procedure InitializeIoManager;
 
 function CreateDriver(Name: PChar; const Dispatch: TDispatchTable): PDriverObject;
+{ A driver object's unregistration, as a module's exit undoes what its
+  init registered: its routines are cleared (a device that outlives it,
+  held open by a handle, fails what it is sent as unsupported, and
+  opens and closes do nothing, instead of calling into a module that is
+  gone) and it leaves the list; it is freed once its last device goes
+  (each device holds a reference on its driver). Passive level. }
+procedure DeleteDriver(Driver: PDriverObject);
+{ Deletes every driver object whose routines are all Module's (Query
+  says where an address is): for the device manager when the last of a
+  module's drivers is unregistered (its module goes), so that no driver
+  object left in the kernel's heap still names its routines. The count
+  deleted. }
+function DeleteModuleDriverObjects(Module: LongInt; Query: TRoutineModuleQuery): LongInt;
 { Creates a device of Driver with ExtensionSize zeroed bytes of extension,
   owned by root. A nil Name makes a device that is not listed under /dev.
   Returns nil if the name is taken or memory is short. }
@@ -358,6 +376,8 @@ uses
 var
   DriverObjectType: TObjectType;
   DeviceObjectType: TObjectType;
+  { The driver objects not deleted yet (under RegistryLock). }
+  DriverObjects: TListEntry;
   RegistryLock: TSpinLock;
   Devices: array[0..MaximumDevices - 1] of PDeviceObject;
   DeviceTotal: Integer = 0;
@@ -365,12 +385,26 @@ var
     of which queue a request is in. }
   QueueLock: TSpinLock;
 
+{ A device's last reference: the reference it held on its driver goes
+  (the driver object of a module that went is freed with its last
+  device). }
+procedure DeleteDeviceObject(ObjectBody: Pointer);
+var
+  Driver: PDriverObject;
+begin
+  Driver := PDeviceObject(ObjectBody)^.Driver;
+  PDeviceObject(ObjectBody)^.Driver := nil;
+  if Driver <> nil then
+    DereferenceObject(Driver);
+end;
+
 procedure InitializeIoManager;
 begin
   InitializeSpinLock(RegistryLock);
   InitializeSpinLock(QueueLock);
+  InitializeListHead(DriverObjects);
   RegisterObjectType(DriverObjectType, 'Driver', SizeOf(TDriverObject), nil);
-  RegisterObjectType(DeviceObjectType, 'Device', SizeOf(TDeviceObject), nil);
+  RegisterObjectType(DeviceObjectType, 'Device', SizeOf(TDeviceObject), @DeleteDeviceObject);
 end;
 
 { --- Drivers and devices ------------------------------------------------ }
@@ -378,9 +412,10 @@ end;
 function CreateDriver(Name: PChar; const Dispatch: TDispatchTable): PDriverObject;
 var
   PreviousOwner: TLedgerOwner;
+  PreviousLevel: TPriorityLevel;
 begin
-  { A driver object is for good: the kernel's, whichever node made it
-    first. }
+  { A driver object is the kernel's, whichever node made it first; it
+    goes with its module (DeleteModuleDriverObjects) or DeleteDriver. }
   PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Result := PDriverObject(CreateObject(DriverObjectType, nil));
   LeaveLedgerOwner(PreviousOwner);
@@ -388,6 +423,75 @@ begin
     KernelPanic('could not create a driver object');
   CopyText(@Result^.Name[0], Name, DeviceNameLength);
   Result^.Dispatch := Dispatch;
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  InsertAtTail(DriverObjects, @Result^.Link);
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+end;
+
+procedure DeleteDriver(Driver: PDriverObject);
+var
+  PreviousLevel: TPriorityLevel;
+  Operation: TIoFunction;
+begin
+  if Driver = nil then
+    Exit;
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  for Operation := Low(TIoFunction) to High(TIoFunction) do
+    Driver^.Dispatch[Operation] := nil;
+  RemoveListEntry(@Driver^.Link);
+  InitializeListHead(Driver^.Link);
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+  DereferenceObject(Driver);
+end;
+
+{ Whether Driver's routines are all Module's (and it has one). }
+function DriverIsModules(Driver: PDriverObject; Module: LongInt; Query: TRoutineModuleQuery): Boolean;
+var
+  Operation: TIoFunction;
+  Routine: TDispatchRoutine;
+begin
+  Result := False;
+  for Operation := Low(TIoFunction) to High(TIoFunction) do
+  begin
+    Routine := Driver^.Dispatch[Operation];
+    if not Assigned(Routine) then
+      Continue;
+    if Query(QWord(Pointer(Routine))) <> Module then
+      Exit(False);
+    Result := True;
+  end;
+end;
+
+function DeleteModuleDriverObjects(Module: LongInt; Query: TRoutineModuleQuery): LongInt;
+var
+  PreviousLevel: TPriorityLevel;
+  Entry: PListEntry;
+  Found: PDriverObject;
+begin
+  Result := 0;
+  if (Module = 0) or not Assigned(Query) then
+    Exit;
+  repeat
+    Found := nil;
+    PreviousLevel := AcquireSpinLock(RegistryLock);
+    Entry := DriverObjects.Next;
+    while Entry <> @DriverObjects do
+    begin
+      if DriverIsModules(PDriverObject(ContainingRecord(Entry, FieldOffset(PDriverObject(nil)^.Link))),
+         Module, Query) then
+      begin
+        Found := PDriverObject(ContainingRecord(Entry, FieldOffset(PDriverObject(nil)^.Link)));
+        Break;
+      end;
+      Entry := Entry^.Next;
+    end;
+    ReleaseSpinLock(RegistryLock, PreviousLevel);
+    if Found <> nil then
+    begin
+      DeleteDriver(Found);
+      Inc(Result);
+    end;
+  until Found = nil;
 end;
 
 function FindDeviceLocked(Name: PChar): PDeviceObject;
@@ -440,6 +544,9 @@ begin
   if Name <> nil then
     CopyText(@Result^.Name[0], Name, DeviceNameLength);
   Result^.Driver := Driver;
+  { Released by DeleteDeviceObject. }
+  if Driver <> nil then
+    ReferenceObject(Driver);
   Result^.Kind := Kind;
   Result^.ReportedHandleKind := HandleKindDevice;
   Result^.Mode := Mode;
